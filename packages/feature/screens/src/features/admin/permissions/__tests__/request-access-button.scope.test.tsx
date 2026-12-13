@@ -3,10 +3,12 @@
 
 import { createPermissionRequestSchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { PERMISSION_REQUEST_FLOW_COPY } from '../../../../lib/copy/permission-requests';
+import { PERMISSION_SCOPE_COPY } from '../../../../lib/copy/permission-scope';
 import { scopeCandidatesBody, scopeCreateResultBody } from '../../../../test/fixtures/permission-scope';
 import { RequestAccessButton, type RequestAccessButtonProps } from '../../../../components/request-access-button';
 
@@ -230,4 +232,255 @@ describe('<RequestAccessButton> Site·공정 target', () => {
     // Still open: the caller owns `open`.
     expect(screen.getByTestId('permission-request-dialog')).toBeInTheDocument();
   });
+
+  it('blocks an unavailable fixed Site target with an accessible reason and sends zero POSTs', async () => {
+    const user = mount({ scopeTarget: { kind: 'site', site: 'SITE-C' }, returnRouteIntent: RETURN_ROUTE });
+    await user.click(screen.getByRole('button', { name: '권한 요청' }));
+
+    await choose(user, '범위 종류', 'Site 전체 (이후 추가되는 공정 포함)');
+    await user.type(screen.getByTestId('permission-request-reason'), '이미 보유한 Site 요청');
+
+    const submitButton = screen.getByRole('button', { name: '요청 제출' });
+    await waitFor(() => expect(submitButton).toBeDisabled());
+    expect(submitButton).toHaveAccessibleDescription();
+    await user.click(submitButton);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('blocks an unavailable exact 공정 target with an accessible reason and sends zero POSTs', async () => {
+    const user = mount({
+      scopeTarget: { kind: 'site_room', site: 'SITE-A', room: 'RA1' },
+      exactScopeTarget: true,
+      returnRouteIntent: RETURN_ROUTE,
+    });
+    await user.click(screen.getByRole('button', { name: '권한 요청' }));
+    await user.type(screen.getByTestId('permission-request-reason'), '이미 보유한 공정 요청');
+
+    const submitButton = screen.getByRole('button', { name: '요청 제출' });
+    await waitFor(() => expect(submitButton).toBeDisabled());
+    expect(submitButton).toHaveAccessibleDescription();
+    await user.click(submitButton);
+    expect(posts()).toHaveLength(0);
+  });
+
+  const DRAFT_REASON = '후보 재시도 초안 유지 확인';
+  const SCOPE_OPENER_CASES: Array<{
+    name: string;
+    props: RequestAccessButtonProps;
+    pickKindBeforeSettle?: string;
+    pickKindAfterRecovery?: string;
+    createResponse: () => Response;
+    expectedBody: Record<string, unknown>;
+  }> = [
+    {
+      name: 'Site without a picked kind',
+      props: { scopeTarget: { kind: 'site', site: 'SITE-B' }, returnRouteIntent: RETURN_ROUTE },
+      pickKindAfterRecovery: PERMISSION_SCOPE_COPY.kindSite,
+      createResponse: () => json(scopeCreateResultBody(REQUEST_ID, 'site', 'SITE-B'), 201),
+      expectedBody: {
+        requested_capability: 'scope.read',
+        requested_scope_kind: 'site',
+        requested_scope_site: 'SITE-B',
+        reason: DRAFT_REASON,
+        return_route_intent: RETURN_ROUTE,
+      },
+    },
+    {
+      name: 'Site-wide',
+      props: { scopeTarget: { kind: 'site', site: 'SITE-B' }, returnRouteIntent: RETURN_ROUTE },
+      pickKindBeforeSettle: PERMISSION_SCOPE_COPY.kindSite,
+      createResponse: () => json(scopeCreateResultBody(REQUEST_ID, 'site', 'SITE-B'), 201),
+      expectedBody: {
+        requested_capability: 'scope.read',
+        requested_scope_kind: 'site',
+        requested_scope_site: 'SITE-B',
+        reason: DRAFT_REASON,
+        return_route_intent: RETURN_ROUTE,
+      },
+    },
+    {
+      name: 'exact Site',
+      props: {
+        scopeTarget: { kind: 'site', site: 'SITE-B' },
+        exactScopeTarget: true,
+        returnRouteIntent: RETURN_ROUTE,
+      },
+      createResponse: () => json(scopeCreateResultBody(REQUEST_ID, 'site', 'SITE-B'), 201),
+      expectedBody: {
+        requested_capability: 'scope.read',
+        requested_scope_kind: 'site',
+        requested_scope_site: 'SITE-B',
+        reason: DRAFT_REASON,
+        return_route_intent: RETURN_ROUTE,
+      },
+    },
+    {
+      name: 'exact room',
+      props: {
+        scopeTarget: { kind: 'site_room', site: 'SITE-B', room: 'RB4' },
+        exactScopeTarget: true,
+        returnRouteIntent: RETURN_ROUTE,
+      },
+      createResponse: () => json(scopeCreateResultBody(REQUEST_ID, 'site_room', 'SITE-B', 'RB4'), 201),
+      expectedBody: {
+        requested_capability: 'scope.read',
+        requested_scope_kind: 'site_room',
+        requested_scope_site: 'SITE-B',
+        requested_scope_room: 'RB4',
+        reason: DRAFT_REASON,
+        return_route_intent: RETURN_ROUTE,
+      },
+    },
+    {
+      name: 'selectable room',
+      props: {
+        scopeTarget: { kind: 'site_room', site: 'SITE-B', room: 'RB4' },
+        returnRouteIntent: RETURN_ROUTE,
+      },
+      createResponse: () => json(scopeCreateResultBody(REQUEST_ID, 'site_room', 'SITE-B', 'RB4'), 201),
+      expectedBody: {
+        requested_capability: 'scope.read',
+        requested_scope_kind: 'site_room',
+        requested_scope_site: 'SITE-B',
+        requested_scope_room: 'RB4',
+        reason: DRAFT_REASON,
+        return_route_intent: RETURN_ROUTE,
+      },
+    },
+  ];
+
+  it.each(SCOPE_OPENER_CASES)(
+    'holds submit on candidate loading and failure, blocks dispatched submit, and recovers with draft on retry ($name)',
+    async ({ props, pickKindBeforeSettle, pickKindAfterRecovery, createResponse, expectedBody }) => {
+      let releaseFirstRead: (response: Response) => void = () => undefined;
+      const firstRead = new Promise<Response>((resolve) => {
+        releaseFirstRead = resolve;
+      });
+      let candidateAttempts = 0;
+      created = createResponse;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), 'http://x').pathname;
+        const method = init?.method ?? 'GET';
+        calls.push({
+          path,
+          method,
+          body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+        });
+        if (path === '/permission-requests/scope-candidates') {
+          candidateAttempts += 1;
+          if (candidateAttempts === 1) return firstRead;
+          return json(scopeCandidatesBody());
+        }
+        if (path === '/permission-requests' && method === 'POST') return created();
+        return new Response('not mocked', { status: 500 });
+      }) as typeof fetch;
+
+      const user = mount(props);
+      await user.click(screen.getByRole('button', { name: '권한 요청' }));
+      if (pickKindBeforeSettle) {
+        await choose(user, PERMISSION_SCOPE_COPY.kind, pickKindBeforeSettle);
+      }
+      await user.type(screen.getByTestId('permission-request-reason'), DRAFT_REASON);
+
+      const form = screen.getByTestId('permission-request-form');
+      const submitButton = screen.getByRole('button', { name: '요청 제출' });
+
+      expect(submitButton).toBeDisabled();
+      expect(submitButton).toHaveAccessibleDescription(PERMISSION_SCOPE_COPY.loading);
+      fireEvent.submit(form);
+      await Promise.resolve();
+      expect(posts()).toHaveLength(0);
+      expect(screen.queryByText(PERMISSION_SCOPE_COPY.kindMissing)).not.toBeInTheDocument();
+
+      releaseFirstRead(json({ error: { code: 'internal_error', message: 'failed' } }, 500));
+
+      await waitFor(() =>
+        expect(submitButton).toHaveAccessibleDescription(PERMISSION_SCOPE_COPY.loadError),
+      );
+      expect(submitButton).toBeDisabled();
+      expect(screen.getAllByText(PERMISSION_SCOPE_COPY.loadError)).toHaveLength(1);
+      const retryButtons = screen.getAllByRole('button', { name: PERMISSION_SCOPE_COPY.retry });
+      expect(retryButtons).toHaveLength(1);
+      fireEvent.submit(form);
+      await Promise.resolve();
+      expect(posts()).toHaveLength(0);
+      expect(screen.queryByText(PERMISSION_SCOPE_COPY.kindMissing)).not.toBeInTheDocument();
+
+      const retryButton = retryButtons[0];
+      if (!retryButton) throw new Error('expected inline retry button');
+      await user.click(retryButton);
+
+      await waitFor(() => expect(submitButton).toBeEnabled());
+      expect(candidateReads()).toHaveLength(2);
+      expect(screen.getByTestId('permission-request-reason')).toHaveValue(DRAFT_REASON);
+      expect(screen.queryByRole('button', { name: PERMISSION_SCOPE_COPY.retry })).not.toBeInTheDocument();
+
+      if (pickKindAfterRecovery) {
+        await user.click(submitButton);
+        expect(await screen.findByRole('alert')).toHaveTextContent(PERMISSION_SCOPE_COPY.kindMissing);
+        expect(posts()).toHaveLength(0);
+        await choose(user, PERMISSION_SCOPE_COPY.kind, pickKindAfterRecovery);
+      }
+
+      await user.click(submitButton);
+      await waitFor(() => expect(posts()).toHaveLength(1));
+      expect(posts()[0]?.body).toEqual(expectedBody);
+    },
+  );
+
+  it.each<{
+    name: string;
+    props: RequestAccessButtonProps;
+    pickKind?: string;
+  }>([
+    {
+      name: 'Site-wide (covered SITE-C)',
+      props: { scopeTarget: { kind: 'site', site: 'SITE-C' }, returnRouteIntent: RETURN_ROUTE },
+      pickKind: PERMISSION_SCOPE_COPY.kindSite,
+    },
+    {
+      name: 'exact Site (covered SITE-C)',
+      props: {
+        scopeTarget: { kind: 'site', site: 'SITE-C' },
+        exactScopeTarget: true,
+        returnRouteIntent: RETURN_ROUTE,
+      },
+    },
+    {
+      name: 'exact room (covered SITE-A RA1)',
+      props: {
+        scopeTarget: { kind: 'site_room', site: 'SITE-A', room: 'RA1' },
+        exactScopeTarget: true,
+        returnRouteIntent: RETURN_ROUTE,
+      },
+    },
+    {
+      name: 'selectable room (covered SITE-C RC1)',
+      props: {
+        scopeTarget: { kind: 'site_room', site: 'SITE-C', room: 'RC1' },
+        returnRouteIntent: RETURN_ROUTE,
+      },
+    },
+  ])(
+    'pins the settled unavailable reason and blocks dispatched submit ($name)',
+    async ({ props, pickKind }) => {
+      const user = mount(props);
+      await user.click(screen.getByRole('button', { name: '권한 요청' }));
+      if (pickKind) {
+        await choose(user, PERMISSION_SCOPE_COPY.kind, pickKind);
+      }
+      await user.type(screen.getByTestId('permission-request-reason'), '이미 보유한 범위 요청');
+
+      const submitButton = screen.getByRole('button', { name: '요청 제출' });
+      await waitFor(() =>
+        expect(submitButton).toHaveAccessibleDescription(
+          PERMISSION_REQUEST_FLOW_COPY.ko.requestUnavailable,
+        ),
+      );
+      expect(submitButton).toBeDisabled();
+      fireEvent.submit(screen.getByTestId('permission-request-form'));
+      await Promise.resolve();
+      expect(posts()).toHaveLength(0);
+    },
+  );
 });

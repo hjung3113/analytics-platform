@@ -30,7 +30,7 @@
   - 버전은 화면이 조회 데이터에서 받은 값이다. 서버가 `updated_at`이든 정수 revision이든 문자열로 내고, Kernel은 해석하지 않는다.
   - 맞지 않으면 `conflict`다. 자동 병합이나 자동 재시도는 하지 않는다(FO 03-api-contracts와 같다).
 - **비행 중 취소는 없다:** Kernel은 쓰기 요청에 해제 신호를 넘기지 않는다. 보낸 쓰기는 되돌릴 수 없다(FO triage-transport의 같은 판단). 화면이 해제되거나 세션 세대가 바뀌면, 그 호출을 기다리는 쪽만 `AbortError`로 끝난다. 다시 읽기는 그래도 일어난다.
-- **성공·충돌·모름 뒤 다시 읽기:** `ok`·`conflict`·`unknown`이면 Kernel이 `invalidates`에 든 조회를 다시 읽는다. 이전 결과는 그대로 두고 `refreshing`으로 표시하며, 결과 정체성은 바꾸지 않는다. `invalid`·`forbidden`·`not_found`·`error`는 서버 상태를 바꾸지 않았으므로 다시 읽지 않는다.
+- **성공·충돌·모름 뒤 다시 읽기:** Kernel은 `ok`·`conflict`·`unknown`과 `ActionSpec.invalidatesOnRefusal`에 지정한 `forbidden`·`not_found` 또는 지정한 필드 오류 코드를 담은 `invalid`에서 `invalidates`에 든 조회를 다시 읽는다. 이전 결과는 그대로 두고 `refreshing`으로 표시하며, 결과 정체성은 바꾸지 않는다. 선언과 일치하지 않는 거절과 `error`에서는 다시 읽지 않는다.
 - **감사·행위자는 서버 몫:** 서버가 세션 사용자와 시각을 같은 트랜잭션에서 찍는다. 입력에 행위자·시각 필드가 오면 `invalid`다(FO ADR-0012 `unexpected_field`).
 - **서버 판정 순서:** 요청 모양 → 키 형식 → 권한 → Scope → 재생 → 입력 값 → 버전 → 핸들러 → 응답. 권한·Scope를 재생보다 먼저 본다. 권한을 잃은 사용자는 같은 키로도 저장된 결과를 받지 못한다(FO ADR-0066과 같은 순서). 서버가 기록하는 것은 핸들러가 상태를 바꾼 `ok` 결과뿐이다. 그 밖의 결과는 아무것도 바꾸지 않았으므로, 같은 키로 다시 보내면 판정을 처음부터 다시 한다. 세부 순서의 원본은 [실서버 체크리스트](../integration/real-server-checklist.md)다. 계약 타입 이슈에서 그 문서에 절을 더한다.
 - **화면 쪽 길:** 이 저장소의 메뉴는 Kernel 훅 `useMenuAction(spec)`(`{ ready, pending, run }`)을 쓴다. 모듈은 호스트 포트의 선택 기능 `write`(`host.act(spec, input, { expectedVersion })`)를 쓴다. `write`는 [ADR-0053](0053-host-module-contract-v1.md)의 기능 검사에 올라탄다. `contract` 정수는 1 그대로다. `requires: ['write']`를 모르는 호스트는 등록에서 이미 거부하므로(fail closed), 더하는 것만으로 1판 모듈이 깨지지 않는다.
@@ -54,3 +54,11 @@
 ## 보충 (2026-12-02, #3431)
 
 - 바뀐 것은 «서버 판정 순서» 하나다. `authorizeAtCommit`을 선언한 동작은 핸들러와 재생 기록 뒤에 **커밋 전 판정**을 한 번 더 받는다(트랜잭션의 마지막 문장; 토큰 유효성 → 다시 읽은 역할 → 선언의 판정). 거부하면 `forbidden`(토큰은 HTTP 401)이고 쓰기와 재생 기록이 함께 되돌려진다. 이유: 핸들러가 기다린 잠금 동안 잃은 권리로 쓰기가 커밋되지 않게 하려는 것이다. 선언하지 않은 동작의 순서와 답은 그대로다. 세부는 [실서버 체크리스트](../integration/real-server-checklist.md) `menuAction` 판정 순서 9단계.
+
+## 보충 (2026-12-13, #3933)
+
+상태: **Decided (2026-12-13, #3933).** 결정자: 소유자 — 추천 A안에 «ㅇㅋ 추천대로». 거절 뒤 다시 읽을 조건은 동작마다 선택적으로 선언하고 기본값은 유지한다.
+
+- 바뀐 것은 «성공·충돌·모름 뒤 다시 읽기»다. `ActionSpec.invalidatesOnRefusal`의 `outcomes`에 `forbidden`·`not_found`를, `codes`에 조회가 오래되었음을 나타내는 `invalid` 필드 오류 코드를 지정할 수 있다. Kernel은 일치하는 답에서 `invalidates`를 다시 읽는다. 화면이 해제되거나 세션 세대가 바뀐 뒤에도 Provider에 갱신을 알린다.
+- 서버 상태가 쓰기로 바뀌지 않아도 권한·대상·판이 바뀌었다는 답은 현재 조회를 다시 확인할 근거가 된다. `invalid` 전체는 선택할 수 없다. 입력 오류까지 다시 읽으면 수정할 서랍 영역이 로딩 중에 가려져 초점이 빠질 수 있다. `error`도 다시 읽기 조건으로 쓰지 않는다.
+- 선언하지 않은 동작은 그대로다. 이 옵션은 클라이언트에서만 쓰며, 서버 요청과 선언 스냅샷 및 digest는 그대로다.

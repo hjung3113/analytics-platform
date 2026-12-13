@@ -168,7 +168,7 @@ POST /api/v1/log-explorer/export   { investigationId | sampleSet, query, range, 
 | 결함 | 결함 객체의 수신 서비스 | `EvidenceRef` → 결함 근거 참조 | **수신 객체가 아직 없음**(lifecycle 결함·재검증은 P3). 수신 인터페이스만 정하고 연결은 객체가 생길 때(질문 상태: 팀장에게 올림) |
 
 - 받는 쪽은 `EvidenceRef`의 `fileSha256`이 `sample_set`(Round) 또는 탐색이 알린 값(지식 초안)과 다르면 `hash_mismatch` 경고를 붙여 저장하고, 원본이 없으면 `unresolved`로 둔다(지식 초안은 거절). 가짜 근거로 대체하지 않는다. 받는 쪽은 Source를 모르므로 `unresolved` 판정은 탐색이 `sourceResolved`로 알린다.
-- 지식 초안 UI 구현됨 #1474c: 소유자 컨펌 A안(한 대화상자·새 초안/내 초안에 덧붙이기 두 탭). 전달 전 위치 확인, 제외·해시 불일치 표시, 소유 대상·제목·관찰 사실, 20개 한도, 작성 중 닫기 확인과 버전 충돌 안내. 권한이 없으면 메뉴에 비활성 이유를 보인다. Source 연결 전에는 전달을 막는다.
+- 지식 초안 UI 구현됨 #1474c: 소유자 컨펌 A안(한 대화상자·새 초안/내 초안에 덧붙이기 두 탭). 전달 전 위치 확인, 제외·해시 불일치 표시, 소유 대상·제목·관찰 사실, 20개 한도, 작성 중 닫기 확인과 버전 충돌 안내. 권한이 없으면 메뉴에 비활성 이유를 보인다. Source 연결 전에는 전달을 막는다. 지식 초안으로 넘기기의 소유 모델 검색이 0건이면 개발 건 등록을 안내한다. 입력한 내용이 있으면 이동하기 전에 초안을 버릴지 확인하며, 전달 결과를 기다리거나 재시도해야 할 때는 등록 동작을 숨긴다.
 - 탐색 액션 구현됨 #1474: `logExplorer.evidenceHandoff`([api/log-explorer.md](../../../architecture/platform-api/api/log-explorer.md) «Evidence handoff»). 결함 대상은 `target: not_available`.
 - 같은 요청 재전송은 `idempotencyKey`로 한 번만 반영한다. 받는 쪽 거절(권한·동시성)은 조사 상태를 바꾸지 않는다.
 - 토큰 호출도 가능하지만 받는 쪽 capability(예: 지식 초안 제출)가 토큰에 있어야 하고, 지식 발행·승인 등 고위험 동작은 이 경로에 없다([#1198](https://github.com/hjung3113/analytics-platform/issues/1198): AI/Validator는 Draft 제출 전용).
@@ -187,13 +187,12 @@ POST /api/v1/log-explorer/export   { investigationId | sampleSet, query, range, 
 
 ```text
 log-dev
-├─ logModels (기존)       모델 목록 · 검증 실행 요청
-└─ logAnalysis (신설)     「로그 분석」
+└─ logAnalysis            로그 분석
    ├─ 로그 탐색           log-explorer       /log/explorer                     [Analysis Workspace, 신규]
    └─ (navHidden)         log-explorer-view  /log/explorer/:investigationId
 ```
 
-- 새 **화면**은 1개이고(목록은 진입 서랍/선택기로 흡수) 새 **그룹**은 1개다. 메뉴 패키지는 `menus/log-dev/log-analysis`(`@ap/menu-log-analysis`)로 `pnpm gen:menu`를 쓴다. 그룹 순서는 `logModels` 뒤.
+- 로그 탐색은 `menus/log-dev/log-analysis`(`@ap/menu-log-analysis`)가 소유한다. 로그 분석은 지식 허브 아래에 둔다([ADR-0065](../../../adr/0065-log-dev-and-improvement-spaces-work-queue-first.md)).
 - 소유자가 신규 3화면(탐색 1 + 데이터셋 2, [log-test-datasets](https://github.com/hjung3113/analytics-platform/pull/1458))을 승인했다(2026-11-07).
 - 시각이 바뀌므로 구현 전 `?variant=` 2–3안을 아티팩트로 컨펌받는다(시퀀스 SDK 조각 시안은 §6.6).
 - Round 상세의 «원본/시퀀스» 탭은 `log-lifecycle` 화면(노드 f)의 탭 슬롯에 `LogInvestigationView`를 꽂는다. Sequence를 별도 메뉴로 분리하는 재검토 조건은 §9.

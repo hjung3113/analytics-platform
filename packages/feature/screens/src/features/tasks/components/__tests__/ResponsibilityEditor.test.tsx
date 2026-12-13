@@ -1,4 +1,8 @@
 import { resolveActors } from '../../../../lib/api';
+import { listTaskAssigneeCandidates } from '../../../../lib/api/actors';
+import { ApiError } from '../../../../lib/api/types';
+import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
+import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +11,17 @@ import { ResponsibilityEditor } from '../ResponsibilityEditor';
 const actorId = '10000000-0000-4000-8000-000000000001';
 const teamId = '20000000-0000-4000-8000-000000000002';
 const developerId = '30000000-0000-4000-8000-000000000003';
+const target = {
+  workspaceId: '90000000-0000-4000-8000-000000000009',
+  managedSystemId: '40000000-0000-4000-8000-000000000004',
+};
+const developer = {
+  id: developerId,
+  display_name: '개발자',
+  email: 'dev@example.test',
+  role_level: 'developer',
+  actor_type: 'internal_member',
+} as const;
 const toastSuccess = vi.hoisted(() => vi.fn());
 
 vi.mock('sonner', () => ({ toast: { success: toastSuccess } }));
@@ -19,29 +34,9 @@ vi.mock('../../../../lib/api', () => ({
 // The editor imports the module path; forward at call time to the barrel fake above.
 vi.mock('../../../../lib/api/actors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/actors')>()),
+  listTaskAssigneeCandidates: vi.fn(async () => [developer]),
   resolveActors: (...args: Parameters<typeof resolveActors>) => resolveActors(...args),
 }));
-vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({
-    actors: [
-      {
-        id: actorId,
-        display_name: '레거시 운영자',
-        email: 'legacy@example.test',
-        role_level: 'admin',
-        actor_type: 'system',
-      },
-      {
-        id: developerId,
-        display_name: '개발자',
-        email: 'dev@example.test',
-        role_level: 'developer',
-        actor_type: 'internal_member',
-      },
-    ],
-  }),
-}));
-
 function renderEditor(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(['home-pending-task-requests', actorId], { items: [] });
@@ -65,6 +60,7 @@ describe('ResponsibilityEditor', () => {
       const save = vi.fn(async () => {});
       renderEditor(
         <ResponsibilityEditor
+          {...target}
           actorId={null}
           teamId={null}
           canEdit
@@ -77,7 +73,7 @@ describe('ResponsibilityEditor', () => {
       fireEvent.click(screen.getByRole('combobox', { name: '배정 방식' }));
       fireEvent.click(await screen.findByRole('option', { name: mode }));
       if (actor) {
-        fireEvent.click(screen.getByRole('combobox', { name: '담당 사용자' }));
+        fireEvent.click(await screen.findByRole('combobox', { name: '담당 사용자' }));
         fireEvent.click(await screen.findByRole('option', { name: '개발자' }));
       }
       if (team) {
@@ -92,9 +88,10 @@ describe('ResponsibilityEditor', () => {
     },
   );
 
-  it('keeps the system identity out of the eligible Actor picker but keeps a current value selectable', async () => {
+  it('shows an ineligible current Actor in the field and excludes it from the options', async () => {
     renderEditor(
       <ResponsibilityEditor
+        {...target}
         actorId={actorId}
         teamId={null}
         canEdit
@@ -105,13 +102,12 @@ describe('ResponsibilityEditor', () => {
     expect(await screen.findByText('레거시 운영자')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '배정 수정' }));
     await waitFor(() => expect(screen.getByRole('combobox', { name: '배정 방식' })).toHaveFocus());
-    fireEvent.click(screen.getByRole('combobox', { name: '배정 방식' }));
-    fireEvent.click(screen.getByRole('option', { name: '사용자 지정' }));
-    fireEvent.click(await screen.findByRole('combobox', { name: '담당 사용자' }));
+    const picker = await screen.findByRole('combobox', { name: '담당 사용자' });
+    expect(picker).toHaveTextContent('레거시 운영자 · 지정할 수 없음');
+    expect(screen.getByRole('button', { name: '배정 저장' })).toBeDisabled();
+    fireEvent.click(picker);
     expect(await screen.findByRole('option', { name: '개발자' })).toBeInTheDocument();
-    // The system Actor is offered only as a disabled current value, never as a candidate.
-    const fallback = screen.getByRole('option', { name: /레거시 운영자 · 지정할 수 없음/ });
-    expect(fallback).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('option', { name: /레거시 운영자/ })).not.toBeInTheDocument();
     // The raw ID input is gone.
     expect(screen.queryByRole('textbox', { name: '사용자 ID' })).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: '팀 ID' })).not.toBeInTheDocument();
@@ -120,6 +116,7 @@ describe('ResponsibilityEditor', () => {
   it('cancels on Escape and returns focus to 배정 수정', async () => {
     renderEditor(
       <ResponsibilityEditor
+        {...target}
         actorId={null}
         teamId={null}
         canEdit
@@ -140,6 +137,7 @@ describe('ResponsibilityEditor', () => {
     render(
       <QueryClientProvider client={client}>
         <ResponsibilityEditor
+          {...target}
           actorId={null}
           teamId={null}
           canEdit
@@ -160,11 +158,67 @@ describe('ResponsibilityEditor', () => {
     await screen.findByRole('alert');
     expect(screen.getByRole('combobox', { name: '팀 선택' })).toBeInTheDocument();
   });
+
+  it.each([
+    ['담당자', 'assignee_actor_id'],
+    ['배정된 검토자', 'assigned_reviewer_actor_id'],
+  ])('refreshes %s choices after the selected Developer loses eligibility', async (label, field) => {
+    const replacement = { ...developer, id: actorId, display_name: '다른 개발자' };
+    vi.mocked(listTaskAssigneeCandidates).mockResolvedValueOnce([developer]).mockResolvedValueOnce([replacement]);
+    const save = vi.fn().mockRejectedValueOnce(
+      new ApiError(422, {
+        code: 'validation.failed',
+        message: 'invalid responsibility',
+        detail: { fields: [{ path: [field], code: 'ineligible_actor' }] },
+      }),
+    );
+    renderEditor(
+      <ResponsibilityEditor {...target} actorId={null} teamId={null} canEdit label={label} onSave={save} />,
+    );
+    openActorMode();
+    fireEvent.click(await screen.findByRole('combobox', { name: '담당 사용자' }));
+    fireEvent.click(await screen.findByRole('option', { name: developer.display_name }));
+    fireEvent.click(screen.getByRole('button', { name: '배정 저장' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(RESPONSIBILITY_COPY.ineligibleForSystem);
+    expect(screen.getByRole('button', { name: '배정 저장' })).toBeDisabled();
+    fireEvent.click(await screen.findByRole('combobox', { name: '담당 사용자' }));
+    expect(screen.queryByRole('option', { name: developer.display_name })).not.toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: replacement.display_name })).toBeInTheDocument();
+  });
+
+  it('offers retry after a failed lookup and prevents saving an unchecked Actor', async () => {
+    vi.mocked(listTaskAssigneeCandidates).mockRejectedValueOnce(new Error('read failed'));
+    renderEditor(
+      <ResponsibilityEditor
+        {...target}
+        actorId={developerId}
+        teamId={null}
+        canEdit
+        label="담당자"
+        onSave={vi.fn(async () => {})}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '배정 수정' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(TASK_REQUEST_COPY.assigneesLoadFailed);
+    expect(screen.queryByRole('combobox', { name: '담당 사용자' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '배정 저장' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: TASK_REQUEST_COPY.retry }));
+    expect(await screen.findByRole('combobox', { name: '담당 사용자' })).toHaveTextContent(developer.display_name);
+    expect(screen.getByRole('button', { name: '배정 저장' })).toBeEnabled();
+  });
 });
+
+function openActorMode() {
+  fireEvent.click(screen.getByRole('button', { name: '배정 수정' }));
+  fireEvent.click(screen.getByRole('combobox', { name: '배정 방식' }));
+  fireEvent.click(screen.getByRole('option', { name: '사용자 지정' }));
+}
 
 it.each(['담당자', '배정된 검토자'])('marks a resolved team in %s detail', async (label) => {
   renderEditor(
     <ResponsibilityEditor
+      {...target}
       actorId={null}
       teamId={teamId}
       canEdit={false}
@@ -178,6 +232,7 @@ it.each(['담당자', '배정된 검토자'])('marks a resolved team in %s detai
 it('explains team mode with no candidates instead of offering an empty picker', async () => {
   renderEditor(
     <ResponsibilityEditor
+      {...target}
       actorId={null}
       teamId={null}
       canEdit
@@ -196,6 +251,7 @@ it('explains team mode with no candidates instead of offering an empty picker', 
 it('ignores null candidates defensively when opening team mode', async () => {
   renderEditor(
     <ResponsibilityEditor
+      {...target}
       actorId={null}
       teamId={teamId}
       canEdit
@@ -212,7 +268,7 @@ it('ignores null candidates defensively when opening team mode', async () => {
 it('returns focus on cancel without saving', async () => {
   const save = vi.fn(async () => {});
   renderEditor(
-    <ResponsibilityEditor actorId={null} teamId={null} canEdit label="담당자" onSave={save} />,
+    <ResponsibilityEditor {...target} actorId={null} teamId={null} canEdit label="담당자" onSave={save} />,
   );
   fireEvent.click(screen.getByRole('button', { name: '배정 수정' }));
   fireEvent.click(screen.getByRole('button', { name: '취소' }));

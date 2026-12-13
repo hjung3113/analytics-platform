@@ -9,6 +9,8 @@ import {
   stubSessionService,
   transportApp,
 } from '../../../test-support/platform-route-stubs.js';
+import { eqvContribution } from '../../eqv/index.js';
+import { createMenuDispatchRegistry, type MenuDispatchRegistry } from '../../menu-dispatch/index.js';
 import { menuQueryRoutes } from '../routes.js';
 
 let app: FastifyInstance | undefined;
@@ -17,7 +19,7 @@ afterEach(async () => {
   app = undefined;
 });
 
-async function build(rows: unknown[] = [], workspaceId = WORKSPACE) {
+async function build(rows: unknown[] = [], workspaceId = WORKSPACE, registry?: MenuDispatchRegistry) {
   const stub = stubDb(rows);
   const instance = await transportApp(async (scoped) => {
     await scoped.register(menuQueryRoutes, {
@@ -27,6 +29,7 @@ async function build(rows: unknown[] = [], workspaceId = WORKSPACE) {
       workspaceId: WORKSPACE,
       db: stub.db,
       now: () => new Date('2026-10-29T00:00:00Z'),
+      ...(registry ? { registry } : {}),
     });
   }, null);
   app = instance;
@@ -139,5 +142,28 @@ describe('POST /api/v1/menu-query (served: home.notices)', () => {
     });
     expect(res.statusCode).toBe(404);
     expect(res.json()).not.toMatchObject({ code: 'not_found', message: 'route not found' });
+  });
+
+  it.each([
+    ['unimplemented replay context read', 'eqv.topview-context', 'endpoint_not_implemented'],
+    ['unimplemented replay events read', 'eqv.topview-events', 'endpoint_not_implemented'],
+    ['unknown typo endpoint', 'eqv.topview-typo', 'Unknown endpoint'],
+  ])('answers %s with HTTP 200 error envelope and distinct wire message without reading the DB (#4035 C4)', async (_name, endpoint, message) => {
+    const stub = stubDb([]);
+    const registry = createMenuDispatchRegistry([
+      eqvContribution({
+        db: stub.db,
+        checkService: stubCheckService(false),
+        knowledgeLookup: { getModel: async () => null, getVendor: async () => null },
+        uploads: { readUnlinkedUpload: async () => null },
+      }),
+    ]);
+    const { app: instance, reads } = await build([], WORKSPACE, registry);
+    const res = await send(instance, { endpoint, context: {}, params: {} });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json()).toMatchObject({ outcome: 'error', data: null, message });
+    expect(reads()).toBe(0);
+    expect(stub.reads()).toBe(0);
   });
 });

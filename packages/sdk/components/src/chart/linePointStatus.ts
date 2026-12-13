@@ -19,6 +19,7 @@ const STATUS_OPACITY = 0.8; // ECharts scatter's normal opacity, also inherited 
 /** Scatter overlays render even when the underlying line has showSymbol:false. */
 export function lineStatusSeries(i: ChartOptionInput, statuses: ReadonlyMap<string, ChartStatus>, highlightedValues: ReadonlySet<string>, takenSeriesIds: Set<string>): ScatterSeriesOption[] {
   if (i.horizontal || (!statuses.size && !highlightedValues.size)) return [];
+  const exact = new Set(i.exactPointOutline ? i.selectedPointKeys : undefined);
   const surface = token('surface-card');
   const positive: number[] = [], negative: number[] = [], latest: number[] = [];
   return i.displayed.flatMap((s, n) => {
@@ -36,8 +37,9 @@ export function lineStatusSeries(i: ChartOptionInput, statuses: ReadonlyMap<stri
           totals[index] = latest[index] = stackedY;
         }
       }
-      const status = statuses.get(chartPointKey({ seriesId: s.id, x }));
-      const highlighted = highlightedValues.has(x);
+      const key = chartPointKey({ seriesId: s.id, x });
+      const status = statuses.get(key);
+      const highlighted = highlightedValues.has(x) || (status !== undefined && exact.has(key));
       if (!status && !highlighted) return [];
       const value: [string | number, number] = [i.xType === 'time' ? toMs(x) : x, stackedY];
       if (highlighted) highlights.push(value);

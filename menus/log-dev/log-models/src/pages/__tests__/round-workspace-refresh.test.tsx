@@ -25,7 +25,7 @@ const projectId = '14470000-0000-4000-8000-000000000101';
 afterEach(cleanup);
 
 it.each([
-  'requestCreate', 'itemDecide', 'gateDecide', 'roundOpen', 'projectMaterialAttach', 'projectMaterialDelete', 'roundLogFileDelete',
+  'requestCreate', 'itemDecide', 'gateDecide', 'roundOpen', 'roundClose', 'projectMaterialAttach', 'projectMaterialDelete', 'roundLogFileDelete',
 ])('refreshes the mounted workspace after %s', async name => {
   let version = '1';
   const session = testSession(['platform:view', 'console:access', ...permissions]);

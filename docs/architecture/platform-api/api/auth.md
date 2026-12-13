@@ -97,8 +97,16 @@ returns only actors in that session's workspace, ordered by `display_name ASC,
 id ASC`. Existing callers may omit `actorType` to retain the complete list.
 Optional `actorType=internal_member|system` restricts the list to that type;
 other values return HTTP 422 `validation.failed` with `detail.fields`.
-The filter adds no capability gate or administrative authority. Service-token
+The type filter alone adds no capability gate or administrative authority. Service-token
 issuance remains admin-only under the [token contract](#api-tokens-adr-0116-v0-provisional--the-format-and-codes-may-change-without-compatibility).
+
+Optional `taskAssigneeManagedSystemId=<uuid>` restricts this list to internal
+Actors eligible for explicit [Task conversion assignment](tasks.md#task-conversion-contract)
+on that Managed System. The requester must have Task-conversion authority on
+the target. An unknown, foreign-workspace or unauthorized target returns the
+same HTTP 404 `not_found.record` response. A malformed UUID returns HTTP 422
+`validation.failed`. When supplied together, both actor filters apply. Scoped
+responses are sent with `Cache-Control: no-store`.
 
 The response is `{ actors: [{ id, display_name, email, role_level, actor_type }] }`.
 `actor_type` is `internal_member` or `system`; `role_level` remains

@@ -8,10 +8,7 @@ import { ListStateMessage } from '../../../components/ListStateMessage';
 import { PermissionGroupCatalog } from './PermissionGroupCatalog';
 import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
 import { submitMoreInfoPermissionRequestBatch } from '../../../lib/api/permission-groups';
-import {
-  PermissionScopeTargetFields,
-  scopeTargetMissing,
-} from '../../../components/PermissionScopeTargetFields';
+import { PermissionScopeTargetFields, evaluateScopeTarget } from '../../../components/PermissionScopeTargetFields';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { useMeBridge } from '../../../lib/api/me';
@@ -26,7 +23,7 @@ import {
   permissionRequestsMineKey,
   withdrawPermissionRequest,
 } from '../../../lib/api/permission-requests';
-import { permissionScopeCandidatesKey } from '../../../lib/api/permission-scope-candidates';
+import { permissionScopeCandidatesKey, usePermissionScopeCandidates } from '../../../lib/api/permission-scope-candidates';
 import { fetchManagedSystems } from '../../../lib/api/registry-reads';
 import { ApiError } from '../../../lib/api/types';
 import { rejectedPermissionItem } from '../../../lib/api/permission-batch-error';
@@ -138,6 +135,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const [scopeRoom, setScopeRoom] = React.useState('');
   const scopeKind: PermissionScopeTargetKind | null = targetKind === 'capability' ? null : targetKind;
   const isScope = scopeKind !== null;
+  const scopeCandidates = usePermissionScopeCandidates(isScope);
   const [selection, setSelection] = React.useState<CapabilitySelection | null>(null);
   const requiresScreenRole = (capability: string) =>
     isRoleLevel(roleLevel) && !grantOpensScreensFor(capability, roleLevel);
@@ -263,19 +261,24 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     if (sent) capabilityRef.current?.focus();
   }, [sent]);
 
-  const scopeMissing = scopeKind === null ? null : scopeTargetMissing({ kind: scopeKind, site: scopeSite, room: scopeRoom });
+  const scopeState = scopeKind ? evaluateScopeTarget(scopeCandidates, { kind: scopeKind, site: scopeSite, room: scopeRoom }, 'request') : null;
+  const scopeUnavailable = scopeState !== null && ['loading', 'error', 'no-sites', 'no-rooms'].includes(scopeState.kind);
   const validation = {
     capability: !isScope && capabilities.length === 0 ? COPY.capabilityMissing : '',
     system: !isScope && (systemMissing || noSystemsAvailable) ? COPY.managedSystemMissing : '',
-    site: scopeMissing === 'site' ? PERMISSION_SCOPE_COPY.siteMissing : '',
-    room: scopeMissing === 'room' ? PERMISSION_SCOPE_COPY.roomMissing : '',
-    reason: trimmedReason === '' ? COPY.reasonMissing : '',
+    site: scopeState?.kind === 'missing-site' ? scopeState.notice : '',
+    room: scopeState?.kind === 'missing-room' ? scopeState.notice : '',
+    reason: !scopeUnavailable && trimmedReason === '' ? COPY.reasonMissing : '',
   };
   const openerSystemCapabilities = (linkedGroup?.origin?.capabilities ?? initialCapabilities).filter(takesManagedSystem);
   const openerDefaultsToWorkspace = openerSystemCapabilities.length > 0 &&
     openerSystemCapabilities.every(capability => managedSystemScope(capability) === 'optional');
   const openerSystem = initialSystem?.id ?? (openerDefaultsToWorkspace ? WORKSPACE_WIDE : '');
   const openerActive = submittedKind === null;
+  let disabledReason: string | { describedBy: string } | undefined;
+  if (overLimit) disabledReason = { describedBy: limitMessageId };
+  else if (scopeUnavailable) disabledReason = { describedBy: 'permission-request-scope-status' };
+  else disabledReason = Object.values(validation).find(Boolean);
   const surface = useFormSurface({
     values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, site: scopeSite, room: scopeRoom, reason },
     defaults: {
@@ -295,7 +298,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       setManagedSystemId(null);
       setRequestReturnTo(returnTo);
     },
-    disabledReason: overLimit ? { describedBy: limitMessageId } : Object.values(validation).find(Boolean),
+    disabledReason,
     validate: () => validation,
     onSubmitAttempt: () => {
       setBatchError(null);

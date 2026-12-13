@@ -15,14 +15,14 @@ export const logModelsPeople = [{ userId: DEVELOPER.id, displayName: DEVELOPER.d
 /** The people this menu's mock names actors from (`personRef`): the one mock list plus the fixtures' own people. */
 export const LIFECYCLE_PEOPLE = [...MOCK_PEOPLE, ...logModelsPeople];
 const at = '2026-11-07T00:30:00Z', sha = 'a'.repeat(64);
-export const models: Model[] = [
-  { id: fixtureId(1), code: 'ETCH-300', name: '식각 모델', vendorName: '한빛설비', vendorId: fixtureId(11), processes: [{ id: fixtureId(21), name: '식각' }], updatedAt: at, validation: 'incomplete', pendingRequests: 0, gateDecision: null, project: { projectId: PROJECT_ID, stage: 'alpha', latestRound: { id: ROUND_ID, seq: 3, status: 'open' } } },
-  { id: fixtureId(2), code: 'CLEAN-90', name: '세정 모델', vendorName: '다온장비', vendorId: fixtureId(12), processes: [{ id: fixtureId(22), name: '세정' }], updatedAt: at, validation: 'none', pendingRequests: 0, gateDecision: null, project: null },
+export type CatalogModel = Omit<Model, 'project' | 'validation' | 'pendingRequests' | 'gateDecision'>;
+export const models: CatalogModel[] = [
+  { id: fixtureId(1), code: 'ETCH-300', name: '식각 모델', vendorName: '한빛설비', vendorId: fixtureId(11), processes: [{ id: fixtureId(21), name: '식각' }], updatedAt: at },
+  { id: fixtureId(2), code: 'CLEAN-90', name: '세정 모델', vendorName: '다온장비', vendorId: fixtureId(12), processes: [{ id: fixtureId(22), name: '세정' }], updatedAt: at },
   // This project-free model shares its id with the log-knowledge catalog's A-100 fixture (v1.0 and v2.0).
   {
     id: '00000003-0000-4000-8000-000000000008', code: 'A-100', name: 'Alpha 100', vendorName: 'Alpha Semicap',
     vendorId: '00000001-0000-4000-8000-000000000001', processes: [], updatedAt: at,
-    validation: 'none', pendingRequests: 0, gateDecision: null, project: null,
   },
 ];
 type RoundOwner = { readonly ownerModelId: string; readonly ownerSoftwareId: string | null };
@@ -46,7 +46,7 @@ export const excerpts: { ruleResultId: string; evidenceIndex: number; body: stri
 /** The per-Source-owner right `lifecycle.excerpt.read`: the mock roles holding it. A `viewer` session sees every row of that owner as `no_permission`. */
 export const excerptReaders: Record<string, readonly string[]> = { 'synthetic-team': ['engineer', 'admin'] };
 export const events: (ProjectEvent & { projectId: string })[] = [{ id: fixtureId(601), projectId: PROJECT_ID, kind: 'created', actor: { ...DEVELOPER }, at, before: null, after: { stage: 'registered' }, reason: null }];
-models.push({ ...structuredClone(models[0]!), id: fixtureId(3), code: 'CMP-120', name: '연마 모델', processes: [], validation: 'none', pendingRequests: 0, project: { projectId: fixtureId(102), stage: 'cancelled', latestRound: null } });
+models.push({ ...structuredClone(models[0]!), id: fixtureId(3), code: 'CMP-120', name: '연마 모델', processes: [] });
 models[0]!.processes.push({ id: fixtureId(23), name: '박막' });
 projects.push({ ...structuredClone(projects[0]!), id: fixtureId(102), modelId: fixtureId(3), softwareId: null, model: { code: 'CMP-120', name: '연마 모델', vendorName: '한빛설비' }, stage: 'cancelled', nextStages: [], reopenTo: 'alpha', gateTarget: null, openRound: null });
 /** A second completed request exercises independent opinion reads with neutral synthetic values. */
@@ -91,7 +91,7 @@ export function resetLifecycle() { projectMaterialReaders.clear(); roundOwnerRea
 /** Each conformance request gets independent targets; no successful write consumes another test's baseline row. */
 export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; cancelledRequest?: boolean; unclaimedProfile?: string; materialReaders?: readonly RoleId[]; roundOwnerReaders?: readonly RoleId[] } = {}) {
   const modelId = crypto.randomUUID(), projectId = crypto.randomUUID(), roundId = crypto.randomUUID(), requestId = crypto.randomUUID();
-  const m = { ...structuredClone(models[0]!), id: modelId, code: `SYNTH-${modelId.slice(0, 8)}`, project: options.withoutProject ? null : { projectId, stage: options.cancelled ? 'cancelled' : 'alpha', latestRound: null }, validation: 'none', pendingRequests: 0 };
+  const m = { ...structuredClone(models[0]!), id: modelId, code: `SYNTH-${modelId.slice(0, 8)}` };
   models.push(m);
   if (options.withoutProject) return { modelId, projectId, roundId, requestId };
   const p = { ...structuredClone(projects[0]!), id: projectId, modelId, softwareId: null, version: '1', stage: options.cancelled ? 'cancelled' : 'alpha', nextStages: options.cancelled ? [] : ['beta', 'cancelled'], reopenTo: options.cancelled ? 'alpha' : null, gateTarget: options.cancelled ? null : 'beta', gate: { latest: null }, openRound: options.noOpenRound || options.cancelled ? null : { id: roundId, seq: 1 } };

@@ -71,6 +71,9 @@ export type QueryShape =
     }
   | { ok: false; message: string };
 
+/** Structured `outcome: 'error'` code for a menu endpoint intentionally not implemented on this server. */
+export const ENDPOINT_NOT_IMPLEMENTED_CODE = 'endpoint_not_implemented';
+
 const fail = (message: string): QueryShape => ({ ok: false, message });
 
 /** Steps 1–2: request shape, then the endpoint's own params value check. DB-free. */
@@ -83,10 +86,13 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   ) {
     return fail('Malformed menu query');
   }
-  const declaration =
-    typeof body.endpoint === 'string' ? registry.endpoint(body.endpoint) : undefined;
-  if (!declaration) return fail('Unknown endpoint');
+  const endpointId = typeof body.endpoint === 'string' ? body.endpoint : undefined;
+  const declaration = endpointId !== undefined ? registry.endpoint(endpointId) : undefined;
+  if (!declaration) {
+    return fail(endpointId !== undefined && registry.isUnimplementedEndpoint?.(endpointId) ? ENDPOINT_NOT_IMPLEMENTED_CODE : 'Unknown endpoint');
+  }
   const { spec } = declaration;
+
 
   const { context, params } = body;
   if (!isPlain(context)) return fail(`${spec.id}: context must be an object`);

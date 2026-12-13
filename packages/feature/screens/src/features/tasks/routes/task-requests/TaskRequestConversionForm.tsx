@@ -1,7 +1,6 @@
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { MILESTONE_LABEL, RESPONSIBILITY_COPY, TASK_MILESTONE_COPY } from '../../../../lib/copy/tasks';
-import type { WorkspaceActor } from '../../../../lib/cross-system/useWorkspaceActors';
 import { shortId } from '../../../../lib/identity';
 import type { TaskPriority } from '@ap/feature-shared';
 import {
@@ -35,17 +34,108 @@ function CandidateTeamOptions({ ids, names }: { ids: readonly string[]; names: N
   ));
 }
 
+function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionResult }) {
+  const { assigneeCandidates } = conversion;
+  const [retryStarted, setRetryStarted] = React.useState(false);
+  const [open, setOpen] = React.useState(false);
+  const retryButton = React.useRef<HTMLButtonElement>(null);
+  const picker = React.useRef<HTMLButtonElement>(null);
+  const lookupErrorId = React.useId();
+  const ready = assigneeCandidates.kind === 'ready';
+  const failed = assigneeCandidates.kind === 'error';
+  const loading = assigneeCandidates.kind === 'loading';
+  const canShowPicker = ready || (loading && assigneeCandidates.hasCachedResult && !retryStarted);
+  const [hasShownPicker, setHasShownPicker] = React.useState(canShowPicker);
+  const showPicker = hasShownPicker || canShowPicker;
+
+  if (canShowPicker && !hasShownPicker) setHasShownPicker(true);
+  if (!ready && open) setOpen(false);
+
+  React.useLayoutEffect(() => {
+    if (!retryStarted || assigneeCandidates.kind !== 'ready') return;
+    // Retry stays mounted until the picker is available, so focus can move directly between them.
+    if (retryButton.current === retryButton.current?.ownerDocument.activeElement) {
+      picker.current?.focus();
+    }
+    setRetryStarted(false);
+  }, [assigneeCandidates.kind, retryStarted]);
+
+  return (
+    <>
+      <output className={loading && !showPicker ? 'text-xs text-text-muted' : 'sr-only'}>
+        {loading ? TASK_REQUEST_COPY.assigneesLoading : null}
+      </output>
+      {showPicker && (
+        <Select
+          open={ready && open}
+          onOpenChange={(next) => setOpen(ready && next)}
+          value={ready ? conversion.assigneeId || NO_SELECTION : ''}
+          onValueChange={(value) => {
+            if (ready) conversion.setAssigneeId(value === NO_SELECTION ? '' : value);
+          }}
+        >
+          <SelectTrigger
+            ref={picker}
+            aria-label={RESPONSIBILITY_COPY.actor}
+            aria-disabled={!ready || undefined}
+            aria-busy={loading || undefined}
+            aria-describedby={failed ? lookupErrorId : undefined}
+          >
+            <SelectValue placeholder={loading ? TASK_REQUEST_COPY.assigneesLoading : RESPONSIBILITY_COPY.selectActor} />
+          </SelectTrigger>
+          {ready && (
+            <SelectContent>
+              <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
+              {assigneeCandidates.actors.map((actor) => (
+                <SelectItem key={actor.id} value={actor.id}>
+                  {actor.display_name}
+                </SelectItem>
+              ))}
+              {conversion.assigneeSelectionUnavailable && conversion.assigneeId !== '' && (
+                <SelectItem value={conversion.assigneeId} disabled>
+                  확인할 수 없음
+                </SelectItem>
+              )}
+            </SelectContent>
+          )}
+        </Select>
+      )}
+      {(failed || retryStarted) && (
+        <div className="flex items-center gap-2">
+          {failed && (
+            <p id={lookupErrorId} role="alert" className="text-xs text-accent-danger">
+              {TASK_REQUEST_COPY.assigneesLoadFailed}
+            </p>
+          )}
+          <Button
+            ref={retryButton}
+            type="button"
+            size="sm"
+            aria-disabled={!failed || undefined}
+            aria-busy={loading || undefined}
+            onClick={() => {
+              if (!failed) return;
+              setRetryStarted(true);
+              assigneeCandidates.retry();
+            }}
+          >
+            {TASK_REQUEST_COPY.retry}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function TaskRequestConversionForm({
   conversion,
   teamCandidates,
   names,
-  eligibleActors,
 }: {
   conversion: UseTaskRequestConversionResult;
   /** Team ids already known in context (Managed System defaults, queue teams). */
   teamCandidates: readonly string[];
   names: NameMaps;
-  eligibleActors: readonly WorkspaceActor[];
 }) {
   const ime = useImeEnterGuard();
   React.useEffect(() => {
@@ -158,33 +248,17 @@ export function TaskRequestConversionForm({
         {conversion.responsibilityMode === 'automatic' && (
           <p className="text-xs text-text-muted">{TASK_REQUEST_COPY.automaticNote}</p>
         )}
-        {conversion.responsibilityMode === 'actor' && (
-          <Select
-            value={conversion.assigneeId || NO_SELECTION}
-            onValueChange={(value) => conversion.setAssigneeId(value === NO_SELECTION ? '' : value)}
-          >
-            <SelectTrigger aria-label={RESPONSIBILITY_COPY.actor}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
-              {eligibleActors.map((actor) => (
-                <SelectItem key={actor.id} value={actor.id}>
-                  {actor.display_name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-        {conversion.responsibilityMode === 'actor' && conversion.assigneeError !== null && (
-          <p
-            role="alert"
-            className="text-xs text-accent-danger"
-            data-testid="task-request-convert-assignee-error"
-          >
-            {conversion.assigneeError}
-          </p>
-        )}
+        {conversion.responsibilityMode === 'actor' && <AssigneePicker conversion={conversion} />}
+        {conversion.responsibilityMode === 'actor' &&
+          (conversion.assigneeError !== null || conversion.assigneeSelectionUnavailable) && (
+            <p
+              role="alert"
+              className="text-xs text-accent-danger"
+              data-testid="task-request-convert-assignee-error"
+            >
+              {conversion.assigneeError ?? RESPONSIBILITY_COPY.ineligibleForSystem}
+            </p>
+          )}
         {conversion.responsibilityMode === 'team' && (
           <Select
             value={conversion.teamId || NO_SELECTION}

@@ -65,6 +65,17 @@ describe('canonical path and legacy aliases', () => {
     expect(registry.safeReturnTo(value)).toBeNull();
   });
 
+  it.each([
+    '/mars/metric-detail/%5Cother?v=1',
+    '/mars/metric-detail/%2F%2Fother?v=1',
+    '/mars/catalog?v=1&q=raw\\value',
+    '/mars/catalog?v=1&q=raw//value',
+    '/mars/catalog?v=1&q=raw#value',
+    '/mars/catalog?v=1&q=%ED%A0%80',
+  ])('safeReturnTo rejects invalid path or query syntax in %s', value => {
+    expect(registry.safeReturnTo(value)).toBeNull();
+  });
+
   it('keeps a menu path already equal to its canonical path without an alias', () => {
     const r = createRegistry({ ...base, menus: [menu('catalog', '/mars/catalog', { primary: true })] });
     expect(r.menuById('catalog').aliases).toBeUndefined();

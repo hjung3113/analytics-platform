@@ -116,7 +116,16 @@ export function useChartInstanceSelectionOutput(key: string | undefined, instanc
   const configured = use(AnalysisSelectionInstancesContext);
   const platform = usePlatformOptional();
   const screen = useWriteScreen(platform?.route ?? null);
-  if (use(LentPanelPlatformContext) !== null || !configured || configured.store !== screen?.analysisSelectionAvailability
+  if (use(LentPanelPlatformContext) !== null) {
+    const lent = use(LentPanelOutputsContext);
+    const receiver = lent?.receiver.route?.menu.id;
+    if (key === undefined || !lent?.keys.has(key) || receiver === undefined) return;
+    const binding = lent.receiver.registry.lentPanels(receiver).find(entry => entry.binding.source === lent.writerId);
+    const selection = binding?.source.outputs.find(output => output.key === key)?.selection;
+    // The selection hook maps the source key to the receiving key at the write boundary.
+    return selection && { key, shape: selection.shape, dimension: selection.dimension };
+  }
+  if (!configured || configured.store !== screen?.analysisSelectionAvailability
     || key === undefined || instanceId === undefined) return;
   const outputKey = chartInstanceOutput(configured.graph, key, instanceId);
   if (outputKey !== undefined) {
@@ -188,7 +197,7 @@ export type AnalysisSelectionOutputOptions = {
 };
 
 /** Reads and writes a declared analysis selection through the menu page key (ADR-0175). */
-export function useAnalysisSelectionOutput(panelId: string, key: string, options?: AnalysisSelectionOutputOptions) {
+export function useAnalysisSelectionOutput(panelId: string, key: string, options?: AnalysisSelectionOutputOptions): SelectionOutputState {
   return useSelectionOutput(usePlatform(), { panelId, key }, options);
 }
 
@@ -197,13 +206,20 @@ export function useOptionalAnalysisSelectionOutput(output: { panelId: string; ke
   return useSelectionOutput(usePlatformOptional(), output, options);
 }
 
-function useSelectionOutput(sourcePlatform: MenuPlatform | null, sourceOutput: { panelId: string; key: string } | undefined, options?: AnalysisSelectionOutputOptions): {
+type SelectionOutputState = {
   selection: AnalysisSelection | null;
   select: (next: AnalysisSelection | null) => boolean;
   /** Whether readers of this source see the supplied availability (or its withdrawal). */
   availabilityCurrent: boolean;
   /** Whether a chip for this output is currently hovered or focused. First writer only. */
   highlighted: boolean;
+};
+
+type SelectionWriteResult = 'rejected' | 'accepted' | 'written';
+
+function useSelectionOutput(sourcePlatform: MenuPlatform | null, sourceOutput: { panelId: string; key: string } | undefined, options?: AnalysisSelectionOutputOptions): SelectionOutputState & {
+  /** Distinguishes a write completed in this gesture from other accepted proposals. */
+  selectWithResult: (next: AnalysisSelection | null) => SelectionWriteResult;
 } {
   // A lent panel's bound output writes the receiver's key as the lent writer, through a setPage limited to that key (#2763).
   const lent = use(LentPanelOutputsContext);
@@ -240,7 +256,7 @@ function useSelectionOutput(sourcePlatform: MenuPlatform | null, sourceOutput: {
   const highlightScreen = isSource && options?.subscribeHighlight !== false ? screen : null;
   const highlighted = useSelectionHighlight(highlightScreen, address, hoveredKey => hoveredKey === key && selection !== null);
   if (!chart && output && route && !channel?.writers.some(writer => writer.panelId === panelId)) throw new RangeError(`Panel "${panelId}" does not declare analysis selection output "${key}"`);
-  return { selection, availabilityCurrent, highlighted, select(next) {
+  const select = (next: AnalysisSelection | null, onWritten?: () => void) => {
     if (key === undefined || !rendered || !setPage || alive?.() === false) return false;
     if (chart && store?.graph()?.chartChannels?.get(key) !== channel) return false;
     const current = screen?.pageParamsNow(key);
@@ -251,9 +267,20 @@ function useSelectionOutput(sourcePlatform: MenuPlatform | null, sourceOutput: {
     const holds = (values: readonly string[]) => normalized === null ? values.length === 0 : sameSelection(parseAnalysisSelection(channel.shape, values), normalized);
     // Skip only when both the rendered and the latest proposed address hold it, so a board pane can resend an unaccepted proposal.
     if (holds(current) && holds(rendered)) return true;
-    setPage({ [key]: normalized ? param : null });
+    const patch = { [key]: normalized ? param : null };
+    if (onWritten) setPage(patch, { onWritten });
+    else setPage(patch);
     return true;
-  } };
+  };
+  return {
+    selection, availabilityCurrent, highlighted, select: next => select(next),
+    selectWithResult(next) {
+      let written = false;
+      const accepted = select(next, () => { written = true; });
+      if (written) return 'written';
+      return accepted ? 'accepted' : 'rejected';
+    },
+  };
 }
 
 export type AppliedAnalysisSelection = {

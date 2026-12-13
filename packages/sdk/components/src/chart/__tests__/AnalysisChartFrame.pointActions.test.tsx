@@ -84,6 +84,28 @@ describe('point-dependent pointActions (#690n)', () => {
   });
 });
 
+describe('restored point picker', () => {
+  it.each(['plot Enter', 'toolbar'])('activates a surviving restored point through %s after hiding the picked series', async via => {
+    const onActivate = vi.fn();
+    const restored = JSON.stringify(['b', 'R2']);
+    mount({ markSelection: { pointKeys: [restored], onChange: vi.fn() },
+      pointActivation: { on: 'dblclick', onActivate }, horizontal: { activeCategory: 'R2' } });
+    await screen.findByRole('img');
+    expect((picker() as HTMLSelectElement).value).toBe(restored);
+    choose('R2');
+    expect((picker() as HTMLSelectElement).value).toBe(JSON.stringify(['a', 'R2']));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'A (s)' }));
+    expect.soft((picker() as HTMLSelectElement).value).toBe(restored);
+    if (via === 'toolbar') fireEvent.click(screen.getByRole('button', { name: '선택 지점 실행' }));
+    else {
+      const plot = screen.getByRole('group', { name: '차트 지점' });
+      plot.focus();
+      fireEvent.keyDown(plot, { key: 'Enter' });
+    }
+    expect(onActivate).toHaveBeenCalledWith({ x: 'R2', seriesId: 'b', value: 2 });
+  });
+});
+
 describe('legend={false} (#690n)', () => {
   it('draws the legend and its checkboxes by default', async () => {
     mount();

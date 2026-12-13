@@ -208,6 +208,8 @@ export const catalogMessages = {
   import: { ko: '가져오기', en: 'Import' },
   importTitle: { ko: '작성 중인 내용이 사라집니다. 가져오기로 갈까요?', en: 'Your unsaved input will be lost. Go to import?' },
   importMessage: { ko: '가져오기로 가면 입력한 내용을 되찾을 수 없습니다.', en: 'If you go to import, you cannot recover what you typed.' },
+  projectRegistrationDenied: { ko: '개발 건 등록 권한이 없습니다.', en: 'You do not have permission to register a project.' },
+  projectRegistrationUnavailable: { ko: '지금은 개발 건 등록 화면을 열 수 없습니다.', en: 'The project registration screen is unavailable.' },
   importConfirm: { ko: '가져오기로 이동', en: 'Go to import' },
   fieldName: { active: commonMessages.status, vendorId: commonMessages.vendor, processes: commonMessages.process, modelId: commonMessages.model } as Record<string, Text>,
   searchPlaceholder: (noun: string): Text => ({ ko: `${noun} 코드·이름 검색`, en: `Search ${lowerFirst(noun)} code or name` }),

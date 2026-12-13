@@ -3,9 +3,9 @@ import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import type { ActionResult, FieldError, Text } from '@ap/contracts';
 import { useI18n, useMenuAction, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
-import { Button, Callout, Input, RadioGroup, RadioGroupItem, Textarea, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
+import { Button, Callout, FieldLabel, FormField, Input, RadioGroup, RadioGroupItem, Textarea, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { ITEM_LIMITS, ITEM_TYPE_CODES, itemCreate, itemDerive, itemRevise, type ItemDetail, type ItemTypeCode, type ItemWriteResult } from '../../endpoints';
-import { EvidenceEditor, Field, closeGuardCopy, OwnerPicker, useCloseGuard, useDirtyReport } from './ItemFormParts';
+import { EvidenceEditor, closeGuardCopy, OwnerPicker, useCloseGuard, useDirtyReport } from './ItemFormParts';
 import { SubjectPicker } from './ItemSubjects';
 import { ItemRelations } from './ItemRelations';
 import { relationInputs, relationRowsOf, validateRelations } from './itemRelationModel';
@@ -135,7 +135,6 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
     setForm(f => ({ ...f, ...patch }));
   };
   const err = (key: string) => errors[key];
-  const describedBy = (key: string) => (err(key) ? `${uid}-${key}-error` : undefined);
 
   const goToItem = (data: ItemWriteResult | null) => {
     if (data) navigate(linkTo('log-knowledge-item', { params: { itemId: data.id } }));
@@ -202,38 +201,40 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
       {tx(itemMessages.editsLatestRevision(target.viewedRevisionNo, latest))}
     </Callout>}
     {target.mode === 'revise'
-      ? <Field id={`${uid}-owner`} label={tx(itemMessages.ownerTarget)} hint={tx(itemMessages.ownerFixed)}><p id={`${uid}-owner`} className="text-sm">{ownerLine(target.detail.item.owner, lang)}</p></Field>
+      ? <FormField id={`${uid}-owner`} label={tx(itemMessages.ownerTarget)} hint={tx(itemMessages.ownerFixed)}>{control => <p id={control.id} className="text-sm">{ownerLine(target.detail.item.owner, lang)}</p>}</FormField>
       : <OwnerPicker uid={uid} form={form} onChange={set} error={err('owner')} />}
-    <Field id={`${uid}-typeCode`} label={tx(itemMessages.type)} required error={err('typeCode')}>
-      <RadioGroup appearance="segmented" aria-label={tx(itemMessages.type)} value={form.typeCode} onValueChange={next => set({ typeCode: next as ItemTypeCode })}>
+    <div className="grid content-start gap-1.5">
+      <FieldLabel id={`${uid}-typeCode-label`} required requiredMark="text" requiredText={t('requiredMark')}>{tx(itemMessages.type)}</FieldLabel>
+      <RadioGroup appearance="segmented" aria-label={tx(itemMessages.type)} aria-describedby={err('typeCode') ? `${uid}-typeCode-error` : undefined} value={form.typeCode} onValueChange={next => set({ typeCode: next as ItemTypeCode })}>
         {ITEM_TYPE_CODES.map(code => <RadioGroupItem key={code} appearance="segmented" value={code}>{itemTypeText(code, lang)}</RadioGroupItem>)}
       </RadioGroup>
-    </Field>
-    <Field id={`${uid}-title`} label={tx(itemMessages.title)} required error={err('title')}>
-      <Input id={`${uid}-title`} value={form.title} onChange={e => set({ title: e.target.value })} aria-invalid={err('title') !== undefined} aria-describedby={describedBy('title')} />
-    </Field>
-    <Field id={`${uid}-observation`} label={tx(itemMessages.observation)} error={err('observation')} hint={tx(itemMessages.observationHelp)}>
-      <Textarea id={`${uid}-observation`} value={form.observation} onChange={e => set({ observation: e.target.value })} aria-invalid={err('observation') !== undefined} aria-describedby={describedBy('observation')} />
-    </Field>
-    <Field id={`${uid}-expected`} label={tx(itemMessages.expected)} error={err('expected')}>
-      <Textarea id={`${uid}-expected`} value={form.expected} onChange={e => set({ expected: e.target.value })} aria-invalid={err('expected') !== undefined} aria-describedby={describedBy('expected')} />
-    </Field>
-    <div data-kind="opinion" className="grid gap-1.5 rounded-md border border-dashed border-border-strong bg-surface-sunken p-3">
-      <Field id={`${uid}-analysisOpinion`} label={tx(itemMessages.analysisOpinion)} badge={tx(itemMessages.opinion)} error={err('analysisOpinion')}>
-        <Textarea id={`${uid}-analysisOpinion`} value={form.analysisOpinion} onChange={e => set({ analysisOpinion: e.target.value })} aria-invalid={err('analysisOpinion') !== undefined} aria-describedby={describedBy('analysisOpinion')} />
-      </Field>
+      {err('typeCode') && <p id={`${uid}-typeCode-error`} className="text-xs text-text-danger-label break-keep">{err('typeCode')}</p>}
     </div>
-    <Field id={`${uid}-improvement`} label={tx(itemMessages.improvement)} error={err('improvement')}>
-      <Textarea id={`${uid}-improvement`} value={form.improvement} onChange={e => set({ improvement: e.target.value })} aria-invalid={err('improvement') !== undefined} aria-describedby={describedBy('improvement')} />
-    </Field>
+    <FormField id={`${uid}-title`} label={tx(itemMessages.title)} required requiredMark="text" requiredText={t('requiredMark')} error={err('title')}>
+      {control => <Input {...control} value={form.title} onChange={e => set({ title: e.target.value })} />}
+    </FormField>
+    <FormField id={`${uid}-observation`} label={tx(itemMessages.observation)} error={err('observation')} hint={tx(itemMessages.observationHelp)}>
+      {control => <Textarea {...control} value={form.observation} onChange={e => set({ observation: e.target.value })} />}
+    </FormField>
+    <FormField id={`${uid}-expected`} label={tx(itemMessages.expected)} error={err('expected')}>
+      {control => <Textarea {...control} value={form.expected} onChange={e => set({ expected: e.target.value })} />}
+    </FormField>
+    <div data-kind="opinion" className="grid gap-1.5 rounded-md border border-dashed border-border-strong bg-surface-sunken p-3">
+      <FormField id={`${uid}-analysisOpinion`} label={<>{tx(itemMessages.analysisOpinion)}<span className="ml-1.5 rounded-sm border border-border-default px-1 text-tiny font-normal text-text-muted">{tx(itemMessages.opinion)}</span></>} error={err('analysisOpinion')}>
+        {control => <Textarea {...control} value={form.analysisOpinion} onChange={e => set({ analysisOpinion: e.target.value })} />}
+      </FormField>
+    </div>
+    <FormField id={`${uid}-improvement`} label={tx(itemMessages.improvement)} error={err('improvement')}>
+      {control => <Textarea {...control} value={form.improvement} onChange={e => set({ improvement: e.target.value })} />}
+    </FormField>
     {target.mode === 'derive'
       ? <p className="rounded-md bg-surface-sunken p-3 text-sm text-text-secondary">{tx(itemMessages.deriveEvidence)}</p>
       : <div className="grid gap-1.5"><h3 className="text-sm font-medium text-text-primary">{tx(itemMessages.evidencePointers)}</h3><EvidenceEditor uid={uid} rows={form.evidence} onChange={evidence => set({ evidence })} errors={errors} /></div>}
     {target.mode !== 'derive' && <ItemRelations modelId={ownerModelId} softwareId={target.mode === 'revise' ? target.detail.item.owner.softwareId : form.ownerKind === 'software' ? form.softwareId || undefined : undefined} rows={relations} onChange={setRelations} errors={errors} disabled={busy} />}
     {target.mode !== 'derive' && <><SubjectPicker subjects={target.mode === 'revise' ? target.detail.subjects : undefined} modelId={ownerModelId} picks={picks} onChange={setPicks} disabled={busy} />{errors['subjects'] && <p role="alert" className="text-sm text-text-danger-label">{errors['subjects']}</p>}</>}
-    {target.mode === 'revise' && <Field id={`${uid}-changeNote`} label={tx(itemMessages.changeReason)} required error={err('changeNote')} hint={tx(itemMessages.changeNoteHint(ITEM_LIMITS.changeNote))}>
-      <Input id={`${uid}-changeNote`} value={form.changeNote} onChange={e => set({ changeNote: e.target.value })} aria-invalid={err('changeNote') !== undefined} aria-describedby={describedBy('changeNote')} />
-    </Field>}
+    {target.mode === 'revise' && <FormField id={`${uid}-changeNote`} label={tx(itemMessages.changeReason)} required requiredMark="text" requiredText={t('requiredMark')} error={err('changeNote')} hint={tx(itemMessages.changeNoteHint(ITEM_LIMITS.changeNote))}>
+      {control => <Input {...control} value={form.changeNote} onChange={e => set({ changeNote: e.target.value })} />}
+    </FormField>}
     <div className="sticky bottom-0 z-10 -mx-5 mt-auto flex items-center justify-end gap-2 border-t border-border-subtle bg-surface-detail px-5 py-3">
       <Button type="button" variant="secondary" onClick={guard.request}>{t('cancel')}</Button>
       <Button type="submit" disabled={busy || banner?.kind === 'conflict'}>{busy ? tx(commonMessages.saving) : target.mode === 'revise' ? tx(itemMessages.saveRevision) : target.mode === 'derive' ? tx(itemMessages.createRelated) : tx(itemMessages.register)}</Button>

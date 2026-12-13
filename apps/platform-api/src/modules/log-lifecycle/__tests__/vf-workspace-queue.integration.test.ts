@@ -493,6 +493,23 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF Workspace queues via
     capture(`my-queue-after-${kind}-acl-revocation`, 'vfMyQueue', queueParams, hiddenQueue);
   });
 
+  it.each(['model', 'software'] as const)('returns stored check ids only for rows visible through %s ACL and decide permission', async kind => {
+    const visible = await owner();
+    const hidden = await owner('Private SW');
+    const noDecide = await person(`check-ids-without-grant-${kind}`);
+    await publish(visible, [{ itemId: 'same-item', checkIds: ['visible-first', 'visible-second'] }]);
+    await publish(hidden, [{ itemId: 'same-item', checkIds: ['private-rule'] }]);
+
+    expect(page(await query('vfMyQueue')).total).toBe(2);
+    await deny(kind, kind === 'model' ? hidden.modelId : defined(hidden.softwareId));
+    const answer = await query('vfMyQueue');
+    expect(page(answer)).toMatchObject({
+      total: 1, rows: [{ requestId: visible.requestId, itemId: 'same-item', checkIds: ['visible-first', 'visible-second'] }],
+    });
+    expect(JSON.stringify(answer)).not.toContain('private-rule');
+    expect(await query('vfMyQueue', {}, noDecide.headers)).toMatchObject(forbidden);
+  });
+
   it('binds the personal queue cursor to its Actor, page size and first-page expiry', async () => {
     const target = await owner();
     await publish(target, ['waiting-a', 'waiting-b', 'waiting-c'].map(itemId => ({ itemId })));

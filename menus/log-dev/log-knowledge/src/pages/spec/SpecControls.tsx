@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useI18n, type Lang } from '@ap/kernel';
 import type { FieldError, Text } from '@ap/contracts';
-import { Button, FieldLabel, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
+import { Button, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { commonMessages, specMessages } from '../../messages';
 
 export function useSpecWords() {
@@ -70,18 +70,17 @@ export function specFieldErrors(errors: readonly FieldError[], route: FieldRoute
   return { fields: Object.fromEntries([...controls].map(control => [control, cut(lines[control] ?? [], totals[control]).join('\n')])), rest: cut(rest, restTotal) };
 }
 export function SpecSelect({ label, value, options, onChange, disabled, hideLabel = false, width = 'full' }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void; disabled?: boolean; hideLabel?: boolean; width?: 'full' | 'content' }) {
-  return <div className="grid min-w-0 gap-1 text-sm">{!hideLabel && <span className="text-text-secondary">{label}</span>}<Select value={value} onValueChange={onChange} disabled={disabled}>
+  return <div className="grid min-w-0 content-start gap-1 text-sm">{!hideLabel && <span className="text-text-secondary">{label}</span>}<Select value={value} onValueChange={onChange} disabled={disabled}>
     <SelectTrigger aria-label={label} className={width === 'content' ? 'w-auto min-w-0' : 'w-full min-w-0'}><SelectValue /></SelectTrigger><SelectContent>{options.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
   </Select></div>;
 }
 export function SpecField({ id, label, value, onChange, multiline = false, disabled = false, hint, error, required = false, requiredText }: { id: string; label: string; value: string; onChange: (value: string) => void; multiline?: boolean; disabled?: boolean; hint?: ReactNode; error?: string; required?: boolean; requiredText?: string }) {
-  const hintId = hint !== undefined && !error ? `${id}-hint` : undefined, errorId = error !== undefined ? `${id}-error` : undefined;
-  const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
-  const props = { id, value, disabled, onChange: (e: { target: { value: string } }) => onChange(e.target.value), 'aria-describedby': describedBy, ...(error ? { 'aria-invalid': true } : {}), ...(required ? { 'aria-required': true } : {}) };
-  return <div className="grid gap-1.5"><FieldLabel htmlFor={id} required={required} requiredMark="text" requiredText={requiredText}>{label}</FieldLabel>{multiline ? <Textarea {...props} /> : <Input {...props} />}
-    {error && <p id={errorId} className="whitespace-pre-line text-xs text-text-danger-label">{error}</p>}
-    {hint && <p id={hintId} className="text-xs text-text-muted">{hint}</p>}
-  </div>;
+  return <FormField id={id} label={label} required={required} requiredMark="text" {...(requiredText !== undefined ? { requiredText } : {})} hint={hint} error={error ? <span className="whitespace-pre-line">{error}</span> : undefined}>
+    {control => {
+      const props = { ...control, value, disabled, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
+      return multiline ? <Textarea {...props} /> : <Input {...props} />;
+    }}
+  </FormField>;
 }
 export function Pager({ page, size, total, onChange }: { page: number; size: number; total: number; onChange: (page: number) => void }) {
   const { tx } = useI18n();

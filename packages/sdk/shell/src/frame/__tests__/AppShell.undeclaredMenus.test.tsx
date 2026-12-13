@@ -13,7 +13,7 @@ const registry = () => createRegistry({
   spaces: [testSpace({ homeMenuId: 'fixture-home' })],
   groups: [{ id: groupId('fixture-space'), space: spaceId('mars'), label: { ko: '공간', en: 'Space' }, icon: House }],
   permissions: [menuPermission('fixture:view')],
-  menus: [menu('fixture-home', { primary: true }), menu('fixture-hidden', { permission: menuPermission('fixture:view') }), menu('fixture-last')],
+  menus: [menu('fixture-home', { primary: true }), menu('fixture-hidden', { permission: menuPermission('fixture:view') }), menu('fixture-last'), menu('fixture-sidebar-hidden', { sidebarHidden: true, permission: menuPermission('fixture:view') })],
 });
 const LISTED: readonly UndeclaredMenu[] = [{ menuId: 'fixture-hidden', permission: 'fixture:view' }];
 const slot = (list: readonly UndeclaredMenu[]): PlatformSlots => ({ undeclaredMenus: { Read: ({ children }: { children: (l: readonly UndeclaredMenu[]) => ReactNode }) => <>{children(list)}</> } });
@@ -52,6 +52,12 @@ describe('undeclared menu rows (#1846)', { timeout: 15_000 }, () => {
     fireEvent.click(hidden);
     fireEvent.keyDown(hidden, { key: 'Enter' });
     expect(window.location.pathname).toBe(before);
+  });
+
+  it('keeps a sidebar-hidden menu out of the operator placeholder rows', () => {
+    mount(slot([...LISTED, { menuId: 'fixture-sidebar-hidden', permission: 'fixture:view' }]));
+    expect(row()).toBeInTheDocument();
+    expect(within(sidebar()).queryByRole('link', { name: /fixture-sidebar-hidden/ })).toBeNull();
   });
 
   it('shows the reason and permission key on keyboard focus', async () => {

@@ -8,8 +8,9 @@ import {
   MODEL_SORT_IDS, PROCESS_SORT_IDS, SOFTWARE_SORT_IDS, VENDOR_SORT_IDS, modelFilterSpecs, modelsEndpoint, processFilterSpecs, processesEndpoint,
   softwareFilterSpecs, softwareVersionsEndpoint, vendorFilterSpecs, vendorsEndpoint, type CatalogPageParams, type ModelRow, type ProcessRow, type VendorRow,
 } from '../endpoints';
-import { childLink, chosenIds, isRowMuted, softwareSummary, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
+import { modelSearchResult, childLink, chosenIds, isRowMuted, softwareSummary, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
 import { catalogMessages as c, commonMessages as k, TAB_LABEL_TEXT } from '../messages';
+import { MissingModelRegistration } from './MissingModelRegistration';
 import { toOption, type NamedCatalogRow, type Option, type useCatalogOptions } from './useCatalogOptions';
 
 /**
@@ -138,12 +139,12 @@ export function CatalogTable({ kind, q, focus, rowsRef, options, labels, remembe
     if (response.outcome === 'ok' && response.data) {
       for (const row of response.data.rows) rowsRef.current.set(row.id, row);
     }
-    return response;
+    return modelSearchResult(response, kind === 'model' && q.trim() !== '');
   };
   return <PlatformDataTable<CatalogRow>
     title={tx(k.list(tabLabel))} ariaLabel={tx(k.list(tabLabel))} columns={columns} getRowId={r => r.id}
     filterKey={q} preferenceKey={`log-knowledge-catalog:${kind}:v1`} activeRowId={focus} pageSize={25} urlState={urlState}
-    loadPage={loadPage} search={searchInput} pageControls={importAction} filterFields={fields} isRowMuted={isRowMuted} {...(cacheKey ? { cacheKey } : {})}
+    additionalEmptyAction={kind === 'model' && q.trim() ? <MissingModelRegistration /> : undefined} loadPage={loadPage} search={searchInput} pageControls={importAction} filterFields={fields} isRowMuted={isRowMuted} {...(cacheKey ? { cacheKey } : {})}
     rowAction={(r, { compact }) => <RowAction compact={compact} icon={PanelRight} label={tx(c.editCode(r.code))} text={tx(c.edit)} onClick={() => setPage({ focus: r.id })} />}
   />;
 }

@@ -6,6 +6,7 @@
 // `.strict()`) so additive backend fields never break older clients.
 
 import { z } from 'zod';
+import { surveyResponseStateSchema } from './results.js';
 
 export const surveyTypeSchema = z.enum(['discovery', 'validation', 'outcome']);
 export type SurveyType = z.infer<typeof surveyTypeSchema>;
@@ -72,6 +73,8 @@ export type SurveyDto = z.infer<typeof surveyDtoSchema>;
  */
 export const surveyDetailDtoSchema = surveyDtoSchema.extend({
   questions: z.array(surveyQuestionDtoSchema),
+  // A newer availability state can use neutral copy while the detail stays readable.
+  result_availability: surveyResponseStateSchema.optional().catch(undefined),
 });
 export type SurveyDetailDto = z.infer<typeof surveyDetailDtoSchema>;
 

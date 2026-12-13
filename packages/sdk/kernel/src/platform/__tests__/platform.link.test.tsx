@@ -219,6 +219,25 @@ describe('cross-menu analysis selection carry (#2735)', () => {
     };
   }
 
+  it('records an object link and its carried range when the return address contains an exact point mark', () => {
+    const { result } = trackCarries();
+    const point = JSON.stringify(['Chuck', 'SYNTH001']);
+    const mark = JSON.stringify([JSON.stringify(['moduleMotions']), 'point', point]);
+    act(() => result.current.host.setPage({ picked: ['SYNTH001'], period: '09-24/09-24', private: mark }));
+    const departure = result.current.host.url;
+    const [link] = result.current.host.objectSelectionLinks({ kind: 'equipment', id: 'SYNTH001' }, { returnTo: true, objectOutput: 'picked' });
+    if (link?.kind !== 'link') throw new Error('expected an object selection link');
+    expect(query(link.href).get('object')).toBe('SYNTH001');
+    expect(query(link.href).get('window')).toBe('09-24/09-24');
+    expect(query(link.href).get('returnTo')).toBe(departure);
+    act(() => { result.current.host.navigate(link.href, { carryProof: link.proof }); });
+    expect(result.current.host.returnOrigin()).toMatchObject({ accepted: true, recorded: true, href: departure });
+    expect(result.current.chips.find(chip => chip.key === 'window')?.arrival?.origin?.menuLabel.en).toBe('selection-source');
+    act(() => { result.current.host.navigate(result.current.host.returnOrigin().href); });
+    expect(result.current.host.pageParam('private')).toBe(mark);
+    expect(result.current.host.pageParam('period')).toBe('09-24/09-24');
+  });
+
   it.each(['carried', 'object', 'changed object', 'explicit', 'manual'])('adds chip origin only for serialized carries (%s)', kind => {
     const { result, arrival } = trackCarries();
     const { host } = result.current;

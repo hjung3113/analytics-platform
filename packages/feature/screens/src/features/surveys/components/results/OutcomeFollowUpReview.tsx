@@ -156,6 +156,7 @@ function OutcomeFollowUpDetail({
   results,
   resultsError,
   resultsLoading,
+  resultsRetryAction,
   onClose,
   setDecisionNotice,
   renderDetail,
@@ -165,6 +166,7 @@ function OutcomeFollowUpDetail({
   results?: SurveyResultDto | undefined;
   resultsError: boolean;
   resultsLoading: boolean;
+  resultsRetryAction: ReactNode;
   onClose: (responseId: string) => void;
   setDecisionNotice: (notice: string | null) => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
@@ -282,6 +284,14 @@ function OutcomeFollowUpDetail({
         </section>
       </div>
       <footer className="flex flex-wrap gap-2 border-t border-border-subtle p-4">
+        {resultsError && (
+          <div className="flex w-full flex-wrap items-center gap-2">
+            <p className="text-sm text-text-danger" role="alert">
+              승인된 발췌를 불러오지 못했습니다.
+            </p>
+            {resultsRetryAction}
+          </div>
+        )}
         {actions.map((action) => {
           if (action.availability === 'blocked_requestable') {
             return action.requestable_permission ? (
@@ -318,11 +328,7 @@ function OutcomeFollowUpDetail({
                 </Button>
                 {resultsLoading ? (
                   <p className="text-sm text-text-muted">승인된 발췌를 불러오는 중…</p>
-                ) : resultsError ? (
-                  <p className="text-sm text-text-danger" role="alert">
-                    승인된 발췌를 불러오지 못했습니다.
-                  </p>
-                ) : excerptsUnavailable ? (
+                ) : !resultsError && excerptsUnavailable ? (
                   <p className="text-sm text-text-muted">
                     접근 가능한 응답에 승인된 발췌가 없습니다.
                   </p>
@@ -461,6 +467,7 @@ export function OutcomeFollowUpReview({
   results,
   resultsError = false,
   resultsLoading = false,
+  resultsRetryAction,
   selection,
   renderDetail,
 }: {
@@ -469,6 +476,7 @@ export function OutcomeFollowUpReview({
   results?: SurveyResultDto | undefined;
   resultsError?: boolean;
   resultsLoading?: boolean;
+  resultsRetryAction?: ReactNode;
   /** Controlled mode (the platform page key): nothing auto-selects, every change goes through `onSelect`. */
   selection?: OutcomeFollowUpSelection | undefined;
   renderDetail?: ((parts: ClosableDetailParts) => ReactNode) | undefined;
@@ -580,6 +588,7 @@ export function OutcomeFollowUpReview({
         setDecisionNotice={setDecisionNotice}
         resultsError={resultsError}
         resultsLoading={resultsLoading}
+        resultsRetryAction={resultsRetryAction}
         results={results}
         survey={survey}
       />
@@ -682,10 +691,11 @@ export function OutcomeFollowUpReview({
       {/* A host that frames the parts itself (the bridge drawer) gets them in place, not through the standalone detail slot. */}
       {selectedItem && renderDetail ? detail(renderDetail) : null}
       {decisionNotice && <DecisionNotice message={decisionNotice} />}
-      {resultsError && (
-        <output className="sr-only">
-          승인된 발췌를 불러오지 못했습니다. Finding 생성을 사용할 수 없습니다.
-        </output>
+      {resultsError && !selectedItem && (
+        <div className={resultsRetryAction ? 'flex items-center gap-2 p-4 text-sm' : 'sr-only'}>
+          <output>승인된 발췌를 불러오지 못했습니다. Finding 생성을 사용할 수 없습니다.</output>
+          {resultsRetryAction}
+        </div>
       )}
     </div>
   );

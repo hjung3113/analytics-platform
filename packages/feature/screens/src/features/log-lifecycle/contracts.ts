@@ -6,7 +6,7 @@ import type { HostText } from '../../lib/host/host-text';
 
 const koOf = (map: Record<string, HostText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed'] as const;
-export const isClosedProjectStage = (stage: string) => stage === 'completed' || stage === 'cancelled';
+export { isClosedProjectStage } from '@ap/feature-shared';
 export const STAGE_TEXT: Record<string, HostText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
 export const STAGE_LABEL: Record<string, string> = koOf(STAGE_TEXT);
 const stateText = {
@@ -165,7 +165,7 @@ export type LifecycleApi = {
 };
 export type Column<T> = { id: string; header: string; size?: number; align?: 'right'; cell: (row: T) => ReactNode; sortable: false; exportValue?: (row: T) => string | number | boolean | null };
 export type TableParts<T extends { id: string }> = { title: string; hideTitle?: boolean; compact?: boolean; compactDescription?: ReactNode; embedded?: boolean; rows: T[]; columns: Column<T>[]; rowAction?: (row: T) => ReactNode; activeRowId?: string | undefined; pageControls?: ReactNode; emptyAction?: ReactNode; pagination?: ReactNode; summary?: ReactNode; preferenceKey: string; fill?: boolean; /** The read behind `rows` is in flight: the table shows its loading state instead of an empty result. */ loading?: boolean; /** Identity of the list read (filters, sort, page, subject): a change drops the previous read's rows. */ filterKey?: string };
-export type DrawerParts = { id?: string; title: ReactNode; subtitle?: ReactNode; body: ReactNode; requestClose(): void; returnFocusRef?: RefObject<HTMLElement | null> };
+export type DrawerParts = { id?: string; title: ReactNode; subtitle?: ReactNode; body: ReactNode; dirty?: boolean; requestClose(): void; returnFocusRef?: RefObject<HTMLElement | null> };
 export type PageAction = { label: string; onSelect(): void; allowed?: boolean; reason?: string };
 export type PageParts = {
   title: string;
@@ -203,6 +203,8 @@ export type VfItemDetailParts = {
   postSave?: ((detail: ReadState<VfReview>) => ReactNode) | undefined;
   /** `notice` is the host's SDK notice of the refused read, shown where the withdrawn target was. */
   onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
+  /** Closes an absent item while keeping the authorized Round list available. */
+  onMissing(): void;
   /** Localized VF link text by rule result id, from the Round's loaded rule results. */
   ruleLabels: Record<string, string>;
   onOpenRule(ruleResultId: string): void;
@@ -253,5 +255,5 @@ export type ProjectSoftwarePickerProps = {
   disabled: boolean;
   error: string | undefined;
 };
-export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
+export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string, rounds: readonly Pick<RoundWorkspace['rounds'][number], 'id' | 'seq'>[]): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
 export type ScreenProps = { RuleSetLink?(p: { ruleSetKey: string; children: ReactNode }): ReactNode; /** Approved resolver for VF apply report references (`VfReference.locator` is never a UI URL; draw no link when absent or returning null). */ resolveVfReport?(ref: VfReference): string | null; state?: Record<string, string>; /** One address write. A host calls `onWritten` once when that very write lands (also after the unsaved-edit guard's confirm), never for a write kept out («머무르기») or dropped (`@ap/kernel` `setPage` `onWritten`). */ setState?(patch: Record<string, string | undefined>, options?: { onWritten?(): void; focus?: 'page'; replace?: boolean }): void; api: LifecycleApi; ui: Presentation; canProject: boolean; canRound: boolean; canGate?: boolean; /** `lifecycle:issue-contribute`: register and comment (#1808). */ canContribute?: boolean; /** `lifecycle:issue-link`: link a rule result and its evidence to an issue. */ canLink?: boolean; actorId: string; /** Session generation for memory-only drafts (`adapter:revision:userId`, K6). */ sessionGeneration?: string; /** Workspace boundary for memory-only drafts (K6). */ workspaceId?: string; selection?: string; setSelection(id: string | undefined): void };

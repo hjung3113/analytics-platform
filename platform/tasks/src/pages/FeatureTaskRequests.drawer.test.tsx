@@ -447,6 +447,90 @@ it('refreshes the full-page record and shows the converted outcome at the same U
   expect(window.location.href).toBe(startUrl);
 });
 
+it.each([
+  { host: 'full page', focus: 'trigger' },
+  { host: 'full page', focus: 'portaled option' },
+  { host: 'drawer', focus: 'trigger' },
+  { host: 'drawer', focus: 'portaled option' },
+] as const)('keeps the $host assignee picker focused and unavailable after a failed refresh from the $focus', async ({ host, focus }) => {
+  const fetch = vi.mocked(globalThis.fetch);
+  const original = fetch.getMockImplementation()!;
+  const approved = { ...request, status: 'approved', source_type: 'voc' };
+  const actor = {
+    id: ACTOR, display_name: '전환 가능 담당자', email: 'assignee@example.test',
+    role_level: 'developer', actor_type: 'internal_member',
+  };
+  const refresh = deferred<Response>();
+  const readCandidates = vi.fn(() => refresh.promise)
+    .mockResolvedValueOnce(Response.json({ actors: [actor] }));
+  const rejection = deferred<Response>();
+  const convert = vi.fn(() => rejection.promise);
+  fetch.mockImplementation((input, init) => {
+    const url = new URL(String(input), 'http://test');
+    if (url.pathname.endsWith(`/task-requests/${REQUEST}/convert`)) return convert();
+    if (url.pathname.endsWith(`/task-requests/${REQUEST}`)) return Promise.resolve(Response.json(approved));
+    if (url.pathname.endsWith('/task-requests')) {
+      return Promise.resolve(Response.json({ items: [approved], page: { has_more: false } }));
+    }
+    if (url.pathname.endsWith('/actors') && url.searchParams.get('taskAssigneeManagedSystemId') === SYSTEM) {
+      return readCandidates();
+    }
+    return original(input, init);
+  });
+
+  const detailPage = host === 'full page' ? '&detailPage=1' : '';
+  mountAt(`/flow/task-requests?v=1&focus=${REQUEST}${detailPage}`);
+  const detail = await screen.findByRole(host === 'full page' ? 'article' : 'dialog', undefined, LAZY_MOUNT_WAIT);
+  fireEvent.click(await within(detail).findByRole('button', { name: 'Task로 전환' }));
+  fireEvent.click(within(detail).getByRole('combobox', { name: '담당자' }));
+  fireEvent.click(await screen.findByRole('option', { name: '사용자 지정' }));
+  const picker = await within(detail).findByRole('combobox', { name: '담당 사용자' });
+  await waitFor(() => expect(picker.getAttribute('aria-disabled')).toBeNull());
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole('option', { name: actor.display_name }));
+  const submit = within(detail).getByTestId<HTMLButtonElement>('task-request-convert-submit');
+  await waitFor(() => expect(submit.disabled).toBe(false));
+
+  if (focus === 'portaled option') {
+    fireEvent.click(submit);
+    await waitFor(() => expect(convert).toHaveBeenCalledTimes(1));
+    fireEvent.click(picker);
+    const option = await screen.findByRole('option', { name: actor.display_name });
+    expect(detail.contains(option)).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(option));
+  } else {
+    picker.focus();
+    expect(document.activeElement).toBe(picker);
+    window.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(readCandidates).toHaveBeenCalledTimes(2));
+  }
+
+  await act(async () => {
+    refresh.resolve(Response.json({ message: 'Synthetic lookup failure' }, { status: 500 }));
+    if (focus === 'portaled option') {
+      rejection.resolve(Response.json({
+        code: 'validation.failed', message: 'Invalid responsibility',
+        detail: { fields: [{ path: ['assignee_actor_id'], code: 'ineligible_actor' }] },
+      }, { status: 422 }));
+    }
+  });
+
+  const alert = await within(detail).findByText('담당자 후보를 불러오지 못했습니다.');
+  expect(alert.getAttribute('role')).toBe('alert');
+  expect(within(detail).getByRole('button', { name: '다시 시도' })).toBeTruthy();
+  expect(readCandidates).toHaveBeenCalledTimes(2);
+  expect(within(detail).queryByRole('combobox', { name: '담당 사용자' })).toBe(picker);
+  await waitFor(() => expect(document.activeElement).toBe(picker));
+  expect(picker.getAttribute('aria-disabled')).toBe('true');
+  expect(picker.getAttribute('aria-expanded')).toBe('false');
+  expect(picker.textContent).not.toContain(actor.display_name);
+  fireEvent.click(picker);
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(submit.disabled).toBe(true);
+  await act(async () => { fireEvent.submit(submit.form!); });
+  expect(convert).toHaveBeenCalledTimes(focus === 'portaled option' ? 1 : 0);
+});
+
 it.each(['bogus', ''])('rejects malformed detail mode before making Task reads (%s)', async detailPage => {
   mountAt(`/flow/task-requests?v=1&focus=${REQUEST}&detailPage=${detailPage}`);
   expect(await screen.findByText('주소의 detailPage 값이 올바르지 않습니다', undefined, LAZY_MOUNT_WAIT)).toBeTruthy();

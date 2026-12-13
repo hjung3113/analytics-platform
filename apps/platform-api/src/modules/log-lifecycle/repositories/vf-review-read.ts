@@ -223,6 +223,7 @@ export interface WorkspaceVfDecisionRow {
  * visibility read of a page without links (every row then reports `none`); the link state and issue id reach the wire only through `vfItemIssueLinkStates`.
  */
 export interface WorkspaceVfPendingPageRow {
+  checkIds: string[];
   item: WorkspaceVfItemClassification;
   waitingSince: Date;
   decision: WorkspaceVfDecisionRow | null;
@@ -380,9 +381,9 @@ function mapRawQueueRow(raw: RawQueueRowJson): {
   };
 }
 
-function mapRawPendingRow(raw: RawQueueRowJson): WorkspaceVfPendingPageRow {
+function mapRawPendingRow(raw: RawQueueRowJson & { checkIds: string[] }): WorkspaceVfPendingPageRow {
   const { item, decision } = mapRawQueueRow(raw);
-  return { item, waitingSince: toDate(raw.waitingSince as string), decision, hasIssueLink: raw.hasIssueLink };
+  return { item, checkIds: raw.checkIds, waitingSince: toDate(raw.waitingSince as string), decision, hasIssueLink: raw.hasIssueLink };
 }
 
 function mapRawDefectRow(raw: RawQueueRowJson): WorkspaceVfDefectPageRow {
@@ -504,6 +505,7 @@ async function readPendingItemsByKey(
     page_rows as (
       select
         ${queueItemDecisionColumnsSql},
+        i.check_ids as "checkIds",
         i.waiting_since as "waitingSince"
       from page_keys k
       join log_lifecycle.vf_review_item i
@@ -519,7 +521,7 @@ async function readPendingItemsByKey(
       coalesce((select jsonb_agg(to_jsonb(r) order by ${aggOrderBy}) from page_rows r), '[]'::jsonb) as rows
   `);
 
-  const row = result.rows[0] as unknown as { rows: RawQueueRowJson[] } | undefined;
+  const row = result.rows[0] as unknown as { rows: (RawQueueRowJson & { checkIds: string[] })[] } | undefined;
   return (row?.rows ?? []).map(mapRawPendingRow);
 }
 

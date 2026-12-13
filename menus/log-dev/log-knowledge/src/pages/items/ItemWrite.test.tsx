@@ -1012,7 +1012,7 @@ describe('a carried Item file pointer on revise (#3808 f2)', () => {
     const message = await within(drawer()).findByText(LEFT, {}, slow);
     expect(writes).toHaveLength(0);
     await waitFor(() => expect(document.activeElement).toBe(fileField()));
-    expect(fileField().getAttribute('aria-describedby')).toBe(message.id);
+    expect(fileField().getAttribute('aria-describedby')?.split(' ')).toContain(message.id);
     fireEvent.click(within(drawer()).getByRole('button', { name: '근거 1 빼기' }));
     expect(within(drawer()).queryByText(LEFT)).toBeNull();
     submit('새 리비전 저장');

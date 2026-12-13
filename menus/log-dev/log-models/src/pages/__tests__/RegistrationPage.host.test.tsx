@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type RoundWorkspace } from '@ap/contracts';
+import { groupId, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type RoundWorkspace, type UploadFileResponse } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
@@ -47,9 +47,12 @@ function ScopeControls() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen }: {
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, budgetInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen }: {
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
+  beforeUpload?: Promise<void>;
+  uploadOverride?: (name: string, key: string) => UploadFileResponse | Promise<void> | undefined;
+  budgetInspection?: boolean;
   beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
   refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean; advanceBeforeOpen?: boolean;
 } = {}) {
@@ -95,16 +98,34 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
         if (logInspectionBarrier) await logInspectionBarrier;
         const { attachmentIds } = req.params as { attachmentIds: string[] };
         if (beforeInspection) await beforeInspection(attachmentIds);
-        return ok({ rows: attachmentIds.map((id, i) => (refused || expireLogs || (refuseReducedLogs && attachmentIds.length === 2)) && i === 1
+        if (budgetInspection) {
+          const counts = attachmentIds.map(id => id === logIds[11] ? 1 : id === logIds[9] ? 99 : 100);
+          const totals = counts.map(files => ({ files, bytes: files, inflatedBytes: files }));
+          const cutoff = roundLogBudgetCutoff(totals);
+          return ok({ rows: attachmentIds.map((id, index) => index >= cutoff
+            ? roundLogRefusal(id, index, 'log_total_too_large')
+            : { ...roundLogUpload(id, logNames[logIds.indexOf(id)]!, 'a'.repeat(64), totals[index]!,
+              Array.from({ length: counts[index]! }, (_, entry) => ({
+                name: `entry-${entry + 1}.log`, sha256: 'b'.repeat(64), lineCount: 1, inflatedBytes: 1, order: entry + 1,
+              }))), ok: true, error: null }) });
+        }
+        return ok({ rows: attachmentIds.map((id, i) => (refused || (expireLogs && id === logIds[1]) || (refuseReducedLogs && id === logIds[2] && attachmentIds.length === 2)) && i === 1
           ? { attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null, error: { path: ['attachmentIds', String(i)], code: expireLogs ? 'not_found' : refusalCode } }
           : { attachmentId: id, ok: true, fileName: logNames[i], archiveSha256: 'a'.repeat(64), entries: [{ entryName: logNames[i], contentSha256: 'b'.repeat(64), lineCount: 1, byteCount: 1, order: 1 }], error: null, totals: { files: 1, bytes: 1, inflatedBytes: 1 } }) });
       }
       return ok(null);
     },
-    uploadFile: async file => ({
-      ...saved(null),
-      data: { id: logIds[logNames.indexOf(file.name)] ?? logIds[documentNames.indexOf(file.name)] ?? modelId, name: file.name, size: 1, mimeType: 'application/gzip' },
-    }),
+    uploadFile: async file => {
+      if (uploadOverride) {
+        const override = await uploadOverride(file.name, file.idempotencyKey);
+        if (override) return override;
+      }
+      if (beforeUpload) await beforeUpload;
+      return {
+        ...saved(null),
+        data: { id: logIds[logNames.indexOf(file.name)] ?? logIds[documentNames.indexOf(file.name)] ?? modelId, name: file.name, size: 1, mimeType: 'application/gzip' },
+      };
+    },
     menuAction: async action => {
       const step = steps.indexOf(action.action);
       const tried = actions.some(previous => previous.action === action.action);
@@ -176,7 +197,7 @@ async function review({ documents = false, logs = false } = {}) {
   await ready();
   if (documents) {
     pick('.pdf', ['spec.pdf']);
-    await screen.findByText('spec.pdf');
+    await within(await screen.findByRole('list', { name: '선택한 파일 1개' })).findByText('spec.pdf');
   }
   click('다음');
   if (logs) {
@@ -192,6 +213,212 @@ it('opens the wizard from the model row and encodes its UUID', async () => {
   fireEvent.click(await screen.findByRole('button', { name: '개발 건 만들기' }));
   expect(await ready()).toBeVisible();
   expect(new URLSearchParams(location.search).get('register')).toBe(modelId);
+});
+
+it('describes the disabled Next button while received logs are uploading', async () => {
+  let finish!: () => void;
+  const beforeUpload = new Promise<void>(resolve => { finish = resolve; });
+  mount({ beforeUpload });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  expect(button('다음')).toBeDisabled();
+  expect(button('다음')).toHaveAccessibleDescription('2개 대기 중 — 모두 올라가면 다음으로 갈 수 있습니다');
+  await act(async () => finish());
+  expect(button('다음')).toBeEnabled();
+  expect(button('다음')).not.toHaveAccessibleDescription();
+});
+
+it('describes both counts until the failed received log is retried in registration', async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  let attempts = 0;
+  mount({ uploadOverride: name => {
+    if (name === logNames[1]) return pending;
+    if (attempts++ === 0) return { ...saved(null), data: null, outcome: 'error' };
+    return undefined;
+  } });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  expect(button('다음')).toBeDisabled();
+  await waitFor(() => expect(button('다음')).toHaveAccessibleDescription('1개 대기 중 · 1개 실패 — 실패한 파일은 다시 시도하세요'));
+
+  await act(async () => finish());
+  expect(button('다음')).toBeDisabled();
+  expect(button('다음')).toHaveAccessibleDescription('0개 대기 중 · 1개 실패 — 실패한 파일은 다시 시도하세요');
+
+  fireEvent.click(retry);
+  await waitFor(() => {
+    expect(button('다음')).toBeEnabled();
+    expect(button('다음')).not.toHaveAccessibleDescription();
+  });
+});
+
+it.each(['remove', 'replace', 'cancel'] as const)('retains 23 stored registration files and handles %s', async recovery => {
+  const badNames = ['bad.gz', 'also-bad.gz'];
+  const uploadOverride = vi.fn((name: string) => badNames.includes(name)
+    ? { ...saved(null), data: null, outcome: 'invalid' as const, fieldErrors: [{ path: ['file'], code: 'invalid_archive' }] }
+    : undefined);
+  const { actions } = mount({ uploadOverride });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', [...logNames.slice(0, 23), badNames[0]!]);
+  await waitFor(() => expect(document.body.textContent).toContain('24개 중 23개 올림 · 대기 0 · 실패 1'));
+  expect(button('다음')).toBeDisabled();
+  expect(actions).toHaveLength(0);
+  const row = (name: string) => within(screen.getByText(name).closest('li')!);
+  if (recovery === 'cancel') {
+    click('올리기 취소');
+    expect(document.body.textContent).toContain('이미 올라간 파일 23개');
+    expect(button('로그 없이 등록')).toBeEnabled();
+    click('로그 없이 등록');
+    click('등록');
+    await waitFor(() => expect(location.pathname).toContain(projectId));
+    expect(actions.map(action => action.action)).toEqual([steps[0]]);
+    return;
+  }
+  if (recovery === 'remove') fireEvent.click(row(badNames[0]!).getByRole('button', { name: '목록에서 지우기' }));
+  else {
+    fireEvent.click(row(badNames[0]!).getByRole('button', { name: '다른 파일 선택' }));
+    pick('.gz,.zip', [badNames[1]!]);
+    await screen.findByText(badNames[1]!);
+    await waitFor(() => expect(document.body.textContent).toContain('24개 중 23개 올림 · 대기 0 · 실패 1'));
+    expect(button('다음')).toBeDisabled();
+    fireEvent.click(row(badNames[1]!).getByRole('button', { name: '다른 파일 선택' }));
+    pick('.gz,.zip', [logNames[23]!]);
+  }
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  expect(actions).toHaveLength(0);
+  click('다음');
+  const confirm = await screen.findByRole('button', { name: '등록하고 자동 검증 시작' });
+  expect(actions).toHaveLength(0);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(actions.find(action => action.action === steps[2])?.input).toMatchObject({
+    logUploads: { attachmentIds: logIds.slice(0, recovery === 'remove' ? 23 : 24) },
+  }));
+  expect(uploadOverride).toHaveBeenCalledTimes(recovery === 'remove' ? 24 : 26);
+});
+
+it('allows skipping immediately after cancelling an occupied registration upload', async () => {
+  let finish!: () => void;
+  const beforeUpload = new Promise<void>(resolve => { finish = resolve; });
+  const uploadOverride = vi.fn();
+  const { actions } = mount({ beforeUpload, uploadOverride });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 4));
+  await waitFor(() => expect(uploadOverride).toHaveBeenCalledTimes(2));
+  click('올리기 취소');
+  expect(document.body.textContent).toContain('파일 4개 올리기를 취소했습니다.');
+  click('로그 없이 등록');
+  await act(async () => finish());
+  click('등록');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([steps[0]]);
+  expect(uploadOverride).toHaveBeenCalledTimes(2);
+});
+
+it.each(['refused', 'failed'] as const)('describes Next during inspection and after it has %s', async result => {
+  let finish!: () => void;
+  let fail!: () => void;
+  const inspection = new Promise<void>((resolve, reject) => {
+    finish = resolve;
+    fail = () => reject(new Error('inspection unavailable'));
+  });
+  mount({ beforeInspection: () => inspection, refused: result === 'refused' });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  await waitFor(() => expect(button('다음')).toHaveAccessibleDescription('파일 묶음 확인 중'));
+  await act(async () => result === 'refused' ? finish() : fail());
+  expect(button('다음')).toBeDisabled();
+  expect(button('다음')).toHaveAccessibleDescription(result === 'refused'
+    ? '거절되거나 실패한 파일을 지우거나 다른 파일을 선택하세요.'
+    : '저장된 파일을 검사하지 못했습니다. 계속하여 다시 검사할 수 있습니다.');
+});
+
+it('clears two relogin refusals without delivering an empty registration batch and isolates a new session', async () => {
+  const { refresh, actions } = mount({
+    uploadOverride: () => ({ ...saved(null), outcome: 'unknown', data: null, message: 'upload_relogin_required' }),
+  });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  await waitFor(() => expect(document.body.textContent).toContain('2개 중 0개 올림 · 대기 0 · 실패 2'));
+  const remove = (name: string) => fireEvent.click(within(screen.getByText(name).closest('li')!).getByRole('button', { name: '목록에서 지우기' }));
+  remove(logNames[0]!);
+  expect(button('로그 없이 등록')).toBeDisabled();
+  remove(logNames[1]!);
+  expect(button('로그 없이 등록')).toBeEnabled();
+  expect(actions).toHaveLength(0);
+  pick('.gz,.zip', [logNames[2]!]);
+  await waitFor(() => expect(screen.getByText(logNames[2]!)).toBeVisible());
+  refresh({ userId: modelId });
+  await ready();
+  click('다음');
+  expect(screen.queryByText(logNames[2]!)).toBeNull();
+  expect(button('로그 없이 등록')).toBeEnabled();
+  expect(actions).toHaveLength(0);
+});
+
+it.each(['last file', 'all files'] as const)('clears the upload summary when removing %s from staged registration logs', async clear => {
+  mount();
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 1));
+  const staged = await screen.findByRole('list', { name: '선택한 파일 1개' });
+  expect(document.body.textContent).toContain('올라간 파일 1개');
+  if (clear === 'last file') fireEvent.click(within(staged).getByRole('button', { name: `${logNames[0]} 선택에서 제거` }));
+  else click('선택한 파일 모두 지우기');
+  expect(staged).not.toBeInTheDocument();
+  expect(document.body.textContent).not.toContain('올라간 파일 1개');
+  expect(button('로그 없이 등록')).toBeEnabled();
+});
+
+
+it.each(['remove', 'replace'] as const)('recovers a stored archive beyond the registration Round budget by %s', async repair => {
+  const inspections = vi.fn();
+  const uploadOverride = vi.fn((_name: string, _key: string) => undefined);
+  const { actions } = mount({ budgetInspection: true, beforeInspection: inspections, uploadOverride });
+  const original = logIds.slice(0, 11);
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 11));
+  const row = within((await screen.findByText('차수 로그 한도 초과')).closest('li')!);
+  expect(row.getByText(logNames[10]!)).toBeVisible();
+  expect(button('다음')).toBeDisabled();
+  expect(actions).toHaveLength(0);
+  if (repair === 'remove') fireEvent.click(row.getByRole('button', { name: '목록에서 지우기' }));
+  else {
+    fireEvent.click(row.getByRole('button', { name: '다른 파일 선택' }));
+    pick('.gz,.zip', [logNames[11]!]);
+  }
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  const clean = repair === 'remove' ? original.slice(0, 10) : [...original.slice(0, 10), logIds[11]];
+  expect(inspections.mock.calls).toEqual([[original], [clean]]);
+  expect(uploadOverride).toHaveBeenCalledTimes(repair === 'remove' ? 11 : 12);
+  if (repair === 'replace') expect(uploadOverride.mock.lastCall?.[1]).not.toBe(uploadOverride.mock.calls.find(([name]) => name === logNames[10])?.[1]);
+  click('다음');
+  expect(actions).toHaveLength(0);
+  fireEvent.click(await screen.findByRole('button', { name: '등록하고 자동 검증 시작' }));
+  await waitFor(() => expect(actions.find(action => action.action === steps[2])?.input).toMatchObject({ logUploads: { attachmentIds: clean } }));
+  expect(actions.filter(action => action.action === steps[2])).toHaveLength(1);
+});
+
+it('retries registration inspection using the held receipt without uploading again', async () => {
+  const beforeInspection = vi.fn().mockRejectedValueOnce(new Error('inspection unavailable'));
+  const uploadOverride = vi.fn();
+  const { actions } = mount({ beforeInspection, uploadOverride });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 1));
+  fireEvent.click(await screen.findByRole('button', { name: '계속' }));
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  expect(beforeInspection.mock.calls).toEqual([[logIds.slice(0, 1)], [logIds.slice(0, 1)]]);
+  expect(uploadOverride).toHaveBeenCalledTimes(1);
+  expect(actions).toHaveLength(0);
 });
 
 it('focuses the wizard title after Enter on the model row action', async () => {
@@ -250,6 +477,20 @@ it.each([['.txt', 'refused.exe'], ['.gz,.zip', 'refused.txt']] as const)(
     if (accept === '.gz,.zip') click('다음');
     pick(accept, [file]);
     const row = (await screen.findByText(file)).closest('li')!;
+    if (accept === '.gz,.zip') {
+      expect(within(row).queryByRole('alert')).toBeNull();
+      expect(row).toHaveTextContent(/지원하는|올릴 수/);
+      expect(button('다음')).toHaveAccessibleDescription('거절되거나 실패한 파일을 지우거나 다른 파일을 선택하세요.');
+      const count = '1개 중 0개 올림 · 대기 0 · 실패 1';
+      const notice = screen.getByText(count, { exact: false, selector: 'p:not([role])' });
+      expect(notice).toBeVisible();
+      expect(notice.closest('.sr-only')).toBeNull();
+      expect(row.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      const [status, ...duplicates] = screen.getAllByRole('status').filter(element => element.textContent?.includes(count));
+      expect(duplicates).toHaveLength(0);
+      expect(status).toHaveAttribute('aria-live', 'polite');
+      return;
+    }
     expect(within(row).getByRole('alert')).toBeVisible();
     const message = '파일 1개를 올리지 않았습니다.';
     const status = screen.getAllByRole('status').find(element => element.textContent === message)!;
@@ -309,7 +550,7 @@ it.each([
   click(logs ? '등록하고 자동 검증 시작' : '등록');
   await waitFor(() => expect(location.pathname).toContain(projectId));
   expect(actions.map(action => action.action)).toEqual(expected);
-  if (!documents && !logs) expect(await screen.findByRole('button', { name: '자료 올리기' })).toBeVisible();
+  if (!documents && !logs) expect(await screen.findByRole('button', { name: '설비 자료 0개' })).toBeVisible();
 });
 
 it.each(steps.map((step, index) => [step, index] as const))('continues at %s after a definite failure', async (step, fail) => {
@@ -341,7 +582,7 @@ it('blocks start when one archive is refused', async () => {
   await ready();
   click('다음');
   pick('.gz,.zip', logNames.slice(0, 2));
-  expect(await screen.findByRole('alert')).toHaveTextContent(logNames[1]!);
+  await waitFor(() => expect(screen.getByText(logNames[1]!).closest('li')).toHaveTextContent('이미 연결된 파일입니다.'));
   expect(button('다음')).toBeDisabled();
   expect(button('로그 없이 등록')).toBeDisabled();
   expect(actions).toEqual([]);
@@ -351,7 +592,7 @@ it('shows the expired material by file after a generation remount', async () => 
   const { actions, refresh } = mount({ fail: 1, expired: true });
   await ready();
   pick('.pdf', ['spec.pdf']);
-  await screen.findByText('spec.pdf');
+  await within(await screen.findByRole('list', { name: '선택한 파일 1개' })).findByText('spec.pdf');
   refresh();
   await screen.findByText('파일 1');
   click('다음');
@@ -469,16 +710,59 @@ it('disables start and explains missing create permission without sending a writ
   expect(actions).toEqual([]);
 });
 
-it('checks restored logs again and reports a refused staged file by position', async () => {
-  const { actions, refresh } = mount();
-  await review({ logs: true });
+it.each(['remove', 'replace'] as const)('repairs a mixed restored log draft by %s with a positional label', async repair => {
+  const inspections = vi.fn();
+  const uploads = vi.fn();
+  const { actions, refresh } = mount({ beforeInspection: inspections, uploadOverride: uploads });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  await screen.findByRole('list', { name: '선택한 파일 2개' });
   refresh({ expire: true });
   await ready();
   click('다음');
   click('다음');
-  expect(await screen.findByRole('alert')).toHaveTextContent('파일 2');
+  const reason = await screen.findByText('올린 파일을 사용할 수 없습니다. 다시 올려 주세요.');
+  const row = within(reason.closest('li')!);
+  expect(row.getByText('파일 2')).toBeVisible();
   expect(button('다음')).toBeDisabled();
+  const oldUploads = uploads.mock.calls.length;
+  // The new archive is usable even though the original positional receipt expired.
+  if (repair === 'replace') {
+    fireEvent.click(row.getByRole('button', { name: '다른 파일 선택' }));
+    pick('.gz,.zip', [logNames[2]!]);
+  } else fireEvent.click(row.getByRole('button', { name: '목록에서 지우기' }));
+
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  const clean = repair === 'remove' ? logIds.slice(0, 1) : [logIds[0], logIds[2]];
+  expect(inspections.mock.calls.map(([ids]) => ids)).toEqual([logIds.slice(0, 2), logIds.slice(0, 2), clean]);
+  expect(uploads.mock.calls.slice(oldUploads).map(([name]) => name)).toEqual(repair === 'remove' ? [] : [logNames[2]]);
+  click('다음');
   expect(actions).toEqual([]);
+  click('등록하고 자동 검증 시작');
+  await waitFor(() => expect(actions.find(action => action.action === steps[2])?.input).toMatchObject({ logUploads: { attachmentIds: clean } }));
+});
+
+it('keeps the original positional labels while inspecting a reduced restored draft', async () => {
+  const { refresh } = mount();
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 3));
+  await screen.findByRole('list', { name: '선택한 파일 3개' });
+
+  let finishInspection!: () => void;
+  const logInspection = new Promise<void>(resolve => { finishInspection = resolve; });
+  refresh({ logInspection });
+  await ready();
+  click('다음');
+  const original = screen.getByRole('list', { name: '선택한 파일 3개' });
+  await act(async () => fireEvent.click(within(original).getByRole('button', { name: '파일 1 선택에서 제거' })));
+
+  const remaining = screen.getByRole('list', { name: '선택한 파일 2개' });
+  const labels = () => within(remaining).getAllByRole('listitem').map(row => within(row).getByText(/^파일 [0-9]+$/).textContent);
+  expect(labels()).toEqual(['파일 2', '파일 3']);
+  await act(async () => finishInspection());
+  expect(labels()).toEqual(['파일 2', '파일 3']);
 });
 
 it('keeps focus outside the form when restored log inspection advances the step', async () => {
@@ -635,14 +919,13 @@ it('rechecks the log batch and excludes a removed archive from registration', as
   });
 });
 
-it('reports the whole batch size and recovery after archive inspection refuses one file', async () => {
+it('reports the retained archive count and recovery after inspection refuses one file', async () => {
   mount({ refused: true });
   await ready();
   click('다음');
   pick('.gz,.zip', logNames);
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    '묶음 전체(파일 24개)를 등록에 포함하지 않았습니다. 거절된 파일을 빼고 다시 선택하세요.',
-  );
+  expect(await screen.findByText(/24개 중 23개 올림 · 대기 0 · 실패 1/, { selector: 'p:not([role])' })).toBeVisible();
+  expect(within((await screen.findByText(logNames[1]!)).closest('li')!).getByRole('button', { name: '목록에서 지우기' })).toBeEnabled();
 });
 
 describe.each(['wizard', 'workspace'] as const)('%s archive inspection', surface => {
@@ -660,7 +943,7 @@ describe.each(['wizard', 'workspace'] as const)('%s archive inspection', surface
     }
     await screen.findByRole('group', { name: '받은 로그 또는 폴더 끌어 놓기' });
     pick('.gz,.zip', logNames.slice(0, 2));
-    expect(await screen.findByText(`${logNames[1]} · ${reason}`)).toBeVisible();
+    await waitFor(() => expect(screen.getByText(logNames[1]!).closest('li')).toHaveTextContent(reason));
   });
 });
 
@@ -784,10 +1067,59 @@ it.each([
   expect(chooser).toHaveFocus();
 });
 
-it.each(['list', 'outside'] as const)('restores or preserves %s focus when re-inspection hides the remaining log rows', async focus => {
+it.each(['remove', 'next'] as const)('keeps staged logs when %s is attempted during a folder read', async action => {
+  const inspections = vi.fn();
+  const uploads = vi.fn();
+  const { actions, refresh } = mount({ beforeInspection: inspections, uploadOverride: uploads });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  await screen.findByRole('list', { name: '선택한 파일 2개' });
+  refresh();
+  await ready();
+  click('다음');
+  const staged = screen.getByRole('list', { name: '선택한 파일 2개' });
+  const zone = screen.getByRole('group', { name: '받은 로그 또는 폴더 끌어 놓기' });
+  const chooser = within(zone).getByRole('button', { name: '파일 선택' });
+  let finishRead!: (entries: FileSystemEntry[]) => void;
+  const readEntries = vi.fn((read: typeof finishRead) => { finishRead = read; });
+  const directory = { name: 'logs', isDirectory: true, createReader: () => ({ readEntries }) };
+  fireEvent.drop(zone, { dataTransfer: {
+    types: ['Files'], files: [], items: [{ kind: 'file', webkitGetAsEntry: () => directory }],
+  } });
+  expect(readEntries).toHaveBeenCalledOnce();
+
+  const attempt = () => action === 'next' ? click('다음')
+    : fireEvent.click(within(staged).getByRole('button', { name: '파일 1 선택에서 제거' }));
+  await act(async () => { attempt(); });
+  expect(screen.getByRole('list', { name: '선택한 파일 2개' })).toBe(staged);
+  expect(screen.getByText('지금은 파일을 검사할 수 없습니다. 잠시 뒤 다시 시도하세요.')).toBeVisible();
+  expect(chooser).toHaveAttribute('aria-busy', 'true');
+  expect(inspections).toHaveBeenCalledOnce();
+
+  await act(async () => finishRead([]));
+  expect(chooser).not.toHaveAttribute('aria-busy');
+  attempt();
+  if (action === 'remove') {
+    await screen.findByRole('list', { name: '선택한 파일 1개' });
+    await waitFor(() => expect(button('다음')).toBeEnabled());
+    click('다음');
+  }
+  const confirm = await screen.findByRole('button', { name: '등록하고 자동 검증 시작' });
+  const expected = action === 'remove' ? logIds.slice(1, 2) : logIds.slice(0, 2);
+  expect(inspections.mock.calls.map(([ids]) => ids)).toEqual([logIds.slice(0, 2), expected]);
+  expect(uploads).toHaveBeenCalledTimes(2);
+  expect(actions).toEqual([]);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(actions.find(write => write.action === steps[2])?.input).toMatchObject({ logUploads: { attachmentIds: expected } }));
+});
+
+it.each(['remove', 'replace'] as const)('repairs a mixed edited log draft by %s and keeps focus', async repair => {
   let release!: () => void;
   const reinspection = new Promise<void>(resolve => { release = resolve; });
-  mount({ refuseReducedLogs: true, beforeInspection: ids => ids.length === 2 ? reinspection : undefined });
+  const inspections = vi.fn((ids: string[]) => ids[1] === logIds[2] ? reinspection : undefined);
+  const uploads = vi.fn();
+  const { actions } = mount({ refuseReducedLogs: true, beforeInspection: inspections, uploadOverride: uploads });
   await ready();
   click('다음');
   pick('.gz,.zip', logNames.slice(0, 3));
@@ -797,12 +1129,26 @@ it.each(['list', 'outside'] as const)('restores or preserves %s focus when re-in
   expect(staged).toHaveFocus();
 
   const cancel = button('취소');
-  if (focus === 'outside') cancel.focus();
+  if (repair === 'replace') cancel.focus();
   await act(async () => release());
 
-  expect(staged).not.toBeInTheDocument();
-  expect(button('파일 선택')).toBeDisabled();
-  expect(focus === 'outside' ? cancel : screen.getByRole('heading', { name: '첫 차수 로그' })).toHaveFocus();
+  const uploadRows = screen.getByRole('list', { name: '올리는 파일' });
+  const row = within((await within(uploadRows).findByText(logNames[2]!)).closest('li')!);
+  expect(button('다음')).toBeDisabled();
+  expect(repair === 'replace' ? cancel : uploadRows).toHaveFocus();
+  if (repair === 'replace') {
+    fireEvent.click(row.getByRole('button', { name: '다른 파일 선택' }));
+    pick('.gz,.zip', [logNames[3]!]);
+  } else fireEvent.click(row.getByRole('button', { name: '목록에서 지우기' }));
+
+  const clean = repair === 'remove' ? [logIds[1]] : [logIds[1], logIds[3]];
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  expect(inspections.mock.calls.map(([ids]) => ids)).toEqual([logIds.slice(0, 3), logIds.slice(1, 3), clean]);
+  expect(uploads.mock.calls.slice(3).map(([name]) => name)).toEqual(repair === 'remove' ? [] : [logNames[3]]);
+  click('다음');
+  expect(actions).toEqual([]);
+  click('등록하고 자동 검증 시작');
+  await waitFor(() => expect(actions.find(action => action.action === steps[2])?.input).toMatchObject({ logUploads: { attachmentIds: clean } }));
 });
 
 it('shows plain failure and the existing workspace link after a create conflict', async () => {
@@ -869,11 +1215,26 @@ it('uses the English registration start reason when registering without logs in 
   expect(actions[0]?.input).toMatchObject({ kickoff: { reason: 'Registration start' } });
 });
 
+it('disables the Logs file picker and associates the upload permission reason', async () => {
+  mount({ round: false, workspace: true });
+  const logs = await screen.findByRole('region', { name: '받은 로그' });
+  const upload = within(logs).getByRole('button', { name: '파일 선택' });
+  expect(upload).toBeDisabled();
+  expect(upload).toHaveAccessibleDescription(/파일을 올릴 권한이 없습니다\./);
+});
+
 it('starts kickoff from an existing registered workspace with project management as the only write permission', async () => {
   const { actions } = mount({ round: false, workspace: true });
   const startKickoff = await screen.findByRole('button', { name: '착수 시작' });
   expect(startKickoff).toBeEnabled();
-  expect(screen.getByRole('button', { name: '자료 올리기' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '설비 자료 0개' }));
+  const materials = screen.getByRole('button', { name: '설비 자료 0개' });
+  const materialPanel = document.getElementById(materials.getAttribute('aria-controls') ?? '');
+  expect(materialPanel).toBeVisible();
+  expect(materialPanel).toHaveTextContent('파일을 올릴 권한이 없습니다.');
+  const upload = within(screen.getByRole('group', { name: '자료 파일 끌어 놓기' })).getByRole('button', { name: '파일 선택' });
+  expect(upload).toBeDisabled();
+  expect(upload).toHaveAccessibleDescription(/파일을 올릴 권한이 없습니다\./);
 
   fireEvent.click(startKickoff);
   await waitFor(() => expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull());
@@ -883,4 +1244,17 @@ it('starts kickoff from an existing registered workspace with project management
     input: { id: projectId, toStage: 'kickoff', reason: '등록 시작' },
     expectedVersion: '1',
   });
+});
+
+it('renders pending received-log rows in file-name order for unsorted picks', async () => {
+  const beforeUpload = new Promise<void>(() => {});
+  mount({ beforeUpload });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', ['log-10.gz', 'log-2.gz', 'log-1.gz']);
+  const first = await screen.findByText('log-1.gz');
+  const second = screen.getByText('log-2.gz');
+  const tenth = screen.getByText('log-10.gz');
+  expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(second.compareDocumentPosition(tenth) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

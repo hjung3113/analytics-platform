@@ -2,12 +2,13 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addressStateId, buildQuery, emptyGlobal, groupId, spaceId, type AddressStateStore, type MenuView, type MenuViewPanels, type SavedViewStore, type SavedViewSupport } from '@ap/contracts';
+import { addressStateId, buildQuery, emptyGlobal, groupId, spaceId, type AddressStateStore, type MenuView, type MenuViewPanels, type Pair, type SavedViewStore, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, usePlatform, useUnsavedGuard, type MenuPlatform, type SavedViewPanelsOutcome } from '../../index';
 import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useLeaveRequest, useMyMenus, useSavedViews, useShareArrival, type SavedViews } from '../../host';
 import type { EntryKey } from '../entry-decision';
 import { createEntryRunner } from '../entry-runner';
 import { ScreenSavedViews } from '../useSavedViews';
+import { prepareSavedViewPreview } from '../SavedViewPreview';
 import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities, ToastProbe, type FakeSavedViewStore as FakeStore } from '../../testing';
 import { at } from '../../test-support';
 
@@ -895,6 +896,47 @@ const drillRegistry = createRegistry({
     drill: { levels: [{ key: 'level', label: drillLabel }, { key: 'detail', label: drillLabel, basisKey: 'basis', bases: [{ id: 'day', label: 'Day' }] }], resetKeys: ['row'] },
   }],
 });
+
+it.each([
+  { change: 'Context', context: { ...period, lineNames: ['L2'] }, page: [['level', 'PM'], ['detail', 'Chuck'], ['basis', 'day']], cleared: true },
+  { change: 'drill', context: { ...period, lineNames: ['L1'] }, page: [['level', 'PM'], ['detail', 'Pump']], cleared: true },
+  { change: 'drill basis', context: { ...period, lineNames: ['L1'] }, page: [['level', 'PM'], ['detail', 'Chuck']], cleared: true },
+  { change: 'neither', context: { ...period, lineNames: ['L1'] }, page: [['level', 'PM'], ['detail', 'Chuck'], ['basis', 'day']], cleared: false },
+] satisfies { change: string; context: MenuView['context']; page: Pair[]; cleared: boolean }[])(
+  'applies and previews a saved view with a change to $change using the same transient reset', async ({ context, page, cleared }) => {
+    const declared = createRegistry({
+      spaces: drillRegistry.spaces, groups: drillRegistry.groups, menus: [{
+        ...menu('home', '/', true, true), drill: at(drillRegistry.menus, 0).drill,
+        contextResetKeys: drillPageKeys, pageKeys: [...drillPageKeys, 'mark', 'other'],
+        repeatedPageKeys: ['mark'], savedViewResetKeys: ['mark'],
+      }],
+    });
+    const saved = viewOf({ id: 'changed', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, context,
+      page: [...page, ['filter', 'saved']], chartOptions: {}, layout: null });
+    if (saved.kind !== 'menu-view') throw new Error('Expected a menu view fixture');
+    function ProbeDrill() {
+      useSavedViewSupport(drillSupport);
+      views = useSavedViews();
+      host = useHostPlatform();
+      return null;
+    }
+    const initial = query(['L1']) + '&level=PM&detail=Chuck&basis=day&mark=overlap&mark=second&other=kept';
+    window.history.replaceState(null, '', '/' + initial);
+    render(<I18nProvider><PlatformProvider registry={declared} adapter={testAdapter({ session: () => session })}
+      savedViews={createFakeStore([saved])}><ProbeDrill /></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(views.status).toBe('ready'));
+    const preview = prepareSavedViewPreview(saved, drillSupport, host);
+    expect(preview).toHaveProperty('href');
+    const push = vi.spyOn(window.history, 'pushState');
+    await act(async () => { expect(await views.select(saved.id)).toMatchObject({ ok: true }); });
+    expect(push).toHaveBeenCalledTimes(1);
+    const applied = new URL(String(push.mock.calls[0]?.[2]), window.location.origin);
+    expect(preview).toEqual({ href: applied.pathname + applied.search });
+    expect(applied.searchParams.getAll('mark')).toEqual(cleared ? [] : ['overlap', 'second']);
+    expect(applied.searchParams.get('other')).toBe('kept');
+    expect(applied.searchParams.get('filter')).toBe('saved');
+  },
+);
 
 describe('saved view drill history (#3372)', () => {
   const saved = (id: string, page: MenuView['page'] = []) => viewOf({

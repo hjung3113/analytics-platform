@@ -2,6 +2,9 @@
 // GET /actors/resolve?actor_ids=...&team_ids=... → display names for owner chips.
 // The frontend uses this purely for presentation; it never gates behavior on it.
 
+import { listActorsResponseSchema } from '@ap/feature-shared';
+import { z } from 'zod';
+
 import { apiRequest } from './client';
 import { ApiError, ApiParseError } from './types';
 import { UnauthenticatedError } from './unauthenticated';
@@ -66,4 +69,15 @@ export async function resolveActors(
     }
     throw error;
   }
+}
+
+const managedSystemIdSchema = z.string().uuid();
+
+export async function listTaskAssigneeCandidates(managedSystemId: string, signal: AbortSignal) {
+  const search = new URLSearchParams({
+    workspace: 'current',
+    taskAssigneeManagedSystemId: managedSystemIdSchema.parse(managedSystemId),
+  });
+  const result = await apiRequest('GET', `/actors?${search}`, listActorsResponseSchema, { signal });
+  return result.data.actors;
 }

@@ -3,13 +3,16 @@ import { useId, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
-import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type Attempt, type CursorPage, type Page, type ValidationIssueRow, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
+import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type Action, type Attempt, type CursorPage, type Page, type ValidationIssueRow, type ReadState, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
 import { Disclosure, GateBadge, ReadView, writeFailure, WriteError } from './presentation';
 import { decisiveReference } from './RoundExecution';
-import { formText, sharedText } from './messages';
+import { formText, projectText, sharedText } from './messages';
 import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { gateText } from './Gate.messages';
 import { roundText } from './Round.messages';
+import { readAdmission, type Admission } from './readAdmission';
+import { useWriteAction, WriteActionSlot } from './WriteActionSlot';
+import { useWriteAdmission } from './useWriteAdmission';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 
 const NO_ACTOR_NAMES: ReadonlyMap<string, string> = new Map();
@@ -29,26 +32,72 @@ function validateGate(decision: GateDraft['decision'], values: GateFields): Vali
 
 export type GateDraft = { decision: 'approved' | 'rejected' | 'exception' | ''; reason: string; riskActor: string; scope: string; until: string; result: WriteResult | null };
 export function emptyGateDraft(actorId: string): GateDraft { return { decision: '', reason: '', riskActor: actorId, scope: '', until: '', result: null }; }
-type GateProps = Pick<ScreenProps, 'api' | 'ui' | 'actorId'> & { round: RoundDetail; completedAt?: number | null; selectedAttempt?: Pick<Attempt, 'id' | 'attemptNo'>; vfSummary?: ReactNode };
-/** Owned by the Round, so Kernel retries remain live when the detail slot is replaced. */
-export function useGateController({ api, round, actorId }: Pick<GateProps, 'api' | 'round' | 'actorId'>) {
-  const action = api.useAction('gateDecide');
-  const [draft, setDraft] = useState(() => emptyGateDraft(actorId));
-  const update = (patch: Partial<GateDraft>) => setDraft(previous => ({ ...previous, ...patch }));
-  const receive = (result: WriteResult) => update({ result, ...(result.outcome === 'ok' ? { reason: '' } : {}) });
+type GateProps = Pick<ScreenProps, 'api' | 'ui' | 'actorId'> & { round: RoundDetail; completedAt?: number | null; selectedAttempt?: Pick<Attempt, 'id' | 'attemptNo'>; vfSummary?: ReactNode; readOnly?: boolean;
+  openRule?(requestId: string, attemptId: string, ruleId: string): void;
+  openIssue?(issueId: string): void;
+  openResults?(): void;
+};
+export function gatePermissionWithdrawn(reasons: readonly string[] | undefined) {
+  return reasons?.some(reason => reason === 'permission_denied' || reason === 'session_required') === true;
+}
+type GateRead<T> = Pick<ReadState<T>, 'status' | 'data' | 'denied' | 'refreshing' | 'code'>;
+
+export function gateAdmission({ canGate, roundId, projectId, round, project, requireOpenRound }: {
+  canGate: boolean | undefined;
+  roundId: string;
+  projectId: string;
+  round: GateRead<Pick<RoundDetail, 'id' | 'projectId' | 'status'> & { gateAvailability?: { reasons: readonly string[] } | undefined }>;
+  project: GateRead<{ id: string }>;
+  requireOpenRound: boolean;
+}): Admission {
+  if (canGate !== true) return 'lost';
+  const projectAdmission = readAdmission(project, data => data.id === projectId);
+  const roundAdmission = readAdmission(round, data => data.id === roundId && data.projectId === projectId &&
+    !gatePermissionWithdrawn(data.gateAvailability?.reasons) && (!requireOpenRound || data.status === 'open'));
+  if (projectAdmission === 'lost' || roundAdmission === 'lost') return 'lost';
+  return projectAdmission === 'held' && roundAdmission === 'held' ? 'held' : 'proving';
+}
+
+function useGateController(action: Action | null, actorId: string, generation: number, canSubmit: boolean, owner?: ReturnType<typeof useWriteAdmission>) {
+  const [stored, setStored] = useState(() => ({ generation, draft: emptyGateDraft(actorId) }));
+  const current = stored.generation === generation ? stored : { generation, draft: emptyGateDraft(actorId) };
+  if (current !== stored) setStored(current);
+  const { draft } = current;
+  const update = (patch: Partial<GateDraft>) => {
+    if (owner && !owner.isCurrent()) return;
+    owner?.acknowledge();
+    setStored(previous => previous.generation === generation
+      ? { generation, draft: { ...previous.draft, ...patch } }
+      : previous);
+  };
+  const receive = (result: WriteResult) => {
+    if (owner && result.outcome === 'forbidden') owner.refuse(result);
+    else update({ result, ...(result.outcome === 'ok' ? { reason: '' } : {}) });
+  };
   const fail = (cause: unknown) => { const failure = writeFailure(cause); if (failure) update({ result: failure }); };
-  async function submit() {
+  async function submit(round: RoundDetail) {
     const { decision, reason, riskActor, scope, until } = draft;
     const available = round.gateAvailability;
-    if (action.pending || draft.result?.outcome === 'unknown' || draft.result?.outcome === 'error' || !decision || !available.decisions[decision].allowed) return;
+    if (!canSubmit || (owner && !owner.isCurrent()) || !action || action.pending || draft.result?.outcome === 'unknown' || draft.result?.outcome === 'error' || !decision || !available.decisions[decision].allowed) return;
     try {
       receive(await action.run({ roundId: round.id, targetStage: available.targetStage, decision, reason: reason.trim(), ...(decision === 'exception' ? { exception: { riskAcceptedBy: riskActor, scope: scope.trim(), ...(until ? { until } : {}) } } : {}) }, { expectedVersion: available.projectVersion }));
     } catch (cause) { fail(cause); }
   }
-  async function retry() { try { const next = await draft.result?.retry?.(); if (next) receive(next); } catch (cause) { fail(cause); } }
-  return { draft, update, pending: action.pending, submit, retry };
+  async function retry() { if (owner && !owner.isCurrent()) return; try { const next = await draft.result?.retry?.(); if (next) receive(next); } catch (cause) { fail(cause); } }
+  return { draft, update, pending: action?.pending ?? false, canSubmit, submit, retry, refusal: owner?.refusal ?? null, awaitingProof: owner?.awaitingProof ?? false };
 }
-type GateController = ReturnType<typeof useGateController>;
+export type GateController = ReturnType<typeof useGateController>;
+
+/** Only the action leaf is keyed. A lost generation clears the draft and ends its Kernel delivery. */
+export function RoundGateOwner({ api, actorId, identity, admission, proof, children }: Pick<GateProps, 'api' | 'actorId'> & {
+  identity: string; admission: Admission; proof: ReadState<RoundDetail>; children(controller: GateController): ReactNode;
+}) {
+  const owner = useWriteAdmission(identity, admission, proof);
+  const { action, onAction } = useWriteAction(owner.generation, owner.active);
+  const controller = useGateController(action, actorId, owner.generation, owner.canSubmit, owner);
+  return <>{owner.active && <WriteActionSlot key={owner.generation} api={api} name="gateDecide" onAction={onAction} />}{children(controller)}</>;
+}
+
 const GATE_DIGEST_PREVIEW_LENGTH = 12;
 type GateBasisAttempt = { attemptId: string; requestId?: string | undefined; attemptNo?: number | undefined; verdict?: string | null | undefined; ruleSetRevision?: string | null | undefined; endedAt?: string | null | undefined };
 type GateBasisSummary = { attempts: GateBasisAttempt[]; decisiveAttemptId: string | null | undefined; decisiveAttempt: GateBasisAttempt | null; specPinRevision: string | null | undefined; sampleManifestDigest: string | undefined; evidenceLinkCount: number | undefined };
@@ -165,10 +214,10 @@ export function GatePanel(props: GateProps & { controller?: GateController }) {
   return props.controller ? <GatePanelView {...props} controller={props.controller} /> : <StandaloneGatePanel {...props} />;
 }
 function StandaloneGatePanel(props: GateProps) {
-  const controller = useGateController(props);
+  const controller = useGateController(props.api.useAction('gateDecide'), props.actorId, 0, true);
   return <GatePanelView {...props} controller={controller} />;
 }
-function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, controller }: GateProps & { controller: GateController }) {
+function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, controller, readOnly, openRule, openIssue, openResults }: GateProps & { controller: GateController }) {
   const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
@@ -179,7 +228,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   const available = round.gateAvailability;
   const orderedGateDecisions = [...round.gateDecisions].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const latestGateDecision = orderedGateDecisions.at(-1);
-  const { draft: { decision, reason, riskActor, scope, until, result }, update, pending, submit, retry } = controller;
+  const { draft: { decision, reason, riskActor, scope, until, result }, update, pending, canSubmit, submit, retry, refusal, awaitingProof } = controller;
   const useActorNames = api.useActorNames ?? noActorNames;
   const actorNames = useActorNames([
     ...round.gateDecisions.flatMap(({ exception }) => exception ? [exception.riskAcceptedBy] : []),
@@ -201,11 +250,11 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   const locked = pending || result?.outcome === 'unknown' || result?.outcome === 'error';
   const { errors, handleSubmit, clearError } = useValidatedSubmit<GateFields>({
     validate: values => validateGate(decision, values),
-    onValid: () => { if (!locked && selected?.allowed) setConfirmOpen(true); },
+    onValid: () => { if (canSubmit && !locked && selected?.allowed) setConfirmOpen(true); },
   });
   // Only the decision choice still disables the submit; it names why (a radio choice has no field error to focus).
   let submitBlockedReason: string | undefined;
-  if (!selected?.allowed) submitBlockedReason = GATE_DECISIONS.some(d => available.decisions[d].allowed) ? tx(formText.decisionRequired) : tx(formText.noDecisionAllowed);
+  if (!readOnly && !selected?.allowed) submitBlockedReason = GATE_DECISIONS.some(d => available.decisions[d].allowed) ? tx(formText.decisionRequired) : tx(formText.noDecisionAllowed);
   const errorText = (code: string | undefined) => (code === 'decisionReasonRequired' ? tx(gateText.decisionReasonRequired) : code === 'riskActorRequired' || code === 'scopeRequired' ? tx(formText[code]) : code);
   const selectedDecisionText = decision ? GATE_TEXT[decision] : undefined;
   const counts = recordOf(decisive?.counts);
@@ -220,11 +269,12 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   const unavailableReferenceMessage = basis?.decisiveAttemptId === null
     ? tx(gateText.noBasisAttempt)
     : tx(gateText.basisAttemptError);
+  const basisLabel = tx(projectText.roundAction(round.seq, gateText.serverBasis));
   return <section aria-label={tx(gateText.gateDecision)} className="grid min-w-0 grid-cols-1 gap-4 break-keep">
     <div className="flex items-center justify-between gap-2"><GateBadge decision={latestGateDecision?.decision} /><span className="text-xs text-text-muted">{tx(gateText.humanApproval)}</span></div>
     {reasons.length > 0 ? <div className="grid gap-2">{ui.trust(reasons, completedAt)}{reasons.map(r => <p key={r} className="text-xs text-text-secondary">{tx(REASON_TEXT[r] ?? gateText.availabilityUnknown)}</p>)}</div> : null}
-    <section aria-label={tx(gateText.serverBasis)} className="grid gap-2 text-xs">
-      <h3 className="font-semibold">{tx(gateText.serverBasis)}</h3>
+    <section aria-label={basisLabel} className="grid gap-2 text-xs">
+      <h3 className="font-semibold">{basisLabel}</h3>
       <div className="grid min-w-0 gap-1">
         <FieldList layout="inline" className="min-w-0"><FieldRow label={tx(gateText.basisAttempt)}>{basisAttemptSummary(tx, basis, format.summary, selectedAttempt)}</FieldRow></FieldList>
         <FieldList layout="inline" className="min-w-0"><FieldRow label={tx(gateText.validationResults)}>{resultSummary}</FieldRow><FieldRow label={tx(gateText.requiredVerdict)}>{requiredSummary}</FieldRow></FieldList>
@@ -235,16 +285,18 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
         if (detail.id === reference.requestId && detail.roundId === round.id && hasAttempt) return null;
         return <p>{tx(gateText.basisAttemptError)}</p>;
       }}</ReadView> : <p>{unavailableReferenceMessage}</p>}
-      {decisive ? <ReadView query={failing}>{data => <><p>{data.rows.length ? data.rows.map((rule, index) => <span key={rule.id}>{index > 0 ? ' · ' : ''}<span title={rule.ruleId}>{shortUuidsIn(rule.ruleId)}</span></span>) : failureCount === 0 ? tx(gateText.noFailingRules) : tx(gateText.unavailable)}</p>{data.total > data.rows.length ? <p>{tx(gateText.failingShown(data.total, data.rows.length))}</p> : null}</>}</ReadView> : null}
+      {decisive ? <ReadView query={failing}>{data => <><p>{data.rows.length ? data.rows.map((rule, index) => <span key={rule.id}>{index > 0 ? ' · ' : ''}<span title={rule.ruleId}>{openRule && reference ? <Button type="button" variant="link" size="toolbar" onClick={() => openRule(reference.requestId, reference.attemptId, rule.id)}>{shortUuidsIn(rule.ruleId)}</Button> : shortUuidsIn(rule.ruleId)}</span></span>) : failureCount === 0 ? tx(gateText.noFailingRules) : tx(gateText.unavailable)}</p>{data.total > data.rows.length ? <p>{tx(gateText.failingShown(data.total, data.rows.length))}</p> : null}</>}</ReadView> : null}
       <p>{tx(gateText.issuesNote)}</p>
       {vfSummary}
-      {issues.status === 'done' && issues.data?.rows.length ? <><p className="text-text-secondary">{tx(gateText.recentIssues(issues.data.nextCursor ? issues.data.rows.length : null))}</p>{issues.data.rows.map(row => <p key={row.id}>{row.title}</p>)}</> : null}
+      {issues.status === 'done' && issues.data?.rows.length ? <><p className="text-text-secondary">{tx(gateText.recentIssues(issues.data.nextCursor ? issues.data.rows.length : null))}</p>{issues.data.rows.map(row => <p key={row.id}>{openIssue ? <Button type="button" variant="link" size="toolbar" onClick={() => openIssue(row.id)}>{row.title}</Button> : row.title}</p>)}</> : null}
+      {openResults && <Button type="button" variant="link" size="toolbar" className="justify-self-start" onClick={openResults}>{tx(roundText.tabVerify)}</Button>}
       <Button type="button" variant="secondary" size="toolbar" className="min-w-0 max-w-full justify-between" aria-expanded={rawBasisOpen} aria-controls={rawBasisId} onClick={() => setRawBasisOpen(open => !open)}>
         <span>{tx(gateText.rawBasisJson)}</span><ChevronDown aria-hidden className={`size-4 transition-transform${rawBasisOpen ? ' rotate-180' : ''}`} />
       </Button>
       <div id={rawBasisId} hidden={!rawBasisOpen} className="min-w-0"><BasisJson basis={available.basis} /></div>
     </section>
-    <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={handleSubmit({ reason, riskActor, scope })}>
+    {refusal && <WriteError result={refusal} />}
+    {!readOnly && !awaitingProof && <><form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={handleSubmit({ reason, riskActor, scope })}>
       <fieldset disabled={locked}><legend className="mb-2 text-sm">{tx(gateText.decision)}</legend><RadioGroup aria-label={tx(gateText.decision)} value={selected?.allowed ? decision : ''} onValueChange={v => { update({ decision: v as typeof decision, result: null }); clearError('riskActor'); clearError('scope'); }} orientation="horizontal">
         {GATE_DECISIONS.map(d => { const label = GATE_TEXT[d]; return <label key={d} className="flex items-center gap-2 text-sm"><RadioGroupItem value={d} disabled={!available.decisions[d].allowed} />{label ? tx(label) : d}</label>; })}
       </RadioGroup></fieldset>
@@ -263,15 +315,15 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
       />
       {decision === 'exception' ? <><FormField id="gate-risk" label={tx(gateText.riskAccepter)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={errorText(errors.riskActor)}>{control => <Input {...control} inputSize="toolbar" value={riskActor} onChange={e => { update({ riskActor: e.target.value }); clearError('riskActor'); }} disabled={locked} />}</FormField><FormField id="gate-scope" label={tx(gateText.exceptionScope)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={errorText(errors.scope)}>{control => <Textarea {...control} value={scope} onChange={e => { update({ scope: e.target.value }); clearError('scope'); }} disabled={locked} />}</FormField><Label htmlFor="gate-until">{tx(gateText.exceptionUntil)}</Label><Input inputSize="toolbar" id="gate-until" type="date" value={until} onChange={e => update({ until: e.target.value })} disabled={locked} /></> : null}
       <WriteError result={result} onRetry={() => { void retry(); }} />
-      <Button type="submit" variant="primary" size="toolbar" className="w-full" disabled={locked || !selected?.allowed} disabledReason={locked ? undefined : submitBlockedReason}>{pending ? tx(gateText.recording) : tx(gateText.recordDecision)}</Button>
+      <Button type="submit" variant="primary" size="toolbar" className="w-full" disabled={!canSubmit || locked || !selected?.allowed} disabledReason={locked ? undefined : submitBlockedReason}>{pending ? tx(gateText.recording) : tx(gateText.recordDecision)}</Button>
       {result?.outcome === 'ok' ? <p role="status" className="text-xs">{tx(gateText.recorded)}</p> : null}<p className="text-xs text-text-muted">{tx(gateText.verdictKept)}</p>
     </form>
     <AlertDialog open={confirmOpen} onOpenChange={open => { if (!locked) setConfirmOpen(open); }}><AlertDialogContent onEscapeKeyDown={event => { if (locked) event.preventDefault(); }}><AlertDialogHeader className="space-y-2"><AlertDialogTitle>{tx(gateText.recordDecision)}</AlertDialogTitle><AlertDialogDescription className="grid break-keep">
       <span>{selectedDecisionText ? tx(selectedDecisionText) : ''}</span><span className="line-clamp-1 break-all" title={reason}>{reason}</span>
       {decision === 'exception' ? <span className="[overflow-wrap:anywhere]" title={riskActor}>{tx(gateText.exceptionConfirm(scope, actorNames.get(riskActor) || riskActor))}</span> : null}
       <span>{tx(gateText.immutableWarning)}</span>
-    </AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={locked}>{tx(gateText.cancel)}</AlertDialogCancel><Button disabled={locked || !selected?.allowed} onClick={() => { setConfirmOpen(false); void submit(); }}>{tx(gateText.record)}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    </AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={locked}>{tx(gateText.cancel)}</AlertDialogCancel><Button disabled={!canSubmit || locked || !selected?.allowed} onClick={() => { setConfirmOpen(false); void submit(round); }}>{tx(gateText.record)}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog></>}
     <h3 className="text-sm font-semibold">{tx(gateText.historyTitle)}</h3>
-    {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{d.decidedBy.displayName || tx(sharedText.unknownName)} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p className="[overflow-wrap:anywhere]" title={d.exception.riskAcceptedBy}>{tx(gateText.exceptionHistory(d.exception.scope, actorNames.get(d.exception.riskAcceptedBy) || d.exception.riskAcceptedBy, d.exception.until))}</p> : null}<Disclosure label={tx(gateText.basisAtDecision)}><BasisJson basis={d.basis} /></Disclosure></div>)}
+    {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{d.decidedBy.displayName || tx(sharedText.unknownName)} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p className="[overflow-wrap:anywhere]" title={d.exception.riskAcceptedBy}>{tx(gateText.exceptionHistory(d.exception.scope, actorNames.get(d.exception.riskAcceptedBy) || d.exception.riskAcceptedBy, d.exception.until))}</p> : null}<Disclosure label={tx(projectText.roundAction(round.seq, gateText.basisAtDecision))}><BasisJson basis={d.basis} /></Disclosure></div>)}
   </section>;
 }

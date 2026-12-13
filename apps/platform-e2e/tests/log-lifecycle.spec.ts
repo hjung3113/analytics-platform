@@ -23,6 +23,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     expect(new URL(page.url()).searchParams.get('node')).toBe(modelNode);
     await page.reload();
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-current', 'location');
+    await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(roundPath));
     expect(new URL(page.url()).searchParams.get('node')).toBe(modelNode);
@@ -46,7 +47,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     const hierarchy = page.getByRole('group', { name: '모델 계층' });
     await expect(hierarchy.getByRole('treeitem', { name: '3.2.1', exact: true })).toHaveAttribute('aria-current', 'location');
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByTestId('log-model-project').getByText('3.2.1', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('log-model-project').getByText('SW 3.2.1', { exact: true })).toBeVisible();
     await evidence(page, testInfo, 'model-hierarchy-sw-restored');
   });
 
@@ -56,6 +57,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page.getByRole('table', { name: '모델 목록' })).toBeVisible();
     await page.getByRole('button', { name: 'ETCH-300', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/log-dev/log-model-project/${PROJECT}`));
+    await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(roundPath));
     await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();

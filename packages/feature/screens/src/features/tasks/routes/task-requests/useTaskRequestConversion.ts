@@ -4,7 +4,7 @@ import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { listMilestones } from '../../../../lib/api/milestones';
 import { fetchPermissionCheckViaClient } from '../../../../lib/api/permission-reads';
 import { convertTaskRequest } from '../../../../lib/api/tasks';
-import { ApiError, isPermissionDenied } from '../../../../lib/api/types';
+import { isPermissionDenied } from '../../../../lib/api/types';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
@@ -14,6 +14,7 @@ import { useHostNavigate, useHostNotice, useHostSeam } from '../../../../lib/hos
 import { searchHref } from '../../../../lib/host/search';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import {
+  type ConvertTaskRequestRequest,
   type MilestoneDto,
   type TaskDto,
   type TaskPriority,
@@ -24,6 +25,12 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
+import {
+  isIneligibleTaskResponsibilityActor,
+  type RefreshTaskAssigneeCandidates,
+  type TaskAssigneeCandidates,
+  useTaskAssigneeCandidates,
+} from '../../useTaskAssigneeCandidates';
 import { TASK_TITLE_MAX_LENGTH, canConvertTaskRequest, defaultConvertTitle } from './predicates';
 import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
 
@@ -42,6 +49,13 @@ export type AnalyticsAreaSelection =
       reason: 'source-unavailable' | 'selection-unavailable';
       unavailableId: string;
     };
+
+type ConversionSubmission = {
+  requestId: string;
+  body: ConvertTaskRequestRequest;
+  selectionKey: string;
+  refreshCandidates: RefreshTaskAssigneeCandidates | null;
+};
 
 export const TASK_PRIORITIES: readonly TaskPriority[] = taskPrioritySchema.options;
 
@@ -63,6 +77,9 @@ export interface UseTaskRequestConversionResult {
   setAssigneeId: (value: string) => void;
   /** The server's reason for rejecting the chosen assignee (ineligible for this Managed System); null otherwise. */
   assigneeError: string | null;
+  assigneeCandidates: TaskAssigneeCandidates;
+  /** Held assignee id is no longer present in the current filtered assignable list. */
+  assigneeSelectionUnavailable?: boolean;
   dueDate: string;
   setDueDate: (value: string) => void;
   milestoneId: string;
@@ -154,6 +171,12 @@ export function useTaskRequestConversion({
     staleTime: 60 * 1000,
   });
   const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
+
+  const { candidates: assigneeCandidates, captureRefresh } = useTaskAssigneeCandidates({
+    workspaceId: item.workspace_id,
+    managedSystemId: item.primary_managed_system_id,
+    enabled: convertOpen && canManage && responsibilityMode === 'actor',
+  });
 
   const analyticsAreasQuery = useQuery({
     ...analyticsAreasCatalogQuery(item.primary_managed_system_id),
@@ -263,37 +286,18 @@ export function useTaskRequestConversion({
 
   // A rejection is about the responsibility selection that was submitted; one that settles after
   // the user changed the mode or assignee must not put its field error on the new selection.
-  const currentSelectionKey = `${responsibilityMode}:${convertAssigneeId.trim()}`;
+  const currentSelectionKey = JSON.stringify([
+    item.workspace_id, item.primary_managed_system_id, selectedRequestId,
+    responsibilityMode, convertAssigneeId.trim(),
+  ]);
   const currentSelectionRef = React.useRef(currentSelectionKey);
-  currentSelectionRef.current = currentSelectionKey;
-  const submittedSelectionRef = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => {
+    currentSelectionRef.current = currentSelectionKey;
+  }, [currentSelectionKey]);
 
-  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- react-query's `void` variables type makes mutate() take no argument; `undefined` would force mutate(undefined) at every call site (the former Biome rule allowed void call-site type arguments)
-  const convertMutation = useMutation<TaskDto, Error, void>({
-    mutationFn: async () => {
-      const title = convertTitle.trim();
-      return convertTaskRequest(
-        item.id,
-        {
-          title,
-          priority: convertPriority,
-          ...(responsibilityMode === 'automatic'
-            ? {}
-            : responsibilityMode === 'actor'
-              ? { assignee_actor_id: convertAssigneeId.trim(), assignee_team_id: null }
-              : responsibilityMode === 'team'
-                ? { assignee_actor_id: null, assignee_team_id: teamId.trim() }
-                : { assignee_actor_id: null, assignee_team_id: null }),
-          due_date: convertDueDate.trim() || null,
-          milestone_id: convertMilestoneId || null,
-          analytics_area_id:
-            convertAnalyticsAreaSelection.kind === 'active' && !selectedAnalyticsAreaUnavailable
-              ? convertAnalyticsAreaSelection.id
-              : null,
-        },
-        mintIdempotencyKey(),
-      );
-    },
+  const convertMutation = useMutation({
+    mutationFn: ({ requestId, body }: ConversionSubmission) =>
+      convertTaskRequest(requestId, body, mintIdempotencyKey()),
     onSuccess: async (task) => {
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
@@ -336,31 +340,29 @@ export function useTaskRequestConversion({
       });
       setConvertOpen(false);
     },
-    onError: (err) => {
-      // The server names the rule (an Actor without finding.manage on this Managed System is `ineligible_actor`);
-      // the generic validation copy would not say which field or why.
-      const ineligible =
-        err instanceof ApiError &&
-        err.code === 'validation.failed' &&
-        Array.isArray(err.detail?.fields) &&
-        err.detail.fields.some(
-          (field: { path?: unknown; code?: unknown }) =>
-            field.code === 'ineligible_actor' &&
-            Array.isArray(field.path) &&
-            field.path[0] === 'assignee_actor_id',
-        );
-      if (ineligible) {
-        if (submittedSelectionRef.current !== currentSelectionRef.current) return;
-        setAssigneeError(RESPONSIBILITY_COPY.ineligibleForSystem);
+    onError: (err, { refreshCandidates, selectionKey }) => {
+      if (refreshCandidates && isIneligibleTaskResponsibilityActor(err)) {
+        if (refreshCandidates() && selectionKey === currentSelectionRef.current) {
+          setConvertAssigneeId('');
+          setAssigneeError(RESPONSIBILITY_COPY.ineligibleForSystem);
+        }
         return;
       }
       notifyError(mapUnknownError(err).message);
     },
   });
 
+  const assigneeSelectionUnavailable =
+    responsibilityMode === 'actor' &&
+    convertAssigneeId.trim() !== '' &&
+    assigneeCandidates.kind === 'ready' &&
+    !assigneeCandidates.actors.some((actor) => actor.id === convertAssigneeId);
+  const assigneeReady =
+    responsibilityMode !== 'actor' ||
+    (assigneeCandidates.kind === 'ready' && convertAssigneeId.trim() !== '' && !assigneeSelectionUnavailable);
+
   function submit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    setAssigneeError(null);
     // R2 + R4 — a selection made from retained cache cannot ride once its
     // read has failed terminally, and a held id omitted from a successful
     // refreshed list is equally unavailable; only an explicit None ('') is
@@ -369,6 +371,7 @@ export function useTaskRequestConversion({
       return;
     }
     if (analyticsAreaSelection.kind === 'unresolved' || selectedAnalyticsAreaUnavailable) return;
+    if (!assigneeReady || convertMutation.isPending) return;
     const titleResult = convertTaskRequestRequestSchema.shape.title.safeParse(convertTitle);
     if (!titleResult.success) {
       const issue = titleResult.error.issues[0];
@@ -377,8 +380,29 @@ export function useTaskRequestConversion({
       return;
     }
     setConvertTitleError(null);
-    submittedSelectionRef.current = currentSelectionKey;
-    convertMutation.mutate();
+    setAssigneeError(null);
+    convertMutation.mutate({
+      requestId: item.id,
+      selectionKey: currentSelectionKey,
+      refreshCandidates: responsibilityMode === 'actor' ? captureRefresh() : null,
+      body: {
+        title: titleResult.data,
+        priority: convertPriority,
+        ...(responsibilityMode === 'automatic'
+          ? {}
+          : responsibilityMode === 'actor'
+            ? { assignee_actor_id: convertAssigneeId.trim(), assignee_team_id: null }
+            : responsibilityMode === 'team'
+              ? { assignee_actor_id: null, assignee_team_id: teamId.trim() }
+              : { assignee_actor_id: null, assignee_team_id: null }),
+        due_date: convertDueDate.trim() || null,
+        milestone_id: convertMilestoneId || null,
+        analytics_area_id:
+          convertAnalyticsAreaSelection.kind === 'active' && !selectedAnalyticsAreaUnavailable
+            ? convertAnalyticsAreaSelection.id
+            : null,
+      },
+    });
   }
 
   return {
@@ -409,6 +433,8 @@ export function useTaskRequestConversion({
       setAssigneeError(null);
     },
     assigneeError,
+    assigneeCandidates,
+    assigneeSelectionUnavailable,
     dueDate: convertDueDate,
     setDueDate: setConvertDueDate,
     milestoneId: convertMilestoneId,
@@ -436,7 +462,7 @@ export function useTaskRequestConversion({
     canSubmit:
       canConvertTaskRequest(item.status) &&
       canManage &&
-      (responsibilityMode !== 'actor' || convertAssigneeId.trim() !== '') &&
+      assigneeReady &&
       (responsibilityMode !== 'team' || teamId.trim() !== '') &&
       analyticsAreaChoiceInitialized &&
       analyticsAreaSelection.kind !== 'unresolved' &&

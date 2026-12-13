@@ -6,6 +6,10 @@ import { VIEWER_MESSAGES } from './viewer-messages.js';
 
 export const REPLAY_TOO_LARGE_KO = `설비 재생은 한 번에 최대 ${EQV_MAX_WINDOW_HOURS}시간까지 불러옵니다. 설비를 선택한 뒤 데이터 구간이 있으면 «이 구간 보기»를 누르세요.`;
 
+export const REPLAY_UNIMPLEMENTED_TITLE_KO = '이 서버에서는 설비 재생을 지원하지 않습니다';
+export const REPLAY_UNIMPLEMENTED_BODY_KO = '이 서버에 설비 재생 조회 기능이 구현되어 있지 않습니다. 설비 목록 확인과 레이아웃 편집은 사용할 수 있습니다.';
+
+
 export const TOPVIEW_MESSAGES = {
 
   // page-key-rules

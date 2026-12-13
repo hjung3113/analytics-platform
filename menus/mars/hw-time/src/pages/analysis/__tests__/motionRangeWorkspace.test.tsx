@@ -317,3 +317,26 @@ it.each(['empty', 'ok'] as const)('shows empty answer panels in A for a motionDa
     expect(body.queryByRole('table')).toBeNull();
   }
 });
+
+it('keeps split default on an unlinked step-4 trend and opens overlay when a shared point mark targets it', async () => {
+  await renderOverview(moduleStep + '&trend=PM2/Chuck', respond);
+  expect(screen.getByRole('radio', { name: '나눠 보기' }).getAttribute('aria-checked')).toBe('true');
+  cleanup();
+
+  const mark = JSON.stringify([JSON.stringify(['trend', 'trend', 'PM2/Chuck']), 'point', JSON.stringify([equipmentId, '09-19'])]);
+  await renderOverview(moduleStep + '&trend=PM2/Chuck&' + new URLSearchParams([['markFrame', mark]]), respond);
+  expect(screen.getByRole('radio', { name: '겹쳐 보기' }).getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(screen.getByRole('radio', { name: '나눠 보기' }));
+  expect(screen.getByRole('radio', { name: '나눠 보기' }).getAttribute('aria-checked')).toBe('true');
+});
+
+it('clears trendRange from the range control while preserving a shared point mark on the linked trend', async () => {
+  const mark = JSON.stringify([JSON.stringify(['trend', 'trend', 'PM1/Chuck']), 'point', JSON.stringify([equipmentId, '09-19'])]);
+  await renderOverview(moduleStep + '&trendRange=09-20/09-20&' + new URLSearchParams([['markFrame', mark]]), respond);
+  await expectPopulations('선택 구간', 2);
+  fireEvent.click(screen.getByRole('button', { name: '구간 지우기' }));
+  await expectPopulations('전체 기간', 3);
+  const search = new URLSearchParams(location.search);
+  expect(search.has('trendRange')).toBe(false);
+  expect(search.getAll('markFrame')).toEqual([mark]);
+});

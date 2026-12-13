@@ -1,5 +1,5 @@
 /**
- * @ap/menu-log-my-work — logMyWork group manifests (표준 로그 개발 — 내 작업, #252, ADR-0065).
+ * @ap/menu-log-my-work — Personal review and recent-model destinations for Log Dev (ADR-0065).
  * My log validation queue (`log-my-queue`, ADR-0181 decision 7); the planned recent-models menu stays declared and routable but leaves the navigation (#3689).
  */
 import { lazy } from 'react';
@@ -13,10 +13,10 @@ const GROUP = groupId('logMyWork');
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-my-queue', primary: true, group: GROUP, label: messages.title, keywords: { ko: ['내 검증 대기'], en: ['My VF review queue'] },
+    id: 'log-my-queue', primary: true, sidebarHidden: true, group: GROUP, label: messages.title, keywords: { ko: ['내 검증 대기', '내 로그 검증 대기', '내가 검수할 것'], en: ['My VF review queue', 'My log validation queue', 'My review work'] },
     description: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items I can decide' },
     path: '/log/my-queue', icon: Inbox, permission: MY_QUEUE_PERMISSION, requiresScope: false, pageType: 'overview',
-    // The screen is open to everyone but lists only what the person can decide: its own denial card asks for this (L-03, #3764).
+    // A direct denied address can request the existing decide capability (L-03, #3764).
     requiredCapability: {
       id: 'lifecycle.item.decide',
       requestOnMenuDenial: {

@@ -49,6 +49,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const releaseGuard = useUnsavedGuard(!sameInput(draft, initial), { leaves: 'address', onDiscard: discard });
   const [stage, setStage] = useState<Stage>('model');
   const [dateValid, setDateValid] = useState(true);
+  const [logWaitingReason, setLogWaitingReason] = useState<string>();
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const previousStage = useRef(stage);
   useLayoutEffect(() => {
@@ -86,7 +87,8 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const readyLabel = draft.logs.length ? text.start : text.register;
   const startLabel = failure ? text.retry : readyLabel;
   const stageIndex = steps.indexOf(stage);
-  const showLogHint = stage === 'logs' && !draft.logs.length && !logs.blocked;
+  const emptyLogReason = !draft.logs.length ? uploadReason ?? tx(text.chooseLogs) : undefined;
+  const logNextReason = logs.inspectionReason ?? (logs.uploading ? logWaitingReason ?? tx(text.uploadingLogs) : emptyLogReason);
   const startDisabled = !!reason || running || !!existing || stageChanged || (locked && !failure?.retry) || documents.blocked || logs.blocked;
   const completedWrites = activeWrites.filter(write => registrationWrites.indexOf(write) < writeIndex).map(write => write.id);
 
@@ -95,9 +97,9 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       ...(!values.ownerActorId ? { ownerActorId: tx(formText.ownerSelectionRequired) } : {}),
       ...(!dateValid ? { targetDate: tx(formText.targetDateInvalid) } : {}),
     }),
-    onValid: async () => {
+    onValid: () => {
       if (stage === 'model' && !documents.blocked) setStage('logs');
-      if (stage === 'logs' && !logs.blocked && await logs.validate()) setStage('review');
+      if (stage === 'logs' && !logs.blocked) logs.validate(() => setStage(current => current === 'logs' ? 'review' : current));
     },
   });
 
@@ -159,12 +161,12 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
         {stage === 'logs' && !draft.logs.length && <Button type="button" variant="secondary" disabled={logs.blocked}
           onClick={() => setStage('review')}>{tx(text.skipLogs)}</Button>}
         <Button type="submit" variant="primary"
-          aria-describedby={stage === 'review' || showLogHint ? reasonId : undefined}
+          aria-describedby={stage === 'review' || (stage === 'logs' && logNextReason) ? reasonId : undefined}
           disabled={{ model: documents.blocked, logs: logs.blocked || !draft.logs.length, review: startDisabled }[stage]}>
           {tx(stage === 'review' ? startLabel : text.next)}
         </Button>
         {stage === 'logs' && <p id={reasonId} className="min-h-5 basis-full text-right t-caption text-text-secondary">
-          {showLogHint && tx(text.chooseLogs)}
+          {logNextReason}
         </p>}
       </>}>
       <h2 ref={stepHeading} tabIndex={-1} className="t-section-title">{tx(stepLabels[stage])}</h2>
@@ -188,7 +190,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       </div></div>
 
       <div hidden={stage !== 'logs'}><div className="grid gap-4">
-        <RegistrationAttachments kind="logs" ids={draft.logs} batch={logs} locked={locked || cursor.next === 'request'} reason={uploadReason} stepHeading={stepHeading} />
+        <RegistrationAttachments kind="logs" ids={draft.logs} batch={logs} onWaitingReasonChange={setLogWaitingReason} locked={locked || cursor.next === 'request'} reason={uploadReason} stepHeading={stepHeading} />
       </div></div>
       {stage === 'review' && <>
         <FieldList>

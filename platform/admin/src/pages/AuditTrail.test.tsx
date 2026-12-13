@@ -564,6 +564,193 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     } finally { restore(); }
   });
 
+  it('shows shortId with full title for unnamed targets in 대상 ID and row action while keeping named targets and filter choices (#4035 item 12)', async () => {
+    const restore = withRowLayout();
+    const [idA, idB, idNamed] = ['14730000-0000-4000-8000-000000000001', '24730000-0000-4000-8000-000000000002', '34730000-0000-4000-8000-000000000003'];
+    try {
+      const f = renderAudit('/admin/audit?filter=targetType:equals:equipment', [
+        { ...EVENT, id: 'u1', target: { type: 'equipment', id: idA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'u2', target: { type: 'equipment', id: idB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'n1', target: { type: 'equipment', id: idNamed, scopeId: 'MEM', label: 'ETCH0101' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      expect((await within(table).findByText('14730000…')).getAttribute('title')).toBe(idA);
+      expect(within(table).getByText('24730000…').getAttribute('title')).toBe(idB);
+      expect(within(table).getAllByText('설비')).toHaveLength(3);
+      for (const name of ['14730000… 상세', '24730000… 상세', 'ETCH0101 상세']) expect(within(table).getByRole('link', { name })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '대상 ID 필터' }));
+      const dialog = await screen.findByRole('dialog', { name: '대상 ID' });
+      fireEvent.click(await within(dialog).findByRole('radio', { name: 'ETCH0101' }));
+      apply(dialog);
+      await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ type: 'equipment', targetId: idNamed }));
+    } finally { restore(); }
+  });
+
+  it('shows full IDs for unnamed UUID targets sharing the first eight characters while keeping distinct prefixes short (#4035 C6)', async () => {
+    const restore = withRowLayout();
+    const [idA, idB, idUnique] = [
+      '14730000-0000-4000-8000-000000000001',
+      '14730000-0000-4000-8000-000000000002',
+      '24730000-0000-4000-8000-000000000009',
+    ];
+    try {
+      renderAudit('/admin/audit', [
+        { ...EVENT, id: 'c1', target: { type: 'equipment', id: idA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'c2', target: { type: 'equipment', id: idB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'c3', target: { type: 'equipment', id: idUnique, scopeId: 'MEM' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      expect((await within(table).findByText(idA)).getAttribute('title')).toBe(idA);
+      expect(within(table).getByText(idB).getAttribute('title')).toBe(idB);
+      expect(within(table).getByText('24730000…').getAttribute('title')).toBe(idUnique);
+      expect(within(table).queryByText('14730000…0001')).toBeNull();
+      expect(within(table).queryByText('14730000…0002')).toBeNull();
+      expect(within(table).getByRole('link', { name: `${idA} 상세` }).getAttribute('href')).toContain(idA);
+      expect(within(table).getByRole('link', { name: `${idB} 상세` }).getAttribute('href')).toContain(idB);
+      expect(within(table).getByRole('link', { name: '24730000… 상세' }).getAttribute('href')).toContain(idUnique);
+    } finally { restore(); }
+  });
+
+  it('falls back to full UUID when colliding unnamed targets share both first eight and last four characters, and keeps duplicate rows of one ID short (#4035 C6)', async () => {
+    const restore = withRowLayout();
+    const [idMidA, idMidB, idSame] = [
+      '14730000-1111-4000-8000-000000000001',
+      '14730000-2222-4000-8000-000000000001',
+      '94730000-0000-4000-8000-000000000009',
+    ];
+    try {
+      renderAudit('/admin/audit', [
+        { ...EVENT, id: 'm1', target: { type: 'equipment', id: idMidA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'm2', target: { type: 'equipment', id: idMidB, scopeId: 'MEM' } },
+        { ...EVENT, id: 's1', target: { type: 'equipment', id: idSame, scopeId: 'MEM' } },
+        { ...EVENT, id: 's2', target: { type: 'equipment', id: idSame, scopeId: 'MEM' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      expect((await within(table).findByText(idMidA)).getAttribute('title')).toBe(idMidA);
+      expect(within(table).getByText(idMidB).getAttribute('title')).toBe(idMidB);
+      expect(within(table).getAllByText('94730000…')).toHaveLength(2);
+      expect(within(table).getByRole('link', { name: `${idMidA} 상세` }).getAttribute('href')).toContain(idMidA);
+      expect(within(table).getByRole('link', { name: `${idMidB} 상세` }).getAttribute('href')).toContain(idMidB);
+    } finally { restore(); }
+  });
+
+  it('resolves unnamed target label collisions across mixed UUID and opaque IDs on the whole page (#4035 C6)', async () => {
+    const restore = withRowLayout();
+    const [uuidA, uuidB, opaqueSuffixed, uuidSingle, opaquePrefix, opaqueSingleSuffixed] = [
+      '14730000-0000-4000-8000-000000000001',
+      '14730000-0000-4000-8000-000000000002',
+      '14730000…0001',
+      '24730000-0000-4000-8000-000000000009',
+      '24730000…',
+      '24730000…0009',
+    ];
+    try {
+      renderAudit('/admin/audit', [
+        { ...EVENT, id: 'x1', target: { type: 'equipment', id: uuidA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x2', target: { type: 'equipment', id: uuidB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x3', target: { type: 'equipment', id: opaqueSuffixed, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x4', target: { type: 'equipment', id: uuidSingle, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x5', target: { type: 'equipment', id: opaquePrefix, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x6', target: { type: 'equipment', id: opaqueSingleSuffixed, scopeId: 'MEM' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const expected: Array<[string, string]> = [
+        [uuidA, uuidA],
+        [uuidB, uuidB],
+        [opaqueSuffixed, opaqueSuffixed],
+        [uuidSingle, uuidSingle],
+        [opaquePrefix, opaquePrefix],
+        [opaqueSingleSuffixed, opaqueSingleSuffixed],
+      ];
+      await waitFor(() => expect(within(table).getAllByRole('link')).toHaveLength(expected.length));
+      const cellTexts = expected.map(([id]) => within(table).getByTitle(id).textContent ?? '');
+      const links = within(table).getAllByRole('link');
+      const linkNames = links.map(link => link.getAttribute('aria-label') ?? link.textContent ?? '');
+      expect(new Set(cellTexts).size).toBe(expected.length);
+      expect(new Set(linkNames).size).toBe(expected.length);
+      expect(cellTexts).toEqual(expected.map(([, display]) => display));
+      expect(linkNames).toEqual(expected.map(([, display]) => `${display} 상세`));
+      for (const [id, display] of expected) {
+        expect(within(table).getByRole('link', { name: `${display} 상세` }).getAttribute('href')).toContain(encodeURIComponent(id));
+      }
+    } finally { restore(); }
+  });
+
+  it('normalizes whitespace when checking unnamed target collisions so padded opaque IDs and UUIDs keep distinct cell text, accessible link names and destinations (#4035 C6)', async () => {
+    const restore = withRowLayout();
+    const [
+      uuidSharedA,
+      uuidSharedB,
+      uuidSharedC,
+      opaquePaddedSuffix,
+      uuidPaddedPrefixA,
+      opaquePaddedPrefixA,
+      uuidPaddedPrefixB,
+      opaquePaddedPrefixB,
+      uuidRepeated,
+    ] = [
+      '14730000-1111-4000-8000-000000000001',
+      '14730000-2222-4000-8000-000000000001',
+      '14730000-3333-4000-8000-000000000002',
+      '14730000…0002 ',
+      '34730000-0000-4000-8000-000000000003',
+      '34730000… ',
+      '44730000-0000-4000-8000-000000000004',
+      ' 44730000…\t',
+      '54730000-0000-4000-8000-000000000005',
+    ];
+    try {
+      renderAudit('/admin/audit', [
+        { ...EVENT, id: 'p1', target: { type: 'equipment', id: uuidSharedA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p2', target: { type: 'equipment', id: uuidSharedB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p3', target: { type: 'equipment', id: uuidSharedC, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p4', target: { type: 'equipment', id: opaquePaddedSuffix, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p5', target: { type: 'equipment', id: uuidPaddedPrefixA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p6', target: { type: 'equipment', id: opaquePaddedPrefixA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p7', target: { type: 'equipment', id: uuidPaddedPrefixB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p8', target: { type: 'equipment', id: opaquePaddedPrefixB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p9', target: { type: 'equipment', id: uuidRepeated, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p10', target: { type: 'equipment', id: uuidRepeated, scopeId: 'MEM' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const distinctExpected: Array<{ id: string; rawText: string; accessibleLabel: string }> = [
+        { id: uuidSharedA, rawText: uuidSharedA, accessibleLabel: uuidSharedA },
+        { id: uuidSharedB, rawText: uuidSharedB, accessibleLabel: uuidSharedB },
+        { id: uuidSharedC, rawText: uuidSharedC, accessibleLabel: uuidSharedC },
+        { id: opaquePaddedSuffix, rawText: opaquePaddedSuffix, accessibleLabel: '14730000…0002' },
+        { id: uuidPaddedPrefixA, rawText: uuidPaddedPrefixA, accessibleLabel: uuidPaddedPrefixA },
+        { id: opaquePaddedPrefixA, rawText: opaquePaddedPrefixA, accessibleLabel: '34730000…' },
+        { id: uuidPaddedPrefixB, rawText: uuidPaddedPrefixB, accessibleLabel: uuidPaddedPrefixB },
+        { id: opaquePaddedPrefixB, rawText: opaquePaddedPrefixB, accessibleLabel: '44730000…' },
+      ];
+      await waitFor(() => expect(within(table).getAllByRole('link')).toHaveLength(distinctExpected.length + 2));
+
+      const normalizedCellTexts = distinctExpected.map(({ id, rawText }) => {
+        const cell = within(table).getByTitle(id, { normalizer: value => value });
+        expect(cell.textContent).toBe(rawText);
+        return (cell.textContent ?? '').trim().replace(/\s+/g, ' ');
+      });
+      expect(new Set(normalizedCellTexts).size).toBe(distinctExpected.length);
+      expect(normalizedCellTexts).toEqual(distinctExpected.map(entry => entry.accessibleLabel));
+
+      const destinationPaths = distinctExpected.map(({ accessibleLabel }) => {
+        const link = within(table).getByRole('link', { name: `${accessibleLabel} 상세` });
+        return new URL(link.getAttribute('href') ?? '', 'http://localhost').pathname;
+      });
+      expect(new Set(destinationPaths).size).toBe(distinctExpected.length);
+      expect(destinationPaths).toEqual(distinctExpected.map(({ id }) => `/operations/equipment-detail/${encodeURIComponent(id)}`));
+
+      const repeatedCells = within(table).getAllByTitle(uuidRepeated, { normalizer: value => value });
+      expect(repeatedCells).toHaveLength(2);
+      expect(repeatedCells.map(cell => cell.textContent)).toEqual(['54730000…', '54730000…']);
+      const repeatedLinks = within(table).getAllByRole('link', { name: '54730000… 상세' });
+      expect(repeatedLinks).toHaveLength(2);
+      for (const link of repeatedLinks) {
+        expect(new URL(link.getAttribute('href') ?? '', 'http://localhost').pathname).toBe(`/operations/equipment-detail/${uuidRepeated}`);
+      }
+    } finally { restore(); }
+  });
+
   // W-302 FIX1: 알 수 없는 대상 유형은 공통 라벨로 보인다. `constructor`·`toString`·`__proto__` 같은 상속 키도
   // 빈 셀이 되지 않는다(원래 Object.prototype의 속성을 찾아 label이 undefined였다).
   it('labels an unknown target type even if it matches an inherited key', async () => {
@@ -575,7 +762,9 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
       renderAudit('/admin/audit', [{ ...EVENT, id: 'a2', target: { type: 'constructor', id: 'X-1', scopeId: null } }]);
       const table = await screen.findByRole('table', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
-      expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(2);
+      expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(1);
+      expect(within(table).getByText('X-1').getAttribute('title')).toBe('X-1');
+
     } finally {
       if (originalOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight);
       if (originalOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalOffsetWidth);
@@ -593,7 +782,9 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
       renderAudit('/admin/audit', [{ ...EVENT, id: 'a2', target: { type: 'constructor', id: 'X-1', scopeId: null } }]);
       const table = await screen.findByRole('table', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
-      expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(2);
+      expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(1);
+      expect(within(table).getByText('X-1').getAttribute('title')).toBe('X-1');
+
     } finally {
       if (originalOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight);
       if (originalOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalOffsetWidth);

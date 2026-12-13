@@ -238,7 +238,10 @@ export interface MenuPermissionDeclaration {
 /** What one module contributes to the dispatch registry. */
 export interface MenuDispatchContribution {
   endpoints?: readonly MenuEndpointDeclaration[];
+  /** Client-declared endpoint ids intentionally not implemented on this server yet; answered with `endpoint_not_implemented` unless another contribution registers them. */
+  unimplementedEndpoints?: readonly string[];
   actions?: readonly MenuActionDeclaration[];
+
   replayJudges?: Readonly<Record<string, ReplayJudge>>;
   /** The menu permissions this module's declarations use; a new menu permission is added here, not in `platform-port/permissions.ts`. */
   permissions?: readonly MenuPermissionDeclaration[];

@@ -16,7 +16,7 @@ import { savedPanelsSlot } from './useSavedViews';
 export function prepareSavedViewPreview(view: Extract<SavedView, { kind: 'menu-view' }>, support: SavedViewSupport, host: HostPlatform): { href: string } | { reason: RestoreFailure | 'unavailable' } {
   const anchor = host.adapter.defaultRangeTo();
   if (host.contractError || (host.route?.menu.requiresScope && host.scope.status !== 'valid') || (view.context.relativePeriod && anchor === null)) return { reason: 'unavailable' };
-  const result = restoreSavedView({ view, support, current: host, extras: host.extras, pathname: host.pathname, anchor, source: 'selected' });
+  const result = restoreSavedView({ view, support, current: host, extras: host.extras, pathname: host.pathname, anchor, source: 'selected', menu: host.route?.menu });
   if (!result.ok) return result;
   return result.applied ? { href: result.href } : { reason: 'unavailable' };
 }

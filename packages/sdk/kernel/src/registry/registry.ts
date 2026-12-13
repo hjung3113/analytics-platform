@@ -4,10 +4,10 @@ import { registerChartFields } from './chart-fields';
 import { registerPageConditions } from './page-conditions';
 import { singleValuePageKeyRoles } from './page-key-roles';
 import { DETAIL_EXPAND_KEY } from '../links/detail-expansion';
-import { hasDotSegment } from '../context/location';
+import { storedAppAddress } from '../context/location';
 import type { ComponentType, LazyExoticComponent, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { ADDRESS_STATE_KEY, GLOBAL_KEYS, KERNEL_PERMISSIONS, isAppRelativePath, parseQuery, requiredContextError, RETURN_TO_KEY, menuPermissions, type CarrySetDef, type CarrySetId, type ContextKey, type GroupId, type HostFeature, type HierarchySource, type MenuMeta, type MenuPermission, type ModuleScopedId, type ModuleScreenProps, type PageType, type Permission, type SavedViewSupport, type SpaceDef, type SpaceId, type Text } from '@ap/contracts';
+import { ADDRESS_STATE_KEY, GLOBAL_KEYS, KERNEL_PERMISSIONS, parseQuery, requiredContextError, RETURN_TO_KEY, menuPermissions, type CarrySetDef, type CarrySetId, type ContextKey, type GroupId, type HostFeature, type HierarchySource, type MenuMeta, type MenuPermission, type ModuleScopedId, type ModuleScreenProps, type PageType, type Permission, type SavedViewSupport, type SpaceDef, type SpaceId, type Text } from '@ap/contracts';
 import { isIdShape, isObjectKindShape, isPermissionShape } from './shapes';
 
 /** docs/06 §5: menus declare, the shell consumes. Metadata lives in @ap/contracts; this adds the React bindings. */
@@ -18,11 +18,15 @@ export type PlatformMenuEntry = MenuMeta & {
   component?: LazyExoticComponent<ComponentType<PageProps>>;
   /** Stable support for an auto-Apply Saved View menu, available before its screen mounts. */
   savedViewSupport?: SavedViewSupport;
+  /** Transient page keys to drop when applying or previewing a saved view changes Context or drill. */
+  savedViewResetKeys?: readonly string[];
   /** A stable module-level Source builds the menu-owned, Context-independent hierarchy source. */
   navTree?: {
     label: Text;
     Source: ComponentType<{ children: (source: HierarchySource) => ReactNode }>;
     mode?: 'drill' | 'tree';
+    /** A menu-owned action shown after an answered empty search. */
+    EmptySearchAction?: ComponentType;
     levelIcon?: (kind: string) => ComponentType<{ className?: string }> | undefined;
     currentNodeId?: (location: { menuId: string; params: Record<string, string>; page: (key: string) => string | null }) => string | null;
   };
@@ -43,6 +47,7 @@ export type ModuleMenuEntry = Omit<MenuMeta, 'group' | 'permission' | 'savedView
   icon: LucideIcon;
   component?: undefined;
   savedViewSupport?: undefined;
+  savedViewResetKeys?: undefined;
   moduleScreen: ComponentType<ModuleScreenProps>;
   /** Host features the module declared (`requires` ∪ `optional`) that this host provides; `mountModule` fills it. */
   moduleFeatures?: readonly HostFeature[];
@@ -528,6 +533,8 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
     }
     const foreignReset = (m.contextResetKeys ?? []).find(k => !m.pageKeys.includes(k));
     if (foreignReset) fail(`Menu "${m.id}" contextResetKey "${foreignReset}" is not a declared pageKeys entry`);
+    const foreignViewReset = m.savedViewResetKeys?.find(key => !m.pageKeys.includes(key));
+    if (foreignViewReset !== undefined) fail(`Menu "${m.id}" savedViewResetKey "${foreignViewReset}" is not a declared pageKeys entry`);
     // Drill levels are page keys and contextResetKeys, at least one, never returnTo (06 §6.4, ADR-0063).
     if (m.drill) {
       const levels = m.drill.levels;
@@ -734,15 +741,12 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
   };
 
   const safeReturnTo = (value: string | null): string | null => {
-    if (value === null || !isAppRelativePath(value)) return null;
-    const q = value.indexOf('?');
-    const path = q === -1 ? value : value.slice(0, q);
-    const search = q === -1 ? '' : value.slice(q);
-    // A `..` (including `%2e%2e`) matches a param route, then the browser folds the path to another address.
-    if (hasDotSegment(path)) return null;
-    const route = matchRoute(path);
+    if (value === null || value.includes('//')) return null;
+    const address = storedAppAddress(value);
+    if (!address) return null;
+    const route = matchRoute(address.pathname);
     if (!route || route.menu.navHidden) return null;
-    try { parseQuery(search, route.menu.pageKeys, { repeated: route.menu.repeatedPageKeys }); } catch { return null; }
+    try { parseQuery(address.search, route.menu.pageKeys, { repeated: route.menu.repeatedPageKeys }); } catch { return null; }
     return value;
   };
 
