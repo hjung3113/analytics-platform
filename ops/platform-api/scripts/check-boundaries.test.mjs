@@ -1,13 +1,22 @@
 // Focused test for the cross-module-repo-import rule in check-boundaries.mjs.
 // Builds throwaway fixture trees laid out by the path map (ops/platform-api/paths.mjs), runs the checker against each
-// tree through FEATURE_PATHS_REPO_ROOT, and removes the tree afterwards.
+// tree through its explicit fixture entry point, and removes the tree afterwards.
 // Run: node ops/platform-api/scripts/check-boundaries.test.mjs
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -20,23 +29,61 @@ import {
 
 const SCRIPT = fileURLToPath(new URL('check-boundaries.mjs', import.meta.url));
 const MODULES = join(FEATURE_BACKEND, 'src', 'modules');
+const BASELINE = join(FEATURE_OPS, 'scripts', 'check-boundaries.baseline.json');
+const SURFACES = join(FEATURE_OPS, 'scripts', 'check-boundaries.surfaces.json');
+const baselineOf = (...pairs) => JSON.stringify({ total: pairs.length, pairs });
+const surfacesOf = (...entries) =>
+  JSON.stringify({
+    surfaces: entries.map((entry) =>
+      typeof entry === 'string'
+        ? { target: entry, reason: `fixture surface ${entry}` }
+        : { reason: `fixture surface ${entry.target}`, ...entry },
+    ),
+  });
+const ZERO_SURFACES = ['voc/index', 'voc/authorization', 'voc/read-service'];
 
 let failures = 0;
 
 // The checker reads git history for the baseline growth check (#1675). Fixture trees without history must not
 // inherit the runner's CI/push settings, so every case starts from this environment.
-function fixtureEnv(tmp, extra = {}) {
-  const env = { ...process.env, FEATURE_PATHS_REPO_ROOT: tmp, ...extra };
-  for (const key of ['CI', 'GITHUB_EVENT_NAME', 'FEATURE_LINT_BASE'])
+function fixtureEnv(extra = {}) {
+  const env = { ...process.env, ...extra };
+  for (const key of ['CI', 'GITHUB_EVENT_NAME', 'FEATURE_LINT_BASE', 'FEATURE_PATHS_REPO_ROOT'])
     if (!(key in extra)) delete env[key];
   return env;
 }
 
-function runCase(name, files, expectExit0, expectOutput) {
+function fixtureArgs(root, ...flags) {
+  return [
+    '--input-type=module',
+    '--eval',
+    `import { checkFixture } from ${JSON.stringify(new URL('check-boundaries.mjs', import.meta.url).href)};
+     process.exitCode = checkFixture(process.argv[1], process.argv.slice(2));`,
+    '--',
+    root,
+    ...flags,
+  ];
+}
+
+function copyProductionEntry(tmp) {
+  const root = resolve(dirname(SCRIPT), '../../..');
+  for (const rel of [
+    join(FEATURE_OPS, 'scripts', 'check-boundaries.mjs'),
+    join(FEATURE_OPS, 'paths.mjs'),
+    'tooling/eslint/src/feature-packages.js',
+    'tooling/eslint/src/prefix.js',
+  ]) {
+    const dest = join(tmp, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    copyFileSync(join(root, rel), dest);
+  }
+  symlinkSync(join(root, FEATURE_OPS, 'node_modules'), join(tmp, FEATURE_OPS, 'node_modules'));
+  return join(tmp, FEATURE_OPS, 'scripts', 'check-boundaries.mjs');
+}
+
+function runCase(name, files, expectExit0, expectOutput, { flag, production } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), 'boundary-test-'));
   try {
-    // The checker runs from its real location (so `typescript` resolves from this package's node_modules); the
-    // fixture tree is its repository root through FEATURE_PATHS_REPO_ROOT, isolated from the real production tree.
     for (const [rel, content] of Object.entries(files)) {
       const dest = join(tmp, rel);
       mkdirSync(dirname(dest), { recursive: true });
@@ -44,14 +91,33 @@ function runCase(name, files, expectExit0, expectOutput) {
     }
     let stdout = '';
     let exit = 0;
+    const flags = flag ? [flag] : [];
+    const redirect = join(tmp, 'redirect');
+    const args = production ? [copyProductionEntry(tmp), ...flags] : fixtureArgs(tmp, ...flags);
+    if (production) mkdirSync(dirname(join(redirect, BASELINE)), { recursive: true });
     try {
-      stdout = execFileSync('node', [SCRIPT], {
+      stdout = execFileSync('node', args, {
         encoding: 'utf8',
-        env: fixtureEnv(tmp),
+        env: fixtureEnv(production ? { FEATURE_PATHS_REPO_ROOT: redirect } : {}),
       });
     } catch (err) {
       exit = err.status ?? 1;
       stdout = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+    }
+    if (flag && !expectExit0) {
+      const path = join(tmp, BASELINE);
+      if (files[BASELINE] !== undefined) {
+        assert.equal(readFileSync(path, 'utf8'), files[BASELINE], 'baseline changed on disk');
+      } else {
+        assert.equal(existsSync(path), false, 'baseline was created');
+      }
+      if (production) {
+        assert.equal(
+          existsSync(join(redirect, BASELINE)),
+          false,
+          'redirected baseline was created',
+        );
+      }
     }
     if (expectExit0) {
       assert.equal(exit, 0, `${name}: expected exit 0, got ${exit}\n${stdout}`);
@@ -74,6 +140,10 @@ function runCase(name, files, expectExit0, expectOutput) {
 }
 
 const zero = {
+  [join(MODULES, 'voc', 'index.ts')]: 'export const selectVocForUpdate = () => {};\n',
+  [join(MODULES, 'voc', 'authorization.ts')]: 'export const canManage = () => true;\n',
+  [join(MODULES, 'voc', 'read-service.ts')]: 'export type VocRow = {};\n',
+  [SURFACES]: surfacesOf(...ZERO_SURFACES),
   [join(MODULES, 'findings', 'service.ts')]: [
     "import { selectVocForUpdate } from '../voc/index.js';",
     "import { canManage } from '../voc/authorization.js';",
@@ -162,6 +232,9 @@ runCase(
   'same-module repo, authorization/read-service imports, and comment pass',
   {
     ...zero,
+    [join(MODULES, 'findings', 'authorization.ts')]:
+      'export const checkFindingManage = () => {};\n',
+    [SURFACES]: surfacesOf(...ZERO_SURFACES, 'findings/authorization'),
     [join(MODULES, 'dashboard', 'service.ts')]: [
       "import { checkFindingManage } from '../findings/authorization.js';",
       "import type { VocRow } from '../voc/read-service.js';",
@@ -607,8 +680,6 @@ runCase(
 );
 
 // Rule 12: approved cross-module surfaces and the shrink-only baseline.
-const BASELINE = join(FEATURE_OPS, 'scripts', 'check-boundaries.baseline.json');
-const baselineOf = (...pairs) => JSON.stringify({ total: pairs.length, pairs });
 const OFF = `${MODULES}/tasks/service.ts -> findings/record`;
 
 runCase(
@@ -648,6 +719,8 @@ runCase(
   'rule 12 fails a stale baseline pair and says to delete it',
   {
     ...zero,
+    [join(MODULES, 'findings', 'index.ts')]: 'export const x = 1;\n',
+    [SURFACES]: surfacesOf(...ZERO_SURFACES, 'findings/index'),
     [join(MODULES, 'tasks', 'service.ts')]: "import { x } from '../findings/index.js';\n",
     [BASELINE]: baselineOf(OFF),
   },
@@ -656,23 +729,27 @@ runCase(
 );
 
 runCase(
-  'rule 12 allows every approved surface, the module directory and same-module imports',
+  'rule 12 allows every listed surface, its bare module directory and same-module imports',
   {
     ...zero,
+    [join(MODULES, 'findings', 'index.ts')]: 'export const a = 1; export const b = 2;\n',
+    [join(MODULES, 'core', 'audit', 'audit-service.ts')]: 'export const k = 1;\n',
+    [join(MODULES, 'menu-dispatch', 'types.ts')]: 'export type l = {};\n',
+    [join(MODULES, 'dashboard', 'recorder.ts')]: 'export type r = {};\n',
+    [SURFACES]: surfacesOf(
+      ...ZERO_SURFACES,
+      'findings/index',
+      'core/audit/audit-service',
+      'menu-dispatch/types',
+      { target: 'dashboard/recorder', typeOnly: true },
+    ),
     [join(MODULES, 'tasks', 'service.ts')]: [
       "import { a } from '../findings/index.js';",
       "import { b } from '../findings';",
-      "import { c } from '../findings/read-projections.js';",
-      "import { d } from '../findings/read-service.js';",
-      "import { e } from '../findings/authorization.js';",
-      "import type { f } from '../voc/read-contract.js';",
-      "import { g } from '../core/responsibility-read-projections.js';",
       "import { h } from './inner/thing.js';",
-      "import { i } from '../findings/commands.js';",
-      "import { j } from '../permissions/check-service.js';",
       "import { k } from '../core/audit/audit-service.js';",
       "import type { l } from '../menu-dispatch/types.js';",
-      "import { m } from '../menu-dispatch/replay-targets.js';",
+      "import type { r } from '../dashboard/recorder.js';",
     ].join('\n'),
   },
   true,
@@ -761,10 +838,10 @@ runCase(
       writeFileSync(dest, content);
     }
     try {
-      execFileSync('node', [SCRIPT, '--shrink-baseline'], {
+      execFileSync('node', fixtureArgs(tmp, '--shrink-baseline'), {
         encoding: 'utf8',
         stdio: 'pipe',
-        env: fixtureEnv(tmp),
+        env: fixtureEnv(),
       });
     } catch {
       // The live new pair still fails the run; the file is what this case checks.
@@ -817,9 +894,9 @@ function gitCase(
     let out = '';
     let exit = 0;
     try {
-      out = execFileSync('node', [SCRIPT], {
+      out = execFileSync('node', fixtureArgs(tmp), {
         encoding: 'utf8',
-        env: fixtureEnv(tmp, { FEATURE_LINT_BASE: 'main', ...env }),
+        env: fixtureEnv({ FEATURE_LINT_BASE: 'main', ...env }),
       });
     } catch (err) {
       exit = err.status ?? 1;
@@ -930,6 +1007,17 @@ gitCase(
   {
     base: baseTree,
     head: {
+      [join(MODULES, 'voc', 'recovery-read.ts')]: 'export const r = 1;\n',
+      [join(MODULES, 'findings', 'recovery-read.ts')]: 'export const r = 1;\n',
+      [join(MODULES, 'dashboard', 'recorder.ts')]: 'export type R = {};\n',
+      [join(MODULES, 'entity-links', 'provider-types.ts')]: 'export type p = {};\n',
+      [SURFACES]: surfacesOf(
+        ...ZERO_SURFACES,
+        'voc/recovery-read',
+        'findings/recovery-read',
+        { target: 'dashboard/recorder', typeOnly: true },
+        'entity-links/provider-types',
+      ),
       [join(MODULES, 'tasks', 'a.ts')]: "import { r } from '../voc/recovery-read.js';\n",
       [join(MODULES, 'voc', 'b.ts')]: "import { r } from '../findings/recovery-read.js';\n",
       [join(MODULES, 'voc', 'c.ts')]: "import type { R } from '../dashboard/recorder.js';\n",
@@ -945,6 +1033,9 @@ gitCase(
 gitCase('rule 12: a runtime import of the recorder is not the approved type-only seam', {
   base: baseTree,
   head: {
+    [join(MODULES, 'dashboard', 'recorder.ts')]:
+      'export const createRecoveryRecorder = () => {};\n',
+    [SURFACES]: surfacesOf(...ZERO_SURFACES, { target: 'dashboard/recorder', typeOnly: true }),
     [join(MODULES, 'voc', 'c.ts')]:
       "import { createRecoveryRecorder } from '../dashboard/recorder.js';\n",
   },
@@ -955,6 +1046,8 @@ gitCase('rule 12: a runtime import of the recorder is not the approved type-only
 gitCase('rule 12: type-only import-equals of the recorder passes, runtime import-equals fails', {
   base: baseTree,
   head: {
+    [join(MODULES, 'dashboard', 'recorder.ts')]: 'export type R = {};\n',
+    [SURFACES]: surfacesOf(...ZERO_SURFACES, { target: 'dashboard/recorder', typeOnly: true }),
     [join(MODULES, 'voc', 'c.ts')]: "import type R = require('../dashboard/recorder.js');\n",
     [join(MODULES, 'voc', 'c2.ts')]: "import R = require('../dashboard/recorder.js');\n",
   },
@@ -965,6 +1058,8 @@ gitCase('rule 12: type-only import-equals of the recorder passes, runtime import
 gitCase('rule 12: a default binding beside inline types still loads the recorder', {
   base: baseTree,
   head: {
+    [join(MODULES, 'dashboard', 'recorder.ts')]: 'export type R = {}; export default {};\n',
+    [SURFACES]: surfacesOf(...ZERO_SURFACES, { target: 'dashboard/recorder', typeOnly: true }),
     [join(MODULES, 'voc', 'c.ts')]: "import d, { type R } from '../dashboard/recorder.js';\n",
   },
   expectExit0: false,
@@ -987,6 +1082,198 @@ gitCase('rule 12 growth: an event outside the known skip list still compares', {
   expectExit0: false,
   expectOutput: ['pair added since the merge-base'],
 });
+
+// Rule 12 (#4031): explicit surface list replaces by-name approval and core/* wildcard.
+runCase(
+  'rule 12 rejects a new unlisted commands.ts imported across modules',
+  {
+    [join(MODULES, 'findings', 'commands.ts')]: 'export const run = () => {};\n',
+    [join(MODULES, 'tasks', 'service.ts')]: "import { run } from '../findings/commands.js';\n",
+    [SURFACES]: surfacesOf(),
+  },
+  false,
+  [`${MODULES}/tasks/service.ts:1`, 'not an approved surface'],
+);
+
+runCase(
+  'rule 12 rejects a new unlisted core/ file imported across modules',
+  {
+    [join(MODULES, 'core', 'internal-helper.ts')]: 'export const helper = () => {};\n',
+    [join(MODULES, 'tasks', 'service.ts')]:
+      "import { helper } from '../core/internal-helper.js';\n",
+    [SURFACES]: surfacesOf(),
+  },
+  false,
+  [`${MODULES}/tasks/service.ts:1`, 'not an approved surface'],
+);
+
+runCase(
+  'rule 12 rejects a bare module-directory import whose index is not listed',
+  {
+    [join(MODULES, 'findings', 'index.ts')]: 'export const x = 1;\n',
+    [join(MODULES, 'tasks', 'service.ts')]: "import { x } from '../findings';\n",
+    [SURFACES]: surfacesOf(),
+  },
+  false,
+  [`${MODULES}/tasks/service.ts:1`, 'not an approved surface'],
+);
+
+runCase(
+  'rule 12 allows a bare module-directory import when its index is listed',
+  {
+    [join(MODULES, 'findings', 'index.ts')]: 'export const x = 1;\n',
+    [join(MODULES, 'tasks', 'service.ts')]: "import { x } from '../findings';\n",
+    [SURFACES]: surfacesOf('findings/index'),
+  },
+  true,
+  'boundaries: OK',
+);
+
+runCase(
+  'rule 12 allows extensionless entries for .mts and .cts source files',
+  {
+    [join(MODULES, 'findings', 'esm.mts')]: 'export const x = 1;\n',
+    [join(MODULES, 'findings', 'common.cts')]: 'export const y = 1;\n',
+    [join(MODULES, 'tasks', 'service.ts')]:
+      "import { x } from '../findings/esm.mjs';\nimport { y } from '../findings/common.cjs';\n",
+    [SURFACES]: surfacesOf('findings/esm', 'findings/common'),
+  },
+  true,
+  'boundaries: OK',
+);
+
+runCase(
+  'rule 12 fails a stale surface entry whose file no longer exists on disk',
+  {
+    [join(MODULES, 'tasks', 'service.ts')]: "import { x } from '../findings/index.js';\n",
+    [SURFACES]: surfacesOf('findings/index'),
+  },
+  false,
+  ['findings/index', 'no longer exists'],
+);
+
+for (const [resolution, files, specifier] of [
+  [
+    'a sibling source file',
+    { [join(MODULES, 'findings.ts')]: 'export const x = 1;\n' },
+    '../findings.js',
+  ],
+  [
+    'a directory package main',
+    {
+      [join(MODULES, 'findings', 'package.json')]: '{"main":"./public.js"}',
+    },
+    '../findings',
+  ],
+  [
+    'a directory package main with a separate types entry',
+    {
+      [join(MODULES, 'findings', 'package.json')]: '{"main":"./public.js","types":"./index.ts"}',
+    },
+    '../findings',
+  ],
+]) {
+  runCase(
+    `rule 12 rejects ${resolution} without counting it as a barrel caller`,
+    {
+      [join(MODULES, 'findings', 'index.ts')]: 'export const x = 1;\n',
+      [join(MODULES, 'findings', 'public.ts')]: 'export const x = 1;\n',
+      [join(MODULES, 'tasks', 'direct.ts')]: "import { x } from '../findings/public.js';\n",
+      ...files,
+      [join(MODULES, 'tasks', 'service.ts')]: `import x = require('${specifier}');\n`,
+      [SURFACES]: surfacesOf('findings/index', 'findings/public'),
+    },
+    false,
+    [
+      `${MODULES}/tasks/service.ts:1: cross-module import is not an approved surface`,
+      'surface entry is not imported by any other module (findings/index)',
+    ],
+  );
+}
+
+runCase(
+  'rule 12 fails a stale surface entry that no other module imports',
+  {
+    [join(MODULES, 'findings', 'index.ts')]: 'export const x = 1;\n',
+    [join(MODULES, 'findings', 'service.ts')]: "import { x } from './index.js';\n",
+    [join(MODULES, 'tasks', '__tests__', 'a.test.ts')]:
+      "import { x } from '../../findings/index.js';\n",
+    [SURFACES]: surfacesOf('findings/index'),
+  },
+  false,
+  ['findings/index', 'not imported by any other module'],
+);
+
+runCase(
+  'rule 12 fails a stale typeOnly surface entry that no other module imports',
+  {
+    [join(MODULES, 'dashboard', 'recorder.ts')]: 'export type Recorder = {};\n',
+    [SURFACES]: surfacesOf({ target: 'dashboard/recorder', typeOnly: true }),
+  },
+  false,
+  ['dashboard/recorder', 'not imported by any other module'],
+);
+
+runCase(
+  'rule 12 fails a surface entry with an empty reason',
+  {
+    [join(MODULES, 'findings', 'index.ts')]: 'export const x = 1;\n',
+    [join(MODULES, 'tasks', 'service.ts')]: "import { x } from '../findings/index.js';\n",
+    [SURFACES]: JSON.stringify({ surfaces: [{ target: 'findings/index', reason: '   ' }] }),
+  },
+  false,
+  ['findings/index', 'reason'],
+);
+
+runCase(
+  'rule 12 allows a fixture tree without a surfaces file when there are no cross-module imports',
+  {
+    [join(MODULES, 'tasks', 'repo.ts')]: 'export const r = 1;\n',
+    [join(MODULES, 'tasks', 'service.ts')]: "import { r } from './repo.js';\n",
+  },
+  true,
+  'boundaries: OK',
+);
+
+runCase(
+  'production scans its own imports despite the fixture override',
+  {
+    [SURFACES]: surfacesOf(),
+    [join(MODULES, 'tasks', 'service.ts')]: "import { x } from '../findings/record.js';\n",
+  },
+  false,
+  ['tasks/service.ts:1', 'not an approved surface'],
+  { production: true },
+);
+
+for (const flag of [undefined, '--init-baseline', '--shrink-baseline']) {
+  runCase(
+    `production requires its own surface list with ${flag ?? 'no flags'}`,
+    flag === '--shrink-baseline' ? { [BASELINE]: baselineOf(OFF) } : {},
+    false,
+    'the cross-module surface list is required',
+    { flag, production: true },
+  );
+}
+
+for (const flag of ['--init-baseline', '--shrink-baseline']) {
+  for (const [entry, diagnostic] of [
+    [{ target: 'findings/index', reason: '' }, 'non-empty one-line reason'],
+    ['findings/index', 'not imported by any other module'],
+  ]) {
+    runCase(
+      `rule 12 refuses ${flag} when the list reports ${diagnostic}`,
+      {
+        [join(MODULES, 'findings', 'index.ts')]: 'export const x = 1;\n',
+        [SURFACES]: surfacesOf(entry),
+        ...(flag === '--shrink-baseline' ? { [BASELINE]: baselineOf(OFF) } : {}),
+      },
+      false,
+      diagnostic,
+      { flag },
+    );
+  }
+}
 
 if (failures > 0) {
   console.error(`\n${failures} test case(s) failed`);

@@ -1,0 +1,221 @@
+{
+  "surfaces": [
+    {
+      "target": "analytics-areas/index",
+      "reason": "Public barrel for Analytics Area locking, active-area validation, and metadata reads."
+    },
+    {
+      "target": "api-tokens/index",
+      "reason": "Public barrel exposing bearer token parsing (bearerValue) for address-state auth handling."
+    },
+    {
+      "target": "attachments/index",
+      "reason": "Public barrel for attachment linking, deletion, parent reader contracts, and file-size constants."
+    },
+    {
+      "target": "auth/index",
+      "reason": "Public barrel for workspace actor lookups, display names, admin lists, and actor locking."
+    },
+    {
+      "target": "auth/session-service",
+      "reason": "Session service type contract (SessionService, ActorRecord, SessionRecord) and summarizeIp used by api-tokens."
+    },
+    {
+      "target": "core/audit/audit-service",
+      "reason": "Direct import of createAuditService and AuditService type (pre-existing callers bypassing core/audit/index)."
+    },
+    {
+      "target": "core/audit/index",
+      "reason": "Public barrel for Core audit service factory and audit projection queries."
+    },
+    {
+      "target": "core/idempotency/canonicalize",
+      "reason": "Request-body canonicalizer (hashRequestBody) imported directly because core/idempotency has no barrel."
+    },
+    {
+      "target": "core/idempotency/idempotency-service",
+      "reason": "Core idempotency service factory and type imported directly because core/idempotency has no barrel."
+    },
+    {
+      "target": "core/idempotency/idempotent-command",
+      "reason": "Idempotent command wrapper (runIdempotentCommand) imported directly because core/idempotency has no barrel."
+    },
+    {
+      "target": "core/responsibility-read-projections",
+      "reason": "Core-owned responsibility team lookup (findResponsibilityTeam) for Findings, Tasks, and VOC."
+    },
+    {
+      "target": "dashboard/recorder",
+      "typeOnly": true,
+      "reason": "Injected recovery-recorder transaction interface (type-only; runtime factory stays off-surface)."
+    },
+    {
+      "target": "entity-links/commands",
+      "reason": "Cross-module Entity Link commands and readRecoveryDependencies (pre-existing callers; most symbols also on entity-links/index)."
+    },
+    {
+      "target": "entity-links/index",
+      "reason": "Public barrel for Entity Links service types and link creation/query helpers."
+    },
+    {
+      "target": "entity-links/provider-types",
+      "reason": "Documented Entity Link provider registration contract (EntityLinkProvider, requireEndpointManagedSystemId)."
+    },
+    {
+      "target": "eqv/read-service",
+      "reason": "Documented published Layout Revision read service (eqvReadService, EqvReadService) for Log Knowledge."
+    },
+    {
+      "target": "findings/authorization",
+      "reason": "Finding read-scope and manage-authorization checks shared across domain modules."
+    },
+    {
+      "target": "findings/commands",
+      "reason": "Finding cross-module commands (linkTaskToFinding, createFindingFromVocCluster, lockFindingForUpdate; also on findings/index)."
+    },
+    {
+      "target": "findings/index",
+      "reason": "Public barrel for Findings service types, list/recovery predicates, locking, and report counts."
+    },
+    {
+      "target": "findings/recovery-read",
+      "reason": "Leaf recovery-truth read seam (findingRecoveryProjection, lockFindingRecoverySubjects) avoiding runtime barrel cycles."
+    },
+    {
+      "target": "log-explorer/index",
+      "reason": "Public barrel exporting SourceReadPort, SourceReadContext, and SourceOwnerAccess types for Log Datasets."
+    },
+    {
+      "target": "log-knowledge/index",
+      "reason": "Public barrel for KnowledgeLookup, DraftEvidenceIntake, and knowledge object-access helpers."
+    },
+    {
+      "target": "log-lifecycle/index",
+      "reason": "Public barrel for lifecycle round/evidence read ports, intake types, and sample-set/evidence-link parsers."
+    },
+    {
+      "target": "managed-systems/index",
+      "reason": "Public barrel for Managed System row locking, metadata reads, and responsibility-default audit helpers."
+    },
+    {
+      "target": "managed-systems/read-projections",
+      "reason": "Cycle-free Managed System read projections (allManagedSystemIds, allManagedSystemWorkspacePairs, managedSystemIsLiveSql)."
+    },
+    {
+      "target": "menu-dispatch/index",
+      "reason": "Public barrel for Menu Dispatch registry/routes and ScopeResolver helpers."
+    },
+    {
+      "target": "menu-dispatch/replay-targets",
+      "reason": "Pure replay-target builder helpers used by menu action declarations across feature modules."
+    },
+    {
+      "target": "menu-dispatch/types",
+      "reason": "Menu Dispatch declaration, contribution, and action-error types imported by every menu module."
+    },
+    {
+      "target": "milestones/index",
+      "reason": "Public barrel exposing lockMilestone for Tasks."
+    },
+    {
+      "target": "notifications/index",
+      "reason": "Public barrel exporting the NotificationNotifier interface for domain modules."
+    },
+    {
+      "target": "permissions/check-service",
+      "reason": "Cycle-free capability check service contract (CheckService, ActorContext, PLATFORM_CAPABILITY_REGISTRY, memoization helpers)."
+    },
+    {
+      "target": "permissions/index",
+      "reason": "Public barrel for permission recovery projections, scope catalog parsing, site-grant reads, and denial helpers."
+    },
+    {
+      "target": "permissions/read-projections",
+      "reason": "Documented single-target permission-request read projection (checkPermissionRequestTarget) for VOC."
+    },
+    {
+      "target": "permissions/recovery-read",
+      "reason": "Leaf recovery-truth read seam (permissionRecoveryTruth) for Dashboard truth projection."
+    },
+    {
+      "target": "permissions/scope-service",
+      "reason": "Cycle-free capability scope computation and membership helpers (Scope, actorScopeForCapability, scopeIncludes)."
+    },
+    {
+      "target": "platform-notices/index",
+      "reason": "Public barrel for Platform Notices service factory and routes."
+    },
+    {
+      "target": "platform-port/index",
+      "reason": "Public barrel for shared platform transport/auth/CSRF middleware and canonicalJson (used by log-lifecycle)."
+    },
+    {
+      "target": "platform-port/permissions",
+      "reason": "Menu and platform permission judgment helpers (PlatformActor, holdsMenuPermission, holdsPlatformPermission)."
+    },
+    {
+      "target": "platform-port/read-projections",
+      "reason": "Documented client-error correlation read projection (readClientErrorIdentity) for VOC."
+    },
+    {
+      "target": "surveys/authorization",
+      "reason": "Survey read-scope and recovery-scope authorization checks for Dashboard."
+    },
+    {
+      "target": "surveys/index",
+      "reason": "Public barrel for Surveys service type, grouped report counts, and recovery projections."
+    },
+    {
+      "target": "surveys/recovery-read",
+      "reason": "Leaf recovery-truth read seam (readSurveyRecoveryDependencies, surveyRecoveryTruth) for Dashboard truth projection."
+    },
+    {
+      "target": "task-requests/commands",
+      "reason": "Task Request conversion commands (lockTaskRequestForUpdate, markTaskRequestConverted; also on task-requests/index)."
+    },
+    {
+      "target": "task-requests/index",
+      "reason": "Public barrel for Task Requests service type and pending-request predicate."
+    },
+    {
+      "target": "tasks/index",
+      "reason": "Public barrel for Tasks service type, row locking, list/recovery predicates, and summary/report counts."
+    },
+    {
+      "target": "tasks/recovery-read",
+      "reason": "Leaf recovery-truth read seam (taskRecoveryProjection) for Dashboard truth projection."
+    },
+    {
+      "target": "voc-clusters/index",
+      "reason": "Public barrel for VOC Clusters service type and cluster row locking."
+    },
+    {
+      "target": "voc-clusters/read-projections",
+      "reason": "Documented cluster-membership provenance read projection (readVocClusterMemberships) for Entity Links."
+    },
+    {
+      "target": "voc-clusters/recovery-read",
+      "reason": "Leaf recovery-truth read seam (readClusterRecoveryMembers) for Dashboard truth projection."
+    },
+    {
+      "target": "voc/authorization",
+      "reason": "VOC scope and visibility authorization checks shared with VOC Clusters."
+    },
+    {
+      "target": "voc/index",
+      "reason": "Public barrel for VOC read service types, row locking, evidence sources, and recovery/permission projections."
+    },
+    {
+      "target": "voc/read-projections",
+      "reason": "Documented VOC follow-up presence-root SQL projection (vocFollowUpRootsSql) for Entity Links."
+    },
+    {
+      "target": "voc/recovery-read",
+      "reason": "Leaf recovery-truth read seam (vocRecoveryProjection) for Dashboard truth projection."
+    },
+    {
+      "target": "workspace-settings/index",
+      "reason": "Public barrel for resolved workspace settings reads (getResolvedWorkspaceSettings, getResolvedWorkspaceSettingsForUpdate)."
+    }
+  ]
+}
