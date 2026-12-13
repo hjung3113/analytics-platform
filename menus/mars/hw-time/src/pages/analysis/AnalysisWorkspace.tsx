@@ -1,5 +1,5 @@
 import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
+import { ChartBar, ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
 import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
 import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
@@ -1052,21 +1052,22 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const titles = HW_TIME_RANGE_MESSAGES;
   const answerTitles = [titles.breakdown, titles.linkedDistribution, titles.equipmentList];
   const answerWidths = [165, 145, 180];
+  // While linked, the answer the layout puts in front is the primary panel; the step bars sit behind it.
   const motionPanels: PanelWorkspacePanel[] = motionLink ? MOTION_ANSWERS.map((id, index) => ({
-    id, icon: ChartNoAxesCombined, title: answerTitles[index]!, minWidth: answerWidths[index]!, preferredHeight: 390, placement: { row: 'motion-answers' },
+    id, primary: index === 0, icon: ChartNoAxesCombined, title: answerTitles[index]!, minWidth: answerWidths[index]!, preferredHeight: 390, placement: { row: 'motion-answers' },
     render: () => <MotionAnswer id={id} link={motionLink} query={motionQuery} color={color} focus={focus} onOpen={openEquipment} />,
   })) : [];
   const panels: PanelWorkspacePanel[] = [
     { id: 'tree', icon: ListTree, title: S.tree, minWidth: 200, preferredHeight: 640, render: () => <Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /> },
     ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: 640, render: () => fullPeriod(<Bars {...barInputs} depth={(step - 1) as Step} previous />) }] : []),
-    { id: 'current', title: linked ? titles.currentStep : currentTitle, primary: true, minWidth: 320, preferredHeight: 640,
+    { id: 'current', icon: ChartBar, title: linked ? titles.currentStep : currentTitle, primary: !linked, minWidth: 320, preferredHeight: 640,
       declarationId: currentDeclaration,
       analysisSelectionSourceId: currentHostsSelection ? sourcePanelId : undefined,
       render: () => {
         const front = dayPanel
           ? renderEquipmentDays(marksFor(CHART_MARK_KEYS.dayDrill), currentTitle)
           : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} />;
-        return fullPeriod(currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: true }) : front);
+        return fullPeriod(currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: !linked }) : front);
       } },
     ...motionPanels,
     ...extraPanels.map(({ id, instance, item }): PanelWorkspacePanel => {
