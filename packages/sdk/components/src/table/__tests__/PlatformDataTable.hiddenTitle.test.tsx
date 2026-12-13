@@ -158,12 +158,13 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
         rows={[{ id: 'a' }, { id: 'b' }]} pageSize={1} resultSummaryText={period} preferenceKey="result-text-wrap" height={300} />
     </PlatformProvider></I18nProvider></InWorkspacePanelProvider>);
     const countText = await screen.findByText(count);
-    const periodText = screen.getByText(period);
+    const periodItem = screen.getByText(period);
     expect(countText).toHaveClass('whitespace-nowrap');
-    const periodItem = periodText.parentElement;
     expect(periodItem).toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere', 'break-keep');
     expect(countText.parentElement).toContainElement(periodItem);
     expect(countText.parentElement).toHaveClass('flex', 'flex-wrap', 'max-w-full');
+    expect(within(countText).getByText('·')).toHaveAttribute('aria-hidden', 'true');
+    expect(countText.parentElement?.textContent).toBe(`${count} · ${period}`);
   });
 
   it('uses the merged toolbar width for overflow at 220px and keeps filters and count reachable', async () => {

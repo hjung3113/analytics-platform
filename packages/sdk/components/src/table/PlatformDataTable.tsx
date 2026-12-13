@@ -639,13 +639,16 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     }
   }
   const hasResultSummaryText = resultSummaryText != null && resultSummaryText !== '' && typeof resultSummaryText !== 'boolean';
-  const resultCount = <span ref={hasResultSummaryText ? undefined : countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && !hasResultSummaryText && 'ml-auto')}>{resultSummary}</span>;
+  const resultCount = (
+    <span ref={hasResultSummaryText ? undefined : countSpan.ref} className={cn('tabular whitespace-nowrap', hasResultSummaryText && 'inline-flex items-baseline gap-1', !mergeToolbar && !hasResultSummaryText && 'ml-auto')}>
+      {resultSummary}
+      {hasResultSummaryText && <>{' '}<span aria-hidden="true" className="whitespace-pre">{'· '}</span></>}
+    </span>
+  );
   const resultCountGroup = hasResultSummaryText ? (
-    <span ref={countSpan.ref} className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-1 tabular', !mergeToolbar && 'ml-auto')}>
+    <span ref={countSpan.ref} className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-y-1 tabular', !mergeToolbar && 'ml-auto')}>
       {resultCount}
-      <span className="min-w-0 whitespace-normal wrap-anywhere break-keep">
-        <span aria-hidden="true"> · </span><span>{resultSummaryText}</span>
-      </span>
+      <span className="min-w-0 whitespace-normal wrap-anywhere break-keep">{resultSummaryText}</span>
     </span>
   ) : resultCount;
   const resultLine = (
