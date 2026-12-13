@@ -55,13 +55,20 @@ function displayChoices(rows: readonly AuditEvent[], read: (row: AuditEvent) => 
 function AuditOriginal({ event }: { event: AuditEvent }) {
   const m = useMessages(ADMIN_MESSAGES);
   const original = { actor: event.actor, type: event.target.type, targetId: event.target.id, scopeId: event.target.scopeId, changes: event.changes };
-  return <Popover>
+  // Same reach into the cell padding as the change summary, so the button text lines up with the header.
+  return <div className="-mx-2 flex"><Popover>
     <PopoverTrigger asChild><Button variant="ghost" size="toolbar">{m('auditTrailOriginal')}</Button></PopoverTrigger>
     <PopoverContent align="end" aria-label={m('auditTrailOriginal')}>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all t-mono text-xs">{JSON.stringify(original, null, 2)}</pre>
     </PopoverContent>
-  </Popover>;
+  </Popover></div>;
 }
+
+/** Every column before the reason stays clear of the pinned actions at 1440. English headers are longer, so its change summary is shorter (#4039). */
+const AUDIT_WIDTHS = {
+  ko: { action: 100, targetType: 136, changes: 176, original: 76 },
+  en: { action: 116, targetType: 146, changes: 124, original: 118 },
+};
 
 /** Read by the cells, so opening a record does not rebuild the columns and remount the button that opened it. */
 const OpenAuditRow = createContext<string | null>(null);
@@ -81,7 +88,8 @@ function AuditChangesCell({ row, lang, onOpen }: {
   const more = rest > 0 ? m('auditTrailChangesMore', { count: String(rest) }) : '';
   const summary = more ? `${label} ${more}` : label;
   const target = row.target.label?.trim() || row.targetDisplayId;
-  return <Button
+  // The ghost button reaches into the cell padding so its text lines up with the header and keeps the full field name.
+  return <div className="-mx-2 flex min-w-0"><Button
     type="button"
     variant="ghost"
     size="toolbar"
@@ -95,7 +103,7 @@ function AuditChangesCell({ row, lang, onOpen }: {
       {more && <span className="shrink-0 whitespace-pre text-text-secondary">{' '}{more}</span>}
     </span>
     <PanelRight className="size-3.5 shrink-0 text-text-muted" aria-hidden />
-  </Button>;
+  </Button></div>;
 }
 
 function AuditChangesDrawer({ row, lang, timeZone, fullPageHref, returnFocusRef, returnFocus, onClose }: {
@@ -238,8 +246,9 @@ function AuditTrailView() {
     { ...filterColumnProps('actor'), size: 110, isCellEmpty: row => !row.actorLabel?.trim(),
       filterChoices: rows => displayChoices(rows, row => ({ value: row.actor, label: row.actorLabel, context: SOURCE_LABEL[row.source][lang] })),
       cell: row => row.actorLabel?.trim() || m('auditTrailUnknownActor') },
-    { ...filterColumnProps('action'), size: 118, cell: row => auditActionLabel(row)[lang] },
-    { ...filterColumnProps('targetType'), value: row => row.target.type, size: 148,
+    { ...filterColumnProps('action'), size: AUDIT_WIDTHS[lang].action, cell: row => auditActionLabel(row)[lang] },
+    { ...filterColumnProps('source'), size: 128, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
+    { ...filterColumnProps('targetType'), value: row => row.target.type, size: AUDIT_WIDTHS[lang].targetType,
       filterChoices: () => ({ options: Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label: label[lang] })), fallbackLabel: m('auditTrailUnknownType') }),
       cell: row => auditTypeLabel(row.target.type)[lang] },
     { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 120,
@@ -247,11 +256,9 @@ function AuditTrailView() {
         value: row.target.id, label: row.target.label, context: row.target.scopeId,
       })),
       cell: row => row.target.label?.trim() || <span className="t-mono text-text-muted" title={row.target.id}>{row.targetDisplayId}</span> },
-    { id: 'changes', header: m('auditTrailChangedFields'), sortable: false, size: 200,
+    { id: 'changes', header: m('auditTrailChangedFields'), sortable: false, size: AUDIT_WIDTHS[lang].changes,
       cell: row => <AuditChangesCell row={row} lang={lang} onOpen={activateCell} /> },
-    { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: 120, cell: row => <AuditOriginal event={row} /> },
-    // Source follows the source values so those stay beside the pinned actions at 1440 with the wider change summary (#4039).
-    { ...filterColumnProps('source'), size: 128, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
+    { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: AUDIT_WIDTHS[lang].original, cell: row => <AuditOriginal event={row} /> },
     { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 88, cellKind: 'longText',
       isCellEmpty: row => !row.reason, value: row => row.reason, cell: () => '—' },
   ], [m, lang, timeZone, filterColumnProps, targetType, activateCell]);

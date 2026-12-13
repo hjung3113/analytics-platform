@@ -216,14 +216,18 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
     } else if (spec.kind === 'date' && (draft.op === 'before' || draft.op === 'after')) {
       value = <Input data-editor-focus type="date" aria-label={m('tableFilterDate')} value={draft.a} onChange={e => patch({ a: e.target.value })} />;
     } else if (spec.kind === 'date') {
-      value = <div className="space-y-1">
-        <Label htmlFor={`${baseId}-a`}>{m('tableFilterDateFrom')}</Label>
-        <Input data-editor-focus id={`${baseId}-a`} type="date" value={draft.a} onChange={e => patch({ a: e.target.value })} />
-        <Label htmlFor={`${baseId}-b`}>{m('tableFilterDateTo')}</Label>
-        <Input id={`${baseId}-b`} type="date" value={draft.b} onChange={e => patch({ b: e.target.value })} />
+      value = <div className="space-y-4">
+        <div className="space-y-2">
+          <Label htmlFor={`${baseId}-a`}>{m('tableFilterDateFrom')}</Label>
+          <Input data-editor-focus id={`${baseId}-a`} type="date" value={draft.a} onChange={e => patch({ a: e.target.value })} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${baseId}-b`}>{m('tableFilterDateTo')}</Label>
+          <Input id={`${baseId}-b`} type="date" value={draft.b} onChange={e => patch({ b: e.target.value })} />
+        </div>
       </div>;
     } else if (spec.kind === 'instant') {
-      value = <div className="space-y-1">
+      value = <div className="space-y-4">
         {presetRanges && presetRanges.length > 0 && <div role="group" aria-label={m('tableFilterInstantPresets')} className="flex flex-wrap gap-1 break-keep">
           {presetRanges.map(({ preset, range, instants }) => {
             // Compare what 적용 would send: an untouched bound keeps milliseconds the field does not show.
@@ -241,10 +245,14 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
             >{m(PRESET_LABEL_KEY[preset])}</Button>;
           })}
         </div>}
-        <Label htmlFor={`${baseId}-a`}>{m('tableFilterInstantFrom')}</Label>
-        <Input data-editor-focus id={`${baseId}-a`} type="datetime-local" step={withSeconds(field.entry) ? 1 : undefined} value={draft.a} onChange={e => patch({ a: e.target.value })} />
-        <Label htmlFor={`${baseId}-b`}>{m('tableFilterInstantTo')}</Label>
-        <Input id={`${baseId}-b`} type="datetime-local" step={withSeconds(field.entry) ? 1 : undefined} value={draft.b} onChange={e => patch({ b: e.target.value })} />
+        <div className="space-y-2">
+          <Label htmlFor={`${baseId}-a`}>{m('tableFilterInstantFrom')}</Label>
+          <Input data-editor-focus id={`${baseId}-a`} type="datetime-local" step={withSeconds(field.entry) ? 1 : undefined} value={draft.a} onChange={e => patch({ a: e.target.value })} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${baseId}-b`}>{m('tableFilterInstantTo')}</Label>
+          <Input id={`${baseId}-b`} type="datetime-local" step={withSeconds(field.entry) ? 1 : undefined} value={draft.b} onChange={e => patch({ b: e.target.value })} />
+        </div>
       </div>;
     } else {
       const needle = query.trim().toLowerCase();

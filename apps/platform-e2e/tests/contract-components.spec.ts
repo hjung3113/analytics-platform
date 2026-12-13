@@ -87,20 +87,24 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
     await expect(page.getByRole('option', { name: /변경 감사/ })).toBeVisible();
   });
 
-  test('1440 English audit shows Source values beside pinned Actions at the initial scroll position', async ({ page }) => {
-    await signInAs(page, 'admin');
-    await page.addInitScript(() => localStorage.setItem('platform:lang', 'en'));
-    await page.goto('/operations/admin-audit?v=1');
-    const table = page.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
-    const source = table.getByRole('columnheader', { name: 'Source values', exact: true });
-    const actions = table.getByRole('columnheader', { name: 'Actions', exact: true });
-    await expect(source).toBeVisible();
-    expect(await table.evaluate(node => node.parentElement?.scrollLeft)).toBe(0);
-    expect(await actions.evaluate(node => getComputedStyle(node).position)).toBe('sticky');
-    const sourceBox = (await source.boundingBox())!;
-    const actionBox = (await actions.boundingBox())!;
-    expect(sourceBox.x + sourceBox.width).toBeLessThanOrEqual(actionBox.x);
-  });
+  for (const [lang, originalName, actionsName] of [['ko', '원본', '동작'], ['en', 'Source values', 'Actions']] as const) {
+    test(`1440 audit keeps its column order with every column before the reason beside pinned Actions (${lang})`, async ({ page }) => {
+      await signInAs(page, 'admin');
+      await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+      await page.goto('/operations/admin-audit?v=1');
+      const table = page.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
+      const original = table.getByRole('columnheader', { name: originalName, exact: true });
+      const actions = table.getByRole('columnheader', { name: actionsName, exact: true });
+      await expect(original).toBeVisible();
+      expect(await table.getByRole('columnheader').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-column'))))
+        .toEqual(['at', 'actor', 'action', 'source', 'targetType', 'targetId', 'changes', 'original', 'reason', '_action']);
+      expect(await table.evaluate(node => node.parentElement?.scrollLeft)).toBe(0);
+      expect(await actions.evaluate(node => getComputedStyle(node).position)).toBe('sticky');
+      const originalBox = (await original.boundingBox())!;
+      const actionBox = (await actions.boundingBox())!;
+      expect(originalBox.x + originalBox.width).toBeLessThanOrEqual(actionBox.x);
+    });
+  }
 
   // #1217 (node e2): 변경 감사 and 권한/역할 had the management filter rail; their conditions are the table's filter line now. This describe checks the
   // management layout without a rail: no rail or `필터` button, the filter line above the first row, pinned fields, the hidden `filter` key.

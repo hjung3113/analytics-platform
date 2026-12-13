@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './origin-guard';
 import { signInAs } from './support';
 
 // Headless Linux rounds every glyph advance to a whole pixel, macOS does not. The audit time fitted its column with no
