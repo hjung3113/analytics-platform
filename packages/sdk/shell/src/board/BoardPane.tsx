@@ -55,7 +55,7 @@ export type BoardPaneProps = {
   applyAllOff: string | null;
   duplicateOff: string | null;
   /** False while the pane's conditions cannot be read: the new screen then starts from the default ones. */
-  replaceCarries: boolean;
+  replaceCarries: (menu: MenuEntry) => boolean;
   onSelect: () => void;
   onChange: (next: PaneScreen, how: 'push' | 'replace') => void;
   onLeave: (href: string) => void;
@@ -163,7 +163,7 @@ export function BoardPane({ dock = false, dockHead, onClosePane, placement, hidd
         onCloseAutoFocus={event => { event.preventDefault(); focusHead(); }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{text.replaceTitle(number)}</AlertDialogTitle>
-          <AlertDialogDescription>{replaceWith ? (replaceCarries ? text.replaceBody : text.replaceBodyUnverified)(menuName, tx(replaceWith.label)) : ''}</AlertDialogDescription>
+          <AlertDialogDescription>{replaceWith ? (replaceCarries(replaceWith) ? text.replaceBody : text.replaceBodyUnverified)(menuName, tx(replaceWith.label)) : ''}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel ref={cancelReplace} onClick={() => setReplaceWith(null)}>{text.cancel}</AlertDialogCancel>

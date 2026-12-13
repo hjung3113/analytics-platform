@@ -1,4 +1,3 @@
-import { buildQuery, type GlobalContext } from '@ap/contracts';
 import { QueryBarExtensionsProvider } from '@ap/components';
 import { useEquipmentAxes } from '@ap/kernel';
 import { PaneQueryDraftProvider } from '@ap/kernel/host';
@@ -15,20 +14,22 @@ import { groupHolding } from './boardDockTree';
 import { SheetTabs } from './SheetTabs';
 import {
   BOARD_LAYOUTS, canCollapse, defaultArrangement, getArrangement, setArrangement, addPane, addPaneInGroup, addSheet, applyPaneEdits, closePane, droppedPaneCount, editPane, goBackPane, indexOfPane, layoutOf, layoutShape, moveSheet, previousAt, removeSheet, renameSheet,
-  resetTree, restoreClosedPane, restoreLayout, restorePane, restoreSheet, revertPaneEdits, samePane, screens, selectedIndex, selectPane, selectPaneActive, setLayout, setPane, type Board, type BoardLayout, type LayoutChange, type PaneEdit,
+  resetTree, restoreClosedPane, restoreLayout, restorePane, restoreSheet, revertPaneEdits, screens, selectedIndex, selectPane, selectPaneActive, setLayout, setPane, type Board, type BoardLayout, type LayoutChange,
 } from './boardModel';
-import { MAX_PANES, MAX_TABS, type PaneSlot } from './boardTypes';
+import { MAX_PANES, MAX_TABS } from './boardTypes';
 import { readLayoutEngine } from './layoutEngine';
 import { boardWithSuccessors, canMountPaneScreen } from './boardMenus';
-import { applyContextToSheet, copyContextToSheet, defaultQuery, firstEmptyPane, paneGlobal, paneNumbers, paneSignals, replacementScreen, type ReadPaneCopySource } from './paneActions';
+import { defaultQuery, firstEmptyPane, outcomeNotice, paneActionOff, paneGlobal, paneSignals, planPaneAction, type PaneAction, type PaneActionAttempt, type PaneActionOutcome, type ReadPaneCopySource } from './paneActions';
 import { recallFocus, rememberFocus, rememberSheet } from './boardPresentation';
 import { useBoardSession } from './boardSession';
 import { GRID_GAP, PANE_HEADER_HEIGHT, PANE_BODY_MIN_HEIGHT, STACKED_PANE_MIN_HEIGHT, drawnColumns, effectiveTracks, useElementWidth, useGridHeight } from './layout';
 import { PanePicker } from './PanePicker';
 import { PaneSplitter } from './PaneSplitter';
 import { boardText, type BoardText } from './text';
+import { useLatestRef } from '../latestRef';
 
 const PANEL_ID = 'board-panel';
+type SlotChoiceResult = 'written' | 'superseded' | 'canceled';
 /** The Kernel's id for a pane: the sheet and the pane's slot, so moving or renumbering a pane never changes it. */
 const paneIdOf = (sheetId: string, slotId: string) => `${sheetId}.${slotId}`;
 /** A saved group's panes as one comparable value: who is in it, not in which order its tabs sit. */
@@ -94,7 +95,6 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
 
   // Undo closures write through `update`, so they must not outlive the user or the screen they were raised on.
   const raised = useRef(new Set<number>());
-  const notifyRef = useRef<(message: string) => void>(() => {});
   const storageSaid = useRef<string | null>(null);
   const gridSaid = useRef<string | null>(null);
   // The once-markers reset with the toasts they stand for: a re-mount (StrictMode's probe included) says its notices again.
@@ -113,7 +113,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
       : toast(message);
     raised.current.add(id);
   };
-  notifyRef.current = message => notify(message);
+  const notifyRef = useLatestRef(notify);
   const raiseUndo = (message: string, onUndo: () => void) => notify(message, onUndo);
 
   // The latest committed board, for undo to check against; closures raised earlier would otherwise see the board of their own render.
@@ -128,14 +128,14 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     if (key === null || storageSaid.current === key || !visible) return;
     storageSaid.current = key;
     notifyRef.current(storageNotice === 'failed' ? text.storageFailed : storageNotice === 'newer' ? text.storageNewer : text.storageCorrupt);
-  }, [storageNotice, user.id, text, visible]);
+  }, [storageNotice, user.id, text, visible, notifyRef]);
 
   // Said once per user, in the board's toast; a covered board says it when shown.
   useEffect(() => {
     if (engine !== 'grid' || !gridBlocked || !visible || gridSaid.current === user.id) return;
     gridSaid.current = user.id;
     notifyRef.current(text.gridNeedsDock);
-  }, [engine, gridBlocked, visible, user.id, text]);
+  }, [engine, gridBlocked, visible, user.id, text, notifyRef]);
 
   const sheetId = sheet.id;
   const layout = layoutOf(sheet);
@@ -151,44 +151,35 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     return () => { if (sources.get(paneId) === source) { sources.delete(paneId); setSourcesVersion(n => n + 1); } };
   }, []);
   const readPaneSource: ReadPaneCopySource = (sourceSheet, slot) => {
-    if (!slot?.screen || !canMountPaneScreen(registry, canOpen, slot.screen)) return null;
+    if (!slot.screen) return { ok: false, why: 'empty' };
+    if (!canMountPaneScreen(registry, canOpen, slot.screen)) return { ok: false, why: 'unavailable' };
     const decision = copySources.current.get(paneIdOf(sourceSheet.id, slot.id));
     // The store may have reloaded a newer address since the pane registered its decision.
-    if (!matchesCopySource(decision, { url: paneHref(registry, slot.screen), isCurrentGeneration })) return null;
-    return paneGlobal(registry, slot.screen);
+    if (!matchesCopySource(decision, { url: paneHref(registry, slot.screen), isCurrentGeneration })) return { ok: false, why: 'unverified' };
+    const global = paneGlobal(registry, slot.screen);
+    return global === null ? { ok: false, why: 'unavailable' } : { ok: true, global };
   };
-  const recentValidation = useRef<AbortController | null>(null);
+  const recentValidation = useRef<{ controller: AbortController; session: typeof session; visible: boolean } | null>(null);
   const pendingSlots = useRef(new Map<string, AbortController>());
+  const currentText = useLatestRef(text);
   useLayoutEffect(() => {
     const controller = new AbortController();
-    const slots = pendingSlots.current;
-    recentValidation.current = controller;
+    recentValidation.current = { controller, session, visible };
     return () => {
-      slots.clear();
+      recentValidation.current = null;
       controller.abort();
     };
-  }, [isCurrentGeneration, registry, sheetId, visible]);
-  const withDefaultQuery = async (write: (query: string) => void, request?: AbortSignal) => {
-    const lifetime = recentValidation.current?.signal;
+  }, [isCurrentGeneration, registry, session, sheetId, visible]);
+
+  const loadDefaultQuery = (signal: AbortSignal) => defaultQuery(registry, readRecent(), {
+    canOpen, validateScope: (id, signal) => adapter.validateScope(id, signal), signal,
+  });
+  const withDefaultQuery = async (write: (query: string) => void, request: AbortSignal) => {
+    const lifetime = recentValidation.current?.controller.signal;
     if (!visible || !lifetime || lifetime.aborted || !isCurrentGeneration()) return;
-    const signal = request ? AbortSignal.any([lifetime, request]) : lifetime;
-    const query = await defaultQuery(registry, readRecent(), { canOpen, validateScope: (id, signal) => adapter.validateScope(id, signal), signal });
+    const signal = AbortSignal.any([lifetime, request]);
+    const query = await loadDefaultQuery(signal);
     if (!signal.aborted && isCurrentGeneration()) write(query);
-  };
-  /** A confirmed choice owns this slot until it completes or a newer choice supersedes it. */
-  const changeSlot = async (slotId: string, write: (query: string | null, canWrite: () => boolean) => boolean) => {
-    const key = paneIdOf(sheetId, slotId);
-    const slots = pendingSlots.current;
-    const pending = new AbortController();
-    const previous = slots.get(key);
-    slots.set(key, pending);
-    previous?.abort();
-    const canWrite = () => slots.get(key) === pending && isCurrentGeneration();
-    try {
-      if (write(null, canWrite)) await withDefaultQuery(query => write(query, canWrite), pending.signal);
-    } finally {
-      if (slots.get(key) === pending) slots.delete(key);
-    }
   };
   const writePane = (index: number, screen: PaneScreen | null) => {
     const slotId = sheet.panes[index].id;
@@ -237,111 +228,95 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     update(b => { const next = addSheet(b, text.sheetPrefix); if (next !== b) made.activeId = next.activeSheetId; return next; });
     if (made.activeId !== null) onSheetChange(made.activeId);
   };
-  /** Compute edits after the store reloads, and undo only what this action wrote. */
-  const editPanes = (plan: (b: Board) => PaneEdit[] | null, message: (edits: PaneEdit[]) => string, onSheet = sheetId, refused: () => string | null = () => text.boardChanged) => {
-    const made: { edits: PaneEdit[] | null } = { edits: null };
+  const planAction = (b: Board, action: PaneAction, attempt?: PaneActionAttempt) =>
+    planPaneAction(b, action, { registry, canOpen }, readPaneSource, attempt);
+
+  /** Plans against the reloaded board and keeps the final slot IDs for Undo. */
+  const runPaneAction = (action: PaneAction, attempt?: PaneActionAttempt): PaneActionOutcome => {
+    const targetId = action.kind === 'copy' ? action.targetId : action.sheetId;
+    const made: { outcome: PaneActionOutcome } = { outcome: { kind: 'refused', why: 'changed' } };
     update(b => {
-      const edits = plan(b);
-      made.edits = edits;
-      return edits?.length ? applyPaneEdits(b, onSheet, edits) : b;
+      const outcome = planAction(b, action, attempt);
+      made.outcome = outcome;
+      if (outcome.kind !== 'done') return b;
+      if (!outcome.grown) return applyPaneEdits(b, targetId, outcome.edits);
+      const grown = addPane(b, targetId, false);
+      const [edit] = outcome.edits;
+      const slot = grown.sheets.find(candidate => candidate.id === targetId)?.panes[edit.index];
+      if (!slot) {
+        made.outcome = { kind: 'refused', why: 'changed' };
+        return b;
+      }
+      const edits = [{ ...edit, paneId: slot.id }];
+      made.outcome = { ...outcome, edits };
+      return applyPaneEdits(grown, targetId, edits);
     });
-    const applied = made.edits;
-    if (applied === null) { const why = refused(); if (why !== null) notify(why); return; }
-    const notice = message(applied);
-    if (!applied.length) { notify(notice); return; }
-    raiseUndo(notice, () => { undo(b => revertPaneEdits(b, onSheet, applied)); });
+    const outcome = made.outcome;
+    const notice = outcomeNotice(action, outcome, text);
+    if (notice === null) return outcome;
+    if (outcome.kind !== 'done' || action.kind === 'insert') notify(notice);
+    else raiseUndo(notice, () => {
+      undo(b => {
+        const reverted = revertPaneEdits(b, targetId, outcome.edits);
+        if (!reverted || !outcome.grown) return reverted;
+        const target = reverted.sheets.find(candidate => candidate.id === targetId);
+        const at = target?.panes.findIndex(pane => pane.id === outcome.edits[0].paneId) ?? -1;
+        return (at >= 0 ? closePane(reverted, targetId, at)?.board : null) ?? reverted;
+      });
+    });
+    return outcome;
   };
-  const applyToAll = (index: number) => {
-    const slotId = sheet.panes[index].id;
-    let sourceUnverified = false;
-    editPanes(b => {
-      const live = b.sheets.find(s => s.id === sheetId);
-      const at = live ? indexOfPane(live, slotId) : -1;
-      sourceUnverified = !!live && at >= 0 && readPaneSource(live, live.panes[at]) === null;
-      return live && at >= 0 ? applyContextToSheet(registry, canOpen, live, at, readPaneSource) : null;
-    }, edits => edits.length ? text.applied(index + 1, paneNumbers(edits.map(e => e.index))) : text.appliedNothing, sheetId,
-    () => sourceUnverified ? text.paneNotReady : text.boardChanged);
+
+  /** A confirmed choice owns this slot until it completes or a newer choice supersedes it. */
+  const changeSlot = async (action: Extract<PaneAction, { kind: 'replace' | 'insert' }>): Promise<SlotChoiceResult> => {
+    const lifetime = recentValidation.current?.controller.signal;
+    if (!visible || !lifetime || !isCurrentGeneration()) return 'canceled';
+    const key = paneIdOf(action.sheetId, action.slotId);
+    const slots = pendingSlots.current;
+    const pending = new AbortController();
+    const previous = slots.get(key);
+    slots.set(key, pending);
+    previous?.abort();
+    const abortListener = new AbortController();
+    try {
+      if (runPaneAction(action).kind !== 'needsDefault') return 'written';
+      const signal = AbortSignal.any([lifetime, pending.signal]);
+      const aborted = new Promise<null>(resolve => {
+        signal.addEventListener('abort', () => resolve(null), { once: true, signal: abortListener.signal });
+      });
+      const query = await Promise.race([loadDefaultQuery(signal), aborted]);
+      // The revision advances before React commits the new owner and its toast callback.
+      if (!signal.aborted && !isCurrentGeneration()) await aborted;
+      if (slots.get(key) !== pending) return 'superseded';
+      if (query === null || signal.aborted) return 'canceled';
+      // The user may have selected another pane while the recent visit was being checked.
+      const retry = action.kind === 'insert'
+        ? { ...action, remembered: selectionHistory.current?.slotsBySheet.get(action.sheetId) ?? [] }
+        : action;
+      runPaneAction(retry, { kind: 'default', query });
+      return 'written';
+    } finally {
+      if (slots.get(key) === pending) slots.delete(key);
+      abortListener.abort();
+    }
+  };
+  const chooseScreen = async (action: Extract<PaneAction, { kind: 'replace' | 'insert' }>) => {
+    const result = await changeSlot(action);
+    const current = recentValidation.current;
+    if (result === 'canceled' && current?.session === session && current.visible) notifyRef.current(currentText.current.choiceCanceled);
+  };
+  const slotAction = (index: number) => ({ sheetId, slotId: sheet.panes[index].id, number: index + 1 });
+  const applyAction = (index: number): PaneAction => ({ ...slotAction(index), kind: 'apply' });
+  const duplicateAction = (index: number): PaneAction => ({
+    ...slotAction(index), kind: 'duplicate', canGrow: dock, hadEmptySlot: firstEmptyPane(sheet) >= 0,
+  });
+  const replaceAction = (index: number, menu: MenuEntry) => {
+    const before = paneScreens[index];
+    return before && { ...slotAction(index), kind: 'replace' as const, menu, before };
   };
   const copyContext = (targetId: string) => {
     const target = board.sheets.find(s => s.id === targetId);
-    if (!target) return;
-    const skipped = new Set<number>();
-    editPanes(b => {
-      skipped.clear();
-      const from = b.sheets.find(s => s.id === sheetId);
-      const to = b.sheets.find(s => s.id === targetId);
-      return from && to ? copyContextToSheet(registry, canOpen, from, to, (source, slot) => {
-        const global = readPaneSource(source, slot);
-        if (global === null && slot.screen !== null) skipped.add(source.panes.indexOf(slot));
-        return global;
-      }) : null;
-    }, edits => {
-      const left = skipped.size ? paneNumbers([...skipped]) : null;
-      if (!edits.length) return left === null ? text.copiedNothing(target.name) : text.copiedNone(target.name, left);
-      const copied = text.copied(paneNumbers(edits.map(e => e.index)), target.name);
-      return left === null ? copied : `${copied}. ${text.copySkipped(left)}`;
-    }, targetId);
-  };
-  const replaceScreen = (index: number, menu: MenuEntry) => {
-    const old = paneScreens[index];
-    if (!old) return;
-    const slotId = sheet.panes[index].id;
-    void changeSlot(slotId, (freshQuery, canWrite) => {
-      let needsDefault = false;
-      let dropped = false;
-      let superseded = false;
-      editPanes(b => {
-        superseded = !canWrite();
-        if (superseded) return null;
-        const live = b.sheets.find(s => s.id === sheetId);
-        const at = live ? indexOfPane(live, slotId) : -1;
-        const slot = live?.panes[at];
-        if (!live || !slot || !samePane(slot.screen, old) || !canOpen(menu.id)) return null;
-        const global = readPaneSource(live, slot);
-        if (global === null && freshQuery === null) { needsDefault = true; return null; }
-        dropped = global === null;
-        const after = replacementScreen(menu, global, freshQuery ?? '');
-        return [{ index: at, paneId: slotId, before: old, after, fresh: true }];
-      }, () => dropped ? `${text.replaced(index + 1)}. ${text.conditionsNotCarried}` : text.replaced(index + 1), sheetId,
-      // A newer choice for the same pane takes over quietly, and the default-conditions retry has not finished yet.
-      () => needsDefault || superseded ? null : text.boardChanged);
-      return needsDefault;
-    });
-  };
-  const duplicate = (index: number) => {
-    const sourceId = sheet.panes[index].id;
-    const made: { edit: PaneEdit | null; grew: boolean; refused: boolean } = { edit: null, grew: false, refused: false };
-    update(b => {
-      const live = b.sheets.find(s => s.id === sheetId);
-      const source = live?.panes.find(p => p.id === sourceId);
-      const from = source?.screen;
-      made.refused = false;
-      if (!live || !source || !from) return b;
-      if (readPaneSource(live, source) === null) { made.refused = true; return b; }
-      let to = firstEmptyPane(live);
-      let next = b;
-      let slot: PaneSlot | undefined = live.panes[to];
-      if (to === -1 && dock && live.panes.length < MAX_TABS) {
-        next = addPane(b, sheetId, false);
-        if (next === b) return b;
-        to = live.panes.length;
-        slot = next.sheets.find(s => s.id === sheetId)?.panes[to];
-      }
-      if (!slot) return b;
-      made.grew = next !== b;
-      made.edit = { index: to, paneId: slot.id, before: null, after: { ...from, params: { ...from.params } }, fresh: true };
-      return applyPaneEdits(next, sheetId, [made.edit]);
-    });
-    const edit = made.edit;
-    if (!edit) { notify(made.refused ? text.paneNotReady : text.boardChanged); return; }
-    const slotId = edit.paneId;
-    raiseUndo(text.duplicated(index + 1, edit.index + 1), () => {
-      undo(b => {
-        const reverted = revertPaneEdits(b, sheetId, [edit]);
-        const at = made.grew ? reverted?.sheets.find(x => x.id === sheetId)?.panes.findIndex(p => p.id === slotId) ?? -1 : -1;
-        return reverted && ((at >= 0 ? closePane(reverted, sheetId, at)?.board : null) ?? reverted);
-      });
-    });
+    if (target) runPaneAction({ kind: 'copy', sheetId, targetId, targetName: target.name });
   };
   const closeEmptyPane = (index: number) => {
     const result = closePane(board, sheetId, index);
@@ -369,14 +344,10 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     return () => clearTimeout(timer);
   }, [editRequest, user.id, sheetId, layout, visible]);
 
-  const unavailable = (index: number) => { const own = paneScreens[index]; return own !== null && !canMountPaneScreen(registry, canOpen, own); };
   const canGrow = dock && sheet.panes.length < MAX_TABS;
-  const unverified = (index: number) => paneScreens[index] !== null && readPaneSource(sheet, sheet.panes[index]) === null;
-  const duplicateOff = (index: number) => (unavailable(index) ? text.paneUnavailable : emptyIndex === -1 && !canGrow ? text.noEmptyPane : unverified(index) ? text.paneNotReady : null);
+  const actionOff = (action: PaneAction) => paneActionOff(action, planAction(board, action), text);
   const axes = useEquipmentAxes();
   const signals = paneSignals(registry, canOpen, paneScreens, text.noneValue, axes, lang, t('membershipAsOf'));
-  const applyOff = (index: number) => (unavailable(index) ? text.paneUnavailable : !signals[index]?.compared ? text.applyToAllNone : unverified(index) ? text.paneNotReady : null);
-  const emptyIndex = firstEmptyPane(sheet);
   const selectionHistory = useRef<{ session: typeof session; revision: number; slotsBySheet: Map<string, string[]> } | null>(null);
   const selectedSlot = sheet.panes[selectedIndex(sheet)];
   const selectedSlotId = selectedSlot?.screen ? selectedSlot.id : undefined;
@@ -390,39 +361,8 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
   }, [session, revision, visible, selectedSlotId, sheetId]);
 
   const insert = (index: number, menu: MenuEntry, source: 'default' | 'current') => {
-    const latestSelection = selectionHistory.current;
-    const slotId = sheet.panes[index].id;
-    void changeSlot(slotId, (freshQuery, canWrite) => {
-      let needsDefault = false;
-      let dropped = false;
-      let moved = false;
-      update(b => {
-        dropped = false;
-        moved = false;
-        if (!canWrite()) return b;
-        const destination = { menuId: menu.id, params: {}, query: '' };
-        const currentSheet = b.sheets.find(candidate => candidate.id === sheetId);
-        if (!currentSheet?.panes.some(slot => slot.id === slotId && slot.screen === null) || !canMountPaneScreen(registry, canOpen, destination)) { moved = true; return b; }
-        let context: GlobalContext | null = null;
-        if (source === 'current') {
-          const remembered = latestSelection?.slotsBySheet.get(sheetId) ?? [];
-          const candidates = new Set([...remembered, ...currentSheet.panes.map(slot => slot.id)]);
-          for (const id of candidates) {
-            const slot = currentSheet.panes.find(pane => pane.id === id);
-            if (!slot) continue;
-            context = readPaneSource(currentSheet, slot);
-            if (context !== null) break;
-          }
-        }
-        const query = context === null ? freshQuery : buildQuery(context);
-        if (query === null) { needsDefault = true; return b; }
-        dropped = source === 'current' && context === null && currentSheet.panes.some(pane => pane.screen !== null);
-        return setPane(b, sheetId, slotId, { ...destination, query });
-      });
-      if (moved) notify(text.boardChanged);
-      if (dropped) notify(`${text.inserted(index + 1)}. ${text.conditionsNotCarried}`);
-      return needsDefault;
-    });
+    const remembered = selectionHistory.current?.slotsBySheet.get(sheetId) ?? [];
+    void chooseScreen({ ...slotAction(index), kind: 'insert', menu, source, remembered });
   };
 
   const shrinkCount = confirmLayout ? droppedPaneCount(sheet, confirmLayout) : 0;
@@ -595,11 +535,17 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     const slotId = sheet.panes[index].id;
     return ({
     paneId: paneKey(index), number: index + 1, screen: paneScreens[index], selected: index === selected, Outlet,
-    signal: signals[index], hasPrevious: previousAt(sheet, index) !== null, applyAllOff: applyOff(index), duplicateOff: duplicateOff(index), replaceCarries: !unverified(index),
+    signal: signals[index], hasPrevious: previousAt(sheet, index) !== null, applyAllOff: actionOff(applyAction(index)), duplicateOff: actionOff(duplicateAction(index)),
+    replaceCarries: menu => {
+      const action = replaceAction(index, menu);
+      const outcome = action && planAction(board, action);
+      return outcome?.kind === 'done' && outcome.carried;
+    },
     onSelect: () => select(index), onChange: (next, how) => update(b => editPane(b, sheetId, slotId, next, how)), onLeave, registerCopySource,
     onInsert: (menu, source) => insert(index, menu, source), onClear: () => clearPane(index), onBack: () => update(b => goBackPane(b, sheetId, index)),
-    onApplyAll: () => applyToAll(index), onOpenFull: () => openFull(index), onReplace: menu => replaceScreen(index, menu),
-    onDuplicate: () => duplicate(index), onEditContext: () => editContext(index),
+    onApplyAll: () => { runPaneAction(applyAction(index)); }, onOpenFull: () => openFull(index),
+    onReplace: menu => { const action = replaceAction(index, menu); if (action) void chooseScreen(action); },
+    onDuplicate: () => { runPaneAction(duplicateAction(index)); }, onEditContext: () => editContext(index),
     });
   };
 

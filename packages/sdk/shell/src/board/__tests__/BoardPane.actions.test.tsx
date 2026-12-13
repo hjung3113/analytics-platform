@@ -5,6 +5,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseQuery, groupId, spaceId, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform } from '@ap/kernel';
+import { useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { BOARD_LAYOUT_ENGINE_KEY } from '../layoutEngine';
 import { DetailDrawer, PlatformPage } from '@ap/components';
@@ -13,6 +14,7 @@ import { RouteOutlet } from '../../routing/RouteOutlet';
 import { legacyBoard as boardOf, legacySheet as sheet, seedLegacy as seed, storedLegacy as stored, v2Board, V1_KEY as KEY, V2_KEY } from '../__fixtures__/legacyBoard';
 // RouteOutlet loads the board lazily (#821); evaluate it up front so a short settle does not race a cold dynamic import.
 import '../BoardHost';
+import { BoardScreen } from '../BoardScreen';
 
 const features = { export: false, savedView: false, annotate: false, compare: false, board: true };
 const apply = { ...noContext, time: 'apply' as const, roomNames: 'apply' as const, lot: 'apply' as const };
@@ -34,6 +36,10 @@ function DrawerBody() {
     <p>drawer pane</p>
     {open && <DetailDrawer title="상세 제목" onClose={() => setOpen(false)} tabs={[{ id: 'a', label: '속성', content: <p>속성 내용</p> }]} />}
   </PlatformPage>;
+}
+function RetryScope() {
+  const { retryScope } = useHostPlatform();
+  return <button type="button" onClick={retryScope}>Retry Scope</button>;
 }
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'home' })],
@@ -545,12 +551,16 @@ describe('⋯ pane menu (docs/16 §4)', () => {
     }
     fireEvent.click(await item('바꾸기'));
     fireEvent.click(within(await screen.findByRole('dialog', { name: '칸 1에 넣을 분석 화면' })).getByRole('button', { name: '베타' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '바꾸기' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(confirm).toHaveAccessibleDescription(/지금 조건은 확인되지 않아 새 화면에 넘기지 않으며/);
+    fireEvent.click(within(confirm).getByRole('button', { name: '바꾸기' }));
     await settle();
     const replaced = stored().sheets[0].panes[0]!;
     expect(replaced.menuId).toBe('beta');
     expect(replaced.query).not.toContain('SECRET');
     expect(ctx(replaced.query).global.lotIds).toBeNull();
+    const toast = screen.getByText('칸 1의 화면을 바꿨습니다. 조건이 확인되지 않아 넘기지 않았습니다').closest('[data-toast-item]')!;
+    expect(within(toast as HTMLElement).getByRole('button', { name: '실행 취소' })).toBeVisible();
   });
 
   it('복제 puts the same menu, params and query in the first empty pane, with undo; it is off, with its reason, when no pane is empty', async () => {
@@ -892,6 +902,29 @@ describe('actions before the source pane is verified', () => {
     expect(document.body.textContent).toMatch(done);
   });
 
+  it('disables an open pane action when its mounted decision is withdrawn', async () => {
+    const { validateScope: waitForScope } = held();
+    let hold = false;
+    const validateScope = vi.fn<PlatformAdapter['validateScope']>((...args) => hold
+      ? waitForScope(...args)
+      : Promise.resolve({ status: 'valid', grantedRooms: [] }));
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [source, null] })]));
+    window.history.replaceState(null, '', '/board?sheet=a');
+    const session = testSession(['platform:view']);
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session, validateScope })} registry={registry}>
+      <AppShell><BoardScreen Outlet={RetryScope} /></AppShell>
+    </PlatformProvider></I18nProvider>);
+    await settle();
+    const retry = within(paneGroup(1)).getByRole('button', { name: 'Retry Scope' });
+    await openActions(1);
+    expect(await item('복제')).not.toHaveAttribute('data-disabled');
+    const checks = validateScope.mock.calls.length;
+    hold = true;
+    fireEvent.click(retry);
+    expect(await item(/복제/)).toHaveAccessibleDescription(reason);
+    expect(validateScope).toHaveBeenCalledTimes(checks + 1);
+  });
+
   it('names the panes a sheet copy left out instead of reporting a complete copy', async () => {
     const { validateScope } = held();
     seed(boardOf([
@@ -906,6 +939,36 @@ describe('actions before the source pane is verified', () => {
     await settle();
     expect(stored().sheets[1].panes[1]).toEqual(pane(`?${w2}`));
     expect(document.body.textContent).toContain('칸 2의 조건은 확인되지 않아 뺐습니다');
+  });
+
+  it('names an unavailable source in a partial sheet copy and leaves its target intact', async () => {
+    const target = pane(`?${w2}`);
+    seed(boardOf([
+      sheet('a', { layout: '1x2', panes: [pane(`?${w1}`), pane('?lotIds=SECRET', 'locked')] }),
+      sheet('b', { name: 'B', layout: '1x2', panes: [target, target] }),
+    ]));
+    mount();
+    await settle();
+    openMenu(screen.getByRole('button', { name: '시트 동작: a' }));
+    fireEvent.keyDown(await item(/이 시트 조건을 다른 시트에 복사/), { key: 'ArrowRight' });
+    fireEvent.click(await item('B'));
+    const message = "칸 1의 조건을 'B'의 같은 칸에 복사했습니다. 칸 2의 화면을 열 수 없어 그 조건을 뺐습니다";
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(stored().sheets[1].panes[1]).toEqual(target);
+    expect(ctx(stored().sheets[1].panes[0]!.query).global).toEqual(ctx(`?${w1}`).global);
+    expect(screen.getByRole('button', { name: '실행 취소' })).toBeVisible();
+  });
+
+  it('reports identical conditions without writing or offering Undo', async () => {
+    const same = pane(`?${w1}`);
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [same, same] })]));
+    mount();
+    await settle();
+    await openActions(1);
+    fireEvent.click(await item(/이 조건을 시트의 모든 칸에 적용/));
+    expect(await screen.findByText('다른 칸이 이미 같은 조건입니다')).toBeVisible();
+    expect(stored().sheets[0].panes).toEqual([same, same]);
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
   });
 
   it('says so when a replaced screen cannot take over the conditions', async () => {
@@ -932,7 +995,35 @@ describe('actions before the source pane is verified', () => {
     fireEvent.click(within(await screen.findByRole('dialog', { name: '칸 2에 넣을 분석 화면' })).getByRole('button', { name: '베타' }));
     await settle();
     expect(stored().sheets[0].panes[1]?.menuId).toBeDefined();
+    expect(stored().sheets[0].panes[1]?.menuId).toBe('beta');
+    expect(ctx(stored().sheets[0].panes[1]!.query).global.scopeId).not.toBe('HELD');
     expect(document.body.textContent).toContain('칸 2에 화면을 넣었습니다. 조건이 확인되지 않아 넘기지 않았습니다');
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+  });
+
+  it('retries insertion with the most recently selected verified pane after the default wait', async () => {
+    const pending = new Map<string, (() => void)[]>();
+    const validateScope: PlatformAdapter['validateScope'] = id => new Promise(resolve => {
+      const checks = pending.get(id) ?? [];
+      checks.push(() => resolve({ status: 'valid', grantedRooms: [] }));
+      pending.set(id, checks);
+    });
+    const verify = (id: string) => act(async () => { for (const answer of pending.get(id) ?? []) answer(); });
+    seed(boardOf([sheet('a', { layout: '2x2', panes: [pane('?scopeId=FIRST'), pane('?scopeId=SECOND'), null, null] })]));
+    localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'alpha', url: '/mars/alpha?scopeId=DEFAULT', at: 1 }]));
+    mount(undefined, undefined, { validateScope });
+    await settle();
+    fireEvent.click(within(paneGroup(3)).getByRole('button', { name: '현재 화면 조건으로' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '베타' }));
+    expect(pending.get('DEFAULT')).toHaveLength(1);
+    await verify('FIRST');
+    await verify('SECOND');
+    fireEvent.click(within(paneGroup(2)).getByRole('button', { name: '칸 2 선택' }));
+    await verify('DEFAULT');
+    const inserted = stored().sheets[0].panes[2]!;
+    expect(inserted.menuId).toBe('beta');
+    expect(ctx(inserted.query).global.scopeId).toBe('SECOND');
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
   });
 
   it('says nothing was copied when the only copyable pane is unverified', async () => {
@@ -952,6 +1043,66 @@ describe('actions before the source pane is verified', () => {
   });
 
   const changed = '그 사이에 보드가 바뀌어 실행하지 않았습니다';
+  const seedV2 = (panes: [ReturnType<typeof pane> | null, ReturnType<typeof pane> | null]) => {
+    const saved = v2Board(boardOf([sheet('a', { layout: '1x2', panes })]));
+    localStorage.setItem(V2_KEY, JSON.stringify(saved));
+    return saved;
+  };
+
+  it.each([
+    { scenario: 'the source was cleared', index: 0 },
+    { scenario: 'the only recipient was cleared', index: 1 },
+  ])('says the board changed when applying after $scenario', async ({ index }) => {
+    const before = [pane(`?${w1}`), pane(`?${w2}`)] as const;
+    const saved = seedV2([...before]);
+    mount();
+    await settle();
+    await openActions(1);
+    const applyItem = await item(/이 조건을 시트의 모든 칸에 적용/);
+    expect(applyItem).not.toHaveAttribute('data-disabled');
+    saved.sheets[0].panes[index].screen = null;
+    localStorage.setItem(V2_KEY, JSON.stringify(saved));
+    fireEvent.click(applyItem);
+    await settle();
+    expect(screen.getByText(changed)).toBeVisible();
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+    expect(stored().sheets[0].panes).toEqual(before.map((screen, at) => at === index ? null : screen));
+  });
+
+  it('says the board changed when the slot changed during a replace default lookup', async () => {
+    const saved = seedV2([deniedPane, null]);
+    const { validateScope, release } = held();
+    localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'alpha', url: '/mars/alpha?scopeId=HELD', at: 1 }]));
+    mount(undefined, undefined, { validateScope: (...args) => args[0] === 'HELD' ? validateScope(...args) : deniedScope(...args) });
+    await settle();
+    await openActions(1);
+    fireEvent.click(await item('바꾸기'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '베타' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '바꾸기' }));
+    const newer = pane(`?${w2}`);
+    saved.sheets[0].panes[0].screen = newer;
+    localStorage.setItem(V2_KEY, JSON.stringify(saved));
+    await release();
+    expect(await screen.findByText(changed)).toBeVisible();
+    expect(stored().sheets[0].panes[0]).toEqual(newer);
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+  });
+
+  it('says the board changed when the slot was filled before an insertion choice', async () => {
+    const saved = seedV2([null, null]);
+    mount();
+    await settle();
+    fireEvent.click(within(paneGroup(1)).getByRole('button', { name: '분석 화면 넣기' }));
+    const beta = within(await screen.findByRole('dialog')).getByRole('button', { name: '베타' });
+    const newer = pane(`?${w2}`);
+    saved.sheets[0].panes[0].screen = newer;
+    localStorage.setItem(V2_KEY, JSON.stringify(saved));
+    fireEvent.click(beta);
+    expect(await screen.findByText(changed)).toBeVisible();
+    expect(stored().sheets[0].panes[0]).toEqual(newer);
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+  });
+
   const storeElsewhere = (edit: (board: ReturnType<typeof v2Board>) => void) => {
     const next = v2Board(stored());
     edit(next);
