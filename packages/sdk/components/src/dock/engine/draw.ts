@@ -115,9 +115,11 @@ export function drawPx(
       const gaps = (nodes.length - 1) * gap;
       const fixed = layout.rows.every((row) => row.px !== undefined);
       const extent = fixed ? sumWeights(heights) + gaps : box.height;
-      // Dockview rounds fractional tracks. Four or more fixed rows retain the released projection (#3531).
-      const tracks = fixed && gaps % nodes.length === 0
-        ? heights.map((height) => height + gaps / nodes.length)
+      // Dockview rounds fractional tracks, so fixed rows get whole ones: up to three rows the gap pixels that do not divide go one each to the
+      // first rows (every row within 1px of its height). Four or more rows that do not divide retain the released projection (#3531).
+      const share = Math.floor(gaps / nodes.length);
+      const tracks = fixed && (gaps % nodes.length === 0 || nodes.length < 4)
+        ? heights.map((height, index) => height + share + (index < gaps % nodes.length ? 1 : 0))
         : drawTracks(heights.map((height) => Math.max(1, height)), extent, limits);
       place(nodes, tracks, limits, 'height', { ...box, height: extent }, [], children);
     }
