@@ -286,7 +286,7 @@ export default function MyQueuePage(_props: PageProps) {
 function DeniedNotice() {
   const { lang, t } = useI18n();
   const m = useMessages(messages);
-  const { registry, resolveLink } = usePlatform();
+  const { registry, resolveLink, route } = usePlatform();
   const slot = useAccessRequestSlot();
   const home = registry.platformHome ? resolveLink(registry.platformHome.id) : null;
   const exit = home?.allowed
@@ -294,7 +294,9 @@ function DeniedNotice() {
     : null;
   const card = { layout: 'card', headingLevel: 2, announceBody: true, lang, category: m('deniedTitle'), exitAction: exit } as const;
   if (!slot) return <PermissionBlockedPanel {...card} state="blocked_not_requestable" description={m('deniedBody')} requestStatus="not-requestable" />;
-  return <AccessRequestEntry kind="link" slot={slot} emphasis="primary" target={{ kind: 'permission', permission: MY_QUEUE_PERMISSION }}
+  const menu = route?.menu;
+  const permission = menu && menu.module === undefined ? menu.permission : MY_QUEUE_PERMISSION;
+  return <AccessRequestEntry kind="link" slot={slot} emphasis="primary" target={{ kind: 'permission', permission }}
     renderPendingAction={href => href === null ? null : <Button asChild size="sm" variant="secondary"><PlatformLink href={href}>{t('accessRequestViewMine')}</PlatformLink></Button>}>
     {(state, action, request) => {
       const unavailable = state.requestHref === null && !state.pending;

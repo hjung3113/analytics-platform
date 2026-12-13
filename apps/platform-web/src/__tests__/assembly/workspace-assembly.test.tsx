@@ -259,9 +259,10 @@ describe('workspace assembly (#260)', () => {
     expect(planned.map(menu => menu.id)).toEqual([
       'log-start-board', 'log-models', 'log-model-project', 'log-model-round', 'log-my-queue', 'log-validation-requests', 'log-recent-models', 'log-defects', 'log-partner-reviews', 'log-rules', 'log-rule', 'log-datasets', 'log-dataset', 'log-dataset-run', 'log-knowledge-search', 'log-knowledge-models', 'log-knowledge-model', 'log-knowledge-spec', 'log-knowledge-items', 'log-knowledge-item', 'log-knowledge-catalog', 'log-explorer', 'log-explorer-view',
     ]);
-    // #1194 r: the catalog management menu is the one admin-capability menu (design v0.6 §2.1); the rest stay open to every signed-in user.
-    // #1194 b: it has its screen now, so only the others are component-less planned menus.
-    expect(planned.every(menu => menu.permission === (menu.id === 'log-knowledge-catalog' ? 'knowledge:catalog-manage' : 'platform:view'))).toBe(true);
+    expect(planned.filter(menu => menu.permission !== 'platform:view').map(menu => [menu.id, menu.permission])).toEqual([
+      ['log-my-queue', 'lifecycle:item-decide'],
+      ['log-knowledge-catalog', 'knowledge:catalog-manage'],
+    ]);
     // #1495 replaces the planned validation menu and adds one hidden Rule detail using the same lazy screen.
     expect(registry.menuById('log-rule')).toMatchObject({ parent: 'log-rules', navHidden: true, pageType: 'catalog' });
     for (const id of ['log-rules', 'log-rule']) {
