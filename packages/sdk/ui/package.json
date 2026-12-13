@@ -26,6 +26,7 @@
     "gen:theme": "node scripts/gen-theme-tokens.mjs"
   },
   "dependencies": {
+    "@ap/contracts": "workspace:*",
     "@formkit/auto-animate": "0.10.0",
     "@radix-ui/react-avatar": "^1.2.6",
     "@radix-ui/react-checkbox": "^1.3.11",

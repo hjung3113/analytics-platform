@@ -220,26 +220,24 @@ it(
     expect(css).toContain('animation: enter');
     expect(css).not.toContain('animation: exit');
     expect(css).not.toContain('[data-state="closed"]');
-    expect(css).toContain('zoom-in-95');
-    expect(css).toContain('--tw-enter-scale:');
+    expect(css).not.toContain('zoom-in-95');
     expect(css).toContain('--tw-enter-opacity: 0;');
-    expect(css).toContain('slide-in-from-top-2');
-    expect(css).toContain('--tw-enter-translate-y:');
+    expect(css).not.toContain('slide-in-from-top-2');
     expect(css).toContain('--tw-animation-duration: var(--motion-duration-base);');
     expect(css).toContain('--tw-ease: var(--motion-ease-enter);');
     expect(css).toContain('[data-state="delayed-open"]');
     expect(css).toContain('[data-state="instant-open"]');
-    expect(css).toContain('--motion-duration-fast: 150ms;');
-    expect(css).toContain('--motion-duration-base: 200ms;');
-    expect(css).toContain('--motion-duration-slow: 300ms;');
-    expect(css).toContain('--motion-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);');
-    expect(css).toContain('--motion-ease-enter: cubic-bezier(0, 0, 0.2, 1);');
-    expect(css).toContain('--motion-ease-exit: cubic-bezier(0.4, 0, 1, 1);');
+    expect(css).toContain('--motion-duration-fast: 110ms;');
+    expect(css).toContain('--motion-duration-base: 150ms;');
+    expect(css).toContain('--motion-duration-slow: 200ms;');
+    expect(css).toContain('--motion-ease-standard: cubic-bezier(0.2, 0.7, 0.25, 1);');
+    expect(css).toContain('--motion-ease-enter: cubic-bezier(0.15, 0.65, 0.25, 1);');
+    expect(css).toContain('--motion-ease-exit: cubic-bezier(0.35, 0, 0.65, 1);');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
-    expect(css).toContain('*, ::before, ::after {');
+    expect(css).toContain(":root:not([data-motion='on'])");
     expect(css).toContain('animation-duration: 0.01ms !important;');
     expect(css).toContain('animation-iteration-count: 1 !important;');
-    expect(css).toContain('transition-duration: 0.01ms !important;');
+    expect(css).toContain('transition-duration: 0ms !important;');
     expect(css).toContain('scroll-behavior: auto !important;');
   },
   COMPILE_TIMEOUT,

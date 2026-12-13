@@ -8,7 +8,7 @@ import EChartImpl from '../EChartImpl';
 type EChartsModule = typeof EChartsCore;
 
 // The real EChartImpl runs, but the echarts instance is fake: init is mocked, setOption calls are recorded.
-const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), width: 640 }));
+const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), resize: vi.fn(), width: 640 }));
 
 vi.mock('echarts/core', async importOriginal => {
   const actual = await importOriginal<EChartsModule>();
@@ -16,12 +16,12 @@ vi.mock('echarts/core', async importOriginal => {
     ...actual,
     init: vi.fn(() => ({
       setOption: state.setOption,
-      on: vi.fn(), off: vi.fn(), resize: vi.fn(), dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width,
+      getZr: () => ({ flush: vi.fn() }),
+      on: vi.fn(), off: vi.fn(), resize: state.resize, getHeight: () => 120, dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width,
     })),
   };
 });
 
-/** prefersReducedMotion reads window.matchMedia at every setOption, so the stub flips per phase. */
 function stubReducedMotion(reduced: boolean) {
   vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
     matches: reduced && query === '(prefers-reduced-motion: reduce)',
@@ -37,8 +37,8 @@ const option: EChartsCore.EChartsCoreOption = {
   ],
 };
 
-beforeEach(() => { state.setOption.mockClear(); state.dispatchAction.mockClear(); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+beforeEach(() => { state.setOption.mockClear(); state.dispatchAction.mockClear(); state.resize.mockClear(); });
+afterEach(() => { cleanup(); document.documentElement.removeAttribute('data-motion'); vi.unstubAllGlobals(); });
 
 describe('EChartImpl brush cursor', () => {
   const cursor = { brushType: 'lineX', brushMode: 'single' } as const;
@@ -197,20 +197,7 @@ describe('EChartImpl typography on compound options (#2726 review 2)', () => {
   });
 });
 
-describe('EChartImpl reduced-motion (#297, 06 §26)', () => {
-  it('forces the global and each series animation off after the consumer merge when the OS asks for reduced motion', () => {
-    stubReducedMotion(true);
-    render(<EChartImpl option={option} ariaLabel="plot" height={120} />);
-    expect(state.setOption).toHaveBeenCalledTimes(1);
-    const merged = state.setOption.mock.calls[0]?.[0];
-    expect(merged.animation).toBe(false);
-    expect(merged.series.map((s: { animation?: boolean }) => s.animation)).toEqual([false, false]);
-    // Consumer content survives the override; the impl defaults still apply.
-    expect(merged.animationDuration).toBe(400);
-    expect(merged.useUTC).toBe(true);
-    expect(merged.series[0].data).toEqual([[1, 2]]);
-  });
-
+describe('EChartImpl consumer animation (#297, 06 §26)', () => {
   it('keeps consumer animation on when motion is allowed', () => {
     stubReducedMotion(false);
     render(<EChartImpl option={option} ariaLabel="plot" height={120} />);
@@ -227,67 +214,9 @@ describe('EChartImpl reduced-motion (#297, 06 §26)', () => {
     expect(merged.animationDuration).toBe(0);
     expect(merged.series[0]).not.toHaveProperty('animation');
   });
-
-  it('re-reads the preference on every setOption and reflects it on rerender', () => {
-    stubReducedMotion(true);
-    const updated: EChartsCore.EChartsCoreOption = { ...option, animationDuration: 200 };
-    const { rerender } = render(<EChartImpl option={option} ariaLabel="plot" height={120} />);
-    stubReducedMotion(false);
-    rerender(<EChartImpl option={updated} ariaLabel="plot" height={120} />);
-    expect(state.setOption.mock.calls[1]?.[0].animation).toBe(true);
-    stubReducedMotion(true);
-    rerender(<EChartImpl option={{ ...updated }} ariaLabel="plot" height={120} />);
-    expect(state.setOption.mock.calls[2]?.[0].animation).toBe(false);
-    expect(state.setOption.mock.calls[2]?.[0].animationDuration).toBe(200);
-  });
 });
 
-describe('reduced motion holds in every accepted option shape (#297 F1, 06 §26)', () => {
-  it('forces a single series object off, not just a top-level series array', () => {
-    stubReducedMotion(true);
-    render(<EChartImpl option={{
-      animation: true, animationDuration: 400,
-      series: { id: 'a', type: 'line', animation: true, data: [1, 2] },
-    }} ariaLabel="plot" height={120} />);
-    const merged = state.setOption.mock.calls[0]?.[0];
-    expect(merged.animation).toBe(false);
-    expect(merged.series.animation).toBe(false);
-    // Consumer content survives the override.
-    expect(merged.series.data).toEqual([1, 2]);
-    expect(merged.animationDuration).toBe(400);
-  });
-
-  it('forces the global and series animation off inside baseOption (echarts makes it the effective option)', () => {
-    stubReducedMotion(true);
-    render(<EChartImpl option={{
-      baseOption: { animation: true, series: [{ id: 'a', type: 'line', animation: true, data: [1] }] },
-    }} ariaLabel="plot" height={120} />);
-    const merged = state.setOption.mock.calls[0]?.[0];
-    expect(merged.animation).toBe(false);
-    expect(merged.baseOption.animation).toBe(false);
-    expect(merged.baseOption.series[0].animation).toBe(false);
-    expect(merged.baseOption.series[0].data).toEqual([1]);
-  });
-
-  it('forces global and series animation off inside every media[].option override', () => {
-    stubReducedMotion(true);
-    render(<EChartImpl option={{
-      animation: true,
-      series: [{ id: 'a', type: 'line', animation: true, data: [1] }],
-      media: [
-        { query: { maxWidth: 500 }, option: { animation: true, series: [{ id: 'a', type: 'line', animation: true, data: [2] }] } },
-        { option: { animation: true } },
-      ],
-    }} ariaLabel="plot" height={120} />);
-    const merged = state.setOption.mock.calls[0]?.[0];
-    expect(merged.animation).toBe(false);
-    expect(merged.series.map((s: { animation?: boolean }) => s.animation)).toEqual([false]);
-    expect(merged.media[0].option.animation).toBe(false);
-    expect(merged.media[0].option.series[0].animation).toBe(false);
-    expect(merged.media[0].option.series[0].data).toEqual([2]);
-    expect(merged.media[1].option.animation).toBe(false);
-  });
-
+describe('EChartImpl consumer option shapes (#297 F1, 06 §26)', () => {
   it('keeps consumer single-object, baseOption and media animation when motion is allowed', () => {
     stubReducedMotion(false);
     render(<EChartImpl option={{
@@ -303,6 +232,25 @@ describe('reduced motion holds in every accepted option shape (#297 F1, 06 §26)
     expect(merged.baseOption.series[0].animation).toBe(true);
     expect(merged.media[0].option.animation).toBe(true);
     expect(merged.media[0].option.series.animation).toBe(true);
+  });
+
+  it('gives the engine identical declarations on first mount and update across motion choices', () => {
+    const initial = {
+      ...option,
+      baseOption: { animation: true, series: { id: 'a', type: 'line', animation: true } },
+      media: [{ option: { animation: false, series: { id: 'a', animation: true } } }],
+    };
+    const next = { ...initial, animationDuration: 200 };
+    const apply = (osReduce: boolean) => {
+      stubReducedMotion(osReduce);
+      const view = render(<EChartImpl option={initial} ariaLabel="plot" />);
+      view.rerender(<EChartImpl option={next} ariaLabel="plot" />);
+      const declarations = state.setOption.mock.calls.map(([drawing]) => drawing);
+      view.unmount();
+      state.setOption.mockClear();
+      return declarations;
+    };
+    expect(apply(true)).toEqual(apply(false));
   });
 
   it('never mutates the consumer option object', () => {
@@ -324,6 +272,15 @@ describe('reduced motion holds in every accepted option shape (#297 F1, 06 §26)
 });
 
 describe('EChartImpl resize (#399 F3)', () => {
+  it('skips redraw when the observer delivers the size the chart already has', () => {
+    let notify: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: ResizeObserverCallback) { notify = cb; } observe() {} disconnect() {} });
+    const onResize = vi.fn();
+    render(<EChartImpl option={option} ariaLabel="plot" height={120} onResize={onResize} />);
+    notify?.([{ contentRect: { width: 640, height: 120 } } as ResizeObserverEntry], {} as ResizeObserver);
+    expect(state.resize).not.toHaveBeenCalled();
+    expect(onResize).toHaveBeenCalledWith(640);
+  });
   it('reports the new plot width after its container resizes', () => {
     stubReducedMotion(false);
     let notify: () => void = () => {};

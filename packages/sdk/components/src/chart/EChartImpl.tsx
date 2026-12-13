@@ -5,14 +5,16 @@ import { BrushComponent, DataZoomComponent, GraphicComponent, GridComponent, Mar
 import { LabelLayout } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
-import { cn, prefersReducedMotion, readMotionTiming } from '@ap/ui';
+import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type BrushCursor, type EChartInternalProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 import { useChartFontGeneration } from './chartTextMeasure';
+import { gatePaint, refreshReducedPaint } from './chartMotion';
 
+// Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
 // The handoff is scoped to one setOption. Run after the model merge and before dataZoom calculates its windows.
@@ -45,20 +47,6 @@ echarts.registerProcessor(echarts.PRIORITY.PROCESSOR.FILTER - 1, {
     pending.restored = true;
   },
 });
-
-/** One option node: a global `animation` flag plus a series array or a single series object. */
-type AnimationOption = { animation?: boolean; series?: unknown };
-
-/** Copies the node with `animation` forced off here and on every series entry; never mutates the input. */
-function animationOff<T extends AnimationOption>(option: T): T {
-  const next = { ...option, animation: false } as T;
-  if (option.series !== undefined) {
-    next.series = Array.isArray(option.series)
-      ? option.series.map(entry => animationOff(entry as AnimationOption))
-      : animationOff(option.series as AnimationOption);
-  }
-  return next;
-}
 
 type AxisKey = 'xAxis' | 'yAxis';
 const AXIS_KEYS: readonly AxisKey[] = ['xAxis', 'yAxis'];
@@ -310,30 +298,17 @@ type OptionEnvironment = {
   baseText: { fontFamily: string; fontSize: number; color: string };
   markSize: number;
   tooltipHost: () => HTMLElement | null;
-  reducedMotion: boolean;
 };
 
 export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment): EChartsCoreOption {
-  const merged = applyChartTypography({ textStyle: env.baseText, animationDuration: 120, useUTC: true, ...option }, env);
+  const merged = applyChartTypography({ textStyle: env.baseText, useUTC: true, ...option }, env);
   // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
   // callback) stands, in the one tooltip object or in each entry of a tooltip array; only an entry without one moves to the host.
   if (merged.tooltip !== undefined) {
     const toHost = (entry: unknown) => (isOptionObject(entry) && entry.appendTo === undefined ? { ...entry, appendTo: env.tooltipHost } : entry);
     merged.tooltip = Array.isArray(merged.tooltip) ? merged.tooltip.map(toHost) : toHost(merged.tooltip);
   }
-  // Canvas never sees the CSS reduced-motion rules (06 §26), so the OS preference is enforced here, re-read on
-  // every setOption and applied after the consumer merge: a series-level `animation` beats the global flag
-  // (echarts 6.1 Series.js), so both are forced off in every shape echarts accepts — the top level, baseOption
-  // (OptionManager makes it the effective option) and each media[].option override (Global.js merges it last).
-  // Copies only: the consumer's option object is never mutated. With motion allowed nothing is overridden.
-  let next = merged;
-  if (env.reducedMotion) {
-    const forced = animationOff(merged);
-    if (forced.baseOption !== undefined) forced.baseOption = animationOff(forced.baseOption);
-    if (forced.media !== undefined) forced.media = forced.media.map(entry => (entry.option ? { ...entry, option: animationOff(entry.option) } : entry));
-    next = forced;
-  }
-  return next;
+  return merged;
 }
 
 type AppliedOption = { resolved: EChartsCoreOption; envKey: string };
@@ -409,7 +384,7 @@ export function applyOption(
     const pending = { zooms: live, restored: false };
     if (dom) pendingZoom.set(dom, pending);
     try {
-      // Let the same zrender frame apply the option and paint the first animation step.
+      // Let the same zrender frame apply the option and paint the reused marks.
       instance.setOption(next, keepMarks ? { ...mode, lazyUpdate: true } : mode);
     } finally {
       if (dom) pendingZoom.delete(dom);
@@ -462,8 +437,13 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       setUnavailable(true);
       return;
     }
+    gatePaint(instance);
     chart.current = instance;
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { instance.resize(); callbacks.current.onResize?.(instance.getWidth()); }) : null;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
+      const size = entries?.[0]?.contentRect;
+      if (!size || size.width !== instance.getWidth() || size.height !== instance.getHeight()) instance.resize();
+      callbacks.current.onResize?.(instance.getWidth());
+    }) : null;
     observer?.observe(el.current);
     let failed = false;
     releaseFailed.current = () => {
@@ -474,8 +454,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       // it removes the DOM listeners of its handler: remove those here so nothing stays registered on the detached node.
       try { instance.dispose(); } catch { try { zr?.handler?.dispose(); } catch { /* the engine is already unusable */ } }
     };
+    const unsubscribe = subscribeMotion(() => refreshReducedPaint(instance));
     callbacks.current.onInit?.(instance);
     return () => {
+      unsubscribe();
       releaseFailed.current = null;
       if (!failed) {
         observer?.disconnect();
@@ -487,22 +469,17 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
 
   useEffect(() => {
     const instance = chart.current;
-    if (!instance || !el.current) return;
-    const axisText = chartAxisTextStyle(el.current);
+    const element = el.current;
+    if (!instance || !element) return;
+    const axisText = chartAxisTextStyle(element);
     const envKey = JSON.stringify([themeRevision, axisText]);
     const previous = applied.current;
     if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
-    const reducedMotion = prefersReducedMotion();
-    const timing = markContinuity ? readMotionTiming('fast', 'standard') : undefined;
-    const drawing: EChartsCoreOption = timing ? { ...option, animationDurationUpdate: timing.durationMs,
-      // zrender 6 accepts cubic-bezier strings alongside its typed easing names.
-      animationEasingUpdate: (timing.easing || option.animationEasingUpdate) as EChartsCoreOption['animationEasingUpdate'] } : option;
-    const next = resolveOption(drawing, {
+    const next = resolveOption(option, {
       axisText,
       baseText: { ...baseTextStyle },
-      markSize: chartMarkFontSize(el.current),
+      markSize: chartMarkFontSize(element),
       tooltipHost: getTooltipHost,
-      reducedMotion,
     });
     const retained = { current: false };
     if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained })) {
@@ -515,7 +492,6 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     // Listen only once the first draw succeeded: a chart that failed it keeps nothing registered (#1862).
     if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
     applied.current = { resolved: next, envKey };
-    // An option application can replace the Brush model.
     if (!retained.current) appliedBrushCursor.current = undefined;
   }, [option, themeRevision, getTooltipHost, markContinuity]);
 

@@ -14,7 +14,7 @@ export function OutcomeRetryButton({ onRetry, busy = false, label, size = 'sm' }
   const { t } = useI18n();
   return <Button type="button" size={size} variant={size === 'toolbar' ? 'ghost' : 'secondary'} data-outcome-retry aria-busy={busy} aria-disabled={busy || undefined}
     onClick={() => { if (!busy) onRetry(); }}>
-    {busy ? <Loader2 aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" /> : <RotateCw aria-hidden className="size-3.5" />}
+    {busy ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <RotateCw aria-hidden className="size-3.5" />}
     {label ?? t('retry')}
   </Button>;
 }

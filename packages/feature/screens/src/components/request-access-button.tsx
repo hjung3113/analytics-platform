@@ -203,7 +203,7 @@ function RequestAccessLink({ capability, managedSystemId, pending, requestEligib
   let action: ReactNode = null;
   if (request.checking) {
     action = <Button type="button" size="sm" variant="primary" {...request.focusProps} {...request.busyProps}>
-      <Loader2 className="mr-1.5 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />{request.label}
+      <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden />{request.label}
     </Button>;
   } else if (request.phase === 'error') {
     action = <>

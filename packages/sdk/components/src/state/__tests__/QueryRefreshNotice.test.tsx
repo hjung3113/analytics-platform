@@ -48,7 +48,7 @@ describe('previous-selection refresh band (#1365 FIX4V, #2381)', () => {
     expect(status).toHaveClass('pointer-events-none');
     expect(status.parentElement).toHaveAttribute('aria-busy', 'true');
     expect(status.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
-    expect(status.querySelector('svg')).toHaveClass('animate-spin', 'motion-reduce:animate-none');
+    expect(status.querySelector('svg')).toHaveClass('animate-spin');
     expect(container.querySelector('[data-query-stale-tint]')).toHaveClass('pointer-events-none', 'bg-surface-sunken/20');
   });
 

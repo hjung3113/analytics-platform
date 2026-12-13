@@ -1,8 +1,16 @@
 diff --git a/index.mjs b/index.mjs
-index 7ad811ceb4015ab48c02b7f22894afdd823cedb1..ee61dbbd4f8b00f518ebe6bc2636326112987e59 100644
 --- a/index.mjs
 +++ b/index.mjs
-@@ -27,6 +27,8 @@ const mutationObservers = new WeakMap();
+@@ -15,6 +15,8 @@
+  * Animations that are currently running.
+  */
+ const animations = new WeakMap();
++// A cancelled exit never emits "finish"; keep its DOM cleanup available to destroy.
++const exits = new WeakMap();
+ /**
+  * A map of existing intersection observers used to track element movements.
+  */
+@@ -27,6 +29,8 @@
   * Intervals for automatically checking the position of elements occasionally.
   */
  const intervals = new WeakMap();
@@ -11,7 +19,7 @@ index 7ad811ceb4015ab48c02b7f22894afdd823cedb1..ee61dbbd4f8b00f518ebe6bc26363261
  /**
   * The configuration options for each group of elements.
   */
-@@ -136,6 +138,11 @@ function observePosition(el) {
+@@ -136,6 +140,11 @@
   */
  function updatePos(el, debounce = true) {
      clearTimeout(debounces.get(el));
@@ -23,7 +31,7 @@ index 7ad811ceb4015ab48c02b7f22894afdd823cedb1..ee61dbbd4f8b00f518ebe6bc26363261
      const optionsOrPlugin = getOptions(el);
      const delay = debounce
          ? isPlugin(optionsOrPlugin)
-@@ -143,9 +150,19 @@ function updatePos(el, debounce = true) {
+@@ -143,9 +152,19 @@
              : optionsOrPlugin.duration
          : 0;
      debounces.set(el, setTimeout(async () => {
@@ -43,7 +51,7 @@ index 7ad811ceb4015ab48c02b7f22894afdd823cedb1..ee61dbbd4f8b00f518ebe6bc26363261
              coords.set(el, getCoords(el));
              observePosition(el);
          }
-@@ -172,9 +189,23 @@ function updateAllPos() {
+@@ -172,9 +191,23 @@
   * @param el - Element
   */
  function poll(el) {
@@ -70,7 +78,7 @@ index 7ad811ceb4015ab48c02b7f22894afdd823cedb1..ee61dbbd4f8b00f518ebe6bc26363261
  }
  /**
   * Perform some operation that is non critical at some point.
-@@ -537,6 +568,13 @@ function add(el) {
+@@ -537,6 +570,13 @@
  function cleanUp(el, styles) {
      var _a;
      el.remove();
@@ -84,7 +92,29 @@ index 7ad811ceb4015ab48c02b7f22894afdd823cedb1..ee61dbbd4f8b00f518ebe6bc26363261
      coords.delete(el);
      siblings.delete(el);
      animations.delete(el);
-@@ -790,6 +828,8 @@ function autoAnimate(el, config = {}) {
+@@ -623,7 +663,12 @@
+         animation.play();
+     }
+     animations.set(el, animation);
+-    animation.addEventListener("finish", () => cleanUp(el, styleReset), {
++    const finish = () => {
++        if (exits.delete(el))
++            cleanUp(el, styleReset);
++    };
++    exits.set(el, finish);
++    animation.addEventListener("finish", finish, {
+         once: true,
+     });
+ }
+@@ -776,6 +821,7 @@
+             const mo = mutationObservers.get(el);
+             mo === null || mo === void 0 ? void 0 : mo.disconnect();
+             mutationObservers.delete(el);
++            const finishExits = [];
+             forEach(el, (node) => {
+                 // unobserve resize
+                 resize === null || resize === void 0 ? void 0 : resize.unobserve(node);
+@@ -790,6 +836,8 @@
                  const io = intersections.get(node);
                  io === null || io === void 0 ? void 0 : io.disconnect();
                  intersections.delete(node);
@@ -93,3 +123,16 @@ index 7ad811ceb4015ab48c02b7f22894afdd823cedb1..ee61dbbd4f8b00f518ebe6bc26363261
                  // clear intervals and debounces
                  const i = intervals.get(node);
                  if (i)
+@@ -802,7 +850,12 @@
+                 // clear state
+                 coords.delete(node);
+                 siblings.delete(node);
++                const finish = exits.get(node);
++                if (finish)
++                    finishExits.push(finish);
+             });
++            // Removing rows during forEach would skip siblings in the live children collection.
++            finishExits.forEach((finish) => finish());
+         },
+     });
+     return controller;

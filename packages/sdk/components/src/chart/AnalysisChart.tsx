@@ -165,7 +165,7 @@ export type HistogramSpec = ChartReferenceOptions & {
   kind: 'histogram'; xUnit: string; xLabel: string;
   /** Minimum count-axis ceiling. Useful when comparing subsets on a common count scale. */
   yMax?: number;
-  /** Interpolate bin geometry when the bin edges stay the same. */
+  /** Retain marks with stable identities across compatible updates. Geometry draws at its final value. */
   markContinuity?: boolean;
   selectedBin?: { start: number; end: number } | null;
   referenceLines?: { id: string; value: number; label: string; tone?: ChartStatus['tone'] }[];
