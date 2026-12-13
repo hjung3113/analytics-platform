@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AppConfig } from '../config.js';
 import type { Db, DbHandle } from '../db/client.js';
 import { SESSION_COOKIE_NAME } from '../middleware/require-session.js';
+import { generateToken } from '../modules/api-tokens/token-format.js';
 import { buildServer } from '../server.js';
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-000000000025';
@@ -92,6 +93,8 @@ function extractSqlParams(query: unknown): unknown[] {
 function createDbHandle(opts: {
   sessions?: Record<string, FakeSession>;
   failSessionLookup?: boolean;
+  bearer?: { actorId: string; secretHash: string };
+  rateLimitTtlMs?: number;
 }): DbHandle & {
   sessionLookupCount: () => number;
   rateLimitRows: () => RateLimitRow[];
@@ -101,8 +104,20 @@ function createDbHandle(opts: {
   const rateLimitRows = new Map<string, RateLimitRow>();
   let sessionLookupCount = 0;
 
+  const bearer = opts.bearer;
+  const tokenRows = bearer ? [{
+    token: { ...bearer, id: '10000000-0000-4000-8000-000000000002', workspaceId: WORKSPACE_ID,
+      kind: 'personal', createdBy: bearer.actorId, scopes: [], revokedAt: null, expiresAt: null, lastUsedAt: new Date() },
+    actor: { id: bearer.actorId, workspaceId: WORKSPACE_ID, actorType: 'internal_member', roleLevel: 'user',
+      displayName: 'Test actor', externalId: 'test-actor', email: 'test@example.com' },
+  }] : [];
   const db = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
+    select: () => ({ from: () => ({
+      where: () => ({ limit: async () => [] }),
+      innerJoin: () => ({ where: () => ({ limit: async () => tokenRows }) }),
+    }) }),
+    transaction: (run: (tx: { insert: () => { values: () => Promise<void> } }) => Promise<void>) =>
+      run({ insert: () => ({ values: async () => {} }) }),
     execute: async (query: unknown) => {
       // The boot-time declared-capability sync and counts (ADR-0157) are not session lookups.
       if (isBootDeclaredCapabilityQuery(query)) return { rows: [] };
@@ -131,7 +146,7 @@ function createDbHandle(opts: {
       const counter = (counters.get(counterKey) ?? 0) + 1;
       counters.set(counterKey, counter);
       rateLimitRows.set(counterKey, { key, routeGroup, counter });
-      return { rows: [{ counter, ttl_ms: '60000' } as T] };
+      return { rows: [{ counter, ttl_ms: String(opts.rateLimitTtlMs ?? 60_000) } as T] };
     },
   };
 
@@ -316,9 +331,35 @@ describe('global rate limit actor resolution', () => {
     });
   });
 
+  it('counts valid Bearer credentials with a session cookie against the archive IP ceiling', async () => {
+    const actor = '10000000-0000-4000-8000-000000000001';
+    const token = generateToken();
+    const dbHandle = createDbHandle({
+      sessions: { 'session-a': { workspace_id: WORKSPACE_ID, actor_id: actor } },
+      bearer: { actorId: actor, secretHash: token.hash },
+    });
+    app = await buildServer({ config: config(), dbHandle });
+    const ip = '192.0.2.3';
+    for (let request = 1; request <= 21; request += 1) {
+      const response = await app.inject({
+        method: 'POST', url: '/api/v1/platform/files/log-archive', remoteAddress: ip,
+        headers: { authorization: `Bearer ${token.value}`, cookie: sessionCookie('session-a') },
+      });
+      expect(response.statusCode, `request ${request}`).toBe(request === 21 ? 429 : 403);
+      expect(response.json()).toMatchObject({
+        code: request === 21 ? 'rate_limited.actor' : 'permission.session_required',
+      });
+    }
+    expect(dbHandle.rateLimitRows()).toEqual([{ key: ip, routeGroup: 'received_log_upload', counter: 21 }]);
+  });
+
   it('limits a resolved session actor at request 121 on the production archive route', async () => {
     const actor = '10000000-0000-4000-8000-000000000001';
-    const dbHandle = createDbHandle({ sessions: { 'session-a': { workspace_id: WORKSPACE_ID, actor_id: actor } } });
+    const dbHandle = createDbHandle({
+      sessions: { 'session-a': { workspace_id: WORKSPACE_ID, actor_id: actor } },
+      rateLimitTtlMs: 42_001,
+    });
+    const query = vi.spyOn(dbHandle.pool, 'query');
     app = await buildServer({ config: config(), dbHandle });
     for (let request = 1; request <= 121; request += 1) {
       const response = await app.inject({
@@ -328,10 +369,17 @@ describe('global rate limit actor resolution', () => {
       // These requests exercise the real limiter while a later gate refuses the bodyless upload.
       expect(response.statusCode, `request ${request}`).toBe(request === 121 ? 429 : 403);
       if (request === 1) expect(response.json()).toMatchObject({ code: 'csrf.invalid' });
+      if (request === 121) {
+        expect(response.headers['retry-after']).toBe('43');
+        expect(response.json()).toMatchObject({ code: 'rate_limited.actor', detail: { retry_after_seconds: 43 } });
+      }
     }
     expect(dbHandle.rateLimitRows()).toContainEqual({
       key: `${WORKSPACE_ID}:${actor}`, routeGroup: 'received_log_upload', counter: 121,
     });
+    const windowArguments = query.mock.calls.map(([, values]) => values)
+      .filter(values => values?.[1] === 'received_log_upload').map(values => values[2]);
+    expect(new Set(windowArguments)).toEqual(new Set(['60000']));
   });
 
   it('uses a 50/min IP bucket without a session cookie', async () => {

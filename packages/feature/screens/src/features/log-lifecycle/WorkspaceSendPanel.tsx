@@ -9,7 +9,7 @@ import { roundText } from './Round.messages';
 import { ReadView } from './presentation';
 import { hasPendingWorkspaceReview, roundSendBlock } from './workspace-stages';
 
-const sendBlockedText = { projectClosed: text.projectClosed, roundPermission: projectText.roundPermission };
+const sendBlockedText = { projectClosed: text.sendProjectCancelled, roundPermission: projectText.roundPermission };
 
 export type WorkspaceSendSlots = {
   sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, suspended: boolean): ReactNode;

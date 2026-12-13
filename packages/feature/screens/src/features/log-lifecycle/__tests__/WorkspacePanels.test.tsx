@@ -276,6 +276,19 @@ it('omits early record-send guidance when Round management is unavailable', () =
   expect(screen.queryByText(/검수까지 마치면/)).toBeNull();
 });
 
+it('explains why a send cannot be recorded for a cancelled project', () => {
+  const api: ScreenProps['api'] = {
+    useRead: <T,>() => ({ status: 'done', data: { ...detail, gateDecisions: [] } as T, retry: vi.fn() }),
+    useAction: () => ({ pending: false, run: vi.fn() }),
+  };
+  const sendForm = vi.fn(() => null);
+  render(<WorkspaceSendPanel api={api} round={round} project={{ ...project, stage: 'cancelled' }}
+    canRound formatCount={String} suspended={false} slots={{ sendForm, exportResults: vi.fn() }} />);
+
+  expect(sendForm).toHaveBeenLastCalledWith(round.id, '취소된 개발 건은 보냄을 기록할 수 없습니다.',
+    expect.any(String), expect.objectContaining({ submit: '1차 보냄 기록' }), false);
+});
+
 it('applies the shared selected-stage surface separately from the current step', () => {
   open(round);
   fireEvent.click(stage('결과 정리'));

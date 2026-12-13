@@ -1,7 +1,7 @@
 import { formatNumber, type Text } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button } from '@ap/ui';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { UploadPause } from './uploadQueue';
 
@@ -17,11 +17,12 @@ type Props = {
   capacitySummary: string;
   onCancel: (() => void) | undefined;
   onRetryAll: (() => void) | undefined;
+  children: (announcement: ReactNode, summary: ReactNode) => ReactNode;
 };
 
 const ANNOUNCEMENT_INTERVAL_MS = 3000;
 
-export function UploadBatchStatus({ successful, waiting, failed, archive, hint, reason, subscribe, pause, capacitySummary, onCancel, onRetryAll }: Props) {
+export function UploadBatchStatus({ successful, waiting, failed, archive, hint, reason, subscribe, pause, capacitySummary, onCancel, onRetryAll, children }: Props) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { lang, tx } = useI18n();
   const scope = useId();
@@ -60,20 +61,22 @@ export function UploadBatchStatus({ successful, waiting, failed, archive, hint, 
     const timer = setTimeout(publish, remaining);
     return () => clearTimeout(timer);
   }, [candidate, interim]);
-  return <div className="flex flex-wrap items-center gap-x-2">
-    <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-      {total > 0 && (waiting && candidate ? interim?.text ?? totals : totals)} {capacitySummary}
-      {pauseReason && ` ${pauseReason} ${m('fileAttachResumes')}`}
-      {resumed && waiting > 0 && !capacitySummary && ` ${m('fileAttachResumed')}`}
-    </p>
+  const announcement = <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+    {total > 0 && (waiting && candidate ? interim?.text ?? totals : totals)} {capacitySummary}
+    {pauseReason && ` ${pauseReason} ${m('fileAttachResumes')}`}
+    {resumed && waiting > 0 && !capacitySummary && ` ${m('fileAttachResumed')}`}
+  </p>;
+  const countdown = pause && pause.seconds > 0 ? pause : null;
+  const summary = total > 0 || onCancel || onRetryAll || countdown ? <div className="flex flex-wrap items-center gap-x-2">
     {total > 0 && <p className="t-caption break-keep text-text-secondary">{totals}</p>}
     {onCancel && <>
       <Button type="button" variant="secondary" size="toolbar" aria-describedby={scope} onClick={onCancel}>{m('fileAttachCancel')}</Button>
       <span id={scope} className="sr-only">{m('fileAttachCancelBatchScope')}</span>
     </>}
     {onRetryAll && <Button type="button" variant="outline" size="toolbar" onClick={onRetryAll}>{m('fileAttachRetryAll')}</Button>}
-    {pause && pause.seconds > 0 && <p className="basis-full t-caption break-keep text-text-secondary">
-      {`${pauseReason} ${m('fileAttachResumesIn', { seconds: formatNumber(pause.seconds, lang) })}`}
+    {countdown && <p className="basis-full t-caption break-keep text-text-secondary">
+      {`${pauseReason} ${m('fileAttachResumesIn', { seconds: formatNumber(countdown.seconds, lang) })}`}
     </p>}
-  </div>;
+  </div> : null;
+  return children(announcement, summary);
 }
