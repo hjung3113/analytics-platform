@@ -1,4 +1,4 @@
-import type { ApiResponse, ColumnFilter, ColumnFilterSpec, Text } from '@ap/contracts';
+import type { ApiResponse, CalendarPeriodPreset, ColumnFilter, ColumnFilterSpec, Text } from '@ap/contracts';
 import { formatText, topicParticle } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PlatformColumn } from './PlatformDataTable';
@@ -18,8 +18,13 @@ export type TableFilterField = {
  * How the editor reads and shows an `instant` field's date-time inputs (display/entry only; the wire is the same ISO instant). Absent = unchanged:
  * the browser's zone, minute precision. `timeZone` is an IANA zone used to show AND parse the inputs; a local time that does not exist there
  * (DST gap) or exists twice (DST fold) is refused inline, never moved. `precision: 'second'` adds a seconds step to the inputs.
+ * `presets` adds optional one-click calendar period shortcuts in the viewer's zone (Monday–Sunday weeks) that fill the start and end inputs.
  */
-export type InstantEntry = { timeZone?: string; precision?: 'minute' | 'second' };
+export type InstantEntry = {
+  timeZone?: string;
+  precision?: 'minute' | 'second';
+  presets?: readonly CalendarPeriodPreset[];
+};
 
 /** One filterable field as the filter line and the editor see it, whether it came from a column or from `filterFields`. */
 export type ExactTextFilterChoices = {
