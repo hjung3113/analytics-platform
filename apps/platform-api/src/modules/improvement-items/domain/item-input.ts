@@ -1,8 +1,8 @@
 // Value checks and normalisation of the improvement item write actions (#1328 b, design
 // docs/design/features/improvement-items.md §1/§3). Pure and DB-free: one zod schema per action, shared by the
-// engine's `validate`, the handler (which parses again for the typed value) and the tests. What needs the row or the
-// database (status pairs, cumulative rules against the stored item, the assignee, the Q2 last-target rule) is the
-// handler's. Codes: `required` (a missing value or a wrong type, #1411), `too_long`, `malformed`, `too_many`,
+// engine's `validate`, the handler (which parses again for the typed value) and the tests. Item-state rules
+// live in `item-state.ts`; handlers supply any stored values those rules need.
+// Codes: `required` (a missing value or a wrong type, #1411), `too_long`, `malformed`, `too_many`,
 // `duplicate`, `not_applicable`. An optional key that is ABSENT leaves the field alone; `null` (or a blank text) clears it.
 
 import { isAppRelativePath } from '@ap/contract-schemas/app-relative-path';
