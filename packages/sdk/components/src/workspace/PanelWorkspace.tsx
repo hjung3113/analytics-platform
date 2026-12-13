@@ -326,7 +326,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   const below = panels.filter(panel => panel.placement === 'below' && panel.id !== primaryId).map(panel => panel.id);
   const declaredRows = new Map<string, string[]>();
   for (const panel of panels) {
-    if (panel.id === primaryId || typeof panel.placement !== 'object') continue;
+    if (typeof panel.placement !== 'object') continue;
     const { row } = panel.placement;
     const members = declaredRows.get(row);
     if (members) members.push(panel.id);
