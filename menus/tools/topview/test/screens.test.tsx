@@ -296,7 +296,7 @@ describe('outcomes', () => {
     const unknown = assessments({ coverage: { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' } });
     const fake = fakeFor('focus', { query: server({ events: (token) => ok(token === undefined ? pages()[0] : pages()[1], unknown) }) });
     fake.render(FocusScreen);
-    await screen.findByTitle(/데이터 커버리지 미확인/);
+    await screen.findByTitle(/일부 상태를 확인하지 못했습니다 \(1\)/);
     expect(screen.queryByTitle(/확인된 이슈 없음/)).toBeNull();
   });
 
@@ -305,14 +305,14 @@ describe('outcomes', () => {
     const fake = fakeFor('focus', { query: server({ context: response('empty', null, { assessments: unknown }) }) });
     fake.render(FocusScreen);
     await screen.findByText('이 구간에 표시할 Occurrence가 없습니다');
-    screen.getByTitle(/데이터 커버리지 미확인/);
+    screen.getByTitle(/일부 상태를 확인하지 못했습니다 \(1\)/);
   });
 
   it.each(SCREENS.flatMap(([name, Screen]) => (['empty', 'error'] as const).map(outcome => [name, outcome, Screen] as const)))('%s: %s read retains trust without a Top View panel', async (name, outcome, Screen) => {
     const unknown = assessments({ coverage: { kind: 'coverage', state: 'unknown' } });
     const fake = fakeFor(name, { query: async call => call.id === OPTIONS_ID ? knownList() : server({ context: response(outcome, null, { assessments: unknown, message: 'read failed' }) })(call) });
     fake.render(Screen);
-    await screen.findByTitle(/데이터 커버리지 미확인/);
+    await screen.findByTitle(/일부 상태를 확인하지 못했습니다/);
     expect(screen.queryByRole('region', { name: 'Top View' })).toBeNull();
     expect(screen.getAllByRole('button', { name: /Data Trust|데이터 신뢰/ })).toHaveLength(1);
   });

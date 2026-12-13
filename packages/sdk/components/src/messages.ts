@@ -887,10 +887,11 @@ export const COMPONENTS_MESSAGES = {
   trustReasonCheckFailed: { ko: '확인에 실패했습니다', en: 'The check failed' },
   trustLogicMixed: { ko: '로직 버전 혼재', en: 'Logic versions mixed' },
   trustConfirmedIssues: { ko: '확인된 이슈 {count}건', en: '{count} confirmed issue(s)' },
-  trustChecksUnconfirmed: { ko: '데이터 {checks} 미확인', en: 'Unconfirmed data checks · {checks}' },
+  trustPartialUnconfirmedCount: { ko: '일부 상태를 확인하지 못했습니다 ({count})', en: 'Some status could not be confirmed ({count})' },
   trustNoConfirmedIssues: { ko: '확인된 이슈 없음', en: 'No confirmed issues' },
   trustNoTrust: { ko: '응답에 Trust 없음', en: 'No Trust in the response' },
   trustIssues: { ko: '이슈 {count}건', en: '{count} issue(s)' },
+  trustPartlyUnconfirmed: { ko: '일부 미확인', en: 'Partly unconfirmed' },
   trustNoIssues: { ko: '이슈 없음', en: 'No issues' },
   trustSourceLogicVersions: { ko: '원천 로직 버전', en: 'Source logic versions' },
   trustNoTrustSummary: {

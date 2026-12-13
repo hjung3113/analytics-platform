@@ -16,10 +16,10 @@ const UNKNOWN_COLLECTION = { kind: 'collection', state: 'unknown', reason: 'sour
 const UNKNOWN_TIME_DOMAIN = { kind: 'time_domain', state: 'unknown', reason: 'source_unavailable' } as const;
 
 describe('TrustLine', () => {
-  it('renders one Data Trust line for assessments without a Trust, and names the unconfirmed data checks', () => {
+  it('renders one Data Trust line for assessments without a Trust, and says some status could not be confirmed', () => {
     render(<I18nProvider><TrustLine trust={null} assessments={[UNKNOWN_COLLECTION, UNKNOWN_TIME_DOMAIN]} /></I18nProvider>);
     expect(screen.getAllByRole('button', { name: /Data Trust|데이터 신뢰/ })).toHaveLength(1);
-    screen.getByTitle(/데이터 수집, 시간역 미확인/);
+    screen.getByTitle(/일부 상태를 확인하지 못했습니다 \(2\)/);
     expect(screen.queryByTitle(/확인된 이슈 없음/)).toBeNull();
   });
 
@@ -54,7 +54,7 @@ describe('replay reads like the mock server answers them for eqsynth01 (no Trust
     const panel = screen.getByRole('region', { name: 'Top View' });
     const header = within(panel).getByRole('heading', { name: 'Top View' }).parentElement!.parentElement!;
     expect(header.contains(lines[0]!)).toBe(true);
-    expect(lines[0]!.getAttribute('title')).toMatch(/데이터 수집, 시간역 미확인/);
+    expect(lines[0]!.getAttribute('title')).toMatch(/일부 상태를 확인하지 못했습니다 \(2\)/);
     fireEvent.click(lines[0]!);
     const list = (await screen.findByText('수집')).closest('ul')!;
     expect(list.textContent).toContain('시간역');

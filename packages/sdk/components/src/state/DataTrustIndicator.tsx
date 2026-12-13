@@ -89,18 +89,16 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   let tone: Tone = 'success';
   if ((collapsed && mixed) || confirmed.length) tone = 'warning';
   else if (unknown.length || noEvidence) tone = 'neutral';
-  const unknownChecks = unknown.length ? m('trustChecksUnconfirmed', { checks: unknown.map(a => m(KIND_KEY[a.kind])).join(', ') }) : null;
   let headline = m('trustNoConfirmedIssues');
   if (confirmed.length) headline = m('trustConfirmedIssues', { count: confirmed.length });
-  else if (unknownChecks) headline = unknownChecks;
+  else if (unknown.length) headline = m('trustPartialUnconfirmedCount', { count: unknown.length });
   else if (noEvidence) headline = noTrustText;
   const coverageText = trust ? `${t('coverage')} ${trustCoverageText(trust.coverage, lang)}` : '';
   const updatedText = trust ? `${t('updated')} ${trustInstantText(trust.updatedAt, lang)}` : '';
   let shortStatus = m('trustNoIssues');
   if (confirmed.length) shortStatus = m('trustIssues', { count: confirmed.length });
-  else if (unknownChecks) shortStatus = unknownChecks;
+  else if (unknown.length) shortStatus = m('trustPartlyUnconfirmed');
   else if (noEvidence) shortStatus = noTrustText;
-  const wrapShortStatus = summary && !confirmed.length && unknownChecks !== null;
   // Wrapping form: a line break may fall between the fragments, never inside one.
   const fragment = cn('tabular', wrap && 'whitespace-nowrap');
   // Wrapping form (not collapsed): the dot travels with the headline and the info icon with the last fragment, so a break falls only between fragments and neither sits alone on a line.
@@ -108,10 +106,6 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   const unit = 'inline-flex items-center gap-2 whitespace-nowrap';
   const infoIcon = <Info className="size-3.5 text-text-muted" aria-hidden />;
   const detailsText = t('outcomeDetails');
-  const shortSeparator = <span className="text-text-disabled" aria-hidden>·</span>;
-  const shortDetails = <span className="text-accent-primary underline-offset-2 group-hover/trust:underline">{detailsText}</span>;
-  // Give the last word and separator one inline box without adding a joiner to the text.
-  const lastWordStart = wrapShortStatus ? shortStatus.lastIndexOf(' ') + 1 : 0;
   const detailsSource = retainedFooter?.source ?? trust?.source;
   const detailsUpdated = retainedFooter?.updated ?? (trust && trustInstantText(trust.updatedAt, lang, 'minute'));
   const detailsCoverage = retainedFooter?.coverage ?? (trust && trustCoverageText(trust.coverage, lang));
@@ -136,21 +130,9 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   }
   return <Popover>
     <PopoverTrigger asChild>
-      <button type="button" className={cn('group/trust inline-flex min-h-8 items-center gap-2 rounded-sm px-2 text-xs text-text-secondary hover:bg-surface-sunken', (wrap || wrapShortStatus) && 'min-w-0 max-w-full text-left', wrap && !wrapShortStatus && 'flex-wrap', className)} aria-label={summary ? `${t('dataTrust')} · ${shortStatus} · ${detailsText}${mixed ? ` · ${mixedText}` : ''}` : compact && mixed ? summaryName : mixed ? `${t('dataTrust')} · ${mixedText}` : t('dataTrust')} title={summaryName}>
-        {!grouped && !wrapShortStatus && <Dot tone={tone} />}
-        {summary && <span data-trust-short className={cn(unit, wrapShortStatus && 'min-w-0 flex-wrap gap-y-0')}>
-          {wrapShortStatus ? <>
-            <span className="inline-flex min-w-0 max-w-full items-start gap-2">
-              <span className="inline-flex h-lh shrink-0 items-center"><Dot tone={tone} /></span>
-              <span className="tabular min-w-0 whitespace-normal break-keep wrap-break-word">
-                {shortStatus.slice(0, lastWordStart)}<span className="inline-flex max-w-full items-end gap-2">
-                  <span className="min-w-0">{shortStatus.slice(lastWordStart)}</span>{shortSeparator}
-                </span>
-              </span>
-            </span>
-            <span className={unit}>{shortDetails}{infoIcon}</span>
-          </> : <><span className="tabular">{shortStatus}</span>{shortSeparator}{shortDetails}</>}
-        </span>}
+      <button type="button" className={cn('group/trust inline-flex min-h-8 items-center gap-2 rounded-sm px-2 text-xs text-text-secondary hover:bg-surface-sunken', wrap && 'min-w-0 max-w-full flex-wrap text-left', className)} aria-label={summary ? `${t('dataTrust')} · ${shortStatus} · ${detailsText}${mixed ? ` · ${mixedText}` : ''}` : compact && mixed ? summaryName : mixed ? `${t('dataTrust')} · ${mixedText}` : t('dataTrust')} title={summaryName}>
+        {!grouped && <Dot tone={tone} />}
+        {summary && <span data-trust-short className="inline-flex items-center gap-2 whitespace-nowrap"><span className="tabular">{shortStatus}</span><span className="text-text-disabled" aria-hidden>·</span><span className="text-accent-primary underline-offset-2 group-hover/trust:underline">{detailsText}</span></span>}
         {!retainedFooter && <span data-trust-summary-details className={cn('inline-flex items-center gap-2', wrap && 'min-w-0 flex-wrap justify-start gap-y-0 text-left', (compact || summary) && 'sr-only')}>
           {grouped ? <span className={unit}><Dot tone={tone} /><span className={fragment}>{headline}</span></span> : <span className={fragment}>{headline}</span>}
           <span className="text-text-disabled" aria-hidden>·</span>
@@ -164,7 +146,7 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
         </span>}
         {trust?.provisional && !hideProvisional && !summary && <StatusBadge tone="warning">{t('provisional')}</StatusBadge>}
         {mixed && !hideProvisional && !summary && <StatusBadge tone="warning">{mixedText}</StatusBadge>}
-        {!grouped && !wrapShortStatus && infoIcon}
+        {!grouped && infoIcon}
       </button>
     </PopoverTrigger>
     <PopoverContent align="end" className="w-80">

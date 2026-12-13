@@ -190,7 +190,7 @@ describe('trust line in a narrow pane (#1166)', () => {
   }
   it('collapses to dot + short status + 자세히 when the full line does not fit, full items stay in the popover', async () => {
     mountAt({ statusWidth: 400, probeWidth: 450 });
-    const trigger = await screen.findByRole('button', { name: /데이터 신뢰 · 데이터 커버리지 미확인 · 자세히/ });
+    const trigger = await screen.findByRole('button', { name: /데이터 신뢰 · 일부 미확인 · 자세히/ });
     expect(within(trigger).getByText('자세히')).toBeTruthy();
     expect(within(trigger).queryByText('잠정')).toBeNull();
     fireEvent.click(trigger);

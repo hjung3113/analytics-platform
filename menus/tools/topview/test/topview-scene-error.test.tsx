@@ -34,7 +34,7 @@ it('a replay error after a ready load keeps the Data Trust status and the notice
   fake.render(TopViewScreen);
   await screen.findByText('Replay 오류: scene failed');
   expect(screen.queryByRole('region', { name: 'Top View' })).toBeNull();
-  screen.getByTitle(/데이터 커버리지 미확인/);
+  screen.getByTitle(/일부 상태를 확인하지 못했습니다/);
   const notices = screen.getAllByRole('status').filter((node) => /초안 레이아웃/.test(node.textContent ?? ''));
   expect(notices).toHaveLength(1);
 });

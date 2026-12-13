@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
 import type { Trust } from '@ap/contracts';
 import { I18nProvider, useI18n } from '@ap/kernel';
@@ -169,8 +169,7 @@ describe('DataTrustIndicator showWithoutTrust (#1769)', () => {
     render(<I18nProvider><DataTrustIndicator trust={null} assessments={[...unknown]} showWithoutTrust /></I18nProvider>);
     const text = details().textContent ?? '';
     expect(text).toContain('응답에 Trust 없음');
-    expect(text).toContain('데이터 커버리지 미확인');
-    expect(text).not.toMatch(/·\s*커버리지|갱신/);
+    expect(text).not.toMatch(/커버리지|갱신/);
     fireEvent.click(screen.getByRole('button', { name: '데이터 신뢰' }));
     expect(screen.getByText(/갱신 시각·커버리지·확정 여부를 알 수 없습니다/)).toBeTruthy();
     expect(screen.queryByText('확정')).toBeNull();
@@ -181,8 +180,7 @@ describe('DataTrustIndicator showWithoutTrust (#1769)', () => {
       const { container, unmount } = render(<I18nProvider><DataTrustIndicator trust={null} assessments={[...unknown]} showWithoutTrust {...form} /></I18nProvider>);
       const button = screen.getByRole('button', { name: /데이터 신뢰/ });
       expect(button.getAttribute('title')).toContain('응답에 Trust 없음');
-      expect(button.getAttribute('title')).toContain('데이터 커버리지 미확인');
-      expect(button.getAttribute('title')).not.toMatch(/·\s*커버리지|갱신/);
+      expect(button.getAttribute('title')).not.toMatch(/커버리지|갱신/);
       expect(container.textContent).not.toMatch(/잠정|확정|로직 버전 혼재/);
       unmount();
     }
@@ -192,8 +190,7 @@ describe('DataTrustIndicator showWithoutTrust (#1769)', () => {
     expect(container.querySelector('[aria-hidden]')).not.toBeNull();
     const words = [...container.querySelectorAll('[data-text]')].map(e => e.getAttribute('data-text')).join(' ');
     expect(words).toContain('응답에 Trust 없음');
-    expect(words).toContain('데이터 커버리지 미확인');
-    expect(words).not.toMatch(/·\s*커버리지|갱신/);
+    expect(words).not.toMatch(/커버리지|갱신/);
   });
   it('still renders nothing when there are no assessment items', () => {
     const { container } = render(<I18nProvider><DataTrustIndicator trust={null} assessments={[]} showWithoutTrust /></I18nProvider>);
@@ -262,89 +259,5 @@ describe('DataTrustIndicator retained footer without Trust (C7, C8)', () => {
   it('keeps public DataTrustIndicator returning null when trust is null and assessments are empty', () => {
     const { container } = render(<I18nProvider><DataTrustIndicator trust={null} assessments={[]} /></I18nProvider>);
     expect(container.textContent).toBe('');
-  });
-});
-
-it.each([false, true])('names the unconfirmed collection check (summary %s)', summary => {
-  render(<I18nProvider><DataTrustIndicator trust={trust} assessments={[
-    { kind: 'collection', state: 'unknown', reason: 'check_failed' },
-    { kind: 'coverage', state: 'clear', statusSource: 'fixture', observedAt: '2026-10-16T09:00:00Z' },
-  ]} summary={summary} /></I18nProvider>);
-  const button = screen.getByRole('button', { name: /데이터 신뢰/ });
-  expect(button).toHaveAttribute('title', expect.stringContaining('데이터 수집 미확인'));
-  expect(button).toHaveTextContent('데이터 수집 미확인');
-  if (summary) expect(button).toHaveAccessibleName(/데이터 수집 미확인/);
-});
-
-it.each([
-  ['ko', '데이터 신뢰 · 데이터 수집, 처리 지연, 커버리지 미확인 · 자세히', '데이터 수집, 처리 지연, 커버리지 미확인'],
-  ['en', 'Data trust · Unconfirmed data checks · Collection, Processing delay, Coverage · Details', 'Unconfirmed data checks · Collection, Processing delay, Coverage'],
-] as const)('lets three unconfirmed checks wrap in the compact summary in %s', (lang, name, checks) => {
-  function Locale() {
-    const { setLang } = useI18n();
-    useEffect(() => setLang(lang), [setLang]);
-    return <DataTrustIndicator trust={trust} assessments={[
-      { kind: 'collection', state: 'unknown', reason: 'check_failed' },
-      { kind: 'processing_delay', state: 'unknown', reason: 'check_failed' },
-      { kind: 'coverage', state: 'unknown', reason: 'check_failed' },
-    ]} wrap summary />;
-  }
-  render(<I18nProvider><Locale /></I18nProvider>);
-  const button = screen.getByRole('button', { name });
-  const status = button.querySelector('[data-trust-short] .tabular')!;
-  expect(status.textContent).toBe(`${checks}·`);
-  expect(button).toHaveClass('max-w-full');
-  expect(status.parentElement).toHaveClass('min-w-0');
-  expect(status).toHaveClass('min-w-0', 'whitespace-normal');
-});
-
-describe('unconfirmed collection in the narrow summary', () => {
-  const cases = [
-    ['ko', '데이터 수집 미확인', '자세히'],
-    ['en', 'Unconfirmed data checks · Collection', 'Details'],
-  ] as const;
-
-  function renderSummary(lang: 'ko' | 'en', status: string, detailsLabel: string) {
-    function Locale() {
-      const { setLang } = useI18n();
-      useEffect(() => setLang(lang), [setLang]);
-      return <DataTrustIndicator trust={trust} assessments={[
-        { kind: 'collection', state: 'unknown', reason: 'check_failed' },
-      ]} wrap summary />;
-    }
-    render(<I18nProvider><Locale /></I18nProvider>);
-    const button = screen.getByRole('button', { name: new RegExp(`${status} · ${detailsLabel}`) });
-    const summary = button.querySelector<HTMLElement>('[data-trust-short]')!;
-    return { button, summary, statusText: summary.querySelector('.tabular')! };
-  }
-
-  it.each(cases)('%s: wraps at word boundaries with a fallback for overlong words', (lang, status, detailsLabel) => {
-    const { button, statusText } = renderSummary(lang, status, detailsLabel);
-    expect(button).toHaveClass('max-w-full');
-    expect(statusText).toHaveClass('min-w-0', 'whitespace-normal', 'break-keep', 'wrap-break-word');
-  });
-
-  it.each(cases)('%s: aligns the dot with the first status line', (lang, status, detailsLabel) => {
-    const { statusText } = renderSummary(lang, status, detailsLabel);
-    const statusGroup = statusText.parentElement!;
-    expect(statusGroup).toHaveClass('items-start', 'min-w-0', 'max-w-full');
-    const dot = statusGroup.querySelector('.rounded-pill');
-    expect(dot?.parentElement).toHaveClass('h-lh', 'items-center');
-  });
-
-  it.each(cases)('%s: keeps the separator with the last status word and lets Details and its icon wrap together', (lang, status, detailsLabel) => {
-    const { summary, statusText } = renderSummary(lang, status, detailsLabel);
-    const detailsGroup = within(summary).getByText(detailsLabel).parentElement!;
-    const separator = within(summary).getByText('·');
-    expect(summary).toHaveClass('flex-wrap');
-    expect(statusText).toContainElement(separator);
-    expect(separator).toHaveAttribute('aria-hidden', 'true');
-    expect(separator.parentElement).toHaveClass('inline-flex', 'gap-2');
-    expect(separator.parentElement?.textContent).toBe(`${status.split(' ').at(-1)}·`);
-    expect(statusText.textContent).toBe(`${status}·`);
-    expect(detailsGroup).toHaveClass('whitespace-nowrap');
-    expect(detailsGroup.previousElementSibling).toBe(statusText.parentElement);
-    expect(detailsGroup.textContent).toBe(detailsLabel);
-    expect(detailsGroup.querySelector('svg')).not.toBeNull();
   });
 });

@@ -386,7 +386,7 @@ test.describe('공통 상태 화면 (06 §19)', () => {
     await expect(page.getByRole('table')).toBeVisible();
     await setScenario(page, '상태 원천 미확인');
     const trust = page.getByRole('button', { name: /^데이터 신뢰/ }).first();
-    await expect(trust).toHaveAttribute('title', /데이터 수집.*미확인/);
+    await expect(trust).toHaveAttribute('title', /일부 상태를 확인하지 못했습니다/);
     await expect(page.locator('[role="row"][data-row-id]').first()).toBeVisible();
     await trust.click();
     await expect(page.getByRole('dialog').getByText('미확인', { exact: true }).first()).toBeVisible();
