@@ -297,21 +297,45 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const { scope: vfScope, access: vfAccess, writes: vfWrites, proof, proofOn, summaryState } = props.vf;
   const canReadVf = hasVfTarget(vfTarget);
   const ownerMatches = sameVfTarget(vfTarget, props.vf.target);
-  const decisive = decisiveReference(r);
-  const summaryTarget = workspace?.mode === 'gate'
-    ? { roundId: r.id, requestId: decisive?.requestId ?? '', attemptId: decisive?.attemptId ?? '' } : vfTarget;
-  const summaryMatchesOwner = sameVfTarget(summaryTarget, props.vf.target);
-  const shareProof = proofOn && summaryMatchesOwner;
-  const showSummary = view !== 'workspace-validation' && !vfTabOpen && hasVfTarget(summaryTarget)
-    && !(summaryMatchesOwner && vfAccess.withdrawn);
-  const separateSummary = api.useRead<VfReview>('vfReviewItems', { ...summaryTarget, limit: 1 }, showSummary && !shareProof);
+  const shareProof = proofOn && ownerMatches;
+  const workspaceGate = workspace?.mode === 'gate';
+  const showSummary = !workspaceGate && view !== 'workspace-validation' && !vfTabOpen && canReadVf
+    && !(ownerMatches && vfAccess.withdrawn);
+  const separateSummary = api.useRead<VfReview>('vfReviewItems', { ...vfTarget, limit: 1 }, showSummary && !shareProof);
   const summary = shareProof ? proof : separateSummary;
   const [vfTabAnswer, setVfTabAnswer] = useState<VfOverview | null>(null);
   const reportVfTab = useCallback((next: VfOverview | null) => setVfTabAnswer(old => JSON.stringify(old) === JSON.stringify(next) ? old : next), []);
   const vfSnapshot = vfTabOpen && ownerMatches && !vfAccess.withdrawn ? vfTabAnswer
     : showSummary ? overviewOf(summary.status, summary.data) : null;
-  const vfSummaryState = vfTabOpen ? undefined : summaryMatchesOwner && vfAccess.withdrawn ? summaryState : summary.noticeLabel;
+  const vfSummaryState = vfTabOpen ? undefined : ownerMatches && vfAccess.withdrawn ? summaryState : summary.noticeLabel;
+
+  const decisive = decisiveReference(r);
+  const gateTarget = { roundId: r.id, requestId: decisive?.requestId ?? '', attemptId: decisive?.attemptId ?? '' };
+  const gateMatchesOwner = sameVfTarget(gateTarget, props.vf.target);
+  const showGateSummary = (workspaceGate || (!workspace && gateOpen && view === 'verify')) && hasVfTarget(gateTarget)
+    && !(gateMatchesOwner && vfAccess.withdrawn);
+  // A Gate-only read supplies counts without changing the retained Review owner's access or draft.
+  const gateOwnerProof = proofOn && gateMatchesOwner ? proof : null;
+  const sharedGateRead = showSummary && sameVfTarget(gateTarget, vfTarget) ? summary : gateOwnerProof;
+  const separateGateRead = api.useRead<VfReview>('vfReviewItems', { ...gateTarget, limit: 1 }, showGateSummary && !sharedGateRead);
+  const gateRead = sharedGateRead ?? separateGateRead;
+  const gateSnapshot = showGateSummary ? overviewOf(gateRead.status, gateRead.data) : null;
   const openVf = () => pageMove(props, { view: 'vf-review' }, () => setGateOpen(false), () => setView('vf-review'));
+  const openGateVf = () => {
+    if (props.onWorkspaceReview) {
+      props.onWorkspaceReview(gateTarget);
+      return;
+    }
+    const changedTarget = !sameVfTarget(gateTarget, vfTarget);
+    pageMove(props, {
+      request: gateTarget.requestId, attempt: gateTarget.attemptId, view: 'vf-review',
+      ...(changedTarget ? { rulesPage: undefined, rule: undefined, issue: undefined, diagnostic: undefined, diagnosticRule: undefined, vfItem: undefined } : {}),
+    }, () => setGateOpen(false), () => {
+      setSelected(gateTarget.requestId);
+      setAttemptId(gateTarget.attemptId);
+      setView('vf-review');
+    });
+  };
   // The refused-summary button leaves once the VF tab opens: a keyboard user who pressed it continues on the VF tab trigger.
   const vfTabTrigger = useRef<HTMLButtonElement>(null);
   const focusVfTab = useRef(false);
@@ -464,8 +488,8 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
       openIssue: issue => props.onWorkspaceGateDetail?.({ issue }),
       openResults: () => props.onWorkspaceGateDetail?.({}),
     } : {})}
-    vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left"
-      onClick={() => { if (props.onWorkspaceReview) props.onWorkspaceReview(summaryTarget); else openVf(); }}>{tx(vfText.gateSummary(vfSnapshot))}</Button> : null} />;
+    vfSummary={gateSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left"
+      onClick={openGateVf}>{tx(vfText.gateSummary(gateSnapshot))}</Button> : null} />;
   if (workspace?.mode === 'gate') return gatePanel();
   let vfBody: ReactNode;
   if (view === 'vf-review') {

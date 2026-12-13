@@ -3414,6 +3414,131 @@ it.each(['unknown', 'conflict'] as const)('suspends close during a reread and ke
   }
 });
 
+describe('standalone Round Gate VF summary', () => {
+  const earlier = { requestId: ID, attemptId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' };
+  const decisive = { requestId: B, attemptId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' };
+  const gateSummary = /Gate 결정과 별개/;
+  const earlierHeader = /로그 검증 결정 필요 9 · 근거 변경 0/;
+  const gateDrawer = () => element('[role="dialog"]');
+  const reviewItem = {
+    itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', pending: true,
+    decisionVersion: 0, binding: { verdictRevision: 'synthetic', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
+      membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64) },
+    evidenceRefs: [], ruleResultIds: [], checkIds: [], decisions: [],
+  };
+
+  function standalone({ gate = 'ok', view = 'ok' }: {
+    gate?: 'ok' | 'forbidden' | 'error' | 'no-basis'; view?: 'ok' | 'forbidden' | 'error';
+  } = {}) {
+    const basis = gate === 'no-basis' ? null : {
+      decisiveAttemptId: decisive.attemptId, attempts: [{ ...decisive, verdict: 'fail' }, { ...earlier, verdict: 'fail' }],
+    };
+    return mount('', 2, 'round', q => {
+      if (q.endpoint === 'logLifecycle.roundDetail') return ok({ ...round, gateAvailability: { ...round.gateAvailability, basis } });
+      if (q.endpoint === 'logLifecycle.requestDetail') {
+        const target = [earlier, decisive].find(pair => pair.requestId === q.params.requestId);
+        return ok(target ? { ...request(target.requestId), attempts: [attempt(target.attemptId)] } : null);
+      }
+      if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+      const target = [earlier, decisive].find(pair => pair.requestId === q.params.requestId && pair.attemptId === q.params.attemptId);
+      if (!target) return ok(null);
+      const outcome = target === decisive ? gate : view;
+      if (outcome === 'forbidden' || outcome === 'error') {
+        return { ...ok(null), outcome, recovery: { retryable: true } };
+      }
+      const pending = target === earlier ? 9 : 1;
+      return ok({ verdictRevision: 'synthetic', counts: { all: pending, pending, stale: 0, hold: 0, missing: 0 },
+        rows: [reviewItem], selected: q.params.itemId ? reviewItem : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
+    });
+  }
+
+  const vfReads = (host: ReturnType<typeof standalone>, since: number, limit: number) => host.queries.slice(since)
+    .filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === limit)
+    .map(({ params: { requestId, attemptId } }) => ({ requestId, attemptId }));
+
+  async function selectEarlier() {
+    await ready();
+    activateRoundTab('설정·이력');
+    click(button(earlier.requestId.slice(0, 8), requestsRegion()));
+    await waitFor(() => expect(button('시도 1')).toBeEnabled());
+    click(button('시도 1'));
+    expect(query().get('request')).toBe(earlier.requestId);
+    expect(query().get('attempt')).toBe(earlier.attemptId);
+  }
+
+  it('reads and opens the decisive pair from Gate and keeps the earlier counts in the header', async () => {
+    const host = standalone();
+    await selectEarlier();
+    await waitFor(() => expect(button(earlierHeader)).toBeVisible());
+    const beforeGate = host.queries.length;
+    click(button('Gate 결정'));
+    const summary = () => button(gateSummary, gateDrawer());
+    await waitFor(() => expect(summary()).toHaveTextContent(/결정 필요 1 ·/));
+    expect(vfReads(host, beforeGate, 1)).toEqual([decisive]);
+    expect(button(earlierHeader)).toBeVisible();
+
+    const beforeReview = host.queries.length;
+    click(summary());
+    await waitFor(() => expect(button('VF-001')).toBeVisible());
+    expect(query().get('request')).toBe(decisive.requestId);
+    expect(query().get('attempt')).toBe(decisive.attemptId);
+    expect(vfReads(host, beforeReview, 25)).toEqual([decisive]);
+  });
+
+  it('shares one protected read when Gate and the standalone header show the same pair', async () => {
+    const host = standalone();
+    const header = () => button('로그 검증 결정 필요 1 · 근거 변경 0');
+    await waitFor(() => expect(header()).toBeVisible());
+    await act(async () => { await settleQueries(); });
+    const beforeGate = host.queries.length;
+    click(button('Gate 결정'));
+    await waitFor(() => expect(button(gateSummary, gateDrawer())).toHaveTextContent(/결정 필요 1 ·/));
+    await act(async () => { await settleQueries(); });
+    expect(vfReads(host, beforeGate, 1)).toEqual([]);
+    expect(header()).toBeVisible();
+  });
+
+  it.each(['forbidden', 'error'] as const)('keeps the decisive Gate summary when the earlier view returns %s', async outcome => {
+    const host = standalone({ view: outcome });
+    await selectEarlier();
+    const unavailableHeader = () => button(/로그 검증 · /);
+    await waitFor(() => expect(unavailableHeader()).toBeVisible());
+    const beforeGate = host.queries.length;
+    click(button('Gate 결정'));
+    await waitFor(() => expect(button(gateSummary, gateDrawer())).toHaveTextContent(/결정 필요 1 ·/));
+    expect(vfReads(host, beforeGate, 1)).toEqual([decisive]);
+    expect(unavailableHeader()).toBeVisible();
+  });
+
+  it.each(['forbidden', 'error', 'no-basis'] as const)('omits the Gate summary on %s and preserves the earlier review draft', async outcome => {
+    const host = standalone({ gate: outcome });
+    await selectEarlier();
+    await waitFor(() => expect(button(earlierHeader)).toBeVisible());
+    click(button(earlierHeader));
+    await waitFor(() => expect(button('VF-001')).toBeVisible());
+    click(button('VF-001'));
+    const reason = () => within(element('[data-testid="vf-review-drawer"]')).getByLabelText(/사유 \(한 줄\)/);
+    await waitFor(() => expect(reason()).toBeEnabled());
+    fireEvent.change(reason(), { target: { value: '합성 초안' } });
+    click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
+    const beforeGate = host.queries.length;
+    click(button('Gate 결정'));
+    await waitFor(() => expect(gateDrawer()).toBeVisible());
+    await act(async () => { await settleQueries(); });
+    expect(within(gateDrawer()).queryByRole('button', { name: gateSummary })).toBeNull();
+    const gateReads = vfReads(host, beforeGate, 1).filter(pair => pair.requestId !== earlier.requestId);
+    expect(gateReads).toEqual(outcome === 'no-basis' ? [] : [decisive]);
+    const headerRemainedAnswered = earlierHeader.test(element('[data-testid="result-first-workbench"]').textContent ?? '');
+
+    click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
+    activateRoundTab('로그 검증 항목');
+    await waitFor(() => expect(button('VF-001')).toBeVisible());
+    click(button('VF-001'));
+    await waitFor(() => expect(reason()).toHaveValue('합성 초안'));
+    expect(headerRemainedAnswered).toBe(true);
+  });
+});
+
 describe('Round owner lifetime', () => {
   const reason = workspaceGateReason;
   const retryName = '같은 요청 다시 확인';

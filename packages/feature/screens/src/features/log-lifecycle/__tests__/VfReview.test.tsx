@@ -6,15 +6,17 @@ import { RoundFrame } from '../RoundScreen';
 import { fakeUi } from './presentation';
 
 const project = { id: 'project', model: { code: 'SYN-300' } } as Project;
+const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
+const requestId = 'request';
 const round = {
   id: 'round', projectId: 'project', seq: 3, status: 'open', gateDecisions: [],
   sampleSet: { files: [] }, gateAvailability: {
-    projectVersion: '1', targetStage: null, reasons: [], basis: null,
+    projectVersion: '1', targetStage: null, reasons: [],
+    basis: { decisiveAttemptId: attempt.id, attempts: [{ requestId, attemptId: attempt.id }] },
     decisions: { approved: { allowed: false, reasons: [] }, rejected: { allowed: false, reasons: [] }, exception: { allowed: false, reasons: [] } },
   },
 } as unknown as RoundDetail;
-const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-const request = { id: 'request', roundId: round.id, attempts: [attempt] };
+const request = { id: requestId, roundId: round.id, attempts: [attempt] };
 const base = { verdictRevision: 'revision-1', counts: { all: 9, pending: 4, stale: 2, hold: 1, missing: 1 }, rows: [], selected: null, nextCursor: 'page-2', followups: { updateNeeded: true } };
 const done = (data: unknown) => ({ status: 'done' as const, data });
 const title = /로그 검증 항목/;
