@@ -1,16 +1,22 @@
-// Header's own width, not the viewport (#303, ADR-0035, #4036 amendment). Collapsing frees no container width,
-// so the slack is what stops a width sitting on the boundary from opening and closing on every measure.
-// Clear/unconfirmed Data Trust is icon-only at every width; confirmed-problem text and provisional/mixed badges
-// never yield, so only the description folds to its info icon before the title truncates.
+import { createContext } from 'react';
+
+// Measure the header's own width (#303, ADR-0035). Leave slack before reopening a stage
+// so a width sitting on the boundary cannot open and close the same stage on every measurement.
 const DESCRIPTION_YIELD_AT = 1000;
 export const YIELD_SLACK = 32;
 
-export type HeaderYield = { description: boolean };
+export const trustFoldOrder = ['problem', 'mixed', 'provisional'] as const;
+type TrustFold = typeof trustFoldOrder[number];
+type MeasuredStage = { stage: 'title' | TrustFold; releaseAt: number };
+type TrustMeasurement = { name: string; parts: readonly TrustFold[] };
+
+export const HeaderTrustYieldContext = createContext<readonly MeasuredStage[] | null>(null);
+export type HeaderYield = { description: boolean; stages?: readonly MeasuredStage[] };
 /** Header width (+1) at which overflow forced a stage; 0 = never forced. The stage opens again only YIELD_SLACK above it. */
 export type HeaderYieldForced = { description: number };
 type TitleLeadMeasurement = { key: object; overflows: boolean };
 type LeadThresholds = { key: object; widths: HeaderYieldForced; yielded: HeaderYield; bandYielded: HeaderYield };
-export type HeaderYieldState = { yielded: HeaderYield; forced: HeaderYieldForced; leadForced?: LeadThresholds };
+export type HeaderYieldState = { yielded: HeaderYield; forced: HeaderYieldForced; leadForced?: LeadThresholds; trustName?: string };
 
 export const openHeaderYield: HeaderYieldState = {
   yielded: { description: false },
@@ -22,15 +28,22 @@ function isYielded(width: number, threshold: number, wasYielded: boolean) {
 }
 
 /**
- * Header yield order (ADR-0035, #4036 amendment): description folds first; confirmed-problem text and
- * provisional/mixed badges never yield. Band and lead overflow are measured after the previous state rendered.
- * Either can fold description. A forced fold stays closed until the width is `YIELD_SLACK` above where it
- * overflowed, so a width on the boundary cannot oscillate.
+ * Measure again after every change. The fixed description threshold and Scope lead measurement
+ * can also fold the description. Once the description is folded, actual band overflow spends
+ * the title floor and each available Trust stage in order.
  */
-export function nextHeaderYield(width: number, prev: HeaderYieldState, bandOverflows: boolean, lead?: TitleLeadMeasurement): HeaderYieldState {
+export function nextHeaderYield(
+  width: number,
+  prev: HeaderYieldState,
+  bandOverflow: number,
+  lead?: TitleLeadMeasurement,
+  trust?: TrustMeasurement,
+): HeaderYieldState {
   const previousBand = prev.leadForced?.bandYielded ?? prev.yielded;
   const previousLead = prev.leadForced?.key === lead?.key ? prev.leadForced : undefined;
-  const forced = { ...prev.forced };
+  const trustName = trust?.name;
+  const trustChanged = prev.trustName !== trustName;
+  const forced = trustChanged ? { description: 0 } : { ...prev.forced };
   const bandYielded = { description: isYielded(width, Math.max(DESCRIPTION_YIELD_AT, forced.description), previousBand.description) };
   let leadForced: LeadThresholds | undefined;
   if (previousLead) {
@@ -39,18 +52,41 @@ export function nextHeaderYield(width: number, prev: HeaderYieldState, bandOverf
     leadForced = { ...previousLead, yielded: { description }, bandYielded };
   }
 
+  const stages = prev.yielded.stages;
+  let nextStages = stages;
   let description = bandYielded.description || !!leadForced?.yielded.description;
-  // When the Scope changes and the description reopens, measure that reopened header before folding again.
-  const reopening = prev.leadForced && !previousLead && prev.yielded.description && !description;
-  if (!description && !reopening && (bandOverflows || lead?.overflows)) {
-    const threshold = Math.ceil(width) + 1;
+  if (stages?.length) {
+    // The earlier stages stay in place until the last stage has reopened. A new Trust
+    // summary changes the widths, so measure the reopened group before using old thresholds.
     description = true;
-    if (bandOverflows) {
-      forced.description = threshold;
-      bandYielded.description = true;
-    } else if (lead) {
-      leadForced = { key: lead.key, widths: { description: threshold }, yielded: { description: true }, bandYielded };
+    const last = stages.at(-1)!;
+    if (trustChanged) nextStages = undefined;
+    else if (bandOverflow === 0 && width >= last.releaseAt) {
+      nextStages = stages.length > 1 ? stages.slice(0, -1) : undefined;
+    } else if (bandOverflow > 0) {
+      const stage = trust?.parts[stages.length - 1];
+      if (stage) nextStages = [...stages, { stage, releaseAt: Math.ceil(width) + bandOverflow + YIELD_SLACK }];
+    }
+  } else if (bandOverflow > 0 && prev.yielded.description) {
+    // The flex title has already been allowed to shrink. Pin the floor so that
+    // freeing Trust width restores the Trust text before the title expands.
+    description = true;
+    nextStages = [{ stage: 'title', releaseAt: Math.ceil(width) + bandOverflow + YIELD_SLACK }];
+  } else {
+    // When Scope changes, measure the reopened description before folding it again.
+    const reopening = prev.leadForced && !previousLead && prev.yielded.description && !description;
+    if (!description && !reopening && (bandOverflow > 0 || lead?.overflows)) {
+      const threshold = Math.ceil(width) + 1;
+      description = true;
+      if (bandOverflow > 0) {
+        forced.description = threshold;
+        bandYielded.description = true;
+      } else if (lead) {
+        leadForced = { key: lead.key, widths: { description: threshold }, yielded: { description: true }, bandYielded };
+      }
     }
   }
-  return { yielded: { description }, forced, ...(leadForced && { leadForced }) };
+
+  return { yielded: { description, ...(nextStages && { stages: nextStages }) }, forced,
+    ...(leadForced && { leadForced }), ...(trustName !== undefined && { trustName }) };
 }

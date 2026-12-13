@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { Database, TriangleAlert } from 'lucide-react';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
 import { type Assessment, formatMetricVersion, type Trust } from '@ap/contracts';
 import { cn, Dot, Popover, PopoverContent, PopoverTrigger, StatusBadge, type Tone } from '@ap/ui';
 import { trustCoverageText, trustInstantText, type TrustFooterText } from './trustFormat';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { HeaderTrustYieldContext } from '../archetypes/headerYield';
 
 const KIND_KEY: Record<Assessment['kind'], keyof typeof COMPONENTS_MESSAGES> = {
   collection: 'trustKindCollection',
@@ -111,6 +112,7 @@ type DataTrustIndicatorContentProps = (DataTrustIndicatorProps
 export function DataTrustIndicatorContent({ trust: providedTrust, assessments: providedAssessments, className, wrap = false, probe, showWithoutTrust = false, query, footerDetails: customDetails, responseBacked = false }: DataTrustIndicatorContentProps) {
   const { t, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
+  const headerStages = useContext(HeaderTrustYieldContext);
   const [announced, setAnnounced] = useState('');
 
   const trust = query ? query.response?.trust ?? null : providedTrust;
@@ -176,6 +178,10 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   const evaluated = supplied && Boolean(trust || assessments.length);
   const unknown = assessments?.filter(a => a.state === 'unknown') ?? [];
   const mixed = (trust?.sourceLogicVersions?.length ?? 0) >= 2;
+  const mixedFolded = mixed && headerStages?.some(fold => fold.stage === 'mixed');
+  const provisionalFolded = trust?.provisional && headerStages?.some(fold => fold.stage === 'provisional');
+  const problemFolded = headerStages?.some(fold => fold.stage === 'problem');
+  const showBadgeDot = mixedFolded || provisionalFolded;
   const mixedText = m('trustLogicMixed');
   const noTrustText = m('trustNoTrust');
 
@@ -198,6 +204,13 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   const hasDetailsUpdated = detailsUpdated != null;
   const hasDetailsCoverage = detailsCoverage != null;
 
+  const databaseIcon = showBadgeDot ? (
+    <span className="relative inline-flex shrink-0" aria-hidden>
+      <Database className="size-3.5 text-text-muted" />
+      <Dot tone="warning" className="absolute -top-0.5 -right-0.5 size-1.5" />
+    </span>
+  ) : <Database className="size-3.5 shrink-0 text-text-muted" aria-hidden />;
+
   return <>
     <Popover>
       <PopoverTrigger asChild>
@@ -210,17 +223,19 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
           )}
           aria-label={accessibleName}
           title={accessibleName}
+          data-header-trust={headerStages ? '' : undefined}
+          data-header-trust-problem={headerStages && warning ? '' : undefined}
+          data-header-trust-mixed={headerStages && mixed ? '' : undefined}
+          data-header-trust-provisional={headerStages && trust?.provisional ? '' : undefined}
         >
           {warning ? (
             <span className={cn('inline-flex items-center gap-1', wrap ? 'min-w-0 break-keep wrap-anywhere' : 'shrink-0 whitespace-nowrap')}>
               <TriangleAlert className="size-4 shrink-0 text-text-warning" aria-hidden />
-              <span className="font-medium text-text-warning-label">{warning}</span>
+              {!problemFolded && <span className="font-medium text-text-warning-label">{warning}</span>}
             </span>
-          ) : (
-            <Database className="size-3.5 shrink-0 text-text-muted" aria-hidden />
-          )}
-          {trust?.provisional && <StatusBadge tone="warning" className="shrink-0 whitespace-nowrap">{t('provisional')}</StatusBadge>}
-          {mixed && <StatusBadge tone="warning" className="shrink-0 whitespace-nowrap">{mixedText}</StatusBadge>}
+          ) : databaseIcon}
+          {trust?.provisional && !provisionalFolded && <StatusBadge tone="warning" className="shrink-0 whitespace-nowrap">{t('provisional')}</StatusBadge>}
+          {mixed && !mixedFolded && <StatusBadge tone="warning" className="shrink-0 whitespace-nowrap">{mixedText}</StatusBadge>}
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80">
@@ -232,7 +247,7 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
           {trust && <><dt className="text-text-secondary">{t('dataThrough')}</dt><dd>{trustInstantText(trust.dataThrough, lang, 'minute')}</dd></>}
           {hasDetailsCoverage && <><dt className="text-text-secondary">{t('coverage')}</dt><dd>{detailsCoverage}</dd></>}
           {trust?.metricVersion && <><dt className="text-text-secondary">{t('metricVersion')}</dt><dd>{/^\d+$/.test(trust.metricVersion) ? formatMetricVersion(trust.metricVersion) : trust.metricVersion}</dd></>}
-          {!!trust?.sourceLogicVersions?.length && <><dt className="text-text-secondary">{m('trustSourceLogicVersions')}</dt><dd>{trust.sourceLogicVersions.join(', ')}</dd></>}
+          {!!trust?.sourceLogicVersions?.length && <><dt className="text-text-secondary">{m('trustSourceLogicVersions')}</dt><dd>{trust.sourceLogicVersions.join(', ')}{mixed && <span className="block text-text-secondary">{mixedText}</span>}</dd></>}
           {trust && <><dt className="text-text-secondary">{t('status')}</dt><dd>{trust.provisional ? t('provisional') : t('final')}</dd></>}
           <dt className="text-text-secondary">{t('source')}</dt><dd className="t-mono">{detailsSource}</dd>
         </dl>}

@@ -147,8 +147,7 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     });
   }
 
-  // #303: the open detail panel narrows the page, and the header yields description → trust → badge instead of
-  // hiding the title or pushing the primary action off screen behind a horizontal scroll.
+  // #303: opening the detail panel narrows the header. The title and primary action stay in view.
   for (const width of [1440, 1280]) {
     test(`상세 패널이 열린 ${width}px에서도 제목은 보이고 주 동작은 화면 안, 머리는 가로로 넘치지 않는다 (#303)`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
@@ -170,6 +169,90 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
       expect(metrics.lastRight).toBeLessThanOrEqual(metrics.viewport);
       expect(metrics.scroll).toBeLessThanOrEqual(metrics.client);
       await evidence(page, testInfo, `page-header-yield-${width}`);
+    });
+  }
+});
+
+test.describe('페이지 머리 신뢰 표시 양보 (#4036)', () => {
+  const labels = {
+    ko: { trust: '데이터 신뢰', problem: '일부 데이터 빠짐', multiple: '일부 데이터 빠짐 외 1건', provisional: '잠정',
+      mixed: '로직 버전 혼재', clear: '문제 없음', summary: '설비 요약', action: '사이클타임 상세 보기', breadcrumb: '이동 경로', confirmed: '확인됨' },
+    en: { trust: 'Data trust', problem: 'Some data missing', multiple: 'Some data missing and 1 more', provisional: 'Provisional',
+      mixed: 'Logic versions mixed', clear: 'No issue', summary: 'Equipment summary', action: 'Cycle time detail', breadcrumb: 'Breadcrumb', confirmed: 'Confirmed' },
+  };
+  const states = [
+    { name: 'problem', confirmed: ['coverage'], mixed: false },
+    { name: 'multiple', confirmed: ['coverage', 'collection'], mixed: true },
+    { name: 'badges', confirmed: [], mixed: true },
+  ] as const;
+
+  for (const width of [1280, 1440]) for (const lang of ['ko', 'en'] as const) for (const state of states) {
+    test(`${width}px ${lang} ${state.name}: 상세 패널이 열려도 머리가 넘치지 않는다`, async ({ page }, testInfo) => {
+      // The in-process mock has no response interception hook for assessments and logic versions.
+      // Replace only the equipment drill reply in this test's served module, keeping its data and all other replies.
+      await page.route(/\/src\/dev\/mock-assembly\.tsx(?:\?|$)/, async route => {
+        const response = await route.fetch();
+        const body = await response.text();
+        const original = 'return adapter.menuQuery(request, signal);';
+        expect(body.split(original)).toHaveLength(2);
+        await route.fulfill({ response, body: body.replace(original, `
+          return adapter.menuQuery(request, signal).then(reply => {
+            if (request.endpoint !== 'analytics.productivity.drill' || request.params.level !== 'equipment' ||
+                reply.outcome !== 'ok' || !reply.trust) return reply;
+            const confirmed = ${JSON.stringify(state.confirmed)};
+            const sourceLogicVersions = ${state.mixed} ? ['v1', 'v2'] : undefined;
+            return {
+              ...reply,
+              trust: { ...reply.trust, provisional: true, sourceLogicVersions },
+              assessments: reply.assessments.map(({ kind }) => confirmed.includes(kind)
+                ? { kind, state: 'confirmed', statusSource: reply.trust.source, observedAt: reply.trust.updatedAt }
+                : { kind, state: 'clear' })
+            };
+          });
+        `) });
+      });
+      await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${PRODUCTIVITY.replace('&roomNames=PHOTO', '')}&drillRoom=CVD&drillStgroup=STG-CVD-A&drillEquipment=CVD0149`);
+
+      const words = labels[lang];
+      const panel = page.locator('aside[data-open="true"]').filter({ hasText: words.summary });
+      await expect(panel).toBeVisible();
+      const header = page.locator('#platform-main header').filter({ has: page.getByRole('heading', { level: 1 }) });
+      const primary = header.getByRole('link', { name: words.action, exact: true });
+      const status = { problem: words.problem, multiple: words.multiple, badges: words.clear }[state.name];
+      const name = [words.trust, status, words.provisional, ...(state.mixed ? [words.mixed] : [])].join(' · ');
+      const trust = header.getByRole('button', { name, exact: true });
+      await expect(trust).toHaveAttribute('title', name);
+      await expect(primary).toHaveAttribute('href', /\/cycle-time\?/);
+      await page.evaluate(async () => { await document.fonts.ready; });
+
+      const measure = () => header.evaluate(el => ({ client: el.clientWidth, scroll: el.scrollWidth,
+        overflow: el.scrollWidth - el.clientWidth, title: el.querySelector('h1')!.clientWidth }));
+      await expect.poll(measure).toMatchObject({ overflow: 0 });
+      await expect(header.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(primary).toBeInViewport({ ratio: 1 });
+      await testInfo.attach('header metrics', { body: JSON.stringify(await measure()), contentType: 'application/json' });
+
+      const breadcrumb = header.locator(`nav[aria-label="${words.breadcrumb}"]`);
+      const noRoom = await breadcrumb.evaluate(nav => nav.clientWidth === 0);
+      if (noRoom) await expect(breadcrumb).toBeHidden();
+      if (state.name === 'badges' && width === 1280) {
+        await expect(trust.locator('span.bg-accent-warn')).toBeVisible();
+      }
+      if (state.name === 'multiple' && width === 1280 && lang === 'en') {
+        await expect(trust.locator('svg.lucide-triangle-alert')).toBeVisible();
+        for (const folded of [status, words.mixed, words.provisional]) {
+          await expect(trust.getByText(folded, { exact: true })).toHaveCount(0);
+        }
+      }
+      await evidence(page, testInfo, `page-header-trust-${width}-${lang}-${state.name}`);
+      await trust.click();
+      const popover = page.getByRole('dialog').filter({ has: page.getByText(words.trust, { exact: true }) });
+      await expect(popover.getByText(status, { exact: true }).and(popover.locator('p'))).toBeVisible();
+      await expect(popover.getByText(words.confirmed, { exact: true })).toHaveCount(state.confirmed.length);
+      await expect(popover.getByText(words.provisional, { exact: true })).toBeVisible();
+      if (state.mixed) await expect(popover.getByText(words.mixed, { exact: true })).toBeVisible();
     });
   }
 });

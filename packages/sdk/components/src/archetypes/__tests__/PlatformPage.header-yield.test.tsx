@@ -153,7 +153,7 @@ describe('page header yield order (#303)', () => {
     expect(header.scrollLeft).toBe(expectedScrollLeft);
   });
 
-  it('folds description with slack while keeping the provisional badge visible at every width (#303, #4036)', async () => {
+  it('folds description with slack while keeping the provisional badge visible when it fits (#303, #4036)', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const widths = headerWidths();
     const onSecondary = vi.fn();
@@ -449,7 +449,7 @@ describe('page header yield order (#303)', () => {
     expect(screen.getByRole('button', { name: '주 동작' })).toBeTruthy();
   });
 
-  it('keeps confirmed problem text and provisional/mixed badges visible in a squeezed header (#4036)', async () => {
+  it('keeps confirmed problem text and provisional/mixed badges visible when they fit in a squeezed header (#4036)', async () => {
     const widths = headerWidths();
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     render(<I18nProvider><PlatformProvider adapter={adapter()} registry={registry}>
@@ -467,7 +467,7 @@ describe('page header yield order (#303)', () => {
     widths.set(600);
     // Description folds first to the info icon button.
     expect(screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeTruthy();
-    // Confirmed problem label and provisional/mixed badges never yield.
+    // The band fits after the description folds, so the Trust text stays visible.
     const button = screen.getByRole('button', { name: '데이터 신뢰 · 일부 데이터 빠짐 · 잠정 · 로직 버전 혼재' });
     expect(within(button).getByText('일부 데이터 빠짐')).toBeTruthy();
     expect(within(button).getByText('잠정')).toBeTruthy();
