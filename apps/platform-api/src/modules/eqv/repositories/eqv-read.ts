@@ -1,5 +1,4 @@
 // Reads of the eqv schema. Every statement is scoped to the workspace of the actor.
-import type { EquipmentLayoutDocument, TemplateDocument } from '@eqv/core';
 import { and, asc, desc, eq } from 'drizzle-orm';
 
 import type { Tx } from '../../../db/tx.js';
@@ -24,7 +23,7 @@ export async function getDraft(db: Tx, workspaceId: string, layoutId: string) {
     .where(and(eq(layoutDrafts.workspaceId, workspaceId), eq(layoutDrafts.layoutId, layoutId)));
   // Only validateLayout-checked equipment-layout documents are stored (actions.ts), and the DB CHECK requires a JSON object.
   return r
-    ? { id: r.id, layoutId: r.layoutId, version: String(r.version), document: r.document as EquipmentLayoutDocument, updatedAt: iso(r.updatedAt) }
+    ? { id: r.id, layoutId: r.layoutId, version: String(r.version), document: r.document, updatedAt: iso(r.updatedAt) }
     : null;
 }
 
@@ -44,7 +43,7 @@ export async function getRevision(db: Tx, workspaceId: string, layoutId: string,
     .where(and(eq(layoutRevisions.workspaceId, workspaceId), eq(layoutRevisions.layoutId, layoutId), eq(layoutRevisions.revision, revision)));
   // Only validateLayout-checked equipment-layout documents are stored (actions.ts), and the DB CHECK requires a JSON object.
   return r
-    ? { id: r.id, layoutId: r.layoutId, revision: r.revision, document: r.document as EquipmentLayoutDocument, publishedAt: iso(r.publishedAt) }
+    ? { id: r.id, layoutId: r.layoutId, revision: r.revision, document: r.document, publishedAt: iso(r.publishedAt) }
     : null;
 }
 
@@ -89,7 +88,7 @@ export async function getTemplate(db: Tx, workspaceId: string, templateId: strin
     .from(templates)
     .where(and(eq(templates.workspaceId, workspaceId), eq(templates.templateId, templateId)));
   // Only promoteTemplate writes this table, with a validateLayout-checked Template document (actions.ts).
-  return r ? { ...r, document: r.document as TemplateDocument, createdAt: iso(r.createdAt) } : null;
+  return r ? { ...r, createdAt: iso(r.createdAt) } : null;
 }
 
 /**
