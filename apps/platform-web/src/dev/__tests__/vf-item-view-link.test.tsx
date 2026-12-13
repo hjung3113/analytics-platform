@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { Suspense } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { RoundWorkspace } from '@ap/contracts';
 import { createBasePathLocation, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -61,6 +62,9 @@ afterEach(() => {
 const REVIEW = 'logLifecycle.vfReviewItems';
 const QUEUE = 'logLifecycle.vfMyQueue';
 const DEFECTS = 'logLifecycle.vfDefects';
+const WORKSPACE = 'logLifecycle.roundWorkspace';
+const PROJECT = '14470000-0000-4000-8000-000000000101';
+const ROUND = '14470000-0000-4000-8000-000000000201';
 const REQUEST = '14470000-0000-4000-8000-000000000301';
 const ATTEMPT = '14470000-0000-4000-8000-000000000401';
 const RULE = '14470000-0000-4000-8000-000000000501';
@@ -359,6 +363,115 @@ it.each([
   expect(screen.queryByTestId('vf-defects-reconfirm')).toBeNull();
   expect(screen.queryByRole('link', { name: new RegExp(`Open log validation item (${first}|${second})`) })).toBeNull();
   expect(await screen.findByRole('dialog', { name: second })).toBeVisible();
+}, 30_000);
+
+async function startProjectRecheck(outcome: 'ok' | 'forbidden', projectFixture?: (workspace: RoundWorkspace) => RoundWorkspace) {
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  let releaseDecision!: () => void;
+  const decisionReply = new Promise<void>(resolve => { releaseDecision = resolve; });
+  let releaseWorkspace!: () => void;
+  const workspaceReply = new Promise<void>(resolve => { releaseWorkspace = resolve; });
+  const rechecking = vi.fn();
+  let refused = false;
+  vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    if (refused && request.endpoint === WORKSPACE) {
+      rechecking();
+      await workspaceReply;
+      if (outcome === 'forbidden') return { outcome, data: null, assessments: [], trust: null, correlationId: 'denied' };
+    }
+    const answer = await read(request, signal);
+    return projectFixture && request.endpoint === WORKSPACE && answer.outcome === 'ok' && answer.data
+      ? { ...answer, data: projectFixture(answer.data as RoundWorkspace) }
+      : answer;
+  });
+  const action = vi.spyOn(adapter, 'menuAction').mockImplementation(async () => {
+    await decisionReply;
+    refused = true;
+    return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['verdictRevision'], code: 'binding_stale' }], replayed: false, correlationId: 'test' };
+  });
+  mount(`/log/models/${PROJECT}?v=1&round=${ROUND}&stage=review&view=vf-review&request=${REQUEST}&attempt=${ATTEMPT}&vfItem=VF-002`, adapter);
+  const item = await screen.findByRole('dialog', { name: 'VF-002' });
+  writeDraft(item);
+  save(item);
+  expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: 'logLifecycle.itemDecide' }));
+  close(item);
+  return {
+    action,
+    async start() {
+      expect(rechecking).not.toHaveBeenCalled();
+      await act(async () => { releaseDecision(); });
+      await waitFor(() => expect(rechecking).toHaveBeenCalled());
+    },
+    async answer() { await act(async () => { releaseWorkspace(); }); },
+  };
+}
+
+it.each([
+  { outcome: 'ok', behavior: 'keeps the management draft across' },
+  { outcome: 'forbidden', behavior: 'discards the management draft after' },
+] as const)('$behavior a $outcome project recheck after a refused decision', async ({ outcome }) => {
+  const recheck = await startProjectRecheck(outcome);
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage project' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Update project' }));
+  const date = () => within(screen.getByRole('dialog', { name: 'Update project' })).getByLabelText<HTMLInputElement>('Target date');
+  const edited = '2027-03-20';
+  fireEvent.change(date(), { target: { value: edited } });
+  expect(date()).toHaveValue(edited);
+
+  await recheck.start();
+  expect(date()).toHaveValue(edited);
+  expect(date()).toBeDisabled();
+  fireEvent.submit(date().form!);
+  expect(recheck.action).toHaveBeenCalledTimes(1);
+
+  await recheck.answer();
+  if (outcome === 'ok') {
+    await waitFor(() => expect(date()).toBeEnabled());
+    expect(date()).toHaveValue(edited);
+  } else {
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText(/You do not have access to this scope/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Manage project' })).toBeNull();
+  }
+}, 30_000);
+
+it('keeps the material deletion reason across an authorized project recheck', async () => {
+  setRole('admin');
+  const name = 'test-material.txt';
+  const recheck = await startProjectRecheck('ok', workspace => ({ ...workspace, materials: { rows: [{
+    id: ISSUE, name, sizeBytes: 12, mimeType: 'text/plain', uploadedByActorId: 'admin', linkedAt: '2026-12-01T00:00:00Z',
+  }] } }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Equipment materials (1)' }));
+  const title = `Delete ${name}`;
+  fireEvent.click(screen.getByRole('button', { name: title }));
+  const dialog = await screen.findByRole('dialog', { name: title });
+  fireEvent.change(within(dialog).getByRole('textbox', { name: /Reason/ }), { target: { value: 'Superseded material' } });
+
+  await recheck.start();
+  expect(screen.queryByRole('dialog', { name: title })).toBeNull();
+  await recheck.answer();
+  const restored = await screen.findByRole('dialog', { name: title });
+  expect(within(restored).getByRole('textbox', { name: /Reason/ })).toHaveValue('Superseded material');
+}, 30_000);
+
+it('restores selected log evidence after an authorized project recheck', async () => {
+  const name = 'test-archive.log';
+  const recheck = await startProjectRecheck('ok', workspace => ({ ...workspace, rounds: workspace.rounds.map(round => ({
+    ...round, roundLogFiles: { ...round.roundLogFiles, rows: [{
+      seq: 1, fileRef: `${ISSUE}#${name}`, entryName: name, attachmentId: ISSUE, contentSha256: 'a'.repeat(64),
+      lineCount: 2, byteCount: 12, result: 'fail', deleted: false, change: null, firstFailure: { line: 2, ruleId: RULE },
+    }] },
+  })) }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Logs' }));
+  fireEvent.click(await screen.findByRole('button', { name }));
+  const evidence = { name: 'Failure evidence' };
+  expect(await screen.findByRole('dialog', evidence)).toBeVisible();
+
+  await recheck.start();
+  expect(screen.queryByRole('dialog', evidence)).toBeNull();
+  await recheck.answer();
+  expect(await screen.findByRole('dialog', evidence)).toBeVisible();
 }, 30_000);
 
 it('keeps the conflict draft when the refreshed queue detail no longer contains the item', async () => {
