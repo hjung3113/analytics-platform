@@ -57,8 +57,8 @@ function AuditOriginal({ event }: { event: AuditEvent }) {
   const original = { actor: event.actor, type: event.target.type, targetId: event.target.id, scopeId: event.target.scopeId, changes: event.changes };
   // Same reach into the cell padding as the change summary, so the button text lines up with the header.
   return <div className="-mx-2 flex"><Popover>
-    <PopoverTrigger asChild><Button variant="ghost" size="toolbar">{m('auditTrailOriginal')}</Button></PopoverTrigger>
-    <PopoverContent align="end" aria-label={m('auditTrailOriginal')}>
+    <PopoverTrigger asChild><Button variant="ghost" size="toolbar" aria-label={m('auditTrailOriginalView')}>{m('auditTrailOriginal')}</Button></PopoverTrigger>
+    <PopoverContent align="end" aria-label={m('auditTrailOriginalView')}>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all t-mono text-xs">{JSON.stringify(original, null, 2)}</pre>
     </PopoverContent>
   </Popover></div>;
@@ -67,7 +67,7 @@ function AuditOriginal({ event }: { event: AuditEvent }) {
 /** Every column before the reason stays clear of the pinned actions at 1440. English headers are longer, so its change summary is shorter (#4039). */
 const AUDIT_WIDTHS = {
   ko: { action: 100, targetType: 136, changes: 176, original: 76 },
-  en: { action: 116, targetType: 146, changes: 124, original: 118 },
+  en: { action: 116, targetType: 146, changes: 156, original: 70 },
 };
 
 /** Read by the cells, so opening a record does not rebuild the columns and remount the button that opened it. */

@@ -45,7 +45,7 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
   for (const [lang, headers] of [
     ['ko', [['action', '작업'], ['targetType', '대상 유형'], ['changes', '변경 필드'], ['original', '원본']]],
     ['en', [['action', 'Action'], ['source', 'Source'], ['targetType', 'Target type'],
-      ['changes', 'Changed fields'], ['original', 'Source values']]],
+      ['changes', 'Changed fields'], ['original', 'Raw']]],
   ] as const) {
     test(`1440 audit filter headers show their full labels (${lang})`, async ({ page }) => {
       await signInAs(page, 'admin');
@@ -87,7 +87,7 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
     await expect(page.getByRole('option', { name: /변경 감사/ })).toBeVisible();
   });
 
-  for (const [lang, originalName, actionsName] of [['ko', '원본', '동작'], ['en', 'Source values', 'Actions']] as const) {
+  for (const [lang, originalName, viewName, actionsName] of [['ko', '원본', '원본', '동작'], ['en', 'Raw', 'View raw values', 'Actions']] as const) {
     test(`1440 audit keeps its column order with every column before the reason beside pinned Actions (${lang})`, async ({ page }) => {
       await signInAs(page, 'admin');
       await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
@@ -102,9 +102,16 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
         .toEqual(['at', 'actor', 'action', 'source', 'targetType', 'targetId', 'changes', 'original', 'reason', '_action']);
       expect(await table.evaluate(node => node.parentElement?.scrollLeft)).toBe(0);
       expect(await actions.evaluate(node => getComputedStyle(node).position)).toBe('sticky');
-      const originalBox = (await original.boundingBox())!;
-      const actionBox = (await actions.boundingBox())!;
-      expect(originalBox.x + originalBox.width).toBeLessThanOrEqual(actionBox.x);
+      await expect(table.getByRole('button', { name: viewName, exact: true }).first()).toBeVisible();
+      // 1425 is what is left of 1440 beside a classic vertical scrollbar.
+      for (const width of [1440, 1425]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(async () => {
+          const originalBox = (await original.boundingBox())!;
+          const actionBox = (await actions.boundingBox())!;
+          expect(originalBox.x + originalBox.width, `원본 column at ${width}`).toBeLessThanOrEqual(actionBox.x);
+        }).toPass();
+      }
     });
   }
 
