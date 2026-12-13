@@ -56,6 +56,12 @@ it('the menu can consume the closed response shapes for every typed eqv read', (
   expectTypeOf<BundledTemplates>().toExtend<ClosedWire<Data<typeof studio.bundledTemplatesEndpoint>, BundledTemplates>>();
 });
 
+it('every typed eqv read sends no data with an empty or error outcome', () => {
+  type TypedRead = ReadById<Exclude<Contribution['endpoints'][number]['spec']['id'], 'eqv.template'>>;
+  type NotOk = Extract<Awaited<ReturnType<TypedRead['handle']>>, { outcome: 'empty' | 'error' }>;
+  expectTypeOf<NotOk['data']>().toEqualTypeOf<null>();
+});
+
 it('the registered input contracts admit the menu wire value types', () => {
   expectTypeOf<Params<typeof studio.layoutsEndpoint>>().toExtend<Wire<ReadById<'eqv.layouts'>>>();
   expectTypeOf<Params<typeof studio.layoutDraftEndpoint>>().toExtend<Wire<ReadById<'eqv.layoutDraft'>>>();
@@ -84,7 +90,9 @@ it('the registered allow-lists have exactly the declared menu keys', () => {
   expectTypeOf<ParamsById<'eqv.layoutRevisions'>>().toEqualTypeOf<keyof typeof studio.layoutRevisionsEndpoint.paramKeys>();
   expectTypeOf<ParamsById<'eqv.layoutRevision'>>().toEqualTypeOf<keyof typeof studio.layoutRevisionEndpoint.paramKeys>();
   expectTypeOf<ParamsById<'eqv.templates'>>().toEqualTypeOf<keyof typeof studio.templatesEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.equipment-options'>>().toEqualTypeOf<keyof typeof topview.equipmentOptions.paramKeys>();
+  // A `Record<string, never>` spec widens its `paramKeys` type, so the menu's empty list is compared at runtime below.
+  expectTypeOf<ParamsById<'eqv.equipment-options'>>().toEqualTypeOf<never>();
+  expectTypeOf<{ other: string }>().not.toExtend<Params<typeof topview.equipmentOptions>>();
   expectTypeOf<ParamsById<'eqv.aliasRules'>>().toEqualTypeOf<keyof typeof studio.aliasRulesEndpoint.paramKeys>();
   expectTypeOf<ParamsById<'eqv.typeDictionary'>>().toEqualTypeOf<keyof typeof studio.typeDictionaryEndpoint.paramKeys>();
   expectTypeOf<ParamsById<'eqv.equipmentScopes'>>().toEqualTypeOf<keyof typeof studio.equipmentScopesEndpoint.paramKeys>();
@@ -189,6 +197,20 @@ it.each([
   { id: studio.baselineInventoryEndpoint.id, input: { equipmentId: EQ_ID }, message: 'mappingHash must be sha256:<64 hex>' },
   { id: studio.sampleWindowsEndpoint.id, input: {}, message: 'equipmentId must be an equipment id' },
   { id: studio.observedInventoryEndpoint.id, input: { equipmentId: EQ_ID }, message: 'windowHash must be 64 hex digits' },
+  // Parsers with several fields: the other key omitted, and which message wins when both are missing.
+  { id: studio.layoutRevisionEndpoint.id, input: { revision: SHA256 }, message: 'layoutId must be a layout id' },
+  { id: studio.layoutRevisionEndpoint.id, input: {}, message: 'layoutId must be a layout id' },
+  { id: studio.aliasRulesEndpoint.id, input: { level: 'maker' }, message: 'vendorId is not a valid scope field' },
+  { id: studio.aliasRulesEndpoint.id, input: { level: 'model' }, message: 'vendorId is not a valid scope field' },
+  { id: studio.aliasRulesEndpoint.id, input: { level: 'equipment' }, message: 'equipmentId is not a valid scope field' },
+  { id: studio.typeDictionaryEndpoint.id, input: {}, message: 'level is not a valid scope field' },
+  { id: studio.typeDictionaryEndpoint.id, input: { level: 'model' }, message: 'vendorId is not a valid scope field' },
+  { id: studio.mappingVersionEndpoint.id, input: { hash: SHA256 }, message: 'equipmentId must be an equipment id' },
+  { id: studio.mappingVersionEndpoint.id, input: {}, message: 'equipmentId must be an equipment id' },
+  { id: studio.baselineInventoryEndpoint.id, input: { mappingHash: SHA256 }, message: 'equipmentId must be an equipment id' },
+  { id: studio.baselineInventoryEndpoint.id, input: {}, message: 'equipmentId must be an equipment id' },
+  { id: studio.observedInventoryEndpoint.id, input: { windowHash: HEX64 }, message: 'equipmentId must be an equipment id' },
+  { id: studio.observedInventoryEndpoint.id, input: {}, message: 'equipmentId must be an equipment id' },
 ])('the registered read $id refuses missing or invalid required params', ({ id, input, message }) => {
   expect(defined(registry.endpoint(id), id).validate(input)).toEqual({ ok: false, message });
 });
