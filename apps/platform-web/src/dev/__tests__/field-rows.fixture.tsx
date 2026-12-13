@@ -173,8 +173,8 @@ createRoot(root).render(
     <section aria-label="열 심각도" className="w-[48rem]">
       <SeverityRows columns />
     </section>
-    {[28, 31, 35, 48].map((rem) => (
-      <section key={rem} aria-label={`날짜 ${rem}rem`} style={{ width: `${rem}rem` }}>
+    {([[28, 'w-[28rem]'], [31, 'w-[31rem]'], [35, 'w-[35rem]'], [48, 'w-[48rem]']] as const).map(([rem, width]) => (
+      <section key={rem} aria-label={`날짜 ${rem}rem`} className={width}>
         <DateRows />
       </section>
     ))}

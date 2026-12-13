@@ -110,6 +110,17 @@ describe('FieldList columns (#4085)', () => {
     expect(dl.children[1]).not.toHaveAttribute('wide');
   });
 
+  it('marks only the column rows that keep their default inset, so the list can take it', () => {
+    const { container } = render(
+      <FieldList columns>
+        <FieldRow label="담당자">Alice</FieldRow>
+        <FieldRow label="시스템" inset="none">분석</FieldRow>
+        <FieldRow label="이름" layout="default">값</FieldRow>
+      </FieldList>,
+    );
+    expect(Array.from(container.querySelectorAll('dl > div'), row => row.getAttribute('data-field-inset'))).toEqual(['default', null, null]);
+  });
+
   it.each(['default', 'property', 'detail', 'inline'] as const)('keeps an explicit %s row out of the column pairs', layout => {
     const { container } = render(<FieldList columns><FieldRow label="이름" layout={layout}>값</FieldRow></FieldList>);
     const row = container.querySelector('dl > div')!;

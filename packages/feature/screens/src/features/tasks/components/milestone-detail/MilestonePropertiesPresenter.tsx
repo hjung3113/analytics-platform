@@ -42,7 +42,7 @@ export function MilestonePropertiesPresenter({
                 density="compact"
                 className={
                   // eslint-disable-next-line shadcn/no-restyle -- the milestone status picker uses the detail surface and a 4px radius among the properties
-                  'w-48 rounded bg-surface-detail'
+                  'w-48 max-w-full rounded bg-surface-detail'
                 }
               >
                 <SelectValue />
