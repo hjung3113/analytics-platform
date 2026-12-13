@@ -13,6 +13,34 @@ const OPTIONS = [
 ];
 
 describe('Combobox', () => {
+  it('focuses the inset search field whose corners match the results', () => {
+    render(<Combobox options={OPTIONS} value={null} onChange={() => {}} />);
+    fireEvent.click(screen.getByRole('combobox'));
+
+    const search = screen.getByRole('textbox');
+    expect(search).toHaveFocus();
+    expect(search).toHaveClass('popup-search-field', 'rounded-md');
+    expect(search.parentElement).toHaveClass('popup-search-inset', 'overflow-hidden');
+    expect(screen.getByRole('listbox')).toHaveClass('popup-search-inset', 'overflow-y-auto');
+    expect(screen.getAllByRole('option')[0]).toHaveClass('rounded-md');
+  });
+
+  it('highlights the active option by background and forced-colors outline only while keeping the selected check', () => {
+    render(<Combobox options={OPTIONS} value="banana" onChange={() => {}} />);
+    fireEvent.click(screen.getByRole('combobox'));
+
+    const search = screen.getByRole('textbox');
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+
+    const options = screen.getAllByRole('option');
+    expect(search).toHaveFocus();
+    expect(options[0]).toHaveClass('popup-search-option-active', 'forced-active-outline');
+    expect(options[0]).not.toHaveClass('ring-2');
+    expect(options[0]).not.toHaveClass('ring-focus-ring');
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    expect(options[1]!.querySelector('svg')).toHaveClass('opacity-100');
+  });
+
   it('renders trigger with placeholder', () => {
     render(
       <Combobox options={OPTIONS} value={null} onChange={() => {}} placeholder="Pick one" />,

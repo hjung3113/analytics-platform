@@ -51,7 +51,7 @@ it('only shows the types of the selected equipment', async () => {
   expect(types()).toEqual(['TR']);
 });
 
-it('shows the compact aggregation refusal and affected equipment when the raw table is pinned', async () => {
+it('shows the affected count and keeps the list in Details when the raw table is pinned', async () => {
   const affectedEquipmentIds = ['PHOTO0103', 'PHOTO0105'];
   const authorizedEquipmentIds = [...affectedEquipmentIds, 'PHOTO0106'];
   const refusal: ApiResponse<never> = { outcome: 'error', data: null, assessments: [], trust: null,
@@ -68,8 +68,9 @@ it('shows the compact aggregation refusal and affected equipment when the raw ta
   const banner = await screen.findByRole('group', { name: '위젯 상태 요약' });
   expect(banner.hasAttribute('data-outcome-compact')).toBe(true);
   expect(within(banner).getByText('집계 불가 ·', { exact: true })).toBeTruthy();
-  expect(within(banner).getByText(/영향 설비.*PHOTO0103.*PHOTO0105/)).toBeTruthy();
+  expect(within(banner).getByText('영향 설비 2대')).toBeTruthy();
   fireEvent.click(within(banner).getByRole('button', { name: '자세히' }));
   const details = await screen.findByRole('dialog', { name: '데이터를 불러오지 못했습니다' });
   expect(within(details).getByText(/시간 기준이 확인되지 않아 함께 집계할 수 없습니다/)).toBeTruthy();
+  expect(within(details).getByText('영향 설비 PHOTO0103, PHOTO0105')).toBeTruthy();
 });

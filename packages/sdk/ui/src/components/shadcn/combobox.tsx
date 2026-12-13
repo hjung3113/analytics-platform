@@ -267,7 +267,7 @@ export function Combobox({
       aria-controls={listboxId}
       aria-activedescendant={open && !disabled ? activeOptionId : undefined}
       disabled={disabled}
-      className="w-full bg-transparent text-sm text-text-primary outline-hidden placeholder:text-text-muted"
+      className="popup-search-field rounded-md"
     />
   );
   const results = <>
@@ -279,7 +279,7 @@ export function Combobox({
       role="listbox"
       aria-busy={loading || undefined}
       aria-label={listboxLabel}
-      className="max-h-60 scrollbar-panel overflow-y-auto py-1"
+      className="popup-search-inset max-h-60 overflow-y-auto py-1"
     >
       {filtered.length === 0 ? (
         emptyContent === undefined && <li className="px-3 py-2 text-sm text-text-muted" role="presentation">
@@ -299,10 +299,9 @@ export function Combobox({
             aria-disabled={option.disabled || undefined}
             tabIndex={-1}
             className={cn(
-              'relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm text-text-primary outline-hidden',
-              'hover:bg-surface-row-hover focus:bg-surface-row-hover',
+              'relative flex cursor-pointer select-none items-center rounded-md px-2 py-1.5 text-sm text-text-primary outline-hidden',
               option.value === value && 'font-medium',
-              activeIndex === idx && 'bg-surface-row-hover ring-2 ring-inset ring-focus-ring',
+              activeIndex === idx && 'popup-search-option-active forced-active-outline',
               option.disabled && 'cursor-not-allowed opacity-50',
             )}
             onMouseEnter={() => {
@@ -365,7 +364,7 @@ export function Combobox({
         </button>
       </PopoverTrigger>
       <PopoverContent aria-label={searchLabel} className={cn('w-(--radix-popover-trigger-width) p-0', font === 'mono' && 'font-mono')}>
-        <div className="border-b border-border-subtle px-3 py-2">{searchInput}</div>
+        <div className="popup-search-inset overflow-hidden border-b border-border-subtle py-1.5">{searchInput}</div>
         {results}
       </PopoverContent>
     </Popover>

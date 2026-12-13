@@ -162,6 +162,7 @@ export const ANALYTICS_MESSAGES = {
   productivityOverviewDaily2: { ko: "일별", en: "daily" },
   productivityOverviewWeekly2: { ko: "주별", en: "weekly" },
   productivityOverviewZeroEquipment: { ko: "설비 0대", en: "0 equipment" },
+  productivityOverviewBandUnit: { ko: '{value}%p', en: '{value} pp' },
   productivityOverviewPhysicalOccupancy: { ko: "물리 점유율", en: "Physical occupancy" },
   productivityOverviewDenominator0NotConfirmedNot0: { ko: "분모 0 · 미확인 (0% 아님)", en: "denominator 0 · not confirmed (not 0%)" },
   productivityOverviewNonProcessDwell: { ko: "비Process 체류", en: "Non-process dwell" },

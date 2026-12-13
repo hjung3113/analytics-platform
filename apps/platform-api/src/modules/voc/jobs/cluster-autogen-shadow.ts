@@ -2,10 +2,12 @@
 // The persisted rows are measurement output only: this job never creates
 // clusters, members, recommendation decisions, or audit events.
 
+import type { VocRecommendationState } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 
 import type { Db } from '../../../db/client.js';
+import { stateLiteral } from '../../../db/schema/check-values.js';
 import { JOB_WORK_OPTIONS, type JobLog, withJobLogging } from '../../../lib/job-log.js';
 import { allManagedSystemWorkspacePairs } from '../../managed-systems/read-projections.js';
 import { VOC_RECOMMENDATION_SIMILARITY_THRESHOLD } from '../recommendations/constants.js';
@@ -177,7 +179,7 @@ export async function runVocClusterAutogenShadow(
              FROM voc.voc_recommendation_decisions decision
             WHERE decision.workspace_id = pair_scores.workspace_id
               AND decision.embedding_version = pair_scores.embedding_version
-              AND decision.state = 'dismissed'
+              AND decision.state = ${stateLiteral<VocRecommendationState>('dismissed')}
               AND (
                 (decision.source_voc_id = pair_scores.voc_id_low
                  AND decision.candidate_voc_id = pair_scores.voc_id_high)

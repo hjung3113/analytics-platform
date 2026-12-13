@@ -36,6 +36,28 @@ async function compileConsumerCss(candidates: string[]): Promise<string> {
 const COMPILE_TIMEOUT = 30_000;
 
 it(
+  'documented imports align popup search with results and show focus in both color modes',
+  async () => {
+    const css = await compileConsumerCss(['popup-search-field', 'popup-search-inset', 'popup-search-option', 'popup-search-option-active', 'forced-active-outline', 'forced-focus-outline']);
+
+    const insetRule = css.match(/\.popup-search-inset \{([^}]+)/)?.[1];
+    expect(insetRule).toContain('--popup-search-padding: 15px;');
+    const focusRule = css.match(/\.popup-search-field \{.*?&:focus \{([^}]+)/)?.[1];
+    expect(focusRule).toContain('--tw-ring-inset: inset;');
+    expect(focusRule).toContain('--tw-ring-color: rgb(var(--focus-ring));');
+    expect(focusRule).toContain('0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor)');
+    expect(focusRule).toContain('box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);');
+    expect(focusRule).toContain('@media (forced-colors: active) { outline: 2px solid Highlight; outline-offset: -2px;');
+    expect(css).toContain('.popup-search-option-active { background-color: rgb(var(--accent-primary-soft)); }');
+    const outline = '@media (forced-colors: active) { outline: 2px solid Highlight; outline-offset: -2px; }';
+    expect(css).toContain(`.popup-search-option { outline: none; &:hover, &:focus { background-color: rgb(var(--accent-primary-soft)); ${outline} }`);
+    expect(css).toContain(`.forced-focus-outline:focus-visible { outline: none; ${outline} }`);
+    expect(css).toContain('@media (forced-colors: active) { .forced-active-outline { outline: 2px solid Highlight; outline-offset: -2px; } }');
+  },
+  COMPILE_TIMEOUT,
+);
+
+it(
   'documented imports emit the rich-content descendant link color',
   async () => {
     const css = await compileConsumerCss(['[&_a]:text-text-link']);

@@ -366,6 +366,8 @@ Calm 공유 모션(#4044)은 110/150/200ms 토큰을 사용한다. 탭은 바로
 
 primitive 상태·keyboard 동작의 원본은 `@ap/ui`(ADR-0046)이고, [공유 UI 계약](packages/feature/screens/docs/ui-design-system.md)은 이전 시점의 참고 문서다. 플랫폼 조합에서는 아래 역할을 연결한다.
 
+초점 테두리는 입력받는 곳 하나에만 표시한다. 초점 테두리는 그 요소의 라운드를 따른다. 둥근 버튼·입력 칸·옵션 행은 그 반경을 따라 둥글게 표시하고, 탭 패널이나 구분선에 맞닿는 창·밑줄 탭·표 셀처럼 요소 자체의 모서리가 직각인 요소는 그 모서리를 따라 직각 초점 테두리를 유지한다. 팝업 안의 검색 필드는 양옆을 안으로 들이고 아래 목록 행과 좌우 여백·모서리 반경을 같게 맞추며, 스크롤바 유무와 관계없이 양쪽 여백을 똑같이 유지하고 얇은 스크롤바는 행의 오른쪽 여백 안에 둔다.
+
 | Family | Hover / pressed / selected | Focus / disabled / busy |
 | --- | --- | --- |
 | Button·toolbar·icon trigger | 공유 neutral hover/pressed, primary는 primary-hover; open trigger의 상태 표시 | opaque focus, 실제 disabled와 이유, busy width+spinner/label 유지·중복 제출 방지 |
@@ -386,7 +388,7 @@ Empty/error는 원인 설명·허용된 다음 행동·추적 번호를 읽을 �
 
 ### Shared outcome banner and compact widget state
 
-[06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 A안(#2535). 원인과 복구 값이 같은 위젯이 두 개 이상이면 본문 상단에 띠 하나를 둔다. 집계 불가·오류·시간 초과는 danger-soft와 danger-label, 권한 없음·조회 한도는 warn-soft와 warning-label, 0건은 sunken과 control border를 쓴다. 원인과 허용된 복구 동작을 띠에 두며 원인을 해소하는 동작 하나까지 강조한다. 긴 문구는 한 줄로 줄일 수 있고 「자세히」에서 전체 문구와 소속 위젯 이름을 볼 수 있다. 그룹 상태는 scope의 기존 live 채널에서 한 번 안내한다.
+[06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 A안(#2535). 원인과 복구 값이 같은 위젯이 두 개 이상이면 본문 상단에 띠 하나를 둔다. 집계 불가·오류·시간 초과는 danger-soft와 danger-label, 권한 없음·조회 한도는 warn-soft와 warning-label, 0건은 sunken과 control border를 쓴다. 원인 또는 [§19의 설비 대수 요약](docs/contract/components/19-02-shared-widget-response.md)과 허용된 복구 동작을 띠에 두며 원인을 해소하는 동작 하나까지 강조한다. 긴 문구는 한 줄로 줄일 수 있고 「자세히」에서 전체 문구와 소속 위젯 이름을 볼 수 있다. 그룹 상태는 scope의 기존 live 채널에서 한 번 안내한다.
 
 그룹 위젯은 sunken 표면에 이름, 안내 한 줄(문구는 [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)), 접힌 「기술 정보」를 표시하며 `aria-describedby`로 띠와 연결한다. 기술 정보에서 위젯별 추적 번호와 서버 원문을 읽을 수 있다. 안내는 secondary 글자를 쓰고 opacity로 흐리게 하지 않는다. 위젯이 하나면 인라인 카드를 쓴다. 오류 카드(`StateMessage tone="danger"`)는 danger-soft 배경과 danger-label 경계선·제목, danger 아이콘, secondary 본문·추적 번호를 쓴다.
 

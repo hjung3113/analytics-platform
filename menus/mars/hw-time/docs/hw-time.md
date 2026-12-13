@@ -60,6 +60,8 @@
   - 이유: 설비 × Module 셀 수가 그리기와 서버 비용을 정한다.
 - **D5** 조회는 적용 방식이고 기본값을 자동 적용한다. 대상 Context(공정·라인·공정 그룹·Condition·Selection) 중 하나가 있어야 첫 조회를 하고, 옛 진입에도 기간을 적용한다.
   - 이유: 대상 없이 전체 설비를 읽지 않는다.
+  - 대상 창에서 분류 값 이름을 누르면 그 값만 남고, 옆 체크박스로 값을 더하거나 뺄 수 있다. 결과 표의 행을 체크하면 설비 ID를 고정한다.
+  - 시간 기준이 달라 함께 집계할 수 없고 영향 설비를 확인했으면 상단에 영향 설비 대수가 표시된다. 전체 설비 ID와 사유는 «자세히»에서 확인한다.
 - **D6** 모든 엔드포인트의 Data Trust 종류는 수집·가공 지연·범위(`collection`, `processing_delay`, `coverage`)다.
   - 이유: 동작시간 통계는 수집과 가공을 거친다.
 - **D7** Context는 시간·공정·라인·공정 그룹·Condition·Selection을 적용으로 받는다. PPID·Recipe는 받지 않는다.
@@ -104,7 +106,7 @@
 - **P1** 체크(Module·Motion 거르기)와 판정·날짜 강조는 표시 입력이라 다시 조회하지 않는다. 조회 입력이 같은 패널은 같은 응답을 나눈다.
   - 이유: 거르기와 강조마다 다시 조회하면 같은 응답을 여러 번 읽는다.
   - 제안: 역채움, `menus/mars/hw-time/src/panels.ts` `queryInputs`·`displayInputs`; SDK 동작은 [Kernel §5 패널 선언](../../../../docs/contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract)(Candidate, #2433)
-- **P4** 원본 표는 표·CSV 내보내기를 켜고 내보내기 엔드포인트(행 120)를 쓴다. Motion 판정 표는 CSV를 끈다.
+- **P4** 원본 표는 표·CSV 내보내기를 켜고 내보내기 엔드포인트(행 120)를 쓴다. Motion 판정 표는 CSV를 끈다. 원본 표의 긴 판정 문구는 열 안에서 줄바꿈한다.
   - 이유: 원본 표만 밖에서 다시 볼 행이다.
 - **P5** 가로 막대는 행이 많으면 높이를 고정하고 안에서 스크롤한다(`rowPitch`). 범주 확대 대신 Brush를 둔다.
   - 이유: 설비 × Module 행이 수십 개라 막대가 얇아지면 못 읽는다([ADR-0079](../../../../docs/adr/0079-chart-row-focus-row-pitch.md)).

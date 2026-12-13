@@ -1,13 +1,10 @@
 import { z } from 'zod';
 
+import { SOURCE_CONTEXTS } from '../enums/voc.js';
+
 import { isTipTapDocBlank } from './rich-content.js';
 
-export const SOURCE_CONTEXTS = [
-  'direct_use',
-  'proxy_report',
-  'operational_discovery',
-  'stakeholder_request',
-] as const;
+export { SOURCE_CONTEXTS } from '../enums/voc.js';
 export const sourceContextSchema = z.enum(SOURCE_CONTEXTS);
 export type SourceContext = z.infer<typeof sourceContextSchema>;
 

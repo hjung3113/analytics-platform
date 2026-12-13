@@ -4,9 +4,11 @@
 // suppression key: the similarity read model (FO ADR-0034 D5/D6, computed on
 // read) and the durable decision table (FO ADR-0034 D3).
 
+import type { ReporterFacingStatus, VocRecommendationState, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
+import { stateLiteral } from '../../../db/schema/check-values.js';
 import type { Tx } from '../../../db/tx.js';
 import { type Scope, similarVocVisibilityPredicate } from '../authorization.js';
 
@@ -16,8 +18,8 @@ export interface VocRecommendationRow {
   voc_id: string;
   display_id: string;
   title: string;
-  severity: 'low' | 'medium' | 'high' | 'critical' | null;
-  reporter_facing_status: string;
+  severity: VocSeverity | null;
+  reporter_facing_status: ReporterFacingStatus;
   primary_managed_system_id: string;
   score: number;
 }
@@ -74,7 +76,11 @@ export async function selectVocRecommendations(
   const visible = similarVocVisibilityPredicate(readScope, actorId, sql`c`);
   const scopeKey = dismissalScopeKeySql(readScope, actorId, sql`c.primary_managed_system_id`);
 
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<Omit<VocRecommendationRow, 'voc_id' | 'score'> & {
+    id: string;
+    score: number | string;
+    total: number | string;
+  }>(sql`
     WITH source AS (
       SELECT se.workspace_id, se.embedding, se.embedding_version
         FROM voc.voc_embeddings se
@@ -112,7 +118,7 @@ export async function selectVocRecommendations(
             WHERE d.source_voc_id = ${sourceVocId}
               AND d.candidate_voc_id = candidates.id
               AND d.embedding_version = ${embeddingVersion}
-              AND (d.state = 'confirmed' OR d.scope_key = candidates.scope_key)
+              AND (d.state = ${stateLiteral<VocRecommendationState>('confirmed')} OR d.scope_key = candidates.scope_key)
          )
     )
     SELECT id, display_id, title, severity, reporter_facing_status,
@@ -124,12 +130,12 @@ export async function selectVocRecommendations(
   `);
 
   const items = result.rows.map((row) => ({
-    voc_id: row.id as string,
-    display_id: row.display_id as string,
-    title: row.title as string,
-    severity: (row.severity as VocRecommendationRow['severity']) ?? null,
-    reporter_facing_status: row.reporter_facing_status as string,
-    primary_managed_system_id: row.primary_managed_system_id as string,
+    voc_id: row.id,
+    display_id: row.display_id,
+    title: row.title,
+    severity: row.severity ?? null,
+    reporter_facing_status: row.reporter_facing_status,
+    primary_managed_system_id: row.primary_managed_system_id,
     score: Number(row.score),
   }));
   return { items, total: Number(result.rows[0]?.total ?? 0) };
@@ -213,7 +219,7 @@ export async function insertRecommendationDismissal(
       (workspace_id, source_voc_id, candidate_voc_id, embedding_version, state, scope_key, decided_by)
     VALUES
       (${args.workspaceId}, ${args.sourceVocId}, ${args.candidateVocId},
-       ${args.embeddingVersion}, 'dismissed', ${args.scopeKey}, ${args.actorId})
+       ${args.embeddingVersion}, ${stateLiteral<VocRecommendationState>('dismissed')}, ${args.scopeKey}, ${args.actorId})
     ON CONFLICT ON CONSTRAINT voc_recommendation_decisions_pair_scope_version_uq
     DO NOTHING
   `);
@@ -244,10 +250,10 @@ export async function upsertRecommendationConfirmation(
        cluster_id, decided_by)
     VALUES
       (${args.workspaceId}, ${args.sourceVocId}, ${args.candidateVocId},
-       ${args.embeddingVersion}, 'confirmed', ${args.scopeKey}, ${args.clusterId}, ${args.actorId})
+       ${args.embeddingVersion}, ${stateLiteral<VocRecommendationState>('confirmed')}, ${args.scopeKey}, ${args.clusterId}, ${args.actorId})
     ON CONFLICT ON CONSTRAINT voc_recommendation_decisions_pair_scope_version_uq
     DO UPDATE SET
-      state = 'confirmed',
+      state = ${stateLiteral<VocRecommendationState>('confirmed')},
       cluster_id = excluded.cluster_id,
       decided_by = excluded.decided_by,
       decided_at = now()

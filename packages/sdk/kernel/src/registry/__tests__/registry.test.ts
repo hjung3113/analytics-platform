@@ -1388,7 +1388,7 @@ describe('required anyContext', () => {
     const menu = build(entry(['roomNames', 'selection'])).menuById('catalog');
     const global = { ...emptyGlobal, from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' };
     expect(appliedQueryPolicy(menu, global, [], false)).toEqual({
-      idle: true, missing: [{ key: 'required.anyContext', label: { ko: '대상', en: 'Target' } }],
+      idle: true, missing: [{ key: 'required.anyContext', label: { ko: '조회할 설비나 그룹', en: 'equipment or a group to query' } }],
     });
     for (const patch of [{ roomNames: ['PHOTO'] }, { selection: ['E1'] }, { selection: [] }]) {
       expect(queryMissingRequired(menu, { ...global, ...patch }, [])).toEqual([]);

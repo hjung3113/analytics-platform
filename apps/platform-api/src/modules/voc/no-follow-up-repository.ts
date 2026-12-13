@@ -1,5 +1,7 @@
 import type { VocFollowUpState } from '@ap/feature-shared';
+import type { VocSeverity } from '@ap/feature-shared/enums';
 import { and, eq, sql } from 'drizzle-orm';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { vocNoFollowUpDecisions, vocs } from '../../db/schema/voc.js';
 import type { Tx } from '../../db/tx.js';
 import { managedSystemIsLiveSql } from '../managed-systems/read-projections.js';
@@ -17,7 +19,7 @@ export async function readVocFollowUpState(
     eligible: boolean;
     writable: boolean;
   }>(sql`SELECT EXISTS (${vocFollowUpRootsSql(workspaceId, sql`${vocs.id}`)}) AS linked,
-    (${vocs.archivedAt} IS NULL AND ${vocs.severity} IN ('high','critical')
+    (${vocs.archivedAt} IS NULL AND ${vocs.severity} IN (${stateLiteral<VocSeverity>('high')},${stateLiteral<VocSeverity>('critical')})
       AND ${managedSystemIsLiveSql(vocs.primaryManagedSystemId)}) AS eligible,
     (${vocs.archivedAt} IS NULL AND ${managedSystemIsLiveSql(vocs.primaryManagedSystemId)}) AS writable
     FROM ${vocs} WHERE ${vocs.workspaceId}=${workspaceId}::uuid AND ${vocs.id}=${vocId}::uuid`);

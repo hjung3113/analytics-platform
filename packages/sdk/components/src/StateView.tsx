@@ -9,7 +9,8 @@ import { emptyCauses } from './state/emptyCause';
 import { classifyOutcome, outcomeDiagnostic, outcomeIsBlocked, outcomePresentation, outcomeTone } from './state/outcomePresentation';
 import { HelpCircle } from 'lucide-react';
 import { useContext, useId, useState, type ReactNode } from 'react';
-import { queryMissingSentence, type QueryState, useI18n } from '@ap/kernel';
+import { queryMissingSentence, type QueryState, useI18n, useMessages } from '@ap/kernel';
+import { COMPONENTS_MESSAGES } from './messages';
 import type { ApiResponse } from '@ap/contracts';
 import { Button, cn, Skeleton } from '@ap/ui';
 
@@ -26,7 +27,7 @@ function ServerDetail({ detail, correlationId }: { detail?: string; correlationI
   if (!detail && !correlationId) return null;
   // Support detail is folded until the user opens it (#1940).
   return <span className="max-w-full text-tiny">
-    <button type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(value => !value)} className="cursor-pointer underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring">{t('technicalInfo')}</button>
+    <button type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(value => !value)} className="cursor-pointer rounded-sm underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring">{t('technicalInfo')}</button>
     {open && <span id={panel} className="mt-1 block max-w-full break-all" role="note" aria-label={t('serverDetail')}>{correlationId && <span className="t-mono block">{t('correlationId')}: {correlationId}</span>}{detail}</span>}
   </span>;
 }
@@ -183,15 +184,22 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
   const ownEmpty = !!emptyText && query.response?.outcome === 'empty';
   const { grouped, bannerId } = useSharedOutcomeNotice(panel || query.showingPrevious || ownEmpty ? null : query.response, query.refetch, widgetName, query.status);
   const barStatus = useQueryBarStatus();
+  const m = useMessages(COMPONENTS_MESSAGES);
   const requestEditor = useRequestContextEditor();
-  const actionable = query.missing.some(item => barStatus?.conditionEditorKeys?.includes(item.key) || (item.key === 'time' && barStatus?.periodAwaitingApply));
+  const stagedCondition = (key: string) => {
+    if (key === 'time' && barStatus?.periodAwaitingApply) return t('statePeriodAwaitingApply');
+    if (key === 'required.anyContext' && barStatus?.targetAwaitingApply) return m('targetStaged');
+  };
+  const actionable = query.missing.some(item => stagedCondition(item.key) !== undefined || barStatus?.conditionEditorKeys?.includes(item.key));
   const idleReasons = (actionable || !barStatus || !query.missing.every(item => barStatus.reasonKeys.includes(item.key)))
     ? <ul>{query.missing.map(item => {
+      const staged = stagedCondition(item.key);
+      if (staged !== undefined) return <li key={item.key}>{staged}</li>;
+      const canOpenEditor = barStatus?.conditionEditorKeys?.includes(item.key);
       const text = queryMissingSentence(lang, item.label);
-      if (item.key === 'time' && barStatus?.periodAwaitingApply) return <li key={item.key}>{t('statePeriodAwaitingApply')}</li>;
-      if (barStatus?.conditionEditorKeys?.includes(item.key)) return <li key={item.key}><Button type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: item.key, opener: event.currentTarget })}>{text}</Button></li>;
+      if (canOpenEditor) return <li key={item.key}><Button type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: item.key, opener: event.currentTarget })}>{text}</Button></li>;
       return <li key={item.key}>{text}</li>;
-    })}</ul> : t('stateIdleSeeQueryBar');
+    })}</ul> : undefined;
   const idle = <StateMessage icon={<HelpCircle className="size-4" aria-hidden />} title={t('stateIdle')}
     body={query.missing.length ? idleReasons : undefined} compact={compact} />;
   if (panel) return <QueryPanel panel={panel} query={query} emptyAction={emptyAction} refreshNotice={refreshNotice} fallback={notice => {
