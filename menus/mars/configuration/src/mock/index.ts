@@ -49,18 +49,6 @@ export function resolvedEquipmentIds(equipment: readonly Equipment[]): string[] 
   return [...new Set(equipment.map(row => row.equipmentId))].sort();
 }
 
-/**
- * Refusal order of every Configuration endpoint (comparison, detail, export, navigation, history and lending):
- * 0. Shape validation (`validate`): malformed `ref`, filters, levels, window, focus or history params fail before resolution.
- * 1. Population: more than the declared `limits.maxEquipment` resolved equipment is `too_large`
- *    (`fixed_equipment_limit: count/limit`), judged by the server before the handler.
- * 2. Resolved membership (`checkResolvedParams`): an out-of-set `ref` or value filter is an `error`, so the client reports the
- *    key through invalid-key recovery instead of silently comparing against another unit.
- * 3. Fewer than `MIN_EQUIPMENT` gets each comparison/lending endpoint's `empty` reply (on `history`, a valid 2–20 ID request
- *    cannot be a subset of <2 units, so the membership check returns `error`): no endpoint answers a population outside 2–20
- *    with value data.
- */
-
 const ANOMALY_WINDOW = 32;
 const EQUAL_SLOTS = new Set([1, 4]);
 const MISSING_SLOTS = new Set([5, 10, 20, 24, 25, 29]);
@@ -422,6 +410,17 @@ export function validateTree(input: { params: TreeParams }) {
 const syntheticSource = { source: 'synthetic.configuration' };
 const validHistoryParams = (params: HistoryParams) => typeof params?.itemId === 'string' && isRowId(params.itemId)
   && Array.isArray(params.equipment) && validEquipment(params.equipment);
+/**
+ * Refusal order of every Configuration endpoint (comparison, detail, export, navigation, history and lending):
+ * 0. Shape validation (`validate`): malformed `ref`, filters, levels, window, focus or history params fail before resolution.
+ * 1. Population: more than the declared `limits.maxEquipment` resolved equipment is `too_large`
+ *    (`fixed_equipment_limit: count/limit`), judged by the server before the handler.
+ * 2. Resolved membership (`checkResolvedParams`): an out-of-set `ref` or value filter is an `error`, so the client reports the
+ *    key through invalid-key recovery instead of silently comparing against another unit.
+ * 3. Fewer than `MIN_EQUIPMENT` gets each comparison/lending endpoint's `empty` reply (on `history`, a valid 2–20 ID request
+ *    cannot be a subset of <2 units, so the membership check returns `error`): no endpoint answers a population outside 2–20
+ *    with value data.
+ */
 export const configurationMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(configurationLendingEndpoint, { ...syntheticSource,
     validate: ({ params }) => typeof params?.itemId === 'string' && isRowId(params.itemId) ? null : 'Invalid lending request',

@@ -226,6 +226,18 @@ describe('runQuery order (steps 3–10)', () => {
     expect(calls.handled).toBe(2);
   });
 
+  // The raw count is judged: another applied set being empty would make a resolving server answer `empty`.
+  it('refuses an over-limit Selection even when another applied set is empty', async () => {
+    const spec = { requiresScope: true, context: { line: 'apply', selection: 'apply' } as const, limits: { maxEquipment: 2 } };
+    const { declaration, calls } = testEndpoint(spec);
+    const registry = createMenuDispatchRegistry([{ endpoints: [declaration] }], {
+      scopeResolver: { resolve: async () => [{ site: 'MEM', rooms: ['R1'] }] },
+    });
+    const request = { endpoint: 'test.rows', context: { scopeId: 'MEM', lineNames: [], selection: ['E1', 'E2', 'E3'] }, params: { q: 'x' } };
+    expect(await run(registry, request)).toMatchObject({ outcome: 'too_large', message: 'fixed_equipment_limit: 3/2' });
+    expect(calls.handled).toBe(0);
+  });
+
   it.each([
     ['at the cap', 2, 'ok'],
     ['over the cap', 3, 'too_large'],

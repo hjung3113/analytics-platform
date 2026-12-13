@@ -5,7 +5,8 @@
 //
 // Trust limit: the server cannot prove where either file came from; this stops hand-copy mistakes and drift, not a
 // malicious operator. Deployment-owned fields (`paramTypes`, `limits`, the owner table, `targets`, `scopeCatalog`,
-// permission → capability rows) are not menu declarations and are not compared.
+// permission → capability rows) are not menu declarations and are not compared. The one exception is
+// `limits.maxEquipment` (#4057): the menu declares it, the fill copies it, and a bundle row can only lower it.
 //
 // Local zod copy (boundary rule 11 keeps menu-dispatch on its own schemas): `menuDeclarationSnapshotSchema` of
 // `@ap/contract-schemas` is the source; `__tests__/menu-snapshot.test.ts` pins this copy to it.

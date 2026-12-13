@@ -405,6 +405,9 @@
       "collection",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 20
+    },
     "mergeTimeDomain": false
   },
   {
@@ -445,7 +448,8 @@
       "coverage"
     ],
     "limits": {
-      "maxRows": 10000
+      "maxRows": 10000,
+      "maxEquipment": 20
     },
     "mergeTimeDomain": false
   },
@@ -477,6 +481,9 @@
       "collection",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 20
+    },
     "mergeTimeDomain": false
   },
   {
@@ -506,6 +513,9 @@
       "collection",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 20
+    },
     "mergeTimeDomain": false
   },
   {
@@ -542,6 +552,9 @@
       "collection",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 20
+    },
     "mergeTimeDomain": false
   },
   {
@@ -581,6 +594,9 @@
       "collection",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 20
+    },
     "mergeTimeDomain": false
   },
   {
@@ -622,6 +638,9 @@
       "collection",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 20
+    },
     "mergeTimeDomain": false
   },
   {

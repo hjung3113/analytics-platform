@@ -171,7 +171,9 @@ const WALL_CLOCK_HOUR_MS = 3_600_000;
 
 /**
  * Step 5 (equipment): only the equipment the request names. What a condition or an absent Selection resolves to is
- * judged by the upstream, so passing here does not mean the request is within the limit.
+ * judged by the upstream, so passing here does not mean the request is within the limit. The count is taken before
+ * any intersection with the condition or room grant, so an over-limit Selection is refused even if it would resolve
+ * within the limit or to nothing.
  */
 function exceededEquipmentLimit(declaration: MenuEndpointDeclaration, context: Record<string, unknown>): string | undefined {
   const limit = declaration.spec.limits?.maxEquipment;
