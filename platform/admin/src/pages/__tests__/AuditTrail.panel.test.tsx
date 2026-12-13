@@ -5,11 +5,11 @@ import { House } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { manifests } from '../index';
-import AuditTrail from './AuditTrail';
+import { manifests } from '../../index';
+import AuditTrail from '../AuditTrail';
 
-vi.mock('../audit-window', async () => {
-  const actual = await vi.importActual<typeof import('../audit-window')>('../audit-window');
+vi.mock('../../audit-window', async () => {
+  const actual = await vi.importActual<typeof import('../../audit-window')>('../../audit-window');
   return { ...actual, viewerTimeZone: () => 'Asia/Seoul' };
 });
 
