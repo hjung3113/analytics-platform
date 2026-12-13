@@ -23,3 +23,5 @@ export const ROLE_LEVEL_LABELS: Readonly<Record<RoleLevel, string>> = {
 };
 
 export * from './voc.js';
+export * from './findings.js';
+export * from './tasks.js';

@@ -1,12 +1,16 @@
 import { type SQL, sql } from 'drizzle-orm';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import type { ListCursor } from '../../lib/list-cursor.js';
 import { escapeLikePattern } from '../../lib/sql-like.js';
 import type { Scope, ScopeActorContext } from '../permissions/scope-service.js';
 
 import type {
+  FindingSourceType,
   TaskCommentKind,
   TaskDetailSource,
   TaskPriority,
+  TaskRequestSourceType,
+  TaskRequestStatus,
   TaskStatus,
 } from '@ap/feature-shared';
 
@@ -38,7 +42,9 @@ function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
-function mapTaskRow(row: Record<string, unknown>): TaskRow {
+type TaskRowSql = Record<string, unknown> & Pick<TaskRow, 'status' | 'priority'>;
+
+function mapTaskRow(row: TaskRowSql): TaskRow {
   return {
     ...(row.cursor_timestamp == null ? {} : { cursor_timestamp: String(row.cursor_timestamp) }),
     id: row.id as string,
@@ -46,8 +52,8 @@ function mapTaskRow(row: Record<string, unknown>): TaskRow {
     display_id: row.display_id as string,
     primary_managed_system_id: row.primary_managed_system_id as string,
     title: row.title as string,
-    status: row.status as TaskStatus,
-    priority: row.priority as TaskPriority,
+    status: row.status,
+    priority: row.priority,
     assignee_actor_id: (row.assignee_actor_id as string | null) ?? null,
     assignee_team_id: (row.assignee_team_id as string | null) ?? null,
     due_date: (row.due_date as string | null) ?? null,
@@ -74,14 +80,17 @@ export interface TaskCommentRow {
   created_at_raw: string;
 }
 
-function mapTaskCommentRow(row: Record<string, unknown>): TaskCommentRow {
+type TaskCommentRowSql = Record<string, unknown> &
+  Pick<TaskCommentRow, 'kind' | 'from_status' | 'to_status'>;
+
+function mapTaskCommentRow(row: TaskCommentRowSql): TaskCommentRow {
   return {
     id: row.id as string,
     task_id: row.task_id as string,
     actor_id: row.actor_id as string,
-    kind: row.kind as TaskCommentKind,
-    from_status: (row.from_status as TaskStatus | null) ?? null,
-    to_status: (row.to_status as TaskStatus | null) ?? null,
+    kind: row.kind,
+    from_status: row.from_status ?? null,
+    to_status: row.to_status ?? null,
     body_rich_content: row.body_rich_content,
     created_at:
       row.created_at instanceof Date ? row.created_at : new Date(row.created_at as string),
@@ -119,7 +128,7 @@ export async function insertTask(
     throw new Error('next_display_id returned empty');
   }
 
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<TaskRowSql>(sql`
     INSERT INTO task.tasks (
       workspace_id, display_id, primary_managed_system_id, title, status, priority,
       assignee_actor_id, assignee_team_id, due_date, milestone_id, analytics_area_id,
@@ -127,7 +136,7 @@ export async function insertTask(
     )
     VALUES (
       ${input.workspaceId}, ${displayId}, ${input.primaryManagedSystemId}, ${input.title},
-      'backlog', ${input.priority}, ${input.assigneeActorId}, ${input.assigneeTeamId ?? null}, ${input.dueDate},
+      ${stateLiteral<TaskStatus>('backlog')}, ${input.priority}, ${input.assigneeActorId}, ${input.assigneeTeamId ?? null}, ${input.dueDate},
       ${input.milestoneId}, ${input.analyticsAreaId}, ${input.sourceTaskRequestId},
       ${input.createdBy}
     )
@@ -142,7 +151,7 @@ export async function lockTaskById(
   tx: Tx,
   input: { workspaceId: string; taskId: string },
 ): Promise<TaskRow | null> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<TaskRowSql>(sql`
     SELECT ${TASK_SELECT}
       FROM task.tasks
      WHERE id = ${input.taskId}
@@ -158,7 +167,7 @@ export async function updateTaskStatus(
   tx: Tx,
   input: { workspaceId: string; taskId: string; status: TaskStatus },
 ): Promise<TaskRow> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<TaskRowSql>(sql`
     UPDATE task.tasks
        SET status = ${input.status},
            updated_at = now()
@@ -176,7 +185,7 @@ export async function updateTaskMilestone(
   tx: Tx,
   input: { workspaceId: string; taskId: string; milestoneId: string | null },
 ): Promise<TaskRow> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<TaskRowSql>(sql`
     UPDATE task.tasks
        SET milestone_id = ${input.milestoneId},
            updated_at = GREATEST(now(), updated_at + INTERVAL '1 millisecond')
@@ -201,7 +210,7 @@ export async function insertTaskComment(
     bodyRichContent: unknown;
   },
 ): Promise<TaskCommentRow> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<TaskCommentRowSql>(sql`
     INSERT INTO task.task_comments (
       workspace_id, task_id, actor_id, kind, from_status, to_status, body_rich_content
     )
@@ -235,7 +244,7 @@ export async function listTaskComments(
         )
       `
     : sql``;
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<TaskCommentRowSql>(sql`
     SELECT id, task_id, actor_id, kind, from_status, to_status, body_rich_content,
       created_at, created_at::text AS created_at_raw
     FROM task.task_comments
@@ -256,7 +265,7 @@ export async function findTaskById(
   db: Db | Tx,
   input: { workspaceId: string; taskId: string },
 ): Promise<TaskRow | null> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<TaskRowSql>(sql`
     SELECT ${TASK_SELECT}
       FROM task.tasks
      WHERE id = ${input.taskId}
@@ -299,7 +308,7 @@ interface ListInput {
   managedSystemId?: string;
   analyticsAreaId?: string;
   statusGroup?: 'in-flight' | 'open';
-  priorities?: string[];
+  priorities?: TaskPriority[];
   overdue?: 'true';
   reporterUpdate?: 'needed';
   publicUpdate?: 'missing';
@@ -316,7 +325,7 @@ interface ListPageInput extends ListInput {
 }
 
 function releasedWithVocPredicate() {
-  return sql`status = 'released' AND EXISTS (
+  return sql`status = ${stateLiteral<TaskStatus>('released')} AND EXISTS (
         SELECT 1
         FROM core.entity_links_app link
         JOIN voc.vocs voc
@@ -333,7 +342,7 @@ function releasedWithVocPredicate() {
 }
 /** Status set of the `in-flight` group; `statusColumn` is the status column reference. */
 export function taskInFlightPredicate(statusColumn: SQL): SQL {
-  return sql`${statusColumn} IN ('todo', 'doing', 'review')`;
+  return sql`${statusColumn} IN (${stateLiteral<TaskStatus>('todo')}, ${stateLiteral<TaskStatus>('doing')}, ${stateLiteral<TaskStatus>('review')})`;
 }
 /**
  * Released-with-public-update EXISTS (non-skipped public update on a linked, non-archived VOC).
@@ -392,13 +401,13 @@ function listPredicates(input: ListInput) {
   }
   if (input.statusGroup === 'in-flight') predicates.push(taskInFlightPredicate(sql`status`));
   if (input.statusGroup === 'open')
-    predicates.push(sql`status IN ('backlog', 'todo', 'doing', 'review', 'reopened')`);
+    predicates.push(sql`status IN (${stateLiteral<TaskStatus>('backlog')}, ${stateLiteral<TaskStatus>('todo')}, ${stateLiteral<TaskStatus>('doing')}, ${stateLiteral<TaskStatus>('review')}, ${stateLiteral<TaskStatus>('reopened')})`);
   if (input.overdue === 'true')
-    predicates.push(sql`status IN ('backlog', 'todo', 'doing', 'review', 'reopened')
+    predicates.push(sql`status IN (${stateLiteral<TaskStatus>('backlog')}, ${stateLiteral<TaskStatus>('todo')}, ${stateLiteral<TaskStatus>('doing')}, ${stateLiteral<TaskStatus>('review')}, ${stateLiteral<TaskStatus>('reopened')})
       AND due_date IS NOT NULL AND due_date < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date`);
   if (input.reporterUpdate === 'needed')
     predicates.push(
-      sql`status = 'released' AND ${releasedTaskUnresolvedVocPredicate(input.workspaceId, sql`task.tasks.id`)}`,
+      sql`status = ${stateLiteral<TaskStatus>('released')} AND ${releasedTaskUnresolvedVocPredicate(input.workspaceId, sql`task.tasks.id`)}`,
     );
   if (input.publicUpdate === 'missing') {
     predicates.push(
@@ -431,7 +440,7 @@ export async function listTasksByWorkspace(db: Db | Tx, input: ListPageInput): P
     predicates.push(
       sql`(updated_at, id) < (${input.cursor.timestamp}::timestamptz, ${input.cursor.id}::uuid)`,
     );
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<TaskRowSql>(sql`
     SELECT ${TASK_SELECT}, updated_at::text AS cursor_timestamp
       FROM task.tasks
      WHERE ${sql.join(predicates, sql` AND `)}
@@ -486,9 +495,9 @@ export async function countTasksByMilestone(
     total: number;
   }>(sql`
     SELECT milestone_id,
-           COUNT(*) FILTER (WHERE status IN ('done', 'released'))::int AS released_done,
-           COUNT(*) FILTER (WHERE status IN ('doing', 'review', 'reopened'))::int AS in_flight,
-           COUNT(*) FILTER (WHERE status IN ('backlog', 'todo'))::int AS queued,
+           COUNT(*) FILTER (WHERE status IN (${stateLiteral<TaskStatus>('done')}, ${stateLiteral<TaskStatus>('released')}))::int AS released_done,
+           COUNT(*) FILTER (WHERE status IN (${stateLiteral<TaskStatus>('doing')}, ${stateLiteral<TaskStatus>('review')}, ${stateLiteral<TaskStatus>('reopened')}))::int AS in_flight,
+           COUNT(*) FILTER (WHERE status IN (${stateLiteral<TaskStatus>('backlog')}, ${stateLiteral<TaskStatus>('todo')}))::int AS queued,
            COUNT(*)::int AS total
       FROM task.tasks
      WHERE workspace_id = ${input.workspaceId}
@@ -524,7 +533,11 @@ export async function resolveTaskSource(
   db: Db | Tx,
   input: { workspaceId: string; sourceTaskRequestId: string },
 ): Promise<ResolvedTaskSource | null> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<Record<string, unknown> & {
+    task_request_status: TaskRequestStatus;
+    task_request_source_type: TaskRequestSourceType;
+    finding_source_type: FindingSourceType | null;
+  }>(sql`
     SELECT
       tr.id AS task_request_id,
       tr.display_id AS task_request_display_id,
@@ -551,7 +564,7 @@ export async function resolveTaskSource(
      AND f.id = el.source_id
     WHERE tr.workspace_id = ${input.workspaceId}
       AND tr.id = ${input.sourceTaskRequestId}
-    ORDER BY (tr.source_type = 'finding' AND el.source_id = tr.source_id) DESC NULLS LAST,
+    ORDER BY (tr.source_type = ${stateLiteral<TaskRequestSourceType>('finding')} AND el.source_id = tr.source_id) DESC NULLS LAST,
              el.created_at DESC NULLS LAST,
              el.id DESC NULLS LAST
     LIMIT 1
@@ -563,7 +576,7 @@ export async function resolveTaskSource(
     task_request: {
       id: row.task_request_id as string,
       display_id: row.task_request_display_id as string,
-      status: row.task_request_status as NonNullable<TaskDetailSource['task_request']>['status'],
+      status: row.task_request_status,
     },
   };
   if (row.finding_id) {
@@ -595,7 +608,7 @@ export async function updateTaskResponsibility(
     teamId: string | null;
   },
 ): Promise<TaskRow> {
-  const rows = await tx.execute(sql`UPDATE task.tasks SET
+  const rows = await tx.execute<TaskRowSql>(sql`UPDATE task.tasks SET
     assignee_actor_id = ${input.actorId}, assignee_team_id = ${input.teamId}, updated_at = GREATEST(now(), updated_at + INTERVAL '1 millisecond')
     WHERE workspace_id = ${input.workspaceId} AND id = ${input.taskId}
     RETURNING ${TASK_SELECT}`);
@@ -651,7 +664,7 @@ export async function countGroupedTasksForReport(
         ON voc.id = link.source_id
        AND voc.workspace_id = link.workspace_id
        AND voc.archived_at IS NULL
-      WHERE report_tasks.status = 'released'
+      WHERE report_tasks.status = ${stateLiteral<TaskStatus>('released')}
     ), released_vocs AS (
       SELECT task_id,
         bool_or(reporter_facing_status NOT IN ('resolved', 'closed')) AS unresolved
@@ -664,13 +677,13 @@ export async function countGroupedTasksForReport(
        AND public_update.skip_public_update = false
     ), grouped AS (
       SELECT primary_managed_system_id AS managed_system_id, analytics_area_id, count(*)::int AS total,
-        count(*) FILTER (WHERE status='backlog')::int AS backlog,
-        count(*) FILTER (WHERE status='todo')::int AS todo,
-        count(*) FILTER (WHERE status='doing')::int AS doing,
-        count(*) FILTER (WHERE status='review')::int AS review,
-        count(*) FILTER (WHERE status='done')::int AS done,
-        count(*) FILTER (WHERE status='released')::int AS released,
-        count(*) FILTER (WHERE status='reopened')::int AS reopened,
+        count(*) FILTER (WHERE status=${stateLiteral<TaskStatus>('backlog')})::int AS backlog,
+        count(*) FILTER (WHERE status=${stateLiteral<TaskStatus>('todo')})::int AS todo,
+        count(*) FILTER (WHERE status=${stateLiteral<TaskStatus>('doing')})::int AS doing,
+        count(*) FILTER (WHERE status=${stateLiteral<TaskStatus>('review')})::int AS review,
+        count(*) FILTER (WHERE status=${stateLiteral<TaskStatus>('done')})::int AS done,
+        count(*) FILTER (WHERE status=${stateLiteral<TaskStatus>('released')})::int AS released,
+        count(*) FILTER (WHERE status=${stateLiteral<TaskStatus>('reopened')})::int AS reopened,
         count(*) FILTER (WHERE ${filter({ statusGroup: 'in-flight' })})::int AS in_flight,
         count(*) FILTER (WHERE ${filter({ overdue: 'true' })})::int AS overdue,
         count(*) FILTER (WHERE released_vocs.task_id IS NOT NULL)::int AS released_total,

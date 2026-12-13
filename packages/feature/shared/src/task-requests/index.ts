@@ -1,17 +1,12 @@
 import { z } from 'zod';
+import { TASK_REQUEST_STATUSES, TASK_REQUEST_SOURCE_TYPES } from '../enums/tasks.js';
 import { listLimitSchema, listPageSchema } from '../list-page.js';
 
-export const taskRequestStatusSchema = z.enum([
-  'pending_review',
-  'approved',
-  'rejected',
-  'needs_more_evidence',
-  'converted',
-]);
-export type TaskRequestStatus = z.infer<typeof taskRequestStatusSchema>;
+export type { TaskRequestStatus, TaskRequestSourceType } from '../enums/tasks.js';
 
-export const taskRequestSourceTypeSchema = z.enum(['finding', 'voc', 'voc_cluster']);
-export type TaskRequestSourceType = z.infer<typeof taskRequestSourceTypeSchema>;
+export const taskRequestStatusSchema = z.enum(TASK_REQUEST_STATUSES);
+
+export const taskRequestSourceTypeSchema = z.enum(TASK_REQUEST_SOURCE_TYPES);
 
 export const createTaskRequestFromFindingRequestSchema = z
   .object({

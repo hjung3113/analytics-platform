@@ -17,7 +17,7 @@ export function toDto(
   row: FindingReadRow,
   source?: Awaited<ReturnType<typeof findCreatedFindingSourceLink>>,
 ): FindingDto {
-  const sourceType = row.source_type as FindingDto['source_type'];
+  const sourceType = row.source_type;
   const base = {
     id: row.id,
     workspace_id: row.workspace_id,
@@ -53,7 +53,7 @@ export function toDto(
     return { ...base, source_type: sourceType };
   }
 
-  return { ...base, source_type: sourceType, source_id: row.source_id } as FindingDto;
+  return { ...base, source_type: sourceType, source_id: row.source_id };
 }
 
 export async function canManageFinding(

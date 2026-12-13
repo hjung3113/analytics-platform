@@ -36,7 +36,11 @@ import type { FindingsActor, FindingsServiceDeps } from './service.js';
 
 import { validateOwner } from './responsibility.js';
 
-const USER_DIRECTED_STATUS_TARGETS = ['draft', 'active', 'not_actionable'] as const;
+const USER_DIRECTED_STATUS_TARGETS = [
+  'draft',
+  'active',
+  'not_actionable',
+] as const satisfies readonly FindingStatus[];
 const ALLOWED_STATUS_TRANSITIONS: Record<
   (typeof USER_DIRECTED_STATUS_TARGETS)[number],
   ReadonlyArray<(typeof USER_DIRECTED_STATUS_TARGETS)[number]>
@@ -49,9 +53,7 @@ const ALLOWED_STATUS_TRANSITIONS: Record<
 function isUserDirectedStatusTarget(
   status: FindingStatus,
 ): status is (typeof USER_DIRECTED_STATUS_TARGETS)[number] {
-  return USER_DIRECTED_STATUS_TARGETS.includes(
-    status as (typeof USER_DIRECTED_STATUS_TARGETS)[number],
-  );
+  return USER_DIRECTED_STATUS_TARGETS.some((target) => target === status);
 }
 
 function statusChangeBody(reason: string | undefined): unknown {
@@ -104,7 +106,7 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
     managedSystemId?: string;
     execution?: 'none';
     analyticsAreaId?: string;
-    status?: 'active';
+    status?: Extract<FindingStatus, 'active'>;
     ownerActorId?: string;
     ownerTeamId?: string;
     assignment?: 'assigned' | 'unassigned';

@@ -11,6 +11,7 @@
 // into AUDIT_EVENT_DETAIL_SCHEMAS.
 
 import { z } from 'zod';
+import { evidenceHighlightSourceTypeSchema } from '../findings/index.js';
 import { findingStatusSchema } from '../findings/status.js';
 
 export const FINDING_FROM_VOC_AUDIT_EVENT_TYPES = ['finding_created_from_voc'] as const;
@@ -74,7 +75,7 @@ export type FindingCreatedFromSurveyResponseDetail = z.infer<
 export const evidenceHighlightAddedDetailSchema = z.object({
   finding_id: z.string().uuid(),
   evidence_highlight_id: z.string().uuid(),
-  source_type: z.enum(['voc', 'survey_response', 'note']),
+  source_type: evidenceHighlightSourceTypeSchema,
   source_id: z.string().uuid().nullable(),
   primary_managed_system_id: z.string().uuid(),
 });

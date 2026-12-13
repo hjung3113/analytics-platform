@@ -2,6 +2,7 @@
 // DTO field names are the milestone column names; timestamps are ISO strings.
 // `progress` (B1c) sits on both the list DTO and the detail DTO.
 import { z } from 'zod';
+import { MILESTONE_STATUSES } from '../enums/tasks.js';
 
 import { isoDateSchema } from '../tasks/index.js';
 
@@ -9,6 +10,8 @@ import { isoDateSchema } from '../tasks/index.js';
 // (B1 formula); in_flight = doing + review + reopened (counting reopened as
 // in flight is the design §7 item 4 proposal); queued = backlog + todo;
 // total = child count; percent = total === 0 ? 0 : round(100*released_done/total).
+export type { MilestoneStatusFilter } from '../enums/tasks.js';
+
 export const milestoneProgressSchema = z
   .object({
     released_done: z.number().int().nonnegative(),
@@ -20,13 +23,7 @@ export const milestoneProgressSchema = z
   .strict();
 export type MilestoneProgress = z.infer<typeof milestoneProgressSchema>;
 
-export const milestoneStatusFilterSchema = z.enum([
-  'planning',
-  'in_progress',
-  'blocked',
-  'released',
-]);
-export type MilestoneStatusFilter = z.infer<typeof milestoneStatusFilterSchema>;
+export const milestoneStatusFilterSchema = z.enum(MILESTONE_STATUSES);
 
 const milestoneTextField = z.string().trim().min(1);
 

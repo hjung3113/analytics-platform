@@ -1,4 +1,6 @@
+import type { FindingStatus } from '@ap/feature-shared';
 import { type SQL, sql } from 'drizzle-orm';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import type { Db } from '../../db/client.js';
 import { sqlUuidArray } from '../../db/sql-arrays.js';
 import type { Tx } from '../../db/tx.js';
@@ -9,7 +11,7 @@ import { checkFindingManage } from './authorization.js';
 import { findingExecutionPredicate } from './execution-predicate.js';
 
 export function findingRecoveryPredicate(): SQL {
-  return sql`f.status = 'active' AND NOT (${findingExecutionPredicate()})`;
+  return sql`f.status = ${stateLiteral<FindingStatus>('active')} AND NOT (${findingExecutionPredicate()})`;
 }
 
 export async function findingRecoveryRepairScope(
@@ -44,7 +46,7 @@ export function findingRecoveryProjection(
   const repairable = sql`${findingRecoveryPredicate()} AND ${managedSystemIsLiveSql(sql`f.primary_managed_system_id`)}
     AND ${repairScope.kind === 'all' ? sql`true` : sql`f.primary_managed_system_id = ANY(${sqlUuidArray(repairScope.managedSystemIds)})`}`;
   return sql`SELECT f.id AS source_id, f.primary_managed_system_id AS system_id, f.display_id, f.title,
-    (${findingRecoveryPredicate()}) AS active, f.status = 'archived' AS withdrawn,
+    (${findingRecoveryPredicate()}) AS active, f.status = ${stateLiteral<FindingStatus>('archived')} AS withdrawn,
     f.owner_actor_id AS actor_id, f.owner_team_id AS team_id,
     CASE WHEN ${repairable} THEN f.id END AS repair_id, f.primary_managed_system_id AS repair_system_id
     FROM finding.findings f WHERE f.workspace_id = ${workspaceId}::uuid AND ${readable}
