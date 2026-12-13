@@ -236,6 +236,8 @@ test.describe('HW Time charts behind a tab (#4124)', () => {
     const previous = chartNamed('PM · Chuck · 설비–Module별 · 앞 단계: Chuck');
     const current = chartNamed('PM1 · Chuck · 설비별: Chuck');
     // «앞 단계» mounts behind the tree. Wait for it there, still unpainted, so that opening its tab is its first draw.
+    // The screen and its chart each get their own wait: a cold server can spend one on the route alone.
+    await expect(workspace(page).getByRole('tab', { name: '앞 단계', exact: true })).toHaveAttribute('aria-selected', 'false');
     await expect(previous).toBeAttached();
     await expect(previous).toBeHidden();
     await expect(previous.locator('canvas')).toHaveCount(0);
