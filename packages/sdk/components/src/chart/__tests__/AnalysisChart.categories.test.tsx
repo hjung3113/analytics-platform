@@ -36,13 +36,16 @@ it('names held values in the legend, tooltip, accessible description and table',
 it('follows the controlled cell coordinates across updates and clears the border on null', async () => {
   const view = mount({ ...heat, selectedCell: { x: 'A', y: 'Row' } });
   await screen.findByRole('img');
-  const outline = () => option().series.find(series => series.id === '__selectionOutline')?.data;
-  expect(outline()).toEqual([[0, 0, 0]]);
+  const borders = () => option().series[0]?.data.map(d => d.itemStyle);
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
   view.update({ ...heat, selectedCell: { x: 'B', y: 'Row' } });
-  expect(outline()).toEqual([[1, 0, 0]]);
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 0 }]);
   view.update({ ...heat, selectedCell: null });
-  expect(outline()).toBeUndefined();
-  expect(option().series[0]?.data.map(d => d.itemStyle)).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
+  expect(selection()).toBeUndefined();
+  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
 });
 
 it('uses the highlighted cell in the selection summary on initial render, update and clear', async () => {

@@ -2,7 +2,7 @@
 
 **히트맵 밀도 선택 옵션:** `HeatmapSpec.minRowHeight?: number`에 양의 유한 px 값을 주면 모든 y축 라벨을 표시하고 행마다 그 높이를 확보한다. `size="fill"`은 차트 내부에서 세로 스크롤하며 다른 크기는 내용 높이로 늘어난다. 생략·비유한·0 이하 값은 기존 자동 높이·라벨 간격을 유지한다. 최소 캔버스 높이는 `heatmapMinCanvasHeight(rows, minRowHeight)`(행 × 행 높이 + 축 공간)다. `statusDisplay?: 'marker' | 'border'`의 기본은 `marker`이며, `border`는 셀 내부 기호만 생략하고 상태 테두리·범례·툴팁·표·CSV·선택 요약은 유지한다.
 
-히트맵 셀은 포인터를 올리거나 클릭해도 크기와 채움색을 유지한다. 클릭으로 고른 셀과 주소에서 복원한 셀에 같은 선택 테두리를 그린다. 키보드로 탐색할 때는 표에서 초점을 받은 셀의 체크박스에 포커스 표시가 보인다.
+히트맵 셀은 포인터를 올리거나 클릭해도 크기와 채움색을 유지한다. 클릭으로 고른 셀과 `markSelection`으로 주소에서 복원한 셀은 같은 선택 경로를 써서 같은 선택 테두리를 그리며, 테두리 모양과 `selectedCell` 제어 경로의 차이는 [마크·축·격자 기본값](16-02-mark-axis-grid-defaults.md#마크축격자-기본값-decided)을 따른다. 키보드로 탐색할 때는 표에서 초점을 받은 셀의 체크박스에 포커스 표시가 보인다.
 
 **도넛 높이 맞춤:** standard chrome의 fill 도넛은 사용 가능한 그림 높이에 맞춘다. ECharts의 백분율 반지름은 폭·높이 중 작은 변을 기준으로 한다. 중앙 라벨을 위해 그림 최소 높이는 112px, 전체 차트 최소 높이는 256px이며 이보다 낮은 패널에서는 기존 패널 스크롤 경로로 전체 고리를 확인한다. 이 최소 높이는 다른 차트 종류나 full/compact chrome을 바꾸지 않는다.
 
@@ -12,7 +12,7 @@
 
 도넛의 자동색 조각은 표시 순서대로 `chart-series-1`부터 `chart-series-5`까지 사용한다. 조각에 명시한 색이 우선하며, 계열 색 순서는 자동색 조각에만 적용한다. `기타`는 `chart-remainder`로 표시한다.
 
-`HeatmapSpec.categories?: readonly HeatmapCategory[]`는 `{ id, label: Text, tone: Tone }` 목록과 `HeatmapCell.category`로 수치 scale 대신 범주 채움·범례를 선언한다. `Tone`은 `StatusBadge`의 success·warning·danger·neutral·info를 그대로 쓰며, 각 상태의 기존 soft 배경과 짝지은 label 글자색으로 칸 값을 불투명하게 표시한다. 툴팁·표·CSV·선택 접근 이름에 같은 번역 범주명을 포함하고 `status`의 테두리·기호·사유는 독립적으로 유지한다. 범주 ID가 없거나 선언에 없으면 값은 그대로 두고 채움·범주명만 미확인으로 표시한다. `categories`를 생략하면 수치 scale·표·CSV·이벤트·렌더링은 그대로다.
+`HeatmapSpec.categories?: readonly HeatmapCategory[]`는 `{ id, label: Text, tone: Tone }` 목록과 `HeatmapCell.category`로 수치 scale 대신 범주 채움·범례를 선언한다. `Tone`은 `StatusBadge`의 success·warning·danger·neutral·info를 그대로 쓰며, 각 상태의 기존 soft 배경과 짝지은 label 글자색으로 칸 값을 불투명하게 표시한다. 툴팁·표·CSV·선택 접근 이름에 같은 번역 범주명을 포함하고 `status`의 테두리·기호·사유는 독립적으로 유지한다. 범주 ID가 없거나 선언에 없으면 값은 그대로 두고 채움·범주명만 미확인으로 표시한다. `categories`를 생략하면 수치 scale과 기존 표·CSV·이벤트를 쓰며, 수치 칸은 hover·강조·선택을 포함한 모든 상태에서 범례에 해당하는 scale 색을 불투명도 1로 그린다(선택 테두리 모양은 [마크·축·격자 기본값](16-02-mark-axis-grid-defaults.md#마크축격자-기본값-decided)을 따른다).
 
 scatter의 null 좌표는 표에 미확인으로 남기고 플롯에서는 제외한다. 그룹은 색과 기호로 함께 구분한다. 선택 `xCategories`를 주면 `order`의 범주를 왼쪽부터 칸으로 놓고 점의 `category`로 배치하며 수치 `x`와 `xUnit`은 쓰지 않는다(축 이름은 `xLabel`). 빠지거나 선언되지 않은 범주의 점은 개발 진단과 함께 제외한다. `jitter`는 칸 너비에 대한 퍼짐 비율로 기본 0.6, 범위 [0, 0.9]이며 0은 칸 중앙이다. 점 ID의 안정 해시로 위치를 정하므로 입력 순서와 반복 실행에 흔들리지 않는다. null y는 표에 미확인으로 남고 그리지 않는다. `groups`는 `ChartRowGroups`와 같은 선언으로 짧은 칸 라벨 아래에 연속 그룹마다 라벨을 한 번 걸쳐 그리고 그룹 사이에 구분선을 둔다. 표·CSV·점 선택기·선택 요약에도 선언한 그룹 헤더와 짧은 라벨을 쓴다. `bounds`는 범주마다 하한·상한을 각각 선택 제공한다. 상·하한은 서로 다른 점선 패턴으로 칸 너비에 걸쳐 그리고 둘 다 있을 때만 옅은 띠를 채운다. 이웃한 같은 값은 이어 그리며 y 범위에 경계를 포함한다. 실제 있는 선·띠만 범례에 내고, 표·CSV는 점의 범주별 하한·상한을 표시하며 없는 값은 빈 칸이다. 점 툴팁·점 선택기·선택 요약은 값이 있는 항목만 보이고 값 없는 항목(없는 하한·상한, 없는 상태)은 숨긴다([Frame의 경계 안내 규칙](16-01-tooltip-and-row-pieces.md#지점-툴팁)과 같게). `boundLabels`로 범례와 열 이름을 바꿀 수 있다(기본 상한·하한·기준 범위).
 `ScatterPoint.status`는 수치·범주 모드 모두 소비자가 준 판정만 받으며 SDK는 경계로 판정을 만들지 않는다. [Frame의 상태 표시 규칙](16-01-tooltip-and-row-pieces.md#지점-툴팁)의 상태 테두리·톤별 기호와 (tone, label)별 범례, 툴팁·표·선택 요약·CSV의 상태·사유 글을 재사용한다. 차트 요약 줄은 점별 상세를 늘어놓지 않고 상태별 개수만 더한다. 색만으로 그룹·상하한·상태를 구분하지 않으며 새 옵션이 없으면 기존 투영을 유지한다.
