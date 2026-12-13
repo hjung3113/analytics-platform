@@ -2,10 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useQueryDraft } from '@ap/kernel';
 import { PlatformPage } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { testAdapter, testSession } from '@ap/kernel/testing';
+import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { LayoutDashboard } from 'lucide-react';
 import { hwTime, type HwTimeLevelData, type HwTimeRow } from '../../endpoints';
@@ -181,6 +181,49 @@ describe('two raw tables on one screen (#2862 ② R C7)', () => {
 });
 
 describe('HW Time table page', () => {
+  describe.each([
+    { lang: 'ko', before: '조회 기간 ', after: ' 집계', days: '2일', nextDays: '1일' },
+    { lang: 'en', before: 'Aggregated for ', after: '', days: '2d', nextDays: '1d' },
+  ])('applied period caption ($lang)', ({ lang, before, after, days, nextDays }) => {
+    function ChangePeriod() {
+      const draft = useQueryDraft();
+      return <>
+        <button onClick={() => draft.setDraftGlobal({ from: '2026-01-02T00:00:00', to: '2026-01-03T00:00:00' })}>Edit period</button>
+        <button onClick={() => draft.apply()}>Apply period</button>
+      </>;
+    }
+
+    function renderPeriod() {
+      const preferences = memoryStorage();
+      preferences.setItem('platform:lang', lang);
+      vi.stubGlobal('localStorage', preferences);
+      window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2025-12-31T00:00:00&to=2026-01-02T00:00:00');
+      const { container } = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+        <ChangePeriod /><PlatformPage layout="fill"><TablePage params={{}} linked /></PlatformPage>
+      </PlatformProvider></I18nProvider>);
+      return () => container.querySelector('[data-table-status-line]')?.textContent;
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('uses the query chip format and updates on Apply', async () => {
+      const status = renderPeriod();
+      const caption = () => status()?.replaceAll('\u2060', '').replaceAll('\u00a0', ' ');
+      const initial = `${before}12-31 → 01-01 (${days})${after}`;
+      await waitFor(() => expect(caption()).toContain(initial));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit period' }));
+      expect(caption()).toContain(initial);
+      fireEvent.click(screen.getByRole('button', { name: 'Apply period' }));
+      await waitFor(() => expect(caption()).toContain(`${before}01-02 → 01-02 (${nextDays})${after}`));
+    });
+
+    it('keeps both dates and the day count together while the caption words can wrap', async () => {
+      const status = renderPeriod();
+      const period = `12-\u206031\u00a0→\u00a001-\u206001\u00a0(2\u2060${days.slice(1)})`;
+      await waitFor(() => expect(status()).toContain(`${before}${period}${after}`));
+    });
+  });
+
   it('opts the raw table into the separate column-group choose view', async () => {
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: '컬럼' }));

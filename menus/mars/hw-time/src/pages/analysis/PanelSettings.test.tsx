@@ -112,8 +112,9 @@ it('shows the applied aggregation period beside the raw table count despite a he
   fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
   const table = within(await screen.findByRole('table', { name: 'HW Time 동작시간 표' }));
   const region = within(screen.getByRole('region', { name: 'HW Time 동작시간 표' }));
-  const currentPeriod = '조회 기간 09-19~09-26 집계';
-  const crossYearPeriod = '조회 기간 2025-12-31~2026-01-01 집계';
+  const caption = (expected: string) => (text: string) => text.replaceAll('\u2060', '') === expected;
+  const currentPeriod = caption('조회 기간 09-19 → 09-27 (8일) 집계');
+  const crossYearPeriod = caption('조회 기간 12-31 → 01-01 (2일) 집계');
   expect((await region.findByText(currentPeriod)).closest('[data-table-status-line]'))
     .toBe(region.getByText('26건 · 1/2 페이지').closest('[data-table-status-line]'));
   expect(table.queryByRole('columnheader', { name: '조회 날짜' })).toBeNull();
@@ -138,7 +139,7 @@ it('shows the applied aggregation period beside the raw table count despite a he
 
   fireEvent.click(screen.getByRole('button', { name: 'Draft one day' }));
   fireEvent.click(screen.getByRole('button', { name: 'Apply period' }));
-  await screen.findByText('조회 기간 01-01 집계');
+  await screen.findByText(caption('조회 기간 01-01 → 01-01 (1일) 집계'));
 });
 
 it('reserves room for a carried trend when adding a panel after drilling down (#2999 C1)', async () => {

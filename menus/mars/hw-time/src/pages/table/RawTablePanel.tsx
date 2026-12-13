@@ -30,7 +30,7 @@ import { TableRowDetailDrawer, TableRowMissing } from './TableRowDetailDrawer';
 import {
   auxiliaryText, columnSizeOf, drillParams, exportFilterSummary, exportNumber, exportParams, levelOf, levelRowsOf, seriesColumnId, sortFields, unitOf, valueText, type TableLevel,
 } from './tableData';
-import { isAnswered, periodDates } from '@ap/contracts';
+import { formatPeriod, isAnswered } from '@ap/contracts';
 
 const NO_ROWS: HwTimeRow[] = [];
 
@@ -104,10 +104,12 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
   const { pageParam, setPage } = usePlatform();
-  const { start, end } = periodDates(useQueryContext());
-  const sameYear = start.slice(0, 4) === end.slice(0, 4);
-  const dayLabel = (date: string) => sameYear ? date.slice(5) : date;
-  const period = start === end ? dayLabel(start) : `${dayLabel(start)}~${dayLabel(end)}`;
+  const { from, to } = useQueryContext();
+  // Keep the chip's visible punctuation. Prevent breaks at hyphens, spaces and the localized day suffix.
+  const period = from && to ? formatPeriod(from, to, lang)
+    .replaceAll('-', '-\u2060')
+    .replaceAll(' ', '\u00a0')
+    .replaceAll(/(?<=\d)\p{L}/gu, '\u2060$&') : undefined;
   const filter = useHwTimeFilterContext();
   const module = linked ? null : pageParam('drillModule');
   const motion = linked ? null : pageParam('drillMotion');
@@ -194,7 +196,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
       : <PlatformDataTable<HwTimeTableRow> fill editableColumnGroups
         title={m('tablePageHwTimeTable')} ariaLabel={m('tablePageHwTimeOperationTimeTable')}
         subtitle={level === 2 ? undefined : (m('tablePageUseTheArrowBesideAValueTo'))}
-        resultSummaryText={start && end ? m('tablePageQueryPeriod', { period }) : undefined}
+        resultSummaryText={period === undefined ? undefined : m('tablePageQueryPeriod', { period })}
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
         loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}
