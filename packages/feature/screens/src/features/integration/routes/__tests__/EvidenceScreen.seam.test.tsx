@@ -1,4 +1,5 @@
 import { ApiPathError } from '../../../../lib/api/path';
+import { fieldRows, pairRow, wideRow } from '../../../../test/field-rows';
 import { fetchEvidenceDetail } from '../../api/evidence-inventory';
 import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
@@ -384,4 +385,17 @@ it('summarizes the evidence snapshot and folds the available JSON', async () => 
   expect(original).not.toHaveAttribute('open');
   expect(original).toHaveTextContent('원본');
   expect(original).toHaveTextContent('"source_type": "note"');
+});
+
+it('keeps the Evidence summary row across both columns (#4085)', async () => {
+  installFetch();
+  mount({ managedSystem: MS, selected: ID });
+  await waitFor(() => expect(fieldRows(screen.getByTestId('drawer'))).toEqual([
+    pairRow('Finding'),
+    pairRow('출처'),
+    wideRow('요약'),
+    pairRow('의견 방향'),
+    pairRow('중요도'),
+    pairRow('기록 일시'),
+  ]));
 });

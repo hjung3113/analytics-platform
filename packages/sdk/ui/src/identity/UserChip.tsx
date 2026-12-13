@@ -18,6 +18,29 @@ export interface UserChipProps {
 export function UserChip({ user, size = 'md', sub, className }: UserChipProps): React.ReactElement {
   const nameClass = size === 'sm' ? 'text-xs' : 'text-sm';
   const avatarSize = size === 'sm' ? 'sm' : 'md';
+  const subRef = React.useRef<HTMLSpanElement>(null);
+  const displayName = user?.display_name;
+
+  React.useLayoutEffect(() => {
+    const line = subRef.current;
+    const stack = line?.parentElement;
+    if (!line || !stack) return;
+    const range = line.ownerDocument.createRange();
+    if (typeof range.getClientRects !== 'function') return;
+    const measure = () => {
+      range.selectNodeContents(line);
+      const rects = Array.from(range.getClientRects());
+      const wraps = rects.some(rect => rect.top !== rects[0]?.top);
+      stack.toggleAttribute('data-sub-wraps', wraps);
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(line);
+    return () => {
+      observer?.disconnect();
+      stack.removeAttribute('data-sub-wraps');
+    };
+  }, [displayName, sub]);
 
   if (user == null) {
     return (
@@ -39,10 +62,10 @@ export function UserChip({ user, size = 'md', sub, className }: UserChipProps): 
     <span className={cn('inline-flex items-center gap-1.5', className)}>
       <UserAvatar user={user} size={avatarSize} />
       {/* The default FieldRow value aligns the lines of a marked stack. */}
-      <span data-field-stack="" className={cn('flex flex-col')}>
-        <span className={cn(nameClass, 'text-text-primary leading-none')}>{user.display_name}</span>
+      <span data-field-stack="" className="flex flex-col data-[sub-wraps]:[--field-stack-margin:0px]">
+        <span className={cn(nameClass, 'text-text-primary')}>{displayName}</span>
         {sub !== undefined && (
-          <span className="text-xs text-text-muted leading-none mt-0.5">{sub}</span>
+          <span ref={subRef} className="mt-0.5 text-xs text-text-muted">{sub}</span>
         )}
       </span>
     </span>
