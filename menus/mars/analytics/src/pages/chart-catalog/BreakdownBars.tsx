@@ -29,7 +29,7 @@ export function BreakdownNodeRejection({ node }: { node: string }) {
 }
 
 /** #580 domain-neutrality fixtures: an additive stack with labels, a ratio drawn grouped, and an uneven-depth drill tree. */
-export function BreakdownBars({ height, trust, stackMode, stackControl }: { height: number; trust: Trust; stackMode?: AnalysisChartFrameProps['stackMode']; stackControl: ReactNode }) {
+export function BreakdownBars({ height, trust, assessments, stackMode, stackControl }: { height: number; trust: Trust; assessments?: AnalysisChartFrameProps['assessments']; stackMode?: AnalysisChartFrameProps['stackMode']; stackControl: ReactNode }) {
   const m = useMessages(ANALYTICS_MESSAGES);
   const { tx, lang } = useI18n();
   const { pageParam, setPage } = usePlatform();
@@ -60,7 +60,7 @@ export function BreakdownBars({ height, trust, stackMode, stackControl }: { heig
     onVisibleSeriesChange: (ids: string[]) => setVisible(new Set([...[...visible].filter(id => !own.includes(id)), ...ids])),
   });
   const half = Math.max(200, Math.floor(height / 2));
-  const common = { xType: 'category' as const, orientation: 'horizontal' as const, metricVersion: 'synthetic v1', trust, height: half, size: 'hero' as const,
+  const common = { xType: 'category' as const, orientation: 'horizontal' as const, metricVersion: 'synthetic v1', trust, assessments, height: half, size: 'hero' as const,
     legend: false };
   const valueLabels = stackMode === 'none' ? undefined : 'both' as const;
   const none = m('breakdownBarsNone');

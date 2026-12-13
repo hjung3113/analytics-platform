@@ -23,7 +23,7 @@ vi.mock('@ap/kernel', async importOriginal => ({
 }));
 vi.mock('@ap/components', () => ({
   PlatformPage: ({ children }: { children?: unknown }) => <>{children as never}</>,
-  QueryView: ({ children }: { children: (data: unknown) => unknown }) => children(response.data) as never,
+  QueryView: ({ children }: { children: (data: unknown, accepted: typeof response) => unknown }) => children(response.data, response) as never,
   DataTrustIndicator: () => null,
   AnalysisLayout: ({ breakdown }: { breakdown: { node: unknown } }) => <>{breakdown.node as never}</>,
   AnalysisChart: () => null,

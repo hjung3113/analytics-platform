@@ -60,7 +60,7 @@
   - 이유: 설비 × Module 셀 수가 그리기와 서버 비용을 정한다.
 - **D5** 조회는 적용 방식이고 기본값을 자동 적용한다. 대상 Context(공정·라인·공정 그룹·Condition·Selection) 중 하나가 있어야 첫 조회를 하고, 옛 진입에도 기간을 적용한다.
   - 이유: 대상 없이 전체 설비를 읽지 않는다.
-- **D6** 모든 엔드포인트의 Data Trust 종류는 수집·가공 지연·범위(`collection`, `processing_delay`, `coverage`)다.
+- **D6** 모든 엔드포인트의 Data Trust 종류는 수집·가공 지연·범위(`collection`, `processing_delay`, `coverage`)다. 원본 표의 결과 줄에서 신뢰 버튼을 열어 원천·갱신 시각·커버리지를 확인한다.
   - 이유: 동작시간 통계는 수집과 가공을 거친다.
 - **D7** Context는 시간·공정·라인·공정 그룹·Condition·Selection을 적용으로 받는다. PPID·Recipe는 받지 않는다.
   - 이유: 합성 데이터에 Job 축이 없다(#2072).

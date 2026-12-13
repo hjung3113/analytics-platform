@@ -8,7 +8,7 @@ import { percent, unknownLabel, brushOptions, followedChartKey, isBrushableKind,
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { Button, Checkbox, cn, type Tone } from '@ap/ui';
-import type { Reaggregation, Text } from '@ap/contracts';
+import type { Assessment, Reaggregation, Text } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
@@ -174,8 +174,11 @@ export type HistogramSpec = ChartReferenceOptions & {
 export type ChartSpec = HeatmapSpec | DonutSpec | ScatterSpec | BoxPlotSpec | ParetoSpec | TopNBarSpec | HistogramSpec;
 export type AnalysisChartProps = ChartChromeOptions & {
   chartId: string; title: ReactNode; description?: ReactNode; metricVersion?: string; unit: string;
-  /** Trust footer: the response `Trust` (formatted by the SDK, viewer time zone), `null` (no footer), or an already formatted `{ source, updated, coverage }` text triple (shown as given). */
-  trust?: ChartTrust; height?: number; size?: ChartSize; emptyText?: string; spec: ChartSpec;
+  /** Trust footer: the response `Trust` (shown via `DataTrustIndicator`, details in popover), `null` (no footer), or an already formatted `{ source, updated, coverage }` text triple (moved into the trust detail popover). */
+  trust?: ChartTrust;
+  /** Response `assessments` paired with `trust` so confirmed problems show as a warning label in the chart footer. */
+  assessments?: Assessment[];
+  height?: number; size?: ChartSize; emptyText?: string; spec: ChartSpec;
   /** Overrides the default empty text in the plot body and hides the legend while shown. */
   emptyContent?: ReactNode;
   /**
@@ -782,7 +785,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
           {row.drill && <Button size="toolbar" variant="ghost" onClick={row.drill}>{m('chartDetails')}</Button>}
         </div></td>}</tr>)}</tbody>
       </table></div>}
-      <ChartTrustFooter trust={p.trust} />
+      <ChartTrustFooter trust={p.trust} assessments={p.assessments} />
     </AnalysisChartPart>
     </ChartCollapseBody>
   </section>;

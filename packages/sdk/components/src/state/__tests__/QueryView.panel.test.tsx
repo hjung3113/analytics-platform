@@ -175,20 +175,20 @@ it('keeps emptyAction and hides only the refresh notice when requested', () => {
   expect(screen.getByText('결과 A')).toHaveClass('opacity-40');
 });
 
-it('keeps four KPI columns and the same source footer through a zero result', () => {
+it('keeps four KPI columns through a zero result without a separate source footer (#4036)', () => {
   const columns = ['가동률', '체류', '사이클', '처리량'];
   const renderKpi = (result: QueryState<string>) => <I18nProvider><QueryView query={result} panel={{ title: '지표', kind: 'kpi', height: 128, columns }}>
     {() => columns.map(label => <p key={label}>{label}</p>)}
   </QueryView></I18nProvider>;
   const { rerender } = render(renderKpi(query('loading')));
-  const footer = screen.getByText('원천', { exact: false }).closest('footer');
+  expect(document.querySelector('footer')).toBeNull();
   const plot = screen.getByRole('status', { name: '불러오는 중…' }).parentElement!;
   expect(plot).toHaveStyle({ minHeight: '128px' });
   // A drawn KPI row takes its own height (#3764); the state screens keep the declared minimum.
   for (const [result, minHeight] of [[query('done', reply('ok')), ''], [query('done', reply('empty')), '128px']] as const) {
     rerender(renderKpi(result));
     expect(plot.style.minHeight).toBe(minHeight);
-    expect(footer).toBeInTheDocument();
+    expect(document.querySelector('footer')).toBeNull();
     for (const label of columns) expect(screen.getByText(label)).toBeVisible();
   }
   expect(screen.getByText('결과 0건')).toBeVisible();

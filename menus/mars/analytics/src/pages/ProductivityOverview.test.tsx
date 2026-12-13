@@ -250,16 +250,19 @@ describe('ProductivityOverview throughput trend observation totals (#2532)', () 
     } else expect(screen.queryByText('합계 미확인')).toBeNull();
   });
 
-  it('sums and counts known current buckets, including observed zero, and includes the count in footer coverage', async () => {
+  it('sums and counts known current buckets, including observed zero, and includes the count in the trend trust details', async () => {
     renderWithTrend(trendReply('ok', {
       equipmentCount: 2,
       current: [bucket('2026-09-25T09:00:00', true, 4), bucket('2026-09-25T10:00:00', false, null), bucket('2026-09-25T11:00:00', true, 0)],
       previous: [bucket('2026-09-18T09:00:00', true, 100)],
     }));
     expect(await screen.findByText(/관측 2\/3 구간 합계 4 Job/)).toBeTruthy();
-    const footer = [...document.querySelectorAll('footer')].find(node => node.textContent?.includes('throughput source'));
-    expect(footer?.textContent).toContain('관측 2/3 구간');
-    expect(footer?.textContent).toContain('80.0%');
+    const trend = screen.getByRole('region', { name: '주요 추세' });
+    fireEvent.click(within(trend).getByRole('button', { name: /^데이터 신뢰/ }));
+    const details = screen.getByRole('dialog');
+    expect(details.textContent).toContain('throughput source');
+    expect(details.textContent).toContain('관측 2/3 구간');
+    expect(details.textContent).toContain('80.0%');
   });
 
   it('keeps unknown source coverage unknown and preserves a fully observed zero total', async () => {
@@ -269,8 +272,11 @@ describe('ProductivityOverview throughput trend observation totals (#2532)', () 
       previous: [bucket('2026-09-18T09:00:00', true, 100)],
     }, null));
     expect(await screen.findByText(/합계 0 Job/)).toBeTruthy();
-    const footer = [...document.querySelectorAll('footer')].find(node => node.textContent?.includes('throughput source'));
-    expect(footer?.textContent).toContain('미확인');
-    expect(footer?.textContent).not.toContain('100.0%');
+    const trend = screen.getByRole('region', { name: '주요 추세' });
+    fireEvent.click(within(trend).getByRole('button', { name: /^데이터 신뢰/ }));
+    const details = screen.getByRole('dialog');
+    expect(details.textContent).toContain('throughput source');
+    expect(details.textContent).toContain('미확인');
+    expect(details.textContent).not.toContain('100.0%');
   });
 });

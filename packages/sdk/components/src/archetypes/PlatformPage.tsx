@@ -13,12 +13,11 @@ import { createPortal } from 'react-dom';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { PageContextHead, PageHeadBody } from './PageContextHead';
 import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, ServerCrash, Star } from 'lucide-react';
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useArrivalFocus, useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
-import { DataTrustIndicator } from '../state/DataTrustIndicator';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
 import { type HeaderYield, nextHeaderYield, openHeaderYield } from './headerYield';
@@ -28,14 +27,6 @@ import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { measureStickyChrome } from '../visibleArea';
 import { StateMessage } from '../StateView';
 import { ObjectLinkItems } from './ObjectLinkItems';
-
-function withTrustYield(node: ReactNode, yieldState: HeaderYield): ReactNode {
-  if (!isValidElement(node) || node.type !== DataTrustIndicator) return node;
-  return cloneElement(node as ReactElement<{ compact?: boolean; hideProvisional?: boolean }>, {
-    compact: yieldState.trust,
-    hideProvisional: yieldState.badge,
-  });
-}
 
 /** What `HeaderOverflow` hands a dialog it hosts: `close`, and the `onCloseAutoFocus` that returns focus to `더보기` unless the user navigated. */
 export type HeaderOverflowDialogControl = { close: () => void; onCloseAutoFocus: (event: Event) => void };
@@ -253,11 +244,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       );
       const next = nextHeaderYield(width, prev, band.scrollWidth > band.clientWidth, leadKey && { key: leadKey, overflows: leadOverflows });
       yieldRef.current = next;
-      if (next.yielded.description === prev.yielded.description && next.yielded.trust === prev.yielded.trust && next.yielded.badge === prev.yielded.badge) return;
-      if (next.yielded.description !== prev.yielded.description) {
-        const trigger = prev.yielded.description ? descriptionButton.current : descriptionText.current;
-        restoreDescriptionFocus.current = trigger != null && document.activeElement === trigger;
-      }
+      if (next.yielded.description === prev.yielded.description) return;
+      const trigger = prev.yielded.description ? descriptionButton.current : descriptionText.current;
+      restoreDescriptionFocus.current = trigger != null && document.activeElement === trigger;
       setHeaderYield(next.yielded);
     };
     measureRef.current = measure;
@@ -468,7 +457,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
           </TooltipTrigger><TooltipContent portal className="max-w-72 wrap-anywhere">{descriptionResolved}</TooltipContent></Tooltip></TooltipProvider>}
         </div>
         <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
-          {!gate && dataTrustSummary && withTrustYield(dataTrustSummary, headerYield)}
+          {!gate && dataTrustSummary}
           {!gate && (headerActions || boardEntry || analysisActions || objectGroups.length > 0) && <HeaderOverflow actions={<>{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
           {!gate && primaryAction}
         </div>

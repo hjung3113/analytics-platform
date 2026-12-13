@@ -1,6 +1,6 @@
 import { useMessages } from '@ap/kernel';
 import { ANALYTICS_MESSAGES } from '../../messages';
-import { formatWallClock } from '@ap/contracts';
+import { formatWallClock, type ApiResponse } from '@ap/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatSummaryTime, useI18n, usePlatform } from '@ap/kernel';
 import { AnalysisChart, AnalysisChartFrame, LaneTimeline, SegmentedRadio, type AnalysisChartFrameProps, type ChartSeries, type ChartSpec } from '@ap/components';
@@ -10,7 +10,7 @@ import { BreakdownBars } from './BreakdownBars';
 import { kindLabels } from './support';
 const COMPANION_VALUES = [8, 14, 11, 17];
 
-export function CatalogChart({ kind, data, height, updatedAt }: { kind: Exclude<CatalogKind, 'histogram' | 'sequence'>; data: CatalogData; height: number; updatedAt: string | null }) {
+export function CatalogChart({ kind, data, height, response }: { kind: Exclude<CatalogKind, 'histogram' | 'sequence'>; data: CatalogData; height: number; response: ApiResponse<CatalogData> }) {
   const m = useMessages(ANALYTICS_MESSAGES);
   const { tx, lang } = useI18n();
   const { global } = usePlatform();
@@ -26,7 +26,7 @@ export function CatalogChart({ kind, data, height, updatedAt }: { kind: Exclude<
   }, [detail, identity]);
   const title = `${tx(kindLabels[kind])} ${m('catalogChartChart')}`;
   const description = m('catalogChartSyntheticData') + ` · ${formatWallClock(global.from)} – ${formatWallClock(global.to)}`;
-  const updated = formatSummaryTime(updatedAt, lang);
+  const updated = formatSummaryTime(response.trust?.updatedAt, lang);
   const previousLabel = m('catalogChartPreviousEqualPeriod') + ` · ${formatWallClock(data.previousFrom)} – ${formatWallClock(data.previousTo)}`;
   const currentLabel = m('catalogChartCurrentPeriod');
   const companionLabel = m('catalogChartCompanionSeries');
@@ -62,12 +62,12 @@ export function CatalogChart({ kind, data, height, updatedAt }: { kind: Exclude<
   const lanes = data.lane ?? [];
   const unit = kind === 'bar' || kind === 'donut' || kind === 'pareto' || kind === 'topNBar' ? m('catalogChartJobs2') : m('catalogChartMin');
   const common = { chartId: `chart-catalog-${kind}`, title, description, metricVersion: 'synthetic v1', unit, size: 'hero' as const, height,
-    trust: { source: m('catalogChartSyntheticData2'), updated, coverage: m('catalogChartSampleData') } };
+    trust: { source: m('catalogChartSyntheticData2'), updated, coverage: m('catalogChartSampleData'), trust: response.trust }, assessments: response.assessments };
   const defaultStackMode = kind === 'breakdown' ? 'stack' : 'none';
   const stackControl = <SegmentedRadio label={m('catalogChartStack')} value={stackMode ?? defaultStackMode}
     onChange={setStackMode} options={[{ value: 'none', label: m('catalogChartNoStack') }, { value: 'stack', label: m('catalogChartStack') }, { value: 'percent', label: m('catalogChartStackPercent') }]} />;
-  if (kind === 'breakdown') return <BreakdownBars height={height} trust={common.trust} stackMode={stackMode} stackControl={stackControl} />;
-  if (kind === 'lane') return <LaneTimeline key={identity} lanes={lanes} ariaLabel={title} description={description} trust={common.trust} height={height} densityInstants={densityInstants} outlineWidthsByRank={{ 높음: 3, 보통: 2, 낮음: 1.5 }} formatTooltip={() => m('catalogChartWorkInterval')} rangeBrush={{}} />;
+  if (kind === 'breakdown') return <BreakdownBars height={height} trust={common.trust} assessments={common.assessments} stackMode={stackMode} stackControl={stackControl} />;
+  if (kind === 'lane') return <LaneTimeline key={identity} lanes={lanes} ariaLabel={title} description={description} trust={common.trust} assessments={common.assessments} height={height} densityInstants={densityInstants} outlineWidthsByRank={{ 높음: 3, 보통: 2, 낮음: 1.5 }} formatTooltip={() => m('catalogChartWorkInterval')} rangeBrush={{}} />;
   if (!spec) return <AnalysisChartFrame {...common}
     series={series.current} compareSeries={series.previous} reaggregation="sum" stackMode={stackMode ?? defaultStackMode} areaFill={areaFill}
     toolbarStart={<div className="flex flex-wrap items-center gap-2">{stackControl}{kind === 'line' && <label className="inline-flex items-center gap-2 t-caption">

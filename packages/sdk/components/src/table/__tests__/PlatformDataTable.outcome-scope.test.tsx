@@ -109,10 +109,10 @@ describe('PlatformDataTable in an OutcomeScope (#1175)', () => {
     await act(async () => { fireEvent.click(within(banner).getByRole('button', { name: '다시 시도' })); });
     await waitFor(() => expect(loadPage).toHaveBeenCalledTimes(2));
     expect(wrapper()).toHaveAttribute('aria-busy', 'true');
-    // The table's own refreshing label is no live region, and the status line is not a polite region while grouped.
+    // The table's own refreshing label is no live region, and the count is not a polite region while grouped.
     const live = screen.getAllByText('같은 조건으로 갱신 중').filter(n => n.closest('[role="status"]') || n.closest('[aria-live="polite"]'));
     expect(live.filter(n => n.closest('section'))).toHaveLength(0);
-    expect(document.querySelector('section [data-table-status-line]')).toHaveAttribute('aria-live', 'off');
+    expect(document.querySelector('section [data-table-status-line] [aria-live="off"]')).toHaveAttribute('aria-live', 'off');
     await act(async () => { release(failure('error')); });
     await waitFor(() => expect(wrapper()).toHaveAttribute('aria-busy', 'false'));
   });

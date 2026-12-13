@@ -170,74 +170,53 @@ describe('right-pinned action column (#1166)', () => {
   });
 });
 
-describe('trust line in a narrow pane (#1166)', () => {
+describe('trust indicator in a narrow pane (#1166, #4036)', () => {
   const trusted = async (): Promise<ApiResponse<PageResult<Row>>> => ({ outcome: 'ok', data: { rows: [{ id: 'r1', a: 'x', b: 'y' }], total: 1 }, assessments: [{ kind: 'coverage', state: 'unknown', reason: 'check_failed', statusSource: 'fixture', observedAt: null }], trust: { updatedAt: '2026-10-16T09:00:00', dataThrough: null, coverage: 0.98, source: 'fixture', provisional: true, sourceLogicVersions: ['v1', 'v2'] }, correlationId: 'c' } as unknown as ApiResponse<PageResult<Row>>);
-  type Probe = { statusWidth: number; probeWidth: number };
   const observers: Array<{ cb: ResizeObserverCallback; target: Element }> = [];
-  function mountAt(measure: Probe) {
-    restore = stubCompactTableGeometry(800);
+  function mountAt(statusWidth: number, loadPage = trusted) {
+    restore = stubCompactTableGeometry(statusWidth);
     observers.length = 0;
-    const widthOfTarget = (target: Element) => (target as HTMLElement).hasAttribute('data-table-status-line') ? measure.statusWidth
-      : (target as HTMLElement).hasAttribute('data-trust-probe') ? measure.probeWidth
-        : target.parentElement?.hasAttribute('data-table-status-line') ? 60 : 800;
+    let width = statusWidth;
+    const widthOfTarget = (target: Element) => target.matches('[data-table-toolbar], [data-table-status-line]') ? width : 800;
     vi.stubGlobal('ResizeObserver', class { constructor(private cb: ResizeObserverCallback) {} observe(target: Element) { observers.push({ cb: this.cb, target }); this.cb([{ target, contentRect: { width: widthOfTarget(target), height: 100 } } as ResizeObserverEntry], this as unknown as ResizeObserver); } unobserve() {} disconnect() {} });
     vi.stubGlobal('localStorage', storage);
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PlatformDataTable title="T" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={trusted} filterKey="f" preferenceKey="trust-table" pageSize={25} height={200} /></PlatformProvider></I18nProvider>);
-    return (next: Partial<Probe>) => {
-      Object.assign(measure, next);
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PlatformDataTable title="T" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={loadPage} filterKey="f" preferenceKey="trust-table" pageSize={25} height={200} /></PlatformProvider></I18nProvider>);
+    return (nextWidth: number) => {
+      width = nextWidth;
       act(() => { for (const o of observers) o.cb([{ target: o.target, contentRect: { width: widthOfTarget(o.target), height: 100 } } as ResizeObserverEntry], {} as ResizeObserver); });
     };
   }
-  it('collapses to dot + short status + 자세히 when the full line does not fit, full items stay in the popover', async () => {
-    mountAt({ statusWidth: 400, probeWidth: 450 });
-    const trigger = await screen.findByRole('button', { name: /데이터 신뢰 · 일부 미확인 · 자세히/ });
-    expect(within(trigger).getByText('자세히')).toBeTruthy();
-    expect(within(trigger).queryByText('잠정')).toBeNull();
-    fireEvent.click(trigger);
-    expect(await screen.findByText('원천 로직 버전')).toBeTruthy();
-  });
-  it('shows the full line whenever it fits, even in a narrow line', async () => {
-    mountAt({ statusWidth: 400, probeWidth: 300 }); // needs 300 + 16 + 60 + 8 = 384 ≤ 400
-    const trigger = await screen.findByRole('button', { name: /데이터 신뢰/ });
+  it('keeps provisional and mixed badges visible at 200px without a 자세히 summary fallback (#4036)', async () => {
+    const resize = mountAt(200);
+    const trigger = await screen.findByRole('button', { name: '데이터 신뢰 · 일부 항목 미확인 · 잠정 · 로직 버전 혼재' });
     expect(within(trigger).queryByText('자세히')).toBeNull();
     expect(within(trigger).getByText('잠정')).toBeTruthy();
-  });
-  it.each([[383, true], [384, false]])('a full line needing 384px against %ipx collapses=%s (result count and gaps are subtracted)', async (statusWidth, collapsed) => {
-    mountAt({ statusWidth, probeWidth: 300 });
-    const trigger = await screen.findByRole('button', { name: /데이터 신뢰/ });
-    expect(!!within(trigger).queryByText('자세히')).toBe(collapsed);
-  });
-  it('different full contents need different widths, and the choice follows both the line and the content', async () => {
-    const resize = mountAt({ statusWidth: 500, probeWidth: 300 });
-    const trigger = await screen.findByRole('button', { name: /데이터 신뢰/ });
-    expect(within(trigger).queryByText('자세히')).toBeNull();
-    resize({ probeWidth: 460 }); // longer content in the same line
-    expect(await screen.findByText('자세히')).toBeTruthy();
-    resize({ statusWidth: 700 }); // wide again
-    expect(screen.queryByText('자세히')).toBeNull();
-    resize({ statusWidth: 380, probeWidth: 300 }); // narrow again
-    expect(screen.queryByText('자세히')).toBeTruthy();
-  });
-  it('with a filter line sharing the result line, the trust summary fits against what the filter block leaves (F4)', async () => {
-    const withFilter: PlatformDataTableProps<Row>['columns'] = [{ ...itemAt(columns, 0), filter: { kind: 'text' as const } }, ...columns.slice(1)];
-    restore = stubCompactTableGeometry(800);
-    const w = (target: Element) => (target as HTMLElement).hasAttribute('data-table-status-line') ? 700
-      : (target as HTMLElement).hasAttribute('data-trust-probe') ? 300
-        : target.parentElement?.hasAttribute('data-table-status-line') ? 60 : 800;
-    vi.stubGlobal('ResizeObserver', class { constructor(private cb: ResizeObserverCallback) {} observe(target: Element) { this.cb([{ target, contentRect: { width: w(target), height: 100 } } as ResizeObserverEntry], this as unknown as ResizeObserver); } unobserve() {} disconnect() {} });
-    vi.stubGlobal('localStorage', storage);
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PlatformDataTable title="T" ariaLabel="table" columns={withFilter} getRowId={r => r.id} loadPage={trusted} filterKey="f" preferenceKey="trust-table-f" pageSize={25} height={200} /></PlatformProvider></I18nProvider>);
-    // 300 + 16 + 60 + 8 = 384 fits 700, but not 700 - 320 - 8 = 372 left beside the filter block.
-    const trigger = await screen.findByRole('button', { name: /데이터 신뢰/ });
-    expect(within(trigger).getByText('자세히')).toBeTruthy();
-  });
-  it('the measuring probe is hidden from assistive tech and focus, and is not the shown text', async () => {
-    mountAt({ statusWidth: 400, probeWidth: 450 });
-    await screen.findByRole('button', { name: /데이터 신뢰/ });
-    const probe = document.querySelector('[data-trust-probe]')!;
-    expect(probe.closest('[aria-hidden="true"]')).toBeTruthy();
-    expect(probe.querySelector('button, a, [tabindex]')).toBeNull();
+    expect(within(trigger).getByText('로직 버전 혼재')).toBeTruthy();
+    expect(trigger).toHaveClass('flex-wrap', 'max-w-full');
+    expect(trigger.querySelector('svg.lucide-database')).not.toBeNull();
+    expect(document.querySelector('[data-trust-probe]')).toBeNull();
     expect(screen.getAllByRole('button', { name: /데이터 신뢰/ })).toHaveLength(1);
+    fireEvent.click(trigger);
+    expect(await screen.findByText('원천 로직 버전')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    resize(700);
+    expect(within(trigger).getByText('잠정')).toBeTruthy();
+    expect(within(trigger).getByText('로직 버전 혼재')).toBeTruthy();
+  });
+  it('keeps a confirmed warning label and badges wrapping cleanly at 200px (#4036)', async () => {
+    const confirmed = async (): Promise<ApiResponse<PageResult<Row>>> => ({
+      outcome: 'ok',
+      data: { rows: [{ id: 'r1', a: 'x', b: 'y' }], total: 1 },
+      assessments: [{ kind: 'coverage', state: 'confirmed', statusSource: 'fixture', observedAt: '2026-10-16T09:00:00+09:00' }],
+      trust: { updatedAt: '2026-10-16T09:00:00+09:00', dataThrough: null, coverage: 0.72, source: 'fixture', provisional: true, sourceLogicVersions: ['v1', 'v2'] },
+      correlationId: 'c',
+    });
+    mountAt(200, confirmed);
+    const trigger = await screen.findByRole('button', { name: '데이터 신뢰 · 일부 데이터 빠짐 · 잠정 · 로직 버전 혼재' });
+    expect(within(trigger).getByText('일부 데이터 빠짐')).toBeTruthy();
+    expect(within(trigger).getByText('잠정')).toBeTruthy();
+    expect(within(trigger).getByText('로직 버전 혼재')).toBeTruthy();
+    expect(trigger).toHaveClass('flex-wrap', 'max-w-full');
   });
 });
 

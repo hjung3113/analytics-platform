@@ -297,6 +297,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
                 ]}
                 referenceMarks={data.populationP95 === null ? undefined : [{ type: 'line', axis: 'y', kind: 'statistic', value: data.populationP95, label: `P95 ${formatMin(data.populationP95, lang)}` }]}
                 trust={response.trust}
+                assessments={response.assessments}
                 onPointClick={(x, seriesId) => {
                   if (seriesId.endsWith('-prev')) {
                     toast(m('cycleTimeDrilldownPreviousPeriodPointsAreForComparisonThe'));
@@ -329,6 +330,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
                 size="fill"
                 series={[{ id: 'hist', name: m('cycleTimeDrilldownExecutions2'), color: 'chart-blue', kind: 'bar', points: data.bins.map((item): [string, number] => [item.id, item.count]) }]}
                 trust={response.trust}
+                assessments={response.assessments}
                 selectionActions={selection => <Button size="toolbar" onClick={() => setPage({ bin: selection.from === selection.to ? selection.from : `${selection.from}..${selection.to}`, page: null })}>{m('cycleTimeDrilldownShowExecutionsInThisRange')}</Button>}
               />}
             </QueryView>
