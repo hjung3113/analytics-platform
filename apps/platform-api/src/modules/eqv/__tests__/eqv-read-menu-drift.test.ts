@@ -4,7 +4,7 @@ import * as topview from '../../../../../../menus/tools/topview/src/endpoints.js
 import * as studio from '../../../../../../menus/tools/topview-studio/src/endpoints.js';
 import { defined } from '../../../test-support/defined.js';
 import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
-import type { ClosedWire } from '../../menu-dispatch/types.js';
+import type { WireDrift } from '../../menu-dispatch/types.js';
 import { eqvContribution } from '../index.js';
 
 type Data<Spec extends { readonly _types?: { data: unknown } }> = NonNullable<Spec['_types']>['data'];
@@ -67,14 +67,8 @@ type MenuParamKey<Spec extends { readonly paramKeys: Record<string, true> }> =
 type EmptyParamId = { [Id in TypedReadId]: string extends keyof SpecById<Id>['paramKeys'] ? Id : never }[TypedReadId];
 
 it('the menu can consume the closed response shapes for every typed eqv read', () => {
-  type ActualResponses = { [Id in TypedReadId]: Read<ReadById<Id>> };
-  type ReadsWithoutOkData = {
-    [Id in TypedReadId]: [ActualResponses[Id]] extends [never] ? Id : never;
-  }[TypedReadId];
-  expectTypeOf<ReadsWithoutOkData>().toBeNever();
-
-  type ClosedResponses = { [Id in TypedReadId]: ClosedWire<Data<SpecById<Id>>, Read<ReadById<Id>>> };
-  expectTypeOf<ActualResponses>().toExtend<ClosedResponses>();
+  type Checks = { [Id in TypedReadId]: WireDrift<Data<SpecById<Id>>, Read<ReadById<Id>>> };
+  expectTypeOf<Checks>().toEqualTypeOf<Record<TypedReadId, never>>();
 });
 
 it('every typed eqv read sends no data with an empty or error outcome', () => {
