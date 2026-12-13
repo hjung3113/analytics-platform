@@ -1,11 +1,12 @@
 import { CAP, sumWeights } from '../../dock/engine/shares';
+import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { isStackRowNode, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
 import { weightFromPercent } from '../../dock/schema';
 import { validPreferred } from '../../dock/workspaceGeometry';
 import { migrate } from './migrate';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
-import { reconcileStage, singleGroup } from './stage';
+import { intentOf, reconcileStage, singleGroup } from './stage';
 import type { Ctx, RowHeightOrigin, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
 
 function declaredWeights(branch: Record<string, unknown>, count: number): number[] | undefined {
@@ -91,7 +92,10 @@ export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowH
     const { panels: _old, ...base } = repaired;
     repaired = panels ? { ...base, panels } : base;
   }
-  const next = reconcileStage(repaired, ctx, known, origin);
+  const staged = reconcileStage(repaired, ctx, known, origin);
+  // A primary that was put away while it was not primary comes back in front, not behind another tab.
+  const next = (intentOf(state, spec.primaryId)?.place.at ?? 'free') === 'free' ? staged
+    : { ...staged, layout: activate(staged.layout, spec.primaryId) };
   if (!next.maximized || next.layout === state.layout) return next;
   const { maximized: _snapshot, ...normal } = next;
   return normal;

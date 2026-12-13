@@ -1,4 +1,4 @@
-import { locate, panelOrder, readingOrder } from '../dock/engine/tree';
+import { locate, locatePanel, panelOrder, readingOrder } from '../dock/engine/tree';
 import { usePublishAnalysisWorkspace } from '../chart/NextAnalysisBridge';
 import { ToolbarAnalysisPanelAdd } from '../chart/NextAnalysisItems';
 import { useCompactPageDensity } from '../pageDensity';
@@ -360,7 +360,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   const { state: storedState, edit, caps } = local;
   const panelIdentity = JSON.stringify([primaryId, spec.panelIds, away && [...away].sort(), initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight]), presets.map(preset => [preset.id, preset.layout])]);
-  const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
+  const declaration = { identity: panelIdentity, ids: spec.panelIds, primaryId, defaultLayoutRevision };
   const [seenPanels, setSeenPanels] = useState(declaration);
   const removedSeq = validRemovedSeq(removedPanels);
   const [seenRemovedSeq, setSeenRemovedSeq] = useState<number | null>(() => removedSeq);
@@ -432,6 +432,10 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
       setSession({ ...session, opened: { ...session.opened, state } });
     } else if (declarationChanged) {
       reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx);
+      // A new current result that was not on screen arrives in front (layout 12.8). One already there keeps the user's tab.
+      if (seenPanels.primaryId !== primaryId && !locatePanel(afterDeletes.state.layout, primaryId)) {
+        reconciled = applyWorkspaceCommands(reconciled, [{ type: 'activate', panelId: primaryId }], ctx);
+      }
     }
     const deletedChange = afterDeletes.state !== storedState;
     const memoryDeleteWrite = deletedChange && (edit !== null || session.opened.hasStoredState);
