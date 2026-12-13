@@ -96,7 +96,7 @@ describe('Frame stack and area options (#2737)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mount({ stackMode: 'percent', reaggregation: 'sum', series: [{ ...itemAt(series, 0), points: [['EQ1 · PM1', -3]] }, itemAt(series, 1)] });
     await screen.findByRole('img');
-    expect(plottedSeries()[0]).toMatchObject({ stack: 'total', data: [-3] });
+    expect(plottedSeries()[0]).toMatchObject({ stack: 'total', data: [{ value: -3 }] });
     expect(plot.option?.xAxis).toMatchObject({ min: undefined, name: 's' });
     expect(screen.getByText('음수 값이 있어 원래 값으로 쌓아 표시함').closest('[data-chart-notes]')).toBeVisible();
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/percent.*negative/i));

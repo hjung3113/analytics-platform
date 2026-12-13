@@ -1,5 +1,6 @@
 import type { TimelineLane, TimelineSegment } from './LaneTimeline';
 import { isThemeColorToken, type ThemeColorToken } from '@ap/ui/theme';
+import { CHART_MARKS, timelineCorners } from './chartMarks';
 import { itemAt, lastAt } from '../itemAt';
 
 export const GUTTER = 112;
@@ -25,6 +26,7 @@ export type LaneColumns = {
   count: number; segments: TimelineSegment[];
   start: Float64Array; end: Float64Array; depth: IntColumn; color: IntColumn; flags: Uint8Array; rank: IntColumn;
   index?: LaneIndex;
+  edges?: Map<number, { starts: Set<number>; ends: Set<number> }>;
 };
 export type LaneItem = { segment: TimelineSegment; laneIndex: number; index: number };
 export type LaneRect = LaneItem & { x: number; y: number; width: number; height: number; offset: number };
@@ -200,6 +202,27 @@ function geometry(model: LaneModel, o: number, laneIndexValue: number, view: [nu
 }
 /** `geometry` for callers outside this file; the returned object is shared scratch, valid until the next call. */
 export const laneGeometry = geometry;
+/** Round only visible free edges. Build the time-edge index lazily, after the first mark wide enough to round. */
+export function laneMarkCorners(cols: LaneColumns, offset: number, view: [number, number], width: number, height: number) {
+  if (Math.min(width, height) < CHART_MARKS.timelineRadius * 2) return undefined;
+  if (!cols.edges) {
+    cols.edges = new Map();
+    for (let i = 0; i < cols.count; i++) {
+      const start = itemAt(cols.start, i); const end = itemAt(cols.end, i);
+      if (start === end) continue;
+      const depth = itemAt(cols.depth, i);
+      const edges = cols.edges.get(depth) ?? { starts: new Set<number>(), ends: new Set<number>() };
+      edges.starts.add(start); edges.ends.add(end); cols.edges.set(depth, edges);
+    }
+  }
+  const edges = cols.edges.get(itemAt(cols.depth, offset));
+  const start = itemAt(cols.start, offset); const end = itemAt(cols.end, offset);
+  const flags = itemAt(cols.flags, offset);
+  return timelineCorners(width, height, {
+    start: start >= view[0] && !(flags & FLAG_ORPHAN) && !edges?.ends.has(start),
+    end: end <= view[1] && !(flags & FLAG_OPEN) && !edges?.starts.has(end),
+  });
+}
 export function visibleLanes(model: LaneModel, height: number, scroll: number) {
   return [Math.max(0, Math.floor(scroll / ROW_HEIGHT)), Math.min(model.lanes.length, Math.ceil((scroll + height) / ROW_HEIGHT))] as const;
 }

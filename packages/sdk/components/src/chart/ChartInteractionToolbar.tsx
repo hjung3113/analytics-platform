@@ -202,7 +202,7 @@ export function useChartGestureHint({ point, additive = true, drill, range = fal
   return gestures.join(' · ');
 }
 
-export function ChartGestureHint(options: GestureOptions) {
+export function ChartGestureHint({ compact, ...options }: GestureOptions & { compact: boolean }) {
   const hint = useChartGestureHint(options);
-  return !!hint && <p className="shrink-0 px-2 py-0.5 text-xs text-text-secondary break-keep">{hint}</p>;
+  return !!hint && <p className={cn('shrink-0 py-0.5 text-xs text-text-secondary break-keep', compact ? 'px-2' : 'px-4')}>{hint}</p>;
 }

@@ -97,3 +97,24 @@ it('updates the unit in a drawn Top N row label', async () => {
   const [series] = lastDrawing().series;
   expect(series?.label.formatter({ data: itemAt(series?.data, 0) })).toBe('3 s');
 });
+
+it('rounds donut slices without padding the slice angles or changing tiny values', async () => {
+  await mountDrawing(chart({ kind: 'donut', slices: [{ id: 'a', label: 'A', value: 999 }, { id: 'b', label: 'B', value: 1 }] }));
+  expect(probe.options.at(-1)).toMatchObject({
+    series: [{ type: 'pie', itemStyle: { borderRadius: 2 }, data: [{ value: 999 }, { value: 1 }] }],
+  });
+  expect(probe.options.at(-1)).not.toMatchObject({ series: [{ padAngle: expect.any(Number) }] });
+});
+
+it('gives fill swatches rounded corners', async () => {
+  await mountDrawing(chart(donut()));
+  const swatch = screen.getByText('A · 3 ms · 100%').querySelector('span[aria-hidden]');
+  expect(swatch).toHaveStyle({ borderRadius: '2px' });
+});
+
+it('aligns the Top N gesture helper with the regular card title padding', async () => {
+  await mountDrawing(chart(topN, { hold: false }));
+  const card = screen.getByRole('region', { name: 'Plot' });
+  const helper = Array.from(card.querySelectorAll('p')).find(node => node.classList.contains('break-keep'));
+  expect(helper).toHaveClass('px-4');
+});

@@ -1,11 +1,12 @@
 import { isThemeColorToken, readColorToken, type ThemeColorToken } from '@ap/ui/theme';
+import { itemAt } from '../itemAt';
 import type { LaneTimelineProps } from './LaneTimeline';
 import { drawOverlays, resolveOverlays, type ResolvedOverlays, type ValidOverlay } from './laneTimelineOverlays';
 import { clampView, densityBins, GUTTER, HEADER_HEIGHT, hitTest, laneDiagnostic, laneTickLabel, niceTicks, RectBuffer, ROW_HEIGHT, segmentRect, segmentText, type LaneModel } from './laneTimelineGeometry';
 import { createLaneStyle, paintFrame, type LaneStyle } from './laneTimelineLod';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from './useRangeBrush';
-import { laneRowInset } from './laneTimelineModel';
-import { CHART_MARKS, paintRangeBand } from './chartMarks';
+import { laneMarkCorners, laneRowInset } from './laneTimelineModel';
+import { CHART_MARKS, strokeTimelineRect, timelineRowInset, paintRangeBand } from './chartMarks';
 
 /** Everything the renderer reads from React. `update()` takes the same fields (without the elements) on every render. */
 export type RendererState = {
@@ -68,7 +69,7 @@ export function createLaneRenderer(input: RendererInput) {
   // Overlay references (lane rows, segment ids) are resolved when the overlays or the model change, not per frame.
   let overlayCache: { overlays: readonly ValidOverlay[]; model: LaneModel; resolved: ResolvedOverlays } | null = null;
   function resolvedOverlays() {
-    if (!overlayCache || overlayCache.overlays !== overlays || overlayCache.model !== model) overlayCache = { overlays, model, resolved: resolveOverlays(overlays, model) };
+    if (!overlayCache || overlayCache.overlays !== overlays || overlayCache.model !== sourceModel) overlayCache = { overlays, model: sourceModel, resolved: resolveOverlays(overlays, sourceModel) };
     return overlayCache.resolved;
   }
   const buf = new RectBuffer();
@@ -106,8 +107,8 @@ export function createLaneRenderer(input: RendererInput) {
     const header = setup(axis, HEADER_HEIGHT); const ctx = setup(canvas, height);
     const computed = getComputedStyle(root);
     // Resolve the pixel spacing token once per draw. Leave the scroll and label pitch at 24px.
-    const gap = props.separateRows ? Number.parseFloat(computed.getPropertyValue('--spacing-4')) : 0;
-    const rowInset = Number.isFinite(gap) && gap > 0 ? laneRowInset(0, gap / 2) : 0;
+    const customGap = props.separateRows ? Number.parseFloat(computed.getPropertyValue('--spacing-4')) : NaN;
+    const rowInset = Number.isFinite(customGap) && customGap > 0 ? laneRowInset(0, customGap / 2) : timelineRowInset(ROW_HEIGHT);
     if (rowInset !== (model.rowInset ?? 0)) {
       model = { ...sourceModel, rowInset };
       styleCache = null;
@@ -143,7 +144,7 @@ export function createLaneRenderer(input: RendererInput) {
     const plotWidth = width - GUTTER;
     if (overlays.length) {
       const computed = getComputedStyle(root);
-      drawOverlays(top, resolvedOverlays(), { model, view, width, height, scroll: scroll.scrollTop, resolve: color, font: `${computed.fontSize || '12px'} ${computed.fontFamily || 'sans-serif'}` });
+      drawOverlays(top, resolvedOverlays(), { model, lodLanes, annotationInset: props.separateRows ? model.rowInset : 0, view, width, height, scroll: scroll.scrollTop, resolve: color, font: `${computed.fontSize || '12px'} ${computed.fontFamily || 'sans-serif'}` });
     }
     const band = brushDraft ?? brush?.range;
     if (band) {
@@ -158,7 +159,9 @@ export function createLaneRenderer(input: RendererInput) {
     const rect = segmentRect(model, item.index, view, width, height, scroll.scrollTop);
     if (!rect) return;
     top.save(); top.beginPath(); top.rect(GUTTER, 0, plotWidth, height); top.clip();
-    top.strokeStyle = color('chart-selection-outline'); top.lineWidth = CHART_MARKS.rangeOutlineWidth; top.strokeRect(rect.x + 1, rect.y + 1, Math.max(0, rect.width - 2), Math.max(0, rect.height - 2));
+    top.strokeStyle = color('chart-selection-outline'); top.lineWidth = CHART_MARKS.rangeOutlineWidth; const corners = lodLanes.has(rect.laneIndex) || typeof top.roundRect !== 'function' ? undefined
+      : laneMarkCorners(itemAt(model.cols, rect.laneIndex), rect.offset, view, rect.width, rect.height);
+    strokeTimelineRect(top, rect.x, rect.y, rect.width, rect.height, CHART_MARKS.rangeOutlineWidth / 2, corners);
     top.restore();
   }
   function invalidateHover() { tooltip.hidden = true; }

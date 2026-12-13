@@ -1,5 +1,6 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { fillVisibleRects, FLAG_NEUTRAL, FLAG_OPEN, FLAG_ORPHAN, GUTTER, laneGeometry, laneRowInset, laneWindow, MIN_WIDTH, ROW_HEIGHT, visibleLanes, type LaneModel, type RectBuffer } from './laneTimelineModel';
+import { fillVisibleRects, FLAG_NEUTRAL, FLAG_OPEN, FLAG_ORPHAN, GUTTER, laneGeometry, laneMarkCorners, laneRowInset, laneWindow, MIN_WIDTH, ROW_HEIGHT, visibleLanes, type LaneModel, type RectBuffer } from './laneTimelineModel';
+import { fillTimelineRect, strokeTimelineRect } from './chartMarks';
 import { outlineStyle } from './laneTimelineGeometry';
 import { itemAt } from '../itemAt';
 
@@ -42,14 +43,15 @@ function colorIdAt(style: LaneStyle, laneIndex: number, offset: number) {
 }
 
 /** Rank outline and semantic boundary glyphs of one rect. Shared by the exact path and the winners of LOD runs. */
-function decorate(ctx: CanvasRenderingContext2D, style: LaneStyle, laneIndex: number, o: number, x: number, y: number, w: number, h: number, skipEmpty = false) {
+const SKIP_EMPTY_OUTLINE = { enabled: true };
+function decorate(ctx: CanvasRenderingContext2D, style: LaneStyle, laneIndex: number, o: number, x: number, y: number, w: number, h: number, skipEmpty?: { enabled: boolean }, corners?: number[]) {
   const cols = itemAt(style.model.cols, laneIndex); const flags = itemAt(cols.flags, o);
   const outline = itemAt(style.rankOutline, itemAt(cols.rank, o));
   const borderWidth = Math.min(outline.width, w, h);
   // LOD only: a rect with nothing to stroke leaves no mark, so its canvas state changes are skipped (the exact path keeps them for an identical op sequence).
-  if (skipEmpty && !borderWidth && !(flags & (FLAG_ORPHAN | FLAG_OPEN))) return;
+  if (skipEmpty?.enabled && !borderWidth && !(flags & (FLAG_ORPHAN | FLAG_OPEN))) return;
   ctx.lineWidth = borderWidth; ctx.globalAlpha = outline.alpha; ctx.setLineDash(outline.dash); ctx.strokeStyle = style.borderStrong;
-  if (borderWidth) ctx.strokeRect(x + borderWidth / 2, y + borderWidth / 2, Math.max(0, w - borderWidth), Math.max(0, h - borderWidth));
+  if (borderWidth) strokeTimelineRect(ctx, x, y, w, h, borderWidth / 2, corners);
   ctx.globalAlpha = 1; ctx.setLineDash([]);
   // Semantic boundaries are glyphs on the visible rect, even when its time edge is clipped.
   ctx.strokeStyle = style.textPrimary; ctx.lineWidth = 1.5;
@@ -60,11 +62,13 @@ function decorate(ctx: CanvasRenderingContext2D, style: LaneStyle, laneIndex: nu
     ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(x + w - 1, y); ctx.lineTo(x + w - 1, y + h); ctx.stroke(); ctx.setLineDash([]);
   }
 }
-function paintExact(ctx: CanvasRenderingContext2D, style: LaneStyle, buf: RectBuffer, i: number) {
+function paintExact(ctx: CanvasRenderingContext2D, style: LaneStyle, buf: RectBuffer, i: number, view: [number, number]) {
   const lane = itemAt(buf.laneIndex, i); const o = itemAt(buf.offset, i);
   ctx.fillStyle = itemAt(style.fills, colorIdAt(style, lane, o));
-  ctx.fillRect(itemAt(buf.x, i), itemAt(buf.y, i), itemAt(buf.width, i), itemAt(buf.height, i));
-  decorate(ctx, style, lane, o, itemAt(buf.x, i), itemAt(buf.y, i), itemAt(buf.width, i), itemAt(buf.height, i));
+  const x = itemAt(buf.x, i); const y = itemAt(buf.y, i); const w = itemAt(buf.width, i); const h = itemAt(buf.height, i);
+  const corners = typeof ctx.roundRect === 'function' ? laneMarkCorners(itemAt(style.model.cols, lane), o, view, w, h) : undefined;
+  fillTimelineRect(ctx, x, y, w, h, corners);
+  decorate(ctx, style, lane, o, x, y, w, h, undefined, corners);
 }
 
 /** One depth of the LOD lanes: fills as runs per colour id (colours in first-seen order), and the decorations of the winning rects.
@@ -119,17 +123,17 @@ export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, fram
     for (let k = 0; k < deco.length; k += 4) {
       const lane = itemAt(deco, k); const o = itemAt(deco, k + 1); const from = itemAt(deco, k + 2); const to = itemAt(deco, k + 3);
       const g = laneGeometry(model, o, lane, frame.view, frame.width, plot, frame.scroll);
-      if (from < 0) { decorate(ctx, style, lane, o, g.x, g.y, g.width, g.height, true); continue; }
+      if (from < 0) { decorate(ctx, style, lane, o, g.x, g.y, g.width, g.height, SKIP_EMPTY_OUTLINE); continue; }
       ctx.save(); ctx.beginPath();
       for (let r = from; r < to; r += 2) ctx.rect(itemAt(clips, r), 0, itemAt(clips, r + 1) - itemAt(clips, r), height);
-      ctx.clip(); decorate(ctx, style, lane, o, g.x, g.y, g.width, g.height, true); ctx.restore();
+      ctx.clip(); decorate(ctx, style, lane, o, g.x, g.y, g.width, g.height, SKIP_EMPTY_OUTLINE); ctx.restore();
     }
   };
   for (let i = 0; i < count;) {
     const depth = depthAt(i); let j = i + 1;
     while (j < count && depthAt(j) === depth) j++;
     while (nextLod < lodDepths.length && itemAt(lodDepths, nextLod) < depth) flush(itemAt(lodDepths, nextLod++));
-    for (let k = i; k < j; k++) paintExact(ctx, style, buf, k);
+    for (let k = i; k < j; k++) paintExact(ctx, style, buf, k, frame.view);
     if (nextLod < lodDepths.length && itemAt(lodDepths, nextLod) === depth) flush(itemAt(lodDepths, nextLod++));
     i = j;
   }

@@ -47,9 +47,9 @@ describe('chart theme defaults (#2725)', () => {
 
 describe('frame marks (#2725)', () => {
   const radius = (extra: object) => frame([series('a', 'bar'), series('b', 'bar')], extra).series.find(s => s.id === 'a')!.itemStyle!.borderRadius;
-  it('rounds the value end of a bar: top on vertical, right on horizontal, none when stacked', () => {
-    expect(radius({})).toEqual([2, 2, 0, 0]);
-    expect(radius({ horizontal: true, rowPitch: 26 })).toEqual([0, 2, 2, 0]);
+  it('rounds the value end of a bar: top on vertical, right on horizontal, square stack joins', () => {
+    expect(radius({})).toEqual([3, 3, 0, 0]);
+    expect(radius({ horizontal: true, rowPitch: 26 })).toEqual([0, 3, 3, 0]);
     expect(radius({ stacked: true })).toBe(0);
   });
   it('fills the area under the only solid line, never under several lines, a dashed one or one beside bars', () => {
@@ -88,4 +88,32 @@ describe('axis break and heights (#2725)', () => {
     expect(['compact', 'hero', 'fill'].map(size => analysisChartHeight(size as 'compact', CHART_HEIGHTS.regular))).toEqual([200, 360, 320]);
     expect([CHART_HEIGHTS.regularFrame, CHART_HEIGHTS.regular, CHART_HEIGHTS.rowPitch]).toEqual([260, 280, 28]);
   });
+});
+
+it.each([
+  { horizontal: false, positive: [3, 3, 0, 0], negative: [0, 0, 3, 3] },
+  { horizontal: true, positive: [0, 3, 3, 0], negative: [3, 0, 0, 3] },
+])('rounds only signed exposed ends of stacked bars ($horizontal)', ({ horizontal, positive, negative }) => {
+  const a = series('a', 'bar', { points: [['R1', 5], ['R2', -7], ['R3', 3]] });
+  const b = series('b', 'bar', { points: [['R1', 3], ['R2', -2], ['R3', 0]] });
+  const option = frame([a, b], { horizontal, stacked: true }) as unknown as {
+    series: { itemStyle: { borderRadius: number | number[] }; data: (number | { value: number; itemStyle: { borderRadius?: number[] } })[] }[];
+  };
+  const radii = ({ data, itemStyle }: typeof option.series[number]) => data.map(point =>
+    typeof point === 'number' ? point && itemStyle.borderRadius : point.itemStyle?.borderRadius ?? itemStyle.borderRadius);
+  expect(radii(itemAt(option.series, 0))).toEqual([0, 0, positive]);
+  expect(radii(itemAt(option.series, 1))).toEqual([positive, negative, 0]);
+});
+
+it('puts the category axis at the plot edge on mixed-sign bars', () => {
+  const bars = series('a', 'bar', { points: [['R1', -1], ['R2', 1]] });
+  resolved(frame([bars]), model => {
+    expect(model.getComponent('xAxis', 0).get(['axisLine', 'onZero'])).toBe(false);
+  });
+});
+
+it('reserves room for a vertical bar unit and leaves the legend outside the plot', () => {
+  const option = frame([series('a', 'bar')]) as unknown as { grid: { top: number }; yAxis: { name: string } };
+  expect(option.yAxis.name).toBe('s');
+  expect(option.grid.top).toBeGreaterThanOrEqual(28);
 });

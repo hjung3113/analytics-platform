@@ -20,6 +20,10 @@ type Rect = { x: number; y: number; width: number; height: number };
 type NativeData = { count: () => number; getItemLayout: (n: number) => Rect; getRawIndex: (n: number) => number };
 type NativeModel = { getSeriesByIndex: (n: number) => { getData: () => NativeData } };
 const closeRect = (a: Rect, b: Rect) => { for (const key of ['x', 'y', 'width', 'height'] as const) expect(a[key], key).toBeCloseTo(b[key], 5); };
+const pathBounds = (markup: string) => {
+  const Path = echarts.graphic.extendPath(markup.match(/ d="([^"]+)"/)![1]!, {});
+  return new Path().getBoundingRect();
+};
 
 /** A test read of a value its own fixture guarantees; fails loudly instead of continuing with `undefined`. */
 function defined<T>(value: T | undefined): T {
@@ -27,7 +31,7 @@ function defined<T>(value: T | undefined): T {
   return value;
 }
 
-it('preserves the legacy time stacked-bar option and status rendering with shared typography', () => {
+it('pins the time stacked-bar option and rounded status outlines with shared typography', () => {
   const times = ['2026-11-16T00:00:00', '2026-11-16T01:00:00', '2026-11-16T02:00:00'];
   const displayed: ChartSeries[] = [
     { id: 'a', name: 'A', color: 'chart-blue', kind: 'bar', points: [[itemAt(times, 0), 2], [itemAt(times, 1), 4]] },
@@ -37,9 +41,8 @@ it('preserves the legacy time stacked-bar option and status rendering with share
   const rings = (option.series as CustomSeriesOption[]).filter(s => s.type === 'custom' && s.z === 3);
   const rendered = rings.map(({ data, renderItem }) => (data as number[][]).map(row =>
     (renderItem as (params: unknown, api: unknown) => unknown)({}, { value: (d: number) => row[d], coord: ([x, y]: [number, number]) => [x / 3_600_000, y * 20], barLayout: () => undefined, size: () => [20, 20] })));
-  // #2726 changes only the status and reference mark font sizes in this baseline; #3462 adds `yAxis.axisLabel.hideOverlap`; #3496 adds
-  // `tooltip.extraCssText` (the hash with only that key removed is the former pin).
-  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('cd55ba34887ff4513718fe9aa3cb171a91c1239bc13e1336fc999b5d7a7581cc');
+  // #4131 moves the unit above the plot and rounds the exposed ends of the bars and their status outlines.
+  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('60c2aeec43eb3da4087f508e9c78d921d50a6616053170971f1fc4640b37ba77');
 });
 
 it('adds a dashed emphasis around only the matching status bar', () => {
@@ -274,8 +277,7 @@ it.each([{ stacked: false, count: 6 }, { stacked: true, count: 2 }])('keeps time
     expect(dashed).toHaveLength(count);
     for (const [index, series] of displayed.entries()) {
       const raw = model.getSeriesByIndex(option.series.findIndex(s => s.id === series.id)).getData().getItemLayout(0);
-      // zrender emits a starting point followed by relative horizontal and vertical edges.
-      const [, left = NaN, top = NaN, width = NaN, height = NaN] = dashed[index]?.match(/ d="M(-?[\d.]+) (-?[\d.]+)l([\d.]+) 0l0 ([\d.]+)/)?.map(Number) ?? [];
+      const { x: left, y: top, width, height } = pathBounds(itemAt(dashed, index));
       expect(left).toBeCloseTo(raw.x + 1, 0);
       expect(left + width).toBeCloseTo(raw.x + raw.width - 1, 0);
       expect(top).toBeCloseTo(Math.min(raw.y, raw.y + raw.height) + 1, 0);
@@ -301,7 +303,7 @@ it('aligns a time bar outline with the native stack when timestamps differ by se
     const paths = chart.renderToSVGString().match(/<path[^>]*>/g) ?? [];
     const dashed = paths.filter(path => path.includes(`stroke="${selection}"`) && path.includes('stroke-dasharray='));
     expect(dashed).toHaveLength(1);
-    const [, left = NaN, top = NaN, width = NaN, height = NaN] = dashed[0]?.match(/ d="M(-?[\d.]+) (-?[\d.]+)l([\d.]+) 0l0 ([\d.]+)/)?.map(Number) ?? [];
+    const { x: left, y: top, width, height } = pathBounds(itemAt(dashed, 0));
     expect(left).toBeCloseTo(raw.x + 1, 0);
     expect(left + width).toBeCloseTo(raw.x + raw.width - 1, 0);
     expect(top).toBeCloseTo(Math.min(raw.y, raw.y + raw.height) + 1, 0);

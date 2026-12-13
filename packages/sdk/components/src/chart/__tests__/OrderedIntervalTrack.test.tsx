@@ -229,7 +229,7 @@ it('draws only viewport lanes and scrolls without creating per-item DOM', () => 
     label: lane.label,
   }));
   mount({ lanes: manyLanes, items: manyItems, height: 48 });
-  expect(context.fillRect.mock.calls.filter((call) => call[3] === 24)).toHaveLength(2);
+  expect(context.fillRect.mock.calls.filter((call) => Math.abs(Number(call[3]) - 21.6) < 0.001)).toHaveLength(2);
   expect(context.fillText).toHaveBeenCalledWith('Row 0', 8, 16, 96);
   expect(context.fillText.mock.calls.some((call) => call[0] === 'Row 39')).toBe(false);
   context.fillRect.mockClear();
@@ -237,7 +237,7 @@ it('draws only viewport lanes and scrolls without creating per-item DOM', () => 
   if (!scroll) throw new Error('Missing chart scroll viewport');
   scroll.scrollTop = 888;
   fireEvent.scroll(scroll);
-  expect(context.fillRect.mock.calls.filter((call) => call[3] === 24)).toHaveLength(2);
+  expect(context.fillRect.mock.calls.filter((call) => Math.abs(Number(call[3]) - 21.6) < 0.001)).toHaveLength(2);
   expect(document.querySelectorAll('canvas')).toHaveLength(2);
 });
 it('merges dense points into the axis row and reveals state-coloured points after zoom', () => {
@@ -646,14 +646,14 @@ it.each([1, 9, 10, 30])(
     const x = 112 + (20 / 100) * 488;
     if (width >= 10) {
       expect(halos).toEqual([
-        { color: 'rgb(255,255,255)', width: 2, rect: [x + 3, 3, width - 6, 18] },
+        { color: 'rgb(255,255,255)', width: 2, rect: [x + 3, expect.closeTo(4.2), width - 6, expect.closeTo(15.6)] },
       ]);
-      expect(outline?.rect).toEqual([x + 1, 1, width - 2, 22]);
+      expect(outline?.rect).toEqual([x + 1, expect.closeTo(2.2), width - 2, expect.closeTo(19.6)]);
     } else {
       expect(halos).toHaveLength(0);
       expect(Number(outline?.rect[2])).toBeGreaterThanOrEqual(6);
-      expect(outline?.rect[1]).toBe(1);
-      expect(outline?.rect[3]).toBe(22);
+      expect(outline?.rect[1]).toBeCloseTo(2.2);
+      expect(outline?.rect[3]).toBeCloseTo(19.6);
     }
   },
 );
@@ -865,4 +865,23 @@ it('compares raw marker labels against the kind label while handling blank label
     (span) => span.textContent,
   );
   expect(captionLines).toEqual(expected);
+});
+
+it('paints a fitting unreceived label inside the shaded plot and leaves narrow ranges in the alternative', () => {
+  mount({
+    partialGaps: [{ orderStart: 60, orderEnd: 80 }, { orderStart: 95, orderEnd: 96 }],
+    markers: [{ order: 60, kind: 'inversion', label: 'Axis annotation' }],
+    timeLabels: true,
+  });
+  expect(context.fillText.mock.calls.filter(call => call[0] === '미수신')).toEqual([['미수신', 408.8, 64]]);
+  expect(document.querySelector('output')).toHaveTextContent('미수신: 95–96');
+});
+
+it('insets sequence marks vertically without changing touching order coordinates', () => {
+  mount({ items: [
+    { ...items[0], orderStart: 0, orderEnd: 50 },
+    { ...items[1], orderStart: 50, orderEnd: 100 },
+  ] });
+  expect(context.fillRect).toHaveBeenCalledWith(112, expect.closeTo(1.2), 244, expect.closeTo(21.6));
+  expect(context.fillRect).toHaveBeenCalledWith(356, expect.closeTo(1.2), 244, expect.closeTo(21.6));
 });

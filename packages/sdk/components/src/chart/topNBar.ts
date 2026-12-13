@@ -69,9 +69,9 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
         xAxis: { type: 'value', min: Math.min(0, ...xReferences),
           ...(xReferences.length ? { max: (extent: { max: number }) => Math.max(extent.max, ...xReferences) } : {}),
-          axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, ...fittedLabel }, splitLine: theme.splitLine, ...fittedTicks },
-        yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, width: ROW_LABEL_WIDTH, overflow: 'truncate', interval: 0 } },
-        series: [{ type: 'bar', itemStyle: { borderRadius: barRadius(true) }, ...referenceMarkOptions(theme, spec.referenceMarks),
+          axisLine: { show: false }, axisLabel: { ...theme.axisLabel, ...fittedLabel }, splitLine: theme.splitLine, ...fittedTicks },
+        yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: { ...theme.axisLine, onZero: false }, axisLabel: { ...theme.axisLabel, width: ROW_LABEL_WIDTH, overflow: 'truncate', interval: 0 } },
+        series: [{ type: 'bar', itemStyle: { borderRadius: barRadius(true, 1) }, ...referenceMarkOptions(theme, spec.referenceMarks),
           label: { show: true, position: 'insideRight', formatter: ({ data }: { data?: { labelText: string } }) => data?.labelText ?? '' },
           data: rows.map((row, index) => ({
             value: row.value, labelText: itemAt(itemAt(tableValues, index), 1), label: insideLabel(row.color),
