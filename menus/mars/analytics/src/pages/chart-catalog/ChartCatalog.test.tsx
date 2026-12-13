@@ -50,7 +50,11 @@ const firstDraw = () => waitFor(() => {
   const engines = [...canvas.handlers.keys()];
   expect(screen.getAllByRole('img').every(plot => engines.some(element => plot.contains(element)))).toBe(true);
 });
-const chartFooter = () => [...document.querySelectorAll('footer')].find(node => node.textContent?.includes('합성 데이터'));
+function openChartTrust() {
+  const button = document.querySelector<HTMLButtonElement>('footer button[aria-label^="데이터 신뢰"]')!;
+  fireEvent.click(button);
+  return screen.getByRole('dialog');
+}
 beforeEach(() => { Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView }); scrollIntoView.mockClear(); vi.stubGlobal('localStorage', memoryStorage()); query.mockClear(); canvas.init.mockClear(); canvas.dispose.mockClear(); canvas.options.length = 0; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -446,24 +450,29 @@ describe('chart catalog route and lifetime', () => {
     vi.stubEnv('TZ', 'America/Los_Angeles');
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-19T00:00:00Z'));
     const updatedAt = '2026-11-08T09:00:00+09:00';
-    query.mockResolvedValueOnce({ outcome: 'ok', data: fixture, assessments: [{ kind: 'collection', state: 'confirmed' }, { kind: 'coverage', state: 'confirmed' }], trust: { updatedAt, dataThrough: null, coverage: 1, provisional: false, source: 'Synthetic' }, correlationId: 'footer' } as never);
+    query.mockResolvedValueOnce({ outcome: 'ok', data: fixture, assessments: [{ kind: 'collection', state: 'confirmed' }, { kind: 'coverage', state: 'confirmed' }], trust: { updatedAt, dataThrough: null, coverage: 1, provisional: true, sourceLogicVersions: ['v1', 'v2'], source: 'Synthetic' }, correlationId: 'footer' } as never);
     mount('line');
     await screen.findByRole('img');
-    const footer = chartFooter();
-    expect(footer?.textContent).toContain('갱신: 11월 7일 16:00');
-    expect(footer?.textContent).not.toContain(formatWallClock('2026-09-26T09:00:00'));
+    const details = openChartTrust();
+    const footer = document.querySelector('footer')!;
+    expect(footer.textContent).toContain('일부 데이터 빠짐 외 1건');
+    expect(footer.textContent).toContain('잠정');
+    expect(footer.textContent).toContain('로직 버전 혼재');
+    expect(footer.textContent).not.toContain('11월 7일 16:00');
+    expect(details.textContent).toContain('11월 7일 16:00');
+    expect(details.textContent).not.toContain(formatWallClock('2026-09-26T09:00:00'));
   });
 
   it('uses an em dash for an invalid or absent response trust instant', async () => {
     query.mockResolvedValueOnce({ outcome: 'ok', data: fixture, assessments: [{ kind: 'collection', state: 'confirmed' }, { kind: 'coverage', state: 'confirmed' }], trust: { updatedAt: 'not-an-instant', dataThrough: null, coverage: null, provisional: false, source: 'Synthetic' }, correlationId: 'invalid-footer' } as never);
     mount('line');
     await screen.findByRole('img');
-    expect(chartFooter()?.textContent).toContain('—');
+    expect(openChartTrust().textContent).toContain('—');
     cleanup();
     query.mockResolvedValueOnce({ outcome: 'ok', data: fixture, assessments: [{ kind: 'collection', state: 'confirmed' }, { kind: 'coverage', state: 'confirmed' }], trust: null, correlationId: 'empty-footer' });
     mount('line');
     await screen.findByRole('img');
-    expect(chartFooter()?.textContent).toContain('—');
+    expect(openChartTrust().textContent).toContain('—');
   });
 });
 
@@ -523,7 +532,7 @@ it('restores sequence from the declared kind key and reflects request errors in 
   mount('sequence');
   expect((await screen.findByRole('tab', { name: /^순서 트랙/ })).getAttribute('aria-selected')).toBe('true');
   await screen.findByText('구간 불러오기 실패');
-  await waitFor(() => expect(screen.getAllByRole('button', { name: '데이터 신뢰' }).some(button => button.title.includes('확인된 이슈 1건'))).toBe(true));
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /데이터 신뢰/ }).some(button => button.title.includes('데이터 수집 누락'))).toBe(true));
   expect(new URLSearchParams(window.location.search).get('kind')).toBe('sequence');
   expect(manifests.find(menu => menu.id === 'chart-catalog')?.pageKeys).toContain('kind');
 });

@@ -88,14 +88,14 @@ it('shows the grouped cause beside retained data and names its details trigger a
 });
 
 it.each([
-  ['workspace', 'ko', 'custom', '불러오지 못함(집계 불가)', '데이터 신뢰'],
-  ['workspace', 'en', 'custom', 'Could not load (cannot aggregate)', 'Data trust'],
-  ['workspace', 'ko', 'raw', '불러오지 못함(집계 불가)', '데이터 신뢰'],
-  ['page-flow', 'ko', 'raw', '불러오지 못함(집계 불가)', '데이터 신뢰'],
-  ['page-flow', 'en', 'raw', 'Could not load (cannot aggregate)', 'Data trust'],
-  ['page-flow', 'ko', 'custom', '불러오지 못함(집계 불가)', '데이터 신뢰'],
-  ['page-flow', 'en', 'custom', 'Could not load (cannot aggregate)', 'Data trust'],
-] as const)('uses the existing footer for the whole retained cause and moves source details into Trust (%s, %s, %s)', (mode, lang, trustMode, notice, trustName) => {
+  ['workspace', 'ko', 'custom', '불러오지 못함(집계 불가)', '데이터 신뢰 · 문제 없음'],
+  ['workspace', 'en', 'custom', 'Could not load (cannot aggregate)', 'Data trust · No issue'],
+  ['workspace', 'ko', 'raw', '불러오지 못함(집계 불가)', '데이터 신뢰 · 문제 없음'],
+  ['page-flow', 'ko', 'raw', '불러오지 못함(집계 불가)', '데이터 신뢰 · 문제 없음'],
+  ['page-flow', 'en', 'raw', 'Could not load (cannot aggregate)', 'Data trust · No issue'],
+  ['page-flow', 'ko', 'custom', '불러오지 못함(집계 불가)', '데이터 신뢰 · 문제 없음'],
+  ['page-flow', 'en', 'custom', 'Could not load (cannot aggregate)', 'Data trust · No issue'],
+] as const)('uses the footer for the retained cause and keeps source details in Trust (%s, %s, %s)', (mode, lang, trustMode, notice, trustName) => {
   const storage = memoryStorage();
   storage.setItem('platform:lang', lang);
   vi.stubGlobal('localStorage', storage);
@@ -103,7 +103,6 @@ it.each([
   const customTrust = { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' };
   const footerTrust = trustMode === 'custom' ? () => customTrust : undefined;
   const expectedSource = trustMode === 'custom' ? customTrust.source : trust.source;
-  const expectedGenericSource = mode === 'workspace' && trustMode === 'custom' ? customTrust.source : trust.source;
   const okResponse: ApiResponse<unknown> = { ...response('ok'), data: 'Previous data', trust };
   const renderPanel = (q: QueryState<unknown>) => <Page compact><WorkspaceQueryHeads>
     {mode === 'workspace'
@@ -114,18 +113,16 @@ it.each([
   const { rerender } = render(renderPanel(query(okResponse)));
   const regionEl = screen.getByRole('region', { name: 'Trend' });
   const body = regionEl.querySelector('[aria-busy]')!;
-  const footer = regionEl.querySelector('footer')!;
   const baselineChildren = body.children.length;
-  expect(footer.firstElementChild).toHaveClass('truncate');
-  expect(footer.firstElementChild).toHaveTextContent(expectedSource);
-  const baselineFooter = footer.innerHTML;
+  expect(regionEl.textContent).not.toMatch(/panel-source|mart\.productivity_hourly|98\.7%/);
 
   const failed = { ...query(response('error', 'time_domain_unverified')),
     previousResult: { response: okResponse, completedAt: Date.now() } };
   rerender(renderPanel(failed));
+  const footer = regionEl.querySelector('footer')!;
   expect(body.children).toHaveLength(baselineChildren);
   expect(body).not.toHaveTextContent(notice);
-  expect(footer).toHaveClass('h-8');
+  expect(footer).toHaveClass('min-h-8');
   const cause = within(footer).getByText(notice, { exact: true });
   expect(cause).toBeVisible();
   expect(cause.parentElement).toBe(footer);
@@ -138,7 +135,6 @@ it.each([
 
   const trustTrigger = within(regionEl).getByRole('button', { name: trustName });
   expect(trustTrigger.closest(mode === 'workspace' ? 'footer' : 'header')).not.toBeNull();
-  expect(trustTrigger.querySelector('[data-trust-short]')).toBeNull();
   fireEvent.click(trustTrigger);
   const details = within(screen.getByRole('dialog'));
   expect(details.getByText(expectedSource)).toBeVisible();
@@ -150,18 +146,20 @@ it.each([
     previousResult: { response: okResponse, completedAt: Date.now() } };
   rerender(renderPanel(generic));
   expect(body.children).toHaveLength(baselineChildren);
-  expect(footer).not.toHaveTextContent(notice);
-  expect(footer.firstElementChild).toHaveClass('truncate');
-  expect(footer.firstElementChild).toHaveTextContent(expectedGenericSource);
+  expect(regionEl.querySelector('footer')?.textContent ?? '').not.toContain(notice);
+  fireEvent.click(within(regionEl).getByRole('button', { name: trustName }));
+  expect(within(screen.getByRole('dialog')).getByText(expectedSource)).toBeVisible();
+  fireEvent.keyDown(document, { key: 'Escape' });
+
   rerender(renderPanel(query(okResponse)));
-  expect(footer.innerHTML).toBe(baselineFooter);
+  expect(regionEl.querySelector('footer')?.textContent ?? '').not.toContain(notice);
 });
 
 it.each([
-  ['workspace', 'ko', '데이터 신뢰', '응답에 Trust 없음', '확인된 이슈 없음', '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.', '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.', /갱신 시각|커버리지/],
-  ['workspace', 'en', 'Data trust', 'No Trust in the response', 'No confirmed issues', 'No Trust in the response · update time, coverage and final status are unknown.', 'No Trust in the response · final status is unknown.', /update time|coverage/i],
-  ['page-flow', 'ko', '데이터 신뢰', '응답에 Trust 없음', '확인된 이슈 없음', '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.', '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.', /갱신 시각|커버리지/],
-  ['page-flow', 'en', 'Data trust', 'No Trust in the response', 'No confirmed issues', 'No Trust in the response · update time, coverage and final status are unknown.', 'No Trust in the response · final status is unknown.', /update time|coverage/i],
+  ['workspace', 'ko', '데이터 신뢰 · 응답에 Trust 없음', '응답에 Trust 없음', '문제 없음', '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.', '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.', /갱신 시각|커버리지/],
+  ['workspace', 'en', 'Data trust · No Trust in the response', 'No Trust in the response', 'No issue', 'No Trust in the response · update time, coverage and final status are unknown.', 'No Trust in the response · final status is unknown.', /update time|coverage/i],
+  ['page-flow', 'ko', '데이터 신뢰 · 응답에 Trust 없음', '응답에 Trust 없음', '문제 없음', '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.', '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.', /갱신 시각|커버리지/],
+  ['page-flow', 'en', 'Data trust · No Trust in the response', 'No Trust in the response', 'No issue', 'No Trust in the response · update time, coverage and final status are unknown.', 'No Trust in the response · final status is unknown.', /update time|coverage/i],
 ] as const)('uses neutral no-Trust status and avoids contradicting custom footer values on a retained no-Trust response (%s, %s)', (mode, lang, trustName, noTrust, noIssues, rawNotice, customNotice, suppliedUnknown) => {
   const storage = memoryStorage();
   storage.setItem('platform:lang', lang);
@@ -181,9 +179,9 @@ it.each([
     </WorkspaceQueryHeads></Page>);
     const regionEl = screen.getByRole('region', { name: 'Trend' });
     const trigger = within(regionEl).getByRole('button', { name: trustName });
-    expect(trigger.firstElementChild).toHaveClass('bg-accent-neutral');
-    expect(trigger.firstElementChild).not.toHaveClass('bg-accent-success');
-    expect(trigger).toHaveAttribute('title', noTrust);
+    expect(trigger.querySelector('svg.lucide-database')).not.toBeNull();
+    expect(trigger).toHaveAttribute('title', trustName);
+    expect(trigger.getAttribute('title')).toContain(noTrust);
     expect(trigger.getAttribute('title')).not.toContain(noIssues);
     fireEvent.click(trigger);
     const dialog = screen.getByRole('dialog');
@@ -218,7 +216,7 @@ it.each(['workspace', 'page-flow'] as const)('falls back to raw Trust fields whe
     <Widget q={failed} name="Heatmap" />
   </WorkspaceQueryHeads></Page>);
   const regionEl = screen.getByRole('region', { name: 'Trend' });
-  fireEvent.click(within(regionEl).getByRole('button', { name: '데이터 신뢰' }));
+  fireEvent.click(within(regionEl).getByRole('button', { name: '데이터 신뢰 · 문제 없음' }));
   const details = within(screen.getByRole('dialog'));
   expect(details.getByText('panel-source')).toBeVisible();
   expect(details.getByText(trustInstantText(trust.updatedAt, 'ko', 'minute'))).toBeVisible();

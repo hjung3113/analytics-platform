@@ -52,13 +52,10 @@ function HelperTable({ compact, readings = rows, externalPagination, pageOwnedTo
 const region = () => screen.getByRole('region', { name: '보조 목록' });
 const settings = () => screen.getByRole('button', { name: '표 설정' });
 
-it('contains the hidden refresh notice while keeping it measurable', async () => {
+it('renders no refresh notice while idle', async () => {
   render(<HelperTable compact />);
   await screen.findByText('2건');
-  const notice = screen.getByText('같은 조건으로 갱신 중');
-  expect(notice).toHaveAttribute('aria-hidden', 'true');
-  expect(notice).toHaveClass('w-max');
-  expect(notice.parentElement).toHaveClass('absolute', 'w-0', 'overflow-hidden');
+  expect(screen.queryByText('같은 조건으로 갱신 중')).toBeNull();
 });
 
 it.each([

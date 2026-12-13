@@ -1,5 +1,5 @@
 import { createContext, createElement, useContext, type ReactElement, type ReactNode } from 'react';
-import type { Text } from '@ap/contracts';
+import type { Assessment, Text, Trust } from '@ap/contracts';
 import type { TrustFooterText } from '../state/trustFormat';
 
 /** Effective visibility of the nearest dock panel, including any parent dock. */
@@ -23,6 +23,8 @@ export type DeclaredQueryPanel = {
   lang: string;
 };
 export const DeclaredQueryPanelContext = createContext<DeclaredQueryPanel | null>(null);
+/** Trust shown by an enclosing `QueryPanel` (workspace or page flow). Charts sharing the same Trust omit their own indicator. Not a package export. */
+export const QueryPanelTrustContext = createContext<{ text: TrustFooterText; trust: Trust | null; assessments: Assessment[] } | null>(null);
 export const useInQueryPanel = () => useContext(QueryPanelContentContext) !== null;
 export const InWorkspacePanelProvider = InWorkspacePanelContext.Provider;
 /** True inside a `PanelWorkspace` panel only (title and wheel behaviour). */

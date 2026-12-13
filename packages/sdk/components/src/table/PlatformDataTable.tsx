@@ -20,8 +20,8 @@ import { columnGroupBasis, columnGroupErrors, displayedUnits, displayedWidth, ef
 import { materializeColumnGroups, setColumnGroupWidth } from './columnGroupEdits';
 import { useColumnGroupEditor, useColumnGroupResize } from './ColumnGroupEditor';
 import { columnGroupModel, useColumnGroupLayout } from './useColumnGroupLayout';
-import { DataTrustIndicator } from '../state/DataTrustIndicator';
-import { useCommittedElementSize, useElementSize } from '../state/useElementSize';
+import { DataTrustIndicatorContent } from '../state/DataTrustIndicator';
+import { useElementSize } from '../state/useElementSize';
 import { hasDeclaredEmptyText, OutcomeContent } from '../StateView';
 import { useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
@@ -366,20 +366,13 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const viewport = useRef<HTMLDivElement | null>(null);
   const section = useRef<HTMLElement>(null);
   useRegisterPageBound(!!p.fill);
-  // The status line drops to a one-line trust summary only when the full line does not fit: the available inline space (the status line
-  // minus the result count, the refreshing label and their gaps) is compared with a hidden probe of the full content. The probe is
-  // measured independently of what is shown, so the choice cannot feed back into its own input.
-  const statusLine = useElementSize();
   const toolbar = useElementSize();
-  // Lead, controls, page controls and count keep their own widths in both layouts, so the band choice cannot feed back into its input.
+  // Lead and controls keep their own widths in both layouts, so the band choice cannot feed back into its input.
   const toolbarControls = useElementSize(canMerge);
   const pageControls = useElementSize(canMerge && hasLeftPageControls);
   const lead = useElementSize(hasLead);
   // P10 measures the whole toolbar content box, including the merged filter/result band; thresholds and order stay unchanged.
   const overflow = collapsedControls(toolbar.width, { compact: p.compact });
-  const countSpan = useElementSize();
-  const refreshSpan = useElementSize();
-  const probe = useCommittedElementSize();
   // Right-pinned column fade: only while the row area overflows horizontally and is not scrolled to its end.
   const [fade, setFade] = useState({ left: false, right: false });
   const updateFade = useCallback((committed?: typeof fade) => {
@@ -436,12 +429,11 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     return choices ? { ...field, choices: choices(data.rows) } : field;
   }), [declaredFilterFields, p.columns, data.rows]);
   const refreshing = loading && shown !== null;
-  const { mergeToolbar, leftBasis, statusNarrow } = useToolbarBand(section, {
+  const { mergeToolbar, leftBasis } = useToolbarBand(section, {
     toolbar: toolbar.width, controls: toolbarControls.width, pageControls: pageControls.width, lead: lead.width,
-    count: countSpan.width, status: statusLine.width, probe: shown?.trust ? probe.width : null, refresh: refreshSpan.width,
   }, {
     canMerge, alwaysMerge, hasLead, hasPageControls: hasLeftPageControls, hasSubtitle: descriptionByCount && !!p.subtitle,
-    hasFilters: filterFields.length > 0, refreshing,
+    hasFilters: filterFields.length > 0,
   });
   // The table's result joins the page's OutcomeScope like a QueryView does; the toolbar <h2> already names it, so the grouped state hides the name line (§306).
   const emptyText = loading ? undefined : p.emptyText;
@@ -639,32 +631,26 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     }
   }
   const hasResultSummaryText = resultSummaryText != null && resultSummaryText !== '' && typeof resultSummaryText !== 'boolean';
-  const resultCount = (
-    <span ref={hasResultSummaryText ? undefined : countSpan.ref} className={cn('tabular whitespace-nowrap', hasResultSummaryText && 'inline-flex items-baseline gap-1', !mergeToolbar && !hasResultSummaryText && 'ml-auto')}>
-      {resultSummary}
-      {hasResultSummaryText && <>{' '}<span aria-hidden="true" className="whitespace-pre">{'· '}</span></>}
-    </span>
-  );
-  const resultCountGroup = hasResultSummaryText ? (
-    <span ref={countSpan.ref} className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-y-1 tabular', !mergeToolbar && 'ml-auto')}>
-      {resultCount}
+  // Inside the count's live region: a status that appears already filled is often not read.
+  // The gap is spaces so that it hangs at the line end, not indents the wrapped line.
+  const refreshStatus = refreshing && <><span className="whitespace-pre-wrap">{'  '}</span><span className="inline-flex w-max items-center gap-1 align-bottom">
+    <Loader2 className="size-3 animate-spin" aria-hidden />{t('refreshing')}
+  </span></>;
+  const resultCount = hasResultSummaryText ? (
+    <span className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-y-1 tabular', !mergeToolbar && 'ml-auto')} aria-live={groupedOutcome ? 'off' : 'polite'}>
+      <span className="inline-flex items-baseline gap-1 whitespace-nowrap">{resultSummary}{' '}<span aria-hidden="true" className="whitespace-pre">{'· '}</span></span>
       <span className="min-w-0 whitespace-normal wrap-anywhere break-keep">{resultSummaryText}</span>
+      {refreshStatus}
     </span>
-  ) : resultCount;
+  ) : (
+    <span className={cn('min-w-0 tabular wrap-anywhere', !mergeToolbar && 'ml-auto')} aria-live={groupedOutcome ? 'off' : 'polite'}>{resultSummary}{refreshStatus}</span>
+  );
   const resultLine = (
-    <div ref={statusLine.ref} data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')} aria-live={groupedOutcome ? 'off' : 'polite'}>
+    <div data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')}>
       {!mergeToolbar && filterLine}
-      {descriptionByCount ? <span className={cn('inline-flex items-center gap-2', hasResultSummaryText && 'min-w-0 max-w-full')}><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCountGroup}</span> : resultCountGroup}
-      <span className="relative flex min-w-0 flex-wrap items-center gap-2">
-        {/* Keep the label measurable while idle without extending the page's scroll width. */}
-        <span className={refreshing ? 'contents' : 'invisible pointer-events-none absolute w-0 overflow-hidden'}>
-          <span ref={refreshSpan.ref} aria-hidden={!refreshing || undefined} role={refreshing && !groupedOutcome ? 'status' : undefined}
-            className="inline-flex w-max items-center gap-1">
-            <Loader2 className={cn('size-3', refreshing && 'animate-spin')} aria-hidden />{t('refreshing')}
-          </span>
-        </span>
-        {shown && <DataTrustIndicator trust={shown.trust} assessments={shown.assessments} className="min-h-6" wrap summary={statusNarrow} />}
-        {shown?.trust && <DataTrustIndicator trust={shown.trust} assessments={shown.assessments} probe={probe.ref} />}
+      {descriptionByCount ? <span className={cn('inline-flex min-w-0 items-center gap-2', hasResultSummaryText && 'max-w-full')}><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCount}</span> : resultCount}
+      <span className="relative flex min-w-0 max-w-full flex-wrap items-center gap-2">
+        {shown && <DataTrustIndicatorContent trust={shown.trust} assessments={shown.assessments} className="min-h-6" wrap />}
       </span>
     </div>
   );

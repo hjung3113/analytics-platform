@@ -274,9 +274,9 @@ describe('outcomes', () => {
     const fake = fakeFor(name, { query: async (call) => call.id === OPTIONS_ID ? knownList() : server({ events: (token) => ok(token === undefined ? pages()[0] : pages()[1], notClear) })(call) });
     fake.render(Screen);
     await waitFor(() => expect(drawn()).not.toBeNull());
-    screen.getByTitle(/확인된 이슈 1건/);
+    screen.getByTitle(/데이터 수집 누락/);
     expect(screen.queryByText(/문제가 확인되었습니다|이상 없음이 아닙니다/)).toBeNull();
-    expect(screen.queryByTitle(/확인된 이슈 없음/)).toBeNull();
+    expect(screen.queryByTitle(/문제 없음/)).toBeNull();
   });
 
   it.each(SCREENS)('%s: ready trust and notices stay inside the Top View panel', async (name, Screen) => {
@@ -296,8 +296,8 @@ describe('outcomes', () => {
     const unknown = assessments({ coverage: { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' } });
     const fake = fakeFor('focus', { query: server({ events: (token) => ok(token === undefined ? pages()[0] : pages()[1], unknown) }) });
     fake.render(FocusScreen);
-    await screen.findByTitle(/일부 상태를 확인하지 못했습니다 \(1\)/);
-    expect(screen.queryByTitle(/확인된 이슈 없음/)).toBeNull();
+    await screen.findByTitle(/일부 항목 미확인/);
+    expect(screen.queryByTitle(/문제 없음/)).toBeNull();
   });
 
   it('empty and failed reads keep the Data Trust line above their state', async () => {
@@ -305,14 +305,14 @@ describe('outcomes', () => {
     const fake = fakeFor('focus', { query: server({ context: response('empty', null, { assessments: unknown }) }) });
     fake.render(FocusScreen);
     await screen.findByText('이 구간에 표시할 Occurrence가 없습니다');
-    screen.getByTitle(/일부 상태를 확인하지 못했습니다 \(1\)/);
+    screen.getByTitle(/일부 항목 미확인/);
   });
 
   it.each(SCREENS.flatMap(([name, Screen]) => (['empty', 'error'] as const).map(outcome => [name, outcome, Screen] as const)))('%s: %s read retains trust without a Top View panel', async (name, outcome, Screen) => {
     const unknown = assessments({ coverage: { kind: 'coverage', state: 'unknown' } });
     const fake = fakeFor(name, { query: async call => call.id === OPTIONS_ID ? knownList() : server({ context: response(outcome, null, { assessments: unknown, message: 'read failed' }) })(call) });
     fake.render(Screen);
-    await screen.findByTitle(/일부 상태를 확인하지 못했습니다/);
+    await screen.findByTitle(/일부 항목 미확인/);
     expect(screen.queryByRole('region', { name: 'Top View' })).toBeNull();
     expect(screen.getAllByRole('button', { name: /Data Trust|데이터 신뢰/ })).toHaveLength(1);
   });
@@ -493,7 +493,7 @@ describe('Top View', () => {
     const fake = fakeFor('topview', { query: async (call) => call.id === OPTIONS_ID ? knownList() : server({ events: (token) => ok(token === undefined ? pages()[0] : pages()[1], notClear) })(call) });
     fake.render(TopViewScreen);
     await screen.findAllByText('2026-01-01 10:30:00');
-    expect(screen.getAllByTitle(/확인된 이슈 1건/)).toHaveLength(1);
+    expect(screen.getAllByTitle(/데이터 처리 지연/)).toHaveLength(1);
   });
 });
 

@@ -169,7 +169,7 @@ it.each(['empty', 'error'] as const)('commits a server sort result once when Tru
     trust: { updatedAt: '2026-10-16T09:00:00+09:00', dataThrough: '2026-10-16T08:00:00+09:00', coverage: 0.98, source: 'fixture', provisional: false },
   }).mockReturnValueOnce(sorted);
   try {
-    const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
       <Profiler id="table" onRender={onRender}>
         <PlatformDataTable title="Equipment" ariaLabel="Equipment table" columns={columns} loadPage={loadPage}
           getRowId={row => row.id} preferenceKey="trusted-server-sort-commits" height={300} />
@@ -177,17 +177,17 @@ it.each(['empty', 'error'] as const)('commits a server sort result once when Tru
     </PlatformProvider></I18nProvider>);
     await act(async () => {});
     const header = screen.getByRole('columnheader', { name: /Rank/ });
-    expect(view.container.querySelector('[data-trust-probe]')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' })).toBeInTheDocument();
     await act(async () => { fireEvent.click(header.querySelector('button')!); });
     expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true');
-    expect(view.container.querySelector('[data-trust-probe]')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' })).toBeInTheDocument();
     onRender.mockClear();
 
     await act(async () => {
       resolveSort({ outcome, data: outcome === 'empty' ? { rows: [], total: 0 } : null, trust: null, assessments: [], correlationId: 'sort' });
     });
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    expect(view.container.querySelector('[data-trust-probe]')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /데이터 신뢰/ })).not.toBeInTheDocument();
     expect(onRender.mock.calls.map(([, phase]) => phase)).toEqual(['update']);
   } finally {
     cleanup();

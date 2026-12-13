@@ -225,7 +225,8 @@ describe('HW Time table page', () => {
       expect(periodText.parentElement?.textContent).toBe(`${before}${period}${after}`);
       expect(periodText.classList.contains('whitespace-nowrap')).toBe(true);
       expect(periodText.closest('.break-keep')).not.toBeNull();
-      expect(periodText.closest('[data-table-status-line]')?.getAttribute('aria-live')).toBe('polite');
+      expect(periodText.closest('[data-table-status-line]')).not.toBeNull();
+      expect(periodText.closest('[aria-live]')?.getAttribute('aria-live')).toBe('polite');
     });
   });
 

@@ -144,7 +144,8 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
     const period = await screen.findByText('12-31 → 01-01 (2d)');
     expect(period).toHaveClass('whitespace-nowrap');
     expect(period.parentElement?.textContent).toBe('Aggregated for 12-31 → 01-01 (2d)');
-    expect(period.closest('[data-table-status-line]')).toHaveAttribute('aria-live', 'polite');
+    expect(period.closest('[data-table-status-line]')).not.toBeNull();
+    expect(period.closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
   });
 
   it.each([
@@ -180,18 +181,18 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
     expect(screen.getByRole('menuitem', { name: '표 크기: 보통' })).toBeTruthy();
   });
 
-  it('expands trust after the band grows even when the compact summary stays the same width', async () => {
+  it('keeps the icon-only trust button across narrow and wide band widths without a short fallback (#4036)', async () => {
     width = 640;
     trustFit = true;
     render(<Table trusted />);
     await screen.findByText(/1건 · 1\/1 페이지/);
-    expect(document.querySelector('[data-trust-short]')).not.toBeNull();
+    const button = screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' });
+    expect(button.textContent).toBe('');
     act(() => {
       width = 1440;
       for (const { cb, target } of observers) cb([{ target, contentRect: { width: measuredWidth(target), height: 800 } } as ResizeObserverEntry], {} as ResizeObserver);
     });
-    expect(document.querySelector('[data-trust-short]')).toBeNull();
-    expect(document.querySelector('[data-trust-summary-details]')).not.toHaveClass('sr-only');
+    expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' }).textContent).toBe('');
   });
 
   it('does not create a description button or link without a subtitle', async () => {
@@ -244,15 +245,15 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
       expect(view().closest('.sr-only')).toBeNull();
     });
 
-    it('folds the trust summary to one line when the page controls take the band width', async () => {
+    it('keeps the icon-only trust button beside page controls without a short summary fallback (#4036)', async () => {
       trustFit = true;
       const { unmount } = render(<Table trusted />);
       await screen.findByText(/1건 · 1\/1 페이지/);
-      expect(document.querySelector('[data-trust-short]')).toBeNull();
+      expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' }).textContent).toBe('');
       unmount();
       render(<Table trusted controls />);
       await screen.findByText(/1건 · 1\/1 페이지/);
-      expect(document.querySelector('[data-trust-short]')).not.toBeNull();
+      expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' }).textContent).toBe('');
     });
   });
 
@@ -279,7 +280,7 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
       await screen.findByText(/1건 · 1\/1 페이지/);
       expect(bands()).toBe(expected);
       // The live result line and its role stay the same element kind in both layouts.
-      expect(document.querySelector('[data-table-status-line]')).toHaveAttribute('aria-live', 'polite');
+      expect(screen.getByText(/1건 · 1\/1 페이지/)).toHaveAttribute('aria-live', 'polite');
     });
 
     it('subtracts measured page controls before the fit', async () => {

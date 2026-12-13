@@ -43,11 +43,11 @@ export default function ChartCatalog() {
   // keepPrevious OFF (#1365, ADR-0114): `kind` selects a different chart, so the previous result would be another subject under the new label.
   const query = useMenuQuery(chartCatalogEndpoint, { kind }, { enabled: rejectedNode === null && kind !== 'histogram' });
   return <PlatformPage dataTrustSummary={query.response ? <DataTrustIndicator trust={query.response.trust} assessments={kind === 'sequence' && sequenceLoad === 'error' ? [...query.response.assessments.filter(item => item.kind !== 'collection'), { kind: 'collection', state: 'confirmed', reason: 'check_failed', detail: m('chartCatalogSyntheticRangeRequestFailed') }] : query.response.assessments} /> : undefined}>
-    <CatalogWorkspace query={query} updatedAt={query.response?.trust?.updatedAt ?? null} rejectedNode={rejectedNode} onSequenceLoad={setSequenceLoad} />
+    <CatalogWorkspace query={query} rejectedNode={rejectedNode} onSequenceLoad={setSequenceLoad} />
   </PlatformPage>;
 }
 
-function CatalogWorkspace({ query, updatedAt, rejectedNode, onSequenceLoad }: { query: QueryState<CatalogData>; updatedAt: string | null; rejectedNode: string | null; onSequenceLoad: (state: OrderedTrackLoadState) => void }) {
+function CatalogWorkspace({ query, rejectedNode, onSequenceLoad }: { query: QueryState<CatalogData>; rejectedNode: string | null; onSequenceLoad: (state: OrderedTrackLoadState) => void }) {
   const m = useMessages(ANALYTICS_MESSAGES);
   const { tx } = useI18n();
   const { pageParam, setPage, route } = usePlatform();
@@ -144,7 +144,7 @@ function CatalogWorkspace({ query, updatedAt, rejectedNode, onSequenceLoad }: { 
   if (kind === 'histogram') content = <HistogramSample height={plotHeight} />;
   else if (rejectedNode !== null) content = <BreakdownNodeRejection node={rejectedNode} />;
   else content = <QueryView query={query} widgetName={m('chartCatalogChartData')}>
-    {data => kind === 'sequence' ? <SequenceSample height={plotHeight} onLoadStateChange={onSequenceLoad} /> : <CatalogChart key={kind} kind={kind} data={data} height={plotHeight} updatedAt={updatedAt} />}
+    {(data, response) => kind === 'sequence' ? <SequenceSample height={plotHeight} onLoadStateChange={onSequenceLoad} /> : <CatalogChart key={kind} kind={kind} data={data} height={plotHeight} response={response} />}
   </QueryView>;
   return <div ref={root} role="region" aria-label={m('chartCatalogChartCatalogWorkspace')} className="flex min-h-0 flex-col gap-2" onKeyDown={escape}>
       <Tabs value={kind} onValueChange={value => { if (isCatalogKind(value)) setPage({ kind: value }); }} className="flex min-h-0 flex-1 flex-col">

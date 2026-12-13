@@ -153,6 +153,7 @@ it('keeps scroll-only interactions outside React and reset/reveal preserve a sta
 it('shares the standard source/updated/coverage footer and exposes a consumer description', () => {
   mountLane(<LaneTimeline ariaLabel="Timeline" lanes={lanes} description="Intervals" trust={{ source: 'Sample source', updated: '2026-10-21', coverage: 'Complete' }} />);
   expect(screen.getByText('Intervals')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /^데이터 신뢰/ }));
   expect(screen.getByText('Sample source')).toBeVisible();
   expect(screen.getByText(/Complete/)).toBeVisible();
 });

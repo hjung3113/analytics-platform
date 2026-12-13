@@ -224,7 +224,7 @@ export async function rowMapsByColumn(page: Page): Promise<Record<string, string
 
 /** Status line of the platform table ("N건 · p/P 페이지"), after the query settled. */
 export const tableStatusLine = (page: Page) =>
-  page.locator('[aria-live="polite"]').filter({ hasText: '페이지' });
+  page.locator('[data-table-status-line]').filter({ hasText: '페이지' });
 
 /** 방문(visit) count of one row in the 메뉴 활용률 table, read by row id after the summary settled. */
 export async function usageVisits(page: Page, rowId: string): Promise<number> {

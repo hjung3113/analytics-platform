@@ -13,29 +13,20 @@ import { createPortal } from 'react-dom';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { PageContextHead, PageHeadBody } from './PageContextHead';
 import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, ServerCrash, Star } from 'lucide-react';
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useArrivalFocus, useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
-import { DataTrustIndicator } from '../state/DataTrustIndicator';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
-import { type HeaderYield, nextHeaderYield, openHeaderYield } from './headerYield';
+import { type HeaderYield, HeaderTrustYieldContext, nextHeaderYield, openHeaderYield, trustFoldOrder } from './headerYield';
 import { drillDestinationOf, focusPageFallback } from '../state/pageFocus';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { measureStickyChrome } from '../visibleArea';
 import { StateMessage } from '../StateView';
 import { ObjectLinkItems } from './ObjectLinkItems';
-
-function withTrustYield(node: ReactNode, yieldState: HeaderYield): ReactNode {
-  if (!isValidElement(node) || node.type !== DataTrustIndicator) return node;
-  return cloneElement(node as ReactElement<{ compact?: boolean; hideProvisional?: boolean }>, {
-    compact: yieldState.trust,
-    hideProvisional: yieldState.badge,
-  });
-}
 
 /** What `HeaderOverflow` hands a dialog it hosts: `close`, and the `onCloseAutoFocus` that returns focus to `더보기` unless the user navigated. */
 export type HeaderOverflowDialogControl = { close: () => void; onCloseAutoFocus: (event: Event) => void };
@@ -179,7 +170,9 @@ export const PlatformPageBodyBoundary = createContext<((body: ReactNode) => Reac
 /** Host control drawn first in a main screen's title row, before the breadcrumb: the shell's analytics Scope chip (#2727). A pane has no title row. */
 export const PlatformPageTitleLead = createContext<ReactNode>(null);
 
-function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = [], layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
+const emptyCrumbs: NonNullable<PlatformPageProps['crumbs']> = [];
+
+function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = emptyCrumbs, layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
   const wrapBody = useContext(PlatformPageBodyBoundary);
   const titleLead = useContext(PlatformPageTitleLead);
   const { global, equipmentAxes, route, objectLinks, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, linkTo, registry, slots, url, currentSpace, screenMode, arrivalNotice, canOpen, queryDraft, pageParams, scopeSelector } = useHostPlatform();
@@ -222,6 +215,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const stickyHeader = useRef<HTMLDivElement>(null);
   const pageHeader = useRef<HTMLElement>(null);
   const titleLeadElement = useRef<HTMLDivElement>(null);
+  const breadcrumb = useRef<HTMLElement>(null);
   const descriptionText = useRef<HTMLDivElement>(null);
   const descriptionButton = useRef<HTMLButtonElement>(null);
   const restoreDescriptionFocus = useRef(false);
@@ -229,6 +223,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const [descriptionTooltipOpen, setDescriptionTooltipOpen] = useState(false);
   const yieldRef = useRef(openHeaderYield);
   const measureRef = useRef<() => void>(() => {});
+  const measuredYield = useRef(openHeaderYield.yielded);
   const [headerYield, setHeaderYield] = useState<HeaderYield>(openHeaderYield.yielded);
   const shareArrival = arrivalNotice?.kind === 'share';
   const leadKey = useMemo(() => titleLead === null ? undefined : { titleLead, scopeId: global.scopeId, lang }, [titleLead, global.scopeId, lang]);
@@ -244,6 +239,12 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       const band = pageHeader.current;
       const width = band?.getBoundingClientRect().width ?? 0;
       if (!band || width <= 0) return;
+      // Resize/font events may arrive before React commits the previous measurement.
+      if (measuredYield.current !== yieldRef.current.yielded) return;
+      // Before reading overflow: a short title must not hold the unused part of its floor.
+      if (heading.current) fitTitleFloor(heading.current);
+      const crumbs = breadcrumb.current;
+      if (crumbs?.getClientRects().length) fitBreadcrumb(crumbs);
       const prev = yieldRef.current;
       // A truncated title lead can fit its wrapper and the band because `truncate` clips the label inside it.
       const lead = titleLeadElement.current;
@@ -251,10 +252,23 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         lead.scrollWidth > lead.clientWidth ||
         Array.from(lead.querySelectorAll('.truncate')).some(label => label.scrollWidth > label.clientWidth)
       );
-      const next = nextHeaderYield(width, prev, band.scrollWidth > band.clientWidth, leadKey && { key: leadKey, overflows: leadOverflows });
+      const trust = band.querySelector<HTMLElement>('[data-header-trust]');
+      const trustMeasurement = trust ? {
+        name: trust.getAttribute('aria-label') ?? '',
+        parts: trustFoldOrder.filter(part => trust.hasAttribute(`data-header-trust-${part}`)),
+      } : undefined;
+      const overflow = band.scrollWidth - band.clientWidth;
+      const stageWidth = prev.yielded.stages || (prev.yielded.description && overflow > 0)
+        ? width - measureStageChrome(band, trust)
+        : width;
+      const next = nextHeaderYield(width, prev, overflow, leadKey && { key: leadKey, overflows: leadOverflows }, trustMeasurement, stageWidth);
+      const descriptionChanged = next.yielded.description !== prev.yielded.description;
+      if (!descriptionChanged && next.yielded.stages === prev.yielded.stages) {
+        yieldRef.current = { ...next, yielded: prev.yielded };
+        return;
+      }
       yieldRef.current = next;
-      if (next.yielded.description === prev.yielded.description && next.yielded.trust === prev.yielded.trust && next.yielded.badge === prev.yielded.badge) return;
-      if (next.yielded.description !== prev.yielded.description) {
+      if (descriptionChanged) {
         const trigger = prev.yielded.description ? descriptionButton.current : descriptionText.current;
         restoreDescriptionFocus.current = trigger != null && document.activeElement === trigger;
       }
@@ -264,13 +278,17 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     // No direct measure() here: the [headerYield] layout effect below measures once on mount, after this assignment.
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
+    // A late web font changes the title's text width without resizing anything observed.
+    const fonts: FontFaceSet | undefined = document.fonts;
+    fonts?.addEventListener('loadingdone', measure);
     // Data Trust text or actions arriving later widen the content without resizing the header.
     for (const child of Array.from(pageHeader.current?.children ?? [])) observer.observe(child);
     if (titleLeadElement.current) observer.observe(titleLeadElement.current);
+    if (breadcrumb.current) observer.observe(breadcrumb.current);
     observer.observe(header);
     const inlineBar = root.current?.querySelector('[data-query-bar]');
     if (inlineBar) observer.observe(inlineBar);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); fonts?.removeEventListener('loadingdone', measure); };
   }, [shareArrival, leadKey]);
   useLayoutEffect(() => {
     if (!restoreDescriptionFocus.current) return;
@@ -282,7 +300,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     finally { programmaticDescriptionFocus.current = false; }
   }, [headerYield.description]);
   // Remeasure after stages change so overflow can close the next stage before paint.
-  useLayoutEffect(() => { measureRef.current(); }, [headerYield, shareArrival, leadKey, global.scopeId, lang]);
+  useLayoutEffect(() => {
+    measuredYield.current = headerYield;
+    measureRef.current();
+  }, [headerYield, shareArrival, leadKey, global.scopeId, lang, title, description, primaryAction, dataTrustSummary, crumbs, currentSpace, route?.menu]);
   const arrivalTargetRef = useRef(arrivalTarget);
   useLayoutEffect(() => { arrivalTargetRef.current = arrivalTarget; });
   function focusPageDestination(target: HTMLElement) {
@@ -435,25 +456,25 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         if (targetRect.left < left) header.scrollLeft += Math.floor(targetRect.left - left);
         else if (targetRect.right > right) header.scrollLeft += Math.ceil(targetRect.right - right);
       }} className="flex h-[50px] shrink-0 overflow-x-auto items-center justify-between gap-3 border-b border-border-subtle bg-surface-canvas px-4">
-        {/* Explicit min-width = only the parts that cannot shrink (title minimum 7rem + star 1.5rem + yielded description
+        {/* Explicit min-width = only the parts that cannot shrink (title minimum 7rem, less for a shorter title (`fitTitleFloor`), + star 1.5rem + yielded description
             icon 1.5rem + gaps 0.5rem). The automatic minimum would be the nowrap text's min-content (min-w-0 does not lower
             that contribution), so an un-yielded header overflowed; a fixed 7rem let the shrink-0 controls spill
             into the right group (#398 AA2-1). */}
         <div style={{ '--header-left-min': leftGroupMinWidth } as CSSProperties} className="flex min-w-[var(--header-left-min)] flex-1 items-center gap-2">
           {titleLead !== null && <div ref={titleLeadElement} data-title-lead className="flex min-w-15.5 shrink items-center empty:hidden">{titleLead}</div>}
-          {(currentSpace || parent || crumbs.length > 0) && <nav aria-label={t('breadcrumb')} className="flex min-w-0 items-center gap-1 text-xs text-text-muted">
-            {currentSpace && <><span data-breadcrumb-system className="min-w-0 truncate" title={tx(currentSpace.label)}>{tx(currentSpace.label)}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
-            {sectionShown && <><span data-breadcrumb-section className="min-w-0 truncate" title={sectionName}>{sectionName}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
-            {parent && <><PlatformLink className="min-w-0 truncate hover:text-accent-primary" title={tx(parent.label)} href={linkTo(parent.id)}>{tx(parent.label)}</PlatformLink><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+          {(currentSpace || parent || crumbs.length > 0) && <nav ref={breadcrumb} aria-label={t('breadcrumb')} className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-text-muted">
+            {currentSpace && <><span data-breadcrumb-label data-breadcrumb-system className="min-w-0 truncate" title={tx(currentSpace.label)}>{tx(currentSpace.label)}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+            {sectionShown && <><span data-breadcrumb-label data-breadcrumb-section className="min-w-0 truncate" title={sectionName}>{sectionName}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+            {parent && <><PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={tx(parent.label)} href={linkTo(parent.id)}>{tx(parent.label)}</PlatformLink><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
             {crumbs.map((crumb, index) => <span key={index} className="flex min-w-0 items-center gap-1">
-              {crumb.href ? <PlatformLink className="min-w-0 truncate hover:text-accent-primary" title={typeof crumb.label === 'string' ? crumb.label : undefined} href={crumb.href}>{crumb.label}</PlatformLink> : <span className="truncate">{crumb.label}</span>}
+              {crumb.href ? <PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={typeof crumb.label === 'string' ? crumb.label : undefined} href={crumb.href}>{crumb.label}</PlatformLink> : <span data-breadcrumb-label className="truncate">{crumb.label}</span>}
               <ChevronRight className="size-3 shrink-0" aria-hidden />
             </span>)}
           </nav>}
           <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
             if (!open || !programmaticHeadingFocus.current) setHeadingTooltipOpen(open);
           }}><TooltipTrigger asChild>
-            <h1 ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className="min-w-28 shrink truncate t-section-title text-text-primary">{titleResolved}</h1>
+            <h1 ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('min-w-28 shrink truncate t-section-title text-text-primary', headerYield.stages && 'max-w-0')}>{titleResolved}</h1>
           </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>
           {favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
             aria-label={favoriteName} title={`${favoriteName}. ${m('screenFavoriteScope')}`}
@@ -469,7 +490,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
           </TooltipTrigger><TooltipContent portal className="max-w-72 wrap-anywhere">{descriptionResolved}</TooltipContent></Tooltip></TooltipProvider>}
         </div>
         <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
-          {!gate && dataTrustSummary && withTrustYield(dataTrustSummary, headerYield)}
+          {!gate && <HeaderTrustYieldContext.Provider value={headerYield.stages ?? []}>{dataTrustSummary}</HeaderTrustYieldContext.Provider>}
           {!gate && (headerActions || boardEntry || analysisActions || objectGroups.length > 0) && <HeaderOverflow actions={<>{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
           {!gate && primaryAction}
         </div>
@@ -513,6 +534,51 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       : wrapBody ? wrapBody(content) : content}</div>
     </div>
   </div></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider>;
+}
+
+/** h1 `min-w-28`, the same 7rem the left group's minimum counts. */
+const TITLE_FLOOR_REM = 7;
+
+function measureStageChrome(band: HTMLElement, trust: HTMLElement | null) {
+  const left = band.firstElementChild!;
+  const right = band.lastElementChild!;
+  // The left minimum includes the resolved title floor, lead reserve and breadcrumb gap.
+  const leftMinimum = parseFloat(getComputedStyle(left).minWidth) || 0;
+  // The Trust slot can shrink around the button. Include each box up to the right group,
+  // since display: contents ancestors have no width of their own.
+  let trustSlotWidth = 0;
+  for (let box = right.contains(trust) ? trust : null; box && box !== right; box = box.parentElement) {
+    trustSlotWidth = Math.max(trustSlotWidth, box.getBoundingClientRect().width);
+  }
+  return leftMinimum + right.getBoundingClientRect().width - trustSlotWidth;
+}
+
+function fitBreadcrumb(crumbs: HTMLElement) {
+  let readable = false;
+  for (const label of crumbs.querySelectorAll<HTMLElement>('[data-breadcrumb-label]')) {
+    // A clipped label needs room for a glyph and its ellipsis, including full-width glyphs.
+    const width = label.clientWidth;
+    const fits = width > 0 && (width >= label.scrollWidth || width >= 2 * parseFloat(getComputedStyle(label).fontSize));
+    const visibility = fits ? '' : 'hidden';
+    label.style.visibility = visibility;
+    const separator = label.nextElementSibling;
+    if (separator instanceof SVGElement) separator.style.visibility = visibility;
+    readable ||= fits;
+  }
+  crumbs.style.visibility = readable && crumbs.scrollWidth <= crumbs.clientWidth ? '' : 'hidden';
+}
+
+/** Lowers the title floor to the title's own text width when that is shorter (#4036), for the h1 and the group holding it. */
+function fitTitleFloor(heading: HTMLHeadingElement) {
+  const range = document.createRange();
+  range.selectNodeContents(heading);
+  // A range reports the full text even while `truncate` clips it; 0 = no layout to measure (jsdom).
+  const text = Math.ceil(range.getBoundingClientRect?.().width ?? 0);
+  const floor = TITLE_FLOOR_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+  const unused = text > 0 ? Math.max(0, floor - text) : 0;
+  heading.style.minWidth = unused ? `${floor - unused}px` : '';
+  const group = heading.parentElement;
+  if (group) group.style.minWidth = unused ? `calc(var(--header-left-min) - ${unused}px)` : '';
 }
 
 /** The screen standing in for a page whose Scope is not usable: one branch per `scope.status` (everything but `valid`; `forbidden` is the default branch and carries the request entry, place (c)). */
