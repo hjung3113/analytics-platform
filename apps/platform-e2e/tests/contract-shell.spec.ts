@@ -215,6 +215,55 @@ test.describe('페이지 머리 신뢰 표시 양보 (#4036)', () => {
     await evidence(page, testInfo, 'page-header-breadcrumb-without-readable-label');
   });
 
+  for (const width of [1280, 1440]) for (const lang of ['ko', 'en'] as const) {
+    test(`${width}px ${lang}: 상세 패널에서 빈 이동 경로 폭을 제목에 돌려준다`, async ({ page }, testInfo) => {
+      await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${PRODUCTIVITY.replace('&roomNames=PHOTO', '')}&drillRoom=CVD&drillStgroup=STG-CVD-A&drillEquipment=CVD0149`);
+      const words = labels[lang];
+      const panel = page.locator('aside[data-open="true"]').filter({ hasText: words.summary });
+      await expect(panel).toBeVisible();
+      await settledBox(panel);
+      const header = page.locator('#platform-main header').filter({ has: page.getByRole('heading', { level: 1 }) });
+      const primary = header.getByRole('link', { name: words.action, exact: true });
+      await expect(primary).toHaveAttribute('href', /\/cycle-time\?/);
+      await page.evaluate(async () => { await document.fonts.ready; });
+
+      const measure = () => header.evaluate(el => {
+        const heading = el.querySelector('h1')!;
+        const lead = el.querySelector('[data-title-lead]')!;
+        const nav = el.querySelector('nav')!;
+        const visible = getComputedStyle(nav).visibility === 'visible';
+        const metrics = (box: Element) => ({
+          left: box.getBoundingClientRect().left,
+          width: box.getBoundingClientRect().width,
+          visibility: getComputedStyle(box).visibility,
+          display: getComputedStyle(box).display,
+          text: box.textContent,
+        });
+        const crumbs = Array.from(nav.querySelectorAll('[data-breadcrumb-label], svg'), metrics);
+        const first = visible ? crumbs.find(crumb => crumb.visibility === 'visible' && crumb.width > 0) : undefined;
+        const emptyWidth = (first?.left ?? heading.getBoundingClientRect().left) - lead.getBoundingClientRect().right;
+        return {
+          emptyWidth, crumbs, nav: metrics(nav), title: metrics(heading),
+          visible, overflow: el.scrollWidth - el.clientWidth,
+        };
+      });
+      await testInfo.attach('breadcrumb and title boxes', { body: JSON.stringify(await measure()), contentType: 'application/json' });
+      await expect.poll(async () => (await measure()).emptyWidth).toBeLessThanOrEqual(9);
+      await expect.poll(async () => (await measure()).overflow).toBe(0);
+      await expect(primary).toBeInViewport({ ratio: 1 });
+      const metrics = await measure();
+      if (lang === 'en') {
+        expect(metrics.title.width).toBeGreaterThan(112);
+        expect(metrics.visible).toBe(width === 1440);
+        if (width === 1440) expect(metrics.crumbs.filter(crumb => crumb.visibility === 'visible' && crumb.width > 0 && crumb.text)
+          .map(crumb => crumb.text)).toEqual(['Analytics']);
+      }
+      await evidence(page, testInfo, `page-header-breadcrumb-width-${width}-${lang}`);
+    });
+  }
+
   for (const width of [1280, 1440]) for (const lang of ['ko', 'en'] as const) for (const state of states) {
     test(`${width}px ${lang} ${state.name}: 상세 패널이 열려도 머리가 넘치지 않는다`, async ({ page }, testInfo) => {
       // The in-process mock has no response interception hook for assessments and logic versions.
