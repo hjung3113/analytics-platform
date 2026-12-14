@@ -1,4 +1,4 @@
-import { ModalOverlaySurface, useModalContentAdmitted, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
+import { useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
 import * as SheetPrimitive from '@radix-ui/react-dialog';
 import { type VariantProps, cva } from 'class-variance-authority';
 import { X } from 'lucide-react';
@@ -50,30 +50,28 @@ export const SheetContent = React.forwardRef<
     { side = 'right', className, children, closeLabel = '닫기', onInteractOutside, ...props },
     ref,
   ) => {
-    const visible = useModalContentAdmitted();
+    const visible = useOverlayVisible('modal');
     const onCloseAutoFocus = useScopedAutofocus(props.onCloseAutoFocus, 'modal');
     return visible ? (
-    <ModalOverlaySurface>
-      <SheetPortal>
-        <SheetOverlay />
-        <SheetPrimitive.Content
-          ref={ref}
-          className={cn(sheetVariants({ side }), SHEET_CONTENT_MOTION[side ?? 'right'], className)}
-          {...props}
-          onCloseAutoFocus={onCloseAutoFocus}
-          onInteractOutside={(event) => {
-            if (isToastTarget(event.target)) event.preventDefault();
-            onInteractOutside?.(event);
-          }}
-        >
-          {children}
-          <SheetClose className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-surface-canvas transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-focus-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-surface-card">
-            <X className="h-4 w-4" />
-            <span className="sr-only">{closeLabel}</span>
-          </SheetClose>
-        </SheetPrimitive.Content>
-      </SheetPortal>
-    </ModalOverlaySurface>
+    <SheetPortal>
+      <SheetOverlay />
+      <SheetPrimitive.Content
+        ref={ref}
+        className={cn(sheetVariants({ side }), SHEET_CONTENT_MOTION[side ?? 'right'], className)}
+        {...props}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onInteractOutside={(event) => {
+          if (isToastTarget(event.target)) event.preventDefault();
+          onInteractOutside?.(event);
+        }}
+      >
+        {children}
+        <SheetClose className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-surface-canvas transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-focus-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-surface-card">
+          <X className="h-4 w-4" />
+          <span className="sr-only">{closeLabel}</span>
+        </SheetClose>
+      </SheetPrimitive.Content>
+    </SheetPortal>
     ) : null;
   },
 );

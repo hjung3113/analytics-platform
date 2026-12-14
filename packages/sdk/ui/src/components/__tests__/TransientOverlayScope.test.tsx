@@ -148,35 +148,43 @@ describe('keepModals option for reading passes', () => {
     expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull();
   });
 
-  it.each(['controlled', 'default-open'] as const)('defers first %s modal opening until its source reveals', mode => {
-    const changes = vi.fn();
-    function Fixture({ active, requested }: { active: boolean; requested: boolean }) {
+  it.each([
+    { behavior: 'stays closed when the caller withholds the request', requested: false },
+    { behavior: 'opens during the hold when the caller supplies the request', requested: true },
+  ])('$behavior for a caller-controlled modal', ({ requested }) => {
+    const onOpen = vi.fn();
+    function Fixture({ active, open }: { active: boolean; open: boolean }) {
       return <>
         <input aria-label="Visible surface" />
         <TransientOverlayScope active={active} keepModals>
           <div hidden={!active} inert={!active}>
-            {(mode === 'controlled' || requested) && <Dialog
-              open={mode === 'controlled' ? requested : undefined}
-              defaultOpen={mode === 'default-open'}
-              onOpenChange={changes}
-            >
-              <DialogContentBare><DialogTitle>Pending draft</DialogTitle><input aria-label="Pending input" /></DialogContentBare>
-            </Dialog>}
+            <Dialog open={open}>
+              <DialogContent onOpenAutoFocus={onOpen}>
+                <DialogTitle>Controlled draft</DialogTitle><input aria-label="Draft input" />
+              </DialogContent>
+            </Dialog>
           </div>
         </TransientOverlayScope>
       </>;
     }
-    const view = render(<Fixture active requested={false} />);
+    const view = render(<Fixture active open={false} />);
     const visible = screen.getByRole('textbox', { name: 'Visible surface' });
     act(() => visible.focus());
-    view.rerender(<Fixture active={false} requested={false} />);
-    view.rerender(<Fixture active={false} requested />);
+    view.rerender(<Fixture active={false} open={false} />);
     expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
     expect(visible).toHaveFocus();
-    expect(changes).not.toHaveBeenCalled();
-    view.rerender(<Fixture active requested />);
-    expect(screen.getByRole('dialog', { name: 'Pending draft' })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Pending input' })).toHaveFocus();
+
+    // Open during the hold only to check compatibility with the original modal path.
+    view.rerender(<Fixture active={false} open={requested} />);
+    if (requested) {
+      expect(screen.getByRole('dialog', { name: 'Controlled draft' })).toHaveAttribute('data-state', 'open');
+      expect(screen.getByRole('textbox', { name: 'Draft input' })).toHaveFocus();
+      expect(onOpen).toHaveBeenCalledTimes(1);
+    } else {
+      expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+      expect(visible).toHaveFocus();
+      expect(onOpen).not.toHaveBeenCalled();
+    }
   });
 
   it('preserves open drafts and actions started inside a visible draft', () => {
@@ -290,7 +298,7 @@ describe('keepModals option for reading passes', () => {
   });
 });
 
-describe('admitted modals during a reading pass', () => {
+describe('modal lifecycle during a reading pass', () => {
   const title = 'Held draft';
   const exit = 'held-modal-exit';
 
@@ -408,46 +416,7 @@ describe('admitted modals during a reading pass', () => {
     }
   });
 
-  it('defers reopening a closed Dialog during the same hold and focuses once on reveal', async () => {
-    const onOpen = vi.fn();
-    function Scene({ active, open }: { active: boolean; open: boolean }) {
-      return <>
-        <input aria-label="Visible surface" />
-        <TransientOverlayScope active={active} keepModals>
-          <div hidden={!active} inert={!active}>
-            <Dialog open={open}>
-              <DialogContent onOpenAutoFocus={onOpen}>
-                <DialogTitle>{title}</DialogTitle><input aria-label="Draft input" />
-              </DialogContent>
-            </Dialog>
-          </div>
-        </TransientOverlayScope>
-      </>;
-    }
-    const rendered = render(<Scene active open />);
-    const content = screen.getByRole('dialog', { name: title });
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    rendered.rerender(<Scene active={false} open />);
-    expect(screen.getByRole('dialog', { name: title })).toBe(content);
-    rendered.rerender(<Scene active={false} open={false} />);
-    expect(content).not.toBeInTheDocument();
-    await flushAutofocus();
-
-    const visible = screen.getByRole('textbox', { name: 'Visible surface' });
-    act(() => visible.focus());
-    rendered.rerender(<Scene active={false} open />);
-    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
-    expect(visible).toHaveFocus();
-    expect(onOpen).toHaveBeenCalledTimes(1);
-
-    rendered.rerender(<Scene active open />);
-    expect(screen.getByRole('dialog', { name: title })).not.toBe(content);
-    expect(screen.getByRole('textbox', { name: 'Draft input' })).toHaveFocus();
-    await flushAutofocus();
-    expect(onOpen).toHaveBeenCalledTimes(2);
-  });
-
-  it('removes an open admitted Dialog on hard concealment and preserves outside focus', async () => {
+  it('removes an open Dialog on hard concealment and preserves outside focus', async () => {
     const styles = modelExitAnimation('dialog');
     const onClose = vi.fn();
     function Scene({ visible, active }: { visible: boolean; active: boolean }) {

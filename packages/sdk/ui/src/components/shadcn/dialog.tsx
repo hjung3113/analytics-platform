@@ -1,4 +1,4 @@
-import { ModalOverlaySurface, useModalContentAdmitted, withScopedOverlay } from '../TransientOverlayScope';
+import { useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
 import { useDialogReturnFocus } from '../useDialogReturnFocus';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { type VariantProps, cva } from 'class-variance-authority';
@@ -46,39 +46,37 @@ export const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
 >(({ className, children, closeLabel = '닫기', onInteractOutside, scrim = 'modal', ...props }, ref) => {
-  const visible = useModalContentAdmitted();
+  const visible = useOverlayVisible('modal');
   const returnFocus = useDialogReturnFocus(props);
   return visible ? (
-  <ModalOverlaySurface>
-    <DialogPortal {...(props.forceMount ? { forceMount: true } : {})}>
-      <DialogOverlay variant={scrim === 'palette' ? 'palette' : undefined} />
-      <DialogPrimitive.Content
-        ref={ref}
-        className={cn(
-          'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border-subtle bg-surface-card p-6 shadow-lg ap-query-loading-clear',
-          scrim === 'palette' && 'z-60',
-          DIALOG_CONTENT_MOTION,
-          'sm:rounded-lg',
-          className,
-        )}
-        {...props}
-        onOpenAutoFocus={returnFocus.onOpenAutoFocus}
-        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
-        onInteractOutside={(event) => {
-          if (isToastTarget(event.target)) event.preventDefault();
-          onInteractOutside?.(event);
-        }}
-      >
-        {children}
-        {scrim !== 'palette' && (
-          <DialogClose className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-surface-canvas transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-focus-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-surface-card data-[state=open]:text-text-muted">
-            <X className="h-4 w-4" />
-            <span className="sr-only">{closeLabel}</span>
-          </DialogClose>
-        )}
-      </DialogPrimitive.Content>
-    </DialogPortal>
-  </ModalOverlaySurface>
+  <DialogPortal {...(props.forceMount ? { forceMount: true } : {})}>
+    <DialogOverlay variant={scrim === 'palette' ? 'palette' : undefined} />
+    <DialogPrimitive.Content
+      ref={ref}
+      className={cn(
+        'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border-subtle bg-surface-card p-6 shadow-lg ap-query-loading-clear',
+        scrim === 'palette' && 'z-60',
+        DIALOG_CONTENT_MOTION,
+        'sm:rounded-lg',
+        className,
+      )}
+      {...props}
+      onOpenAutoFocus={returnFocus.onOpenAutoFocus}
+      onCloseAutoFocus={returnFocus.onCloseAutoFocus}
+      onInteractOutside={(event) => {
+        if (isToastTarget(event.target)) event.preventDefault();
+        onInteractOutside?.(event);
+      }}
+    >
+      {children}
+      {scrim !== 'palette' && (
+        <DialogClose className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-surface-canvas transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-focus-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-surface-card data-[state=open]:text-text-muted">
+          <X className="h-4 w-4" />
+          <span className="sr-only">{closeLabel}</span>
+        </DialogClose>
+      )}
+    </DialogPrimitive.Content>
+  </DialogPortal>
 ) : null;
 });
 DialogContent.displayName = DialogPrimitive.Content.displayName;
@@ -108,22 +106,20 @@ export const DialogContentBare = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> &
     VariantProps<typeof dialogContentBareVariants>
 >(({ children, className, variant, ...props }, ref) => {
-  const visible = useModalContentAdmitted();
+  const visible = useOverlayVisible('modal');
   const returnFocus = useDialogReturnFocus(props);
   return visible ? (
-  <ModalOverlaySurface>
-    <DialogPortal>
-      <DialogPrimitive.Content
-        ref={ref}
-        className={cn(dialogContentBareVariants({ variant }), className)}
-        {...props}
-        onOpenAutoFocus={returnFocus.onOpenAutoFocus}
-        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
-      >
-        {children}
-      </DialogPrimitive.Content>
-    </DialogPortal>
-  </ModalOverlaySurface>
+  <DialogPortal>
+    <DialogPrimitive.Content
+      ref={ref}
+      className={cn(dialogContentBareVariants({ variant }), className)}
+      {...props}
+      onOpenAutoFocus={returnFocus.onOpenAutoFocus}
+      onCloseAutoFocus={returnFocus.onCloseAutoFocus}
+    >
+      {children}
+    </DialogPrimitive.Content>
+  </DialogPortal>
 ) : null;
 });
 DialogContentBare.displayName = 'DialogContentBare';
