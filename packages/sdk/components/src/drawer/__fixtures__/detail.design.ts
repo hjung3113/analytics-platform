@@ -5,7 +5,8 @@ export type DetailReadingState = 'initial' | 'held' | 'restored' | 'replaced';
 export type DetailSample =
   | { kind: 'tabs'; mode: 'multi' | 'single' | 'mixed' | 'invalid' | 'missing' }
   | { kind: 'regions'; surface: Surface; width: 'compact' | 'wide'; omitted?: true; navigation?: true; chrome?: true }
-  | { kind: 'reading'; surface: Surface; mode: DetailReadingState };
+  | { kind: 'reading'; surface: Surface; mode: DetailReadingState }
+  | { kind: 'single-region'; mode: 'held' | 'terminal' | 'docked-drawer' };
 
 type TestReference = { file: string; name: string };
 type StateDescription = { label: string; expected: string; tokens: readonly ThemeColorToken[] };
@@ -36,6 +37,10 @@ const readingTests = {
   page: chromium('page reading hides and restores the last answer'),
 };
 const chromeTest = chromium('drawer expansion keeps the footer aligned with regions');
+const singleRegionTest = chromium('single page detail regions hold, replace and conceal detail content');
+const heldSurface = (name: string): TestReference => ({
+  file: 'packages/sdk/components/src/drawer/__tests__/DetailRegions.heldSurface.test.tsx', name,
+});
 
 const seen = (label: string, expected: string, sample: DetailSample, tests: readonly TestReference[] = [], tokens: StateDescription['tokens'] = ['surface-detail']): DetailStateDesign =>
   ({ label, expected, tokens, sample, tests });
@@ -97,6 +102,19 @@ export const detailStates = {
   'page-reading-held': reading('page', 'held'),
   'page-reading-restored': reading('page', 'restored'),
   'page-reading-replaced': reading('page', 'replaced'),
+  'page-single-region-held': seen('단일 페이지 영역 · 다시 읽기', '대기 화면을 표시하는 동안 이전 답과 초안이 가려지고 높이가 유지된다. 다시 보이면 같은 초안이 남는다.',
+    { kind: 'single-region', mode: 'held' }, [
+      singleRegionTest, heldSurface('holds drawn output hidden+inert behind stand-in, measures block size and restores every ancestor and descendant scroller on reveal (B6)'),
+    ], ['surface-canvas']),
+  'page-single-region-terminal': seen('단일 페이지 영역 · 종료', '대상 없음 또는 권한 없음 안내가 이전 답을 대체하고 초안과 읽던 위치를 폐기한다.',
+    { kind: 'single-region', mode: 'terminal' }, [
+      singleRegionTest, heldSurface('discards the same renderer’s state and stops following old scroll on a terminal outcome'),
+    ], ['surface-canvas']),
+  'page-region-docked-drawer-held': seen('가려진 영역의 도킹 서랍', '영역이 다시 읽는 동안 서랍에는 닫기와 시각 전용 대기 화면이 남는다. 다시 보이면 같은 초안이 남는다.',
+    { kind: 'single-region', mode: 'docked-drawer' }, [
+      singleRegionTest, heldSurface('conceals header text, id, subtitle, actions and body behind a visual-only stand-in while preserving mounted state and emitting one role="status"'),
+      heldSurface('registers a concealed drawer only after its first reveal'),
+    ], ['surface-canvas', 'surface-detail']),
   'drawer-closed': linked('닫힌 서랍', 'Escape로 닫은 뒤 대화상자가 사라진다.', returnToOpener),
   'drawer-opened-from-list': linked('목록에서 열기', '목록 동작을 키보드로 실행하면 서랍이 열려 닫기에 초점을 둔다.',
     platform('detail-drawer-tab-loop', '툴팁이 사라져도 Tab 순서가 이어진다')),

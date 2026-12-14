@@ -346,3 +346,130 @@ test('drawer reading hides and restores the last answer', async ({ page }, testI
 test('page reading hides and restores the last answer', async ({ page }, testInfo) => {
   await expectReading(page, testInfo, 'page');
 });
+
+test('single page detail regions hold, replace and conceal detail content', async ({ page }, testInfo) => {
+  await page.goto(STORY);
+  const draftName = '작성 중인 메모';
+  const draftValue = '다음 교대에 전달';
+  const answerName = '설비 정보';
+
+  await test.step('single region reading holds and restores the last answer', async () => {
+    const sample = await openSample(page, 'page-single-region-held');
+    const root = sample.locator('[data-detail-region-root]');
+    const body = root.locator('[data-detail-held-body]');
+    const status = page.getByRole('status');
+    const restore = sample.getByRole('button', { name: '이전 답 표시' });
+    await restore.click();
+
+    const draft = root.getByRole('textbox', { name: draftName });
+    const heading = root.getByRole('heading', { name: answerName });
+    await draft.fill(draftValue);
+    const [draftNode, answerNode, before] = await Promise.all([draft.elementHandle(), heading.elementHandle(), geometry(root)]);
+    await sample.getByRole('button', { name: '다시 읽기' }).click();
+    const standIn = root.locator('[aria-hidden="true"][inert]').getByText('설비 정보 읽는 중', { exact: true });
+    await expect(standIn).toBeVisible();
+    await expect(status).toHaveText('불러오는 중…');
+    await expect(root.getByRole('status')).toHaveCount(1);
+    await expect(body).toHaveAttribute('hidden', '');
+    await expect(body).toHaveAttribute('inert', '');
+    await expect(body).toBeHidden();
+    expect(await draftNode.evaluate((node: HTMLInputElement) => node.value)).toBe(draftValue);
+    await expect(draft).toHaveCount(0);
+    expectClose((await geometry(root)).height, before.height);
+    await detailEvidence(page, sample, testInfo, 'page-single-region-held');
+
+    await restore.click();
+    await expect(draft).toHaveValue(draftValue);
+    expect(await draft.evaluate((node, previous) => node === previous, draftNode)).toBe(true);
+    expect(await heading.evaluate((node, previous) => node === previous, answerNode)).toBe(true);
+    await expect(status).toHaveCount(0);
+    await expect(standIn).toHaveCount(0);
+  });
+
+  await test.step('terminal replaces the held answer', async () => {
+    const sample = await openSample(page, 'page-single-region-terminal');
+    const root = sample.locator('[data-detail-region-root]');
+    const main = pageMain(sample);
+    const reopen = sample.getByRole('button', { name: '예시 답 열기' });
+    const reread = sample.getByRole('button', { name: '다시 읽기' });
+    const draft = root.getByRole('textbox', { name: draftName });
+    const heading = root.getByRole('heading', { name: answerName });
+    const outcomes = [
+      { action: '대상 없음 표시', title: '설비를 찾을 수 없습니다', role: 'status', capture: 'page-single-region-terminal-missing' },
+      { action: '권한 없음 표시', title: '설비 정보를 볼 권한이 없습니다', role: 'alert', capture: 'page-single-region-terminal-denied' },
+    ] as const;
+
+    for (const { action, title, role, capture } of outcomes) {
+      await reopen.click();
+      await expect(heading).toBeVisible();
+      await expect.poll(() => scrollTop(main)).toBe(0);
+      await draft.fill(draftValue);
+      const [draftNode, answerNode, before] = await Promise.all([draft.elementHandle(), heading.elementHandle(), geometry(root)]);
+      await scrollTo(main, SCROLL.main);
+      expect(await scrollTop(main)).toBe(SCROLL.main);
+      // Keep the recorded page offset intact while starting the read.
+      await reread.evaluate((button: HTMLButtonElement) => button.click());
+      await expect(root.locator('[data-detail-held-body][hidden][inert]')).toHaveCount(1);
+      await expect(page.getByRole('status')).toHaveText('불러오는 중…');
+      expectClose((await geometry(root)).height, before.height);
+
+      await sample.getByRole('button', { name: action }).click();
+      await expect(root.getByRole(role)).toHaveText(title);
+      await expect(root.locator('[data-detail-held-body]')).toHaveCount(0);
+      expect(await draftNode.evaluate(node => node.isConnected)).toBe(false);
+      expect(await answerNode.evaluate(node => node.isConnected)).toBe(false);
+      await expect(page.getByRole('status').filter({ hasText: '불러오는 중…' })).toHaveCount(0);
+      await expect(root.locator('[data-detail-reading-stand-in]')).toHaveCount(0);
+      expect((await geometry(root)).height).toBeLessThan(before.height);
+      await expect.poll(() => scrollTop(main)).toBe(0);
+      await detailEvidence(page, sample, testInfo, capture);
+    }
+    await reopen.click();
+    await expect(draft).toHaveValue('점검 메모');
+    await expect.poll(() => scrollRoom(main)).toBeGreaterThan(SCROLL.main);
+    await expect.poll(() => scrollTop(main)).toBe(0);
+  });
+
+  await test.step('a docked drawer conceals its content while its region reads', async () => {
+    const sample = await openSample(page, 'page-region-docked-drawer-held');
+    const restore = sample.getByRole('button', { name: '이전 답 표시' });
+    await restore.click();
+    const drawer = sample.getByRole('dialog');
+    const id = drawer.getByText('EQ1042', { exact: true });
+    const title = drawer.getByRole('link', { name: '증착 설비' });
+    const draft = drawer.getByRole('textbox', { name: draftName });
+    await expect(id).toBeVisible();
+    await expect(title).toBeVisible();
+    for (const name of ['링크 복사', '점검 보기', '저장', '취소']) {
+      await expect(drawer.getByRole('button', { name, exact: true })).toBeVisible();
+    }
+    await draft.fill(draftValue);
+    const draftNode = await draft.elementHandle();
+
+    await sample.getByRole('button', { name: '다시 읽기' }).click();
+    await expect(drawer).toHaveAccessibleName('불러오는 중…');
+    await expect(drawer).not.toHaveAttribute('aria-description', /.+/);
+    await expect(drawer.getByRole('button', { name: '상세 닫기' })).toBeVisible();
+    const standIn = drawer.locator('[data-detail-reading-stand-in]');
+    await expect(standIn).toBeVisible();
+    await expect(standIn).toHaveAttribute('aria-hidden', 'true');
+    await expect(id).toBeHidden();
+    await expect(title).toHaveCount(0);
+    await expect(drawer.getByRole('heading', { name: answerName })).toHaveCount(0);
+    await expect(draft).toHaveCount(0);
+    for (const name of ['링크 복사', '점검 보기', '저장', '취소']) {
+      await expect(drawer.getByRole('button', { name, exact: true })).toHaveCount(0);
+    }
+    await expect(drawer.getByRole('status')).toHaveCount(0);
+    await expect(page.getByRole('status')).toHaveText('불러오는 중…');
+    await expect(pageMain(sample).getByRole('status')).toHaveCount(1);
+    await detailEvidence(page, sample, testInfo, 'page-region-docked-drawer-held');
+
+    await restore.click();
+    await expect(title).toBeVisible();
+    await expect(draft).toHaveValue(draftValue);
+    expect(await draft.evaluate((node, previous) => node === previous, draftNode)).toBe(true);
+    await expect(standIn).toHaveCount(0);
+    await expect(page.getByRole('status')).toHaveCount(0);
+  });
+});

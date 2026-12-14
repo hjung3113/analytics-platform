@@ -21,6 +21,7 @@ const BROWSER_EXAMPLES = [
   'page-regions-compact', 'page-regions-wide', 'page-regions-omitted',
   'drawer-reading-initial', 'drawer-reading-held', 'drawer-reading-restored', 'drawer-reading-replaced',
   'page-reading-initial', 'page-reading-held', 'page-reading-restored', 'page-reading-replaced',
+  'page-single-region-held', 'page-single-region-terminal', 'page-region-docked-drawer-held',
 ] as const;
 
 const EXAMPLES = [...CONTENT_PLAYS, ...BROWSER_EXAMPLES] as const;
@@ -59,6 +60,7 @@ it('launches a mounted detail example for every approved runnable state', async 
     const launch = within(card).queryByRole('button', { name: '예시 열기' });
     if (!launch) throw new Error(`${id}: missing runnable DetailStateCollection example`);
     fireEvent.click(launch);
+    if (id === 'page-region-docked-drawer-held') await within(card).findByRole('dialog', { name: '불러오는 중…' });
     const example = within(card).getByRole(id.startsWith('drawer-') ? 'dialog' : 'heading', {
       name: id === 'drawer-missing' ? 'EQ0999' : '증착 설비',
     });
@@ -87,6 +89,66 @@ it('launches a mounted detail example for every approved runnable state', async 
   }
   const ids = [...container.querySelectorAll('[data-state-card]')].map(card => card.getAttribute('data-state-card'));
   expect(ids.sort()).toEqual([...EXAMPLES, ...BEHAVIORS].sort());
+});
+
+function openHeldExample(id: (typeof BROWSER_EXAMPLES)[number]) {
+  const { container } = render(<AllStates />);
+  const card = container.querySelector<HTMLElement>(`[data-state-card="${id}"]`);
+  if (!card) throw new Error(`${id}: missing DetailStateCollection card`);
+  const content = within(card);
+  fireEvent.click(content.getByRole('button', { name: '예시 열기' }));
+  return { card, content };
+}
+
+it('opens a held single region and reveals the same answer and draft', async () => {
+  const { card, content } = openHeldExample('page-single-region-held');
+  const status = await content.findByRole('status');
+  expect(status.textContent).toBe('불러오는 중…');
+  expect(content.getByText('설비 정보 읽는 중').closest('[aria-hidden="true"][inert]')).not.toBeNull();
+  const held = card.querySelector('[data-detail-held-body][hidden][inert]');
+  const field = held?.querySelector('input');
+  const heading = held?.querySelector('h3');
+  expect(field?.value).toBe('점검 메모');
+  expect(content.queryByRole('textbox', { name: '작성 중인 메모' })).toBeNull();
+
+  fireEvent.click(content.getByRole('button', { name: '이전 답 표시' }));
+  expect(content.getByRole('textbox', { name: '작성 중인 메모' })).toBe(field);
+  expect(content.getByRole('heading', { name: '설비 정보' })).toBe(heading);
+  expect(content.queryByRole('status')).toBeNull();
+});
+
+it.each([
+  ['대상 없음 표시', '설비를 찾을 수 없습니다', 'status'],
+  ['권한 없음 표시', '설비 정보를 볼 권한이 없습니다', 'alert'],
+])('replaces the single region answer with a terminal outcome (%s)', async (action, outcome, role) => {
+  const { card, content } = openHeldExample('page-single-region-terminal');
+  await content.findByText('설비를 찾을 수 없습니다');
+  fireEvent.click(content.getByRole('button', { name: '예시 답 열기' }));
+  const draft = content.getByRole('textbox', { name: '작성 중인 메모' });
+  fireEvent.click(content.getByRole('button', { name: '다시 읽기' }));
+  expect(card.querySelector('[data-detail-held-body][hidden][inert]')?.contains(draft)).toBe(true);
+  fireEvent.click(content.getByRole('button', { name: action }));
+  expect(content.getByRole(role).textContent).toBe(outcome);
+  expect(draft.isConnected).toBe(false);
+  expect(card.querySelector('[data-detail-held-body]')).toBeNull();
+  expect(content.queryByText('불러오는 중…')).toBeNull();
+});
+
+it('opens a concealed docked drawer and reveals its mounted draft', async () => {
+  const { content } = openHeldExample('page-region-docked-drawer-held');
+  await content.findByRole('status');
+  const drawer = within(content.getByRole('dialog', { name: '불러오는 중…' }));
+  expect(drawer.queryByRole('status')).toBeNull();
+  expect(drawer.getByRole('button', { name: '상세 닫기' })).toBeTruthy();
+  expect(drawer.queryByRole('button', { name: '점검 보기' })).toBeNull();
+  expect(drawer.queryByRole('button', { name: '저장' })).toBeNull();
+  expect(drawer.queryByRole('textbox', { name: '작성 중인 메모' })).toBeNull();
+  const retained = drawer.getByLabelText('작성 중인 메모');
+
+  fireEvent.click(content.getByRole('button', { name: '이전 답 표시' }));
+  expect(drawer.getByRole('textbox', { name: '작성 중인 메모' })).toBe(retained);
+  expect(drawer.getByRole('link', { name: '증착 설비' })).toBeTruthy();
+  expect(content.queryByRole('status')).toBeNull();
 });
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..');
