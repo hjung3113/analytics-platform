@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, type ApiResponse, type PlatformAdapter } from '@ap/contracts';
+import * as components from '@ap/components';
 import { manifests } from '../index';
 import { MANAGE_PERMISSION, type ItemRow, type Quest, type QuestSearchPage, type QuestSearchParams } from '../endpoints';
 import ImprovementItems from './ImprovementItems';
@@ -762,4 +763,21 @@ it('normalizes an unusable improvement history actor snapshot', async () => {
   } } });
   expect(await screen.findByText(/이름 확인 불가/)).toBeTruthy();
   expect(screen.queryByText(/synthetic-actor/)).toBeNull();
+});
+
+it('passes normalized assignee export values to the Improvement Items table without configuring a download', async () => {
+  const table = vi.spyOn(components, 'PlatformDataTable');
+  mount();
+  try {
+    await screen.findByRole('table', { name: '개선 아이템' });
+    const props = table.mock.calls.at(-1)?.[0];
+    expect(props?.export).toBeUndefined();
+    const exportValue = props?.columns.find(column => column.id === 'assignee')?.exportValue;
+    const id = '13280000-0000-4000-8000-000000000051';
+    expect(exportValue?.({ ...row, assignee: { id, displayName: '  합성 담당자  ' } })).toBe('합성 담당자');
+    expect(exportValue?.({ ...row, assignee: { id, displayName: '' } })).toBe('이름 확인 불가');
+    expect(exportValue?.({ ...row, assignee: { id, displayName: id } })).toBe('이름 확인 불가');
+  } finally {
+    table.mockRestore();
+  }
 });

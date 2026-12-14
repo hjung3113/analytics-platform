@@ -68,6 +68,7 @@ describe('MEN-8 dataset menu assertions', () => {
     await screen.findByText('40건 · 1/2 페이지');
     const table = screen.getByRole('table', { name: '테스트 데이터셋 목록' });
     expect(within(table).getByRole('link', { name: '전원 복구 경계 01' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /내보내기/ })).toBeNull();
     await click('다음');
     await waitFor(() => expect(within(screen.getByRole('table', { name: '테스트 데이터셋 목록' })).getAllByRole('row').filter(r => r.querySelector('td,[role="cell"]'))).toHaveLength(15));
     fireEvent.change(screen.getByRole('searchbox', { name: '데이터셋 검색' }), { target: { value: '찾을 수 없는 데이터셋' } });
@@ -110,6 +111,21 @@ describe('MEN-8 dataset menu assertions', () => {
     expect(await screen.findByRole('region', { name: '회귀 실행 요청' })).toBeTruthy();
     await tab('비교');
     expect(await screen.findByText('비교할 회귀 실행을 선택하세요.')).toBeTruthy();
+  });
+  it.each([
+    ['resolved', '  합성 검토자  ', '합성 검토자'],
+    ['unavailable', '', '이름 확인 불가'],
+  ])('shows the %s Baseline history actor without a raw title', async (_state, displayName, label) => {
+    const id = '14810000-0000-4000-8000-000000000501';
+    const event = events[baselineRows[0]!.id]![0]!;
+    event.actor = { ...event.actor, id, displayName };
+    mount({ datasetId: DS });
+    await tab('Baseline');
+    const history = await screen.findByRole('region', { name: 'Baseline 상태 이력' });
+    const row = within(history).getByText(label, { exact: true }).closest('li')!;
+    expect(row.textContent).toContain('기대 결과 초안 작성');
+    expect(within(row).queryByTitle(id)).toBeNull();
+    expect(row.textContent).not.toContain(id);
   });
   it('#2309 renders rich coverage in the result line and classification controls in the table toolbar', async () => {
     mount({ datasetId: DS, suiteRunId: RUN });
