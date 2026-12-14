@@ -58,6 +58,8 @@ export function tableExportParams(request: TableExportRequest, options?: { selec
 type Input<T> = {
   /** The table has a feature that reads a selection (export/copy, bulk actions). */
   enabled: boolean;
+  /** Clear the rendered selection on the first withheld commit. */
+  withholding?: boolean;
   /** `selectAllResults` opt-in. */
   selectAllResults: boolean;
   rows: readonly T[];
@@ -72,13 +74,14 @@ type Input<T> = {
  * exclusion set only (constant size, whatever the page count). TanStack gets a derived `RowSelectionState` of the shown page.
  */
 export function useTableSelection<T>(
-  { enabled, selectAllResults, rows, getRowId, total, resultOk }: Input<T>,
-  { ids, setIds, all, setAll }: ReturnType<typeof useTableContextState>['selection'],
+  { enabled, withholding, selectAllResults, rows, getRowId, total, resultOk }: Input<T>,
+  { ids, setIds, all: storedAll, setAll }: ReturnType<typeof useTableContextState>['selection'],
 ) {
-  const active = enabled;
+  const active = enabled && !withholding;
+  const all = withholding ? null : storedAll;
   useEffect(() => {
-    if (!enabled) { setIds(previous => Object.keys(previous).length ? {} : previous); setAll(null); }
-  }, [enabled, setIds, setAll]);
+    if (!active) { setIds(previous => Object.keys(previous).length ? {} : previous); setAll(null); }
+  }, [active, setIds, setAll]);
 
   const rowSelection = useMemo<RowSelectionState>(() => {
     if (!active) return {};

@@ -10,7 +10,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { TABLE_SIZES, parseTableSize, type TableSize } from './tableSize';
 import {
   Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
-  DropdownMenuTrigger, InfoTip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, shortcutLabel,
+  DropdownMenuTrigger, InfoTip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope, shortcutLabel,
 } from '@ap/ui';
 import { ColumnsPopover, ColumnsPopoverStateProvider, type ColumnsPopoverProps } from './ColumnsPopover';
 import { exportItemName, exportTarget, FORMAT_LABEL, type ExportFormat, type ExportScopeKind } from './tableMessages';
@@ -179,6 +179,8 @@ type TableToolbarProps<T> = {
   tableSize: TableSize;
   setTableSize: (size: TableSize) => void;
   canExport: boolean;
+  /** Present only when the given-rows table opts into withholding. */
+  withholding?: boolean;
   exporting: boolean;
   copying: boolean;
   exportNote: string | null;
@@ -194,7 +196,7 @@ type TableToolbarProps<T> = {
 
 export function TableToolbar<T>({
   visible, toolbarRef, className, children, summary, pageControls, merged, controlsRef, overflow, compact, columns,
-  groupColumns, groupBy, changeGroup, tableSize, setTableSize, canExport, exporting, copying,
+  groupColumns, groupBy, changeGroup, tableSize, setTableSize, canExport, withholding, exporting, copying,
   exportNote, copyNote, selectedCount, copySelectionCount, allSelected, filteredCount, runExport, runCopy, onExportOpenChange,
 }: TableToolbarProps<T>) {
   const { t, lang } = useI18n();
@@ -206,7 +208,7 @@ export function TableToolbar<T>({
   const moreButton = useRef<HTMLButtonElement>(null);
   const columnsOutside = useRef(false);
   const exportItems = (kind: ExportScopeKind, count: number | null) => (['xlsx', 'csv'] as const).map(format =>
-    <DropdownMenuItem key={format} className={exportItemClass} disabled={exporting} aria-label={exportItemName(kind, count, format, lang)} onSelect={() => { void runExport(format, kind); }}>
+    <DropdownMenuItem key={format} className={exportItemClass} disabled={exporting || withholding} aria-label={exportItemName(kind, count, format, lang)} onSelect={() => { void runExport(format, kind); }}>
       {format === 'xlsx' ? <FileSpreadsheet className="mr-2 size-3.5" aria-hidden /> : <FileText className="mr-2 size-3.5" aria-hidden />}{FORMAT_LABEL[format]}
     </DropdownMenuItem>);
   const groupIn = groupColumns.length > 0 && overflow.has('group');
@@ -268,7 +270,7 @@ export function TableToolbar<T>({
             focus here after an item runs. The keyboard can still open the menu while busy, so its items are disabled
             then (#173 review N-P3-1); runExport also guards re-entry. The polite status is announced separately. */}
         <Button variant="secondary" size="toolbar" className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-          aria-disabled={exporting || undefined} aria-busy={exporting || undefined}>
+          aria-disabled={exporting || withholding || undefined} aria-busy={exporting || undefined}>
           <Download className="size-3.5" aria-hidden />{t('export')}
           {exporting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
         </Button>
@@ -283,12 +285,13 @@ export function TableToolbar<T>({
     {canExport && <span role="status" className="sr-only" data-testid="export-status">{[exportNote, copyNote].filter(Boolean).join(' · ')}</span>}
   </>;
 
+  const actions = withholding === undefined ? toolbarActions : <TransientOverlayScope active={!withholding}>{toolbarActions}</TransientOverlayScope>;
   return <ColumnsPopoverStateProvider>
     {visible && <div ref={toolbarRef} data-table-toolbar className={className}>
       {children}
       <div className={cn('flex items-center gap-2', merged ? 'ml-auto min-w-0 max-w-full flex-wrap justify-end' : 'shrink-0')}>
         {summary}
-        {controlsRef ? <div ref={controlsRef} data-table-controls className={cn('flex shrink-0 items-center gap-2', pageControls && 'max-w-full flex-wrap justify-end')}>{pageControls}{toolbarActions}</div> : toolbarActions}
+        {controlsRef ? <div ref={controlsRef} data-table-controls className={cn('flex shrink-0 items-center gap-2', pageControls && 'max-w-full flex-wrap justify-end')}>{pageControls}{actions}</div> : actions}
       </div>
     </div>}
   </ColumnsPopoverStateProvider>;

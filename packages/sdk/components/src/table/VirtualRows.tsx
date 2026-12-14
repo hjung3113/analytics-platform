@@ -7,12 +7,13 @@ export type VirtualRowsHandle = { scrollToIndex: (index: number) => void };
  * The table's virtual row area. The sticky row and body share one range for grid tab stops.
  * Column headers, toolbar and pager stay outside the virtualizer's scroll updates (#2813).
  */
-export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, onLayout, renderHeader, placeholder, renderItems }: {
+export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, bodyRef, onLayout, renderHeader, placeholder, renderItems }: {
   count: number;
   getKey: (index: number) => string;
   scrollElement: RefObject<HTMLDivElement | null>;
   rowHeight: number;
   handle: Ref<VirtualRowsHandle>;
+  bodyRef?: Ref<HTMLDivElement>;
   onLayout?: () => void;
   renderHeader: (mounted: readonly string[]) => ReactNode;
   placeholder?: ReactNode;
@@ -28,6 +29,6 @@ export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, o
   return <>
     {renderHeader(keys)}
     {/* eslint-disable-next-line shadcn/no-inline-styles -- total row height comes from the virtualizer at runtime */}
-    {placeholder ?? <div role="rowgroup" className="relative" style={{ height: virtual.getTotalSize() }}>{renderItems(items, virtual.measureElement, keys)}</div>}
+    {placeholder ?? <div ref={bodyRef} role="rowgroup" className="relative" style={{ height: virtual.getTotalSize() }}>{renderItems(items, virtual.measureElement, keys)}</div>}
   </>;
 }
