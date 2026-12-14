@@ -31,22 +31,25 @@ export function StateCollection({ children }: { children: ReactNode }) {
   return <ActiveSample.Provider value={{ active, activate, close }}>{children}</ActiveSample.Provider>;
 }
 
-/** Start only after the keyed sample commits. A replaced sample cannot resume after an awaited step. */
-export function useSampleReach(reach: (signal: AbortSignal) => Promise<void>) {
-  const [run] = useState(() => reach);
-  const [result, setResult] = useState<{ status: 'running' | 'ready' } | { status: 'failed'; error: string }>({ status: 'running' });
+export function useSampleReach<Step>(steps: readonly Step[] | undefined, apply: (step: Step, signal: AbortSignal) => Promise<void>) {
+  const [plan] = useState(() => ({ steps: steps ?? [], apply }));
+  const [progress, setProgress] = useState<{ index: number } | { error: string }>({ index: 0 });
   useEffect(() => {
+    if ('error' in progress || progress.index >= plan.steps.length) return;
     const controller = new AbortController();
+    const { index } = progress;
+    // Advance by committing the cursor, then leave the passive effect flush before applying the next step.
     void Promise.resolve().then(async () => {
       if (controller.signal.aborted) return;
-      await run(controller.signal);
-      if (!controller.signal.aborted) setResult({ status: 'ready' });
+      await plan.apply(plan.steps[index]!, controller.signal);
+      if (!controller.signal.aborted) setProgress({ index: index + 1 });
     }).catch(cause => {
-      if (!controller.signal.aborted) setResult({ status: 'failed', error: String(cause) });
+      if (!controller.signal.aborted) setProgress({ error: String(cause) });
     });
     return () => controller.abort();
-  }, [run]);
-  return result;
+  }, [plan, progress]);
+  if ('error' in progress) return { status: 'failed', error: progress.error } as const;
+  return { status: progress.index === plan.steps.length ? 'ready' : 'running' } as const;
 }
 
 export function StateCollectionShell({

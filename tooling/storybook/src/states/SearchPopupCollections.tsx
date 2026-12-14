@@ -25,59 +25,56 @@ function SearchPopupSamplePreview({ sample }: { sample: SearchPopupSample }) {
   const [loadCount, setLoadCount] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const multi = sample.surface === 'multi-combobox';
-  const reach = useSampleReach(async signal => {
+  const reach = useSampleReach(sample.steps, async (step, signal) => {
     const root = container.current;
     if (!root) return;
     const local = within(root);
     const body = within(root.ownerDocument.body);
     const trigger = multi ? local.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }) : local.getByRole('combobox');
     const getInput = () => body.findByPlaceholderText(SEARCH_POPUP_MULTI_COPY.searchPlaceholder);
-    for (const step of sample.steps ?? []) {
-      if (signal.aborted) break;
-      switch (step.kind) {
-        case 'focus-trigger':
-          trigger.focus();
-          break;
-        case 'open':
-          fireEvent.click(trigger);
-          break;
-        case 'open-selected':
-          fireEvent.click(local.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.selectedSummaryLabel(multiValues.length) }));
-          break;
-        case 'query': {
-          const input = await getInput();
-          if (!signal.aborted) fireEvent.change(input, { target: { value: step.value } });
-          break;
-        }
-        case 'arrow-down': {
-          const input = await getInput();
-          if (!signal.aborted) fireEvent.keyDown(input, { key: 'ArrowDown' });
-          break;
-        }
-        case 'composing-enter': {
-          const input = await getInput();
-          if (signal.aborted) break;
-          const { variant } = step;
-          switch (variant) {
-            case 'native':
-              fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
-              break;
-            case 'legacy':
-              fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
-              break;
-            case 'after-composition':
-              fireEvent.compositionStart(input);
-              fireEvent.compositionEnd(input);
-              fireEvent.keyDown(input, { key: 'Enter' });
-              break;
-            default:
-              assertNever(variant);
-          }
-          break;
-        }
-        default:
-          assertNever(step);
+    switch (step.kind) {
+      case 'focus-trigger':
+        trigger.focus();
+        break;
+      case 'open':
+        fireEvent.click(trigger);
+        break;
+      case 'open-selected':
+        fireEvent.click(local.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.selectedSummaryLabel(multiValues.length) }));
+        break;
+      case 'query': {
+        const input = await getInput();
+        if (!signal.aborted) fireEvent.change(input, { target: { value: step.value } });
+        break;
       }
+      case 'arrow-down': {
+        const input = await getInput();
+        if (!signal.aborted) fireEvent.keyDown(input, { key: 'ArrowDown' });
+        break;
+      }
+      case 'composing-enter': {
+        const input = await getInput();
+        if (signal.aborted) break;
+        const { variant } = step;
+        switch (variant) {
+          case 'native':
+            fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+            break;
+          case 'legacy':
+            fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+            break;
+          case 'after-composition':
+            fireEvent.compositionStart(input);
+            fireEvent.compositionEnd(input);
+            fireEvent.keyDown(input, { key: 'Enter' });
+            break;
+          default:
+            assertNever(variant);
+        }
+        break;
+      }
+      default:
+        assertNever(step);
     }
   });
   const requestMore = () => setLoadCount(count => count + 1);

@@ -30,44 +30,45 @@ function HeatmapSamplePreview({ stateId, sample }: { stateId: string; sample: He
     }),
   };
 
-  const reach = useSampleReach(async signal => {
+  const reach = useSampleReach(sample.steps, async (step, signal) => {
     const root = container.current;
     if (!root) return;
     const scope = within(root);
-    for (const step of sample.steps ?? []) {
-      if (signal.aborted) break;
-      switch (step.kind) {
-        case 'enable-brush': {
-          const button = await scope.findByRole('button', { name: '구간 선택' });
-          if (!signal.aborted) fireEvent.click(button);
-          break;
-        }
-        case 'open-table':
-        case 'close-table': {
-          const button = await scope.findByRole('button', { name: '표로 보기' });
-          if (!signal.aborted) fireEvent.click(button);
-          break;
-        }
-        case 'select': {
-          const label = `선택 ${step.y} · ${step.x}`;
-          const box = await scope.findByRole('checkbox', { name: name => name === label || name.startsWith(`${label} · `) });
-          if (!signal.aborted && box.getAttribute('aria-checked') !== 'true') fireEvent.click(box);
-          break;
-        }
-        case 'update-value':
-          setCells(previous => previous.map(cell =>
-            cell.x === step.x && cell.y === step.y ? { ...cell, value: step.value } : cell,
-          ));
-          break;
-        default:
-          assertNever(step);
+    switch (step.kind) {
+      case 'enable-brush': {
+        const button = await scope.findByRole('button', { name: '구간 선택' });
+        if (!signal.aborted) fireEvent.click(button);
+        break;
       }
+      case 'open-table':
+      case 'close-table': {
+        const button = await scope.findByRole('button', { name: '표로 보기' });
+        if (!signal.aborted) fireEvent.click(button);
+        break;
+      }
+      case 'select': {
+        const label = `선택 ${step.y} · ${step.x}`;
+        const box = await scope.findByRole('checkbox', { name: name => name === label || name.startsWith(`${label} · `) });
+        if (!signal.aborted && box.getAttribute('aria-checked') !== 'true') fireEvent.click(box);
+        break;
+      }
+      case 'update-value':
+        setCells(previous => previous.map(cell =>
+          cell.x === step.x && cell.y === step.y ? { ...cell, value: step.value } : cell,
+        ));
+        break;
+      default:
+        assertNever(step);
     }
   });
 
+  // Fit the cells in a narrow plot while leaving the chart controls and legend at card width.
+  const layoutClass = stateId === 'cell-label-overflow'
+    ? '[&_[role=img]]:max-w-28'
+    : sample.layout && previewClass[sample.layout];
   return (
     <div ref={container} data-sample-reach={reach.status} className="space-y-2">
-      <div className={sample.layout && previewClass[sample.layout]}>
+      <div className={layoutClass}>
         <AnalysisChart
           chartId={`sb-state-${stateId}`}
           title={sample.title}

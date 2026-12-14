@@ -55,32 +55,29 @@ function PaletteSample({ sample }: { sample: CommandPaletteSample }) {
   const { t } = useI18n();
   const [dirty, setDirty] = useState(sample.blockLeave ?? false);
   useUnsavedGuard(dirty, { onDiscard: () => setDirty(false) });
-  const reach = useSampleReach(async signal => {
+  const reach = useSampleReach(sample.steps, async (step, signal) => {
     const getInput = () => within(document.body).findByRole('combobox', { name: t('paletteName') });
-    for (const step of sample.steps) {
-      if (signal.aborted) break;
-      switch (step.kind) {
-        case 'open':
-          setPaletteOpen(true);
-          break;
-        case 'query': {
-          const input = await getInput();
-          if (!signal.aborted) fireEvent.change(input, { target: { value: step.value } });
-          break;
-        }
-        case 'key': {
-          const input = await getInput();
-          if (!signal.aborted) fireEvent.keyDown(input, { key: step.key });
-          break;
-        }
-        case 'composing-enter': {
-          const input = await getInput();
-          if (!signal.aborted) fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
-          break;
-        }
-        default:
-          assertNever(step);
+    switch (step.kind) {
+      case 'open':
+        setPaletteOpen(true);
+        break;
+      case 'query': {
+        const input = await getInput();
+        if (!signal.aborted) fireEvent.change(input, { target: { value: step.value } });
+        break;
       }
+      case 'key': {
+        const input = await getInput();
+        if (!signal.aborted) fireEvent.keyDown(input, { key: step.key });
+        break;
+      }
+      case 'composing-enter': {
+        const input = await getInput();
+        if (!signal.aborted) fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+        break;
+      }
+      default:
+        assertNever(step);
     }
   });
   return <div className="contents" data-sample-reach={reach.status}>{reach.status === 'failed' && <p role="alert">{reach.error}</p>}</div>;
@@ -88,7 +85,7 @@ function PaletteSample({ sample }: { sample: CommandPaletteSample }) {
 
 function PreviewAddress() {
   const { pathname } = useHostPlatform();
-  return <p className="t-mono col-start-1 row-start-1 self-center px-3" data-preview-path={pathname}>{PALETTE_PREVIEW_COPY.address} {pathname}</p>;
+  return <p className="t-mono flex min-h-12 items-center px-3" data-preview-path={pathname}>{PALETTE_PREVIEW_COPY.address} {pathname}</p>;
 }
 
 export function CommandPaletteHostPreview({ sample, close }: { sample: CommandPaletteSample; close: () => void }) {
@@ -106,19 +103,22 @@ export function CommandPaletteHostPreview({ sample, close }: { sample: CommandPa
     return () => window.removeEventListener('keydown', suppressSidebarShortcut, true);
   }, []);
   return (
-    <div className="fixed inset-0 z-40 grid grid-cols-[1fr_auto] grid-rows-[auto_minmax(0,1fr)] bg-surface-canvas">
-      <I18nProvider>
-        <PlatformProvider {...host} serverPreferences>
-          <PreviewAddress />
-          <div className="relative col-span-2 row-start-2 border-t border-border-subtle">
-            <div inert className="h-full"><AppShell>{null}</AppShell></div>
-            <PaletteSample sample={sample} />
-          </div>
-        </PlatformProvider>
-      </I18nProvider>
-      <Button className="col-start-2 row-start-1 m-2" type="button" size="sm" variant="secondary" onClick={close}>
+    <>
+      <div className="fixed inset-0 z-40 grid grid-rows-[auto_minmax(0,1fr)] bg-surface-canvas">
+        <I18nProvider>
+          <PlatformProvider {...host} serverPreferences>
+            <PreviewAddress />
+            <div className="relative border-t border-border-subtle">
+              <div inert className="h-full"><AppShell>{null}</AppShell></div>
+              <PaletteSample sample={sample} />
+            </div>
+          </PlatformProvider>
+        </I18nProvider>
+      </div>
+      {/* Keep the preview control above the product dialogs and interactive during their body pointer lock. */}
+      <Button className="pointer-events-auto fixed top-2 right-2 z-[80]" type="button" size="sm" variant="secondary" onClick={close}>
         {PALETTE_PREVIEW_COPY.close}
       </Button>
-    </div>
+    </>
   );
 }

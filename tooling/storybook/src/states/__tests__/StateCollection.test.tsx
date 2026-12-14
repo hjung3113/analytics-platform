@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
+import { configure, getConfig } from '@testing-library/dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -30,12 +31,22 @@ const card = (id: string) => within(document.querySelector<HTMLElement>(`[data-s
 const SAMPLE_READY_TIMEOUT_MS = 5_000;
 const sampleRoot = (id: string) => document.querySelector<HTMLElement>(`[data-state-card="${id}"] [data-state-sample]`);
 async function launch(id: string) {
-  await act(async () => {
-    fireEvent.click(card(id).getByText(/^(예시 열기|예시 적용|닫힌 상태 확인)$/));
-  });
-  await waitFor(() => {
-    expect(sampleRoot(id)?.querySelector('[data-sample-reach]')).toHaveAttribute('data-sample-reach', 'ready');
-  }, { timeout: SAMPLE_READY_TIMEOUT_MS });
+  // Storybook dispatches reach events without Testing Library's React act wrapper.
+  const { eventWrapper } = getConfig();
+  configure({ eventWrapper: callback => callback() });
+  try {
+    const button = card(id).getByText(/^(예시 열기|예시 적용|닫힌 상태 확인)$/);
+    const previous = sampleRoot(id);
+    const ready = waitFor(() => {
+      const current = sampleRoot(id);
+      expect(current).not.toBe(previous);
+      expect(current?.querySelector('[data-sample-reach]')).toHaveAttribute('data-sample-reach', 'ready');
+    }, { timeout: SAMPLE_READY_TIMEOUT_MS });
+    button.click();
+    await ready;
+  } finally {
+    configure({ eventWrapper });
+  }
 }
 const paletteInput = () => document.querySelector<HTMLInputElement>('#palette-list')?.parentElement?.querySelector<HTMLInputElement>('input');
 const alert = () => screen.findByRole('alertdialog');
