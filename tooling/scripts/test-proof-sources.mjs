@@ -171,6 +171,7 @@ function oracle(root, tests, entries) {
   };
   const members = walk(seeds);
   // Tests read expected data by path, which the import walk cannot see. The directory convention names it.
+  // A shipped file outside those directories stays product, also when a test compares it with its source: drift in it is a real fault.
   const files = git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0');
   for (const file of files) {
     if (codeFile.test(file) || !(support.test(file) || snapshot.test(file)) || !existsSync(join(root, file))) continue;
