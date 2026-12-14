@@ -53,8 +53,8 @@ export const SheetContent = React.forwardRef<
     const visible = useModalContentAdmitted();
     const onCloseAutoFocus = useScopedAutofocus(props.onCloseAutoFocus, 'modal');
     return visible ? (
-    <SheetPortal>
-      <ModalOverlaySurface>
+    <ModalOverlaySurface>
+      <SheetPortal>
         <SheetOverlay />
         <SheetPrimitive.Content
           ref={ref}
@@ -72,8 +72,8 @@ export const SheetContent = React.forwardRef<
             <span className="sr-only">{closeLabel}</span>
           </SheetClose>
         </SheetPrimitive.Content>
-      </ModalOverlaySurface>
-    </SheetPortal>
+      </SheetPortal>
+    </ModalOverlaySurface>
     ) : null;
   },
 );

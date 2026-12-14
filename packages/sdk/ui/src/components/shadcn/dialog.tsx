@@ -49,8 +49,8 @@ export const DialogContent = React.forwardRef<
   const visible = useModalContentAdmitted();
   const returnFocus = useDialogReturnFocus(props);
   return visible ? (
-  <DialogPortal {...(props.forceMount ? { forceMount: true } : {})}>
-    <ModalOverlaySurface>
+  <ModalOverlaySurface>
+    <DialogPortal {...(props.forceMount ? { forceMount: true } : {})}>
       <DialogOverlay variant={scrim === 'palette' ? 'palette' : undefined} />
       <DialogPrimitive.Content
         ref={ref}
@@ -77,8 +77,8 @@ export const DialogContent = React.forwardRef<
           </DialogClose>
         )}
       </DialogPrimitive.Content>
-    </ModalOverlaySurface>
-  </DialogPortal>
+    </DialogPortal>
+  </ModalOverlaySurface>
 ) : null;
 });
 DialogContent.displayName = DialogPrimitive.Content.displayName;
@@ -111,8 +111,8 @@ export const DialogContentBare = React.forwardRef<
   const visible = useModalContentAdmitted();
   const returnFocus = useDialogReturnFocus(props);
   return visible ? (
-  <DialogPortal>
-    <ModalOverlaySurface>
+  <ModalOverlaySurface>
+    <DialogPortal>
       <DialogPrimitive.Content
         ref={ref}
         className={cn(dialogContentBareVariants({ variant }), className)}
@@ -122,8 +122,8 @@ export const DialogContentBare = React.forwardRef<
       >
         {children}
       </DialogPrimitive.Content>
-    </ModalOverlaySurface>
-  </DialogPortal>
+    </DialogPortal>
+  </ModalOverlaySurface>
 ) : null;
 });
 DialogContentBare.displayName = 'DialogContentBare';

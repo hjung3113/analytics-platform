@@ -1,5 +1,5 @@
 import { createRef, useState } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogTrigger,
@@ -12,6 +12,68 @@ import {
 } from '../../index';
 
 afterEach(cleanup);
+
+it.each([
+  {
+    name: 'AlertDialog',
+    role: 'alertdialog',
+    view: (open: boolean) => <AlertDialog open={open}>
+      <AlertDialogContent><AlertDialogTitle>Exit lifecycle</AlertDialogTitle></AlertDialogContent>
+    </AlertDialog>,
+  },
+  {
+    name: 'Dialog',
+    role: 'dialog',
+    view: (open: boolean) => <Dialog open={open}>
+      <DialogContent><DialogTitle>Exit lifecycle</DialogTitle></DialogContent>
+    </Dialog>,
+  },
+  {
+    name: 'bare Dialog',
+    role: 'dialog',
+    view: (open: boolean) => <Dialog open={open}>
+      <DialogContentBare><DialogTitle>Exit lifecycle</DialogTitle></DialogContentBare>
+    </Dialog>,
+  },
+  {
+    name: 'Sheet',
+    role: 'dialog',
+    view: (open: boolean) => <Sheet open={open}>
+      <SheetContent><SheetTitle>Exit lifecycle</SheetTitle></SheetContent>
+    </Sheet>,
+  },
+])('retains the $name DOM node through the exit animation', async ({ role, view }) => {
+  const enter = 'modal-test-enter';
+  const exit = 'modal-test-exit';
+  const getStyles = window.getComputedStyle.bind(window);
+  // Radix keeps the computed styles from mount, so the animation name follows the node's state live.
+  const styles = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const computed = getStyles(element, pseudo);
+    if (element.getAttribute('role') === role) {
+      Object.defineProperty(computed, 'animationName', {
+        get: () => element.getAttribute('data-state') === 'open' ? enter : exit,
+      });
+    }
+    return computed;
+  });
+  try {
+    const rendered = render(view(true));
+    const content = screen.getByRole(role, { name: 'Exit lifecycle' });
+    expect(content).toHaveAttribute('data-state', 'open');
+
+    rendered.rerender(view(false));
+    expect(content).toBeInTheDocument();
+    expect(content).toHaveAttribute('data-state', 'closed');
+
+    const end = new Event('animationend', { bubbles: true });
+    Object.defineProperty(end, 'animationName', { value: exit });
+    fireEvent(content, end);
+    await waitFor(() => expect(content).not.toBeInTheDocument());
+  } finally {
+    styles.mockRestore();
+  }
+});
+
 describe('retained owner transient portals', () => {
   it.each(['dialog', 'popover'])('closes an uncontrolled %s and cancels delayed autofocus while keeping ordinary state', async kind => {
     const autofocus = vi.fn();

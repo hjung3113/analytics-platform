@@ -33,8 +33,8 @@ export const AlertDialogContent = React.forwardRef<
   const visible = useModalContentAdmitted();
   const returnFocus = useDialogReturnFocus(props);
   return visible ? (
-  <AlertDialogPortal>
-    <ModalOverlaySurface>
+  <ModalOverlaySurface>
+    <AlertDialogPortal>
       <AlertDialogOverlay className={above ? 'z-70' : undefined} />
       <AlertDialogPrimitive.Content
         ref={ref}
@@ -54,8 +54,8 @@ export const AlertDialogContent = React.forwardRef<
           onInteractOutside?.(event);
         }}
       />
-    </ModalOverlaySurface>
-  </AlertDialogPortal>
+    </AlertDialogPortal>
+  </ModalOverlaySurface>
 ) : null;
 });
 AlertDialogContent.displayName = AlertDialogPrimitive.Content.displayName;
