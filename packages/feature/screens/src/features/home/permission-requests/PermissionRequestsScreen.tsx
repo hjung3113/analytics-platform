@@ -116,6 +116,24 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
   const request = { value: 'request', label: COPY.newRequest, id: `${id}-request-tab`, controlsId: `${id}-request-panel` };
   const history = { value: 'history', label: HOME_PERMISSION_TEXT[lang].title, id: `${id}-history-tab`, controlsId: `${id}-history-panel` };
   const requestActive = tab === request.value;
+  const { id: selectedTabId, controlsId: selectedPanelId } = requestActive ? request : history;
+  const previousPanelId = React.useRef(selectedPanelId);
+  React.useLayoutEffect(() => {
+    const outgoingPanelId = previousPanelId.current;
+    previousPanelId.current = selectedPanelId;
+    if (outgoingPanelId === selectedPanelId) return;
+
+    // The overlay scope cancels delayed Radix return focus into the hidden panel.
+    // Give a restored dialog a chance to autofocus before falling back to the tab.
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const outgoing = document.getElementById(outgoingPanelId);
+      if (active && active !== document.body && !outgoing?.contains(active)) return;
+      document.getElementById(selectedTabId)?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedPanelId, selectedTabId]);
+
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
@@ -340,6 +358,13 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       await mutation.mutateAsync(items).catch(() => {});
     },
   });
+  // Keep the retained form attached across pause changes. FormSurface autofocuses on attachment.
+  const surfaceFormRef = surface.formProps.ref;
+  const latestSurfaceFormRef = React.useRef(surfaceFormRef);
+  React.useInsertionEffect(() => { latestSurfaceFormRef.current = surfaceFormRef; }, [surfaceFormRef]);
+  const attachForm = React.useCallback((node: HTMLFormElement | null) => {
+    latestSurfaceFormRef.current(node);
+  }, []);
   const { capability: capabilityError, system: systemError, reason: reasonError } = surface.errors;
 
   const onCapabilityChange = (next: string[], nextOrigin: CapabilitySelection['origin']) => {
@@ -623,7 +648,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
 
   return (
     <>
-      <form {...surface.formProps} aria-labelledby={labelledBy}>
+      <form {...surface.formProps} ref={attachForm} aria-labelledby={labelledBy}>
         <FormLayout header={header} actions={actions} summary={summary}>
           {isScope ? <>{scopeFields}{reasonField}</> : capabilityField}
         </FormLayout>
