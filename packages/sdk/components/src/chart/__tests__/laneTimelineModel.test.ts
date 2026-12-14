@@ -189,6 +189,73 @@ describe('rounded corner lookup stays bounded to the visible window (C1)', () =>
     // One `cols.start[offset]` read per queried mark; zero window or lane re-scans.
     expect(startReads).toBe(beforeSecondLookup + 2);
   });
+  it('indexes endpoints only for exact lanes with a roundable mark and skips the buffer walk on warm repaints (C5)', () => {
+    const narrowCount = 400;
+    const lanes = [
+      { id: 'wide', label: 'Wide', segments: [{ id: 'w0', start: 0, end: 100 }] },
+      ...Array.from({ length: 11 }, (_, l) => ({
+        id: `narrow-${l}`,
+        label: `N${l}`,
+        segments: Array.from({ length: narrowCount }, (_, i) => ({
+          id: `n${l}-${i}`,
+          start: i * 0.25,
+          end: i * 0.25 + 0.1,
+        })),
+      })),
+    ];
+    const model = prepareLanes(lanes, []);
+    model.rowInset = timelineRowInset(ROW_HEIGHT);
+    const view: [number, number] = [0, 100];
+    const width = 612;
+    const height = 300;
+    let narrowStartReads = 0;
+    for (let l = 0; l < model.cols.length; l++) laneIndex(itemAt(model.cols, l));
+    for (let l = 1; l < model.cols.length; l++) {
+      const cols = itemAt(model.cols, l);
+      const rawStart = cols.start;
+      cols.start = new Proxy(rawStart, {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && prop.length > 0 && prop.charCodeAt(0) >= 48 && prop.charCodeAt(0) <= 57) narrowStartReads++;
+          const v = Reflect.get(target, prop, receiver);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+    }
+    const baselineBuf = new RectBuffer();
+    const expectedCount = 1 + 11 * narrowCount;
+    const style = createLaneStyle({ model, colors: ['chart-series-1'], neutral: 'chart-no-data', resolve: t => t, outlineMode: 'strong' });
+    const log: Op[] = [];
+    paintFrame(recordingContext(log, { rounded: false }), style, { view, width, height, scroll: 0 }, baselineBuf, 500);
+    const squareOnlyReads = narrowStartReads;
+
+    narrowStartReads = 0;
+    const roundedBuf = new RectBuffer();
+    roundedBuf.ensure(expectedCount);
+    paintFrame(recordingContext(log, { rounded: true }), style, { view, width, height, scroll: 0 }, roundedBuf, 500);
+    expect(roundedBuf.count).toBe(expectedCount);
+    expect(narrowStartReads).toBe(squareOnlyReads);
+    expect(itemAt(model.cols, 0).edges).toBeDefined();
+    for (let l = 1; l < model.cols.length; l++) expect(itemAt(model.cols, l).edges).toBeUndefined();
+
+    // Warm base repaint: same view must skip walking the buffer for edge caching.
+    const measureBufWalk = (rounded: boolean) => {
+      let reads = 0;
+      const rawLaneIndex = roundedBuf.laneIndex;
+      roundedBuf.laneIndex = new Proxy(rawLaneIndex, {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && prop.length > 0 && prop.charCodeAt(0) >= 48 && prop.charCodeAt(0) <= 57) reads++;
+          const v = Reflect.get(target, prop, receiver);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+      paintFrame(recordingContext(log, { rounded }), style, { view, width, height, scroll: 0 }, roundedBuf, 500);
+      roundedBuf.laneIndex = rawLaneIndex;
+      return reads;
+    };
+    const warmSquareReads = measureBufWalk(false);
+    const warmRoundedReads = measureBufWalk(true);
+    expect(warmRoundedReads).toBe(warmSquareReads);
+  });
 });
 
 // Measurements (skipped by default). Run in a separate process per sample:

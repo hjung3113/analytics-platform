@@ -62,14 +62,15 @@ function decorate(ctx: CanvasRenderingContext2D, style: LaneStyle, laneIndex: nu
     ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(x + w - 1, y); ctx.lineTo(x + w - 1, y + h); ctx.stroke(); ctx.setLineDash([]);
   }
 }
-function paintExact(ctx: CanvasRenderingContext2D, style: LaneStyle, buf: RectBuffer, i: number, view: [number, number], canRound: boolean, edgesState: { cached: boolean }) {
+function paintExact(ctx: CanvasRenderingContext2D, style: LaneStyle, buf: RectBuffer, i: number, view: [number, number], canRound: boolean) {
   const lane = itemAt(buf.laneIndex, i); const o = itemAt(buf.offset, i);
   ctx.fillStyle = itemAt(style.fills, colorIdAt(style, lane, o));
   const x = itemAt(buf.x, i); const y = itemAt(buf.y, i); const w = itemAt(buf.width, i); const h = itemAt(buf.height, i);
   let corners: number[] | undefined;
   if (canRound && w >= CHART_MARKS.timelineRadius * 2 && h >= CHART_MARKS.timelineRadius * 2) {
-    if (!edgesState.cached) { cacheLaneWindowEdges(style.model, buf, view); edgesState.cached = true; }
-    corners = laneMarkCorners(itemAt(style.model.cols, lane), o, view, w, h);
+    const cols = itemAt(style.model.cols, lane);
+    if (!cols.edges || cols.edges.v0 !== view[0] || cols.edges.v1 !== view[1]) cacheLaneWindowEdges(style.model, buf, view, i);
+    corners = laneMarkCorners(cols, o, view, w, h);
   }
   fillTimelineRect(ctx, x, y, w, h, corners);
   decorate(ctx, style, lane, o, x, y, w, h, undefined, corners);
@@ -134,12 +135,11 @@ export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, fram
     }
   };
   const canRound = typeof ctx.roundRect === 'function';
-  const edgesState = { cached: false };
   for (let i = 0; i < count;) {
     const depth = depthAt(i); let j = i + 1;
     while (j < count && depthAt(j) === depth) j++;
     while (nextLod < lodDepths.length && itemAt(lodDepths, nextLod) < depth) flush(itemAt(lodDepths, nextLod++));
-    for (let k = i; k < j; k++) paintExact(ctx, style, buf, k, frame.view, canRound, edgesState);
+    for (let k = i; k < j; k++) paintExact(ctx, style, buf, k, frame.view, canRound);
     if (nextLod < lodDepths.length && itemAt(lodDepths, nextLod) === depth) flush(itemAt(lodDepths, nextLod++));
     i = j;
   }

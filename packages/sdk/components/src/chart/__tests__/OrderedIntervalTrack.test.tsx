@@ -946,29 +946,131 @@ it('ignores hover and clicks in both halves of the blank row gutter while keepin
   expect(screen.getByRole('button', { name: '선택 구간 확대' })).toBeVisible();
 });
 
-it('reuses gap caption measurement and visible-window edge sets across selection-only redraws', () => {
-  const measureSpy = vi.fn((_text: string) => ({ width: 30 }));
+it('reuses visible-window edge sets across selection-only redraws', () => {
   const roundRectSpy = vi.fn();
-  const customCtx = { ...context, measureText: measureSpy, roundRect: roundRectSpy };
+  const customCtx = { ...context, roundRect: roundRectSpy };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
     customCtx as unknown as CanvasRenderingContext2D,
   );
   const partialGaps = [{ orderStart: 60, orderEnd: 90 }];
+  let narrowStartReads = 0;
+  const narrowItem: OrderedTrackItem = {
+    id: 'g-narrow',
+    laneKey: 'a',
+    get orderStart() {
+      narrowStartReads += 1;
+      return 56;
+    },
+    orderEnd: 56.1,
+    state: 'ok',
+    label: 'GN',
+  };
   const gapItems: OrderedTrackItem[] = [
     { id: 'g1', laneKey: 'a', orderStart: 0, orderEnd: 30, state: 'ok', label: 'G1' },
     { id: 'g2', laneKey: 'a', orderStart: 30, orderEnd: 55, state: 'ok', label: 'G2' },
+    narrowItem,
   ];
   const { rerender } = mount({ items: gapItems, partialGaps, selectedId: null });
-  const initialGapMeasureCalls = measureSpy.mock.calls.filter(([text]) => text === '미수신').length;
-  expect(initialGapMeasureCalls).toBeGreaterThan(0);
   expect(roundRectSpy).toHaveBeenCalled();
-  measureSpy.mockClear();
   roundRectSpy.mockClear();
+  narrowStartReads = 0;
   rerender(
     <I18nProvider>
       <OrderedIntervalTrack {...base} items={gapItems} partialGaps={partialGaps} selectedId="g1" />
     </I18nProvider>,
   );
-  expect(measureSpy.mock.calls.filter(([text]) => text === '미수신')).toHaveLength(0);
+  // Only intervalShape reads narrowItem.orderStart on selection redraw (1 read); recomputing orderedIntervalEdges would add 2 more reads.
+  expect(narrowStartReads).toBe(1);
   expect(roundRectSpy).toHaveBeenCalledWith(112, expect.closeTo(1.2), expect.any(Number), expect.closeTo(21.6), [2, 0, 0, 2]);
+});
+
+it('remeasures and paints the unreceived caption when a web font loads across the fit threshold (C4)', () => {
+  const originalFonts = Object.getOwnPropertyDescriptor(document, 'fonts');
+  const face: { status: FontFaceLoadStatus } = { status: 'loading' };
+  const fonts = Object.assign(new EventTarget(), {
+    status: 'loading' as FontFaceSetLoadStatus,
+    forEach: (visit: (f: { status: FontFaceLoadStatus }) => void) => [face].forEach(visit),
+  });
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+  let glyphWidth = 150;
+  const customCtx = {
+    ...context,
+    measureText: vi.fn((text: string) => ({ width: text === '미수신' ? glyphWidth : 30 })),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    customCtx as unknown as CanvasRenderingContext2D,
+  );
+  try {
+    mount({ partialGaps: [{ orderStart: 60, orderEnd: 90 }] });
+    const axisCanvas = document.querySelectorAll('canvas')[0] as HTMLCanvasElement;
+    expect(axisCanvas.style.height).toBe('48px');
+    expect(context.fillText.mock.calls.some((call) => call[0] === '미수신')).toBe(false);
+
+    glyphWidth = 30;
+    face.status = 'loaded';
+    fonts.status = 'loaded';
+    act(() => {
+      fonts.dispatchEvent(new Event('loadingdone'));
+    });
+
+    expect(axisCanvas.style.height).toBe('68px');
+    expect(context.fillText.mock.calls.some((call) => call[0] === '미수신')).toBe(true);
+  } finally {
+    if (originalFonts) Object.defineProperty(document, 'fonts', originalFonts);
+    else Reflect.deleteProperty(document, 'fonts');
+  }
+});
+
+it('updates canvas font and caption measurement when a resize changes the computed font while mounted (C4)', () => {
+  let onResize: ResizeObserverCallback | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(cb: ResizeObserverCallback) {
+        onResize = cb;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let fontSize = '12px';
+  const origGetComputedStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+    const baseStyle = origGetComputedStyle(el);
+    return new Proxy(baseStyle, {
+      get(target, prop) {
+        if (prop === 'fontWeight') return '400';
+        if (prop === 'fontSize') return fontSize;
+        if (prop === 'fontFamily') return 'Inter';
+        const v = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+  });
+  const drawnFonts: { text: string; font: string }[] = [];
+  const customCtx = {
+    ...context,
+    font: '',
+    measureText: vi.fn((text: string) => ({
+      width: text === '미수신' ? (String(customCtx.font).includes('10px') ? 30 : 160) : 30,
+    })),
+    fillText: vi.fn((text: string) => {
+      drawnFonts.push({ text, font: customCtx.font });
+    }),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    customCtx as unknown as CanvasRenderingContext2D,
+  );
+
+  mount({ partialGaps: [{ orderStart: 60, orderEnd: 90 }] });
+  expect(drawnFonts.some((entry) => entry.text === '미수신')).toBe(false);
+
+  const scroller = document.querySelector('[data-ordered-scroll]') as HTMLDivElement;
+  Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 640 });
+  fontSize = '10px';
+  act(() => {
+    onResize?.([], {} as ResizeObserver);
+  });
+
+  expect(drawnFonts).toContainEqual({ text: '미수신', font: '400 10px Inter' });
 });

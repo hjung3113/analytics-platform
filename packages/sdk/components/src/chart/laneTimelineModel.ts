@@ -211,17 +211,25 @@ function addLaneEdge(byDepth: Map<number, { starts: Set<number>; ends: Set<numbe
   if (!edges) { edges = { starts: new Set<number>(), ends: new Set<number>() }; byDepth.set(depth, edges); }
   edges.starts.add(start); edges.ends.add(end);
 }
-/** Caches per-depth endpoint sets for the visible window `[view[0], view[1]]` from `buf` so base paint, selection and overlays share them. */
-export function cacheLaneWindowEdges(model: LaneModel, buf: RectBuffer, view: [number, number]) {
+/** Caches per-depth endpoint sets for the visible window `[view[0], view[1]]` from `buf` for exact lanes that have at least one roundable mark. */
+export function cacheLaneWindowEdges(model: LaneModel, buf: RectBuffer, view: [number, number], fromIndex = 0) {
   const v0 = view[0]; const v1 = view[1];
+  const minRound = CHART_MARKS.timelineRadius * 2;
   const pending = new Map<number, Map<number, { starts: Set<number>; ends: Set<number> }>>();
-  for (let i = 0; i < buf.count; i++) {
+  for (let i = fromIndex; i < buf.count; i++) {
+    if (itemAt(buf.width, i) < minRound || itemAt(buf.height, i) < minRound) continue;
     const lane = itemAt(buf.laneIndex, i);
+    if (pending.has(lane)) continue;
     const cols = itemAt(model.cols, lane);
     if (cols.edges && cols.edges.v0 === v0 && cols.edges.v1 === v1) continue;
-    let byDepth = pending.get(lane);
-    if (!byDepth) { byDepth = new Map(); pending.set(lane, byDepth); }
-    addLaneEdge(byDepth, cols, itemAt(buf.offset, i));
+    pending.set(lane, new Map());
+  }
+  if (!pending.size) return;
+  for (let i = 0; i < buf.count; i++) {
+    const lane = itemAt(buf.laneIndex, i);
+    const byDepth = pending.get(lane);
+    if (!byDepth) continue;
+    addLaneEdge(byDepth, itemAt(model.cols, lane), itemAt(buf.offset, i));
   }
   for (const [lane, byDepth] of pending) itemAt(model.cols, lane).edges = { v0, v1, byDepth };
 }

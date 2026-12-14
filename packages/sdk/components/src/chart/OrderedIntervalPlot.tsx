@@ -15,6 +15,7 @@ import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import type { OrderedIntervalTrackProps, OrderedTrackItem } from './orderedIntervalTypes';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from './useRangeBrush';
 import { CHART_MARKS, fillTimelineRect, paintRangeBand, strokeTimelineRect, timelineCorners, timelineRowInset } from './chartMarks';
+import { useChartFontGeneration } from './chartTextMeasure';
 import { itemAt } from '../itemAt';
 
 type PlotProps = Pick<
@@ -67,25 +68,6 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; order: number; pointer: number } | null>(null);
-  const fontCache = useRef<{
-    theme: number;
-    dpr: number;
-    font: string;
-    gapLabel?: string;
-    gapLabelWidth?: number;
-  } | null>(null);
-  const gapCache = useRef<{
-    partialGaps: PlotProps['partialGaps'];
-    v0: number;
-    v1: number;
-    plotWidth: number;
-    theme: number;
-    dpr: number;
-    gapLabel: string;
-    gaps: { start: number; width: number }[];
-    labelWidth: number;
-    hasGapLabels: boolean;
-  } | null>(null);
   const windowCache = useRef<{
     items: readonly OrderedTrackItem[];
     lanes: PlotProps['lanes'];
@@ -110,6 +92,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const [width, setWidth] = useState(600);
   const [top, setTop] = useState(0);
   const [theme, setTheme] = useState(0);
+  const fontGeneration = useChartFontGeneration({ enabled: true });
   // No canvas 2d context or no ResizeObserver (jsdom): the plot cannot draw, the track around it still renders (#1862).
   const [unavailable, setUnavailable] = useState(typeof ResizeObserver === 'undefined');
   // Context acquisition is caught until both contexts were acquired once; a later throw is a real error and propagates.
@@ -217,61 +200,16 @@ export function OrderedIntervalPlot(props: PlotProps) {
     const captionOffset = props.timeLabels && props.axis !== 'time' ? 20 : 0;
     const axisHeight = AXIS_HEIGHT + (captionOffset ? 24 : 0);
     const x = (order: number) => orderX(order, props.view, plotWidth);
+    const gaps = visiblePartialGaps(props.partialGaps, props.view).map(gap => {
+      const start = x(gap.orderStart);
+      return { start, width: x(gap.orderEnd) - start };
+    });
+    const computed = getComputedStyle(element);
+    const font = `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`;
     const gapLabel = m('intervalUnreceived');
-    let cachedFont = fontCache.current;
-    if (!cachedFont || cachedFont.theme !== theme || cachedFont.dpr !== dpr) {
-      const computed = getComputedStyle(element);
-      cachedFont = { theme, dpr, font: `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}` };
-      fontCache.current = cachedFont;
-    }
-    const font = cachedFont.font;
     if (ctx) ctx.font = font;
-    const cachedGap = gapCache.current;
-    let gaps: { start: number; width: number }[];
-    let labelWidth: number;
-    let hasGapLabels: boolean;
-    if (
-      ctx &&
-      cachedGap &&
-      cachedGap.partialGaps === props.partialGaps &&
-      cachedGap.v0 === props.view[0] &&
-      cachedGap.v1 === props.view[1] &&
-      cachedGap.plotWidth === plotWidth &&
-      cachedGap.theme === theme &&
-      cachedGap.dpr === dpr &&
-      cachedGap.gapLabel === gapLabel
-    ) {
-      ({ gaps, labelWidth, hasGapLabels } = cachedGap);
-    } else {
-      gaps = visiblePartialGaps(props.partialGaps, props.view).map(gap => {
-        const start = x(gap.orderStart);
-        return { start, width: x(gap.orderEnd) - start };
-      });
-      if (gaps.length && ctx) {
-        if (cachedFont.gapLabel !== gapLabel || cachedFont.gapLabelWidth === undefined) {
-          cachedFont.gapLabel = gapLabel;
-          cachedFont.gapLabelWidth = ctx.measureText(gapLabel).width + gapLabelPadding * 2;
-        }
-        labelWidth = cachedFont.gapLabelWidth;
-      } else {
-        labelWidth = Infinity;
-      }
-      hasGapLabels = gaps.some(gap => gap.width >= labelWidth);
-      if (ctx) {
-        gapCache.current = {
-          partialGaps: props.partialGaps,
-          v0: props.view[0],
-          v1: props.view[1],
-          plotWidth,
-          theme,
-          dpr,
-          gapLabel,
-          gaps,
-          labelWidth,
-          hasGapLabels,
-        };
-      }
-    }
+    const labelWidth = gaps.length ? (ctx?.measureText(gapLabel).width ?? Infinity) + gapLabelPadding * 2 : Infinity;
+    const hasGapLabels = gaps.some(gap => gap.width >= labelWidth);
     const head = setup(header, axisHeight + (hasGapLabels ? gapLabelRowHeight : 0));
     if (!ctx || !head) {
       if (!started.current) reportChartUnavailable(new Error('Canvas 2d context is missing'));
@@ -541,7 +479,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
       paintRangeBand(ctx, color('chart-selection-outline'), x(props.brush[0]), x(props.brush[1]), height);
     }
     ctx.restore();
-  }, [props, height, width, top, plotWidth, theme, dpr, m, lang, view]);
+  }, [props, height, width, top, plotWidth, theme, dpr, m, lang, view, fontGeneration]);
   function position(event: React.PointerEvent<HTMLCanvasElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - box.left;
