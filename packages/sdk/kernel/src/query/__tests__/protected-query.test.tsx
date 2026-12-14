@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, cleanup, render } from '@testing-library/react';
-import { Activity, StrictMode, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from 'react';
+import { Activity, StrictMode, Suspense, startTransition, use, useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import { onlineManager, type QueryClient } from '@tanstack/react-query';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -327,6 +327,29 @@ function createLayoutHarness(useHook: HookUnderTest, placement: 'own' | 'child')
   };
 }
 
+const eventPhases = ['handler', 'own layout', 'child layout', 'child layout cleanup', 'passive'] as const;
+type EventPhase = typeof eventPhases[number];
+type PhaseEvent = { phase: EventPhase; fire: () => void };
+const oracleEvents = ['reconnect', 'restart', 'cancel', 'settle'] as const;
+type OracleEvent = typeof oracleEvents[number];
+
+function useOwnPhaseEvent(event: PhaseEvent | null) {
+  useLayoutEffect(() => {
+    if (event?.phase === 'own layout') event.fire();
+  }, [event]);
+  useEffect(() => {
+    if (event?.phase === 'passive') event.fire();
+  }, [event]);
+}
+
+function ChildPhaseEvent({ event, deliverCleanup }: { event: PhaseEvent | null; deliverCleanup: () => void }) {
+  useLayoutEffect(() => {
+    if (event?.phase === 'child layout') event.fire();
+    return deliverCleanup;
+  }, [event, deliverCleanup]);
+  return null;
+}
+
 type OracleCoverage = {
   seed: number;
   sequences: number;
@@ -341,6 +364,7 @@ type OracleCoverage = {
   offlineWaits: number;
   livenessChecks: number;
   cancelStabilityChecks: number;
+  phases: Record<OracleEvent, Record<EventPhase, number>>;
   outcomes: Record<Outcome, number> & {
     errorEnvelope: number;
     errorRejection: number;
@@ -384,13 +408,18 @@ async function runGeneratedOracle(options: {
   seed?: number;
   sequences?: number;
   stepsPerSequence?: number;
+  withPhases?: boolean;
 }): Promise<OracleCoverage> {
   const {
     useHook,
     seed = 0x4164_0005,
     sequences = 48,
     stepsPerSequence = 24,
+    withPhases = false,
   } = options;
+
+  // The phased oracle uses only protected reads, so React's async act drains the work without TanStack timers.
+  const flushStep = withPhases ? () => act(async () => {}) : flush;
 
   let prng = seed >>> 0;
   const nextInt = (max: number) => {
@@ -400,6 +429,13 @@ async function runGeneratedOracle(options: {
     return ((t ^ (t >>> 14)) >>> 0) % max;
   };
 
+  const phaseCounts = (): Record<EventPhase, number> => ({
+    handler: 0,
+    'own layout': 0,
+    'child layout': 0,
+    'child layout cleanup': 0,
+    passive: 0,
+  });
   const coverage: OracleCoverage = {
     seed,
     sequences,
@@ -414,6 +450,7 @@ async function runGeneratedOracle(options: {
     offlineWaits: 0,
     livenessChecks: 0,
     cancelStabilityChecks: 0,
+    phases: { reconnect: phaseCounts(), restart: phaseCounts(), cancel: phaseCounts(), settle: phaseCounts() },
     outcomes: {
       ok: 0,
       empty: 0,
@@ -484,6 +521,14 @@ async function runGeneratedOracle(options: {
       let client!: QueryClient;
       let expectedProps = { filter, enabled, modelActivation, modelCancelled };
       const commitViolations: string[] = [];
+      let phaseEvent: PhaseEvent | null = null;
+      let cleanupEvent: (() => void) | undefined;
+      let handlerEvent: (() => void) | undefined;
+      const deliverCleanup = () => {
+        const fire = cleanupEvent;
+        cleanupEvent = undefined;
+        fire?.();
+      };
 
       const run = (signal: AbortSignal, callInput: 'A' | 'B') => new Promise<ApiResponse<OraclePayload>>((resolve, reject) => {
         const id = calls.length + 1;
@@ -548,7 +593,10 @@ async function runGeneratedOracle(options: {
         calls.push(entry);
       });
 
-      function Probe({ input, refreshEpoch, isEnabled }: { input: 'A' | 'B'; refreshEpoch: number; isEnabled: boolean }) {
+      function Probe({ input, refreshEpoch, isEnabled, event }: {
+        input: 'A' | 'B'; refreshEpoch: number; isEnabled: boolean; event: PhaseEvent | null;
+      }) {
+        const renderedModel = expectedProps;
         const engine = useQueryEngine();
         const query = useHook<OraclePayload>(signal => run(signal, input), {
           pageInputs: input,
@@ -576,7 +624,7 @@ async function runGeneratedOracle(options: {
               if (!isEnabled) {
                 commitViolations.push(`shown ${response.outcome} call#${identity.callId} while gate disabled`);
               }
-              if (expectedProps.modelCancelled) {
+              if (renderedModel.modelCancelled) {
                 commitViolations.push(`shown ${response.outcome} call#${identity.callId} while cancelled`);
               }
               if (identity.input !== input) {
@@ -584,21 +632,27 @@ async function runGeneratedOracle(options: {
                   `shown ${response.outcome} from input ${identity.input} (call#${identity.callId}) while current input is ${input}`,
                 );
               }
-              if (identity.activation !== expectedProps.modelActivation) {
+              if (identity.activation !== renderedModel.modelActivation) {
                 commitViolations.push(
-                  `shown stale ${response.outcome} call#${identity.callId} from activation ${identity.activation} while current activation is ${expectedProps.modelActivation}`,
+                  `shown stale ${response.outcome} call#${identity.callId} from activation ${identity.activation} while current activation is ${renderedModel.modelActivation}`,
                 );
               }
               const recorded = calls[identity.callId - 1];
-              if (!recorded || recorded.observedActivation !== expectedProps.modelActivation) {
+              if (!recorded || recorded.observedActivation !== renderedModel.modelActivation) {
                 commitViolations.push(
-                  `shown ${response.outcome} call#${identity.callId} does not match live call for activation ${expectedProps.modelActivation}`,
+                  `shown ${response.outcome} call#${identity.callId} does not match live call for activation ${renderedModel.modelActivation}`,
                 );
               }
             }
           }
         });
-        return null;
+        useOwnPhaseEvent(event);
+        return withPhases ? (
+          <>
+            <button type="button" onClick={() => { handlerEvent?.(); }}>Deliver event</button>
+            <ChildPhaseEvent event={event} deliverCleanup={deliverCleanup} />
+          </>
+        ) : null;
       }
 
       const fail = (reason: string): never => {
@@ -609,7 +663,36 @@ async function runGeneratedOracle(options: {
 
       const renderCurrent = () => {
         expectedProps = { filter, enabled, modelActivation, modelCancelled };
-        return tree(adapter, <Probe input={filter} refreshEpoch={epoch} isEnabled={enabled} />);
+        return tree(adapter, <Probe input={filter} refreshEpoch={epoch} isEnabled={enabled} event={phaseEvent} />);
+      };
+
+      const choosePhase = () => withPhases ? eventPhases[nextInt(eventPhases.length)]! : 'handler';
+
+      const deliverEvent = async (event: OracleEvent, phase: EventPhase, action: () => void) => {
+        if (!withPhases) {
+          if (event === 'settle') action();
+          else act(action);
+          await flushStep();
+          return;
+        }
+
+        let deliveries = 0;
+        const fire = () => {
+          deliveries += 1;
+          coverage.phases[event][phase] += 1;
+          action();
+        };
+        if (phase === 'handler') {
+          handlerEvent = fire;
+          act(() => { view.getByRole('button', { name: 'Deliver event' }).click(); });
+          handlerEvent = undefined;
+        } else {
+          phaseEvent = { phase, fire };
+          if (phase === 'child layout cleanup') cleanupEvent = fire;
+          view.rerender(renderCurrent());
+        }
+        await flushStep();
+        if (deliveries !== 1) fail(`${event} delivered ${deliveries} times in ${phase}`);
       };
 
       const recordRetainedCancel = () => {
@@ -663,7 +746,7 @@ async function runGeneratedOracle(options: {
       transportObserver.onStart = event => { transportActivations.push(event.activation); };
       steps.push(`mount(in=${filter},enabled=${enabled})`);
       const view = render(renderCurrent());
-      await flush();
+      await flushStep();
       recordRetainedCancel();
       const retainedRefetch = current.refetch;
 
@@ -679,7 +762,7 @@ async function runGeneratedOracle(options: {
             stepStartedDemand = enabled;
             steps.push(`input(${filter},act=${modelActivation},online=${online})`);
             view.rerender(renderCurrent());
-            await flush();
+            await flushStep();
           } else if (roll < 23) {
             epoch += 1;
             if (enabled) {
@@ -688,7 +771,7 @@ async function runGeneratedOracle(options: {
             }
             steps.push(`epoch(${epoch},act=${modelActivation},enabled=${enabled},online=${online})`);
             view.rerender(renderCurrent());
-            await flush();
+            await flushStep();
           } else if (roll < 32) {
             const wasEnabled = enabled;
             enabled = !enabled;
@@ -701,25 +784,29 @@ async function runGeneratedOracle(options: {
             }
             steps.push(`gate(${enabled ? 'open' : 'close'},act=${modelActivation},online=${online})`);
             view.rerender(renderCurrent());
-            await flush();
+            await flushStep();
           } else if (roll < 44) {
             const useRetained = nextInt(2) === 0;
-            if (enabled) {
-              startNewActivation(true);
-              stepStartedDemand = true;
-            }
-            steps.push(`${useRetained ? 'refetch(retained)' : 'refetch()'}(act=${modelActivation},enabled=${enabled},online=${online})`);
-            expectedProps = { filter, enabled, modelActivation, modelCancelled };
-            act(() => { (useRetained ? retainedRefetch : current.refetch)(); });
-            await flush();
+            const phase = choosePhase();
+            const restart = useRetained ? retainedRefetch : current.refetch;
+            const nextActivation = enabled ? modelActivation + 1 : modelActivation;
+            steps.push(`${useRetained ? 'refetch(retained)' : 'refetch()'}(act=${nextActivation},enabled=${enabled},online=${online}) @ ${phase}`);
+            await deliverEvent('restart', phase, () => {
+              if (enabled) {
+                startNewActivation(true);
+                stepStartedDemand = true;
+              }
+              expectedProps = { filter, enabled, modelActivation, modelCancelled };
+              restart();
+            });
           } else if (roll < 52) {
             if (current.cancel) {
               modelCancelled = true;
               coverage.cancels += 1;
-              steps.push(`cancelCurrent(in=${filter},act=${modelActivation})`);
+              const phase = choosePhase();
+              steps.push(`cancelCurrent(in=${filter},act=${modelActivation}) @ ${phase}`);
               expectedProps = { filter, enabled, modelActivation, modelCancelled };
-              act(() => { current.cancel?.(); });
-              await flush();
+              await deliverEvent('cancel', phase, current.cancel);
             } else {
               steps.push('cancelCurrent(unavailable)');
             }
@@ -733,18 +820,29 @@ async function runGeneratedOracle(options: {
               modelCancelled = true;
               coverage.cancels += 1;
             }
-            steps.push(`cancelLate(${chosen.label},applies=${appliesToCurrent})`);
+            const phase = choosePhase();
+            steps.push(`cancelLate(${chosen.label},applies=${appliesToCurrent}) @ ${phase}`);
             expectedProps = { filter, enabled, modelActivation, modelCancelled };
-            act(() => { chosen.fn(); });
-            await flush();
+            await deliverEvent('cancel', phase, chosen.fn);
           } else if (roll < 68) {
             online = !online;
+            const phase = online ? choosePhase() : 'handler';
+            // Reconnect can land inside the commit that changes the owner of an offline wait.
+            if (phase !== 'handler' && enabled && !modelCancelled && modelHasDemand && !hasStartedCallForCurrent()) {
+              filter = filter === 'A' ? 'B' : 'A';
+              startNewActivation(false);
+              steps.push(`input(${filter},act=${modelActivation}) in reconnect commit`);
+            }
             if (online && enabled && !modelCancelled && modelHasDemand && !hasStartedCallForCurrent()) {
               stepStartedDemand = true;
             }
-            steps.push(`network(${online ? 'online' : 'offline'})`);
-            act(() => onlineManager.setOnline(online));
-            await flush();
+            steps.push(`network(${online ? 'online' : 'offline'}) @ ${phase}`);
+            if (online) {
+              await deliverEvent('reconnect', phase, () => onlineManager.setOnline(true));
+            } else {
+              act(() => onlineManager.setOnline(false));
+              await flushStep();
+            }
           } else {
             const unsettled = calls.filter(c => !c.settled);
             if (unsettled.length > 0) {
@@ -755,12 +853,12 @@ async function runGeneratedOracle(options: {
               const kind = settlePool[nextInt(settlePool.length)]!;
               const settlesCurrent =
                 enabled && !modelCancelled && chosen.observedActivation === modelActivation && !chosen.signal.aborted;
-              steps.push(`settle(${kind},call#${chosen.id},in=${chosen.input},act=${chosen.observedActivation},aborted=${chosen.signal.aborted})`);
+              const phase = choosePhase();
+              steps.push(`settle(${kind},call#${chosen.id},in=${chosen.input},act=${chosen.observedActivation},aborted=${chosen.signal.aborted}) @ ${phase}`);
               if (settlesCurrent) {
                 modelSettledActivation = modelActivation;
               }
-              chosen.settle(kind);
-              await flush();
+              await deliverEvent('settle', phase, () => chosen.settle(kind));
               if (settlesCurrent) {
                 recordOutcomeIfShown();
               }
@@ -793,7 +891,7 @@ async function runGeneratedOracle(options: {
           online = true;
           steps.push('drain:network(online)');
           act(() => onlineManager.setOnline(true));
-          await flush();
+          await flushStep();
         }
 
         if (enabled && modelCancelled) {
@@ -802,7 +900,7 @@ async function runGeneratedOracle(options: {
           for (const pending of calls.filter(c => !c.settled)) {
             steps.push(`drainCancelled(call#${pending.id})`);
             pending.settle('ok');
-            await flush();
+            await flushStep();
           }
           if (calls.length !== countBeforeDrain) {
             fail(`cancelled read started call after draining pending calls (${countBeforeDrain} -> ${calls.length})`);
@@ -818,7 +916,7 @@ async function runGeneratedOracle(options: {
             if (settlesCurrent) modelSettledActivation = modelActivation;
             pending.settle('ok');
           }
-          await flush();
+          await flushStep();
           if (current.status === 'loading') {
             fail(`stuck in loading while enabled, online, and uncancelled (calls=${calls.length}, act=${modelActivation})`);
           }
@@ -848,7 +946,7 @@ async function runGeneratedOracle(options: {
         }
 
         view.unmount();
-        await flush();
+        await flushStep();
         if (protectedEntries(client).length > 0) {
           fail(`unmount left ${protectedEntries(client).length} protected cache entries`);
         }
@@ -2867,7 +2965,168 @@ describe('useProtectedPlatformQuery — lifecycle and activation semantics (H1�
   });
 });
 
+describe('useProtectedPlatformQuery — K7 commit timing', () => {
+  describe.each(['own layout', 'child layout', 'child layout cleanup'] as const)('reconnect in %s', phase => {
+    describe.each(['sync', 'transition'] as const)('%s update', update => {
+      it.each(['input', 'gate', 'callback'] as const)('uses the committed %s', async change => {
+        onlineManager.setOnline(false);
+        const { adapter } = harness();
+        const { calls, run } = taggedDeferredAdapter();
+        let advance!: () => void;
+        let current!: QueryState<{ n: number; input: string }>;
+        const reconnect = () => onlineManager.setOnline(true);
+        const event: PhaseEvent = { phase, fire: reconnect };
+        let cleanupEvent: (() => void) | undefined;
+        const deliverCleanup = () => {
+          const fire = cleanupEvent;
+          cleanupEvent = undefined;
+          fire?.();
+        };
+
+        function Probe({ changed }: { changed: boolean }) {
+          const input = changed && change === 'input' ? 'B' : 'A';
+          let tag: string = input;
+          if (change === 'callback') tag = changed ? 'v2' : 'v1';
+          const query = useProtectedPlatformQuery(signal => run(signal, tag), {
+            pageInputs: input,
+            identity: 'session',
+            enabled: !(changed && change === 'gate'),
+          });
+          useLayoutEffect(() => { current = query; });
+          const activeEvent = changed ? event : null;
+          useOwnPhaseEvent(activeEvent);
+          return <ChildPhaseEvent event={activeEvent} deliverCleanup={deliverCleanup} />;
+        }
+
+        function App() {
+          const [changed, setChanged] = useState(false);
+          useLayoutEffect(() => { advance = () => setChanged(true); }, []);
+          return <Probe changed={changed} />;
+        }
+
+        render(tree(adapter, <App />));
+        expect(calls).toHaveLength(0);
+        const retiredCancel = current.cancel;
+        if (phase === 'child layout cleanup') cleanupEvent = reconnect;
+        if (update === 'transition') {
+          await act(async () => { startTransition(advance); });
+        } else {
+          await act(async () => { advance(); });
+        }
+
+        if (change === 'gate') {
+          expect(calls).toEqual([]);
+          expect(snapshotOf(current)).toEqual(loadingSnapshot);
+          expect(current.cancel).toBeUndefined();
+          return;
+        }
+
+        const expectedTag = change === 'input' ? 'B' : 'v2';
+        expect(calls.map(call => [call.input, call.signal.aborted])).toEqual([[expectedTag, false]]);
+        if (change === 'input') {
+          // With the request still pending, a retired effect would have aborted its own signal
+          // on cleanup even if it borrowed B's callback. A's retained cancel must also be inert.
+          expect(retiredCancel).toBeTypeOf('function');
+          act(() => { retiredCancel?.(); });
+          expect(calls[0]!.signal.aborted).toBe(false);
+          expect(snapshotOf(current)).toEqual(loadingSnapshot);
+        }
+        calls[0]!.resolve();
+        await flush();
+        expect(current.response?.data).toEqual({ n: 1, input: expectedTag });
+      });
+    });
+  });
+
+  it('does not start during a same-tick online/offline flap', async () => {
+    onlineManager.setOnline(false);
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    function Probe() {
+      useProtectedPlatformQuery(signal => run(signal, 'A'));
+      return null;
+    }
+
+    render(tree(adapter, <Probe />));
+    await act(async () => {
+      onlineManager.setOnline(true);
+      onlineManager.setOnline(false);
+    });
+    expect(calls).toEqual([]);
+    await act(async () => { onlineManager.setOnline(true); });
+    expect(calls.map(call => [call.input, call.signal.aborted])).toEqual([['A', false]]);
+  });
+
+  it('ignores a synchronous throw from the retired StrictMode setup', async () => {
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    const signals: AbortSignal[] = [];
+    let current!: QueryState<{ n: number; input: string }>;
+    function Probe() {
+      const query = useProtectedPlatformQuery(signal => {
+        signals.push(signal);
+        if (signals.length === 1) throw new Error('first setup');
+        return run(signal, 'A');
+      });
+      useLayoutEffect(() => { current = query; });
+      return null;
+    }
+
+    render(<StrictMode>{tree(adapter, <Probe />)}</StrictMode>);
+    await flush();
+    expect(signals.map(signal => signal.aborted)).toEqual([true, false]);
+    expect(snapshotOf(current)).toEqual(loadingSnapshot);
+    expect(calls).toHaveLength(1);
+    calls[0]!.resolve();
+    await flush();
+    expect(current.response?.data).toEqual({ n: 1, input: 'A' });
+  });
+
+  it('keeps the committed read while an input change shows a Suspense fallback', async () => {
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    const blocker = new Promise<void>(() => {});
+    let advance!: () => void;
+    function BlockedSibling({ blocked }: { blocked: boolean }) {
+      if (blocked) use(blocker);
+      return null;
+    }
+    function Probe({ input }: { input: string }) {
+      useProtectedPlatformQuery(signal => run(signal, input), { pageInputs: input });
+      return null;
+    }
+    function App() {
+      const [blocked, setBlocked] = useState(false);
+      useLayoutEffect(() => { advance = () => setBlocked(true); }, []);
+      return (
+        <Suspense fallback="waiting for sibling">
+          <Probe input={blocked ? 'B' : 'A'} />
+          <BlockedSibling blocked={blocked} />
+        </Suspense>
+      );
+    }
+
+    const view = render(tree(adapter, <App />));
+    await flush();
+    expect(calls.map(call => call.input)).toEqual(['A']);
+    calls[0]!.resolve();
+    await flush();
+    await act(async () => { advance(); });
+    expect(view.getByText('waiting for sibling')).toBeInTheDocument();
+    expect(calls.map(call => [call.input, call.signal.aborted])).toEqual([['A', false]]);
+  });
+});
+
 describe('useProtectedPlatformQuery — generated oracle (O1–O5)', () => {
+  it('K7: fixed-seed generated events preserve activation ownership across React phases', async () => {
+    const coverage = await runGeneratedOracle({ useHook: useProtectedPlatformQuery, withPhases: true });
+    for (const event of oracleEvents) {
+      for (const phase of eventPhases) {
+        expect(coverage.phases[event][phase], `${event} @ ${phase}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it('O1, O2, O4, O5: fixed-seed generator verifies independent observed transport identity, all 6 outcomes + rejection, and coverage', async () => {
     const coverage = await runGeneratedOracle({
       useHook: useProtectedPlatformQuery,

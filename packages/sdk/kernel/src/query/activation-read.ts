@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 
 export type UseActivationReadOptions<T> = {
@@ -97,13 +97,10 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
   const pending = current.enabled && current.phase.kind === 'pending';
   const currentActivation = current.activation;
 
-  // Committed refs updated in layout phase without cleanup nulling so Suspense hiding preserves them
-  // and Activity reveal publishes the latest `run` before the passive transport effect reconnects.
-  const runRef = useRef(run);
-  const onErrorRef = useRef(onError);
-  useLayoutEffect(() => {
-    runRef.current = run;
-    onErrorRef.current = onError;
+  // What the last commit owns. An insertion effect publishes it before any layout effect of that commit.
+  const committedRef = useRef({ activation: currentActivation, pending, run, onError });
+  useInsertionEffect(() => {
+    committedRef.current = { activation: currentActivation, pending, run, onError };
   });
 
   useEffect(() => {
@@ -134,40 +131,39 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
     };
 
     const start = () => {
-      if (!live || started) return;
+      if (!live || started || !onlineManager.isOnline()) return;
+      // A later commit may have retired this activation before its passive cleanup runs.
+      const committed = committedRef.current;
+      if (!committed.pending || committed.activation !== currentActivation) return;
       started = true;
       clearOnlineSubscription();
-      const activeRun = runRef.current;
-      const activeOnError = onErrorRef.current;
 
       const execute = async () => {
+        let answer: T;
         try {
-          const answer = await activeRun(controller.signal);
-          settled = true;
-          finish(answer);
+          // The executor turns a synchronous throw into a rejection, so every outcome crosses the same
+          // async boundary and a StrictMode replay retires this invocation before it can settle.
+          answer = await new Promise<T>(resolve => { resolve(committed.run(controller.signal)); });
         } catch (error) {
-          settled = true;
           // Only this invocation's own abort means superseded (#183); any other rejection —
           // including an adapter-internal AbortError timeout — converts via `onError`.
-          if (!live || controller.signal.aborted) return;
-          finish(activeOnError(error));
+          if (!live) return;
+          answer = committed.onError(error);
         }
+        settled = true;
+        finish(answer);
       };
       void execute();
     };
 
-    if (onlineManager.isOnline()) {
-      start();
-    } else {
+    start();
+    if (!started) {
+      // Reconnect can be announced in the middle of a commit: decide after that commit is complete.
       unsubscribeOnline = onlineManager.subscribe(isOnline => {
-        if (isOnline) start();
+        if (isOnline) queueMicrotask(start);
       });
-      // Re-check synchronously after subscribing so an intervening online transition is never missed.
-      if (started) {
-        clearOnlineSubscription();
-      } else if (onlineManager.isOnline()) {
-        start();
-      }
+      // Subscribing may itself bring the manager online.
+      start();
     }
 
     return () => {
