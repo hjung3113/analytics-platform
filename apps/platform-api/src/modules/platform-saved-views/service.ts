@@ -759,12 +759,19 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
   };
 
   type GroupEntry = ReturnType<typeof groupEntry>['entry'];
-  const presentGroup = (entry: GroupEntry, people: Awaited<ReturnType<typeof projectInternalPeople>>) =>
-    ({ ...entry, members: entry.members.map(member => projectGroupMember(member, people)) });
+  const projectGroups = async (tx: Tx, actor: ActorContext, entries: GroupEntry[], personPresentation: boolean) => {
+    if (!personPresentation) return entries;
+    const editable = new Set(entries.filter(entry => entry.capabilities.canEditMembers));
+    if (editable.size === 0) return entries;
+    const people = await projectInternalPeople(tx, actor.workspaceId,
+      [...editable].flatMap(entry => entry.members.map(member => member.userId)));
+    return entries.map(entry => editable.has(entry)
+      ? { ...entry, members: entry.members.map(member => projectGroupMember(member, people)) }
+      : entry);
+  };
   const projectGroup = async (tx: Tx, actor: ActorContext, entry: GroupEntry, personPresentation: boolean) => {
-    if (!personPresentation) return entry;
-    const people = await projectInternalPeople(tx, actor.workspaceId, entry.members.map(member => member.userId));
-    return presentGroup(entry, people);
+    const [presented = entry] = await projectGroups(tx, actor, [entry], personPresentation);
+    return presented;
   };
 
   const listGroups = (session: SavedViewSession, personPresentation: boolean) =>
@@ -773,11 +780,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         .map(group => groupEntry(group, actor))
         .filter(group => group.canView)
         .map(group => group.entry);
-      if (!personPresentation) return entries;
-      const editable = entries.filter(entry => entry.capabilities.canEditMembers);
-      const people = await projectInternalPeople(tx, actor.workspaceId,
-        editable.flatMap(entry => entry.members.map(member => member.userId)));
-      return entries.map(entry => entry.capabilities.canEditMembers ? presentGroup(entry, people) : entry);
+      return projectGroups(tx, actor, entries, personPresentation);
     });
 
   const createGroup = (session: SavedViewSession, cmd: CommandOf<'createGroup'>, personPresentation: boolean) =>

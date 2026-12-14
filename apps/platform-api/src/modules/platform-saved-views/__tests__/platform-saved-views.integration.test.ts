@@ -1520,16 +1520,35 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
       const projectedName = emails.length === 2 ? 'Fern' : name;
       const ids: string[] = [];
       for (const email of emails) ids.push(await person(name, email));
+      await q('update core.actors set department = $1 where id = $2', ['Platform', ids[0]]);
       const created = await group([...ids, bob.id]);
-      const listed = (await projected(bob, 'listGroups')).find((entry: Any) => entry.group.id === created.group.id);
+      const managedByBob = await projected(bob, 'createGroup', { name: `${PREFIX} Bob's group`, memberIds: ids });
+      const bobGroups = await projected(bob, 'listGroups');
+      const listed = bobGroups.find((entry: Any) => entry.group.id === created.group.id);
+      expect(bobGroups).toContainEqual(managedByBob.value);
       const editable = (await projected(alice, 'listGroups')).find((entry: Any) => entry.group.id === created.group.id);
       for (const id of ids) {
-        expect(listed.members.find((row: Any) => row.userId === id)).toEqual({ userId: id, displayName: name, affiliation: '' });
+        expect(listed.members.find((row: Any) => row.userId === id)).toEqual({ userId: id, displayName: name, affiliation: id === ids[0] ? 'Platform' : '' });
       }
       const legacyGroups = await call(alice, 'listGroups');
       expect(legacyGroups.find((entry: Any) => entry.group.id === created.group.id).members.find((row: Any) => row.userId === ids[0]))
-        .toEqual({ userId: ids[0], displayName: name, affiliation: '' });
-      expect((await call(alice, 'searchPeople', { query: ids[0] }))[0]).toEqual({ userId: ids[0], displayName: name, affiliation: '' });
+        .toEqual({ userId: ids[0], displayName: name, affiliation: 'Platform' });
+      expect((await call(alice, 'searchPeople', { query: ids[0] }))[0]).toEqual({ userId: ids[0], displayName: name, affiliation: 'Platform' });
+
+      const unchanged = { id: created.group.id, patch: {} };
+      const readerLegacy = await call(bob, 'updateGroup', unchanged);
+      const reader = await projected(bob, 'updateGroup', unchanged);
+      const editor = await projected(alice, 'updateGroup', unchanged);
+      expect(editor).toEqual({ ok: true, value: created });
+      expect(editor.value.capabilities.canEditMembers).toBe(true);
+      expect(editor.value.members.find((row: Any) => row.userId === ids[0])).toEqual({
+        userId: ids[0], displayName: name, affiliation: 'Platform', disambiguation: values[0],
+        ...(projectedName !== name && { personDisplayName: projectedName }),
+      });
+      expect((await audits(['saved_view_group_updated'])).filter(row => row.subject_id === created.group.id)).toEqual([]);
+      expect(readerLegacy).toEqual({ ok: true, value: listed });
+      expect(reader).toEqual(readerLegacy);
+
       const updated = await projected(alice, 'updateGroup', { id: created.group.id, patch: { name: `${name} updated`.slice(0, 80) } });
       const results = await projected(alice, 'searchPeople', { query: ids[0] });
       const named = await projected(alice, 'searchPeople', { query: name });
@@ -1582,6 +1601,13 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
       const large = await measureQueries('group list (13 measured memberships)', () => projected(alice, 'listGroups'));
       expect(large).toBe(small);
       await measureQueries('search (12 collision peers)', () => projected(alice, 'searchPeople', { query: name }));
+
+      const shared = await group([...ids.slice(0, 1), bob.id]);
+      const unchanged = { id: shared.group.id, patch: {} };
+      const readerLegacy = await measureQueries('reader legacy no-change group', () => call(bob, 'updateGroup', unchanged));
+      const reader = await measureQueries('reader opted-in no-change group', () => projected(bob, 'updateGroup', unchanged));
+      await measureQueries('editor opted-in no-change group', () => projected(alice, 'updateGroup', unchanged));
+      expect(reader).toBe(readerLegacy);
     });
   });
 
