@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ISSUE_CONTRIBUTE, ISSUE_LINK, isUuid, isVfItemId } from '../../endpoints';
 import { adapterEpoch, lifecycleApi, lifecycleIds } from '../lifecycleApi';
 import { VfItemDetail } from './VfItemDetail';
+import { VfIssueDraftScope } from './VfIssueLink';
 import type { VfItemSelection, VfItemViewProps } from './VfItemView';
 
 const NO_LABELS: Record<string, string> = {};
@@ -83,7 +84,7 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
   const itemPage = { vfItem: itemId };
   const itemAddress = roundLink(itemPage);
 
-  return <>{writes.slot}{open && !access.withdrawn ? <VfItemDetail
+  return <VfIssueDraftScope>{writes.slot}{open && !access.withdrawn ? <VfItemDetail
     api={lifecycleApi} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}
     target={{ roundId, requestId, attemptId }} itemId={itemId} writes={writes} onWithdraw={onWithdraw} onMissing={() => onWithdraw('hidden')}
     fromReviewPreview={fromReviewPreview}
@@ -91,5 +92,5 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
     copyHref={itemAddress} ruleLabels={NO_LABELS} issueLabels={NO_LABELS}
     onOpenRule={id => openInRound('rule', id)} onOpenIssue={id => openInRound('issue', id)}
     onClose={onClose} returnFocusRef={returnFocusRef}
-  /> : null}</>;
+  /> : null}</VfIssueDraftScope>;
 }

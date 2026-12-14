@@ -202,16 +202,76 @@ describe('validation issue mock parity (#4201)', () => {
       .toMatchObject({ outcome: 'ok', data: { added: true } });
   });
 
-  it('preserves VF item creation when its Round is visible and its project is hidden', async () => {
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('refuses %s when its Round is visible and its project is hidden', async name => {
     const adapter = createAdapter();
-    const input = stageVfIssueSample('vfItemCreateIssue');
+    const input = stageVfIssueSample(name);
     const request = requests.find(row => row.id === input.requestId)!;
     const project = projects.find(row => row.id === request.projectId)!;
+    const before = await read(adapter, 'validationIssues', { projectId: project.id });
     const software = fixtureId(420104);
     project.softwareId = software;
     setMockSoftwareReaders(software, []);
-    expect(await send(adapter, 'vfItemCreateIssue', input, { expectedVersion: VF_ITEM_UNLINKED }))
-      .toMatchObject({ outcome: 'ok', data: { issueId: expect.any(String) } });
+    const opts = { expectedVersion: VF_ITEM_UNLINKED, key: crypto.randomUUID() };
+    expect(await send(adapter, name, input, opts)).toMatchObject({ outcome: 'forbidden', data: null, version: null });
+    expect(await send(adapter, 'vfItemLinkIssue', { requestId: input.requestId, itemId: input.itemId, issueId: UNKNOWN_ID }, opts))
+      .toMatchObject({ outcome: 'forbidden', data: null });
+    expect(await send(adapter, name, { ...input, itemId: 'absent' }, opts)).toMatchObject({ outcome: 'not_found', data: null });
+    setMockSoftwareReaders(software, ['admin']);
+    expect((await read(adapter, 'validationIssues', { projectId: project.id })).data).toEqual(before.data);
+    const saved = await send(adapter, name, input, opts);
+    expect(saved).toMatchObject({ outcome: 'ok', data: { issueId: expect.any(String) } });
+    setMockSoftwareReaders(software, []);
+    // The adapter's boolean replay gate conceals the receipt on project loss.
+    expect(await send(adapter, name, input, opts)).toMatchObject({ outcome: 'not_found', data: null, replayed: false });
+    setMockSoftwareReaders(software, ['admin']);
+    expect(await send(adapter, name, input, opts)).toMatchObject({ outcome: 'ok', data: saved.data, replayed: true });
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('VF mock %s protects a saved issue when its first Round becomes hidden', async name => {
+    const adapter = createAdapter();
+    const input = stageVfIssueSample(name);
+    const request = requests.find(row => row.id === input.requestId)!;
+    const issueRound = rounds.find(row => row.id === request.roundId)!;
+    if (name === 'vfItemLinkIssue') {
+      const other = stageLifecycleFixture();
+      const otherRound = rounds.find(row => row.id === other.roundId)!;
+      otherRound.projectId = request.projectId;
+      input.issueId = stageValidationIssue({ projectId: request.projectId, roundId: other.roundId }).issueId;
+      const opts = { expectedVersion: VF_ITEM_UNLINKED, key: crypto.randomUUID() };
+      expect(await send(adapter, name, input, opts)).toMatchObject({ outcome: 'ok', replayed: false });
+      const software = fixtureId(421101);
+      rounds[rounds.indexOf(otherRound)] = { ...otherRound, ownerSoftwareId: software };
+      setMockSoftwareReaders(software, []);
+      expect(await send(adapter, name, input, opts)).toMatchObject({ outcome: 'not_found', data: null, version: null, replayed: false });
+      expect(await send(adapter, name, input, { expectedVersion: VF_ITEM_UNLINKED })).toMatchObject({ outcome: 'not_found', data: null, version: null });
+      return;
+    }
+    const opts = { expectedVersion: VF_ITEM_UNLINKED, key: crypto.randomUUID() };
+    const saved = await send(adapter, name, input, opts);
+    expect(saved).toMatchObject({ outcome: 'ok', replayed: false });
+    const software = fixtureId(421102);
+    rounds[rounds.indexOf(issueRound)] = { ...issueRound, ownerSoftwareId: software };
+    setMockSoftwareReaders(software, []);
+    expect(await send(adapter, name, input, opts)).toMatchObject({ outcome: 'not_found', data: null, version: null, replayed: false });
+    setMockSoftwareReaders(software, ['admin']);
+    expect(await send(adapter, name, input, opts)).toMatchObject({ outcome: 'ok', data: saved.data, replayed: true });
+  });
+
+  it('VF mock concurrent creates leave one issue and one replayable link', async () => {
+    const adapter = createAdapter();
+    const input = stageVfIssueSample('vfItemCreateIssue');
+    const request = requests.find(row => row.id === input.requestId)!;
+    const opts = { expectedVersion: VF_ITEM_UNLINKED, key: crypto.randomUUID() };
+    const duplicate = { ...opts, key: crypto.randomUUID() };
+    const answers = await Promise.all([send(adapter, 'vfItemCreateIssue', input, opts), send(adapter, 'vfItemCreateIssue', input, duplicate)]);
+    expect(answers.map(answer => answer.outcome).sort()).toEqual(['conflict', 'ok']);
+    const won = answers.findIndex(answer => answer.outcome === 'ok');
+    const saved = answers[won]!;
+    expect(answers[1 - won]).toMatchObject({ outcome: 'conflict', version: saved.version, data: null });
+    expect(await send(adapter, 'vfItemCreateIssue', input, won === 0 ? opts : duplicate))
+      .toMatchObject({ outcome: 'ok', data: saved.data, version: saved.version, replayed: true });
+    expect((await read(adapter, 'validationIssues', { projectId: request.projectId })).data)
+      .toMatchObject({ rows: [expect.objectContaining({ id: saved.version })] });
   });
 
   it.each([

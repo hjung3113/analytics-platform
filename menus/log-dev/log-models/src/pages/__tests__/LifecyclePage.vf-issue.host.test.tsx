@@ -108,11 +108,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, issues: () => unknown) {
+function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, issues: () => unknown, options: { createOnly?: boolean } = {}) {
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const actions: MenuAction[] = [];
   const listeners = new Set<() => void>();
-  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST, ISSUE_CONTRIBUTE, ISSUE_LINK];
+  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST, ISSUE_CONTRIBUTE, ...(options.createOnly ? [] : [ISSUE_LINK])];
   let session = testSession(permissions, { user: { id: ID } });
   const adapter = testAdapter({
     session: () => session,
@@ -179,8 +179,8 @@ const issueRow = {
   id: ISSUE, displayNo: 4, projectId: ID, firstRoundId: ID, title: '합성 연결 후보 항목', reporterActorId: ID, createdAt: AT,
   lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 1, state: 'reported', assigneeActorId: null,
 };
-const answer = (outcome: 'ok' | 'conflict'): ActionResponse<unknown> => ({
-  outcome, data: outcome === 'ok' ? { issueId: ISSUE } : null, version: outcome === 'ok' ? ISSUE : 'linked', fieldErrors: [], replayed: false, correlationId: 'c1',
+const answer = (outcome: 'ok' | 'conflict' | 'not_found'): ActionResponse<unknown> => ({
+  outcome, data: outcome === 'ok' ? { issueId: ISSUE } : null, version: outcome === 'ok' ? ISSUE : outcome === 'conflict' ? 'linked' : null, fieldErrors: [], replayed: false, correlationId: 'c1',
 });
 /** The text input a visible label names (`FormField` ties them by id). */
 function field(label: string): HTMLInputElement {
@@ -212,6 +212,86 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     expect(actions.map(a => a.action)).toEqual([action]);
     expect(actions[0]?.expectedVersion).toBe('unlinked');
     expect(tableReads(queries)).toBeGreaterThan(before);
+  });
+
+  const detailReads = (queries: MenuQuery<Record<string, unknown>>[]) =>
+    queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.itemId === 'VF-001').length;
+  const readItem = (q: MenuQuery<Record<string, unknown>>) =>
+    ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001') : null }));
+  const missingReason = '찾을 수 없거나 볼 수 없는 항목입니다.';
+
+  it('shows and retains the create-only refusal across the protected reread', async () => {
+    const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      readItem, () => answer('not_found'), () => ({ rows: [] }), { createOnly: true });
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('새 항목 제목'), 'Synthetic title');
+    const before = detailReads(queries);
+    const beforeTable = tableReads(queries);
+    act(() => button('만들어 연결').click());
+
+    await waitFor(() => {
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(missingReason);
+      expect(detailReads(queries)).toBeGreaterThan(before);
+      expect(tableReads(queries)).toBeGreaterThan(beforeTable);
+    });
+    expect(field('새 항목 제목').value).toBe('Synthetic title');
+    expect(() => field('기존 항목 번호')).toThrow();
+    expect(actions.map(a => a.action)).toEqual(['logLifecycle.vfItemCreateIssue']);
+  });
+
+  it('refreshes after the link refusal and withdraws a stale VF item', async () => {
+    const uuid = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    let denyReread = false;
+    const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => q.params.itemId && denyReread ? forbidden : readItem(q), () => answer('not_found'), () => ({ rows: [] }));
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('기존 항목 번호'), uuid);
+    const submit = () => act(() => { button('연결').focus(); button('연결').click(); });
+    const before = detailReads(queries);
+    submit();
+    await waitFor(() => {
+      expect(detailReads(queries)).toBeGreaterThan(before);
+      const input = field('기존 항목 번호');
+      expect(input.value).toBe(uuid);
+      expect(input.closest('[hidden]')).toBeNull();
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(document.body.textContent).toContain(missingReason);
+      expect(document.activeElement).toBe(input);
+    });
+    expect(actions[0]?.input).toMatchObject({ issueId: uuid });
+
+    denyReread = true;
+    submit();
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
+    expect(document.querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
+    expect(() => field('기존 항목 번호')).toThrow();
+
+    denyReread = false;
+    activateTab('결과·결함');
+    activateTab('로그 검증 항목');
+    await waitFor(() => expect(button('VF-001')).toBeTruthy());
+    act(() => button('VF-001').click());
+    await waitFor(() => expect(field('기존 항목 번호').value).toBe(uuid));
+    expect(actions).toHaveLength(2);
+  });
+
+  it('missing local VI lookup does not refresh a submitted action', async () => {
+    const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      readItem, () => answer('ok'), () => ({ rows: [] }));
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('기존 항목 번호'), 'VI-42');
+    const before = detailReads(queries);
+    const beforeTable = tableReads(queries);
+    act(() => button('연결').click());
+    await waitFor(() => expect(document.body.textContent).toContain(missingReason));
+    expect(field('기존 항목 번호').value).toBe('VI-42');
+    expect(document.activeElement).toBe(field('기존 항목 번호'));
+    expect(detailReads(queries)).toBe(before);
+    expect(tableReads(queries)).toBe(beforeTable);
+    expect(actions).toEqual([]);
   });
 
   it('lands focus on the new link in the narrow drawer and keeps it in view when the reader\'s place would scroll it away', async () => {

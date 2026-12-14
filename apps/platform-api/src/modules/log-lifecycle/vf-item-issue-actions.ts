@@ -18,10 +18,10 @@ import { vfRowId } from './domain/vf-human-input.js';
 import { ISSUE_CREATE_TEXT } from './domain/validation-issue-input.js';
 import { vfItemIdField } from './domain/vf-review-snapshot.js';
 import {
-  insertVfItemIssueLink, lockVfItemIssueLink, readVfItemIssueLink, vfItemIssueRequestTarget, vfItemIssueTarget,
+  insertVfItemIssueLink, lockVfItemIssueLink, lockVfItemIssueProject, readVfItemIssueLink, vfItemIssueRequestTarget, vfItemIssueTarget,
 } from './repositories/vf-item-issue-links.js';
 import { issueOwner, lockIssueRound, missing } from './repositories/validation-issue-write.js';
-import { fieldErrors as issueFieldErrors } from './validation-issue-actions.js';
+import { fieldErrors as issueFieldErrors, withNotFoundTranslation } from './validation-issue-actions.js';
 import { createValidationIssueService } from './validation-issue-service.js';
 
 /** The version of an item with no link; any other version names the existing link. */
@@ -80,7 +80,7 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
       return found;
     }
 
-    return {
+    return withNotFoundTranslation({
       receiptPaths: { targets: ['issueId'] },
       replayTargets: (input, receipt) => {
         const issueIds = [input.issueId, replayField(receipt, 'issueId')].filter(id => typeof id === 'string');
@@ -120,7 +120,7 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
       async currentVersion(tx, actor, input) {
         const v = parse(input);
         const viewer = viewerOf(actor);
-        await vfItemIssueTarget(tx, viewer, v) ?? missing();
+        if (!await vfItemIssueTarget(tx, viewer, v)) return null;
         await lockVfItemIssueLink(tx, viewer.workspaceId, v);
         const link = await readVfItemIssueLink(tx, viewer, v);
         return link ? link.issueId ?? HIDDEN_LINK_VERSION : UNLINKED_VERSION;
@@ -130,22 +130,25 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
         const viewer = viewerOf(actor);
         // Under the item lock `currentVersion` took: a client that re-sends the version a conflict returned meets the link here.
         if (await readVfItemIssueLink(tx, viewer, v)) throw new MenuActionInvalidError([{ path: ['expectedVersion'], code: 'already_linked' }]);
+        // Judge both ends on a fresh statement after the project lock wait, before any issue write.
+        if (!await lockVfItemIssueProject(tx, viewer, v.requestId)) missing();
+        const found = await visibleTarget(tx, viewer, v);
+        if (found === PROJECT_HIDDEN) throw new MenuActionForbiddenError();
+        if (!found) missing();
         let issueId: string;
-        if ('issueId' in v) {
-          const found = await visibleTarget(tx, viewer, v);
-          // `authorize` refused a hidden project before the write; a project hidden since then is refused the same way.
-          if (found === PROJECT_HIDDEN) throw new MenuActionForbiddenError();
-          if (!found || !('issue' in found)) missing();
+        if ('issue' in found) {
           // Stabilise the issue's project -> Round -> owner access like every issue write, then judge both ends again.
           await lockIssueRound(tx, viewer, found.issue.project_id, found.issue.first_round_id);
           if (await visibleTarget(tx, viewer, v) === PROJECT_HIDDEN) throw new MenuActionForbiddenError();
           issueId = found.issue.id;
-        } else {
-          const { projectId, roundId } = await vfItemIssueTarget(tx, viewer, v) ?? missing();
+        } else if ('title' in v) {
+          const { projectId, roundId } = found;
           // The register path itself: its rules, its locks (project -> Round -> owner access) and its audit row.
           try {
             ({ id: issueId } = await issues.handle(tx, actor, 'create', { projectId, firstRoundId: roundId, title: v.title, body: v.body ?? v.title }));
           } catch (e) { return issueFieldErrors(e); }
+        } else {
+          missing();
         }
         // The right is judged once more by `authorizeAtCommit` as the last statement; no per-lock re-check here (LLC-12).
         if (!await insertVfItemIssueLink(tx, viewer, { requestId: v.requestId, itemId: v.itemId, issueId })) {
@@ -158,6 +161,6 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
         });
         return { data: { issueId }, version: issueId };
       },
-    };
+    });
   });
 }

@@ -164,7 +164,7 @@ const vfIssueInputs = {
 };
 for (const [name, { input, permission }] of Object.entries(vfIssueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({
   id: `logLifecycle.${name}`, menuId: 'log-model-round', permission, requiresScope: false, inputKeys: keys(input),
-  concurrency: 'version', invalidates: [vfReviewItems],
+  concurrency: 'version', invalidates: [vfReviewItems], invalidatesOnRefusal: { outcomes: ['forbidden', 'not_found'] },
 });
 /**
  * Endpoints whose invalidation signals a write that can move `logLifecycle.models` `projectActivity` order (#4133):

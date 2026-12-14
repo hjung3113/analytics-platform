@@ -9,7 +9,7 @@ import { readDiagnostics } from './diagnostics';
 import { catalogSoftwareLabel, findCatalogSoftware, roundSoftwareLabel } from './software';
 import { compareMockModelCode, isOpenMockProject, mockProjectActivityAt, readCatalogModels, readModels } from './model-catalog';
 import { readHierarchy, validateHierarchy } from './hierarchy';
-import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
+import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, isVfIssueReplayVisible, isVfIssueTargetVisible, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 import {
   mockRoundLogDeleteTargetVisible, deleteMockRoundLog, mockRoundLogContents, mockRoundLogDeleted, readMockRoundLogs, resetReceivedLogs,
   roundLogIdErrors, roundLogOpenErrors, storeMockRoundLogs, validateMockRoundLogDelete,
@@ -315,10 +315,14 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     isTargetVisible: ({ input, actor }) => isIssueTargetVisible(name, input, actor, spec.inputKeys),
     isReplayTargetVisible: ({ input, actor }) => isIssueReplayTargetVisible(name, input, actor),
   } : {}),
+  ...(isVfIssueCommand(name) ? {
+    isTargetVisible: ({ input, actor }) => isVfIssueTargetVisible(name, input, actor, spec.inputKeys),
+    isReplayTargetVisible: ({ input, actor }) => isVfIssueReplayVisible(input, actor),
+  } : {}),
   ...(name === 'roundResultSend' ? { isTargetVisible: ({ input, actor }) => mockRoundResultSendTargetVisible(input, actor) } : {}),
   ...(name === 'roundLogFileDelete' ? { isReplayTargetVisible: ({ input, actor }) => mockRoundLogDeleteTargetVisible(input, actor) } : {}),
   ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
-  version: ({ input, actor }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input, actor),
+  version: ({ input, actor }) => isVfIssueCommand(name) ? vfIssueVersion(input, actor) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input, actor),
   validate: input => {
     if (name === 'projectCreate' && input.kickoff !== undefined) {
       if (!isRecord(input.kickoff)) return [field('kickoff', 'malformed')];

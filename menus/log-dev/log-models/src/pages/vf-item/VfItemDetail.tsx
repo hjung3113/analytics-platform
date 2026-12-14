@@ -153,7 +153,7 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   const [read, setRead] = useState<DetailRead | null>(null);
   const [authorized, setAuthorized] = useState(false);
   // The 사람 등록 항목 writes and their offer live here, above the protected regions, which a re-read that ends without the item replaces.
-  const issueOffer = useVfIssueOffer(api, onIssueChanged);
+  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), onIssueChanged);
   // An equal answer (same state, structurally equal body) keeps the stored read, so a reader whose body is rebuilt per render settles.
   const onRead = useCallback((query: ReadState<VfReview>, blocked: VfBlock | null) => setRead(old => old?.reads === reads && sameDetailRead(old, query, blocked) ? old : { reads, query, blocked }), [reads]);
   const current = read?.reads === reads ? read : null;
