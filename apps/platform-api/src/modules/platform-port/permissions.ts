@@ -14,6 +14,7 @@ import { and, eq } from 'drizzle-orm';
 import { actors } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
+import { HttpError } from '../../lib/errors.js';
 import type { CapabilityName, RoleLevel } from '@ap/feature-shared';
 import {
   type ActorContext,
@@ -64,6 +65,35 @@ export async function currentPlatformActor(tx: Tx, actor: PlatformActor): Promis
     .from(actors)
     .where(and(eq(actors.id, actor.actor_id), eq(actors.workspaceId, actor.workspace_id)));
   return row ? { ...actor, role_level: row.roleLevel } : null;
+}
+
+export type TokenActiveCheck = (tokenId: string, tx: Tx) => Promise<boolean>;
+
+export interface PreCommitAuthorityCheck {
+  tx: Tx;
+  actor: PlatformActor;
+  tokenIsActive: TokenActiveCheck;
+  /** The actor as stored now, read on `tx` (default: `currentPlatformActor`); `null` = gone. */
+  currentActor?: (tx: Tx, actor: PlatformActor) => Promise<PlatformActor | null>;
+  authorize: (freshActor: PlatformActor, tx: Tx) => Promise<boolean>;
+  /** Error thrown when the actor is gone or `authorize` returns false. */
+  onDenied: () => Error;
+}
+
+/**
+ * Shared pre-commit authority judgment (#4174): token active (when called with an API token) →
+ * re-read actor on the transaction → the given right. Throws to roll back: `auth.token_invalid`
+ * (HTTP 401) for a token no longer active, or `onDenied()` for a lost right.
+ */
+export async function judgePreCommitAuthority(check: PreCommitAuthorityCheck): Promise<void> {
+  const auth = currentAuthContext();
+  if (auth.kind === 'token' && !(await check.tokenIsActive(auth.tokenId, check.tx))) {
+    throw new HttpError('auth.token_invalid', 'API token is not valid');
+  }
+  const fresh = await (check.currentActor ?? currentPlatformActor)(check.tx, check.actor);
+  if (!fresh || !(await check.authorize(fresh, check.tx))) {
+    throw check.onDenied();
+  }
 }
 
 /**

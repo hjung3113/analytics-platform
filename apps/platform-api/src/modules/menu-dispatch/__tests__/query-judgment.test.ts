@@ -210,6 +210,34 @@ describe('runQuery order (steps 3–10)', () => {
     expect(await run(registry, wide(['E1']))).toMatchObject({ outcome: 'ok' });
   });
 
+  // #4057: the core knows only the equipment the request names; a condition is resolved and judged upstream.
+  it('judges limits.maxEquipment on an explicit Selection, after Scope', async () => {
+    const spec = { requiresScope: true, context: { selection: 'apply' } as const, limits: { maxEquipment: 2 } };
+    const { declaration, calls } = testEndpoint(spec);
+    const registry = createMenuDispatchRegistry([{ endpoints: [declaration] }], {
+      scopeResolver: { resolve: async () => [{ site: 'MEM', rooms: ['R1'] }] },
+    });
+    const pick = (selection: string[] | null, scopeId = 'MEM') => ({ endpoint: 'test.rows', context: { scopeId, selection }, params: { q: 'x' } });
+    expect(await run(registry, pick(['E1', 'E2']))).toMatchObject({ outcome: 'ok' });
+    expect(await run(registry, pick(null))).toMatchObject({ outcome: 'ok' });
+    expect(calls.handled).toBe(2);
+    expect(await run(registry, pick(['E1', 'E2', 'E3']))).toMatchObject({ outcome: 'too_large', data: null, message: 'fixed_equipment_limit: 3/2' });
+    expect(await run(registry, pick(['E1', 'E2', 'E3'], 'XIA'))).toMatchObject({ outcome: 'forbidden' });
+    expect(calls.handled).toBe(2);
+  });
+
+  // The named count is judged before any narrowing; the mock and the conformance kit hold a resolving server to the same.
+  it.each([[[]], [['L1']]])('refuses an over-limit Selection whatever another applied set narrows it to (%j)', async lineNames => {
+    const spec = { requiresScope: true, context: { line: 'apply', selection: 'apply' } as const, limits: { maxEquipment: 2 } };
+    const { declaration, calls } = testEndpoint(spec);
+    const registry = createMenuDispatchRegistry([{ endpoints: [declaration] }], {
+      scopeResolver: { resolve: async () => [{ site: 'MEM', rooms: ['R1'] }] },
+    });
+    const request = { endpoint: 'test.rows', context: { scopeId: 'MEM', lineNames, selection: ['E1', 'E2', 'E3'] }, params: { q: 'x' } };
+    expect(await run(registry, request)).toMatchObject({ outcome: 'too_large', message: 'fixed_equipment_limit: 3/2' });
+    expect(calls.handled).toBe(0);
+  });
+
   it.each([
     ['at the cap', 2, 'ok'],
     ['over the cap', 3, 'too_large'],

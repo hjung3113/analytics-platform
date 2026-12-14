@@ -703,6 +703,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     db: dbHandle.db,
     checkService,
     auditService,
+    tokenIsActive: apiTokenService.isActive,
     sessionService,
     workspaceId,
     rateLimitConfig: { mutation: app.rateLimitConfig.mutation },
@@ -1122,6 +1123,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       ...(scopeResolver ? { scopeResolver } : {}),
       entityLinks: entityLinksService,
       importRunnerPool: importApplyRunnerPool,
+      tokenIsActive: apiTokenService.isActive,
       log: toJobLog(app.log),
       ...(opts.logKnowledgeImport?.applyBudgetMs !== undefined ? { applyBudgetMs: opts.logKnowledgeImport.applyBudgetMs } : {}),
       ...(opts.logKnowledgeImport?.hooks ? { applyHooks: opts.logKnowledgeImport.hooks } : {}),
@@ -1201,6 +1203,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     idempotencyService,
     db: dbHandle.db,
     pool: dbHandle.pool,
+    tokenIsActive: apiTokenService.isActive,
     workspaceId,
     ...(opts.logKnowledgeImport?.applyBudgetMs !== undefined
       ? { applyBudgetMs: opts.logKnowledgeImport.applyBudgetMs }

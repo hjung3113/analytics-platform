@@ -10,6 +10,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { DockChartCloseFocus } from '../dock/DockChartHead';
 import { focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
+import type { MoveEdit } from '../dock/dockMoveGeometry';
 import type { DockPanel, DockRows } from '../dock/dockTypes';
 import { dockTheme } from '../dock/dockPresentation';
 import { dockLayoutMenu } from '../dock/layoutMenu';
@@ -33,6 +34,7 @@ import { applyCommand } from './state/commands';
 import { readWorkspace, normalizeWorkspace } from './state/read';
 import { layoutForDisplay, type RowCaps } from './state/rows';
 import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type LocalEdit } from './state/scope';
+import { projectFitDrop } from './fitDrop';
 import { useWorkspacePreference } from './useWorkspacePreference';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
 import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
@@ -515,7 +517,9 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
           previous?.key === compactKey ? previous.state : derived),
       }));
     } else {
-      const context = { ...ctx, viewport: live.current.narrow ? null : readViewport() };
+      const fitDrop = derived.layout.mode === 'fit' && commands.length === 1
+        && commands[0]?.type === 'engineEdit' && commands[0].edit.kind === 'drop' && !('below' in commands[0].edit.target);
+      const context = { ...ctx, viewport: live.current.narrow || fitDrop ? null : readViewport() };
       const edit: LocalEdit = { consumed: false };
       setLocal(previous => {
         const next = applyWorkspaceCommands(previous, commands, context);
@@ -524,6 +528,8 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
       });
     }
   }, [readViewport]);
+  const projectMove = (edit: MoveEdit) => projectFitDrop(local, { spec, viewport: null }, edit);
+  const moveScope = useMemo(() => ({ dragScope, session, panelIdentity }), [dragScope, session, panelIdentity]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
     const { compactKey, narrow, derived, ctx, compactCtx, panels: livePanels, primaryId: livePrimary, hasStoredState } = live.current;
     if (id === livePrimary) return;
@@ -699,21 +705,24 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     dismissPeek();
     return true;
   }, [dismissPeek, edgeTooltipEscapes]);
+  const isOutsidePeek = useCallback((event: PointerEvent) => {
+    if (!activePeek || !(event.target instanceof Element) || selectionDragPresses.has(event)) return false;
+    if (event.target.closest('[data-workspace-edge-panel], [role="menu"], [data-radix-popper-content-wrapper]')) return false;
+    const group = event.target.closest<HTMLElement>('[data-dock-floating]');
+    if (group?.dataset.dockFloating === activePeek.panelId && root.current?.contains(group)) return false;
+    // The engine renders the floating body beside the group. Nested workspaces can reuse its panel id.
+    const host = event.target.closest(`[data-dock-panel="${activePeek.panelId}"]`);
+    return !host || host.closest('[data-panel-workspace]') !== root.current;
+  }, [activePeek, selectionDragPresses]);
+  const dismissPeekBeforeGridPress = (event: PointerEvent) => {
+    if (!isOutsidePeek(event)) return;
+    // DockLayout commits this with the grid activation. The grid press owns focus.
+    setPeek(null);
+  };
   useEffect(() => { if (edgesNarrow) setPeek(null); }, [edgesNarrow]);
   useEffect(() => {
     if (!activePeek) return;
-    const outside = (event: PointerEvent) => {
-      if (!(event.target instanceof Element)) return;
-      if (selectionDragPresses.has(event)) return;
-      if (event.target.closest('[data-workspace-edge-panel], [role="menu"], [data-radix-popper-content-wrapper]')) return;
-      // The engine draws a floating group's content in an overlay under its `[data-dock-panel]` host, beside the group element, not inside it.
-      const group = event.target.closest<HTMLElement>('[data-dock-floating]');
-      if (group?.dataset.dockFloating === activePeek.panelId && root.current?.contains(group)) return;
-      // Nested workspaces may reuse a panel id: the host must belong to this workspace.
-      const host = event.target.closest(`[data-dock-panel="${activePeek.panelId}"]`);
-      if (host && host.closest('[data-panel-workspace]') === root.current) return;
-      dismissPeek();
-    };
+    const outside = (event: PointerEvent) => { if (isOutsidePeek(event)) dismissPeek(); };
     const escape = (event: globalThis.KeyboardEvent) => {
       if (!dismissPeekOnEscape(event)) return;
       event.preventDefault();
@@ -722,7 +731,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
-  }, [activePeek, dismissPeek, dismissPeekOnEscape, selectionDragPresses]);
+  }, [activePeek, dismissPeek, dismissPeekOnEscape, isOutsidePeek]);
   const floatingPanels = edgesNarrow ? [] : [...Object.entries(state.panels ?? {}).flatMap(([panelId, { place }]) => place.at === 'float' && isFloating(panelId) ? [{ panelId, ...place.box }] : []), ...(activePeek ? [activePeek] : [])];
   const peekPanel = panels.find(panel => panel.id === activePeek?.panelId);
   const peekHeightFloor = Math.max(PEEK_BODY_FLOOR, peekPanel?.preferredHeight ?? 0, peekPanel?.minHeight ?? 0) + PEEK_HEADER_HEIGHT;
@@ -984,7 +993,9 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
           <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} setButton={setEdgeButton} />
           <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
             <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
-              floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek }}
+              floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek,
+                onBeforeGridPress: activePeek ? dismissPeekBeforeGridPress : undefined }}
+              pointerMove={!narrow && state.layout.mode === 'fit' ? { project: projectMove, scope: moveScope, stored } : undefined}
               onEdit={edit => {
                 if (edit.kind === 'drop' && 'below' in edit.target) {
                   if (edit.panels[0]) moveBelow(edit.panels[0]);

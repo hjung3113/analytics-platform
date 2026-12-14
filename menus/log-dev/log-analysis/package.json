@@ -23,7 +23,7 @@
     "@ap/feature-screens": "workspace:*",
     "@ap/kernel": "workspace:*",
     "@ap/mock-server": "workspace:*",
-    "lucide-react": "^1.87.0",
+    "lucide-react": "^1.89.0",
     "@ap/ui": "workspace:*"
   },
   "peerDependencies": {
@@ -42,6 +42,6 @@
     "vitest": "^5.1.2",
     "jsdom": "^26.1.0",
     "@testing-library/react": "^16.3.3",
-    "dom-accessibility-api": "0.6.3"
+    "dom-accessibility-api": "0.7.1"
   }
 }

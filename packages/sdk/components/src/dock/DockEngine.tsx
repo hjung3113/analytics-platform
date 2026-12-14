@@ -1,4 +1,6 @@
+import { GripVertical } from 'lucide-react';
 import { dockTheme, dockDndEdges, dockDropOverlayModel } from './dockPresentation';
+import { watchGripFit } from './gripFit';
 /**
  * The only module that imports the layout engine (`dockview-react`, ADR-0067 decision 2). Loaded lazily by `DockLayout`; nothing in
  * its signature or output exposes an engine type or the engine's JSON.
@@ -9,16 +11,17 @@ import {
 import {
   DockviewReact, getPanelData, type DockviewApi, type DockviewReadyEvent, type DockviewWillDropEvent, type DockviewWillShowOverlayLocationEvent, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IDockviewPanelProps,
 } from 'dockview-react';
+import { useMessages } from '@ap/kernel';
 import { TransientOverlayScope } from '@ap/ui';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import { groupOf } from './percent';
 import { topLevelRows } from './displayModel';
 import { activate } from './engine/edit';
 import { splitLimits } from './engine/draw';
-import { nodeAt, type FreeNode, type Layout } from './engine/tree';
+import { nodeAt, panelOrder, type FreeNode, type Layout } from './engine/tree';
 import { DockSeparators, type DockRect } from './DockSeparators';
-import type { DockEdit, DockLayoutProps, DockPanel, DockRows, DockFloating } from './dockTypes';
-import { engineGroupLimits, layoutAddress, readEngineStructure, toEngineLayout, type EngineBranch, type EngineLayout } from './engineModel';
+import type { DockDrop, DockEdit, DockLayoutProps, DockPanel, DockRows, DockFloating } from './dockTypes';
+import { drawEngineLayout, engineGroupLimits, layoutAddress, readEngineStructure, toEngineLayout, type EngineBranch, type EngineLayout } from './engineModel';
 import { DockChartHeadProvider, DockChartLayoutActionsSlot, DockChartMaximizeTarget, DockChartPaneEngaged, DockChartPaneId, useDockChartSlot } from './DockChartHead';
 import { PanelBoundary } from './PanelBoundary';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
@@ -26,6 +29,9 @@ import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { menuAfterRebuild } from './focusTab';
 import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
 import { clampFloatingPanel, type DockNode } from './schema';
+import { COMPONENTS_MESSAGES } from '../messages';
+import { DOCK_MOVE_POSITIONS, type MoveEdit } from './dockMoveGeometry';
+import { useDockMove, type DockMovePress } from './useDockMove';
 import './dock.css';
 
 export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt'> & {
@@ -48,11 +54,14 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   mergeChartHead: boolean;
   /** Row mode (see `DockRows`); absent = the layout fills its container. */
   rows?: DockRows;
+  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object; press: RefObject<DockMovePress | null> };
   floating?: DockFloating;
 };
 
 type Context = {
   instanceId: string;
+  /** A tab drag can move a panel of this dock now. */
+  movable: boolean;
   panels: ReadonlyMap<string, DockPanel>;
   visible: ReadonlySet<string>;
   active: ReadonlySet<string>;
@@ -158,7 +167,10 @@ function DockTab({ api }: IDockviewPanelHeaderProps) {
     set('aria-description', description);
     set('aria-keyshortcuts', keyShortcuts);
   }, [description, keyShortcuts, engine.reconciles, engine.moves]);
-  return <span ref={mark} data-dock-tab={id} data-analysis-source-highlighted={sourceHighlighted && !engine.visible.has(id) ? '' : undefined} className="t-card-title flex min-w-0 items-center truncate">
+  // The title is the handle wherever this panel's tab can move it: not maximised, not the narrow or read-only display, not a floating window.
+  const movable = engine.movable && !engine.floating?.panels.some(panel => panel.panelId === id);
+  return <span ref={mark} data-dock-tab={id} data-dock-title={movable ? '' : undefined} data-analysis-source-highlighted={sourceHighlighted && !engine.visible.has(id) ? '' : undefined} className="t-card-title flex min-w-0 items-center truncate">
+    {movable && <GripVertical aria-hidden="true" data-dock-grip-icon />}
     {engine.renderTab?.(id, { active: engine.active.has(id), groupFocused: engine.focused.has(id) }) ?? <span className="min-w-0 truncate">{engine.panels.get(id)?.title ?? id}</span>}
   </span>;
 }
@@ -169,7 +181,7 @@ const PEEK_TOP = 48;
 const PEEK_HEIGHT = 440;
 const HEADER_HEIGHT = 42;
 
-function GroupActions({ activePanel, panels }: IDockviewHeaderActionsProps) {
+function GroupActions({ activePanel, panels, group: engineGroup }: IDockviewHeaderActionsProps) {
   const engine = useEngine();
   const slot = useRef<HTMLDivElement>(null);
   const [stripWidth, setStripWidth] = useState<number>();
@@ -188,6 +200,7 @@ function GroupActions({ activePanel, panels }: IDockviewHeaderActionsProps) {
     publishStripWidth(chartStripWidth);
     return () => { publishStripWidth(undefined); };
   }, [publishStripWidth, chartStripWidth]);
+  useLayoutEffect(() => (engine.movable ? watchGripFit(engineGroup.element, RESIZE_END) : undefined), [engine.movable, engineGroup]);
   // Registering the workspace actions changes the chart context; keep the host's action props stable across that update.
   const actions = useMemo(() => group && renderGroupActions?.(group, { stripWidth: stripWidth ?? 0 }), [group, renderGroupActions, stripWidth]);
   // The header strip is the slot's container; its width is what the host fits the tabs and its own content into.
@@ -313,9 +326,11 @@ type SashGesture = {
 
 export default function DockEngine({
   panels, layout, display: root, drawing, addressLayout, interactive, readOnly, maximizedPanelId, visible, minPanelSize, onEdit, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, separatorLabel, canDropAt,
-  containerRef, instanceId, rows, floating,
+  containerRef, instanceId, rows, floating, pointerMove,
 }: DockEngineProps) {
   const display = root;
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const moveEnabled = pointerMove !== undefined;
   const [api, setApi] = useState<DockviewApi | null>(null);
   const apiRef = useRef(api);
   useLayoutEffect(() => { apiRef.current = api; }, [api]);
@@ -328,20 +343,30 @@ export default function DockEngine({
   const applying = useRef(false);
   const applied = useRef<{ key: string; meta: string; width: number; height: number } | null>(null);
   const pending = useRef<DockEdit | null>(null);
+  const pendingPointerDrop = useRef(false);
   const dragging = useRef<SashGesture | null>(null);
   const released = useRef(false);
   const dragTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const frozen = useRef<HTMLElement[]>([]);
 
   const key = useMemo(() => JSON.stringify(root), [root]);
+  const arrangement = useMemo(() => moveEnabled
+    ? JSON.stringify(root, (field, value: unknown) => field === 'active' ? undefined : value)
+    : undefined, [moveEnabled, root]);
   const panelMinimums = useMemo(() => new Map(panels.map(panel => [panel.id, { minWidth: panel.minWidth, minHeight: panel.minHeight }])), [panels]);
   // No floating capability and none floating are the same engine tree: a workspace turns floating off below its narrow width, and a drawer
   // opening beside it crosses that width. Keyed apart, every open and close rebuilt all groups and dropped focus in their headers (#3140, #3166).
   const floatingKey = JSON.stringify(floating?.panels ?? []);
   const rowKey = JSON.stringify(rows?.heights ?? []);
+  const declarations = useMemo(() => panels.map(panel => [panel.id, panel.title, panel.minWidth, panel.minHeight] as const), [panels]);
+  const gridDeclaration = useMemo(() => {
+    if (!moveEnabled) return undefined;
+    const ids = new Set(panelOrder(root));
+    return JSON.stringify([declarations.filter(([id]) => ids.has(id)), minPanelSize]);
+  }, [root, moveEnabled, declarations, minPanelSize]);
   const meta = useMemo(() => JSON.stringify([
-    panels.map(panel => [panel.id, panel.title, panel.minWidth, panel.minHeight]), minPanelSize, floatingKey, rowKey,
-  ]), [panels, minPanelSize, floatingKey, rowKey]);
+    declarations, minPanelSize, floatingKey, rowKey,
+  ]), [declarations, minPanelSize, floatingKey, rowKey]);
   // The effects below run on what changed (key, meta, epoch), not on every new object identity; they read the rest from here.
   const rowsTotal = rows ? rows.heights.reduce((sum, height) => sum + height, 0) : undefined;
   const rowsBox = rows && rowsTotal !== undefined ? (maximizedPanelId && rows.maximizedHeight !== undefined ? rows.maximizedHeight : rowsTotal + Math.max(0, rows.heights.length - 1) * THEME.gap) : undefined;
@@ -354,7 +379,7 @@ export default function DockEngine({
 
   const measure = useCallback(() => {
     const container = containerRef.current;
-    if (!api || !container) return;
+    if (!api || !container || container.hasAttribute('data-dock-gesturing')) return;
     const base = container.getBoundingClientRect();
     const next: Record<string, DockRect> = {};
     for (const panel of api.panels) {
@@ -446,6 +471,44 @@ export default function DockEngine({
     live.current.onEdit(edit);
     setEpoch(value => value + 1);
   }, []);
+  // The press itself may activate a tab and close a peek before the gesture starts.
+  const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, arrangement, gridDeclaration, width, height, moveEnabled }),
+    [pointerMove?.scope, arrangement, gridDeclaration, width, height, moveEnabled]);
+  const moveGeneration = useMemo(() => ({ gridGeneration, key, meta, stored: pointerMove?.stored }),
+    [gridGeneration, key, meta, pointerMove?.stored]);
+  const landingDirections = {
+    left: 'dockMoveLeft', right: 'dockMoveRight', top: 'dockMoveTop', bottom: 'dockMoveBottom', center: 'dockMoveCenter',
+  } as const;
+  const titleForMove = (id: string) => panelMap.get(id)?.title ?? id;
+  const labelForMove = (position: DockDrop['position'], id: string) => m('dockMoveLanding', {
+    title: titleForMove(id),
+    direction: m(landingDirections[position]),
+  });
+  const dockMove = useDockMove({
+    root: containerRef,
+    generation: moveGeneration,
+    gridGeneration,
+    project: pointerMove && (edit => {
+      const next = pointerMove.project(edit);
+      return next ? drawEngineLayout(next, panels, minPanelSize, { width, height }, THEME.gap).groups : null;
+    }),
+    title: titleForMove,
+    label: labelForMove,
+    captionText: moveEnabled ? DOCK_MOVE_POSITIONS.map(side => labelForMove(side, '')).join(' ') : undefined,
+    judge: canDropAt,
+    onSettled: scheduleMeasure,
+    onDrop(edit) {
+      pendingPointerDrop.current = true;
+      report(edit);
+    },
+  });
+  const pressPointerMove = pointerMove?.press;
+  useLayoutEffect(() => {
+    if (!pressPointerMove) return;
+    pressPointerMove.current = dockMove.press;
+    return () => { pressPointerMove.current = null; };
+  }, [pressPointerMove, dockMove.press]);
+
   const commitResize = useCallback((target: DockviewApi) => {
     const gesture = dragging.current;
     endDrag();
@@ -591,10 +654,10 @@ export default function DockEngine({
     try {
       if (target.width !== box.width || target.height !== box.height) target.layout(box.width, box.height);
       target.fromJSON(toEngineLayout(wanted, wantedPanels, minimum, box, live.current.floating?.panels, THEME.gap) as unknown as SerializedLayout, { reuseExistingPanels: true });
-      if (!applied.current) {
+      if (!applied.current || pendingPointerDrop.current) {
         const { component } = target as unknown as LiveDock;
-        // The first load already queued a position read for each attached overlay.
-        // Fold the final invalidation into those reads instead of doing it a frame later.
+        // The first load and a pointer drop need the retained overlays at their committed boxes
+        // before the next paint. A drop starts its translate animation from those boxes.
         if (component._updatePositionsFrameId !== undefined) {
           cancelAnimationFrame(component._updatePositionsFrameId);
           component._updatePositionsFrameId = undefined;
@@ -618,6 +681,7 @@ export default function DockEngine({
       if (tab && layout && focusedMenuPanel !== undefined && tab.dataset.tabPanelId === focusedMenuPanel) menuAfterRebuild(layout, focusedMenuPanel, tab);
     }
     setReconciles(value => value + 1);
+    pendingPointerDrop.current = false;
     scheduleMeasure();
   }, [containerRef, scheduleMeasure, cancelNativeSash, endDrag]);
 
@@ -809,8 +873,8 @@ export default function DockEngine({
     }
   }, [refused, report, reportChangedFloats]);
 
-  // A cancelled native drag (Escape) ends with `dragend` on the dragged tab, which is not inside the group showing the preview, so the engine's own
-  // `dragend` listeners never hear it and its in-place overlay stays visible. The tab's `dragend` reaches this container (and the window), so every
+  // A cancelled engine drag (Escape) ends with `dragend` on its source tab or group strip. The group showing the preview can miss this event
+  // and leave its in-place overlay visible. The source's `dragend` reaches the window, so every
   // overlay still shown is told the drag ended the way the engine does it for its own target (dockview-core main.esm.mjs `onDragEnd` -> `removeDropTarget`).
   // Where the overlay lives differs by Droptarget: a tab or header target draws its dropzone inside its own element, so a bubbling `dragend` from the
   // dropzone reaches it; the content target is built on `.dv-content-container` but, with `dndPanelOverlay: 'group'`, draws the dropzone in that
@@ -900,14 +964,15 @@ export default function DockEngine({
     return () => { element.removeEventListener('dragenter', enter); element.removeEventListener('dragover', over); element.removeEventListener('dragleave', leave); element.removeEventListener('drop', drop); };
   }, [stripShown, api, endTabDrag, report, layout]);
 
+  const movable = interactive && !maximizedPanelId;
   const context = useMemo<Context>(() => {
     const focusGroup = focusedPanel ? groupOf(display, focusedPanel)?.panels ?? [] : [];
     const active = new Set<string>();
     const collect = (node: DockNode) => { if (node.type === 'group') active.add(node.active); else node.children.forEach(collect); };
     collect(display);
     floating?.panels.forEach(panel => { active.add(panel.panelId); });
-    return { instanceId, panels: panelMap, visible, active, focused: new Set(focusGroup), display: display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating };
-  }, [instanceId, panelMap, visible, focusedPanel, display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating]);
+    return { instanceId, panels: panelMap, visible, active, focused: new Set(focusGroup), display: display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating, movable };
+  }, [instanceId, panelMap, visible, focusedPanel, display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating, movable]);
 
   return <EngineContext.Provider value={context}><DockChartHeadProvider>
     <div ref={rowsWrapper} data-dock-rows={rows ? '' : undefined} className={rows ? 'h-(--dock-rows-box) w-full' : 'h-full w-full'} style={rowsTotal === undefined ? undefined : { '--dock-rows-height': `${rowsTotal}px`, '--dock-rows-box': `${rowsBox}px` } as CSSProperties}>
@@ -915,6 +980,7 @@ export default function DockEngine({
         onReady={onReady} onWillDrop={onWillDrop} theme={THEME} dndEdges={dockDndEdges} dropOverlayModel={dockDropOverlayModel} defaultRenderer="always" singleTabMode="fullwidth"
         disableAutoResizing disableFloatingGroups floatingGroupBounds="boundedWithinViewport" floatingGroupDragHandle={floating ? 'tabbar' : undefined} disableDnd={!interactive} announcements={false} />
     </div>
+    {moveEnabled && <p role="status" className="sr-only">{dockMove.status?.kind === 'retry' ? m('workspaceDropTargetChanged') : ''}</p>}
     {stripShown && <div ref={strip} data-dock-drop-below
       className={`sticky bottom-0 z-20 -mt-[72px] flex h-[72px] items-center justify-center rounded-lg border-2 border-dashed text-sm ${dropOver ? 'border-accent-primary bg-surface-row-hover text-text-primary' : 'border-border-strong bg-surface-card text-text-muted'}`}>{rows?.dropBelowLabel}</div>}
     {interactive && !maximizedPanelId && <DockSeparators layout={layout} addressLayout={addressLayout} rects={rects} minPanelSize={minPanelSize} panelMinimums={panelMinimums} instanceId={instanceId} label={separatorLabel} onEdit={report} readPx={readEnginePx} rows={rows} containerRef={containerRef} />}

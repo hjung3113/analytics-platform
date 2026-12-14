@@ -28,7 +28,13 @@ import { siteTimeDomainProblems } from './time-domain.js';
 const limitsSchema = z.strictObject({
   maxHours: z.number().positive().optional(),
   maxRows: z.number().int().positive().optional(),
+  maxEquipment: z.number().int().positive().optional(),
 });
+
+/** The limits a string-owner row keeps: its upstream judges everything else. */
+export function legacyLimits({ maxHours, maxEquipment }: z.infer<typeof limitsSchema>): { maxHours?: number; maxEquipment?: number } {
+  return { ...(maxHours === undefined ? {} : { maxHours }), ...(maxEquipment === undefined ? {} : { maxEquipment }) };
+}
 
 const contextSchema = z
   .strictObject(Object.fromEntries(CONTEXT_KEYS.map((key) => [key, z.enum(['apply', 'reference']).optional()])))
@@ -250,7 +256,7 @@ export async function loadDeclarationBundle(path: string, snapshotCheck?: Bundle
       return {
         ...row,
         ...(core ? { kinds: row.kinds ?? [] } : {}),
-        ...(limits === undefined ? {} : { limits: typeof owner === 'string' ? { maxHours: limits.maxHours } : limits }),
+        ...(limits === undefined ? {} : { limits: typeof owner === 'string' ? legacyLimits(limits) : limits }),
       };
     }),
     ...(scopeCatalog === undefined ? {} : { scopeCatalog }),

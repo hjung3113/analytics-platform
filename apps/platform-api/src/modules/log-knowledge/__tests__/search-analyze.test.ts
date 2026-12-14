@@ -65,6 +65,7 @@ function makeFakeApplyPool(opts: { appliedCount: number; applyPass?: number; cur
         if (opts.analyzeError) throw opts.analyzeError;
         return { rows: [], rowCount: 0 };
       }
+      if (lower.includes('from "core"."actors"')) return { rows: [['admin']], rowCount: 1 };
       if (lower.includes('from "knowledge"."catalog_import_job"')) return { rows: [jobArrayRow], rowCount: 1 };
       if (lower.includes('group by "knowledge"."catalog_import_row"."apply_status"')) {
         const rows = opts.appliedCount > 0 ? [['applied', opts.appliedCount]] : [['skipped', 2]];
@@ -107,6 +108,7 @@ describe('import apply post-commit ANALYZE wiring (#3441)', () => {
     pool,
     actor: { workspace_id: WS, actor_id: ACTOR } as unknown as PlatformActor,
     authorize: async () => true,
+    tokenIsActive: async () => true,
     config: { budgetMs: 15_000 },
     log: { warn },
   });

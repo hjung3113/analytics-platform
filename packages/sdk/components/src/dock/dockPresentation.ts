@@ -1,6 +1,6 @@
 /** Internal native engine presentation. Module constants keep theme/options identity across renders. */
 export const dockTheme = {
-  name: 'ap', className: 'ap-dock', gap: 6,
+  name: 'ap', className: 'ap-dock', gap: 8,
   dndOverlayBorder: '2px solid var(--color-accent-primary)',
   dndTabIndicator: 'line' as const,
   dndPanelOverlay: 'group' as const,

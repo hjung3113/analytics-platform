@@ -80,6 +80,13 @@ describe.skipIf(!workspace || !appUrl || !migrateUrl)('VOC no-follow-up routes',
     ]);
   });
   afterAll(async () => {
+    // Audit rows first: they are found through the fixture's VOCs and clusters.
+    await migrate.pool.query(
+      `delete from core.audit_log where workspace_id=$1 and subject_id in (
+         select id from voc.vocs where primary_managed_system_id in (select id from core.managed_systems where slug like $2)
+         union all select id from voc_cluster.voc_clusters where primary_managed_system_id in (select id from core.managed_systems where slug like $2))`,
+      [workspace, `${prefix}%`],
+    );
     await migrate.pool.query(
       'delete from voc.no_follow_up_decisions where workspace_id=$1 and voc_id in (select id from voc.vocs where primary_managed_system_id in (select id from core.managed_systems where slug like $2))',
       [workspace, `${prefix}%`],

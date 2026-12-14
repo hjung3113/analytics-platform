@@ -103,6 +103,12 @@ function endpointProblems(
       problems.push(`${at}: limits.maxRows is refused on a paged endpoint (page/pageSize/cursor)`);
     }
   }
+  if (limits?.maxEquipment !== undefined) {
+    if (!Number.isSafeInteger(limits.maxEquipment) || limits.maxEquipment <= 0) {
+      problems.push(`${at}: limits.maxEquipment must be a positive integer`);
+    }
+    if (!spec.requiresScope) problems.push(`${at}: limits.maxEquipment needs requiresScope`);
+  }
   if (limits?.maxHours !== undefined) {
     if (!Number.isFinite(limits.maxHours) || limits.maxHours <= 0) {
       problems.push(`${at}: limits.maxHours must be a positive number`);

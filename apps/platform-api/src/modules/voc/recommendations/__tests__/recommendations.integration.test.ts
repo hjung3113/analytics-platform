@@ -226,7 +226,8 @@ describe.skipIf(!runIntegration)('voc recommendations (#168)', () => {
     await ops.pool.query(
       `delete from core.audit_log where workspace_id = $1
          and (actor_id in (select id from core.actors where workspace_id = $1 and external_id like $3)
-              or detail->>'source_voc_id' in (select id::text from voc.vocs where workspace_id = $1 and primary_managed_system_id in ${systems}))`,
+              or detail->>'source_voc_id' in (select id::text from voc.vocs where workspace_id = $1 and primary_managed_system_id in ${systems})
+              or subject_id in (select id from voc_cluster.voc_clusters where workspace_id = $1 and primary_managed_system_id in ${systems}))`,
       [...args, `${EXTERNAL_ID_PREFIX}%`],
     );
     await ops.pool.query(

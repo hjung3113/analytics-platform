@@ -52,7 +52,8 @@ export interface EndpointDeclarationSpec {
   /** Applied Context keys that must be non-null (empty sets stay present). */
   requiredContext?: readonly ContextKey[];
   requiredAnyContext?: readonly ContextKey[];
-  limits?: { maxHours?: number; maxRows?: number };
+  /** `maxEquipment` judges the explicit Selection here; the upstream judges the equipment it resolves. */
+  limits?: { maxHours?: number; maxRows?: number; maxEquipment?: number };
   /**
    * Merges several equipment on one wall-clock axis (kernel §6.3): step 7 needs a server-owned proof before the handler.
    * Registered only with `requiresScope`, an applied time and the deployment's Site guarantees (ADR-0172).

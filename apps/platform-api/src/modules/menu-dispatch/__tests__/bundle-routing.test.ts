@@ -106,6 +106,9 @@ it('keeps a string-only bundle deep-equal to the existing loaded shape', async (
   expect(await load(legacy)).toEqual(legacy);
   expect(await load({ ...legacy, endpoints: legacy.endpoints.map((row) => ({ ...row, limits: { maxHours: 24 }, context: { time: 'apply' } })) }))
     .toEqual({ ...legacy, endpoints: legacy.endpoints.map((row) => ({ ...row, limits: { maxHours: 24 }, context: { time: 'apply' } })) });
+  // #4057: the equipment cap is core-judged too, so a string-owner row keeps it.
+  const capped = legacy.endpoints.map((row) => ({ ...row, limits: { maxHours: 24, maxEquipment: 20 }, requiresScope: true, context: { time: 'apply' } }));
+  expect((await load({ ...legacy, endpoints: capped })).endpoints.map((row) => row.limits)).toEqual([{ maxHours: 24, maxEquipment: 20 }]);
 });
 
 it.each([

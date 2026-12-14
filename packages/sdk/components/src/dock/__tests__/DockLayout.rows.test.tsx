@@ -128,6 +128,77 @@ it('reports a workspace keyboard resize in integer units at the layout address',
   }));
 });
 
+it('keeps engine drag enabled in fit mode and cancels native dragstart on an owned docked tab', async () => {
+  render(<I18nProvider><DockLayoutBase
+    layout={fitFixture(row([50, 50], group(['a', 'b']), group(['c'])))}
+    panels={[...panels, { id: 'd', title: 'd', render: () => <p>d</p> }]}
+    floating={{ panels: [{ panelId: 'd', x: 20, y: 40, width: 300, height: 220 }], onDismissPeek: vi.fn() }}
+    pointerMove={{ project: () => null, scope: {} }}
+    onEdit={vi.fn()} separatorLabel={label} label="Fit" />
+  </I18nProvider>);
+  await ready();
+  const dockedTab = screen.getByRole('tab', { name: '패널 a' });
+  const floatingTab = screen.getByRole('tab', { name: 'd' });
+  const strip = dockedTab.closest('.dv-tabs-and-actions-container')!.querySelector('.dv-void-container')!;
+  const cancelled = (source: Element) => {
+    const event = new Event('dragstart', { bubbles: true, cancelable: true });
+    // Observe the capture guard before Dockview reads the browser's DataTransfer.
+    source.addEventListener('dragstart', native => native.stopImmediatePropagation(), { capture: true, once: true });
+    fireEvent(source, event);
+    return event.defaultPrevented;
+  };
+  expect(dragDisabled.current).toBe(false);
+  expect(cancelled(dockedTab)).toBe(true);
+  expect(cancelled(strip)).toBe(false);
+  expect(cancelled(floatingTab)).toBe(false);
+});
+
+it.each([
+  { pointerType: 'mouse', expectedPresses: 1 },
+  { pointerType: 'touch', expectedPresses: 0 },
+  { pointerType: 'pen', expectedPresses: 0 },
+])('passes an owned $pointerType press to the tab and document $expectedPresses time(s)', async ({ pointerType, expectedPresses }) => {
+  render(<I18nProvider><DockLayoutBase
+    layout={fitFixture(row([50, 50], group(['a', 'b']), group(['c'])))}
+    panels={panels} pointerMove={{ project: () => null, scope: {} }}
+    onEdit={vi.fn()} separatorLabel={label} label="Fit" />
+  </I18nProvider>);
+  await ready();
+  const dockedTab = screen.getByRole('tab', { name: '패널 a' });
+  const enginePress = vi.fn();
+  const outsidePress = vi.fn();
+  const press = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType });
+  // The jsdom PointerEvent shim inherits MouseEvent and ignores pointerType in its init data.
+  Object.defineProperty(press, 'pointerType', { value: pointerType });
+  dockedTab.addEventListener('pointerdown', enginePress, { once: true });
+  document.addEventListener('pointerdown', outsidePress);
+  try {
+    fireEvent(dockedTab, press);
+    expect(press.defaultPrevented).toBe(true);
+    expect(enginePress).toHaveBeenCalledTimes(expectedPresses);
+    expect(outsidePress).toHaveBeenCalledTimes(expectedPresses);
+  } finally {
+    document.removeEventListener('pointerdown', outsidePress);
+  }
+});
+
+it('relays a fit group dragend to the target content when the dropzone is its sibling', async () => {
+  render(<I18nProvider><DockLayoutBase layout={fitFixture(row([50, 50], group(['a', 'b']), group(['c'])))}
+    panels={panels} pointerMove={{ project: () => null, scope: {} }}
+    onEdit={vi.fn()} separatorLabel={label} label="Fit" /></I18nProvider>);
+  await ready();
+  const source = screen.getByRole('tab', { name: '패널 a' }).closest('.dv-tabs-and-actions-container')!.querySelector('.dv-void-container')!;
+  const target = screen.getByRole('tab', { name: '패널 c' }).closest('.dv-groupview')!;
+  const content = target.querySelector('.dv-content-container')!;
+  // In jsdom, supply the overlay that Dockview would draw after measuring its drop target.
+  const overlay = document.createElement('div');
+  overlay.className = 'dv-drop-target-dropzone';
+  target.append(overlay);
+  content.addEventListener('dragend', () => overlay.remove(), { once: true });
+  fireEvent.dragEnd(source);
+  expect(overlay).not.toBeInTheDocument();
+});
+
 it.each([
   { shape: 'single-row', rowIndex: 0, leading: [], screenPath: [0], drawingPath: [0, 0] },
   { shape: 'multi-row', rowIndex: 1, leading: [{ node: group(['d']) as StackRow['node'], px: 240 }], screenPath: [1, 0], drawingPath: [1, 0] },
@@ -293,7 +364,7 @@ describe('DockLayout rows (workspace stack mode)', () => {
     await ready();
     const wrapper = document.querySelector<HTMLElement>('[data-dock-rows]')!;
     expect(wrapper.style.getPropertyValue('--dock-rows-height')).toBe('700px');
-    expect(wrapper.style.getPropertyValue('--dock-rows-box')).toBe('706px');
+    expect(wrapper.style.getPropertyValue('--dock-rows-box')).toBe('708px');
   });
 
   it.each([{ px: [300] }, { px: [300, 500] }, { px: [1000, 200, 200] }])('draws the exact stored stack heights $px (#3531)', async ({ px }) => {
@@ -302,7 +373,12 @@ describe('DockLayout rows (workspace stack mode)', () => {
     const layout = groups.length === 1 ? groups[0]! : column(px.map((height) => height / total * 100), ...groups);
     mountRows(layout, { heights: px, minimums: px.map(() => 200) });
     await ready();
-    await waitFor(() => { expect(engineApi.current?.groups.map((group) => group.api.height)).toEqual(px); });
+    // Three rows cannot split two 8px gaps into whole tracks (#4044, gap 8): each row stays within 1px of its stored height.
+    await waitFor(() => {
+      const drawn = engineApi.current?.groups.map((group) => group.api.height) ?? [];
+      expect(drawn).toHaveLength(px.length);
+      drawn.forEach((height, index) => { expect(Math.abs(height - px[index]!)).toBeLessThan(1); });
+    });
   });
 
   it('switches off the sashes of its own grid only: a layout nested in a panel keeps its pointer sashes', async () => {
@@ -460,7 +536,7 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
     const view = mountBase(rowsProps({ maximizedHeight: 520 }));
     await ready();
     const wrapper = () => document.querySelector<HTMLElement>('[data-dock-rows]')!;
-    expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('706px');
+    expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('708px');
     startTabDrag();
     expect(dropStrip()).toBeInTheDocument();
     view.rerender(<I18nProvider><DockLayoutBase panels={panels} layout={stackFixture(layout)} onEdit={vi.fn()} separatorLabel={label} label="행 배치" minPanelSize={{ width: 20, height: 20 }} rows={rowsProps({ maximizedHeight: 520 })} maximizedPanelId="a" /></I18nProvider>);
@@ -468,12 +544,12 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
     expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('520px');
     expect(wrapper().style.getPropertyValue('--dock-rows-height')).toBe('700px');
     view.rerender(<I18nProvider><DockLayoutBase panels={panels} layout={stackFixture(layout)} onEdit={vi.fn()} separatorLabel={label} label="행 배치" minPanelSize={{ width: 20, height: 20 }} rows={rowsProps({ maximizedHeight: 520 })} maximizedPanelId={null} /></I18nProvider>);
-    await waitFor(() => { expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('706px'); });
+    await waitFor(() => { expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('708px'); });
     fireEvent.dragEnd(window);
     expect(dropStrip()).toBeNull();
     startTabDrag();
     expect(dropStrip()).toBeInTheDocument();
-    expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('706px');
+    expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('708px');
   });
 
   describe('row separator drag near the edge of the visible area', () => {

@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
@@ -15,6 +16,8 @@ import { dockGroups } from './schema';
 import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
+import { movableDockTab, type MoveEdit } from './dockMoveGeometry';
+import type { DockMovePress } from './useDockMove';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
 const tabOf = (target: EventTarget | null, root: Element | null) => {
@@ -190,9 +193,16 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   reveal?: { panelId: string; seq: number } | null;
   floating?: DockFloating;
   narrow?: boolean;
+  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object };
 };
 
 type WorkspaceDockProps = DockContentProps & { layout: Layout };
+
+function drawingFor(layout: Layout, rows?: DockRows): Layout {
+  if (layout.mode === 'fit') return layout;
+  if (!rows) return { mode: 'fit', root: dockRoot(layout) };
+  return { mode: 'stack', rows: layout.rows.map(({ node }, index) => ({ node, px: rows.heights[index]! })) };
+}
 
 /** Internal workspace capabilities: rows, reveal, floating and a narrow projection measured once outside the edge strips. */
 export function DockLayoutBase(props: WorkspaceDockProps) {
@@ -201,6 +211,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const { t } = useI18n();
   const instanceId = useId();
   const container = useRef<HTMLDivElement>(null);
+  const pressMove = useRef<DockMovePress | null>(null);
   const { Component: DockEngine, failed, attempt, onError, retry } = useLazyChunk(engineChunk);
   const previewTabs = useReadOnlyPreviewTabs();
   const [previewSelection, setPreviewSelection] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -253,11 +264,17 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const floating = props.floating;
   const visible = useMemo(() => new Set([...visiblePanelIds(display, maximized), ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [display, maximized, floating]);
 
-  const drawing = useMemo<Layout>(() => {
-    if (displayedLayout.mode === 'fit') return displayedLayout;
-    if (!rowMode || (maximized && rows.maximizedHeight !== undefined)) return { mode: 'fit', root: display };
-    return { mode: 'stack', rows: displayedLayout.rows.map(({ node }, index) => ({ node, px: rows.heights[index]! })) };
-  }, [displayedLayout, rowMode, maximized, rows, display]);
+  const drawingRows = rowMode && !(maximized && rows.maximizedHeight !== undefined) ? rows : undefined;
+  const drawing = useMemo(() => drawingFor(displayedLayout, drawingRows), [displayedLayout, drawingRows]);
+  const pointerMove = !narrow && !previewTabs && !maximized && !rows && props.pointerMove ? {
+    scope: props.pointerMove.scope,
+    stored: props.pointerMove.stored,
+    project(edit: MoveEdit) {
+      const next = props.pointerMove?.project(edit);
+      return next ? drawingFor(next, drawingRows) : null;
+    },
+    press: pressMove,
+  } : undefined;
 
   const editDock = useCallback((edit: DockEdit) => {
     if (edit.kind === 'activate' && edit.user) {
@@ -443,21 +460,53 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         action={<Button size="sm" variant="secondary" onClick={retry}><RotateCw className="size-3.5" aria-hidden />{t('retry')}</Button>} />
     </div>;
   }
-  return <div ref={container} role="region" aria-label={label} data-dock-layout data-dock-narrow={narrow} className={rows && !narrow ? 'relative min-h-0 w-full min-w-0 overflow-clip' : 'relative h-full min-h-0 w-full min-w-0 overflow-hidden'}
+  return <div ref={container} role="region" aria-label={label} data-dock-layout data-dock-pointer-move={pointerMove ? '' : undefined} data-dock-narrow={narrow} className={rows && !narrow ? 'relative min-h-0 w-full min-w-0 overflow-clip' : 'relative h-full min-h-0 w-full min-w-0 overflow-hidden'}
     onKeyDownCapture={onKeyDownCapture} onKeyDown={onKeyDown}
     onContextMenu={event => {
       const tab = tabOf(event.target, container.current);
       if (tab && openTabMenu(tab)) event.preventDefault();
     }}
+    onClickCapture={event => {
+      if (!pointerMove || event.detail === 0) return;
+      const { pointerType } = event.nativeEvent as PointerEvent;
+      if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, container.current)?.focus({ preventScroll: true });
+    }}
+    onDragStartCapture={event => {
+      if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
+    }}
     onPointerDownCapture={event => {
       const tab = event.button === 0 ? tabOf(event.target, container.current) : null;
-      if (tab?.dataset.tabPanelId) activate(tab.dataset.tabPanelId);
+      const id = tab?.dataset.tabPanelId;
+      if (!id) return;
+      const mouse = event.pointerType === 'mouse';
+      let activated = false;
+      const claimed = pressMove.current?.(event.nativeEvent, nativeEvent => {
+        // Reconcile selection and the outside press before the gesture reads the live tab and grid.
+        flushSync(() => {
+          activate(id);
+          if (mouse) floating?.onBeforeGridPress?.(nativeEvent);
+        });
+        activated = true;
+      });
+      if (!activated) activate(id);
+      if (claimed) {
+        if (mouse) {
+          const content = event.currentTarget.parentElement?.closest<HTMLElement>('[tabindex]');
+          // The claimed press suppresses native mouse focus. Carry its modality to the content.
+          const mouseFocus = { preventScroll: true, focusVisible: false };
+          programmaticFocus(() => content?.focus(mouseFocus));
+        }
+        event.preventDefault();
+        // On desktop, Dockview's pointer backend arms on touch and pen even on a prevented press.
+        // Stopping those presses here also keeps them from reaching document listeners.
+        if (event.pointerType === 'touch' || event.pointerType === 'pen') event.stopPropagation();
+      }
     }}>
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
           onEdit={editDock} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
-          containerRef={container} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} />
+          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} />
       </Suspense>
     </ChunkLoadBoundary>
   </div>;

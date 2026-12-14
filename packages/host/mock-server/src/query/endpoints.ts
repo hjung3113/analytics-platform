@@ -176,6 +176,7 @@ export async function serveEndpoint(
       maxHours: endpoint.spec.limits?.maxHours,
       maxRows: endpoint.spec.limits?.maxRows,
       maxFixedEquipment: endpoint.maxFixedEquipment,
+      maxEquipment: endpoint.spec.limits?.maxEquipment,
       mergeTimeDomain: endpoint.spec.mergeTimeDomain,
       global,
       role: opts?.role,

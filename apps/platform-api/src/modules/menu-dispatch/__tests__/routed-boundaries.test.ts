@@ -88,6 +88,37 @@ it('legacy resolver rejection stays forbidden when the caller aborts with an ups
   expect(forward).not.toHaveBeenCalled();
 });
 
+// #4057: the menu's equipment limit is judged on a named Selection and reaches the upstream that resolves the rest;
+// a deployment may only lower it.
+it.each([
+  { label: 'the menu limit alone', menu: 20, bundled: undefined, sent: 20 },
+  { label: 'a lower deployment limit', menu: 20, bundled: 5, sent: 5 },
+  { label: 'a higher deployment limit', menu: 20, bundled: 50, sent: 20 },
+  { label: 'a deployment limit alone', menu: undefined, bundled: 7, sent: 7 },
+  { label: 'no limit', menu: undefined, bundled: undefined, sent: undefined },
+])('applies and forwards limits.maxEquipment: $label', async ({ menu, bundled, sent }) => {
+  const source = bundle();
+  const rows = (maxEquipment: number | undefined) => source.endpoints.map(({ limits: _limits, ...endpoint }) => ({ ...endpoint, context: { selection: 'apply' as const }, ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }) }));
+  const owners = { endpointOwners: { 'syn.rows': '/syn/rows' } };
+  const forward = vi.fn(async () => ({ outcome: 'ok' as const, data: [], assessments: [], trust: null }));
+  const contribution = declaredContribution({ bundle: { ...source, ...owners, endpoints: rows(bundled) }, snapshot: menuSnapshotFor({ ...source, endpoints: rows(menu) }), checkService: stubCheckService(true), forwarder: { forward } });
+  const registry = createMenuDispatchRegistry([contribution], { scopeResolver: { resolve: async () => scopes } });
+  const read = (selection: string[] | null) => {
+    const shape = judgeQueryShape({ endpoint: 'syn.rows', context: { scopeId: 'SITE-A', selection }, params: {} }, registry);
+    if (!shape.ok) throw new Error(shape.message);
+    return runQuery(shape, actor, 'syn-cid');
+  };
+  if (sent !== undefined) {
+    const over = Array.from({ length: sent + 1 }, (_, i) => `E${i}`);
+    await expect(read(over)).resolves.toMatchObject({ outcome: 'too_large', message: `fixed_equipment_limit: ${sent + 1}/${sent}` });
+    expect(forward).not.toHaveBeenCalled();
+  }
+  await expect(read(null)).resolves.toMatchObject({ outcome: 'ok' });
+  expect(forward).toHaveBeenCalledWith(sent === undefined
+    ? expect.not.objectContaining({ limits: expect.anything() })
+    : expect.objectContaining({ limits: { maxEquipment: sent } }));
+});
+
 it.each(['authorization', 'Scope resolver'] as const)('arrival deadline races pending %s and cancels Scope without connector calls', async (phase) => {
   vi.useFakeTimers(); vi.setSystemTime(10000);
   const factory = vi.fn();

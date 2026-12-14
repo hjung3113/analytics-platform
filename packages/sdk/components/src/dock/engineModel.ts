@@ -36,11 +36,25 @@ export function engineGroupLimits(minimum: { width: number; height: number }, ac
   };
 }
 
+type EnginePanel = { id: string; title: string; minWidth?: number; minHeight?: number };
+type EngineBox = { width: number; height: number };
+
+export function drawEngineLayout(
+  layout: Layout,
+  panels: readonly EnginePanel[],
+  minimum: EngineBox,
+  box: EngineBox,
+  gap: number,
+) {
+  const byId = new Map(panels.map(panel => [panel.id, panel]));
+  return drawPx(layout, box, group => engineGroupLimits(minimum, byId.get(group.active)), gap);
+}
+
 export function toEngineLayout(
   layout: Layout,
-  panels: readonly { id: string; title: string; minWidth?: number; minHeight?: number }[],
-  min: { width: number; height: number },
-  box: { width: number; height: number },
+  panels: readonly EnginePanel[],
+  min: EngineBox,
+  box: EngineBox,
   floating: readonly DockFloatingPanel[] = [],
   gap = 0,
 ): EngineLayout {
@@ -54,10 +68,7 @@ export function toEngineLayout(
       minimumHeight: Math.min(panel.minHeight ?? min.height, float?.height ?? Infinity),
     }];
   }));
-  const drawing = drawPx(layout, box, group => {
-    const active = panelState[group.active];
-    return engineGroupLimits(min, { minWidth: active?.minimumWidth, minHeight: active?.minimumHeight });
-  }, gap);
+  const drawing = drawEngineLayout(layout, panels, min, box, gap);
   const splits = new Map(drawing.splits.map(split => [split.path.join('/'), split.tracks]));
   let groups = 0;
   function serialize(node: FreeNode, path: number[], size: number): EngineNode {

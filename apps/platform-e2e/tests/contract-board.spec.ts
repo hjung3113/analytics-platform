@@ -1097,6 +1097,152 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await expect(peek).toBeVisible();
     await evidence(page, testInfo, 'workspace-float-reloaded-2435');
   });
+  test('화면 맞춤에서 격자 탭을 마우스로 누르면 펼쳐 보기가 닫힌다', async ({ page }, testInfo) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
+    await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+    const rail = page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) });
+    await rail.click();
+    const peek = workspace(page).locator('[data-dock-floating="summary"]');
+    await expect(peek).toBeVisible();
+
+    await groupOf(page, TITLES.trend).getByRole('tab', { name: TITLES.trend, exact: true }).hover();
+    await page.mouse.down();
+    try {
+      await expect(peek).toHaveCount(0);
+      await expect(rail).toHaveAttribute('aria-expanded', 'false');
+      await evidence(page, testInfo, 'workspace-fit-grid-tab-dismisses-peek');
+    } finally {
+      await page.mouse.up();
+    }
+  });
+
+  for (const action of ['peek click', 'press', 'off-tab release', 'drop', 'Escape'] as const) {
+    test(`fit grid selects an inactive tab on mouse ${action}`, async ({ page }) => {
+      await page.goto(CYCLE);
+      await workspaceReady(page);
+      const grid = workspace(page);
+      const tabs = grid.locator('.dv-grid-view [role="tab"][data-tab-panel-id]');
+      const inactive = tabs.and(grid.locator('[aria-selected="false"]')).first();
+      await expect(inactive).toBeVisible();
+      const id = await inactive.getAttribute('data-tab-panel-id');
+      const source = grid.locator(`.dv-grid-view [role="tab"][data-tab-panel-id="${id}"]`);
+      const peek = grid.locator('[data-dock-floating="summary"]');
+      if (action === 'peek click') {
+        await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
+        await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+        await page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) }).click();
+        await expect(peek).toBeVisible();
+      }
+      await expect(source).toHaveAttribute('aria-selected', 'false');
+      const writes = await page.evaluateHandle(() => {
+        let count = 0;
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          original.call(this, key, value);
+          if (this === localStorage && /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)) count++;
+        };
+        return () => count;
+      });
+      const box = (await source.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = action === 'off-tab release' ? box.y + box.height - 1 : box.y + box.height / 2;
+      if (action === 'peek click') {
+        await page.mouse.click(x, y);
+        await expect(peek).toHaveCount(0);
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        try {
+          if (action === 'press' || action === 'drop') await expect(source).toHaveAttribute('aria-selected', 'true', { timeout: 3000 });
+          if (action === 'off-tab release') await page.mouse.move(x, y + 3);
+          if (action === 'drop' || action === 'Escape') {
+            // Let activation persist while held so it is measured separately from the drop.
+            if (action === 'drop') await expect.poll(() => writes.evaluate(read => read()), { timeout: 3000 }).toBe(1);
+            const target = (await groupOf(page, TITLES.trend).boundingBox())!;
+            await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+            await expect(grid.locator('[data-dock-landing]')).toBeVisible({ timeout: 5000 });
+            if (action === 'Escape') await page.keyboard.press('Escape');
+          }
+        } finally {
+          await page.mouse.up();
+        }
+      }
+      await expect(source).toHaveAttribute('aria-selected', 'true', { timeout: 3000 });
+      if (action === 'drop') await expect(groupOf(page, TITLES.trend).locator(`[role="tab"][data-tab-panel-id="${id}"]`)).toHaveCount(1, { timeout: 3000 });
+      await expect.poll(() => writes.evaluate(read => read()), { timeout: 3000 }).toBe(action === 'drop' ? 2 : 1);
+    });
+  }
+
+  test('화면 맞춤에서 펼쳐 보기를 닫은 누름으로 격자 탭을 옮긴다', async ({ page }, testInfo) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
+    await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+    const rail = page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) });
+    await rail.click();
+    const peek = workspace(page).locator('[data-dock-floating="summary"]');
+    await expect(peek).toBeVisible();
+
+    const target = groupOf(page, TITLES.distribution);
+    const box = (await target.boundingBox())!;
+    const writes = await page.evaluateHandle(() => {
+      const writes: string[] = [];
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        original.call(this, key, value);
+        if (this === localStorage && /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)) writes.push(value);
+      };
+      return writes;
+    });
+    await groupOf(page, TITLES.trend).getByRole('tab', { name: TITLES.trend, exact: true }).hover();
+    await page.mouse.down();
+    try {
+      await expect(peek).toHaveCount(0);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 15 });
+      await expect(workspace(page).locator('[data-dock-landing]')).toBeVisible({ timeout: 5000 });
+      await evidence(page, testInfo, 'workspace-fit-grid-tab-moves-after-dismissing-peek');
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(target.getByRole('tab', { name: TITLES.trend, exact: true })).toHaveCount(1);
+    await expect.poll(() => writes.evaluate(record => record.length)).toBe(1);
+  });
+
+  test('좁은 탭 줄의 빈 곳을 끌면 묶음 전체가 이동한다', async ({ page }, testInfo) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    const source = groupOf(page, TITLES.distribution);
+    const header = source.locator('.dv-tabs-and-actions-container');
+    await expect(source.getByRole('tab')).toHaveCount(2);
+    await header.evaluate(element => { element.style.width = '200px'; });
+    await expect(header.locator('[data-dock-grip-icon]:visible')).toHaveCount(0, { timeout: 5000 });
+    const strip = header.locator('.dv-void-container');
+    const hit = await strip.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return {
+        width,
+        mark: getComputedStyle(element, '::before').content,
+        hittable: document.elementFromPoint(x + width / 2, y + height / 2) === element,
+      };
+    });
+    expect(hit.width).toBeGreaterThan(0);
+    expect(hit.mark).toBe('none');
+    expect(hit.hittable).toBe(true);
+    await evidence(page, testInfo, 'compact-group-move-hit-area');
+    const from = (await strip.boundingBox())!;
+    const target = groupOf(page, TITLES.trend);
+    const to = (await target.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 15 });
+    await page.mouse.up();
+    await expect(target.getByRole('tab')).toHaveCount(3);
+    await expect(target.getByRole('tab', { name: TITLES.distribution })).toHaveCount(1);
+    await expect(target.getByRole('tab', { name: TITLES.slow })).toHaveCount(1);
+  });
+
   /** The plot the user sees: the canvas box clipped by every scrolling or clipping ancestor (a canvas can be taller than the window it sits in). */
   const visiblePlotBox = (page: Page) => workspace(page).getByRole('region', { name: TITLES.trend, exact: true }).locator('canvas').first().evaluate(canvas => {
     const box = canvas.getBoundingClientRect();
@@ -1329,6 +1475,11 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
 
   /** Drags like a person (press, stepped move, small moves over the target, release); the board's `dragTab` takes board tabs only. */
   async function dragLike(page: Page, source: Locator, target: Locator, position: { x: number; y: number }) {
+    await holdDragOver(page, source, target, position);
+    await page.mouse.up();
+  }
+
+  async function holdDragOver(page: Page, source: Locator, target: Locator, position: { x: number; y: number }) {
     await source.scrollIntoViewIfNeeded();
     const from = (await source.boundingBox())!;
     const box = (await target.boundingBox())!;
@@ -1341,41 +1492,112 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
       await nextFrames(page);
       await page.mouse.move(x + (i % 2 === 0 ? -2 : 2), y);
     }
-    await page.mouse.up();
   }
 
-  test('끌기를 취소하면(Esc, dragend) 놓을 자리 미리보기가 바로 사라지고 배치는 그대로다 (#1158)', async ({ page }) => {
+  const nativeOverlay = (page: Page) => workspace(page).locator('.dv-drop-target-dropzone, .dv-drop-target-anchor');
+
+  test('화면 맞춤에서 빈 머리 영역을 끌면 묶음 전체가 옮겨지고 새로고침 뒤에도 남는다', async ({ page }, testInfo) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    const source = groupOf(page, TITLES.distribution);
+    const target = groupOf(page, TITLES.trend);
+    const body = target.locator('.dv-content-container');
+    const grip = source.locator('.dv-void-container');
+    await expect(source.getByRole('tab')).toHaveCount(2);
+    await expect(target.getByRole('tab')).toHaveCount(1);
+    await expect.poll(() => grip.evaluate(element => getComputedStyle(element, '::before').content)).toBe('""');
+    const bounds = (await body.boundingBox())!;
+    await dragLike(page, grip, body, { x: bounds.width / 2, y: bounds.height / 2 });
+    const expectMerged = async () => {
+      await expect(target.getByRole('tab', { name: TITLES.distribution, exact: true })).toBeVisible();
+      await expect(target.getByRole('tab', { name: TITLES.slow, exact: true })).toBeVisible();
+    };
+    await expectMerged();
+    const stored = () => page.evaluate(() => {
+      const value = Object.entries(localStorage).find(([key]) => /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key))?.[1];
+      return value ? JSON.parse(value).layout : null;
+    });
+    await expect.poll(stored).toMatchObject({
+      mode: 'fit',
+      root: { children: expect.arrayContaining([{ type: 'group', panels: ['trend', 'distribution', 'slow'], active: expect.any(String) }]) },
+    });
+    await page.reload();
+    await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'fit');
+    await expectMerged();
+    await evidence(page, testInfo, 'workspace-fit-group-drag-reloaded');
+  });
+
+  test('화면 맞춤에서 묶음 끌기를 취소하면(Esc) 엔진 미리보기가 사라진다', async ({ page }) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    const source = groupOf(page, TITLES.distribution);
+    const target = groupOf(page, TITLES.trend);
+    const body = target.locator('.dv-content-container');
+    await expect(source.getByRole('tab')).toHaveCount(2);
+    const bounds = (await body.boundingBox())!;
+    await holdDragOver(page, source.locator('.dv-void-container'), body, { x: bounds.width / 2, y: bounds.height / 2 });
+    await expect(nativeOverlay(page)).toBeVisible();
+    await expect(workspace(page).locator('[data-dock-landing]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(nativeOverlay(page)).toHaveCount(0);
+    await page.mouse.up();
+    await expect(source.getByRole('tab')).toHaveCount(2);
+    await expect(target.getByRole('tab')).toHaveCount(1);
+  });
+
+  test('화면 맞춤에서 띄운 패널의 탭을 격자로 끌어 놓을 수 있다', async ({ page }, testInfo) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
+    await page.getByRole('menuitem', { name: '띄우기', exact: true }).click();
+    const floating = workspace(page).locator('[data-dock-floating="summary"]');
+    const tab = groupOf(page, TITLES.summary).getByRole('tab', { name: TITLES.summary, exact: true });
+    // The float opens over the left-hand group. The right-hand body also clears the dock's outer-edge drop zone.
+    const target = groupOf(page, TITLES.distribution);
+    const body = target.locator('.dv-content-container');
+    const bounds = (await body.boundingBox())!;
+    await expect(floating).toBeVisible();
+    await dragLike(page, tab, body, { x: bounds.width / 2, y: bounds.height / 2 });
+    await expect(floating).toHaveCount(0);
+    await expect(target.getByRole('tab', { name: TITLES.summary, exact: true })).toBeVisible();
+    await evidence(page, testInfo, 'workspace-fit-floating-tab-redocked');
+  });
+
+  test('화면 맞춤에서 격자 탭을 끌면 포인터 미리보기만 나타난다', async ({ page }) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    const target = groupOf(page, TITLES.trend);
+    const body = target.locator('.dv-content-container');
+    const bounds = (await body.boundingBox())!;
+    const source = workspace(page).getByRole('tab', { name: TITLES.distribution, exact: true });
+    await holdDragOver(page, source, body, { x: bounds.width / 2, y: bounds.height / 2 });
+    await expect(workspace(page).locator('[data-dock-landing]')).toBeVisible();
+    await expect(nativeOverlay(page)).toHaveCount(0);
+    await page.mouse.up();
+    await expect(target.getByRole('tab', { name: TITLES.distribution, exact: true })).toBeVisible();
+    await expect(target.getByRole('tab', { name: TITLES.slow, exact: true })).toHaveCount(0);
+  });
+
+  test('끌기를 취소하면(Esc) 놓을 자리 미리보기가 바로 사라지고 배치는 그대로다 (#1158)', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.goto(CYCLE);
     await workspaceReady(page);
-    const overlay = workspace(page).locator('.dv-drop-target-selection');
+    const overlay = workspace(page).locator('[data-dock-landing]');
     const tabs = () => workspace(page).getByRole('tab').evaluateAll(items => items.map(item => item.textContent?.trim()));
     const before = await tabs();
     const source = page.getByRole('tab', { name: TITLES.slow });
     const target = groupOf(page, TITLES.trend);
     await source.scrollIntoViewIfNeeded();
-    // A CDP drag ignores Escape and keeps sending `dragover`, which redraws the preview, so it cannot show a cancel. The drag is built from DOM
-    // events instead, in the order a browser sends them for Escape: `dragstart` on the tab, `dragover` on the other group, then `dragend` on the
-    // tab with no `drop`. The engine draws its overlay from real geometry here (unlike jsdom).
-    const body = target.locator('.dv-content-container');
-    await source.evaluate(tab => {
-      const data = new DataTransfer();
-      (window as unknown as { __dt: DataTransfer }).__dt = data;
-      tab.dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true, cancelable: true }));
-    });
-    await body.evaluate(element => {
-      const data = (window as unknown as { __dt: DataTransfer }).__dt;
-      const box = element.getBoundingClientRect();
-      const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
-      element.dispatchEvent(new DragEvent('dragenter', { dataTransfer: data, bubbles: true, cancelable: true, ...at }));
-      element.dispatchEvent(new DragEvent('dragover', { dataTransfer: data, bubbles: true, cancelable: true, ...at }));
-    });
-    await expect(overlay.first()).toBeVisible();
-    await source.evaluate(tab => {
-      const data = (window as unknown as { __dt: DataTransfer }).__dt;
-      tab.dispatchEvent(new DragEvent('dragend', { dataTransfer: data, bubbles: true, cancelable: true }));
-    });
-    await expect(overlay.filter({ visible: true })).toHaveCount(0);
+    const from = (await source.boundingBox())!;
+    const body = (await target.locator('.dv-content-container').boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(body.x + body.width / 2, body.y + body.height / 2, { steps: 8 });
+    await expect(overlay).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(overlay).toHaveCount(0);
+    await page.mouse.up();
+    await expect(workspace(page).locator('[data-dock-gesturing]')).toHaveCount(0);
     await expect(workspace(page).locator('.dv-drop-target')).toHaveCount(0);
     expect(await tabs()).toEqual(before);
   });
