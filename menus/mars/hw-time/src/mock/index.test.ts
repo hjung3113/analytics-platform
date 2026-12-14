@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { contextCapabilities, groupId, menuPermission, type ApiResponse, type MenuMeta } from '@ap/contracts';
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
-import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeModuleType, HwTimeMotionDays, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
+import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeModuleType, HwTimeMotionDays, HwTimeMotionStats, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
 import { hwTimeMock } from './index';
 
 const context = {
@@ -61,7 +61,13 @@ describe('HW Time mock endpoint registration', () => {
     expect(types.data?.map(({ id }) => id)).toEqual(['PM', 'TR', 'LK']);
     expect(types.data?.[0]).toEqual({ id: 'PM', modules: ['PM1', 'PM2', 'PM3', 'PM4'],
       motions: ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'],
-      modulesByMotion: Object.fromEntries(['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'].map(id => [id, ['PM1', 'PM2', 'PM3', 'PM4']])),
+      modulesByMotion: {
+        Chuck: ['PM1', 'PM2', 'PM3', 'PM4'],
+        Dechuck: ['PM1', 'PM2', 'PM3', 'PM4'],
+        Pump: ['PM1', 'PM2', 'PM3', 'PM4'],
+        Vent: ['PM1', 'PM2', 'PM3'],
+        Transfer: ['PM1', 'PM2', 'PM3', 'PM4'],
+      },
     });
     const matrix = await query(hwTimeOverview.matrix.id, { moduleType: 'PM' }, applied);
     expect(matrix).toMatchObject({ outcome: 'error', message: 'time_domain_unverified',
@@ -211,7 +217,7 @@ describe('HW Time trends and table endpoints', () => {
     expect(exported.map(row => row.equipmentId)).toEqual(motionEquipment);
   });
 
-  it('returns daily points in the period whose values differ for adjacent rows', async () => {
+  it('varies earlier synthetic trend points while anchoring the last day to the shared Motion means', async () => {
     const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0103.H1', 'PHOTO0103.H2'] });
     expect(result.rows).toHaveLength(2);
     expect(result.limits.maxRows).toBe(8);
@@ -220,8 +226,8 @@ describe('HW Time trends and table endpoints', () => {
     expect(result.rows[0]?.points.map(point => point.at)).toEqual([
       '2026-09-25', '2026-09-26',
     ]);
-    expect(result.rows[0]?.points.map(point => point.value)).not.toEqual(result.rows[1]?.points.map(point => point.value));
-    expect(result.rows[0]?.points.every((point, i) => point.value !== result.rows[1]?.points[i]?.value)).toBe(true);
+    expect(result.rows[0]?.points[0]?.value).not.toEqual(result.rows[1]?.points[0]?.value);
+    expect(result.rows[0]?.points.at(-1)?.value).toEqual(result.rows[1]?.points.at(-1)?.value);
   });
 
   it('scales a sub-item trend to the table: the latest day is its measured L1 total and earlier days stay within ±15%', async () => {
@@ -471,7 +477,9 @@ describe('HW Time Module types and server judgements (#2328)', () => {
     expect(judgements.some(j => j.status === 'under')).toBe(true);
     expect(judgements.every(j => j.lower !== null && j.upper !== null)).toBe(true);
     const level = await data<HwTimeLevelData>(hwTime.levelRows.id, { moduleType: 'LK' });
-    expect(level.rows.every(row => row.judgements?.LK1?.status === 'over')).toBe(true);
+    const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType: 'LK' });
+    const heatmap = new Map(matrix.cells.filter(cell => cell.moduleId === 'LK1').map(cell => [cell.equipmentId, cell.module.status]));
+    expect(level.rows.map(row => row.judgements?.LK1?.status)).toEqual(level.rows.map(row => heatmap.get(row.equipmentId)));
   });
   it.each(['PM', 'TR'])('keeps %s unjudgeable with the shared reason', async moduleType => {
     const result = await data<HwTimeLevelData>(hwTime.levelRows.id, { moduleType });
@@ -569,5 +577,150 @@ describe('HW Time exact compared-equipment run query', () => {
     const requested = [selection[0]!, outside];
     const response = await query('hwTime.runs', { ...params, equipmentIds: requested }, { ...applied, selection: requested });
     expect(response.outcome).toBe('forbidden');
+  });
+});
+
+it('uses the heatmap Motion values and verdicts for raw table sub-items', async () => {
+  const moduleType = 'LK';
+  const drillModule = 'LK1';
+  const drillMotion = 'Pump';
+  const applied = { roomNames: ['PHOTO'] };
+  const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType }, applied);
+  const { rows } = await data<HwTimeTableData>(hwTime.tableRows.id, { moduleType, drillModule, drillMotion, page: 0, pageSize: 200, sorting: [] }, applied);
+  const expected = rows.map(row => matrix.cells.find(cell => cell.equipmentId === row.equipmentId && cell.moduleId === drillModule)!.motions[drillMotion]!);
+  expect(new Set(expected.map(judgement => judgement.status))).toEqual(new Set(['normal', 'over', 'under']));
+  expect(rows.map(row => row.judgements?.[drillMotion]?.status)).toEqual(expected.map(judgement => judgement.status));
+  expect(rows.map(row => row.values[drillMotion])).toEqual(expected.map(judgement => judgement.value));
+});
+
+it('keeps PM4 Vent absent in the raw table, heatmap and run aggregations', async () => {
+  const applied = { roomNames: ['PHOTO'], selection: ['PHOTO0103'] };
+  const params = { moduleType: 'PM', drillModule: 'PM4', drillMotion: 'Vent' };
+  const table = await query<HwTimeTableData>(hwTime.tableRows.id, { ...params, page: 0, pageSize: 50, sorting: [] }, applied);
+  const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType: params.moduleType }, applied);
+  const runs = await query<HwTimeRuns>(hwTimeOverview.runs.id, params, applied);
+  const distribution = await query<HwTimeDistribution>(hwTimeOverview.distribution.id, params, applied);
+  const days = await query<HwTimeMotionDays>(hwTimeOverview.motionDays.id, params, applied);
+  expect(table).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+  const cell = matrix.cells.find(cell => cell.moduleId === params.drillModule)!;
+  expect.soft(cell.motions.Vent?.value ?? null).toBeNull();
+  expect(cell.module.value).toBeGreaterThan(0);
+  expect.soft(runs).toMatchObject({ outcome: 'empty', data: { points: [], daily: [], total: 0 } });
+  expect.soft(distribution).toMatchObject({ outcome: 'empty', data: { total: 0 } });
+  expect.soft(days).toMatchObject({ outcome: 'empty', data: { days: [] } });
+  const measured = await data<HwTimeRuns>(hwTimeOverview.runs.id, { ...params, drillMotion: 'Pump' }, applied);
+  expect(measured.points[0]?.motions.Vent).toBeUndefined();
+  expect(measured.points[0]?.module.value).toBeGreaterThan(0);
+});
+
+describe('HW Time mock pair-availability invariant and cross-panel value parity', () => {
+  it('agrees on every (type, Module, Motion) pair across hierarchy, matrix, motionStats, runs, distribution, motionDays and raw table', async () => {
+    // Include PHOTO (PM, TR, LK) and CVD0150 (AL) so every mock Module type is verified.
+    const populations = [
+      { label: 'default PHOTO', applied: { roomNames: ['PHOTO'] } },
+      { label: 'mixed CVD', applied: { roomNames: ['CVD'], selection: ['CVD0150'] } },
+    ] as const;
+
+    for (const { applied } of populations) {
+      const types = await data<HwTimeModuleType[]>(hwTimeOverview.hierarchy.id, {}, applied);
+      expect(types.length).toBeGreaterThan(0);
+      for (const type of types) {
+        const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType: type.id }, applied);
+        const applicableByModule = new Map(type.modules.map(moduleId => [
+          moduleId,
+          type.motions.filter(motion => (type.modulesByMotion[motion] ?? []).includes(moduleId)),
+        ]));
+
+        // Every matrix cell's checked sum over hierarchy-applicable Motions equals cell.module.value unless an applicable Motion is explicit null.
+        for (const cell of matrix.cells) {
+          const applicable = applicableByModule.get(cell.moduleId) ?? [];
+          const hasExplicitNull = applicable.some(motion => cell.motions[motion]?.value === null);
+          const missingApplicable = applicable.some(motion => !Object.hasOwn(cell.motions, motion) || cell.motions[motion]?.value === null);
+          const sum = missingApplicable ? null : applicable.reduce((acc, motion) => acc + cell.motions[motion]!.value!, 0);
+          if (hasExplicitNull) expect(sum).toBeNull();
+          else expect(sum).toBeCloseTo(cell.module.value!, 10);
+        }
+
+        await Promise.all(type.modules.map(async moduleId => {
+          const [stats, l2] = await Promise.all([
+            data<HwTimeMotionStats>(hwTimeOverview.motionStats.id, { moduleType: type.id, drillModule: moduleId }, applied),
+            data<HwTimeTableData>(hwTime.tableRows.id, { moduleType: type.id, drillModule: moduleId, page: 0, pageSize: 200, sorting: [] }, applied),
+          ]);
+          const l2DataRows = l2.rows.filter(row => !row.auxiliary);
+          expect(l2DataRows.length).toBeGreaterThan(0);
+
+          await Promise.all(type.motions.map(async motion => {
+            const applicable = (type.modulesByMotion[motion] ?? []).includes(moduleId);
+            // Matrix cells carry the key iff applicable.
+            for (const cell of matrix.cells.filter(c => c.moduleId === moduleId)) {
+              expect(Object.hasOwn(cell.motions, motion)).toBe(applicable);
+            }
+            // Motion stats include the row iff applicable (S1).
+            expect(stats.rows.some(row => row.motion === motion)).toBe(applicable);
+            // Runs, distribution, motionDays are ok/non-empty iff applicable, empty otherwise.
+            const runParams = { moduleType: type.id, drillModule: moduleId, drillMotion: motion };
+            const [runs, dist, days, l3] = await Promise.all([
+              query<HwTimeRuns>(hwTimeOverview.runs.id, runParams, applied),
+              query<HwTimeDistribution>(hwTimeOverview.distribution.id, runParams, applied),
+              query<HwTimeMotionDays>(hwTimeOverview.motionDays.id, runParams, applied),
+              query<HwTimeTableData>(hwTime.tableRows.id, { ...runParams, page: 0, pageSize: 200, sorting: [] }, applied),
+            ]);
+            expect(runs.outcome).toBe(applicable ? 'ok' : 'empty');
+            expect(dist.outcome).toBe(applicable ? 'ok' : 'empty');
+            expect(days.outcome).toBe(applicable ? 'ok' : 'empty');
+            // Raw table L2 rows carry the column key iff applicable; L3 detail is ok iff applicable.
+            expect(l2DataRows.every(row => Object.hasOwn(row.values, motion))).toBe(applicable);
+            expect(l3.outcome).toBe(applicable ? 'ok' : 'empty');
+          }));
+        }));
+      }
+    }
+
+    // Genuinely unmeasured applicable values remain explicit null (PM3 sub-items).
+    const pm3 = await data<HwTimeTableData>(hwTime.tableRows.id, { moduleType: 'PM', drillModule: 'PM3', page: 0, pageSize: 200, sorting: [] }, { roomNames: ['PHOTO'] });
+    const pm3Data = pm3.rows.filter(row => !row.auxiliary);
+    expect(pm3Data.some(row => Object.values(row.values).includes(null))).toBe(true);
+  });
+
+  it.each([
+    { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Pump' },
+    { moduleType: 'PM', drillModule: 'PM4', drillMotion: 'Pump' },
+    { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
+    { moduleType: 'TR', drillModule: 'TR1', drillMotion: 'Pick' },
+  ])('ties heatmap, trend, raw table and equipment list to the same value for PHOTO0103 ($moduleType / $drillModule / $drillMotion)', async params => {
+    const equipmentId = 'PHOTO0103';
+    const applied = { roomNames: ['PHOTO'] };
+    const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType: params.moduleType }, applied);
+    const runs = await data<HwTimeRuns>(hwTimeOverview.runs.id, { ...params, equipmentId }, { ...applied, selection: [equipmentId] });
+    const table = await data<HwTimeTableData>(hwTime.tableRows.id, { ...params, page: 0, pageSize: 200, sorting: [] }, applied);
+    const motionDays = await data<HwTimeMotionDays>(hwTimeOverview.motionDays.id, params, applied);
+
+    const heatmapJudgement = matrix.cells.find(c => c.equipmentId === equipmentId && c.moduleId === params.drillModule)!.motions[params.drillMotion]!;
+    const expectedValue = heatmapJudgement.value!;
+    expect(expectedValue).toBeGreaterThan(0);
+
+    // Trend: mean of run observations and weighted mean of daily points match heatmap.
+    const trendPointMean = runs.points.reduce((sum, p) => sum + p.seconds, 0) / runs.points.length;
+    expect(trendPointMean).toBeCloseTo(expectedValue, 10);
+    expect(runs.daily.length).toBeGreaterThan(0);
+    const dayCounts = new Map<string, number>();
+    for (const p of runs.points) dayCounts.set(p.at.slice(0, 10), (dayCounts.get(p.at.slice(0, 10)) ?? 0) + 1);
+    const trendDailyWeightedMean = runs.daily.reduce((sum, d) => sum + d.seconds * (dayCounts.get(d.at.slice(0, 10)) ?? 0), 0) / runs.points.length;
+    expect(trendDailyWeightedMean).toBeCloseTo(expectedValue, 10);
+
+    // Raw table: all H1–H4 sub-item rows for the equipment carry the same value and verdict.
+    const eqTableRows = table.rows.filter(r => r.equipmentId === equipmentId);
+    expect(eqTableRows).toHaveLength(4);
+    for (const row of eqTableRows) {
+      expect(row.values[params.drillMotion]).toBeCloseTo(expectedValue, 10);
+      expect(row.judgements?.[params.drillMotion]?.status).toBe(heatmapJudgement.status);
+    }
+
+    // Equipment list: full-period motionDays aggregation produces the same mean and run count for the equipment.
+    const eqDays = motionDays.days.flatMap(day => day.equipment.filter(entry => entry.equipmentId === equipmentId));
+    const totalCount = eqDays.reduce((sum, entry) => sum + entry.count, 0);
+    const totalSeconds = eqDays.reduce((sum, entry) => sum + entry.sumSeconds, 0);
+    expect(totalCount).toBe(runs.total);
+    expect(totalSeconds / totalCount).toBeCloseTo(expectedValue, 10);
   });
 });

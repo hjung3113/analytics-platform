@@ -4,6 +4,24 @@ import { evidence, nextFrames, signInAs } from './support';
 
 const screen = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO';
 const drillScreen = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD&roomNames=DIFF&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=distribution&pins=table&from=2026-09-25T09:00:00&to=2026-10-03T09:00:00';
+async function openTabbedFitWorkspace(page: Page, address = drillScreen) {
+  // Keep the saved fit layout used to exercise drag and compression with two tabs in a strip.
+  await page.addInitScript(() => {
+    localStorage.setItem('platform:workspace:v2:admin:hw-time:hw-time-v2', JSON.stringify({
+      version: 2, preset: 'step',
+      layout: { mode: 'fit', root: { type: 'branch', dir: 'column', sizes: [60, 40], children: [
+        { type: 'branch', dir: 'row', sizes: [20, 28, 23, 29], children: [
+          { type: 'group', panels: ['tree', 'previous'] },
+          { type: 'group', panels: ['motion-breakdown', 'current'] },
+          { type: 'group', panels: ['motion-distribution', 'table'] },
+          { type: 'group', panels: ['motion-equipment'] },
+        ] },
+        { type: 'group', panels: ['default-trend'] },
+      ] } },
+    }));
+  });
+  await page.goto(address);
+}
 const workspace = (page: Page) => page.locator('[data-panel-workspace][data-workspace-mode="fit"]');
 const dock = (page: Page) => workspace(page).locator('[data-dock-layout]');
 const tab = (page: Page, id: string) => dock(page).locator(`[role="tab"][data-tab-panel-id="${id}"]`);
@@ -67,7 +85,7 @@ test.describe('fit workspace dock move', () => {
     test(`200px strips keep the title characters visible on main (${lang})`, async ({ page }, testInfo) => {
       await signInAs(page, 'admin');
       await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
-      await page.goto(`${drillScreen}&view=steps`);
+      await openTabbedFitWorkspace(page, `${drillScreen}&view=steps`);
       const strips = ['tree', 'motion-distribution'].map(id => tabStrip(page, id));
       for (const strip of strips) {
         await expect(strip.getByRole('tab')).toHaveCount(2);
@@ -89,7 +107,7 @@ test.describe('fit workspace dock move', () => {
     test(`previous step keeps its full title before the table label after a drop (${lang})`, async ({ page }, testInfo) => {
       await signInAs(page, 'admin');
       await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
-      await page.goto(`${drillScreen}&view=steps`);
+      await openTabbedFitWorkspace(page, `${drillScreen}&view=steps`);
       const current = group(page, 'current');
       await tab(page, 'current').click();
       await tab(page, 'previous').click();
@@ -155,7 +173,7 @@ test.describe('fit workspace dock move', () => {
   for (const id of ['tree', 'motion-distribution'] as const) {
     test(`wide strip has both handles and compact strip keeps the drag area on ${id}`, async ({ page }, testInfo) => {
       await signInAs(page, 'admin');
-      await page.goto(`${drillScreen}&view=steps`);
+      await openTabbedFitWorkspace(page, `${drillScreen}&view=steps`);
       const strip = tabStrip(page, id);
       const source = tab(page, id);
       await expect(source).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
@@ -177,7 +195,7 @@ test.describe('fit workspace dock move', () => {
   test('a slow sash settles once per width and returns to the same fit', async ({ page }) => {
     await signInAs(page, 'admin');
     await page.addInitScript(() => localStorage.setItem('platform:lang', 'en'));
-    await page.goto(`${drillScreen}&view=steps`);
+    await openTabbedFitWorkspace(page, `${drillScreen}&view=steps`);
     const strip = tabStrip(page, 'tree');
     await expect(strip.getByRole('tab')).toHaveCount(2);
     await page.evaluate(() => document.fonts.ready.then(() => {}));
@@ -220,7 +238,7 @@ test.describe('fit workspace dock move', () => {
 
   test('moves a panel by its title without dots and fits its new single-tab strip', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
-    await page.goto(`${drillScreen}&view=steps`);
+    await openTabbedFitWorkspace(page, `${drillScreen}&view=steps`);
     const strip = tabStrip(page, 'table');
     const source = tab(page, 'table').locator('[data-dock-title]');
     await expect(strip.getByRole('tab')).toHaveCount(2);
@@ -262,7 +280,7 @@ test.describe('fit workspace dock move', () => {
   for (const action of ['click', 'drop', 'Escape'] as const) {
     test(`T5 leaves the expected focus after a mouse ${action}`, async ({ page }) => {
       await signInAs(page, 'admin');
-      await page.goto(drillScreen);
+      await openTabbedFitWorkspace(page);
       await expect(dock(page).locator('[data-dock-visible="true"] canvas').first()).toBeVisible();
       const source = tab(page, 'previous');
       const title = source.locator('[data-dock-title]');
@@ -447,7 +465,7 @@ test.describe('unselected compact dock titles', () => {
     test(`unselected title keeps its inner start padding in a compact strip (${lang})`, async ({ page }, testInfo) => {
       await signInAs(page, 'admin');
       await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
-      await page.goto(`${drillScreen}&view=steps`);
+      await openTabbedFitWorkspace(page, `${drillScreen}&view=steps`);
       const source = tab(page, 'table');
       const strip = group(page, 'table').locator('.dv-tabs-and-actions-container');
       await expect(source).toHaveAttribute('aria-selected', 'false');

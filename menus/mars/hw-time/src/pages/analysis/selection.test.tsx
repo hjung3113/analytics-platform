@@ -322,7 +322,7 @@ it('adds the eligible raw table and follows the equipment set from the workspace
   expect(picker.getAllByRole('button').map(item => item.getAttribute('aria-label'))).toEqual(['원본 표', '원본 표 · 붙잡기']);
   fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
   await waitFor(() => expect(tableReads()[0]?.params).toMatchObject({ motionEquipment: ['PHOTO0105'] }));
-  expect(row.queryByRole('button', { name: '새 패널' })).toBeNull();
+  expect(row.queryByRole('button', { name: '새 패널' })).not.toBeNull();
   fireEvent.click(within(screen.getByRole('group', { name: '분석 선택' })).getByRole('button', { name: '설비 PHOTO0105' }));
   const editor = within(screen.getByRole('dialog', { name: '설비 PHOTO0105' }));
   fireEvent.click(editor.getByRole('checkbox', { name: 'PHOTO0103' }));
@@ -491,6 +491,7 @@ it('keeps a restored held table and the drawn chart it names across a drill up, 
   await waitFor(() => expect(views.status).toBe('ready'));
   await act(async () => { await views.select('saved'); });
   await followsTo('PHOTO0105');
+  expect(document.activeElement).not.toBe(tableTab());
   fireEvent.click(screen.getByRole('button', { name: 'Pump 단계로 이동' }));
   await settle();
   expect(url().get('drillModule')).toBeNull();
@@ -533,6 +534,8 @@ it('offers «원본 표 · 붙잡기» beside a placed following table in the re
   await waitFor(() => expect(tabOf('saved-instance-table-held')?.textContent).toMatch(/^원본 표 · 붙잡음/));
   expect(tabOf('table')!.textContent).toMatch(/^원본 표\d*$/);
   expect(tabOf('saved-instance-table-held')!.getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
+  expect(tabOf('table')!.getAttribute('aria-selected')).toBe('true');
+  await waitFor(() => expect(document.activeElement).toBe(tabOf('table')));
 });
 
 const bodyShown = (slot: string) => {
@@ -546,7 +549,7 @@ it.each(['following first', 'held first'] as const)('shows both raw table bodies
     await followsTo('PHOTO0105');
     await newPanel('원본 표 · 붙잡기');
   } else {
-    // A saved view opens the held table as a tab behind the chart; «원본 표» from the chart adds the following one.
+    // A saved view opens the held table. «원본 표» from the chart adds the following one.
     const held: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
       inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }] };
     const source: PanelInstance = { id: 'held-source', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [{ key: 'motionEquipment', dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };

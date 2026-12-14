@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { evidence, query, signInAs } from './support';
+import { evidence, nextFrames, query, signInAs } from './support';
 
 const queryPath = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00';
 const drillPath = queryPath + '&moduleType=PM&drillMotion=Pump&drillModule=PM1';
@@ -58,13 +58,16 @@ test('uses the accepted dock after a live drill and restores the classic panels 
   }
   await visibleAnswers(page);
   await expect(pane(page, 'distribution')).toHaveCount(0);
-  for (const [a, b] of [['tree', 'previous'], ['motion-breakdown', 'current'], ['motion-distribution', 'table']] as const) {
+  for (const [a, b] of [['tree', 'previous'], ['motion-breakdown', 'current']] as const) {
     const tabs = tab(page, a).locator('xpath=ancestor::*[@role="tablist"][1]');
     await expect(tabs.locator(tab(page, b))).toHaveCount(1);
   }
   const bottom = (await trend(page).boundingBox())!;
   const top = (await pane(page, 'motion-breakdown').boundingBox())!;
   expect(bottom.y).toBeGreaterThan(top.y + top.height);
+  await expect(pane(page, 'table')).toBeVisible();
+  const table = (await pane(page, 'table').boundingBox())!;
+  expect(table.y).toBeGreaterThan(bottom.y + bottom.height);
   await page.getByRole('button', { name: '패널 추가', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '패널 추가', exact: true });
   await expect(picker.getByRole('button', { name: /추세|히스토그램/ })).toHaveCount(0);
@@ -259,7 +262,7 @@ for (const intent of ['docked', 'hidden', 'floating'] as const) {
     await expect(tab(page, 'distribution')).toBeVisible();
     if (intent === 'docked') {
       await layoutMenu(page).click();
-      await page.getByRole('menuitemradio', { name: '아래로 쌓기' }).click();
+      await page.getByRole('menuitemradio', { name: '화면 맞춤' }).click();
     } else {
       await tab(page, 'distribution').press('Shift+F10');
       await page.getByRole('menuitem', { name: intent === 'hidden' ? '숨기기' : '띄우기', exact: true }).click();
@@ -353,4 +356,513 @@ test('an in-flight range edit continues in the current answers after a verdict l
     await expect(pane(page, id).getByRole('group', { name: '전체 기간', exact: true }))
       .toHaveText('전체 기간PM1 · Pump · 설비 10대 · 240건');
   }
+});
+
+test.describe('raw table placement and reveal', () => {
+  const raw = (page: Page) => pane(page, 'table');
+  const rawTab = (page: Page) => tab(page, 'table');
+  const main = (page: Page) => page.locator('#platform-main');
+  const scrollTop = (page: Page) => main(page).evaluate(node => node.scrollTop);
+  const add = (page: Page) => page.getByRole('button', { name: '패널 추가', exact: true });
+  const choice = (page: Page) => page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: '원본 표', exact: true });
+
+  const outerHeight = (page: Page, id: string) => tab(page, id).evaluate(node => Math.round(node.closest('.dv-groupview')!.getBoundingClientRect().height));
+
+  test('uses the picked outer height for the raw table at 1280 pixels', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(drillPath + pins);
+    await expect(raw(page).getByRole('columnheader').last()).toBeVisible();
+    await expect.poll(() => outerHeight(page, 'table'), { timeout: 5000 }).toBe(570);
+  });
+
+  test('uses the pre-table outer row heights when stacked with the raw table closed', async ({ page }) => {
+    await page.goto(drillPath);
+    await visibleAnswers(page);
+    await expect(raw(page)).toHaveCount(0);
+    await layoutMenu(page).click();
+    await page.getByRole('menu', { name: '배치', exact: true }).getByRole('menuitemradio', { name: '아래로 쌓기' }).click();
+    await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
+    await expect.poll(() => Promise.all(['motion-breakdown', 'default-trend'].map(id => outerHeight(page, id))), { timeout: 5000 })
+      .toEqual([680, 400]);
+  });
+
+  test('keeps the stored outer height of the raw table row', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        layout: { mode: 'stack', rows: [
+          { px: 445, node: { type: 'branch', dir: 'row', sizes: [21, 27, 21, 31], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution'] },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] } },
+          { px: 295, node: { type: 'group', panels: ['default-trend'] } },
+          { px: 480, node: { type: 'group', panels: ['table'] } },
+        ] },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await expect(raw(page).getByRole('columnheader').last()).toBeVisible();
+    await expect.poll(() => outerHeight(page, 'table'), { timeout: 5000 }).toBe(480);
+  });
+
+  test('keeps saved chart and table heights through a load and close', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        preferredSeen: {
+          tree: 405, previous: 405, current: 405, 'default-trend': 255, table: 530,
+          'motion-breakdown': 390, 'motion-distribution': 390, 'motion-equipment': 390,
+        },
+        layout: { mode: 'stack', rows: [
+          { px: 420, node: { type: 'branch', dir: 'row', sizes: [21, 27, 21, 31], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution'] },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] } },
+          { px: 270, node: { type: 'group', panels: ['default-trend'] } },
+          { px: 480, node: { type: 'group', panels: ['table'] } },
+        ] },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await expect(raw(page).getByRole('columnheader').last()).toBeVisible();
+    // Dockview distributes sub-pixel track sizes when the number of rows changes.
+    const chartHeightError = async () => Math.max(
+      Math.abs(await outerHeight(page, 'motion-breakdown') - 420),
+      Math.abs(await outerHeight(page, 'default-trend') - 270),
+    );
+    await expect.poll(() => outerHeight(page, 'table')).toBe(480);
+    await expect.poll(chartHeightError, { timeout: 5000 }).toBeLessThanOrEqual(1);
+    // The linked pin is materialized as a local instance when unpinned, so the panel can be deleted.
+    await page.getByRole('button', { name: '원본 표 고정', exact: true }).click();
+    await rawTab(page).press('Shift+F10');
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click({ timeout: 5000 });
+    await expect(rawTab(page)).toHaveCount(0);
+    await expect.poll(chartHeightError, { timeout: 5000 }).toBeLessThanOrEqual(1);
+  });
+
+  async function expectRow(page: Page) {
+    const tableBox = (await raw(page).boundingBox())!;
+    const trendBox = (await trend(page).boundingBox())!;
+    expect(tableBox.y).toBeGreaterThan(trendBox.y + trendBox.height - 1);
+    expect(tableBox.x).toBeCloseTo(trendBox.x, 0);
+    expect(tableBox.width).toBeCloseTo(trendBox.width, 0);
+  }
+
+  test('opens an existing pin link in a full-width row without moving focus or scrolling on load or reload', async ({ page }) => {
+    await page.goto(drillPath + pins);
+    for (const load of ['initial', 'reload'] as const) {
+      if (load === 'reload') await page.reload();
+      await visibleAnswers(page);
+      await expect(raw(page)).toBeVisible();
+      await expectRow(page);
+      await nextFrames(page);
+      expect(await scrollTop(page)).toBe(0);
+      await expect(rawTab(page)).not.toBeFocused();
+    }
+  });
+
+  for (const input of ['mouse', 'keyboard'] as const) {
+    test(`reveals a newly added table by ${input}`, async ({ page }, testInfo) => {
+      await page.emulateMedia({ reducedMotion: input === 'keyboard' ? 'reduce' : 'no-preference' });
+      await page.goto(drillPath);
+      await visibleAnswers(page);
+      await main(page).evaluate(node => {
+        const scroll = node.scrollTo.bind(node);
+        Object.defineProperty(node, 'scrollTo', { value: (options: ScrollToOptions) => {
+          if (options.behavior) node.dataset.testScrollBehavior = options.behavior;
+          scroll(options);
+        } });
+      });
+      await add(page).click();
+      if (input === 'mouse') await choice(page).click();
+      else await choice(page).press('Enter');
+      await expect(rawTab(page)).toBeFocused();
+      await expectRow(page);
+      await expect(rawTab(page)).toBeInViewport();
+      expect(await scrollTop(page)).toBeGreaterThan(0);
+      await expect(main(page)).toHaveAttribute('data-test-scroll-behavior', input === 'keyboard' ? 'instant' : 'smooth');
+      await evidence(page, testInfo, `raw-table-open-${input}`);
+    });
+  }
+
+  test('opens the same row from a chart selection action', async ({ page }) => {
+    await page.goto(drillPath + '&motionEquipment=PHOTO0105');
+    await visibleAnswers(page);
+    await tab(page, 'current').click();
+    await page.getByRole('group', { name: '다음 분석' }).getByRole('button', { name: '새 패널', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('button', { name: '원본 표', exact: true }).click();
+    await expect(rawTab(page)).toBeFocused();
+    await expectRow(page);
+  });
+
+  test('keeps an older stored layout with the raw table tabbed above the trend', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        layout: { mode: 'fit', root: { type: 'branch', dir: 'column', sizes: [60, 40], children: [
+          { type: 'branch', dir: 'row', sizes: [20, 28, 23, 29], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution', 'table'], active: 'table' },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] },
+          { type: 'group', panels: ['default-trend'] },
+        ] } },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await expect(raw(page)).toBeVisible();
+    const tableBox = (await raw(page).boundingBox())!;
+    const trendBox = (await trend(page).boundingBox())!;
+    expect(tableBox.y + tableBox.height).toBeLessThan(trendBox.y);
+    await expect(rawTab(page)).not.toBeFocused();
+    expect(await scrollTop(page)).toBe(0);
+  });
+
+  test('fits the last equipment-list column at 1280 pixels', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(drillPath);
+    const equipment = pane(page, 'motion-equipment').getByRole('table');
+    await expect(equipment).toBeVisible();
+    await expect.poll(() => equipment.evaluate(table => table.parentElement!.scrollWidth - table.parentElement!.clientWidth)).toBe(0);
+  });
+
+  test('shows the raw-table overflow cue only while more columns remain to the right', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(drillPath + pins);
+    await rawTab(page).click();
+    const viewport = raw(page).getByLabel('스크롤 가능한 행 영역');
+    await expect(viewport.getByRole('columnheader').last()).toBeVisible();
+    // Widen two columns through the table's resize handles to force overflow in a full-width row.
+    for (const index of [1, 2]) {
+      const resize = viewport.locator('[data-column-resizer]').nth(index);
+      await resize.scrollIntoViewIfNeeded();
+      const handle = (await resize.boundingBox())!;
+      const x = handle.x + handle.width - 2;
+      const y = handle.y + handle.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(1160, y, { steps: 8 });
+      await page.mouse.up();
+    }
+    await viewport.evaluate(node => { node.scrollLeft = 0; });
+    await expect.poll(() => viewport.evaluate(node => node.scrollWidth - node.clientWidth)).toBeGreaterThan(0);
+    const cue = raw(page).locator('[data-table-more-right]');
+    await expect(cue).toBeVisible();
+    await viewport.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+    await expect(cue).toHaveCount(0);
+  });
+
+  const maxHeightError = async (page: Page, expected: readonly (readonly [string, number])[]) => {
+    const diffs = await Promise.all(expected.map(async ([id, px]) => Math.abs(await outerHeight(page, id) - px)));
+    return Math.max(...diffs);
+  };
+  const hideRawTable = async (page: Page) => {
+    await rawTab(page).press('Shift+F10');
+    await page.getByRole('menuitem', { name: '숨기기', exact: true }).click({ timeout: 5000 });
+    await expect(rawTab(page)).toHaveCount(0);
+  };
+  const reopenFromHidden = async (page: Page) => {
+    await page.getByRole('button', { name: '숨긴 패널 1', exact: true }).click();
+    await page.getByRole('menuitem', { name: '원본 표 다시 보기', exact: true }).click();
+  };
+  const deleteRawTable = async (page: Page) => {
+    const pinButton = page.getByRole('button', { name: '원본 표 고정', exact: true });
+    if ((await pinButton.getAttribute('aria-pressed')) === 'true') await pinButton.click();
+    await rawTab(page).press('Shift+F10');
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click({ timeout: 5000 });
+    await expect(rawTab(page)).toHaveCount(0);
+  };
+
+  test('reopens a hidden raw table in a saved fit tab group as selected and focused (L5, C6)', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        layout: { mode: 'fit', root: { type: 'branch', dir: 'column', sizes: [60, 40], children: [
+          { type: 'branch', dir: 'row', sizes: [20, 28, 23, 29], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution', 'table'], active: 'motion-distribution' },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] },
+          { type: 'group', panels: ['default-trend'] },
+        ] } },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await visibleAnswers(page);
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'false');
+    await expect(rawTab(page)).not.toBeFocused();
+    expect(await scrollTop(page)).toBe(0);
+
+    await rawTab(page).click();
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await hideRawTable(page);
+    await expect(tab(page, 'motion-distribution')).toHaveAttribute('aria-selected', 'true');
+
+    await reopenFromHidden(page);
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect(raw(page)).toBeVisible();
+    const tableBox = (await raw(page).boundingBox())!;
+    const trendBox = (await trend(page).boundingBox())!;
+    expect(tableBox.y + tableBox.height).toBeLessThan(trendBox.y);
+    expect(await scrollTop(page)).toBe(0);
+  });
+
+  test('reopens a hidden raw table in a saved fit tab group when it was active before hiding (L4)', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        layout: { mode: 'fit', root: { type: 'branch', dir: 'column', sizes: [60, 40], children: [
+          { type: 'branch', dir: 'row', sizes: [20, 28, 23, 29], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution', 'table'], active: 'table' },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] },
+          { type: 'group', panels: ['default-trend'] },
+        ] } },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await expect(raw(page)).toBeVisible();
+    await hideRawTable(page);
+    await reopenFromHidden(page);
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    const tableBox = (await raw(page).boundingBox())!;
+    const trendBox = (await trend(page).boundingBox())!;
+    expect(tableBox.y + tableBox.height).toBeLessThan(trendBox.y);
+    expect(await scrollTop(page)).toBe(0);
+  });
+
+  test('preserves L1 default chart and table row heights across load, close and reopen', async ({ page }) => {
+    await page.goto(drillPath + pins);
+    await visibleAnswers(page);
+    await expect(raw(page).getByRole('columnheader').last()).toBeVisible();
+    await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 445], ['default-trend', 295], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    expect(await scrollTop(page)).toBe(0);
+    await expect(rawTab(page)).not.toBeFocused();
+
+    // Close (unpin + delete) returns the untouched workspace to fit mode.
+    await deleteRawTable(page);
+    await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'fit');
+
+    // Reopen via Panel Add returns to stack with default 445 / 295 / 570 px heights, focus and scroll.
+    await add(page).click();
+    await choice(page).click();
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 445], ['default-trend', 295], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    expect(await scrollTop(page)).toBeGreaterThan(0);
+  });
+
+  test('preserves L2 stored standalone row heights across load, hide and reopen (Hidden Panels and Panel Add)', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        preferredSeen: {
+          tree: 405, previous: 405, current: 405, 'default-trend': 255, table: 530,
+          'motion-breakdown': 390, 'motion-distribution': 390, 'motion-equipment': 390,
+        },
+        layout: { mode: 'stack', rows: [
+          { px: 420, node: { type: 'branch', dir: 'row', sizes: [21, 27, 21, 31], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution'] },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] } },
+          { px: 270, node: { type: 'group', panels: ['default-trend'] } },
+          { px: 480, node: { type: 'group', panels: ['table'] } },
+        ] },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await expect(raw(page).getByRole('columnheader').last()).toBeVisible();
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 480]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    expect(await scrollTop(page)).toBe(0);
+    await expect(rawTab(page)).not.toBeFocused();
+
+    // Hide keeps chart rows at 420 / 270 px; Panel Add marks a hidden panel as already present.
+    await hideRawTable(page);
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await add(page).click();
+    await expect(choice(page)).toBeDisabled();
+    await page.keyboard.press('Escape');
+
+    // Reopen from Hidden Panels restores 480 px row height, focus and scroll.
+    await reopenFromHidden(page);
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 480]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    expect(await scrollTop(page)).toBeGreaterThan(0);
+
+    // Delete (unpin + delete), scroll back to top, then reopen via Panel Add (new row gets 570 px while saved chart rows stay 420 / 270 px).
+    await deleteRawTable(page);
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await main(page).evaluate(node => { node.scrollTop = 0; });
+    await add(page).click();
+    await choice(page).click();
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    expect(await scrollTop(page)).toBeGreaterThan(0);
+  });
+
+  test('preserves L3 stored closed-stack chart heights across load, open, close and reopen', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        preferredSeen: {
+          tree: 640, previous: 640, current: 640, 'default-trend': 360,
+          'motion-breakdown': 390, 'motion-distribution': 390, 'motion-equipment': 390,
+        },
+        layout: { mode: 'stack', rows: [
+          { px: 420, node: { type: 'branch', dir: 'row', sizes: [21, 27, 21, 31], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution'] },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] } },
+          { px: 270, node: { type: 'group', panels: ['default-trend'] } },
+        ] },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + '&motionEquipment=PHOTO0105');
+    await visibleAnswers(page);
+    await expect(rawTab(page)).toHaveCount(0);
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    expect(await scrollTop(page)).toBe(0);
+
+    // Open via chart selection action ("새 패널" -> "원본 표"): keeps 420 / 270 and opens new table row at 570 px.
+    await tab(page, 'current').click();
+    await page.getByRole('group', { name: '다음 분석' }).getByRole('button', { name: '새 패널', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('button', { name: '원본 표', exact: true }).click();
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    expect(await scrollTop(page)).toBeGreaterThan(0);
+
+    // Close (unpin + delete): chart rows stay 420 / 270 px.
+    await deleteRawTable(page);
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+
+    // Reopen via Panel Add: chart rows stay 420 / 270 px and table returns at 570 px with focus and scroll.
+    await main(page).evaluate(node => { node.scrollTop = 0; });
+    await add(page).click();
+    await choice(page).click();
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    expect(await scrollTop(page)).toBeGreaterThan(0);
+  });
+
+  test('preserves L6 stored stack shared-tab-group heights, position and focus across load, hide, delete and reopen', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        preferredSeen: {
+          tree: 405, previous: 405, current: 405, 'default-trend': 255, table: 530,
+          'motion-breakdown': 390, 'motion-distribution': 390, 'motion-equipment': 390,
+        },
+        layout: { mode: 'stack', rows: [
+          { px: 420, node: { type: 'branch', dir: 'row', sizes: [21, 27, 21, 31], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution', 'table'], active: 'motion-distribution' },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] } },
+          { px: 270, node: { type: 'group', panels: ['default-trend'] } },
+        ] },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await visibleAnswers(page);
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'false');
+    await expect(rawTab(page)).not.toBeFocused();
+    expect(await scrollTop(page)).toBe(0);
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+
+    // Hide raw table from shared tab group -> chart rows keep 420 / 270 px.
+    await rawTab(page).click();
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await hideRawTable(page);
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+
+    // Reopen from Hidden Panels -> returns selected & focused in the saved shared group above trend, heights unchanged.
+    await reopenFromHidden(page);
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    const tableBox = (await raw(page).boundingBox())!;
+    const trendBox = (await trend(page).boundingBox())!;
+    expect(tableBox.y + tableBox.height).toBeLessThan(trendBox.y);
+
+    // Permanent close (unpin + delete) keeps 420 / 270 px, then Panel Add opens a fresh 570 px row below trend.
+    await deleteRawTable(page);
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await add(page).click();
+    await choice(page).click();
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    expect(await scrollTop(page)).toBeGreaterThan(0);
+  });
+
+  test('uses non-linked step-4 stack heights when the trend target differs from the drill', async ({ page }) => {
+    await page.goto(drillPath + pins + '&trend=PM1/Chuck');
+    await expect(raw(page).getByRole('columnheader').last()).toBeVisible();
+    await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
+    await expect.poll(() => maxHeightError(page, [['current', 680], ['default-trend', 400], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+  });
+
+  test('renders non-null PHOTO root PM bars and PM4 heatmap totals from the real mock hierarchy (C5)', async ({ page }) => {
+    await page.goto('/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&pins=heatmap');
+    // Previous step panel shows the root Module-type bars; switch to table view from its merged dock header.
+    const previous = pane(page, 'previous');
+    await expect(previous.locator('canvas').first()).toBeVisible();
+    const previousGroup = tab(page, 'previous').locator('xpath=ancestor::div[contains(@class,"dv-groupview")]');
+    await previousGroup.getByRole('button', { name: '표로 보기', exact: true }).click();
+    const rootTable = previous.getByRole('table');
+    await expect(rootTable).toBeVisible();
+    const pmValues = await rootTable.evaluate(table => {
+      const headers = [...table.querySelectorAll('thead th')];
+      const pmIndex = headers.findIndex(th => /^PM\b/.test(th.textContent?.trim() ?? ''));
+      return [...table.querySelectorAll<HTMLTableRowElement>('tbody tr')].map(tr => ({
+        eq: tr.cells[0]?.textContent?.trim(),
+        pm: tr.cells[pmIndex]?.textContent?.trim(),
+      }));
+    });
+    expect(pmValues).toHaveLength(10);
+    for (const row of pmValues) {
+      expect(row.pm).not.toBe('—');
+      expect(Number.parseFloat(row.pm ?? '')).toBeGreaterThan(0);
+    }
+
+    // Activate the pinned heatmap tab and verify non-null PM4 totals (~20.54 s for PHOTO0103) match the matrix total.
+    await tab(page, 'heatmap').click();
+    const heatmap = pane(page, 'heatmap');
+    await expect(heatmap.locator('canvas').first()).toBeVisible();
+    await heatmap.getByRole('button', { name: '표로 보기', exact: true }).click();
+    const heatmapTable = heatmap.getByRole('table');
+    await expect(heatmapTable).toBeVisible();
+    const pm4RowText = await heatmapTable.getByRole('row', { name: /PHOTO0103.*PM4|PM4.*PHOTO0103/ }).textContent();
+    expect(pm4RowText).toContain('20.54');
+  });
 });

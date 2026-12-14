@@ -212,7 +212,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const table = awaitingSeries && !focusKeys.invalid ? <LoadingBlock /> : tableInvalid ? <TableUrlWarning sentences={sentences} />
     : emptyDetail ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('tablePageNoRecordsForModule', { module: String(kept.module), motion: String(kept.motion) })}
       body={m('tablePageOtherMotionsOfThisModuleAreOne')} />
-      : <PlatformDataTable<HwTimeTableRow> fill editableColumnGroups
+      : <PlatformDataTable<HwTimeTableRow> fill editableColumnGroups showRowActionOverflowCue
         title={m('tablePageHwTimeTable')} ariaLabel={m('tablePageHwTimeOperationTimeTable')}
         subtitle={level === 2 ? undefined : (m('tablePageUseTheArrowBesideAValueTo'))}
         resultSummaryText={period === undefined ? undefined : <>{beforePeriod}<span className="whitespace-nowrap">{period}</span>{afterPeriod}</>}

@@ -206,6 +206,8 @@ type TableBaseProps<T> = {
    */
   pageControls?: ReactNode;
   rowAction?: (row: T, context: { compact: boolean }) => ReactNode;
+  /** Add a chevron to the pinned row-action header's fade while more columns can scroll into view to its right. */
+  showRowActionOverflowCue?: boolean;
   /** Bulk actions for an explicit id selection. Hidden while a `selectAllResults` selection covers the whole result — use `bulkSelectionActions` for that. */
   bulkActions?: (selectedIds: string[]) => ReactNode;
   /** Bulk actions for either selection kind (renders in `ids` and `all` mode, after `bulkActions`). The second argument carries active column filters and sorting; the menu supplies its own Context/page filters. Existing one-argument callbacks remain valid. Without it, an `all` selection shows no bulk action. */

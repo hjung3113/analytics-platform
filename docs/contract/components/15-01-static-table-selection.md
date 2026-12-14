@@ -4,6 +4,8 @@
 
 Table은 플랫폼 핵심 UI다.
 
+- `showRowActionOverflowCue`를 켜면 오른쪽에 가려진 열이 있는 동안 고정된 행 동작 열의 페이드에 화살표를 표시한다. 끝까지 스크롤하면 화살표가 사라진다.
+
 ### Static Table selection
 
 표의 `ColumnFilter[]`·FilterLine은 아래 표 필터 계약을 따른다. 페이지 선언 범주를 편집하는 `PageConditionCategories`(§13)는 이 모델이나 표 툴바를 대체하지 않는다.
