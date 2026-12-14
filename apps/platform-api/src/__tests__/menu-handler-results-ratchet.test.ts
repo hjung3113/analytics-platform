@@ -37,8 +37,6 @@ const legacy = {
     'logExplorer.records',
     'logExplorer.usage',
     'logExplorer.window',
-    // Held: server returns `currentRevision: string | null` (catalog-read.ts:294), while the read-only menu type declares `CurrentRevision | null` (menus/log-dev/log-rules/src/endpoints.ts:48).
-    'logRules.ruleSetDetail',
   ],
   action: [
     'logDataset.baselineApprove',

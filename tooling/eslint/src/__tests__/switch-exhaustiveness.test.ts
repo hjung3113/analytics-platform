@@ -9,16 +9,10 @@ import { switchExhaustivenessExceptions } from '../switch-exhaustiveness-excepti
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const RULE_ID = 'ap-switch/switch-exhaustiveness-check';
 
-// #4032 L2a's reviewed paths. Prune each path alongside the allowance list.
+// #4032 L2a's remaining exception paths. Prune each path alongside the allowance list.
 const baseline = [
-  'apps/platform-api/src/modules/log-lifecycle/domain/vf-review-snapshot.ts',
-  'apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts',
-  'apps/platform-api/src/modules/log-lifecycle/vf-followup-admission.ts',
   'menus/log-dev/log-knowledge/src/pages/items/AssessFields.tsx',
-  'menus/log-dev/log-knowledge/src/pages/items/ItemActivity.tsx',
   'menus/log-dev/log-knowledge/src/pages/spec/conceptModel.ts',
-  'menus/log-dev/log-models/src/mock/index.ts',
-  'packages/sdk/components/src/chart/analysisChartShared.ts',
 ];
 
 it('keeps the production allowance list shrink-only', () => {

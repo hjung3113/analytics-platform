@@ -45,7 +45,8 @@ export type RuleSetRow = {
   currentRevision: CurrentRevision | null; ambiguousCurrent: boolean; supportCounts: SupportCounts;
 };
 export type RevisionChanges = { added: string[]; removed: string[]; supportChanged: { ruleKey: string; from: Support; to: Support }[]; addedCount: number; removedCount: number; supportChangedCount: number; truncated: boolean };
-export type RuleSetDetail = Omit<RuleSetRow, 'revisionCount' | 'supportCounts'> & {
+export type RuleSetDetail = Omit<RuleSetRow, 'revisionCount' | 'supportCounts' | 'currentRevision'> & {
+  currentRevision: string | null;
   revisions: { revision: string; resultRef: string; status: 'active' | 'retired'; retired: boolean; supersedes: string | null; isCurrent: boolean; ruleCount: number; supportCounts: SupportCounts; previousRevision: string | null; changes: RevisionChanges | null }[];
 };
 export type RuleDetail = Omit<RuleRow, 'firstTarget' | 'targetCount' | 'requirementIdCount'> & {

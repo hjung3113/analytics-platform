@@ -9,24 +9,20 @@ import {
   markTypedHandler,
   type EndpointHandlerArgs,
   type MenuEndpointDeclaration,
-  type ParamsJudgment,
-  type UntypedEndpointResult,
   type WithWireInput,
 } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import {
-  RULE_SET_DETAIL_PARAM_KEYS,
   catalogStatusParams,
-  parseRuleSetDetailParams,
   ruleDetailParams,
   ruleParams,
+  ruleSetDetailParams,
   ruleSetParams,
 } from './domain/catalog-params.js';
 import type { LogRulesReadDeps } from './deps.js';
 import { LOG_RULES_MENU_ID } from './menu.js';
 import { getCatalogStatus, getRuleDetail, getRuleSetDetail, listRuleSets, listRules } from './repositories/catalog-read.js';
 
-type Judge = (params: Record<string, unknown>) => ParamsJudgment;
 type Actor = { actor_id: string; workspace_id: string };
 
 function declareRead<
@@ -68,49 +64,16 @@ function declareRead<
   } satisfies MenuEndpointDeclaration<Result['data'] | null>;
 }
 
-function declareLegacyRead<const Id extends string, Key extends string>(
-  deps: LogRulesReadDeps,
-  id: Id,
-  paramKeys: readonly Key[],
-  judge: Judge,
-  run: (actor: Actor, params: Record<string, unknown>) => Promise<UntypedEndpointResult>,
-) {
-  return {
-    spec: {
-      id,
-      menuId: LOG_RULES_MENU_ID,
-      paramKeys,
-      permission: 'platform:view',
-      requiresScope: false,
-      context: {},
-      mergeTimeDomain: false,
-    } as const,
-    authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
-    validate(params: Record<string, unknown>) {
-      const judged = judge(params);
-      return judged.ok ? { ok: true as const } : judged;
-    },
-    async handle(args: EndpointHandlerArgs) {
-      const judged = judge(args.params);
-      if (!judged.ok) return { outcome: 'error' as const, data: null, message: judged.message };
-      return run(args.actor, args.params);
-    },
-  } satisfies MenuEndpointDeclaration;
-}
-
 export function catalogEndpoints(deps: LogRulesReadDeps) {
   return [
     markTypedHandler(declareRead(deps, 'logRules.ruleSets', ruleSetParams, async (actor, q) => ({
       outcome: 'ok' as const,
       data: await listRuleSets(deps.db, { ...q, workspaceId: actor.workspace_id }),
     }))),
-    // Held on the ratchet legacy list: server returns `currentRevision: string | null` (catalog-read.ts:294),
-    // while the read-only menu type declares `CurrentRevision | null` (menus/log-dev/log-rules/src/endpoints.ts:48).
-    declareLegacyRead(deps, 'logRules.ruleSetDetail', RULE_SET_DETAIL_PARAM_KEYS, parseRuleSetDetailParams, async (actor, params) => {
-      const parsed = parseRuleSetDetailParams(params);
-      if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      return { outcome: 'ok', data: await getRuleSetDetail(deps.db, actor.workspace_id, parsed.value) };
-    }),
+    markTypedHandler(declareRead(deps, 'logRules.ruleSetDetail', ruleSetDetailParams, async (actor, ruleSetKey) => ({
+      outcome: 'ok' as const,
+      data: await getRuleSetDetail(deps.db, actor.workspace_id, ruleSetKey),
+    }))),
     markTypedHandler(declareRead(deps, 'logRules.rules', ruleParams, async (actor, q) => ({
       outcome: 'ok' as const,
       data: await listRules(deps.db, { ...q, workspaceId: actor.workspace_id }),

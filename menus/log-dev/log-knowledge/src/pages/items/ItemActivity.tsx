@@ -76,6 +76,7 @@ function itemError(result: ActionResult<ItemCommentResult>): Text {
   switch (result.fieldErrors.find(error => error.path[0] === 'id')?.code) {
     case 'archived': return itemMessages.commentArchived;
     case 'not_found': return itemMessages.itemNotFound;
+    case undefined:
     default: return itemMessages.commentError;
   }
 }

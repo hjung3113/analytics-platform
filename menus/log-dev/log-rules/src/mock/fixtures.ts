@@ -34,6 +34,7 @@ export const fixtureRows: RuleRow[] = fixtureRules.map(({ targets, revisions: _r
   ...row, firstTarget: targets[0] ?? null, targetCount: targets.length, requirementIdCount: new Set(targets.flatMap(t => t.requirementIds)).size,
 }));
 export const fixtureHistories: RuleSetDetail[] = fixtureRuleSets.map(({ revisionCount: _count, supportCounts: _counts, ...set }) => ({ ...set,
+  currentRevision: set.currentRevision?.revision ?? null,
   revisions: (set.ruleSetKey === 'core' ? ['r1', 'r2'] : ['r1']).map((revision, i) => ({
     revision, resultRef: revision, status: set.ruleSetKey === 'core' && i === 0 ? 'retired' : 'active', retired: set.ruleSetKey === 'core' && i === 0,
     supersedes: i === 1 ? 'r1' : null, isCurrent: revision === set.currentRevision?.revision, ruleCount: 5, supportCounts,

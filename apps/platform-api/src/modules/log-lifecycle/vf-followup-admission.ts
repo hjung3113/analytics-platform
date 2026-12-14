@@ -55,6 +55,9 @@ export function admitVfFollowupResult(row: VfFollowupRow, actorId: string, attem
     case 'queued':
     case 'expired':
       return { kind: 'new', late: true };
+    case 'cancelled':
+    case 'failed':
+    case 'succeeded':
     default:
       throw new LeaseLostError();
   }

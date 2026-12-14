@@ -17,6 +17,9 @@ export function followedChartKey(spec: ChartSpec): string | null | undefined {
     case 'histogram': return spec.selectedBin ? histogramBinKey(spec.selectedBin) : spec.selectedBin;
     case 'donut': return spec.selectedId == null ? spec.selectedId : JSON.stringify(['slice', spec.selectedId]);
     case 'topNBar': return spec.selectedId == null ? spec.selectedId : JSON.stringify(['topNBar', spec.selectedId]);
+    case 'boxPlot':
+    case 'pareto':
+    case 'scatter':
     default: return spec.selectedId == null ? spec.selectedId : rowKey(spec.kind, spec.selectedId);
   }
 }

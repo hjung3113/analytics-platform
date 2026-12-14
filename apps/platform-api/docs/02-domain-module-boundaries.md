@@ -200,7 +200,7 @@ Rule 13 (#4031) checks non-test files under `apps/platform-api/src/modules/`. It
 The checker has these limits.
 
 - A write inside a helper with a generic `PgTable` parameter has no table identity at the write site. All current callers of `lib/tombstone/row-move.ts` pass owned tables.
-- The checker misses writes through Drizzle's `alias()` because the alias type carries the alias name.
+- The checker identifies a Drizzle `alias()` by its alias name (with the underlying table's schema) rather than the aliased table's name: a write through an unregistered alias passes, and an alias whose name matches another relation in that schema gets that relation's rules.
 - A name-transforming `pgTableCreator` is keyed by the typed table name. The checker cannot match a qualified raw SQL write to the renamed table. Current schemas use no such factory transforms.
 - The literal scan skips unqualified targets, names built at runtime or through `sql.identifier` or `sql.raw`, a target separated from its verb by a SQL comment, and the second and later targets of `TRUNCATE`. These raw write forms are absent from current modules.
 - Raw SQL reads and the shape of reads using shared or frozen relations are outside Rule 13. Rule 10 continues to protect the two Core owner tables.

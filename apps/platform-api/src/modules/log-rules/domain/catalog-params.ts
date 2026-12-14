@@ -127,6 +127,7 @@ type RuleSetParamsWire = {
   filters?: CatalogFilter[];
 };
 type RuleParamsWire = RuleSetParamsWire & { targetQ?: string | null };
+type RuleSetDetailParamsWire = { ruleSetKey: string };
 type RuleDetailParamsWire = { ruleSetKey: string; ruleKey: string };
 type CatalogStatusParamsWire = Record<never, never>;
 
@@ -138,6 +139,11 @@ export const ruleSetParams = readParams<RuleSetParamsWire>()({
 export const ruleParams = readParams<RuleParamsWire>()({
   keys: RULE_PARAM_KEYS,
   parse: parseRuleParams,
+});
+
+export const ruleSetDetailParams = readParams<RuleSetDetailParamsWire>()({
+  keys: RULE_SET_DETAIL_PARAM_KEYS,
+  parse: parseRuleSetDetailParams,
 });
 
 export const ruleDetailParams = readParams<RuleDetailParamsWire>()({
