@@ -19,8 +19,8 @@ it('visibly distinguishes choices whose text becomes equal and preserves the oth
   const results = within(screen.getByRole('list', { name: '검색 결과' }));
   expect(await results.findByText('Riley')).toBeVisible();
   expect(results.getByText('Lab')).toHaveClass('text-text-secondary');
-  expect(results.getByText('Alex (Studio) · sample-a')).toBeVisible();
-  expect(results.getByText('Alex (Studio) · sample-b')).toBeVisible();
+  expect(results.getByText('Alex Studio · sample-a')).toBeVisible();
+  expect(results.getByText('Alex Studio · sample-b')).toBeVisible();
 });
 
 const kim1: GroupMember = { userId: 'u1', displayName: '김민수', affiliation: '포토 1공정' };
@@ -42,10 +42,10 @@ it('shows distinct row text when a name and affiliation read like another choice
   await userEvent.type(screen.getByLabelText('멤버 검색'), 'a');
 
   const results = within(screen.getByRole('list', { name: '검색 결과' }));
-  expect(await results.findByText('Alex (Studio) · sample-a')).toBeVisible();
+  expect(await results.findByText('Alex Studio · sample-a')).toBeVisible();
   expect(results.getByText('Alex Studio · sample-b')).toBeVisible();
-  expect(results.getByRole('checkbox', { name: 'Alex (Studio) · sample-a' })).toBeChecked();
-  expect(screen.getByRole('button', { name: 'Alex (Studio) · sample-a 제거' })).toBeVisible();
+  expect(results.getByRole('checkbox', { name: 'Alex Studio · sample-a' })).toBeChecked();
+  expect(screen.getByRole('button', { name: 'Alex Studio · sample-a 제거' })).toBeVisible();
 });
 
 function Harness(extra: Partial<GroupEditorProps>) {
@@ -65,10 +65,10 @@ it('shows affiliation for same-named people and gives chip remove buttons a name
   const user = userEvent.setup();
   render(<Harness />);
   await user.type(screen.getByLabelText('멤버 검색'), '김');
-  expect(await screen.findByLabelText('김민수 (포토 1공정)')).toBeTruthy();
-  expect(screen.getByLabelText('김민수 (식각 2공정)')).toBeTruthy();
-  await user.click(screen.getByLabelText('김민수 (포토 1공정)'));
-  const remove = screen.getByRole('button', { name: '김민수 (포토 1공정) 제거' });
+  expect(await screen.findByLabelText('김민수 포토 1공정')).toBeTruthy();
+  expect(screen.getByLabelText('김민수 식각 2공정')).toBeTruthy();
+  await user.click(screen.getByLabelText('김민수 포토 1공정'));
+  const remove = screen.getByRole('button', { name: '김민수 포토 1공정 제거' });
   expect(remove.className).toMatch(/\bw-7\b/);
   expect(remove.className).toMatch(/\bh-7\b/);
 });
@@ -80,7 +80,7 @@ it('creates with only the explicitly chosen members and reports it as created', 
   render(<Harness onCreate={onCreate} onDone={onDone} />);
   await user.type(screen.getByLabelText('그룹 이름'), '교대조');
   await user.type(screen.getByLabelText('멤버 검색'), '김');
-  await user.click(await screen.findByLabelText('김민수 (포토 1공정)'));
+  await user.click(await screen.findByLabelText('김민수 포토 1공정'));
   await user.click(screen.getByRole('button', { name: '그룹 만들기' }));
   await waitFor(() => expect(onDone).toHaveBeenCalled());
   expect(onCreate).toHaveBeenCalledWith({ name: '교대조', memberIds: ['u1'] });
@@ -94,7 +94,7 @@ it('keeps the typed name and members when the save fails', async () => {
   await user.click(screen.getByRole('button', { name: '그룹 만들기' }));
   expect((await screen.findByRole('alert')).textContent).toContain('저장하지 못했습니다');
   expect((screen.getByLabelText('그룹 이름') as HTMLInputElement).value).toBe('교대조');
-  expect(screen.getByText('김민수 (포토 1공정)')).toBeTruthy();
+  expect(within(screen.getByRole('list', { name: '선택한 멤버' })).getByRole('listitem')).toHaveTextContent('김민수 포토 1공정');
 });
 
 it('edits an existing group by sending only the rename and the member diff', async () => {
@@ -104,9 +104,9 @@ it('edits an existing group by sending only the rename and the member diff', asy
   const name = screen.getByLabelText('그룹 이름');
   await user.clear(name);
   await user.type(name, '새 이름');
-  await user.click(screen.getByRole('button', { name: '김민수 (포토 1공정) 제거' }));
+  await user.click(screen.getByRole('button', { name: '김민수 포토 1공정 제거' }));
   await user.type(screen.getByLabelText('멤버 검색'), '김');
-  await user.click(await screen.findByLabelText('김민수 (식각 2공정)'));
+  await user.click(await screen.findByLabelText('김민수 식각 2공정'));
   await user.click(screen.getByRole('button', { name: '변경 저장' }));
   await waitFor(() => expect(onUpdate).toHaveBeenCalled());
   expect(onUpdate.mock.calls[0]).toEqual(['g1', { name: '새 이름', addMembers: ['u2'], removeMembers: ['u1'] }]);
@@ -158,7 +158,7 @@ it.each([
   expect(screen.getByText('Searching…')).toBeTruthy();
 
   resolveSearch([member]);
-  const checkbox = await screen.findByRole('checkbox', { name: 'Name unavailable (Photo)' });
+  const checkbox = await screen.findByRole('checkbox', { name: 'Name unavailable Photo' });
   expect(checkbox).toBeTruthy();
   const rowText = checkbox.closest('label')?.textContent ?? '';
   expect(rowText).toContain('Name unavailable');
@@ -166,7 +166,7 @@ it.each([
   expect(screen.getByRole('dialog')).not.toHaveTextContent(/[가-힣]/);
 
   await user.click(checkbox);
-  expect(screen.getByRole('button', { name: 'Name unavailable (Photo) Remove' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Name unavailable Photo Remove' })).toBeTruthy();
 });
 
 const uuidA = '11111111-1111-4111-8111-111111111111';
@@ -180,13 +180,13 @@ it('distinguishes two people with the same name and affiliation by userId and sa
   render(<Harness searchPeople={async () => [personA, personB]} onCreate={onCreate} />);
   await user.type(screen.getByLabelText('멤버 검색'), '김');
 
-  expect(await screen.findByRole('checkbox', { name: `김민수 (포토 1공정) · ${uuidA}` })).toBeTruthy();
-  const checkboxB = screen.getByRole('checkbox', { name: `김민수 (포토 1공정) · ${uuidB}` });
+  expect(await screen.findByRole('checkbox', { name: `김민수 포토 1공정 · ${uuidA}` })).toBeTruthy();
+  const checkboxB = screen.getByRole('checkbox', { name: `김민수 포토 1공정 · ${uuidB}` });
   await user.click(checkboxB);
 
   const selectedList = screen.getByRole('list', { name: '선택한 멤버' });
-  expect(within(selectedList).getByText(`김민수 (포토 1공정) · ${uuidB}`)).toBeTruthy();
-  expect(within(selectedList).getByRole('button', { name: `김민수 (포토 1공정) · ${uuidB} 제거` })).toBeTruthy();
+  expect(within(selectedList).getByText(`김민수 포토 1공정 · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByRole('button', { name: `김민수 포토 1공정 · ${uuidB} 제거` })).toBeTruthy();
 
   await user.type(screen.getByLabelText('그룹 이름'), '동명이인조');
   await user.click(screen.getByRole('button', { name: '그룹 만들기' }));
@@ -203,18 +203,18 @@ it('distinguishes two unnamed people with the same affiliation and saves the cho
 
   const search = screen.getByLabelText('멤버 검색');
   await user.type(search, '단독');
-  expect(await screen.findByRole('checkbox', { name: '김민수 (포토 1공정)' })).toBeTruthy();
+  expect(await screen.findByRole('checkbox', { name: '김민수 포토 1공정' })).toBeTruthy();
   expect(screen.queryByRole('checkbox', { name: new RegExp(uuidA) })).toBeNull();
 
   await user.clear(search);
   await user.type(search, '둘');
-  expect(await screen.findByRole('checkbox', { name: `이름 확인 불가 (포토 1공정) · ${uuidA}` })).toBeTruthy();
-  const checkboxB = screen.getByRole('checkbox', { name: `이름 확인 불가 (포토 1공정) · ${uuidB}` });
+  expect(await screen.findByRole('checkbox', { name: `이름 확인 불가 포토 1공정 · ${uuidA}` })).toBeTruthy();
+  const checkboxB = screen.getByRole('checkbox', { name: `이름 확인 불가 포토 1공정 · ${uuidB}` });
   await user.click(checkboxB);
 
   const selectedList = screen.getByRole('list', { name: '선택한 멤버' });
-  expect(within(selectedList).getByText(`이름 확인 불가 (포토 1공정) · ${uuidB}`)).toBeTruthy();
-  expect(within(selectedList).getByRole('button', { name: `이름 확인 불가 (포토 1공정) · ${uuidB} 제거` })).toBeTruthy();
+  expect(within(selectedList).getByText(`이름 확인 불가 포토 1공정 · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByRole('button', { name: `이름 확인 불가 포토 1공정 · ${uuidB} 제거` })).toBeTruthy();
 
   await user.type(screen.getByLabelText('그룹 이름'), '미확인조');
   await user.click(screen.getByRole('button', { name: '그룹 만들기' }));

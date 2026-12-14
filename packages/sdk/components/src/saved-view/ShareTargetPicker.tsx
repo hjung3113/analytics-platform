@@ -6,7 +6,8 @@ import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, Dial
 import { SegmentedRadio } from '../RadioGroup';
 import { GroupEditor } from './GroupEditor';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
-import { prepareMemberLabels, toggleMember } from './people';
+import { personNotations, toggleMember } from './people';
+import { PersonNotationText } from './PersonNotationText';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
 
 export type ShareMode = 'private' | 'people' | 'groups' | 'official';
@@ -79,9 +80,9 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
   const custom = shown.filter(e => e.group.kind === 'custom');
   const selectedGroups = draft.groupIds.map(id => entries.find(e => e.group.id === id)?.group.name ?? id);
   const unavailableName = word('personNameUnavailable', lang);
-  const { displayResults, knownLabels } = useMemo(() => {
-    if (draft.mode !== 'people') return { displayResults: [], knownLabels: [] };
-    return prepareMemberLabels(draft.people, people.results, unavailableName);
+  const { results, selected } = useMemo(() => {
+    if (draft.mode !== 'people') return { results: [], selected: [] };
+    return personNotations(draft.people, people.results, unavailableName);
   }, [draft.mode, draft.people, people.results, unavailableName]);
 
   useEffect(() => {
@@ -139,11 +140,13 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
 
     {draft.mode === 'people' && <div className="grid gap-2">
       <ul className="flex flex-wrap gap-1" aria-label={word('selectedPeople', lang)}>
-        {draft.people.map((p, index) => {
-          const label = knownLabels[index] ?? p.displayName;
-          return <li key={p.userId}><Badge variant="secondary">
-            <span>{label}</span>
-            <Button type="button" variant="ghost" size="icon-xs" aria-label={`${label} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
+        {selected.map(notation => {
+          const { member: p, text } = notation;
+          return <li key={p.userId} className="min-w-0 max-w-full"><Badge variant="secondary" className="max-w-full">
+            <div className="flex min-w-0 items-center gap-1">
+              <PersonNotationText notation={notation} />
+              <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
+            </div>
           </Badge></li>;
         })}
       </ul>
@@ -155,12 +158,11 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
         {people.status === 'ready' && people.results.length === 0 && <p className="text-xs text-text-secondary">{word('searchEmpty', lang)}</p>}
       </div>
       <ul className="grid max-h-40 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
-        {displayResults.map(({ member: p, displayName, affiliation, label, labelChanged }) => {
+        {results.map(notation => {
+          const { member: p, text } = notation;
           return <li key={p.userId}><label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))} aria-label={label} />
-            {labelChanged ? <span className="min-w-0 wrap-anywhere">{label}</span> : <>
-              <span>{displayName}</span><span className="text-xs text-text-secondary">{affiliation}</span>
-            </>}
+            <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))} aria-label={text} />
+            <PersonNotationText notation={notation} />
           </label></li>;
         })}
       </ul>

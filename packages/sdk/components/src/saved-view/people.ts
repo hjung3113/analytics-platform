@@ -5,38 +5,47 @@ export function toggleMember(list: readonly GroupMember[], member: GroupMember):
   return list.some(item => item.userId === member.userId) ? list.filter(item => item.userId !== member.userId) : [...list, member];
 }
 
-export function prepareMemberLabels(
+export type PersonNotation = {
+  member: GroupMember;
+  text: string;
+  parts: readonly [primary: string, muted?: string];
+};
+
+export function personNotations(
   selected: readonly GroupMember[],
   results: readonly GroupMember[],
   unavailableName: string,
-) {
+): { selected: PersonNotation[]; results: PersonNotation[] } {
   const entries = [...selected, ...results].map((member, index) => {
-    const displayName = personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: unavailableName });
+    const name = personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: unavailableName });
     const affiliation = personFallbackLabel({ id: member.userId, displayName: member.affiliation, unavailableText: '' });
-    const text = affiliation ? `${displayName} (${affiliation})` : displayName;
-    return { member, displayName, affiliation, text, isResult: index >= selected.length };
+    const text = affiliation ? `${name} ${affiliation}` : name;
+    return { member, text, mutedFrom: name.length, isResult: index >= selected.length };
   });
 
-  // A current search result supplies the shared label for a person with a stale selected snapshot.
+  // A current search result supplies the shared notation for a stale selected snapshot.
   const preferredById = new Map<string, (typeof entries)[number]>();
   for (const entry of entries) {
     const id = entry.member.userId;
     const current = preferredById.get(id);
-    if (!current || (entry.isResult === current.isResult ? entry.text < current.text : entry.isResult)) {
+    if (!current) {
       preferredById.set(id, entry);
+      continue;
     }
+    const earlier = entry.text < current.text || (entry.text === current.text && entry.mutedFrom < current.mutedFrom);
+    if (entry.isResult === current.isResult ? earlier : entry.isResult) preferredById.set(id, entry);
   }
-  const labels = disambiguateLabels(entries.map(({ member, text, displayName, affiliation, isResult }) => ({
-    id: member.userId,
-    text: preferredById.get(member.userId)?.text ?? text,
-    presentation: {
-      visibleText: isResult && affiliation ? `${displayName} ${affiliation}` : text,
-      label: text,
-    },
-  })));
-  const displayResults = entries.slice(selected.length).map(({ member, displayName, affiliation, text }, index) => {
-    const label = labels[selected.length + index] ?? text;
-    return { member, displayName, affiliation, label, labelChanged: label !== text };
+
+  const choices = entries.map(entry => ({ member: entry.member, preferred: preferredById.get(entry.member.userId) ?? entry }));
+  const labels = disambiguateLabels(choices.map(({ member, preferred }) => ({ id: member.userId, text: preferred.text })));
+  const notations = choices.map(({ member, preferred: { text: base, mutedFrom } }, index): PersonNotation => {
+    const text = labels[index];
+    if (text === undefined) throw new Error('Expected a label for each person choice');
+    const parts: PersonNotation['parts'] = text === base
+      ? [text.slice(0, mutedFrom), text.slice(mutedFrom)]
+      : [text];
+    return { member, text, parts };
   });
-  return { displayResults, knownLabels: labels.slice(0, selected.length) };
+
+  return { selected: notations.slice(0, selected.length), results: notations.slice(selected.length) };
 }

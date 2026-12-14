@@ -1,6 +1,6 @@
 import type { GroupMember } from '@ap/contracts';
 import { expect, it } from 'vitest';
-import { prepareMemberLabels } from '../people';
+import { personNotations } from '../people';
 
 const SEED = 0x4085a419;
 const TRIALS = 2500;
@@ -14,19 +14,6 @@ function createRandom(seed: number) {
     state ^= state >>> 17;
     state ^= state << 5;
     return (state >>> 0) % length;
-  };
-}
-
-function visibleChoices(selected: GroupMember[], results: GroupMember[]) {
-  const { displayResults, knownLabels } = prepareMemberLabels(selected, results, UNAVAILABLE);
-  return {
-    rows: displayResults.map(({ member, labelChanged, label, displayName, affiliation }) => ({
-      id: member.userId,
-      text: labelChanged ? label : `${displayName} ${affiliation}`.trim(),
-      name: label,
-      labelChanged,
-    })),
-    chips: selected.map(({ userId }, index) => ({ id: userId, text: knownLabels[index]! })),
   };
 }
 
@@ -70,32 +57,27 @@ it(`keeps displayed choices distinct and stable (seed 0x${SEED.toString(16)})`, 
     results.push(ISOLATED);
     selected.push(ISOLATED);
 
-    const { rows, chips } = visibleChoices(selected, results);
+    const { results: rows, selected: chips } = personNotations(selected, results, UNAVAILABLE);
     const seen = new Map<string, string>();
-    for (const { id, text } of [...rows, ...chips]) {
+    const byId = new Map<string, string>();
+    for (const { member: { userId: id }, text, parts } of [...rows, ...chips]) {
       const key = words(text);
       const previous = seen.get(key);
       if (previous !== undefined && previous !== id && collisions.length === 0) {
         collisions.push(`trial ${trial}: ${previous} and ${id} display ${JSON.stringify(key)}`);
       }
       seen.set(key, id);
-    }
-
-    for (const row of rows.filter(row => row.labelChanged)) {
-      const chip = chips.find(chip => chip.id === row.id);
-      if ((row.name !== row.text || (chip && chip.text !== row.text)) && firstInconsistent.length === 0) {
-        firstInconsistent.push(`trial ${trial}: ${row.id}`);
+      if ((parts.join('') !== text || (byId.get(id) ?? text) !== text) && firstInconsistent.length === 0) {
+        firstInconsistent.push(`trial ${trial}: ${id}`);
       }
+      byId.set(id, text);
     }
-    expect(rows.at(-1)).toEqual({
-      id: ISOLATED.userId, text: 'Isolated Person Independent Team',
-      name: 'Isolated Person (Independent Team)', labelChanged: false,
-    });
-    expect(chips.at(-1)?.text).toBe('Isolated Person (Independent Team)');
+    expect(rows.at(-1)?.text).toBe('Isolated Person Independent Team');
+    expect(chips.at(-1)?.text).toBe('Isolated Person Independent Team');
 
-    const reversed = visibleChoices([...selected].reverse(), [...results].reverse());
-    if ((JSON.stringify(rows) !== JSON.stringify(reversed.rows.reverse()) ||
-      JSON.stringify(chips) !== JSON.stringify(reversed.chips.reverse())) && firstChangedByOrder.length === 0) {
+    const reversed = personNotations([...selected].reverse(), [...results].reverse(), UNAVAILABLE);
+    if ((JSON.stringify(rows) !== JSON.stringify(reversed.results.reverse()) ||
+      JSON.stringify(chips) !== JSON.stringify(reversed.selected.reverse())) && firstChangedByOrder.length === 0) {
       firstChangedByOrder.push(`trial ${trial}`);
     }
   }

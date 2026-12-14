@@ -4,7 +4,8 @@ import { word } from './text';
 import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
-import { prepareMemberLabels, toggleMember } from './people';
+import { personNotations, toggleMember } from './people';
+import { PersonNotationText } from './PersonNotationText';
 
 export type GroupEditorProps = {
   /** Display language; defaults to Korean for existing standalone consumers. */
@@ -50,8 +51,8 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
   const isManager = editing ? (entry.group.managerIds ?? []).includes(currentUserId) : true;
   const iAmMember = members.some(member => member.userId === currentUserId);
   const unavailableName = word('personNameUnavailable', lang);
-  const { displayResults, knownLabels } = useMemo(() => {
-    return prepareMemberLabels(members, search.results, unavailableName);
+  const { results, selected } = useMemo(() => {
+    return personNotations(members, search.results, unavailableName);
   }, [members, search.results, unavailableName]);
 
   const submit = async () => {
@@ -100,11 +101,13 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
     </p>
     {editing && entry.group.kind === 'org-team' && <p className="text-xs text-text-secondary">{word('orgMembersLocked', lang)}</p>}
     <ul className="flex flex-wrap gap-1" aria-label={word('selectedMembers', lang)}>
-      {members.map((member, index) => {
-        const label = knownLabels[index] ?? member.displayName;
-        return <li key={member.userId}><Badge variant="secondary">
-          <span>{label}</span>
-          {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" aria-label={`${label} ${word('removePerson', lang)}`} onClick={() => setMembers(list => toggleMember(list, member))}><X className="h-3 w-3" aria-hidden="true" /></Button>}
+      {selected.map(notation => {
+        const { member, text } = notation;
+        return <li key={member.userId} className="min-w-0 max-w-full"><Badge variant="secondary" className="max-w-full">
+          <div className="flex min-w-0 items-center gap-1">
+            <PersonNotationText notation={notation} />
+            {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setMembers(list => toggleMember(list, member))}><X className="h-3 w-3" aria-hidden="true" /></Button>}
+          </div>
         </Badge></li>;
       })}
       {members.length === 0 && <li className="text-xs text-text-secondary">{word('membersEmpty', lang)}</li>}
@@ -118,12 +121,11 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
         {search.status === 'ready' && search.results.length === 0 && <p className="text-xs text-text-secondary">{word('searchEmpty', lang)}</p>}
       </div>
       <ul className="grid max-h-40 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
-        {displayResults.map(({ member: person, displayName, affiliation, label, labelChanged }) => {
+        {results.map(notation => {
+          const { member: person, text } = notation;
           return <li key={person.userId}><label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={members.some(member => member.userId === person.userId)} onCheckedChange={() => setMembers(list => toggleMember(list, person))} aria-label={label} />
-            {labelChanged ? <span className="min-w-0 wrap-anywhere">{label}</span> : <>
-              <span>{displayName}</span><span className="text-xs text-text-secondary">{affiliation}</span>
-            </>}
+            <Checkbox checked={members.some(member => member.userId === person.userId)} onCheckedChange={() => setMembers(list => toggleMember(list, person))} aria-label={text} />
+            <PersonNotationText notation={notation} />
           </label></li>;
         })}
       </ul>

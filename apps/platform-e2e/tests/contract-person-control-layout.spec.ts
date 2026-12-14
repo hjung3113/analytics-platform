@@ -192,9 +192,12 @@ test('starts short and clamped Select values at the content left edge', async ({
 });
 
 test('wraps the labels of choices whose text becomes equal inside both people dialogs', async ({ page }, testInfo) => {
-  const name = 'Sample Member';
+  const name = 'SampleMember'.repeat(10);
+  const affiliation = 'StudioTeam'.repeat(10);
+  const isolated = { userId: 'sample-riley', displayName: 'Riley Chen', affiliation: 'Independent Team' };
   const id = `sample-${'identifier'.repeat(12)}`;
-  const directory = ['a', 'b'].map(suffix => ({ userId: id + suffix, displayName: name, affiliation: 'Studio' }));
+  const directory = ['a', 'b'].map(suffix => ({ userId: id + suffix, displayName: name, affiliation }));
+  directory.push(isolated);
   await signInAs(page, 'engineer');
   await page.route('**/src/dev/mock-assembly.tsx*', async route => {
     const response = await route.fetch();
@@ -219,17 +222,64 @@ test('wraps the labels of choices whose text becomes equal inside both people di
 
   const sharing = page.getByRole('dialog', { name: '공유 대상' });
   await sharing.getByRole('radio', { name: '사람 지정' }).click();
-  await sharing.getByLabel('사람 검색').fill(name);
-  await expectWrappedLabel(sharing, `${name} (Studio) · ${id}a`);
-  await evidence(page, testInfo, 'share-picker-wrapped-result');
+  const longChoices = ['a', 'b'].map(suffix => `${name} ${affiliation} · ${id}${suffix}`);
+  await expectPersonChoicesFit(sharing, '사람 검색', '선택한 사람', isolated, name, longChoices);
+  await evidence(page, testInfo, 'share-picker-wrapped-people');
 
   await sharing.getByRole('radio', { name: '그룹', exact: true }).click();
   await sharing.getByRole('button', { name: '새 그룹 만들기' }).click();
   const group = page.getByRole('dialog', { name: '새 그룹 만들기' });
-  await group.getByLabel('멤버 검색').fill(name);
-  await expectWrappedLabel(group, `${name} (Studio) · ${id}a`);
-  await evidence(page, testInfo, 'group-editor-wrapped-result');
+  await expectPersonChoicesFit(group, '멤버 검색', '선택한 멤버', isolated, name, longChoices);
+  await evidence(page, testInfo, 'group-editor-wrapped-people');
 });
+
+async function expectPersonChoicesFit(
+  dialog: Locator,
+  searchName: string,
+  selectedName: string,
+  isolated: { displayName: string; affiliation: string },
+  query: string,
+  longChoices: string[],
+) {
+  const search = dialog.getByLabel(searchName);
+  await search.fill(isolated.displayName);
+  const shortChoice = `${isolated.displayName} ${isolated.affiliation}`;
+  await dialog.getByRole('checkbox', { name: shortChoice, exact: true }).check();
+  await search.fill(query);
+  for (const text of longChoices) {
+    await expectWrappedLabel(dialog, text);
+    await dialog.getByRole('checkbox', { name: text, exact: true }).check();
+  }
+
+  const selected = dialog.getByRole('list', { name: selectedName });
+  await expect(selected.getByRole('listitem')).toHaveCount(longChoices.length + 1);
+  await expect(selected.getByRole('button', { name: `${shortChoice} 제거`, exact: true })).toBeVisible();
+  await expect.poll(() => selected.evaluate(list => {
+    const dialogBounds = list.closest('[role=dialog]')!.getBoundingClientRect();
+    const fits = (rect: DOMRect) => rect.left >= dialogBounds.left && rect.right <= dialogBounds.right &&
+      rect.top >= dialogBounds.top && rect.bottom <= dialogBounds.bottom;
+    return [...list.children].every(item => fits(item.firstElementChild!.getBoundingClientRect()));
+  })).toBe(true);
+
+  for (const text of longChoices) {
+    const remove = selected.getByRole('button', { name: `${text} 제거`, exact: true });
+    const label = remove.locator('..').getByText(text, { exact: true });
+    await expect(label).toBeVisible();
+    await expect.poll(() => label.evaluate(element => {
+      const chip = element.closest('li')!;
+      const bounds = chip.getBoundingClientRect();
+      const button = chip.querySelector('button')!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const lines = [...range.getClientRects()];
+      return {
+        wraps: new Set(lines.map(rect => rect.top)).size > 1,
+        fits: lines.every(rect => rect.left >= bounds.left && rect.right <= button.left &&
+          rect.top >= bounds.top && rect.bottom <= bounds.bottom),
+      };
+    })).toEqual({ wraps: true, fits: true });
+  }
+}
 
 async function expectWrappedLabel(dialog: Locator, text: string) {
   const list = dialog.getByRole('list', { name: '검색 결과' });
@@ -242,7 +292,7 @@ async function expectWrappedLabel(dialog: Locator, text: string) {
     const bounds = element.closest('ul')!.getBoundingClientRect();
     return {
       wraps: new Set(lineRects.map(rect => rect.top)).size > 1,
-      fits: lineRects.every(rect => rect.right <= bounds.right),
+      fits: lineRects.every(rect => rect.left >= bounds.left && rect.right <= bounds.right),
     };
   })).toEqual({ wraps: true, fits: true });
 }
