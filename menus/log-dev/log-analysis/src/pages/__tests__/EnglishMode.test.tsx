@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { computeAccessibleName, getRole } from 'dom-accessibility-api';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
@@ -35,7 +35,14 @@ const read = vi.fn<PlatformAdapter['menuQuery']>(async request => {
   if (request.endpoint === 'logExplorer.window') return ok({ ...base, rows: [ROW], truncated: false });
   if (request.endpoint === 'logExplorer.parsed') return ok({ ...base, extractedFields: { Module: 'Module 1' }, parserIn: 'source-b:1', parserOut: '{"module":"Module 1"}', truncated: false });
   if (request.endpoint === 'logExplorer.periods') return ok({ ...base, rows: [{ fileRef: 'source-b', startLine: 1, endLine: 10, state: 'period', incomplete: false, synthetic: true }], nextCursor: null });
-  if (request.endpoint === 'logExplorer.handoffCheck') return ok({ state: 'ok', refs: investigation.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, status: ref.line === 2 ? 'unresolved' : ref.fileRef === 'source-a' ? 'hash_mismatch' : 'ok' })) });
+  if (request.endpoint === 'logExplorer.handoffCheck') {
+    const selectedRef = (request.params as { ref?: { fileRef: string; line: number } }).ref;
+    if (selectedRef) {
+      return ok({ state: 'ok', refs: [{ fileRef: selectedRef.fileRef, line: selectedRef.line, status: selectedRef.line === 2 ? 'unresolved' : 'ok' }] });
+    }
+    return ok({ state: 'ok', refs: investigation.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, status: ref.line === 2 ? 'unresolved' : ref.fileRef === 'source-a' ? 'hash_mismatch' : 'ok' })) });
+  }
+  if (request.endpoint === 'logExplorer.handoffRoundModel') return ok({ roundModel: null });
   if (request.endpoint === 'logExplorer.handoffDrafts') return ok({ rows: [{ draftId: '14740000-0000-4000-8000-000000000020', title: '초기화 이후 응답 지연 확인', ownerLabel: 'MX-100', status: 'draft', evidenceCount: 4, version: '1', updatedAt: '2026-11-08T00:45:00.000Z' }] });
   if (request.endpoint === 'logExplorer.handoffModels') return ok({ rows: [{ id: MODEL_ID, code: 'MX-100', name: '식각 설비', vendorName: 'Vendor', active: true }], total: 1 });
   if (request.endpoint === 'logExplorer.handoffSoftware') return ok([{ id: SOFTWARE_ID, versionLabel: '3.2', name: '제어 SW', active: true }]);
@@ -258,5 +265,78 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     expect(await screen.findByText('Enter an investigation title.')).toBeTruthy();
     expect(screen.queryByText('조사 이름을 입력하세요.')).toBeNull();
     assertNoHangulInTextOrAccessibleNames();
+  });
+
+  it('shows the paused-save reason and detail retry in English (C11)', async () => {
+    mountEn();
+    fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 details' }));
+    const action = await screen.findByRole('button', { name: 'Write an observation about this line' }) as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    const base = read.getMockImplementation()!;
+    let finish: ((value: ApiResponse<unknown>) => void) | undefined;
+    read.mockImplementation((request, signal) => request.endpoint === 'logExplorer.investigationDetail'
+      ? new Promise(resolve => { finish = resolve; })
+      : base(request, signal));
+    onTestFinished(() => { read.mockImplementation(base); });
+    fireEvent.click(action);
+    const dialog = await screen.findByRole('dialog', { name: 'Hand off to knowledge draft' });
+    fireEvent.change(within(dialog).getByLabelText(/^Observation/), { target: { value: 'Observed delay' } });
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => finish!({ ...ok(null), outcome: 'error', recovery: { retryable: true } }));
+    expect(await within(dialog).findByText('Reload the investigation before saving.')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(within(dialog).getByLabelText(/^Observation/)).toHaveProperty('value', 'Observed delay');
+  });
+
+  it('shows the English draft-list guidance when closing after an unknown save (C8)', async () => {
+    mountEn();
+    fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 details' }));
+    const action = await screen.findByRole('button', { name: 'Write an observation about this line' }) as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    const dialog = await screen.findByRole('dialog', { name: 'Hand off to knowledge draft' });
+    fireEvent.click(within(dialog).getByRole('combobox', { name: /Owner/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /MX-100/ }));
+    fireEvent.change(within(dialog).getByLabelText(/^Title/), { target: { value: 'Draft title' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Observation/), { target: { value: 'Observed delay' } });
+    const submit = within(dialog).getByRole('button', { name: 'Hand off to new draft' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    write.mockResolvedValueOnce({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'save-unknown' });
+    fireEvent.click(submit);
+    await within(dialog).findByRole('button', { name: 'Retry the same request' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(within(confirm).getByText('We could not confirm the save. Check the draft list before saving again.')).toBeTruthy();
+  });
+
+  it.each(['fresh', 'held'] as const)('shows the English basket-on-save note for a fresh line only and uses the standard dirty-close message (%s) (#4038 b)', async kind => {
+    if (kind === 'held') {
+      investigation = {
+        ...investigation,
+        evidence: [{ ref: { fileRef: 'source-b', line: 1, fileSha256: 'b'.repeat(64) }, state: { code: 'available' }, sourceAccess: 'unchecked' }],
+      };
+    }
+    mountEn(<LogExplorer params={{}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 details' }));
+    const action = await screen.findByRole('button', { name: 'Write an observation about this line' }) as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Hand off to knowledge draft' });
+    if (kind === 'fresh') {
+      expect(within(dialog).getByText('Saving also adds this line to the evidence basket.')).toBeTruthy();
+    } else {
+      expect(within(dialog).queryByText('Saving also adds this line to the evidence basket.')).toBeNull();
+    }
+    assertNoHangulInTextOrAccessibleNames();
+
+    fireEvent.change(within(dialog).getByLabelText(/^Observation/), { target: { value: 'Observed delay' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Unsaved changes will be lost. Close anyway?' });
+    expect(within(confirm).getByText('Closing discards what you entered or selected here. Evidence locations stay in the basket.')).toBeTruthy();
+    assertNoHangulInTextOrAccessibleNames();
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Hand off to knowledge draft' })).toBeNull());
+    expect(write).not.toHaveBeenCalled();
   });
 });

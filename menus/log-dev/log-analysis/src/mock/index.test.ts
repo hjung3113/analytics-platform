@@ -1,4 +1,5 @@
-import { emptyGlobal } from '@ap/contracts';
+import { emptyGlobal, groupId, KERNEL_PERMISSIONS, menuPermission, type MenuMeta } from '@ap/contracts';
+import { createMockAdapter, setRole } from '@ap/mock-server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { logAnalysisMock, logAnalysisActionsMock, resetExplorer, ROUND_ID, ROUND_INVESTIGATION, setExplorerMockRoundHandoff } from './index';
 import { recordsEndpoint, investigationDetailEndpoint, evidenceAdd, evidenceHandoff, periodsEndpoint, windowEndpoint } from '../endpoints';
@@ -76,6 +77,40 @@ describe('knowledge handoff mock (#1474c)', () => {
     const model = call('handoffModels', { q: 'MX-100', page: 0, pageSize: 20 }).rows[0];
     expect(parsed.extractedFields.EquipmentId).toBe(`EQSYNTH (${model.code})`);
   });
+  it('projects the seeded Round’s pickable model via handoffRoundModel while keeping handoffCheck free of roundModel', () => {
+    const { roundModel } = call('handoffRoundModel', { investigationId: ROUND_INVESTIGATION });
+    const { rows } = call('handoffModels', { q: null, page: 0, pageSize: 20 });
+    expect(roundModel).toEqual({ id: rows[0].id, code: rows[0].code, name: rows[0].name });
+    expect(call('handoffRoundModel', { investigationId: id })).toEqual({ roundModel: null });
+    expect(endpoint('logExplorer.handoffRoundModel').handle({ ...input({ investigationId: ROUND_INVESTIGATION }), actor: 'viewer' })).toEqual({ roundModel: null });
+    expect(call('handoffCheck', { investigationId: ROUND_INVESTIGATION })).not.toHaveProperty('roundModel');
+    expect(call('handoffCheck', { investigationId: id })).not.toHaveProperty('roundModel');
+  });
+  it.each(['check', 'save'] as const)('uses a readable custom synthetic file in the adapter %s', async phase => {
+    const menu = { id: 'log-explorer', group: groupId('logAnalysis'), permission: 'platform:view', requiresScope: false } as MenuMeta;
+    const adapter = createMockAdapter({
+      endpoints: logAnalysisMock, actions: logAnalysisActionsMock, registry: { menus: [menu] },
+      permissions: [...KERNEL_PERMISSIONS, menuPermission('explorer:investigate'), menuPermission('explorer:handoff')], latency: 0,
+    });
+    setRole('engineer');
+    const sourceOwner = 'synthetic-ok';
+    const ref = { fileRef: 'custom.log', line: 1, fileSha256: 'a'.repeat(64) };
+    const act = (name: string, input: Record<string, unknown>, expectedVersion?: string) =>
+      adapter.menuAction({ action: `logExplorer.${name}`, context: {}, input, idempotencyKey: crypto.randomUUID(), expectedVersion });
+    const query = (name: string, params: Record<string, unknown>) =>
+      adapter.menuQuery({ endpoint: `logExplorer.${name}`, context: {}, params });
+    const created = await act('investigationCreate', { title: 'Custom sample', origin: 'standalone', sampleSet: { sourceOwner, files: [{ fileRef: ref.fileRef, sha256: ref.fileSha256, order: 1 }] } });
+    expect(created.outcome).toBe('ok');
+    const { id } = created.data as { id: string };
+    const location = { fileRef: ref.fileRef, line: ref.line };
+    expect(await query('window', { sourceOwner, ...location, before: 0, after: 0 })).toMatchObject({ outcome: 'ok', data: { rows: [expect.objectContaining(location)] } });
+    if (phase === 'check') {
+      expect(await query('handoffCheck', { investigationId: id, ref: location })).toMatchObject({ outcome: 'ok', data: { refs: [{ ...location, status: 'ok' }] } });
+    } else {
+      const target = { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: '14740000-0000-4000-8000-000000000010' }, title: 'Custom sample draft', observation: 'Observation' };
+      expect(await act('evidenceHandoff', { id, refs: [ref], add: ref, target }, '1')).toMatchObject({ outcome: 'ok', version: '2', data: { handedOff: 1 } });
+    }
+  });
   it('checks a seeded mismatch and unresolved ref without source bodies', () => {
     const check = call('handoffCheck', { investigationId: id });
     expect(check).toMatchObject({ state: 'ok', refs: expect.arrayContaining([expect.objectContaining({ status: 'hash_mismatch' }), expect.objectContaining({ status: 'unresolved' })]) });
@@ -124,5 +159,52 @@ describe('knowledge handoff mock (#1474c)', () => {
     } finally {
       setExplorerMockRoundHandoff(null);
     }
+  });
+  it('checks an unstored sample-set candidate in handoffCheck when open and below cap (#4038 b)', () => {
+    const emptyId = '14730000-0000-4000-8000-000000000001';
+    expect(call('handoffCheck', { investigationId: emptyId, ref: { fileRef: 'source-b', line: 5 } })).toEqual({
+      state: 'ok',
+      refs: [{ fileRef: 'source-b', line: 5, status: 'ok' }],
+    });
+    expect(call('handoffCheck', { investigationId: emptyId, ref: { fileRef: 'source-b', line: 2000 } })).toEqual({
+      state: 'ok',
+      refs: [{ fileRef: 'source-b', line: 2000, status: 'unresolved' }],
+    });
+    expect(call('handoffCheck', { investigationId: emptyId, ref: { fileRef: 'outside.log', line: 5 } })).toEqual({
+      state: 'ok',
+      refs: [],
+    });
+    const archive = logAnalysisActionsMock.find(a => a.spec.id === 'logExplorer.investigationArchive')!;
+    archive.handle({ actor: 'engineer', scopeId: null, input: { id: emptyId } });
+    expect(call('handoffCheck', { investigationId: emptyId, ref: { fileRef: 'source-b', line: 5 } })).toEqual({
+      state: 'ok',
+      refs: [],
+    });
+  });
+  it('adds a fresh line and creates a draft atomically via evidenceHandoff.add, and leaves state untouched on refusal (#4038 b)', () => {
+    const freshId = '14730000-0000-4000-8000-000000000001';
+    const ref = { fileRef: 'source-b', line: 7, fileSha256: 'b'.repeat(64) };
+    const target = { kind: 'knowledgeDraft' as const, mode: 'create' as const, owner: { modelId: '14740000-0000-4000-8000-000000000010' }, title: '원자 추가 초안', observation: '관찰 사실' };
+
+    expect(hand().validate?.({ id: freshId, refs: [ref], add: { ...ref, note: 'x' }, target })).not.toEqual([]);
+    expect(hand().validate?.({ id: freshId, refs: [ref], add: ref, target: { kind: 'round', roundId: ROUND_ID } })).not.toEqual([]);
+    expect(hand().validate?.({ id: freshId, refs: [{ ...ref, line: 8 }], add: ref, target })).not.toEqual([]);
+
+    expect(() => hand().handle({ actor: 'engineer', scopeId: null, input: { id: freshId, refs: [{ ...ref, line: 2000 }], add: { ...ref, line: 2000 }, target } })).toThrow();
+    expect(() => hand().handle({ actor: 'engineer', scopeId: null, input: { id: freshId, refs: [ref], add: ref, target: { ...target, title: '[field-error]' } } })).toThrow();
+    expect(call('investigationDetail', { investigationId: freshId }).evidence).toEqual([]);
+    expect(call('investigationDetail', { investigationId: freshId }).version).toBe('1');
+
+    const created = hand().handle({ actor: 'engineer', scopeId: null, input: { id: freshId, refs: [ref], add: ref, target } });
+    expect(created.version).toBe('2');
+    expect(created.data).toMatchObject({ targetKind: 'knowledgeDraft', handedOff: 1, draftVersion: '1' });
+    const after = call('investigationDetail', { investigationId: freshId });
+    expect(after.version).toBe('2');
+    expect(after.evidence.map((e: { ref: unknown }) => e.ref)).toEqual([ref]);
+
+    expect(() => hand().handle({ actor: 'engineer', scopeId: null, input: { id: freshId, refs: [ref], add: ref, target } })).toThrow();
+    const held = hand().handle({ actor: 'engineer', scopeId: null, input: { id: freshId, refs: [ref], target: { ...target, title: '기존 줄 재사용' } } });
+    expect(held.version).toBe('2');
+    expect(call('investigationDetail', { investigationId: freshId }).evidence).toHaveLength(1);
   });
 });

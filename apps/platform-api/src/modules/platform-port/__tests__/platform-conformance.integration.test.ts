@@ -210,6 +210,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logExplorer.investigations': { status: 'open', ...pagedList },
   'logExplorer.investigationDetail': { investigationId: NO_ROW },
   'logExplorer.handoffCheck': { investigationId: NO_ROW },
+  'logExplorer.handoffRoundModel': { investigationId: NO_ROW },
   'logExplorer.handoffDrafts': {},
   'logExplorer.handoffModels': { q: null, ...pagedList },
   'logExplorer.handoffSoftware': { modelId: NO_ROW },

@@ -5,10 +5,11 @@ import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useUnsa
 import { DetailDrawer, OutcomeView, StateMessage } from '@ap/components';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Skeleton, Textarea } from '@ap/ui';
 import { usePageKeys } from './pageKeys';
-import { evidenceAdd, evidenceHandoff, evidenceRemove, investigationCreate, investigationDetailEndpoint, investigationsEndpoint, parsedEndpoint, windowEndpoint, type HandoffResult, type Investigation, type InvestigationSummary, type SampleSet, type SourceAnswer, type SourceState } from '../endpoints';
+import { EVIDENCE_REFS_MAX, evidenceAdd, evidenceHandoff, evidenceRemove, investigationCreate, investigationDetailEndpoint, investigationsEndpoint, parsedEndpoint, windowEndpoint, type EvidenceRef, type HandoffResult, type Investigation, type InvestigationSummary, type SampleSet, type SourceAnswer, type SourceState } from '../endpoints';
 import { evidenceFor, exportRange, sourceReadable } from './explorerModel';
 import { KnowledgeHandoffDialog, knowledgeHandoffBlock } from './KnowledgeHandoffDialog';
 import { useSourceRead } from './useSourceRead';
+import { InvestigationDetailRetryNotice, useInvestigationDetailRetry } from './InvestigationDetailRetry';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 
 const SAMPLE_SET_MAX_FILES = 1000;
@@ -61,6 +62,8 @@ function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFo
   const t = useMessages(EXPLORER_MESSAGES);
   const { t: kt } = useI18n();
   const { drawer } = usePageKeys();
+  const detailRetry = useInvestigationDetailRetry();
+  const block = roundHandoffBlock(investigation);
   const send = useMenuAction(evidenceHandoff);
   const [error, setError] = useState<MessageRef | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,40 +81,43 @@ function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFo
   }
   function fail() { setBusy(false); setAgain(null); setError(msg('handoffFailed')); }
   function confirm() {
-    if (!investigation.roundId) return;
+    if (detailRetry || block || !investigation.roundId) return;
     setError(null); setBusy(true);
     if (again) { void again().then(settle).catch(fail); return; }
     void send.run({ id: investigation.id, refs, target: { kind: 'round', roundId: investigation.roundId } }, { expectedVersion: investigation.version }).then(settle).catch(fail);
   }
   return <AlertDialog open onOpenChange={open => { if (!open && !pending) onOpenChange(false); }}><AlertDialogContent onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }}><AlertDialogHeader><AlertDialogTitle>{t(refs.length === 1 ? 'roundHandoffTitleOne' : 'roundHandoffTitle', { count: refs.length })}</AlertDialogTitle><AlertDialogDescription className="break-keep">{t('roundHandoffDescription')}</AlertDialogDescription></AlertDialogHeader>
+    <InvestigationDetailRetryNotice />
     <p className="break-keep text-xs text-text-secondary">{t('roundHandoffNote')}</p>
+    {block && <p className="text-xs text-text-secondary">{t(block)}</p>}
     {error && <p role="alert" className="break-keep text-sm text-text-danger-label">{t(error.key, error.params)}</p>}
-    <AlertDialogFooter><AlertDialogCancel disabled={pending}>{kt('cancel')}</AlertDialogCancel>{/* A plain button, not AlertDialogAction: a refusal keeps the dialog open. */}<Button disabled={pending} onClick={confirm}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : t('roundHandoffConfirm')}</Button></AlertDialogFooter>
+    <AlertDialogFooter><AlertDialogCancel disabled={pending}>{kt('cancel')}</AlertDialogCancel>{/* A plain button, not AlertDialogAction: a refusal keeps the dialog open. */}<Button disabled={!!detailRetry || !!block || pending} onClick={confirm}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : t('roundHandoffConfirm')}</Button></AlertDialogFooter>
   </AlertDialogContent></AlertDialog>;
 }
-export function BasketDrawer({ investigation, onClose, onVersion }: { investigation: Investigation; onClose: () => void; onVersion: (version: string) => void }) {
-  const { setPage } = usePlatform();
+export function BasketDrawer({ investigation, onClose, onVersion, onDenied }: { investigation: Investigation; onClose: () => void; onVersion: (version: string) => void; onDenied?: () => void }) {
+  const { can, setPage } = usePlatform();
   const t = useMessages(EXPLORER_MESSAGES);
   const keys = usePageKeys();
+  const detailRetry = useInvestigationDetailRetry();
   const remove = useMenuAction(evidenceRemove);
   const [notice, setNotice] = useState<MessageRef | null>(null);
   const [round, setRound] = useState(false);
   const [knowledge, setKnowledge] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const block = roundHandoffBlock(investigation);
-  const knowledgeBlock = knowledgeHandoffBlock(investigation);
-  return <DetailDrawer title={t('basketTitle')} subtitle={t('basketSubtitle', { count: investigation.evidence.length })} onClose={onClose} tabs={[{ id: 'basket', label: t('evidenceLocation'), content: <div className="flex flex-col gap-4 break-keep text-sm">
+  const knowledgeBlock = can(evidenceHandoff.permission) ? knowledgeHandoffBlock(investigation) : 'handoffNoPermission';
+  return <DetailDrawer title={t('basketTitle')} subtitle={t('basketSubtitle', { count: investigation.evidence.length, max: EVIDENCE_REFS_MAX })} onClose={onClose} tabs={[{ id: 'basket', label: t('evidenceLocation'), content: <div className="flex flex-col gap-4 break-keep text-sm">
     <p className="text-xs text-text-secondary">{t('handoffConfirmNotice')}</p>
     <DropdownMenu><DropdownMenuTrigger asChild><Button ref={trigger} variant="secondary" size="toolbar">{t('handoffButton')}</Button></DropdownMenuTrigger><DropdownMenuContent align="start" side="bottom" className="min-w-64"><DropdownMenuGroup>
       <DropdownMenuItem disabled={block !== null} onSelect={() => setRound(true)}>{block ? t('handoffRoundBlocked', { reason: t(block) }) : t('handoffRound')}</DropdownMenuItem><DropdownMenuItem disabled={knowledgeBlock !== null} onSelect={() => setKnowledge(true)}>{knowledgeBlock ? t('handoffKnowledgeBlocked', { reason: t(knowledgeBlock) }) : t('handoffKnowledge')}</DropdownMenuItem><DropdownMenuItem disabled>{t('handoffDefectUnavailable')}</DropdownMenuItem>
     </DropdownMenuGroup></DropdownMenuContent></DropdownMenu>
     {round && <RoundHandoffDialog investigation={investigation} onOpenChange={open => { if (!open) setRound(false); }} onDone={message => { setRound(false); setNotice(message); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />}
-    {knowledge && <KnowledgeHandoffDialog investigation={investigation} onClose={() => setKnowledge(false)} onDone={message => { setKnowledge(false); setNotice(message); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />}
+    {knowledge && knowledgeBlock !== 'handoffNoPermission' && <KnowledgeHandoffDialog investigation={investigation} onSourceDenied={onDenied} onClose={() => setKnowledge(false)} onDone={message => { setKnowledge(false); setNotice(message); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />}
     {investigation.evidence.length === 0 && <p className="text-text-secondary">{t('basketEmpty')}</p>}
     {investigation.evidence.map(({ ref, state }) => <div key={`${ref.fileRef}:${ref.line}`} className="flex items-start gap-2">
       <div className="min-w-0 flex-1"><Button variant="link" size="sm" disabled={state.code === 'no_access'} onClick={() => { const file = investigation.sampleSet?.files.find(f => f.fileRef === ref.fileRef); if (file) setPage({ [keys.focus]: `${file.order}:${ref.line}`, [keys.drawer]: 'record' }); }}>{ref.fileRef}:{ref.line}</Button>
         <p className="text-xs text-text-secondary">{t('fileHash')}</p><p className="t-mono break-all">{ref.fileSha256}</p>{ref.note && <p>{ref.note}</p>}{state.code === 'no_access' && <p className="text-xs text-text-secondary">{t('sourceNoAccess', { reason: state.reason })}</p>}</div>
-      <Button variant="ghost" size="toolbar" disabled={!investigation.canInvestigate || investigation.status !== 'open' || remove.pending} onClick={() => { void remove.run({ id: investigation.id, ref: { fileRef: ref.fileRef, line: ref.line } }, { expectedVersion: investigation.version }).then(r => { if (r.outcome === 'ok' && r.version) onVersion?.(r.version); setNotice(msg(r.outcome === 'ok' ? 'evidenceRemoved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'evidenceRemoveUnknown' : 'evidenceRemoveFailed')); }).catch(() => undefined); }}>{t('removeEvidence')}</Button>
+      <Button variant="ghost" size="toolbar" disabled={!!detailRetry || !investigation.canInvestigate || investigation.status !== 'open' || remove.pending} onClick={() => { void remove.run({ id: investigation.id, ref: { fileRef: ref.fileRef, line: ref.line } }, { expectedVersion: investigation.version }).then(r => { if (r.outcome === 'ok' && r.version) onVersion?.(r.version); setNotice(msg(r.outcome === 'ok' ? 'evidenceRemoved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'evidenceRemoveUnknown' : 'evidenceRemoveFailed')); }).catch(() => undefined); }}>{t('removeEvidence')}</Button>
     </div>)}<p role="status" className="text-xs text-text-secondary">{notice ? t(notice.key, notice.params) : ''}</p>
   </div> }]} />;
 }
@@ -215,13 +221,18 @@ export function RoundStartButton({ action, location, focus }: { action: RoundSta
   </div>;
 }
 
-export function RecordDrawer({ investigation, set, selection, blocked, embedded = false, roundStart, onDenied, onClose, onVersion }: { onVersion?: (version: string) => void; blocked: boolean; embedded?: boolean; roundStart?: RoundStartController; onDenied: () => void; investigation: Investigation; set: SampleSet; selection: { fileRef: string; line: number }; onClose: () => void }) {
+export function RecordDrawer({ investigation, set, selection, blocked, embedded = false, roundStart, onDenied, onClose, onVersion, writeVersion = investigation.version, refreshDetail, detailRefreshing }: { writeVersion?: string; refreshDetail?: () => void; detailRefreshing?: boolean; onVersion?: (version: string) => void; blocked: boolean; embedded?: boolean; roundStart?: RoundStartController; onDenied: () => void; investigation: Investigation; set: SampleSet; selection: { fileRef: string; line: number }; onClose: () => void }) {
   const t = useMessages(EXPLORER_MESSAGES);
+  const { can } = usePlatform();
+  const uid = useId();
   const location = { fileRef: selection.fileRef, line: selection.line }; // the read contracts reject unknown keys such as fileOrder
-  const windowRead = useSourceRead(windowEndpoint, { sourceOwner: set.sourceOwner, ...location, before: 3, after: 3, ...(investigation.roundId ? { roundId: investigation.roundId } : {}) });
-  const parsedRead = useSourceRead(parsedEndpoint, { sourceOwner: set.sourceOwner, ...location });
+  const windowRead = useSourceRead(windowEndpoint, { sourceOwner: set.sourceOwner, ...location, before: 3, after: 3, ...(investigation.roundId ? { roundId: investigation.roundId } : {}) }, !blocked);
+  const parsedRead = useSourceRead(parsedEndpoint, { sourceOwner: set.sourceOwner, ...location }, !blocked);
+  const detailRetry = useInvestigationDetailRetry();
   const add = useMenuAction(evidenceAdd);
   const [notice, setNotice] = useState<MessageRef | null>(null);
+  const [lineDraftOpen, setLineDraftOpen] = useState(false);
+  const writeLineButtonRef = useRef<HTMLButtonElement>(null);
   const windowOutcome = windowRead.cancelled ? null : windowRead.response;
   const parsedOutcome = parsedRead.cancelled ? null : parsedRead.response;
   const windowData = windowOutcome?.outcome === 'ok' ? windowOutcome.data : null;
@@ -232,14 +243,59 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   useEffect(() => { if (denied) onDenied(); }, [denied, onDenied]);
   const row = !denied && windowData && sourceReadable(windowData.state) ? windowData.rows.find(r => r.fileRef === selection.fileRef && r.line === selection.line) : null;
   const ref = evidenceFor(set, selection);
-  const already = investigation.evidence.some(e => e.ref.fileRef === selection.fileRef && e.ref.line === selection.line);
-  const writable = investigation.canInvestigate && investigation.status === 'open' && !!row && !!ref && !already && investigation.evidence.length < 100;
+  const held = investigation.evidence.find(e => e.ref.fileRef === selection.fileRef && e.ref.line === selection.line);
+  const draftRef = held?.ref ?? ref;
+  const full = investigation.evidence.length >= EVIDENCE_REFS_MAX;
+  const writable = investigation.canInvestigate && investigation.status === 'open' && !!row && !!ref && !held && !full;
+  let writeBlock: ExplorerMessageKey | null = null;
+  if (investigation.status !== 'open') writeBlock = 'handoffOnlyOpen';
+  else if (!can(evidenceHandoff.permission) || !investigation.handoff?.knowledgeDraft || (!held && (!can(evidenceAdd.permission) || !investigation.canInvestigate))) writeBlock = 'writeLineUnavailable';
+  else if (denied || held?.state.code === 'no_access') writeBlock = 'writeLineSourceUnavailable';
+  else if (windowRead.loading || parsedRead.loading) writeBlock = 'loadingSource';
+  else if (!row || !ref) writeBlock = 'writeLineSourceUnavailable';
+  else if (!held && full) writeBlock = 'writeLineBasketFull';
+
+  async function addLine(evidence: EvidenceRef) {
+    setNotice(null);
+    try {
+      const result = await add.run({ id: investigation.id, ref: evidence }, { expectedVersion: writeVersion });
+      if (result.outcome === 'ok' && result.version) {
+        onVersion?.(result.version);
+        setNotice(msg('evidenceAddedNotice'));
+        return;
+      }
+      let key: ExplorerMessageKey = 'evidenceAddFailed';
+      if (result.outcome === 'conflict') key = 'investigationConflict';
+      if (result.outcome === 'unknown') key = 'evidenceAddUnknown';
+      setNotice(msg(key));
+    } catch {
+      setNotice(msg('evidenceAddFailed'));
+    }
+  }
+
+  function focusWriteLineButton(event: Event) {
+    const target = writeLineButtonRef.current;
+    if (!target || !target.isConnected || target.disabled) return;
+    event.preventDefault();
+    target.focus();
+  }
+
+  function startDraft() {
+    if (writeBlock || !ref || add.pending) return;
+    setNotice(null);
+    if (lineDraftOpen) return;
+    refreshDetail?.();
+    setLineDraftOpen(true);
+  }
   const selectedFile = set.files.find(item => item.fileRef === selection.fileRef);
   const startFocus = selectedFile ? String(selectedFile.order) + ':' + selection.line : undefined;
   return <DetailDrawer id={`${selection.fileRef}:${selection.line}`} title={t('recordDetailTitle')} onClose={onClose} tabs={[{ id: 'record', label: t('recordDetailTitle'), content: <div className="flex flex-col gap-5 break-keep text-xs">
     <section className="flex flex-col gap-2"><h3 className="text-xs font-semibold text-text-secondary">{t('evidenceLocation')}</h3><p className="t-mono break-all">{selection.fileRef}:{selection.line}</p><p className="text-text-secondary">{t('fileHash')}</p><p className="t-mono break-all">{ref?.fileSha256}</p>
       {embedded && roundStart && <RoundStartButton action={roundStart} location="drawer" focus={startFocus} />}
-      {!embedded && <><Button variant="secondary" size="toolbar" disabled={!writable || add.pending} onClick={() => { if (!ref) return; void add.run({ id: investigation.id, ref }, { expectedVersion: investigation.version }).then(r => { if (r.outcome === 'ok' && r.version) onVersion?.(r.version); setNotice(msg(r.outcome === 'ok' ? 'evidenceAddedNotice' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'evidenceAddUnknown' : 'evidenceAddFailed')); }).catch(() => undefined); }}>{already ? t('evidenceAddedLabel') : t('addEvidenceButton')}</Button>
+      {!embedded && <><Button variant="secondary" size="toolbar" disabled={!!detailRetry || !writable || add.pending} onClick={() => { if (ref) void addLine(ref); }}>{held ? t('evidenceAddedLabel') : t('addEvidenceButton')}</Button>
+      <Button ref={writeLineButtonRef} variant="secondary" size="toolbar" disabled={writeBlock !== null || add.pending} aria-describedby={writeBlock ? `${uid}-line-draft` : undefined} onClick={startDraft}>{t('writeLineObservation')}</Button>
+      {writeBlock && <p id={`${uid}-line-draft`} className="text-text-secondary">{t(writeBlock)}</p>}
+      {lineDraftOpen && draftRef && investigation.handoff.knowledgeDraft && can(evidenceHandoff.permission) && <KnowledgeHandoffDialog lineDraft={{ ref: draftRef, held: held !== undefined }} detailRefreshing={detailRefreshing} sourceDenied={denied || held?.state.code === 'no_access'} onSourceDenied={onDenied} investigation={investigation} onClose={() => setLineDraftOpen(false)} onDone={(message, version) => { if (version) onVersion?.(version); setLineDraftOpen(false); setNotice(message); }} onCloseAutoFocus={focusWriteLineButton} />}
       {!investigation.canInvestigate && <p>{t('roundInvestigationPermission')}</p>}<p role="status">{notice ? t(notice.key, notice.params) : ''}</p></>}
     </section>
     {windowRead.loading || parsedRead.loading ? <div aria-busy="true"><Skeleton className="h-16" /><p>{t('loadingSource')}</p></div> : null}
@@ -265,6 +321,7 @@ export function ExportDialog({ open, onOpenChange, set, querySummary, onCloseAut
   const range = exportRange(Number(rows));
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={kt('close')} onCloseAutoFocus={onCloseAutoFocus}><DialogHeader><DialogTitle>{t('exportTitle')}</DialogTitle><DialogDescription>{t('exportDescription')}</DialogDescription></DialogHeader>
     <div className="flex flex-col gap-3 break-keep text-sm"><p>{[...set.files].sort((a, b) => a.order - b.order).map(f => f.fileRef).join(' → ')}</p><p>{querySummary}</p>
+      <InvestigationDetailRetryNotice />
       <Label htmlFor="explorer-export-rows">{t('exportRowsLabel')}</Label><Input id="explorer-export-rows" type="number" min={1} max={10000} value={rows} onChange={e => setRows(e.target.value)} aria-invalid={!range} />
       {!range && <p role="alert">{t('exportRowsError')}</p>}
       <Label htmlFor="explorer-export-format">{t('exportFormatLabel')}</Label><Select value={format} onValueChange={setFormat}><SelectTrigger id="explorer-export-format"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="csv">CSV</SelectItem><SelectItem value="jsonl">JSONL</SelectItem></SelectGroup></SelectContent></Select>
@@ -361,6 +418,7 @@ export function SampleDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 }
 
 function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; onOpenChange: (open: boolean) => void; identity: string }) {
+  const detailRetry = useInvestigationDetailRetry();
   const create = useMenuAction(investigationCreate);
   const { can, navigate, linkTo } = usePlatform();
   const { lang, t: kt } = useI18n();
@@ -480,6 +538,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     setError(Object.keys(mapped).length ? null : msg('createFailed'));
   }
   function submit() {
+    if (detailRetry) return;
     setManualOpen(true);
     if (again) { void again.run().then(result => settle(result, again.source)).catch(() => undefined); return; }
     const lines = text.trim() ? text.trim().split('\n') : [];
@@ -515,6 +574,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
   const fileErrorKeys = Object.keys(fieldErrors).filter(key => key.startsWith('file:'));
   const filesDescribedBy = [fieldErrors.files ? 'explorer-files-error' : '', ...fileErrorKeys.map(key => `explorer-files-line-${key.split(':')[1]}-${key.split(':')[2]}-error`)].filter(Boolean).join(' ') || undefined;
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={kt('close')}><DialogHeader><DialogTitle>{t('createInvestigation')}</DialogTitle><DialogDescription>{t('createInvestigationDescription')}</DialogDescription></DialogHeader>
+    <InvestigationDetailRetryNotice />
     <section aria-labelledby="explorer-recent-heading" className="grid gap-2">
       <h3 id="explorer-recent-heading" className="text-sm font-semibold">{t('recentSources')}</h3>
       {recentLoading && <p role="status" className="text-xs text-text-secondary">{t('recentSourcesLoading')}</p>}
@@ -538,6 +598,6 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     {fieldErrors.files && <p id="explorer-files-error" className="text-xs text-text-danger-label">{t(fieldErrors.files.key, fieldErrors.files.params)}</p>}
     {fileErrorKeys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(key => { const [, line, field] = key.split(':'); const ref = fieldErrors[key]!; return <p key={key} id={`explorer-files-line-${line}-${field}-error`} className="text-xs text-text-danger-label">{t('sampleFileLineError', { line, field: t(field === 'fileRef' ? 'fieldFileRef' : 'fieldSha256'), message: t(ref.key, ref.params) })}</p>; })}
     {error && <p role="alert" className="text-sm">{t(error.key, error.params)}</p>}{!can(investigationCreate.permission) && <p className="text-xs text-text-secondary">{t('roundInvestigationPermission')}</p>}
-    <DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{kt('cancel')}</Button><Button disabled={create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? t('roundInvestigationRetry') : t('createInvestigation')}</Button></DialogFooter>
+    <DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{kt('cancel')}</Button><Button disabled={!!detailRetry || create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? t('roundInvestigationRetry') : t('createInvestigation')}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

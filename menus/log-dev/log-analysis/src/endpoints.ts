@@ -7,6 +7,8 @@ export type SampleSet = { sourceOwner: string; files: { fileRef: string; order: 
 export type SourceQuery = { text?: string; logType?: string; module?: string; event?: string; context?: Record<string, string> };
 export type SourceRow = { fileRef: string; fileOrder: number; line: number; text: string; truncated: boolean; timestamp: string | null; timeReversal: boolean; synthetic: boolean };
 export type EvidenceRef = { fileRef: string; line: number; fileSha256: string; note?: string };
+/** Maximum stored evidence locations per investigation; pinned to server EVIDENCE_REFS_MAX by menu-source-row-drift.test.ts. */
+export const EVIDENCE_REFS_MAX = 100;
 export type SourceState = 'ok' | 'partial' | 'truncated' | 'unsupported' | 'permission_denied' | 'source_absent';
 export type SourceAnswer = { state: SourceState; reason: string | null; synthetic: boolean; label: string | null };
 export type RecordsPage = SourceAnswer & { rows: SourceRow[]; nextCursor: string | null; partial: boolean; truncated: boolean };
@@ -26,15 +28,18 @@ export const windowEndpoint = read<{ sourceOwner: string; fileRef: string; line:
 export const parsedEndpoint = read<{ sourceOwner: string; fileRef: string; line: number }, ParsedLine>('parsed', { sourceOwner: true, fileRef: true, line: true });
 export const periodsEndpoint = read<PagedRead, PeriodsPage>('periods', { sampleSet: true, query: true, cursor: true, limit: true });
 export type HandoffCheck = { state: 'ok' | 'source_forbidden' | 'source_unavailable'; refs: { fileRef: string; line: number; status: 'ok' | 'hash_mismatch' | 'unresolved' }[] };
+export type HandoffRoundModel = { roundModel: RoundDraftModel | null };
 export type HandoffDraft = { draftId: string; title: string; ownerLabel: string; status: string; evidenceCount: number; version: string; updatedAt: string };
 export type HandoffModel = { id: string; code: string; name: string; vendorName: string; active: boolean };
+export type RoundDraftModel = Pick<HandoffModel, 'id' | 'code' | 'name'>;
 export type HandoffSoftware = { id: string; versionLabel: string; name: string; active: boolean };
 const handoffRead = <P, T>(name: string, paramKeys: Record<keyof P & string, true>) => defineEndpoint<P, T>({ id: `logExplorer.${name}`, menuId: 'log-explorer', paramKeys, permission: HANDOFF_PERMISSION, requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false });
-export const handoffCheckEndpoint = handoffRead<{ investigationId: string }, HandoffCheck | null>('handoffCheck', { investigationId: true });
+export const handoffCheckEndpoint = handoffRead<{ investigationId: string; ref?: Pick<EvidenceRef, 'fileRef' | 'line'> }, HandoffCheck | null>('handoffCheck', { investigationId: true, ref: true });
+export const handoffRoundModelEndpoint = handoffRead<{ investigationId: string }, HandoffRoundModel>('handoffRoundModel', { investigationId: true });
 export const handoffDraftsEndpoint = handoffRead<Record<string, never>, { rows: HandoffDraft[] }>('handoffDrafts', {});
 export const handoffModelsEndpoint = handoffRead<{ q: string | null; page: number; pageSize: number }, { rows: HandoffModel[]; total: number }>('handoffModels', { q: true, page: true, pageSize: true });
 export const handoffSoftwareEndpoint = handoffRead<{ modelId: string }, HandoffSoftware[]>('handoffSoftware', { modelId: true });
-export const explorerEndpoints = [investigationsEndpoint, investigationDetailEndpoint, recordsEndpoint, windowEndpoint, parsedEndpoint, periodsEndpoint, handoffCheckEndpoint, handoffDraftsEndpoint, handoffModelsEndpoint, handoffSoftwareEndpoint] as const;
+export const explorerEndpoints = [investigationsEndpoint, investigationDetailEndpoint, recordsEndpoint, windowEndpoint, parsedEndpoint, periodsEndpoint, handoffCheckEndpoint, handoffRoundModelEndpoint, handoffDraftsEndpoint, handoffModelsEndpoint, handoffSoftwareEndpoint] as const;
 const write = <I, T>(name: string, inputKeys: Record<keyof I & string, true>, concurrency: 'none' | 'version', permission: typeof INVESTIGATE_PERMISSION | typeof HANDOFF_PERMISSION = INVESTIGATE_PERMISSION) => defineAction<I, T>({ id: `logExplorer.${name}`, menuId: 'log-explorer', inputKeys, permission, requiresScope: false, concurrency, invalidates: [investigationsEndpoint, investigationDetailEndpoint] });
 export type CreateInput = { title: string; origin: 'standalone'; sampleSet: SampleSet; roundId?: never } | { title: string; origin: 'round'; roundId: string; sampleSet?: never };
 export const investigationCreate = write<CreateInput, { id: string; version: string }>('investigationCreate', { title: true, origin: true, sampleSet: true, roundId: true }, 'none');
@@ -46,13 +51,13 @@ export type HandoffRef = Pick<EvidenceRef, 'fileRef' | 'line' | 'fileSha256'>;
 export type HandoffTarget = { kind: 'round'; roundId: string }
   | { kind: 'knowledgeDraft'; mode: 'create'; owner: { modelId: string } | { softwareId: string }; title: string; observation: string }
   | { kind: 'knowledgeDraft'; mode: 'append'; draftId: string; draftExpectedVersion: string };
-export type HandoffInput = { id: string; refs: HandoffRef[]; target: HandoffTarget };
+export type HandoffInput = { id: string; refs: HandoffRef[]; target: HandoffTarget; add?: HandoffRef };
 export type HandoffResult = { targetKind: 'round'; targetId: string; handedOff: number; alreadyAttached: number; byStatus: { match: number; hash_mismatch: number; unresolved: number } }
   | { targetKind: 'knowledgeDraft'; targetId: string; handedOff: number; draftVersion: string };
 export const evidenceHandoff = defineAction<HandoffInput, HandoffResult>({
   id: 'logExplorer.evidenceHandoff',
   menuId: 'log-explorer',
-  inputKeys: { id: true, refs: true, target: true },
+  inputKeys: { id: true, refs: true, target: true, add: true },
   permission: HANDOFF_PERMISSION,
   requiresScope: false,
   concurrency: 'version',

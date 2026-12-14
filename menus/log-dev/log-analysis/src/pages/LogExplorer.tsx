@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Info, PanelRight } from 'lucide-react';
-import { isAnswered, type ApiResponse, type PageResult } from '@ap/contracts';
-import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, type Lang, type PageProps } from '@ap/kernel';
+import { isAnswered, readQueryRecovery, type ApiResponse, type PageResult } from '@ap/contracts';
+import { errorGuidance, useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useScopeValidationId, type Lang, type PageProps } from '@ap/kernel';
 import { HeaderOverflowItem, OrderedIntervalTrack, OutcomeView, PageKeyWarning, Panel, PlatformDataTable, PlatformPage, RowAction, StateMessage, useHeaderOverflowDialog, usePageKeyRules, type PlatformColumn } from '@ap/components';
 import { Button, FormField, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, SearchInput, Skeleton, StatusBadge, Tabs, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
 import { investigationsEndpoint, investigationDetailEndpoint, investigationUpdate, isUuid, periodsEndpoint, recordsEndpoint, type Investigation, type InvestigationFilters, type SampleSet, type SourceRow } from '../endpoints';
@@ -10,6 +10,7 @@ import { BasketDrawer, ExportDialog, RecordDrawer, RoundStartButton, SampleDialo
 import { periodSelectionOf, queryFrom, selectionOf, sequenceData, sourceReadable } from './explorerModel';
 import { DEFAULT_PAGE_KEYS, PageKeysContext, type PageKeys } from './pageKeys';
 import { useSourceRead } from './useSourceRead';
+import { InvestigationDetailRetryContext, InvestigationDetailRetryNotice, useInvestigationDetailRetry } from './InvestigationDetailRetry';
 
 const FILTER_KEYS = ['logType', 'module', 'event', 'contextKey', 'contextValue', 'text'] as const;
 type FilterKey = typeof FILTER_KEYS[number];
@@ -43,17 +44,59 @@ function Loading({ onCancel }: { onCancel?: () => void }) {
   return <Panel><div aria-busy="true" className="flex flex-col gap-3"><p role="status" className="text-sm text-text-secondary">{kt('loading')}</p><Skeleton className="h-20" />{onCancel && <Button variant="secondary" size="toolbar" onClick={onCancel}>{t('cancelQuery')}</Button>}</div></Panel>;
 }
 export default function LogExplorer({ params }: PageProps) {
-  const { navigate, linkTo } = usePlatform();
+  const { navigate, linkTo, user, session, adapter, revision, global } = usePlatform();
+  const scopeValidation = useScopeValidationId();
   const t = useMessages(EXPLORER_MESSAGES);
-  const [sampleOpen, setSampleOpen] = useState(false);
+  const [sampleRequest, setSampleRequest] = useState<{ id: string | undefined; needsDetail: boolean } | null>(null);
   const list = useMenuQuery(investigationsEndpoint, { status: 'open', page: 0, pageSize: 200 });
   const recent = list.response;
   const recentRefusal = recent && !isAnswered(recent.outcome) ? recent : null;
   const id = params.investigationId ?? (recentRefusal ? undefined : recent?.data?.rows[0]?.id);
   const valid = id === undefined || isUuid(id);
-  const detail = useMenuQuery(investigationDetailEndpoint, { investigationId: id ?? '' }, !!id && valid);
-  const selected = detail.response;
-  const investigation = selected?.outcome === 'ok' ? selected.data : null;
+  const detail = useMenuQuery(investigationDetailEndpoint, { investigationId: id ?? '' }, { enabled: !!id && valid });
+  const { status: detailStatus, refetch: refetchDetail, response: selected } = detail;
+  const screenIdentity = JSON.stringify([user.id, revision, global.scopeId, scopeValidation]);
+  const current = selected?.outcome === 'ok' && selected.data && selected.data.id === id ? selected : null;
+  const [accepted, setAccepted] = useState({ screenIdentity, id, session, adapter, generation: 0, response: current });
+  const sameScreen = accepted.screenIdentity === screenIdentity && accepted.session === session && accepted.adapter === adapter;
+  const sameIdentity = sameScreen && accepted.id === id;
+  const generation = sameIdentity ? accepted.generation : accepted.generation + 1;
+  // The detail endpoint is Scope-independent. The screen still binds its held result and drafts to the active Scope.
+  // Match the last accepted response so a missing or refused row cannot reappear on a subsequent failure.
+  const prior = detail.previousResult?.response;
+  const transient = selected
+    && (selected.outcome === 'timeout' || (selected.outcome === 'error' && readQueryRecovery(selected.recovery)?.retryable === true))
+    && !errorGuidance(selected.message).blocked;
+  const retained = transient && sameIdentity && prior && prior === accepted.response ? prior : null;
+  const acceptedResponse = current ?? retained;
+  if (!sameIdentity || accepted.response !== acceptedResponse) {
+    setAccepted({ screenIdentity, id, session, adapter, generation, response: acceptedResponse });
+  }
+  const investigation = acceptedResponse?.data;
+  const retry = retained && selected ? {
+    // An explicit timeout is retryable for this detail read even when the adapter omits recovery metadata.
+    response: selected.outcome === 'timeout' ? { ...selected, recovery: { retryable: true } } : selected,
+    refetch: refetchDetail, refreshing: detailStatus === 'refreshing',
+  } : null;
+
+  const [refreshAfterCurrent, setRefreshAfterCurrent] = useState<number | null>(null);
+  const needsFollowUp = refreshAfterCurrent === generation && !!investigation;
+  if (refreshAfterCurrent !== null && !needsFollowUp) setRefreshAfterCurrent(null);
+  useEffect(() => {
+    if (!needsFollowUp || detailStatus !== 'done') return;
+    refetchDetail();
+    setRefreshAfterCurrent(null);
+  }, [detailStatus, needsFollowUp, refetchDetail]);
+  function refreshDetailOnDraftOpen() {
+    // A refresh already underway may have read the basket before the dialog was reopened.
+    if (detailStatus === 'refreshing') setRefreshAfterCurrent(generation);
+    else refetchDetail();
+  }
+
+  const sampleOpen = !!sampleRequest && sameScreen && (sampleRequest.id === undefined || sampleRequest.id === id)
+    && (!sampleRequest.needsDetail || !!investigation);
+  if (sampleRequest && !sampleOpen) setSampleRequest(null);
+  const setSampleOpen = (open: boolean) => setSampleRequest(open ? { id, needsDetail: !!investigation } : null);
   const create = <Button variant="secondary" size="toolbar" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button>;
   // One line with the tags and basket beside it (#2305): the select shrinks, the button never wraps.
   const picker = <div className="flex min-w-0 items-center gap-2 break-keep">
@@ -66,12 +109,12 @@ export default function LogExplorer({ params }: PageProps) {
   else if (selected && !isAnswered(selected.outcome)) detailState = <OutcomeView response={selected} onRetry={detail.refetch}>{() => null}</OutcomeView>;
   else if (!recentRefusal) detailState = <StateMessage icon={<Info className="size-4" aria-hidden />} title={id ? t('investigationNotFound') : t('noSavedInvestigations')} body={t('noInvestigationBody')} action={create} />;
   if (!valid) return <PlatformPage><StateMessage icon={<Info className="size-4" aria-hidden />} title={t('invalidInvestigationUrl')} /></PlatformPage>;
-  return <>
-    {investigation ? <InvestigationScreen key={investigation.id} investigation={investigation} picker={picker} /> : <PlatformPage layout="fill">
+  return <InvestigationDetailRetryContext.Provider value={retry}>
+    {investigation ? <InvestigationScreen key={generation} investigation={investigation} picker={picker} refreshDetail={refreshDetailOnDraftOpen} detailRefreshing={needsFollowUp || detailStatus === 'refreshing'} /> : <PlatformPage layout="fill">
       <div className="flex flex-col gap-3">{picker}{detailState}</div>
     </PlatformPage>}
     <SampleDialog open={sampleOpen} onOpenChange={setSampleOpen} />
-  </>;
+  </InvestigationDetailRetryContext.Provider>;
 }
 
 type FrameProps = { children: React.ReactNode };
@@ -80,8 +123,11 @@ type FrameProps = { children: React.ReactNode };
  * no saved-conditions write, no evidence basket, no add-to-basket; the conditions stay local. `frame` replaces the page frame when a host
  * already owns one.
  */
-export function InvestigationScreen({ investigation, picker, embedded = false, pageKeys = DEFAULT_PAGE_KEYS, frame }: { investigation: Investigation; picker: React.ReactNode; embedded?: boolean; pageKeys?: PageKeys; frame?: (props: FrameProps) => React.ReactNode }) {
-  const { pageParam, setPage } = usePlatform();
+export function InvestigationScreen({ investigation, picker, embedded = false, pageKeys = DEFAULT_PAGE_KEYS, frame, refreshDetail, detailRefreshing }: { investigation: Investigation; picker: React.ReactNode; embedded?: boolean; pageKeys?: PageKeys; frame?: (props: FrameProps) => React.ReactNode; refreshDetail?: () => void; detailRefreshing?: boolean }) {
+  const { pageParam, setPage, user, revision, global } = usePlatform();
+  const scopeValidation = useScopeValidationId();
+  const detailRetry = useInvestigationDetailRetry();
+  const drawerIdentity = JSON.stringify([investigation.id, user.id, revision, global.scopeId, scopeValidation, investigation.canInvestigate, investigation.handoff?.knowledgeDraft]);
   const { lang, t: kt } = useI18n();
   const t = useMessages(EXPLORER_MESSAGES);
   const set = investigation.sampleSet;
@@ -91,9 +137,10 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   const focus = pageParam(pageKeys.focus);
   const drawer = pageParam(pageKeys.drawer);
   const urlFilterValues = Object.fromEntries(FILTER_KEYS.map(key => [key, pageParam(pageKeys[key])])) as Record<FilterKey, string | null>;
-  const [writeVersion, setWriteVersion] = useState({ source: investigation.version, current: investigation.version });
-  if (writeVersion.source !== investigation.version) setWriteVersion({ source: investigation.version, current: investigation.version });
-  const currentInvestigation = { ...investigation, version: writeVersion.source === investigation.version ? writeVersion.current : investigation.version };
+  const writeIdentity = JSON.stringify([drawerIdentity, investigation.version]);
+  const [writeVersion, setWriteVersion] = useState({ source: writeIdentity, current: investigation.version });
+  if (writeVersion.source !== writeIdentity) setWriteVersion({ source: writeIdentity, current: investigation.version });
+  const currentInvestigation = { ...investigation, version: writeVersion.source === writeIdentity ? writeVersion.current : investigation.version };
   const acceptVersion = (version: string) => setWriteVersion(v => ({ ...v, current: version }));
   const savedKey = JSON.stringify(investigation.filters);
   const seedFilters = () => {
@@ -112,8 +159,26 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
     }
     return { draft, applied };
   };
-  const [filters, setFilters] = useState(() => ({ savedKey, ...seedFilters() }));
-  if (filters.savedKey !== savedKey) setFilters({ savedKey, ...seedFilters() });
+  const detailRetained = detailRetry !== null;
+  const conditionsBlocked = detailRefreshing || detailRetained;
+  const [filters, setFilters] = useState(() => ({ savedKey, detailRetained, ...seedFilters() }));
+  if (filters.savedKey !== savedKey) {
+    const next = seedFilters();
+    if (filters.detailRetained) {
+      // Rebase pending edits on the accepted investigation, keeping the two parts of a Context filter together.
+      const edited = (key: FilterKey) => !Object.is(filters.draft[key], filters.applied[key]);
+      const editedContext = edited('contextKey') || edited('contextValue');
+      for (const key of FILTER_KEYS) {
+        if (!(edited(key) || (editedContext && (key === 'contextKey' || key === 'contextValue')))) continue;
+        const value = filters.draft[key];
+        if (value === undefined) delete next.draft[key];
+        else next.draft[key] = value;
+      }
+    }
+    setFilters({ savedKey, detailRetained, ...next });
+  } else if (filters.detailRetained !== detailRetained) {
+    setFilters({ ...filters, detailRetained });
+  }
   const query = queryFrom(filters.applied);
   const filterKey = JSON.stringify(query);
   const [paging, setPaging] = useState<{ key: string; cursors: (string | null)[]; index: number }>({ key: filterKey, cursors: [null], index: 0 });
@@ -122,10 +187,14 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   const [periodPaging, setPeriodPaging] = useState<{ key: string; cursors: (string | null)[]; index: number }>({ key: filterKey, cursors: [null], index: 0 });
   if (periodPaging.key !== filterKey) setPeriodPaging({ key: filterKey, cursors: [null], index: 0 });
   const periodCursor = periodPaging.key === filterKey ? periodPaging.cursors[periodPaging.index] ?? null : null;
-  const records = useSourceRead(recordsEndpoint, { sampleSet: set!, query, cursor, limit: 200 }, !!set && !keys.invalid && tab === 'raw');
-  const periods = useSourceRead(periodsEndpoint, { sampleSet: set!, query, cursor: periodCursor, limit: 200 }, !!set && !keys.invalid && tab === 'sequence');
+  const [accessDenied, setAccessDenied] = useState(false);
+  const records = useSourceRead(recordsEndpoint, { sampleSet: set!, query, cursor, limit: 200 }, !!set && !keys.invalid && tab === 'raw' && !accessDenied);
+  const periods = useSourceRead(periodsEndpoint, { sampleSet: set!, query, cursor: periodCursor, limit: 200 }, !!set && !keys.invalid && tab === 'sequence' && !accessDenied);
   const update = useMenuAction(investigationUpdate);
-  const [writeNotice, setWriteNotice] = useState<MessageRef | null>(null);
+  const [noticeState, setNoticeState] = useState<{ source: string; notice: MessageRef | null }>({ source: drawerIdentity, notice: null });
+  if (noticeState.source !== drawerIdentity) setNoticeState({ source: drawerIdentity, notice: null });
+  const writeNotice = noticeState.source === drawerIdentity ? noticeState.notice : null;
+  const setWriteNotice = (notice: MessageRef | null) => setNoticeState({ source: drawerIdentity, notice });
   const [filterOpen, setFilterOpen] = useState(false);
   const firstFilterRef = useRef<HTMLInputElement>(null);
   const narrow = useSyncExternalStore(subscribeNarrow, narrowSnapshot, () => false);
@@ -146,7 +215,6 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   }, [compactColumns, drawerOpen, lang, t]);
   const data = records.response?.data;
   const periodData = periods.response?.data;
-  const [accessDenied, setAccessDenied] = useState(false);
   if ((data?.state === 'permission_denied' || periodData?.state === 'permission_denied') && !accessDenied) setAccessDenied(true);
   const synthetic = (tab === 'raw' ? data : periodData)?.synthetic;
   const active = tab === 'raw' ? records : periods;
@@ -154,7 +222,7 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   const pending = JSON.stringify(filters.draft) !== JSON.stringify(filters.applied);
   const filterAddress = (values: InvestigationFilters) => Object.fromEntries(FILTER_KEYS.map(key => [pageKeys[key], typeof values[key] === 'string' && values[key] !== '' ? values[key] : null]));
   const applyFilters = () => {
-    if (contextInvalid) return;
+    if (conditionsBlocked || contextInvalid) return;
     setFilters(f => ({ ...f, applied: f.draft }));
     setPage(filterAddress(filters.draft));
     setFilterOpen(false);
@@ -193,24 +261,36 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
         if (event.key === 'Enter') { event.preventDefault(); applyFilters(); }
       }}>
         {FILTER_BAR_KEYS.map((key, index) => <FormField key={key} id={`log-explorer-${key}`} label={t(FILTER_LABEL_KEY[key])}>
-          {control => <Input {...control} ref={index === 0 ? firstFilterRef : undefined} data-testid={key} maxLength={FILTER_MAX_LENGTH[key]} value={String(filters.draft[key] ?? '')} onChange={event => { const value = event.currentTarget.value.slice(0, FILTER_MAX_LENGTH[key]); setFilters(f => ({ ...f, draft: { ...f.draft, [key]: value } })); }} />}
+          {control => <Input {...control} ref={index === 0 ? firstFilterRef : undefined} data-testid={key} disabled={conditionsBlocked} maxLength={FILTER_MAX_LENGTH[key]} value={String(filters.draft[key] ?? '')} onChange={event => { const value = event.currentTarget.value.slice(0, FILTER_MAX_LENGTH[key]); setFilters(f => ({ ...f, draft: { ...f.draft, [key]: value } })); }} />}
         </FormField>)}
         <p className="text-xs text-text-secondary">{t('periodRangeUnsupported')}</p>
         {contextInvalid && <p role="alert" className="text-xs text-text-danger-label">{t('contextPairRequired')}</p>}
         <div className="flex flex-wrap justify-end gap-2 border-t border-border-subtle pt-3">
-          <Button size="toolbar" disabled={!pending || contextInvalid} onClick={applyFilters}>{t('apply')}</Button>
-          <Button variant="ghost" size="toolbar" onClick={clearFilters}>{t('reset')}</Button>
-          {!embedded && <Button variant="secondary" size="toolbar" disabled={update.pending || !investigation.canInvestigate || investigation.status !== 'open' || pending || contextInvalid} onClick={() => { void update.run({ id: investigation.id, filters: filters.applied }, { expectedVersion: currentInvestigation.version }).then(r => { if (r.outcome === 'ok' && r.version) acceptVersion(r.version); setWriteNotice(msg(r.outcome === 'ok' ? 'conditionsSaved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'saveOutcomeUnknown' : 'conditionsSaveFailed')); }).catch(() => undefined); }}>{t('saveConditions')}</Button>}
+          <Button size="toolbar" disabled={conditionsBlocked || !pending || contextInvalid} onClick={applyFilters}>{t('apply')}</Button>
+          <Button variant="ghost" size="toolbar" disabled={conditionsBlocked} onClick={clearFilters}>{t('reset')}</Button>
+          {!embedded && <Button variant="secondary" size="toolbar" disabled={conditionsBlocked || update.pending || !investigation.canInvestigate || investigation.status !== 'open' || pending || contextInvalid} onClick={() => { void update.run({ id: investigation.id, filters: filters.applied }, { expectedVersion: currentInvestigation.version }).then(r => { if (r.outcome === 'ok' && r.version) acceptVersion(r.version); setWriteNotice(msg(r.outcome === 'ok' ? 'conditionsSaved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'saveOutcomeUnknown' : 'conditionsSaveFailed')); }).catch(() => undefined); }}>{t('saveConditions')}</Button>}
         </div>
       </div>
     </PopoverContent>
   </Popover>;
+  const summarySearch = <fieldset disabled={conditionsBlocked} className="min-w-0">
+    <SearchInput placeholder={t('searchSummaryPlaceholder')} value={String(filters.draft.text ?? '')} onValueChange={text => {
+      if (conditionsBlocked) return;
+      setFilters(f => ({ ...f, draft: { ...f.draft, text: text.slice(0, FILTER_MAX_LENGTH.text) } }));
+    }} onCommit={() => {
+      if (conditionsBlocked) return;
+      const text = String(filters.draft.text ?? '');
+      setFilters(f => ({ ...f, applied: { ...f.applied, text } }));
+      setPage({ [pageKeys.text]: text || null });
+    }} />
+  </fieldset>;
   const rawCount = data?.rows.length ?? 0;
   const periodCount = periodData?.rows.length ?? 0;
   const fileCount = set?.files.length ?? 0;
   const inner = (
     <div className="flex min-h-0 flex-1 flex-col gap-3 break-keep">
       <div className="flex min-w-0 shrink-0 flex-nowrap items-center gap-2">{picker}{conditions}{synthetic && <StatusBadge tone="info">{t('syntheticData')}</StatusBadge>}{embedded && <RoundStartButton action={roundStart} location="toolbar" />}{!embedded && <Button variant="secondary" size="toolbar" className="shrink-0 whitespace-nowrap" onClick={() => setPage({ [pageKeys.drawer]: 'basket' })}>{t('evidenceBasketCount', { count: investigation.evidence.length })}</Button>}</div>
+      <InvestigationDetailRetryNotice />
       {writeNotice && <p role="status" className="text-xs text-text-secondary">{t(writeNotice.key, writeNotice.params)}</p>}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : !set ? <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('sourceAbsentTitle')} body={t('roundSampleUnavailable')} /> : <>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2"><Tabs value={tab} onValueChange={value => setPage({ [pageKeys.tab]: value })}><TabsList aria-label={t('logViewTabsAria')}><TabsTrigger value="raw">{t('tabSource')}</TabsTrigger><TabsTrigger value="sequence">{t('tabSequence')}</TabsTrigger></TabsList></Tabs>{selection && <span className="text-xs text-text-secondary">{t('selectedLocation', { location: `${selection.fileRef}:${selection.line}` })}</span>}</div>
@@ -219,13 +299,13 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
           {accessDenied && <Button variant="secondary" size="toolbar" onClick={() => { closeDrawer(); setAccessDenied(false); records.retry(); periods.retry(); }}>{t('recheckAccess')}</Button>}
           {tab === 'raw' && !accessDenied && data && sourceReadable(data.state) && <>
             {/* The read range is the table's result line and the keyset cursor buttons its footer (#2305). */}
-            <div className="flex min-h-0 flex-1 flex-col"><PlatformDataTable<SourceRow> fill externalPagination={{ summary: <span className="whitespace-normal">{t(rawCount === 1 ? 'rawRangeSummaryOne' : 'rawRangeSummary', { count: rawCount })}</span>, controls: <><Button variant="secondary" size="toolbar" disabled={paging.index === 0} onClick={() => setPaging(p => ({ ...p, index: p.index - 1 }))}>{t('previousRange')}</Button><Button variant="secondary" size="toolbar" disabled={!data.nextCursor} onClick={() => { if (data.nextCursor) setPaging(p => ({ ...p, cursors: [...p.cursors.slice(0, p.index + 1), data.nextCursor], index: p.index + 1 })); }}>{t('nextRange')}</Button></> }} search={<SearchInput placeholder={t('searchSummaryPlaceholder')} value={String(filters.draft.text ?? '')} onValueChange={text => setFilters(f => ({ ...f, draft: { ...f.draft, text: text.slice(0, FILTER_MAX_LENGTH.text) } }))} onCommit={() => { const text = String(filters.draft.text ?? ''); setFilters(f => ({ ...f, applied: { ...f.applied, text } })); setPage({ [pageKeys.text]: text || null }); }} />} title={t('sourceEventListTitle')} ariaLabel={t('sourceEventListTitle')} columns={columns} getRowId={r => `${r.fileOrder}:${r.line}`} preferenceKey="log-explorer-records:v1" pageSize={200} filterKey={JSON.stringify([filterKey, cursor, records.response?.correlationId])} activeRowId={focus} loadPage={async (): Promise<ApiResponse<PageResult<SourceRow>>> => ({ outcome: 'ok', data: { rows: data.rows, total: data.rows.length }, assessments: [], trust: null, correlationId: records.response?.correlationId ?? 'source' })} rowAction={row => <RowAction compact icon={PanelRight} label={t('rowDetailAria', { location: `${row.fileRef}:${row.line}` })} text={t('rowDetailText')} onClick={() => setPage({ [pageKeys.focus]: `${row.fileOrder}:${row.line}`, [pageKeys.drawer]: 'record' })} />} /></div>
+            <div className="flex min-h-0 flex-1 flex-col"><PlatformDataTable<SourceRow> fill externalPagination={{ summary: <span className="whitespace-normal">{t(rawCount === 1 ? 'rawRangeSummaryOne' : 'rawRangeSummary', { count: rawCount })}</span>, controls: <><Button variant="secondary" size="toolbar" disabled={paging.index === 0} onClick={() => setPaging(p => ({ ...p, index: p.index - 1 }))}>{t('previousRange')}</Button><Button variant="secondary" size="toolbar" disabled={!data.nextCursor} onClick={() => { if (data.nextCursor) setPaging(p => ({ ...p, cursors: [...p.cursors.slice(0, p.index + 1), data.nextCursor], index: p.index + 1 })); }}>{t('nextRange')}</Button></> }} search={summarySearch} title={t('sourceEventListTitle')} ariaLabel={t('sourceEventListTitle')} columns={columns} getRowId={r => `${r.fileOrder}:${r.line}`} preferenceKey="log-explorer-records:v1" pageSize={200} filterKey={JSON.stringify([filterKey, cursor, records.response?.correlationId])} activeRowId={focus} loadPage={async (): Promise<ApiResponse<PageResult<SourceRow>>> => ({ outcome: 'ok', data: { rows: data.rows, total: data.rows.length }, assessments: [], trust: null, correlationId: records.response?.correlationId ?? 'source' })} rowAction={row => <RowAction compact icon={PanelRight} label={t('rowDetailAria', { location: `${row.fileRef}:${row.line}` })} text={t('rowDetailText')} onClick={() => setPage({ [pageKeys.focus]: `${row.fileOrder}:${row.line}`, [pageKeys.drawer]: 'record' })} />} /></div>
           </>}
           {tab === 'sequence' && !accessDenied && track && periodData && <><div className="flex shrink-0 items-center justify-between gap-2 text-xs text-text-secondary"><span>{t(periodCount === 1 ? 'periodRangeSummaryOne' : 'periodRangeSummary', { count: periodCount })}</span><div className="flex gap-2"><Button variant="ghost" size="toolbar" disabled={periodPaging.index === 0} onClick={() => setPeriodPaging(p => ({ ...p, index: p.index - 1 }))}>{t('previousPeriodRange')}</Button><Button variant="ghost" size="toolbar" disabled={!periodData.nextCursor} onClick={() => { if (periodData.nextCursor) setPeriodPaging(p => ({ ...p, cursors: [...p.cursors.slice(0, p.index + 1), periodData.nextCursor], index: p.index + 1 })); }}>{t('nextPeriodRange')}</Button></div></div><OrderedIntervalTrack ariaLabel={t('tabSequence')} description={t('sequenceDescription')} {...track} height={Math.min(288, track.lanes.length * 28 + 56)} states={sequenceStates} axisLabel={t('sequenceAxisLabel')} selectedId={set ? periodSelectionOf(set, periodData.rows, focus) : null} onSelect={item => setPage({ [pageKeys.focus]: item?.id ?? null, [pageKeys.drawer]: item ? 'record' : null })} state={!sourceReadable(periodData.state) ? { kind: periodData.state === 'permission_denied' ? 'forbidden' : 'unsupported', title: t('sequenceUnsupportedTitle'), body: t('sequenceUnsupportedBody') } : periodData.nextCursor || periodData.state === 'partial' ? { kind: 'partial', title: t('sequencePartialTitle') } : undefined} /></>}
         </>}
       </>}
-      {!keys.invalid && !embedded && drawer === 'basket' && <BasketDrawer onVersion={acceptVersion} investigation={currentInvestigation} onClose={closeDrawer} />}
-      {!keys.invalid && (embedded || drawer !== 'basket') && selection && set && <RecordDrawer onVersion={acceptVersion} embedded={embedded} roundStart={roundStart} key={`${selection.fileRef}:${selection.line}`} investigation={currentInvestigation} blocked={accessDenied} onDenied={() => setAccessDenied(true)} set={set} selection={selection} onClose={closeDrawer} />}
+      {!keys.invalid && !embedded && drawer === 'basket' && <BasketDrawer key={drawerIdentity} onVersion={acceptVersion} onDenied={() => setAccessDenied(true)} investigation={currentInvestigation} onClose={closeDrawer} />}
+      {!keys.invalid && (embedded || drawer !== 'basket') && selection && set && <RecordDrawer onVersion={acceptVersion} embedded={embedded} roundStart={roundStart} key={JSON.stringify([drawerIdentity, selection.fileRef, selection.line])} investigation={investigation} writeVersion={currentInvestigation.version} refreshDetail={refreshDetail} detailRefreshing={detailRefreshing} blocked={accessDenied} onDenied={() => setAccessDenied(true)} set={set} selection={selection} onClose={closeDrawer} />}
     </div>
   );
   const framed = frame ? frame({ children: inner }) : <PlatformPage layout="fill" description={set ? t(fileCount === 1 ? 'pageDescriptionOne' : 'pageDescription', { count: fileCount }) : undefined} secondaryActions={set && <ExportEntry set={set} summary={summary} />}>{inner}</PlatformPage>;

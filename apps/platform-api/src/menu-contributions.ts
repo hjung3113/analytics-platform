@@ -52,6 +52,7 @@ export function builtInMenuContributions(deps: BuiltInMenuDependencies): readonl
         knowledgeLookup,
         sourceReadPort,
         sourceOwnerAccess,
+        tokenIsActive: deps.tokenIsActive,
         ...(deps.handoffSourceTotalMs !== undefined ? { sourceTotalMs: deps.handoffSourceTotalMs } : {}),
       },
     }),
