@@ -22,6 +22,7 @@
     "sdk:api": "node tooling/sdk/sdk-api-snapshot.mjs",
     "check:lazy-chunks": "node tooling/scripts/check-lazy-chunks.mjs",
     "quality:report": "node tooling/scripts/quality-report.mjs",
+    "test:proof": "node tooling/scripts/test-proof.mjs",
     "gen:menu": "node tooling/gen-menu/src/cli.ts",
     "gen:platform-systems": "pnpm --filter @ap/platform-web run gen:platform-systems",
     "lint": "turbo run lint",

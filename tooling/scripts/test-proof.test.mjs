@@ -1,0 +1,260 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { judge, scan } from './test-proof.mjs';
+
+const cli = fileURLToPath(new URL('./test-proof.mjs', import.meta.url));
+const repo = resolve(dirname(cli), '../..');
+const file = 'case.test.js';
+const name = 'suite > boundary';
+const selection = { file, name, expect: 'expected +0 to be 1' };
+const assertion = 'AssertionError: expected +0 to be 1\n    at case.test.js:1:1';
+
+function report(status, message = '', failures = []) {
+  const assertionResults = status ? [{ fullName: name, status, failureMessages: failures }] : [];
+  return { testResults: [{ name: file, message, assertionResults }] };
+}
+
+test('red distinguishes a regression from passes, unrelated failures, load errors and skipped or missing tests', () => {
+  const cases = [
+    [report('failed', '', [assertion]), 'red'],
+    [report('passed'), 'passed'],
+    [report('failed', '', ['AssertionError: other assertion']), 'wrong-message'],
+    [report(null, 'expected +0 to be 1'), 'suite-error'],
+    [report('failed', '', ['SyntaxError: expected +0 to be 1']), 'suite-error'],
+    [report('failed', 'setup crashed', [assertion]), 'suite-error'],
+    [report('skipped'), 'skipped'],
+    [report(null), 'missing'],
+    [{ testResults: [] }, 'missing'],
+  ];
+  for (const [input, expected] of cases) assert.equal(judge(input, selection, 'red').status, expected);
+});
+
+test('only an assertion kills a fault and empty results never prove it', () => {
+  assert.equal(judge(report('failed', '', [assertion]), selection, 'fault').status, 'killed');
+  assert.equal(judge(report('passed'), selection, 'fault').status, 'passed');
+  assert.equal(judge(report(null, 'SyntaxError: Unexpected token'), selection, 'fault').status, 'suite-error');
+  assert.equal(judge(report('failed', '', ['TypeError: x is not a function']), selection, 'fault').status, 'runtime-error');
+  assert.equal(judge({ testResults: [] }, selection, 'fault').status, 'missing');
+  assert.equal(judge({ testResults: [] }, selection, 'green').status, 'missing');
+});
+
+test('screen assertions count: Testing Library queries and colored jest-dom matchers', () => {
+  const query = 'TestingLibraryElementError: Unable to find an element with the text: 저장\n    at case.test.js:1:1';
+  const matcher = 'Error: \u001b[2mexpect(\u001b[22m\u001b[31melement\u001b[39m\u001b[2m).toBeVisible()\u001b[22m\n    at case.test.js:1:1';
+  for (const message of [query, matcher]) assert.equal(judge(report('failed', '', [message]), selection, 'fault').status, 'killed');
+  assert.equal(judge(report('failed', '', [matcher]), { ...selection, expect: 'expect(element).toBeVisible()' }, 'red').status, 'red');
+  assert.equal(judge(report('failed', '', ['Error: expected by the product']), selection, 'fault').status, 'runtime-error');
+});
+
+test('full names identify one test and errors include the available names', () => {
+  const input = report('passed');
+  input.testResults[0].assertionResults.push({ fullName: 'suite second', status: 'passed' });
+  assert.deepEqual(judge(input, { ...selection, name: 'boundary' }, 'green').candidates, [name, 'suite second']);
+  input.testResults[0].assertionResults.push({ fullName: name, status: 'skipped' });
+  assert.equal(judge(input, selection, 'green').status, 'ambiguous');
+});
+
+test('finds hoisted, dynamic and partial mocks, lists spies and follows support imports', () => {
+  const source = `
+    import { helper } from './test-support.js';
+    export { other } from './__fixtures__/other.js';
+    // vi.mock('./comment.js');
+    const sample = "vi.mock('./string.js')";
+    vi.mock(import('@ap/fixture'), async importOriginal => ({ ...await importOriginal() }));
+    vi.doMock ('./local.js', () => ({}));
+    vi.spyOn(document, 'activeElement');
+  `;
+  assert.deepEqual(scan(source), {
+    imports: ['./test-support.js', './__fixtures__/other.js'],
+    mocks: ['@ap/fixture', './local.js'],
+    spies: ['document, \'activeElement\''],
+  });
+});
+
+function fixture(t) {
+  const scratch = mkdtempSync(join(tmpdir(), 'test-proof-fixture-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const root = join(scratch, 'caller');
+  mkdirSync(root);
+  const put = (path, text) => {
+    const target = join(root, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  };
+  const git = (args, input) => execFileSync('git', args, { cwd: root, input, encoding: 'utf8' }).trim();
+  git(['init', '-q']);
+  const snapshot = {
+    'package.json': '{"type":"module","workspaces":["modules/*"]}',
+    'pnpm-lock.yaml': 'fixture',
+    'modules/fixture/package.json': '{"name":"@ap/fixture","type":"module","exports":"./value.js"}',
+    'modules/fixture/value.js': 'export const value = 0;\n',
+  };
+  for (const [path, text] of Object.entries(snapshot)) {
+    const oid = git(['hash-object', '-w', '--stdin'], text);
+    git(['update-index', '--add', '--cacheinfo', `100644,${oid},${path}`]);
+    put(path, text);
+  }
+  const tree = git(['write-tree']);
+  const before = git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit-tree', tree], 'before');
+  git(['update-ref', 'HEAD', before]);
+  put('.gitignore', 'node_modules/\n');
+  put('modules/fixture/value.js', 'export const value = 1;\n');
+  put('test-support.js', 'export const expected = 1;\n');
+  put(file, `
+    import { describe, expect, it } from 'vitest';
+    import { value } from '@ap/fixture';
+    import { expected } from './test-support.js';
+    describe('suite', () => {
+      it('boundary', () => expect(value).toBe(expected));
+      it('unselected', () => { throw Error('this test must be filtered'); });
+    });
+  `);
+  put('wrong-case.test.js', 'throw Error("this file must be filtered");');
+  mkdirSync(join(root, 'node_modules/@ap'), { recursive: true });
+  symlinkSync('../../modules/fixture', join(root, 'node_modules/@ap/fixture'));
+  const mutation = { file: 'modules/fixture/value.js', find: 'value = 1', replace: 'value = 0', breaks: '경계값' };
+  const spec = { before, tests: [selection], faults: [mutation] };
+  const temporary = join(scratch, 'runs');
+  mkdirSync(temporary);
+  function run(options = spec, flags = [], signal) {
+    put('proof.json', JSON.stringify(options));
+    const contents = () => readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((entry) => !entry.isDirectory() && !entry.parentPath.startsWith(join(root, 'node_modules/.pnpm')))
+      .map((entry) => {
+        const target = join(entry.parentPath, entry.name);
+        return [target, entry.isSymbolicLink() ? readlinkSync(target) : readFileSync(target).toString('base64')];
+      }).sort();
+    const original = contents();
+    return new Promise((accept, reject) => {
+      const child = spawn(process.execPath, [cli, 'proof.json', '--json', ...flags], {
+        cwd: root, env: { ...process.env, TMPDIR: temporary },
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk) => { stdout += chunk; });
+      child.stderr.on('data', (chunk) => { stderr += chunk; });
+      let runnerReady = false;
+      const stop = signal ? setInterval(() => {
+        runnerReady ||= readdirSync(temporary).some((dir) => existsSync(join(temporary, dir, 'runner-ready')));
+        if (runnerReady) child.kill(signal);
+      }, 30) : null;
+      const deadline = signal ? setTimeout(() => child.kill(signal), 5000) : null;
+      child.on('error', reject);
+      child.on('close', (status) => {
+        clearInterval(stop);
+        clearTimeout(deadline);
+        try {
+          assert.deepEqual(contents(), original, 'caller bytes including the git index and untracked files');
+          if (signal) assert.equal(runnerReady, true, 'signal must interrupt a running test');
+          if (signal || !flags.includes('--keep')) assert.deepEqual(readdirSync(temporary), []);
+          accept({ status, stdout, stderr, output: stdout && JSON.parse(stdout) });
+        } catch (error) { reject(error); }
+      });
+    });
+  }
+  return { root, put, run, spec, mutation, temporary };
+}
+
+function seedVitest(root) {
+  const installed = join(repo, 'packages/sdk/components/node_modules/vitest');
+  const store = join(repo, 'node_modules/.pnpm');
+  const target = relative(store, realpathSync(installed));
+  const visited = new Set();
+  function copyPackage(path) {
+    const [slot] = relative(store, path).split('/');
+    if (visited.has(slot)) return;
+    assert.ok(slot && slot !== '..');
+    visited.add(slot);
+    const directory = join(store, slot, 'node_modules');
+    const destination = join(root, 'node_modules/.pnpm', slot, 'node_modules');
+    cpSync(directory, destination, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+    for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+      if (!entry.isSymbolicLink()) continue;
+      const link = join(entry.parentPath, entry.name);
+      if (existsSync(link)) copyPackage(realpathSync(link));
+    }
+  }
+  copyPackage(join(store, target));
+  symlinkSync(`.pnpm/${target}`, join(root, 'node_modules/vitest'));
+}
+
+test('real Vitest proves the regression against the temporary @ap source and imported support', async (t) => {
+  const { root, run } = fixture(t);
+  seedVitest(root);
+  const result = await run();
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  assert.match(result.output.proof, /변이 증명:.*suite > boundary/);
+});
+
+test('faults that survive or break syntax fail, a changed mock fails, and SIGTERM cleans up', async (t) => {
+  const { put, run, spec, mutation } = fixture(t);
+  put('node_modules/vitest/package.json', '{"type":"module","exports":{"./node":"./node.js"}}');
+  put('node_modules/vitest/node.js', `
+    import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+    import { dirname, resolve } from 'node:path';
+    export async function startVitest(_, __, options) {
+      const body = readFileSync('modules/fixture/value.js', 'utf8');
+      if (body.includes('no result')) return;
+      if (existsSync('wait')) {
+        writeFileSync(resolve(dirname(process.cwd()), 'runner-ready'), '');
+        await new Promise(resolve => setTimeout(resolve, 30_000));
+      }
+      const status = body.includes('value = 0') ? 'failed' : 'passed';
+      const message = body.includes('value = ;') ? 'SyntaxError' : '';
+      const tests = [{fullName: ${JSON.stringify(name)}, status, failureMessages: [${JSON.stringify(assertion)}]}];
+      writeFileSync(options.outputFile.json, JSON.stringify({testResults: [{
+        name: resolve('case.test.js'), message, assertionResults: message ? [] : tests,
+      }]}));
+    }
+  `);
+  for (const [replace, status] of [['value = +1', 'survived'], ['value = ;', 'invalid']]) {
+    const result = await run({ ...spec, faults: [{ ...mutation, replace }] });
+    assert.equal(result.status, 1, result.stdout || result.stderr);
+    assert.equal(result.output.steps.at(-1).rows[0].status, status);
+    assert.equal(result.output.proof, undefined);
+  }
+  const empty = await run({ ...spec, faults: [{ ...mutation, replace: 'value = 1; // no result' }] });
+  assert.equal(empty.status, 2, empty.stdout || empty.stderr);
+  assert.match(empty.output.error, /Vitest 결과가 없습니다/);
+  assert.equal(empty.output.proof, undefined);
+  put(file, "import { vi } from 'vitest'; vi.mock(import('@ap/fixture'), () => ({}));");
+  const mocked = await run(spec);
+  assert.equal(mocked.status, 1, mocked.stdout || mocked.stderr);
+  assert.equal(mocked.output.steps.find(({ check }) => check === 'real').rows[0].status, 'mocked');
+  put('wait', '');
+  const stopped = await run(spec, ['--keep'], 'SIGTERM');
+  assert.equal(stopped.status, 143, stopped.stdout || stopped.stderr);
+});
+
+test('rejects invalid specs, lockfile mismatches and database tests before Vitest starts', async (t) => {
+  const { put, run, spec, mutation } = fixture(t);
+  put('repeat.js', 'repeat repeat');
+  const invalid = [
+    [{ ...spec, extra: 1 }, /알 수 없는 키/],
+    [{ tests: spec.tests, faults: [] }, /before 또는 faults/],
+    [{ ...spec, tests: [{ ...selection, file: '../outside' }] }, /경로/],
+    [{ ...spec, tests: [{ ...selection, file: 'missing.js' }] }, /파일이 없습니다/],
+    [{ ...spec, faults: [{ ...mutation, find: 'absent' }] }, /정확히 한 번/],
+    [{ ...spec, faults: [{ ...mutation, file: 'repeat.js', find: 'repeat' }] }, /정확히 한 번/],
+    [{ ...spec, faults: [{ ...mutation, replace: mutation.find }] }, /find와 같습니다/],
+  ];
+  for (const [input, message] of invalid) {
+    const result = await run(input);
+    assert.equal(result.status, 2);
+    assert.match(result.output.error, message);
+    assert.deepEqual(result.output.steps, []);
+  }
+  put('pnpm-lock.yaml', 'other version');
+  const lock = await run();
+  assert.equal(lock.status, 2);
+  assert.match(lock.output.error, /잠금 파일/);
+  put(file, 'const db = process.env.DATABASE_URL;');
+  const db = await run();
+  assert.equal(db.status, 2);
+  assert.match(db.output.error, /DB가 필요한 통합 시험/);
+});
