@@ -150,6 +150,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   const baseKey = [kind, gen, ...rest, isIdle];
   const baseHash = jsonHash(baseKey);
   const ready = enabled && !isIdle;
+  const [cancelledKey, setCancelledKey] = useState<string | null>(null);
   const [activation, setActivation] = useState(() => ({
     baseHash,
     ready,
@@ -158,13 +159,17 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     discardThrough: lastRequest,
     queued: false,
   }));
-  const running = freshOnActivation && client.getQueryState([...baseKey, activation.seq])?.fetchStatus === 'fetching';
+  const activationKey = [...baseKey, activation.seq];
+  const running = freshOnActivation && client.getQueryState(activationKey)?.fetchStatus === 'fetching';
+  const activationCancelled = ready && cancelledKey === jsonHash(activationKey);
   let currentActivation = activation;
   if (freshOnActivation) {
     const inputsChanged = activation.baseHash !== baseHash;
     const reopenedGate = ready && !activation.ready;
     const epochBumped = ready && !Object.is(activation.refreshEpoch, refreshEpoch);
-    const replace = inputsChanged || reopenedGate || (ready && !running && (epochBumped || activation.queued));
+    const activeRunning = running && !activationCancelled;
+    const drainQueue = activation.queued && !activationCancelled;
+    const replace = inputsChanged || reopenedGate || (ready && !activeRunning && (epochBumped || drainQueue));
     if (replace || epochBumped) {
       currentActivation = {
         baseHash,
@@ -193,7 +198,6 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     });
   }, [client, freshOnActivation, hash]);
   const scopeHash = jsonHash([kind, gen, ...(keepScope ?? []), isIdle]);
-  const [cancelledKey, setCancelledKey] = useState<string | null>(null);
   const cancelled = ready && cancelledKey === hash;
   if (cancelledKey !== null && !cancelled) setCancelledKey(null);
   const active = ready && !cancelled;
@@ -273,7 +277,10 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     }
     void engineRefetch({ cancelRefetch: false });
   }, [client, engineRefetch, freshOnActivation]);
-  const pause = useCallback(() => setCancelledKey(hash), [hash]);
+  const pause = useCallback(() => {
+    setCancelledKey(hash);
+    if (freshOnActivation) setActivation(prev => prev.queued ? { ...prev, queued: false } : prev);
+  }, [freshOnActivation, hash]);
 
   const extra = (result: Accepted<T> | null) => !options || !keepScope ? {} : {
     resultParams: result?.params,

@@ -648,57 +648,121 @@ describe('Kernel query engine (ADR-0086)', () => {
     expect(request).toMatchObject({ status: 'done', data: 2 });
   });
 
-  it('coalesces protected refreshes behind a running read and evicts its activation', async () => {
-    const { adapter, calls } = harness();
-    const committed: (number | null)[] = [];
-    let client!: QueryClient;
-    let refetch!: () => void;
-    let mounted = 0;
-    function Probe({ epoch, enabled }: { epoch: number; enabled: boolean }) {
-      const engine = useQueryEngine();
-      const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
-        enabled, refreshEpoch: epoch, freshOnActivation: true,
-      });
-      useLayoutEffect(() => {
-        client = engine.client;
-        refetch = query.refetch;
-        committed.push(query.response?.data?.n ?? null);
-      });
-      useEffect(() => { mounted += 1; }, []);
-      return null;
-    }
-    const ui = (epoch: number, enabled = true) => <StrictMode>{tree(adapter, <Probe epoch={epoch} enabled={enabled} />)}</StrictMode>;
-    const view = render(ui(0));
-    await flush();
-    expect(calls.length).toBeGreaterThan(0);
-    expect(mounted).toBe(2);
-    const initialCalls = calls.length;
-    const previous = client.getQueryCache().findAll({ queryKey: ['platform'] })[0]!;
-    for (const epoch of [1, 2, 3]) {
-      view.rerender(ui(epoch));
-      await flush();
-    }
-    act(() => { refetch(); refetch(); });
-    await flush();
-    expect(calls).toHaveLength(initialCalls);
-    for (const call of calls) call.resolve(1);
-    await flush();
-    expect(committed).not.toContain(1);
-    expect(calls).toHaveLength(initialCalls + 1);
-    expect(client.getQueryCache().get(previous.queryHash)).toBeUndefined();
-    calls.at(-1)!.resolve(2);
-    await flush();
-    expect(committed.at(-1)).toBe(2);
+  type ProtectedSnapshot<T> = {
+    status: QueryState<T>['status'];
+    outcome: ApiResponse<T>['outcome'] | null;
+    data: T | null;
+    completedAt: number | null;
+    previousResult: QueryState<T>['previousResult'];
+    cancelled: QueryState<T>['cancelled'];
+  };
+  const snapshotOf = <T,>(state: QueryState<T>): ProtectedSnapshot<T> => ({
+    status: state.status,
+    outcome: state.response?.outcome ?? null,
+    data: state.response?.data ?? null,
+    completedAt: state.completedAt,
+    previousResult: state.previousResult,
+    cancelled: state.cancelled,
+  });
+  const loadingSnapshot: ProtectedSnapshot<never> = {
+    status: 'loading',
+    outcome: null,
+    data: null,
+    completedAt: null,
+    previousResult: undefined,
+    cancelled: undefined,
+  };
+  const expectAllLoading = <T,>(commits: readonly ProtectedSnapshot<T>[]) => {
+    expect(commits.length).toBeGreaterThan(0);
+    for (const commit of commits) expect(commit).toEqual(loadingSnapshot);
+  };
+  const expectTransitionTo = <T,>(commits: readonly ProtectedSnapshot<T>[], settled: ProtectedSnapshot<T>) => {
+    expect(commits.length).toBeGreaterThanOrEqual(2);
+    for (const commit of commits.slice(0, -1)) expect(commit).toEqual(loadingSnapshot);
+    expect(commits.at(-1)).toEqual(settled);
+  };
 
-    view.rerender(ui(3, false));
-    expect(committed.at(-1)).toBeNull();
-    view.rerender(ui(3));
-    await flush();
-    expect(committed.at(-1)).toBeNull();
-    expect(calls).toHaveLength(initialCalls + 2);
-    calls.at(-1)!.resolve(3);
-    await flush();
-    expect(committed.at(-1)).toBe(3);
+  it('coalesces protected refreshes behind a running read and evicts its activation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const { adapter, calls } = harness();
+      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+      let client!: QueryClient;
+      let refetch!: () => void;
+      let mounted = 0;
+      function Probe({ epoch, enabled }: { epoch: number; enabled: boolean }) {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+          enabled, refreshEpoch: epoch, freshOnActivation: true,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          refetch = query.refetch;
+          commits.push(snapshotOf(query));
+        });
+        useEffect(() => { mounted += 1; }, []);
+        return null;
+      }
+      const ui = (epoch: number, enabled = true) => <StrictMode>{tree(adapter, <Probe epoch={epoch} enabled={enabled} />)}</StrictMode>;
+      const view = render(ui(0));
+      await flush();
+      expect(calls.length).toBeGreaterThan(0);
+      expect(mounted).toBe(2);
+      expectAllLoading(commits);
+      const initialCalls = calls.length;
+      const previous = client.getQueryCache().findAll({ queryKey: ['platform'] })[0]!;
+      for (const epoch of [1, 2, 3]) {
+        view.rerender(ui(epoch));
+        await flush();
+      }
+      act(() => { refetch(); refetch(); });
+      await flush();
+      expect(calls).toHaveLength(initialCalls);
+      for (const call of calls) call.resolve(1);
+      await flush();
+      expectAllLoading(commits);
+      expect(calls).toHaveLength(initialCalls + 1);
+      expect(client.getQueryCache().get(previous.queryHash)).toBeUndefined();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toHaveLength(1);
+
+      commits.length = 0;
+      vi.setSystemTime(2_000);
+      calls.at(-1)!.resolve(2);
+      await flush();
+      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'ok', data: { n: 2 }, completedAt: 2_000, previousResult: undefined, cancelled: undefined });
+      for (const commit of commits.slice(0, -1)) expect(commit).toEqual(loadingSnapshot);
+
+      commits.length = 0;
+      view.rerender(ui(3, false));
+      expectAllLoading(commits);
+      commits.length = 0;
+      vi.setSystemTime(3_000);
+      view.rerender(ui(3));
+      await flush();
+      expectAllLoading(commits);
+      expect(calls).toHaveLength(initialCalls + 2);
+      calls.at(-1)!.resolve(3);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
+
+      // A settled error after a successful read suppresses previousResult and records the error completion time.
+      commits.length = 0;
+      vi.setSystemTime(4_000);
+      act(() => { refetch(); });
+      await flush();
+      expectAllLoading(commits);
+      expect(calls).toHaveLength(initialCalls + 3);
+      calls.at(-1)!.reject(new Error('boom'));
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'error', data: null, completedAt: 4_000, previousResult: undefined, cancelled: undefined });
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('freshOnActivation (#4164 M2): returning to earlier pageInputs, bumping refreshEpoch, or refetching offline never replays a cached answer and settles on reconnect', async () => {
@@ -706,87 +770,213 @@ describe('Kernel query engine (ADR-0086)', () => {
       Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => online });
       window.dispatchEvent(new Event(online ? 'online' : 'offline'));
     };
+    vi.useFakeTimers({ toFake: ['Date'] });
     const { adapter } = harness();
     let seq = 0;
-    let nextOutcome: 'ok' | 'forbidden' = 'ok';
+    let nextOutcome: 'ok' | 'forbidden' | 'error' = 'ok';
     const run = vi.fn(async (_signal: AbortSignal, filter: string): Promise<ApiResponse<string>> => {
       seq += 1;
+      if (nextOutcome === 'error') throw new Error(`boom-${seq}`);
       return nextOutcome === 'forbidden'
         ? { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: `c-${seq}` }
         : { outcome: 'ok', data: `${filter}#${seq}`, assessments: [], trust: null, correlationId: `c-${seq}` };
     });
+    const commits: ProtectedSnapshot<string>[] = [];
     let current!: QueryState<string>;
+    let client!: QueryClient;
     function Probe({ filter, epoch = 0, enabled = true }: { filter: string; epoch?: number; enabled?: boolean }) {
-      current = usePlatformQuery<string>(signal => run(signal, filter), {
+      const engine = useQueryEngine();
+      const query = usePlatformQuery<string>(signal => run(signal, filter), {
         pageInputs: filter,
         identity: 'session',
         enabled,
         refreshEpoch: epoch,
         freshOnActivation: true,
       });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+        commits.push(snapshotOf(query));
+      });
       return null;
     }
 
     try {
       setOnline(true);
+      vi.setSystemTime(1_000);
       const view = render(tree(adapter, <Probe filter="A" />));
       await flush();
-      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'A#1' } });
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: 'A#1', completedAt: 1_000, previousResult: undefined, cancelled: undefined });
 
       // Move to B online
+      commits.length = 0;
+      vi.setSystemTime(2_000);
       view.rerender(tree(adapter, <Probe filter="B" />));
       await flush();
-      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'B#2' } });
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: 'B#2', completedAt: 2_000, previousResult: undefined, cancelled: undefined });
 
       // Go offline and return to earlier input A: must NOT replay cached A#1 while paused
+      commits.length = 0;
       setOnline(false);
       view.rerender(tree(adapter, <Probe filter="A" />));
       await flush();
       expect(run).toHaveBeenCalledTimes(2);
-      expect(current).toMatchObject({ status: 'loading', response: null, completedAt: null });
+      expectAllLoading(commits);
 
       // Reconnect: fresh fetch runs and answers A#3
+      commits.length = 0;
+      vi.setSystemTime(3_000);
       setOnline(true);
       await flush();
       expect(run).toHaveBeenCalledTimes(3);
-      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'A#3' } });
+      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'ok', data: 'A#3', completedAt: 3_000, previousResult: undefined, cancelled: undefined });
+      for (const commit of commits.slice(0, -1)) expect(commit).toEqual(loadingSnapshot);
 
       // Unrelated re-render keeps the settled answer without refetching
+      commits.length = 0;
       view.rerender(tree(adapter, <Probe filter="A" />));
       await flush();
       expect(run).toHaveBeenCalledTimes(3);
-      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'A#3' } });
+      expect(commits).toEqual([{ status: 'done', outcome: 'ok', data: 'A#3', completedAt: 3_000, previousResult: undefined, cancelled: undefined }]);
 
       // Offline refreshEpoch bump hides A#3 immediately and resolves to forbidden on reconnect
+      commits.length = 0;
       setOnline(false);
       nextOutcome = 'forbidden';
       view.rerender(tree(adapter, <Probe filter="A" epoch={1} />));
       await flush();
-      expect(current).toMatchObject({ status: 'loading', response: null, completedAt: null });
+      expectAllLoading(commits);
 
+      commits.length = 0;
+      vi.setSystemTime(4_000);
       setOnline(true);
       await flush();
       expect(run).toHaveBeenCalledTimes(4);
-      expect(current).toMatchObject({ status: 'done', response: { outcome: 'forbidden', data: null } });
+      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'forbidden', data: null, completedAt: 4_000, previousResult: undefined, cancelled: undefined });
+      for (const commit of commits.slice(0, -1)) expect(commit).toEqual(loadingSnapshot);
 
       // Offline refetch() hides prior response immediately and settles fresh on reconnect
+      commits.length = 0;
       nextOutcome = 'ok';
       setOnline(false);
       act(() => current.refetch());
       await flush();
-      expect(current).toMatchObject({ status: 'loading', response: null, completedAt: null });
+      expectAllLoading(commits);
 
+      commits.length = 0;
+      vi.setSystemTime(5_000);
       setOnline(true);
       await flush();
       expect(run).toHaveBeenCalledTimes(5);
-      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'A#5' } });
+      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'ok', data: 'A#5', completedAt: 5_000, previousResult: undefined, cancelled: undefined });
+      for (const commit of commits.slice(0, -1)) expect(commit).toEqual(loadingSnapshot);
+
+      // Settled error after successful read A#5 must never expose previousResult
+      commits.length = 0;
+      nextOutcome = 'error';
+      vi.setSystemTime(6_000);
+      act(() => current.refetch());
+      await flush();
+      expect(run).toHaveBeenCalledTimes(6);
+      expectTransitionTo(commits, { status: 'done', outcome: 'error', data: null, completedAt: 6_000, previousResult: undefined, cancelled: undefined });
 
       // Disabling hides immediately without keeping prior protected response
+      commits.length = 0;
       view.rerender(tree(adapter, <Probe filter="A" epoch={1} enabled={false} />));
       await flush();
-      expect(current).toMatchObject({ status: 'loading', response: null, completedAt: null });
+      expectAllLoading(commits);
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toEqual([]);
     } finally {
       setOnline(true);
+      vi.useRealTimers();
+    }
+  });
+
+  it('freshOnActivation (#4164 C1): cancel clears queued refreshes without starting them, and later refetch or refreshEpoch restarts', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const { adapter, calls } = harness();
+      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+      let current!: QueryState<{ n: number }>;
+      let client!: QueryClient;
+      function Probe({ epoch }: { epoch: number }) {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+          refreshEpoch: epoch,
+          freshOnActivation: true,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+          commits.push(snapshotOf(query));
+        });
+        return null;
+      }
+
+      const cancelledSnapshot: ProtectedSnapshot<{ n: number }> = { status: 'done', outcome: null, data: null, completedAt: null, previousResult: undefined, cancelled: true };
+
+      const view = render(tree(adapter, <Probe epoch={0} />));
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(current.cancel).toBeTypeOf('function');
+      expectAllLoading(commits);
+
+      // 1. Queue a refetch behind the running read, then cancel: queued work must not start and cancelled must stay true.
+      commits.length = 0;
+      act(() => { current.refetch(); });
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.signal?.aborted).toBe(true);
+      expect(commits.at(-1)).toEqual(cancelledSnapshot);
+      expect(commits.every(c => c.data === null && c.completedAt === null && c.previousResult === undefined)).toBe(true);
+
+      // 2. A later refetch() on the cancelled read restarts it and settles fresh.
+      commits.length = 0;
+      vi.setSystemTime(2_000);
+      act(() => { current.refetch(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      expectAllLoading(commits);
+      calls[1]!.resolve(2);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 2 }, completedAt: 2_000, previousResult: undefined, cancelled: undefined });
+
+      // 3. Queue a refreshEpoch bump behind an in-flight refetch, then cancel: queued epoch refresh must not start.
+      commits.length = 0;
+      act(() => { current.refetch(); });
+      await flush();
+      expect(calls).toHaveLength(3);
+      view.rerender(tree(adapter, <Probe epoch={1} />));
+      await flush();
+      expect(calls).toHaveLength(3);
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(calls).toHaveLength(3);
+      expect(calls[2]!.signal?.aborted).toBe(true);
+      expect(commits.at(-1)).toEqual(cancelledSnapshot);
+      expect(commits.every(c => c.data === null && c.completedAt === null && c.previousResult === undefined)).toBe(true);
+
+      // 4. A later refreshEpoch change restarts the cancelled read and settles fresh.
+      commits.length = 0;
+      vi.setSystemTime(3_000);
+      view.rerender(tree(adapter, <Probe epoch={2} />));
+      await flush();
+      expect(calls).toHaveLength(4);
+      expectAllLoading(commits);
+      calls[3]!.resolve(3);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
