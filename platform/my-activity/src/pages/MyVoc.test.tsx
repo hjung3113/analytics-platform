@@ -107,8 +107,8 @@ afterEach(() => {
 async function waitForReplyEditor(container: HTMLElement = document.body) {
   const composer = await within(container).findByTestId('reporter-reply-composer', {}, LAZY_MOUNT_WAIT);
   await waitFor(() => {
-    expect(document.querySelector('[data-surface] > [role="status"]')).toBeNull();
-    expect(within(composer).getAllByRole('textbox').length).toBeGreaterThanOrEqual(1);
+    const editor = within(composer).getByRole('textbox', { name: '신고자 답글 내용' });
+    expect(editor.getAttribute('contenteditable')).toBe('true');
   }, LAZY_MOUNT_WAIT);
   return composer;
 }

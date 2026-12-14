@@ -1,22 +1,73 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { act, cleanup, render } from '@testing-library/react';
-import { Activity, StrictMode, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Activity, StrictMode, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import { onlineManager, type QueryClient } from '@tanstack/react-query';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type ApiResponse, type MenuQuery, type PlatformAdapter, type Session } from '@ap/contracts';
+import { groupId, OUTCOMES, spaceId, type ApiResponse, type MenuQuery, type Outcome, type PlatformAdapter, type Session } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { PlatformProvider, useHostPlatform, useQueryEngine } from '../../platform/platform';
 import { createRegistry } from '../../registry/registry';
 import { noContext, settleQueries, testAdapter, testSession, testSpace } from '../../testing';
+import type { UseActivationReadOptions } from '../activation-read';
 import { useProtectedPlatformQuery } from '../protected-query';
-import type { QueryState } from '../query';
+import type { PlatformQueryOptions, QueryState } from '../query';
 
-const meta = { description: { ko: '', en: '' }, icon: House, permission: 'platform:view' as const, requiresScope: false, pageType: 'analysis' as const, query: { mode: 'live' as const }, pageKeys: [] };
+const transportObserver = vi.hoisted(() => ({
+  onStart: null as ((event: { activation: number }) => void) | null,
+  transformStart: null as ((event: { activation: number }) => { activation: number }) | null,
+}));
+
+vi.mock('../activation-read', async importOriginal => {
+  const actual = await importOriginal<typeof import('../activation-read')>();
+  return {
+    ...actual,
+    useActivationRead: <T,>(options: UseActivationReadOptions<T>) => {
+      let renderActivation = 0;
+      const result = actual.useActivationRead({
+        ...options,
+        run: signal => {
+          const event = transportObserver.transformStart
+            ? transportObserver.transformStart({ activation: renderActivation })
+            : { activation: renderActivation };
+          transportObserver.onStart?.(event);
+          return options.run(signal);
+        },
+      });
+      renderActivation = result.activation;
+      return result;
+    },
+  };
+});
+
+const testDir = dirname(fileURLToPath(import.meta.url));
+const queryDir = resolve(testDir, '..');
+
+const meta = {
+  description: { ko: '', en: '' },
+  icon: House,
+  permission: 'platform:view' as const,
+  requiresScope: false,
+  pageType: 'analysis' as const,
+  query: { mode: 'live' as const },
+  pageKeys: [],
+};
 const features = { export: false, savedView: false, annotate: false, compare: false, board: true };
 const group = { id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') };
-const registry = createRegistry({ spaces: [testSpace()], groups: [group], menus: [{ ...meta, id: 'home', group: group.id, primary: true, label: { ko: '홈', en: 'Home' }, path: '/', context: noContext, features }] });
+const registry = createRegistry({
+  spaces: [testSpace()],
+  groups: [group],
+  menus: [{ ...meta, id: 'home', group: group.id, primary: true, label: { ko: '홈', en: 'Home' }, path: '/', context: noContext, features }],
+});
 
 const flush = settleQueries;
+
+type HookUnderTest = <T>(
+  run: (signal: AbortSignal) => Promise<ApiResponse<T>>,
+  options?: PlatformQueryOptions,
+) => QueryState<T>;
 
 type Call = {
   request: MenuQuery;
@@ -33,18 +84,26 @@ type TaggedCall<T = { n: number; input: string }> = {
   settled: boolean;
   resolve: (data?: T) => void;
   resolveEmpty: () => void;
+  resolveError: (message?: string) => void;
   forbid: () => void;
+  resolveTooLarge: () => void;
+  resolveTimeout: () => void;
   reject: (error?: unknown) => void;
 };
 
 function harness(over: Partial<PlatformAdapter> = {}) {
   const calls: Call[] = [];
   const listeners = new Set<() => void>();
-  const sessions = Object.fromEntries(['u1', 'u2'].map((id): [string, Session] => [id, testSession(['platform:view'], { user: { id, name: id, title: { ko: id, en: id } } })]));
+  const sessions = Object.fromEntries(
+    ['u1', 'u2'].map((id): [string, Session] => [id, testSession(['platform:view'], { user: { id, name: id, title: { ko: id, en: id } } })]),
+  );
   let current = sessions.u1!;
   const adapter = testAdapter({
     session: () => current,
-    subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     menuQuery: vi.fn((request: MenuQuery, signal?: AbortSignal) => new Promise<ApiResponse<unknown>>((resolve, reject) => {
       calls.push({
         request,
@@ -68,6 +127,7 @@ function taggedDeferredAdapter() {
   const calls: TaggedCall[] = [];
   const run = (signal: AbortSignal, input: string) => new Promise<ApiResponse<{ n: number; input: string }>>((resolve, reject) => {
     const id = calls.length + 1;
+    const tag = `call#${id}:${input}`;
     const entry: TaggedCall = {
       id,
       input,
@@ -75,19 +135,31 @@ function taggedDeferredAdapter() {
       settled: false,
       resolve: data => {
         entry.settled = true;
-        resolve({ outcome: 'ok', data: data ?? { n: id, input }, assessments: [], trust: null, correlationId: `call#${id}:${input}` });
+        resolve({ outcome: 'ok', data: data ?? { n: id, input }, assessments: [], trust: null, correlationId: tag });
       },
       resolveEmpty: () => {
         entry.settled = true;
-        resolve({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: `call#${id}:${input}` });
+        resolve({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: tag });
+      },
+      resolveError: message => {
+        entry.settled = true;
+        resolve({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: tag, message: message ?? tag });
       },
       forbid: () => {
         entry.settled = true;
-        resolve({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: `call#${id}:${input}` });
+        resolve({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: tag });
+      },
+      resolveTooLarge: () => {
+        entry.settled = true;
+        resolve({ outcome: 'too_large', data: null, assessments: [], trust: null, correlationId: tag });
+      },
+      resolveTimeout: () => {
+        entry.settled = true;
+        resolve({ outcome: 'timeout', data: null, assessments: [], trust: null, correlationId: tag });
       },
       reject: error => {
         entry.settled = true;
-        reject(error ?? new Error(`call#${id}:${input}`));
+        reject(error ?? new Error(tag));
       },
     };
     calls.push(entry);
@@ -96,7 +168,13 @@ function taggedDeferredAdapter() {
 }
 
 function tree(adapter: PlatformAdapter, ui: ReactNode) {
-  return <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>{ui}</PlatformProvider></I18nProvider>;
+  return (
+    <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry}>
+        {ui}
+      </PlatformProvider>
+    </I18nProvider>
+  );
 }
 
 type ProtectedSnapshot<T> = {
@@ -108,6 +186,11 @@ type ProtectedSnapshot<T> = {
   cancelled: QueryState<T>['cancelled'];
 };
 
+type FullTrailSnapshot<T> = ProtectedSnapshot<T> & {
+  hasCancel: boolean;
+  missingCount: number;
+};
+
 const snapshotOf = <T,>(state: QueryState<T>): ProtectedSnapshot<T> => ({
   status: state.status,
   outcome: state.response?.outcome ?? null,
@@ -115,6 +198,12 @@ const snapshotOf = <T,>(state: QueryState<T>): ProtectedSnapshot<T> => ({
   completedAt: state.completedAt,
   previousResult: state.previousResult,
   cancelled: state.cancelled,
+});
+
+const fullSnapshotOf = <T,>(state: QueryState<T>): FullTrailSnapshot<T> => ({
+  ...snapshotOf(state),
+  hasCancel: typeof state.cancel === 'function',
+  missingCount: state.missing.length,
 });
 
 const loadingSnapshot: ProtectedSnapshot<never> = {
@@ -126,6 +215,7 @@ const loadingSnapshot: ProtectedSnapshot<never> = {
   cancelled: undefined,
 };
 
+// S4: single shared typed cancelled-state expectation in this test file.
 const cancelledSnapshot: ProtectedSnapshot<never> = {
   status: 'done',
   outcome: null,
@@ -149,233 +239,662 @@ const expectTransitionTo = <T,>(commits: readonly ProtectedSnapshot<T>[], settle
 const protectedEntries = (client: QueryClient) =>
   client.getQueryCache().findAll({ queryKey: ['platform-protected'] });
 
-beforeEach(() => { window.history.replaceState(null, '', '/'); });
-afterEach(cleanup);
+function trackOnlineSubscriptions() {
+  let active = 0;
+  let peak = 0;
+  const original = onlineManager.subscribe.bind(onlineManager);
+  const spy = vi.spyOn(onlineManager, 'subscribe').mockImplementation(listener => {
+    active += 1;
+    if (active > peak) peak = active;
+    const unsub = original(listener);
+    let released = false;
+    return () => {
+      if (!released) {
+        released = true;
+        active -= 1;
+      }
+      unsub();
+    };
+  });
+  return {
+    get active() { return active; },
+    get peak() { return peak; },
+    restore() { spy.mockRestore(); },
+  };
+}
 
-describe('useProtectedPlatformQuery', () => {
-  it('coalesces protected refreshes behind a running read and evicts its activation', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    try {
-      vi.setSystemTime(1_000);
-      const { adapter, calls } = harness();
-      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+function createLayoutHarness(useHook: HookUnderTest, placement: 'own' | 'child') {
+  const { adapter } = harness();
+  const { calls, run } = taggedDeferredAdapter();
+  let current!: QueryState<{ n: number; input: string }>;
+  let client!: QueryClient;
+  let pendingAction: (() => void) | null = null;
+  let fireCurrentCancelOnMount = false;
+
+  function ChildEffect({ trigger, query }: { trigger: number; query: QueryState<{ n: number; input: string }> }) {
+    const mountedRef = useRef(false);
+    useLayoutEffect(() => {
+      if (!mountedRef.current) {
+        mountedRef.current = true;
+        if (fireCurrentCancelOnMount) {
+          fireCurrentCancelOnMount = false;
+          query.cancel?.();
+        }
+      }
+      const action = pendingAction;
+      pendingAction = null;
+      action?.();
+    }, [trigger, query]);
+    return null;
+  }
+
+  function Probe({ filter, enabled = true, epoch = 0, trigger = 0 }: { filter: string; enabled?: boolean; epoch?: number; trigger?: number }) {
+    const engine = useQueryEngine();
+    const query = useHook(signal => run(signal, filter), {
+      pageInputs: filter,
+      identity: 'session',
+      enabled,
+      refreshEpoch: epoch,
+    });
+    const mountedRef = useRef(false);
+    useLayoutEffect(() => {
+      client = engine.client;
+      current = query;
+      if (placement === 'own') {
+        if (!mountedRef.current) {
+          mountedRef.current = true;
+          if (fireCurrentCancelOnMount) {
+            fireCurrentCancelOnMount = false;
+            query.cancel?.();
+          }
+        }
+        const action = pendingAction;
+        pendingAction = null;
+        action?.();
+      }
+    });
+    return placement === 'child' ? <ChildEffect trigger={trigger} query={query} /> : null;
+  }
+
+  return {
+    adapter,
+    calls,
+    Probe,
+    get current() { return current; },
+    get client() { return client; },
+    scheduleOnNextCommit(fn: () => void) { pendingAction = fn; },
+    cancelOnMount() { fireCurrentCancelOnMount = true; },
+  };
+}
+
+type OracleCoverage = {
+  seed: number;
+  sequences: number;
+  stepsPerSequence: number;
+  totalSteps: number;
+  totalCalls: number;
+  restarts: number;
+  inFlightRestarts: number;
+  settledRestarts: number;
+  cancels: number;
+  lateCancels: number;
+  offlineWaits: number;
+  livenessChecks: number;
+  cancelStabilityChecks: number;
+  outcomes: Record<Outcome, number> & {
+    errorEnvelope: number;
+    errorRejection: number;
+  };
+};
+
+type OraclePayload = { callId: number; input: 'A' | 'B'; activation: number };
+type OracleSettleKind = Outcome | 'error_reject';
+
+function parseTaggedIdentity(response: ApiResponse<OraclePayload>): {
+  callId: number;
+  input: 'A' | 'B';
+  activation: number;
+  viaRejection: boolean;
+} | null {
+  const corrMatch = response.correlationId.match(/^call#(\d+):([AB]):act#(\d+)$/);
+  if (corrMatch) {
+    return {
+      callId: Number(corrMatch[1]),
+      input: corrMatch[2] as 'A' | 'B',
+      activation: Number(corrMatch[3]),
+      viaRejection: false,
+    };
+  }
+  if (response.outcome === 'error' && response.message) {
+    const errMatch = response.message.match(/call#(\d+):([AB]):act#(\d+)/);
+    if (errMatch) {
+      return {
+        callId: Number(errMatch[1]),
+        input: errMatch[2] as 'A' | 'B',
+        activation: Number(errMatch[3]),
+        viaRejection: true,
+      };
+    }
+  }
+  return null;
+}
+
+async function runGeneratedOracle(options: {
+  useHook: HookUnderTest;
+  seed?: number;
+  sequences?: number;
+  stepsPerSequence?: number;
+}): Promise<OracleCoverage> {
+  const {
+    useHook,
+    seed = 0x4164_0005,
+    sequences = 48,
+    stepsPerSequence = 24,
+  } = options;
+
+  let prng = seed >>> 0;
+  const nextInt = (max: number) => {
+    prng = (prng + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(prng ^ (prng >>> 15), 1 | prng);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % max;
+  };
+
+  const coverage: OracleCoverage = {
+    seed,
+    sequences,
+    stepsPerSequence,
+    totalSteps: sequences * stepsPerSequence,
+    totalCalls: 0,
+    restarts: 0,
+    inFlightRestarts: 0,
+    settledRestarts: 0,
+    cancels: 0,
+    lateCancels: 0,
+    offlineWaits: 0,
+    livenessChecks: 0,
+    cancelStabilityChecks: 0,
+    outcomes: {
+      ok: 0,
+      empty: 0,
+      error: 0,
+      forbidden: 0,
+      too_large: 0,
+      timeout: 0,
+      errorEnvelope: 0,
+      errorRejection: 0,
+    },
+  };
+
+  type PendingCall = {
+    id: number;
+    input: 'A' | 'B';
+    observedActivation: number;
+    signal: AbortSignal;
+    settled: boolean;
+    settle: (kind: OracleSettleKind) => void;
+  };
+
+  type RetainedCancel = {
+    fn: () => void;
+    input: 'A' | 'B';
+    activation: number;
+    label: string;
+  };
+
+  const settlePool: readonly OracleSettleKind[] = [
+    'ok',
+    'ok',
+    'empty',
+    'error',
+    'error_reject',
+    'forbidden',
+    'too_large',
+    'timeout',
+  ];
+
+  for (const outcome of OUTCOMES) {
+    if (!settlePool.includes(outcome)) {
+      throw new Error(`Oracle missing contract outcome: ${outcome}`);
+    }
+  }
+
+  onlineManager.setOnline(true);
+
+  try {
+    for (let seqIndex = 0; seqIndex < sequences; seqIndex++) {
+      const steps: string[] = [];
+      const calls: PendingCall[] = [];
+      const retainedCancels: RetainedCancel[] = [];
+      const transportActivations: number[] = [];
+      const { adapter } = harness();
+
+      let filter: 'A' | 'B' = nextInt(2) === 0 ? 'A' : 'B';
+      let epoch = 0;
+      let enabled = true;
+      let online = true;
+      onlineManager.setOnline(true);
+
+      let modelActivation = 1;
+      let modelCancelled = false;
+      let modelSettledActivation: number | null = null;
+      let modelHasDemand = true;
+
+      let current!: QueryState<OraclePayload>;
       let client!: QueryClient;
-      let refetch!: () => void;
-      let mounted = 0;
-      function Probe({ epoch, enabled }: { epoch: number; enabled: boolean }) {
+      let expectedProps = { filter, enabled, modelActivation, modelCancelled };
+      const commitViolations: string[] = [];
+
+      const run = (signal: AbortSignal, callInput: 'A' | 'B') => new Promise<ApiResponse<OraclePayload>>((resolve, reject) => {
+        const id = calls.length + 1;
+        coverage.totalCalls += 1;
+
+        const observedActivation = transportActivations.shift();
+        if (observedActivation === undefined) {
+          commitViolations.push(`call#${id} started without a core-reported activation id`);
+          return;
+        }
+        if (observedActivation !== modelActivation) {
+          commitViolations.push(
+            `call#${id} started under core activation ${observedActivation}, but model expects activation ${modelActivation}`,
+          );
+        }
+        const duplicate = calls.find(c => c.observedActivation === observedActivation);
+        if (duplicate) {
+          commitViolations.push(
+            `call#${id} reused retired core activation ${observedActivation} (already started by call#${duplicate.id})`,
+          );
+        }
+        if (!online) {
+          commitViolations.push(`call#${id} started while offline`);
+        }
+        if (!enabled || modelCancelled) {
+          commitViolations.push(`call#${id} started while inactive (enabled=${enabled}, cancelled=${modelCancelled})`);
+        }
+
+        const tag = `call#${id}:${callInput}:act#${observedActivation}`;
+        const entry: PendingCall = {
+          id,
+          input: callInput,
+          observedActivation,
+          signal,
+          settled: false,
+          settle: kind => {
+            entry.settled = true;
+            if (kind === 'error_reject') {
+              reject(new Error(tag));
+              return;
+            }
+            if (kind === 'ok') {
+              resolve({
+                outcome: 'ok',
+                data: { callId: id, input: callInput, activation: observedActivation },
+                assessments: [],
+                trust: null,
+                correlationId: tag,
+              });
+              return;
+            }
+            resolve({
+              outcome: kind,
+              data: null,
+              assessments: [],
+              trust: null,
+              correlationId: tag,
+              ...(kind === 'error' ? { message: tag } : {}),
+            });
+          },
+        };
+        calls.push(entry);
+      });
+
+      function Probe({ input, refreshEpoch, isEnabled }: { input: 'A' | 'B'; refreshEpoch: number; isEnabled: boolean }) {
         const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
-          enabled, refreshEpoch: epoch,
+        const query = useHook<OraclePayload>(signal => run(signal, input), {
+          pageInputs: input,
+          identity: 'session',
+          enabled: isEnabled,
+          refreshEpoch,
         });
         useLayoutEffect(() => {
           client = engine.client;
-          refetch = query.refetch;
-          commits.push(snapshotOf(query));
+          current = query;
+
+          if (protectedEntries(engine.client).length > 0) {
+            commitViolations.push(`protected QueryClient cache was non-empty (${protectedEntries(engine.client).length})`);
+          }
+          if (query.previousResult !== undefined) {
+            commitViolations.push('protected hook exposed previousResult');
+          }
+
+          const response = query.response;
+          if (response !== null) {
+            const identity = parseTaggedIdentity(response);
+            if (!identity) {
+              commitViolations.push(`shown response (${response.outcome}) lacked tracked call/activation identity`);
+            } else {
+              if (!isEnabled) {
+                commitViolations.push(`shown ${response.outcome} call#${identity.callId} while gate disabled`);
+              }
+              if (expectedProps.modelCancelled) {
+                commitViolations.push(`shown ${response.outcome} call#${identity.callId} while cancelled`);
+              }
+              if (identity.input !== input) {
+                commitViolations.push(
+                  `shown ${response.outcome} from input ${identity.input} (call#${identity.callId}) while current input is ${input}`,
+                );
+              }
+              if (identity.activation !== expectedProps.modelActivation) {
+                commitViolations.push(
+                  `shown stale ${response.outcome} call#${identity.callId} from activation ${identity.activation} while current activation is ${expectedProps.modelActivation}`,
+                );
+              }
+              const recorded = calls[identity.callId - 1];
+              if (!recorded || recorded.observedActivation !== expectedProps.modelActivation) {
+                commitViolations.push(
+                  `shown ${response.outcome} call#${identity.callId} does not match live call for activation ${expectedProps.modelActivation}`,
+                );
+              }
+            }
+          }
         });
-        useEffect(() => { mounted += 1; }, []);
         return null;
       }
-      const ui = (epoch: number, enabled = true) => <StrictMode>{tree(adapter, <Probe epoch={epoch} enabled={enabled} />)}</StrictMode>;
-      const view = render(ui(0));
+
+      const fail = (reason: string): never => {
+        throw new Error(
+          `Generated oracle failed (seed=0x${seed.toString(16)}, seq=${seqIndex}): ${reason}\nSteps:\n${steps.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}`,
+        );
+      };
+
+      const renderCurrent = () => {
+        expectedProps = { filter, enabled, modelActivation, modelCancelled };
+        return tree(adapter, <Probe input={filter} refreshEpoch={epoch} isEnabled={enabled} />);
+      };
+
+      const recordRetainedCancel = () => {
+        if (!current.cancel) return;
+        if (retainedCancels.some(item => item.fn === current.cancel)) return;
+        retainedCancels.push({
+          fn: current.cancel,
+          input: filter,
+          activation: modelActivation,
+          label: `cancel(in=${filter},act=${modelActivation})`,
+        });
+      };
+
+      const hasActiveLiveCall = () =>
+        enabled && !modelCancelled &&
+        calls.some(c => !c.settled && !c.signal.aborted && c.observedActivation === modelActivation);
+
+      const hasStartedCallForCurrent = () =>
+        calls.some(c => c.observedActivation === modelActivation);
+
+      const startNewActivation = (trackRestart: boolean) => {
+        if (trackRestart) {
+          coverage.restarts += 1;
+          if (hasActiveLiveCall()) {
+            coverage.inFlightRestarts += 1;
+          } else {
+            coverage.settledRestarts += 1;
+          }
+        }
+        modelActivation += 1;
+        modelCancelled = false;
+        modelSettledActivation = null;
+        modelHasDemand = enabled;
+        if (enabled && !online) {
+          coverage.offlineWaits += 1;
+        }
+      };
+
+      const recordOutcomeIfShown = () => {
+        const response = current.response;
+        if (!response) return;
+        const id = parseTaggedIdentity(response);
+        if (!id) return;
+        coverage.outcomes[response.outcome] += 1;
+        if (response.outcome === 'error') {
+          if (id.viaRejection) coverage.outcomes.errorRejection += 1;
+          else coverage.outcomes.errorEnvelope += 1;
+        }
+      };
+
+      transportObserver.onStart = event => { transportActivations.push(event.activation); };
+      steps.push(`mount(in=${filter},enabled=${enabled})`);
+      const view = render(renderCurrent());
       await flush();
-      expect(calls.length).toBeGreaterThan(0);
-      expect(mounted).toBe(2);
-      expectAllLoading(commits);
-      const initialCalls = calls.length;
-      const previous = protectedEntries(client)[0]!;
-      for (const epoch of [1, 2, 3]) {
-        view.rerender(ui(epoch));
+      recordRetainedCancel();
+      const retainedRefetch = current.refetch;
+
+      try {
+        for (let step = 0; step < stepsPerSequence; step++) {
+          const callsBefore = calls.length;
+          const roll = nextInt(100);
+          let stepStartedDemand = false;
+
+          if (roll < 12) {
+            filter = filter === 'A' ? 'B' : 'A';
+            startNewActivation(false);
+            stepStartedDemand = enabled;
+            steps.push(`input(${filter},act=${modelActivation},online=${online})`);
+            view.rerender(renderCurrent());
+            await flush();
+          } else if (roll < 23) {
+            epoch += 1;
+            if (enabled) {
+              startNewActivation(true);
+              stepStartedDemand = true;
+            }
+            steps.push(`epoch(${epoch},act=${modelActivation},enabled=${enabled},online=${online})`);
+            view.rerender(renderCurrent());
+            await flush();
+          } else if (roll < 32) {
+            const wasEnabled = enabled;
+            enabled = !enabled;
+            if (enabled && !wasEnabled) {
+              startNewActivation(false);
+              stepStartedDemand = true;
+            } else {
+              modelCancelled = false;
+              modelHasDemand = false;
+            }
+            steps.push(`gate(${enabled ? 'open' : 'close'},act=${modelActivation},online=${online})`);
+            view.rerender(renderCurrent());
+            await flush();
+          } else if (roll < 44) {
+            const useRetained = nextInt(2) === 0;
+            if (enabled) {
+              startNewActivation(true);
+              stepStartedDemand = true;
+            }
+            steps.push(`${useRetained ? 'refetch(retained)' : 'refetch()'}(act=${modelActivation},enabled=${enabled},online=${online})`);
+            expectedProps = { filter, enabled, modelActivation, modelCancelled };
+            act(() => { (useRetained ? retainedRefetch : current.refetch)(); });
+            await flush();
+          } else if (roll < 52) {
+            if (current.cancel) {
+              modelCancelled = true;
+              coverage.cancels += 1;
+              steps.push(`cancelCurrent(in=${filter},act=${modelActivation})`);
+              expectedProps = { filter, enabled, modelActivation, modelCancelled };
+              act(() => { current.cancel?.(); });
+              await flush();
+            } else {
+              steps.push('cancelCurrent(unavailable)');
+            }
+          } else if (roll < 60 && retainedCancels.length > 0) {
+            const stale = retainedCancels.find(c => c.activation !== modelActivation);
+            const chosen = nextInt(2) === 0 && stale ? stale : retainedCancels[nextInt(retainedCancels.length)]!;
+            coverage.lateCancels += 1;
+            const appliesToCurrent =
+              enabled && !modelCancelled && chosen.activation === modelActivation && modelSettledActivation !== modelActivation;
+            if (appliesToCurrent) {
+              modelCancelled = true;
+              coverage.cancels += 1;
+            }
+            steps.push(`cancelLate(${chosen.label},applies=${appliesToCurrent})`);
+            expectedProps = { filter, enabled, modelActivation, modelCancelled };
+            act(() => { chosen.fn(); });
+            await flush();
+          } else if (roll < 68) {
+            online = !online;
+            if (online && enabled && !modelCancelled && modelHasDemand && !hasStartedCallForCurrent()) {
+              stepStartedDemand = true;
+            }
+            steps.push(`network(${online ? 'online' : 'offline'})`);
+            act(() => onlineManager.setOnline(online));
+            await flush();
+          } else {
+            const unsettled = calls.filter(c => !c.settled);
+            if (unsettled.length > 0) {
+              const activeUnsettled = unsettled.find(c => c.observedActivation === modelActivation && !c.signal.aborted);
+              const chosen = activeUnsettled && nextInt(2) === 0
+                ? activeUnsettled
+                : unsettled[nextInt(unsettled.length)]!;
+              const kind = settlePool[nextInt(settlePool.length)]!;
+              const settlesCurrent =
+                enabled && !modelCancelled && chosen.observedActivation === modelActivation && !chosen.signal.aborted;
+              steps.push(`settle(${kind},call#${chosen.id},in=${chosen.input},act=${chosen.observedActivation},aborted=${chosen.signal.aborted})`);
+              if (settlesCurrent) {
+                modelSettledActivation = modelActivation;
+              }
+              chosen.settle(kind);
+              await flush();
+              if (settlesCurrent) {
+                recordOutcomeIfShown();
+              }
+            } else {
+              steps.push('settle(none)');
+            }
+          }
+
+          recordRetainedCancel();
+
+          if (commitViolations.length > 0) {
+            fail(commitViolations[0]!);
+          }
+
+          if (enabled && modelCancelled && !stepStartedDemand) {
+            if (calls.length !== callsBefore) {
+              fail(`cancelled read started adapter call#${calls.length} without new demand (was ${callsBefore})`);
+            }
+            if (current.cancelled !== true) {
+              fail(`expected cancelled=true while cancelled, got status=${current.status} cancelled=${String(current.cancelled)}`);
+            }
+          }
+
+          if (enabled && !modelCancelled && current.cancelled === true) {
+            fail('unexpected cancelled=true when model expects active/uncancelled');
+          }
+        }
+
+        if (!online) {
+          online = true;
+          steps.push('drain:network(online)');
+          act(() => onlineManager.setOnline(true));
+          await flush();
+        }
+
+        if (enabled && modelCancelled) {
+          coverage.cancelStabilityChecks += 1;
+          const countBeforeDrain = calls.length;
+          for (const pending of calls.filter(c => !c.settled)) {
+            steps.push(`drainCancelled(call#${pending.id})`);
+            pending.settle('ok');
+            await flush();
+          }
+          if (calls.length !== countBeforeDrain) {
+            fail(`cancelled read started call after draining pending calls (${countBeforeDrain} -> ${calls.length})`);
+          }
+          if (current.cancelled !== true) {
+            fail('cancelled state lost after draining pending calls');
+          }
+        } else if (enabled && !modelCancelled) {
+          coverage.livenessChecks += 1;
+          for (const pending of calls.filter(c => !c.settled)) {
+            const settlesCurrent = pending.observedActivation === modelActivation && !pending.signal.aborted;
+            steps.push(`drain(call#${pending.id},act=${pending.observedActivation})`);
+            if (settlesCurrent) modelSettledActivation = modelActivation;
+            pending.settle('ok');
+          }
+          await flush();
+          if (current.status === 'loading') {
+            fail(`stuck in loading while enabled, online, and uncancelled (calls=${calls.length}, act=${modelActivation})`);
+          }
+          if (current.cancelled !== undefined) {
+            fail(`unexpected cancelled=${String(current.cancelled)} after drain`);
+          }
+          const response = current.response;
+          if (response === null) {
+            fail('response is null after drain while enabled, online, and uncancelled');
+            return coverage;
+          }
+          const identity = parseTaggedIdentity(response);
+          if (!identity) {
+            fail(`final ${response.outcome} response lacked tracked identity`);
+            return coverage;
+          }
+          if (identity.input !== filter) {
+            fail(`shown ${response.outcome} answer for ${identity.input} instead of ${filter}`);
+          }
+          if (identity.activation !== modelActivation) {
+            fail(`shown ${response.outcome} answer from activation ${identity.activation} instead of ${modelActivation}`);
+          }
+        }
+
+        if (commitViolations.length > 0) {
+          fail(commitViolations[0]!);
+        }
+
+        view.unmount();
         await flush();
+        if (protectedEntries(client).length > 0) {
+          fail(`unmount left ${protectedEntries(client).length} protected cache entries`);
+        }
+      } finally {
+        transportObserver.onStart = null;
+        view.unmount();
       }
-      act(() => { refetch(); refetch(); });
-      await flush();
-      expect(calls).toHaveLength(initialCalls);
-      for (const call of calls) call.resolve(1);
-      await flush();
-      expectAllLoading(commits);
-      expect(calls).toHaveLength(initialCalls + 1);
-      expect(client.getQueryCache().get(previous.queryHash)).toBeUndefined();
-      expect(protectedEntries(client)).toHaveLength(1);
-
-      commits.length = 0;
-      vi.setSystemTime(2_000);
-      calls.at(-1)!.resolve(2);
-      await flush();
-      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'ok', data: { n: 2 }, completedAt: 2_000, previousResult: undefined, cancelled: undefined });
-      for (const commit of commits.slice(0, -1)) expect(commit).toEqual(loadingSnapshot);
-
-      commits.length = 0;
-      view.rerender(ui(3, false));
-      expectAllLoading(commits);
-      commits.length = 0;
-      vi.setSystemTime(3_000);
-      view.rerender(ui(3));
-      await flush();
-      expectAllLoading(commits);
-      expect(calls).toHaveLength(initialCalls + 2);
-      calls.at(-1)!.resolve(3);
-      await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
-
-      // A settled error after a successful read suppresses previousResult and records the error completion time.
-      commits.length = 0;
-      vi.setSystemTime(4_000);
-      act(() => { refetch(); });
-      await flush();
-      expectAllLoading(commits);
-      expect(calls).toHaveLength(initialCalls + 3);
-      calls.at(-1)!.reject(new Error('boom'));
-      await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'error', data: null, completedAt: 4_000, previousResult: undefined, cancelled: undefined });
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(client)).toEqual([]);
-    } finally {
-      vi.useRealTimers();
     }
-  });
+  } finally {
+    transportObserver.onStart = null;
+    onlineManager.setOnline(true);
+  }
 
-  it('returning to earlier pageInputs, bumping refreshEpoch, or refetching offline never replays a cached answer and settles on reconnect', async () => {
-    const setOnline = (online: boolean) => {
-      Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => online });
-      window.dispatchEvent(new Event(online ? 'online' : 'offline'));
-    };
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const { adapter } = harness();
-    let seq = 0;
-    let nextOutcome: 'ok' | 'forbidden' | 'error' = 'ok';
-    const run = vi.fn(async (_signal: AbortSignal, filter: string): Promise<ApiResponse<string>> => {
-      seq += 1;
-      if (nextOutcome === 'error') throw new Error(`boom-${seq}`);
-      return nextOutcome === 'forbidden'
-        ? { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: `c-${seq}` }
-        : { outcome: 'ok', data: `${filter}#${seq}`, assessments: [], trust: null, correlationId: `c-${seq}` };
-    });
-    const commits: ProtectedSnapshot<string>[] = [];
-    let current!: QueryState<string>;
-    let client!: QueryClient;
-    function Probe({ filter, epoch = 0, enabled = true }: { filter: string; epoch?: number; enabled?: boolean }) {
-      const engine = useQueryEngine();
-      const query = useProtectedPlatformQuery<string>(signal => run(signal, filter), {
-        pageInputs: filter,
-        identity: 'session',
-        enabled,
-        refreshEpoch: epoch,
-      });
-      useLayoutEffect(() => {
-        client = engine.client;
-        current = query;
-        commits.push(snapshotOf(query));
-      });
-      return null;
-    }
+  return coverage;
+}
 
-    try {
-      setOnline(true);
-      vi.setSystemTime(1_000);
-      const view = render(tree(adapter, <Probe filter="A" />));
-      await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: 'A#1', completedAt: 1_000, previousResult: undefined, cancelled: undefined });
+beforeEach(() => {
+  window.history.replaceState(null, '', '/');
+  onlineManager.setOnline(true);
+  transportObserver.onStart = null;
+  transportObserver.transformStart = null;
+});
 
-      // Move to B online
-      commits.length = 0;
-      vi.setSystemTime(2_000);
-      view.rerender(tree(adapter, <Probe filter="B" />));
-      await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: 'B#2', completedAt: 2_000, previousResult: undefined, cancelled: undefined });
+afterEach(() => {
+  transportObserver.onStart = null;
+  transportObserver.transformStart = null;
+  onlineManager.setOnline(true);
+  cleanup();
+});
 
-      // Go offline and return to earlier input A: must NOT replay cached A#1 while paused
-      commits.length = 0;
-      setOnline(false);
-      view.rerender(tree(adapter, <Probe filter="A" />));
-      await flush();
-      expect(run).toHaveBeenCalledTimes(2);
-      expectAllLoading(commits);
-
-      // Reconnect: fresh fetch runs and answers A#3
-      commits.length = 0;
-      vi.setSystemTime(3_000);
-      setOnline(true);
-      await flush();
-      expect(run).toHaveBeenCalledTimes(3);
-      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'ok', data: 'A#3', completedAt: 3_000, previousResult: undefined, cancelled: undefined });
-      for (const commit of commits.slice(0, -1)) expect(commit).toEqual(loadingSnapshot);
-
-      // Unrelated re-render keeps the settled answer without refetching
-      commits.length = 0;
-      view.rerender(tree(adapter, <Probe filter="A" />));
-      await flush();
-      expect(run).toHaveBeenCalledTimes(3);
-      expect(commits).toEqual([{ status: 'done', outcome: 'ok', data: 'A#3', completedAt: 3_000, previousResult: undefined, cancelled: undefined }]);
-
-      // Offline refreshEpoch bump hides A#3 immediately and resolves to forbidden on reconnect
-      commits.length = 0;
-      setOnline(false);
-      nextOutcome = 'forbidden';
-      view.rerender(tree(adapter, <Probe filter="A" epoch={1} />));
-      await flush();
-      expectAllLoading(commits);
-
-      commits.length = 0;
-      vi.setSystemTime(4_000);
-      setOnline(true);
-      await flush();
-      expect(run).toHaveBeenCalledTimes(4);
-      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'forbidden', data: null, completedAt: 4_000, previousResult: undefined, cancelled: undefined });
-      for (const commit of commits.slice(0, -1)) expect(commit).toEqual(loadingSnapshot);
-
-      // Offline refetch() hides prior response immediately and settles fresh on reconnect
-      commits.length = 0;
-      nextOutcome = 'ok';
-      setOnline(false);
-      act(() => current.refetch());
-      await flush();
-      expectAllLoading(commits);
-
-      commits.length = 0;
-      vi.setSystemTime(5_000);
-      setOnline(true);
-      await flush();
-      expect(run).toHaveBeenCalledTimes(5);
-      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'ok', data: 'A#5', completedAt: 5_000, previousResult: undefined, cancelled: undefined });
-      for (const commit of commits.slice(0, -1)) expect(commit).toEqual(loadingSnapshot);
-
-      // Settled error after successful read A#5 must never expose previousResult
-      commits.length = 0;
-      nextOutcome = 'error';
-      vi.setSystemTime(6_000);
-      act(() => current.refetch());
-      await flush();
-      expect(run).toHaveBeenCalledTimes(6);
-      expectTransitionTo(commits, { status: 'done', outcome: 'error', data: null, completedAt: 6_000, previousResult: undefined, cancelled: undefined });
-
-      // Disabling hides immediately without keeping prior protected response
-      commits.length = 0;
-      view.rerender(tree(adapter, <Probe filter="A" epoch={1} enabled={false} />));
-      await flush();
-      expectAllLoading(commits);
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(client)).toEqual([]);
-    } finally {
-      setOnline(true);
-      vi.useRealTimers();
-    }
-  });
-
-  it('cancel clears queued refreshes without starting them, and later refetch or refreshEpoch restarts', async () => {
+describe('useProtectedPlatformQuery — lifecycle and activation semantics (H1–H21)', () => {
+  it('H1: refetch while running then cancel aborts A1 and A2, stays cancelled with no third call, later refetch settles A3', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       vi.setSystemTime(1_000);
-      const { adapter, calls } = harness();
-      const commits: ProtectedSnapshot<{ n: number }>[] = [];
-      let current!: QueryState<{ n: number }>;
+      const { adapter } = harness();
+      const { calls, run } = taggedDeferredAdapter();
+      const commits: ProtectedSnapshot<{ n: number; input: string }>[] = [];
+      let current!: QueryState<{ n: number; input: string }>;
       let client!: QueryClient;
-      function Probe({ epoch }: { epoch: number }) {
+
+      function Probe({ epoch = 0 }: { epoch?: number }) {
         const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+        const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+          pageInputs: 'A',
+          identity: 'session',
           refreshEpoch: epoch,
         });
         useLayoutEffect(() => {
@@ -386,58 +905,92 @@ describe('useProtectedPlatformQuery', () => {
         return null;
       }
 
-      const view = render(tree(adapter, <Probe epoch={0} />));
+      const view = render(tree(adapter, <Probe />));
       await flush();
-      expect(calls).toHaveLength(1);
-      expect(current.cancel).toBeTypeOf('function');
-      expectAllLoading(commits);
+      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([{ input: 'A', aborted: false }]);
+      expect(protectedEntries(client)).toEqual([]);
 
-      // 1. Queue a refetch behind the running read, then cancel: queued work must not start and cancelled must stay true.
+      // Refetch while running -> A1 aborted, A2 starts.
       commits.length = 0;
       act(() => { current.refetch(); });
+      await flush();
+      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: true },
+        { input: 'A', aborted: false },
+      ]);
+      expectAllLoading(commits);
+      expect(protectedEntries(client)).toEqual([]);
+
+      // Cancel -> A2 aborted, done + cancelled, no third call.
+      commits.length = 0;
       act(() => { current.cancel?.(); });
       await flush();
-      expect(calls).toHaveLength(1);
-      expect(calls[0]!.signal?.aborted).toBe(true);
+      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: true },
+        { input: 'A', aborted: true },
+      ]);
       expect(commits.at(-1)).toEqual(cancelledSnapshot);
-      expect(commits.every(c => c.data === null && c.completedAt === null && c.previousResult === undefined)).toBe(true);
+      expect(current.cancel).toBeUndefined();
+      expect(protectedEntries(client)).toEqual([]);
 
-      // 2. A later refetch() on the cancelled read restarts it and settles fresh.
+      // Late responses from A1 and A2 do not clear cancelled or start a third call.
+      calls[0]!.resolve();
+      calls[1]!.resolve();
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      expect(protectedEntries(client)).toEqual([]);
+
+      // Later refetch -> A3 settles fresh.
       commits.length = 0;
       vi.setSystemTime(2_000);
       act(() => { current.refetch(); });
       await flush();
-      expect(calls).toHaveLength(2);
+      expect(calls).toHaveLength(3);
+      expect(calls[2]!.signal.aborted).toBe(false);
       expectAllLoading(commits);
-      calls[1]!.resolve(2);
+      calls[2]!.resolve();
       await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 2 }, completedAt: 2_000, previousResult: undefined, cancelled: undefined });
+      expectTransitionTo(commits, {
+        status: 'done',
+        outcome: 'ok',
+        data: { n: 3, input: 'A' },
+        completedAt: 2_000,
+        previousResult: undefined,
+        cancelled: undefined,
+      });
+      expect(protectedEntries(client)).toEqual([]);
 
-      // 3. Queue a refreshEpoch bump behind an in-flight refetch, then cancel: queued epoch refresh must not start.
+      // Epoch bump while running then cancel -> aborts both, later epoch settles.
       commits.length = 0;
       act(() => { current.refetch(); });
       await flush();
-      expect(calls).toHaveLength(3);
+      expect(calls).toHaveLength(4);
       view.rerender(tree(adapter, <Probe epoch={1} />));
       await flush();
-      expect(calls).toHaveLength(3);
+      expect(calls).toHaveLength(5);
+      expect(calls[3]!.signal.aborted).toBe(true);
+      expect(calls[4]!.signal.aborted).toBe(false);
       act(() => { current.cancel?.(); });
       await flush();
-      expect(calls).toHaveLength(3);
-      expect(calls[2]!.signal?.aborted).toBe(true);
-      expect(commits.at(-1)).toEqual(cancelledSnapshot);
-      expect(commits.every(c => c.data === null && c.completedAt === null && c.previousResult === undefined)).toBe(true);
+      expect(calls[4]!.signal.aborted).toBe(true);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
 
-      // 4. A later refreshEpoch change restarts the cancelled read and settles fresh.
       commits.length = 0;
       vi.setSystemTime(3_000);
       view.rerender(tree(adapter, <Probe epoch={2} />));
       await flush();
-      expect(calls).toHaveLength(4);
-      expectAllLoading(commits);
-      calls[3]!.resolve(3);
+      expect(calls).toHaveLength(6);
+      calls[5]!.resolve();
       await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
+      expectTransitionTo(commits, {
+        status: 'done',
+        outcome: 'ok',
+        data: { n: 6, input: 'A' },
+        completedAt: 3_000,
+        previousResult: undefined,
+        cancelled: undefined,
+      });
 
       view.unmount();
       await flush();
@@ -447,154 +1000,19 @@ describe('useProtectedPlatformQuery', () => {
     }
   });
 
-  it('late cancel from an earlier input does not clear the current cancelled state or start a read', async () => {
+  it('H2: retained cancel from A delivered after switch to B and B refetch leaves B2 live and settles B', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       vi.setSystemTime(1_000);
-      const { adapter, calls } = harness();
-      const commits: ProtectedSnapshot<{ n: number }>[] = [];
-      let current!: QueryState<{ n: number }>;
+      const { adapter } = harness();
+      const { calls, run } = taggedDeferredAdapter();
+      const commits: ProtectedSnapshot<{ n: number; input: string }>[] = [];
+      let current!: QueryState<{ n: number; input: string }>;
       let client!: QueryClient;
+
       function Probe({ filter }: { filter: string }) {
         const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
-          pageInputs: filter,
-          identity: 'session',
-        });
-        useLayoutEffect(() => {
-          client = engine.client;
-          current = query;
-          commits.push(snapshotOf(query));
-        });
-        return null;
-      }
-
-      const view = render(tree(adapter, <Probe filter="A" />));
-      await flush();
-      expect(calls).toHaveLength(1);
-      expect(current.cancel).toBeTypeOf('function');
-      const cancelA = current.cancel!;
-
-      view.rerender(tree(adapter, <Probe filter="B" />));
-      await flush();
-      expect(calls).toHaveLength(2);
-      expect(calls[0]!.signal?.aborted).toBe(true);
-      expect(calls[1]!.signal?.aborted).toBe(false);
-
-      commits.length = 0;
-      act(() => { current.cancel?.(); });
-      await flush();
-      expect(calls).toHaveLength(2);
-      expect(calls[1]!.signal?.aborted).toBe(true);
-      expect(commits.at(-1)).toEqual(cancelledSnapshot);
-
-      commits.length = 0;
-      act(() => { cancelA(); });
-      await flush();
-      expect(calls).toHaveLength(2);
-      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
-      expect(commits.every(c => c.status !== 'loading')).toBe(true);
-      if (commits.length > 0) expect(commits.at(-1)).toEqual(cancelledSnapshot);
-
-      commits.length = 0;
-      calls[1]!.resolve(2);
-      await flush();
-      expect(calls).toHaveLength(2);
-      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
-      expect(commits.every(c => c.status !== 'loading')).toBe(true);
-
-      commits.length = 0;
-      vi.setSystemTime(2_000);
-      act(() => { current.refetch(); });
-      await flush();
-      expect(calls).toHaveLength(3);
-      expectAllLoading(commits);
-      calls[2]!.resolve(3);
-      await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 2_000, previousResult: undefined, cancelled: undefined });
-      expect(protectedEntries(client)).toHaveLength(1);
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(client)).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('late cancel from an earlier activation of the same input does not clear the current cancelled state', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    try {
-      vi.setSystemTime(1_000);
-      const { adapter, calls } = harness();
-      const commits: ProtectedSnapshot<{ n: number }>[] = [];
-      let current!: QueryState<{ n: number }>;
-      let client!: QueryClient;
-      function Probe() {
-        const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
-          pageInputs: 'A',
-          identity: 'session',
-        });
-        useLayoutEffect(() => {
-          client = engine.client;
-          current = query;
-          commits.push(snapshotOf(query));
-        });
-        return null;
-      }
-
-      const view = render(tree(adapter, <Probe />));
-      await flush();
-      expect(calls).toHaveLength(1);
-      const cancel1 = current.cancel!;
-      calls[0]!.resolve(1);
-      await flush();
-      expect(snapshotOf(current)).toEqual({ status: 'done', outcome: 'ok', data: { n: 1 }, completedAt: 1_000, previousResult: undefined, cancelled: undefined });
-
-      commits.length = 0;
-      act(() => { current.refetch(); });
-      await flush();
-      expect(calls).toHaveLength(2);
-      act(() => { current.cancel?.(); });
-      await flush();
-      expect(calls).toHaveLength(2);
-      expect(calls[1]!.signal?.aborted).toBe(true);
-      expect(commits.at(-1)).toEqual(cancelledSnapshot);
-
-      commits.length = 0;
-      act(() => { cancel1(); });
-      await flush();
-      expect(calls).toHaveLength(2);
-      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
-      expect(commits.every(c => c.status !== 'loading')).toBe(true);
-      if (commits.length > 0) expect(commits.at(-1)).toEqual(cancelledSnapshot);
-
-      calls[1]!.resolve(2);
-      await flush();
-      expect(calls).toHaveLength(2);
-      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
-      expect(protectedEntries(client)).toHaveLength(1);
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(client)).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('late cancel from an earlier input does not clear the current queued refresh', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    try {
-      vi.setSystemTime(1_000);
-      const { adapter, calls } = harness();
-      const commits: ProtectedSnapshot<{ n: number }>[] = [];
-      let current!: QueryState<{ n: number }>;
-      let client!: QueryClient;
-      function Probe({ filter }: { filter: string }) {
-        const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+        const query = useProtectedPlatformQuery(signal => run(signal, filter), {
           pageInputs: filter,
           identity: 'session',
         });
@@ -611,40 +1029,65 @@ describe('useProtectedPlatformQuery', () => {
       expect(calls).toHaveLength(1);
       const cancelA = current.cancel!;
 
+      // Switch to B.
       view.rerender(tree(adapter, <Probe filter="B" />));
       await flush();
-      expect(calls).toHaveLength(2);
-      expect(calls[0]!.signal?.aborted).toBe(true);
-      expect(calls[1]!.signal?.aborted).toBe(false);
+      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: true },
+        { input: 'B', aborted: false },
+      ]);
 
+      // Refetch while B1 is running -> B1 aborted, B2 live.
       commits.length = 0;
       act(() => { current.refetch(); });
       await flush();
-      expect(calls).toHaveLength(2);
+      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: true },
+        { input: 'B', aborted: true },
+        { input: 'B', aborted: false },
+      ]);
 
+      // Deliver retained cancel from A -> ignored, B2 signal stays live.
       act(() => { cancelA(); });
       await flush();
-      expect(calls).toHaveLength(2);
-      expect(calls[1]!.signal?.aborted).toBe(false);
+      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: true },
+        { input: 'B', aborted: true },
+        { input: 'B', aborted: false },
+      ]);
+      expect(current.cancelled).toBeUndefined();
       expectAllLoading(commits);
+      expect(protectedEntries(client)).toEqual([]);
 
-      const commitsBeforeLateResolve = commits.length;
-      calls[0]!.resolve(1);
+      // Late A/B1 resolves ignored; B2 settles cleanly.
+      calls[0]!.resolve();
+      calls[1]!.resolve();
       await flush();
-      expect(commits).toHaveLength(commitsBeforeLateResolve);
-      expect(calls).toHaveLength(2);
+      expectAllLoading(commits);
 
       vi.setSystemTime(2_000);
-      calls[1]!.resolve(2);
+      calls[2]!.resolve();
       await flush();
-      expectAllLoading(commits);
-      expect(calls).toHaveLength(3);
+      expectTransitionTo(commits, {
+        status: 'done',
+        outcome: 'ok',
+        data: { n: 3, input: 'B' },
+        completedAt: 2_000,
+        previousResult: undefined,
+        cancelled: undefined,
+      });
 
-      vi.setSystemTime(3_000);
-      calls[2]!.resolve(3);
+      // Companion variant: late cancel from earlier input does not disturb cancelled state either.
+      act(() => { current.refetch(); });
       await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
-      expect(protectedEntries(client)).toHaveLength(1);
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      act(() => { cancelA(); });
+      await flush();
+      expect(calls).toHaveLength(4);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      expect(protectedEntries(client)).toEqual([]);
 
       view.unmount();
       await flush();
@@ -654,24 +1097,24 @@ describe('useProtectedPlatformQuery', () => {
     }
   });
 
-  it('late cancel from an earlier activation of the same input does not clear a queued refresh', async () => {
+  it('H3: retained cancel from an earlier activation of the same input after refetch leaves state and call count unchanged', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       vi.setSystemTime(1_000);
-      const { adapter, calls } = harness();
-      const commits: ProtectedSnapshot<{ n: number }>[] = [];
-      let current!: QueryState<{ n: number }>;
+      const { adapter } = harness();
+      const { calls, run } = taggedDeferredAdapter();
+      let current!: QueryState<{ n: number; input: string }>;
       let client!: QueryClient;
+
       function Probe() {
         const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+        const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
           pageInputs: 'A',
           identity: 'session',
         });
         useLayoutEffect(() => {
           client = engine.client;
           current = query;
-          commits.push(snapshotOf(query));
         });
         return null;
       }
@@ -680,35 +1123,43 @@ describe('useProtectedPlatformQuery', () => {
       await flush();
       expect(calls).toHaveLength(1);
       const cancel1 = current.cancel!;
-      calls[0]!.resolve(1);
-      await flush();
-      expect(snapshotOf(current)).toEqual({ status: 'done', outcome: 'ok', data: { n: 1 }, completedAt: 1_000, previousResult: undefined, cancelled: undefined });
 
-      commits.length = 0;
+      // Variant 1: refetch while running, deliver cancel1 -> A2 stays live, count stays 2.
       act(() => { current.refetch(); });
       await flush();
-      expect(calls).toHaveLength(2);
-      act(() => { current.refetch(); });
-      await flush();
-      expect(calls).toHaveLength(2);
-
+      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: true },
+        { input: 'A', aborted: false },
+      ]);
       act(() => { cancel1(); });
       await flush();
       expect(calls).toHaveLength(2);
-      expect(calls[1]!.signal?.aborted).toBe(false);
-      expectAllLoading(commits);
-
+      expect(calls[1]!.signal.aborted).toBe(false);
+      expect(snapshotOf(current)).toEqual(loadingSnapshot);
       vi.setSystemTime(2_000);
-      calls[1]!.resolve(2);
+      calls[1]!.resolve();
       await flush();
-      expectAllLoading(commits);
-      expect(calls).toHaveLength(3);
+      expect(snapshotOf(current)).toEqual({
+        status: 'done',
+        outcome: 'ok',
+        data: { n: 2, input: 'A' },
+        completedAt: 2_000,
+        previousResult: undefined,
+        cancelled: undefined,
+      });
 
-      vi.setSystemTime(3_000);
-      calls[2]!.resolve(3);
+      // Variant 2: refetch after settle, cancel current, deliver cancel1 -> still cancelled, count stays 3.
+      act(() => { current.refetch(); });
       await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
-      expect(protectedEntries(client)).toHaveLength(1);
+      expect(calls).toHaveLength(3);
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      act(() => { cancel1(); });
+      await flush();
+      expect(calls).toHaveLength(3);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      expect(protectedEntries(client)).toEqual([]);
 
       view.unmount();
       await flush();
@@ -718,106 +1169,62 @@ describe('useProtectedPlatformQuery', () => {
     }
   });
 
-  it('retained refetch keeps the same reference across activations, only adds demand, and never strands a read', async () => {
+  it('H4: StrictMode mount with an adapter ignoring signal makes exactly 2 calls (first aborted) and drops first response', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       vi.setSystemTime(1_000);
-      const { adapter, calls } = harness();
-      const commits: ProtectedSnapshot<{ n: number }>[] = [];
-      let current!: QueryState<{ n: number }>;
+      const { adapter } = harness();
+      const { calls, run } = taggedDeferredAdapter();
+      const commits: ProtectedSnapshot<{ n: number; input: string }>[] = [];
       let client!: QueryClient;
-      function Probe({ filter, enabled = true }: { filter: string; enabled?: boolean }) {
+      let effectRuns = 0;
+
+      function Probe() {
         const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
-          pageInputs: filter,
+        const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+          pageInputs: 'A',
           identity: 'session',
-          enabled,
         });
         useLayoutEffect(() => {
           client = engine.client;
-          current = query;
           commits.push(snapshotOf(query));
         });
+        useEffect(() => { effectRuns += 1; }, []);
         return null;
       }
 
-      const view = render(tree(adapter, <Probe filter="A" />));
+      const view = render(<StrictMode>{tree(adapter, <Probe />)}</StrictMode>);
       await flush();
-      expect(calls).toHaveLength(1);
-      const refetchA = current.refetch;
+      expect(effectRuns).toBe(2);
+      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: true },
+        { input: 'A', aborted: false },
+      ]);
+      expectAllLoading(commits);
+      expect(protectedEntries(client)).toEqual([]);
 
-      view.rerender(tree(adapter, <Probe filter="B" />));
+      // Adapter ignores signal and resolves the aborted first call anyway: must NEVER commit.
+      const commitCountBeforeLate = commits.length;
+      calls[0]!.resolve({ n: 999, input: 'STALE_FIRST' });
       await flush();
-      expect(calls).toHaveLength(2);
-      expect(calls[0]!.signal?.aborted).toBe(true);
-      expect(calls[1]!.signal?.aborted).toBe(false);
-      expect(current.refetch).toBe(refetchA);
-
-      // Late call through A's retained refetch queues behind B's running read without aborting or stranding it.
-      commits.length = 0;
-      act(() => { refetchA(); });
-      await flush();
-      expect(calls).toHaveLength(2);
-      expect(calls[1]!.signal?.aborted).toBe(false);
+      expect(commits).toHaveLength(commitCountBeforeLate);
       expectAllLoading(commits);
 
-      calls[0]!.resolve(1);
-      await flush();
-      expect(calls).toHaveLength(2);
-      expectAllLoading(commits);
-
+      // Second (live) call resolves once.
       vi.setSystemTime(2_000);
-      calls[1]!.resolve(2);
+      calls[1]!.resolve({ n: 2, input: 'A' });
       await flush();
-      expectAllLoading(commits);
-      expect(calls).toHaveLength(3);
-
-      vi.setSystemTime(3_000);
-      calls[2]!.resolve(3);
-      await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
-
-      // Across a refetch-started activation, the reference stays identical and a late call resumes a cancelled read.
-      const refetchBefore = current.refetch;
-      expect(refetchBefore).toBe(refetchA);
-      commits.length = 0;
-      act(() => { current.refetch(); });
-      await flush();
-      expect(calls).toHaveLength(4);
-      expect(current.refetch).toBe(refetchBefore);
-
-      act(() => { current.cancel?.(); });
-      await flush();
-      expect(calls).toHaveLength(4);
-      expect(calls[3]!.signal?.aborted).toBe(true);
-      expect(commits.at(-1)).toEqual(cancelledSnapshot);
-
-      commits.length = 0;
-      vi.setSystemTime(4_000);
-      act(() => { refetchBefore(); });
-      await flush();
-      expect(calls).toHaveLength(5);
-      expectAllLoading(commits);
-
-      calls[3]!.resolve(4);
-      await flush();
-      expect(calls).toHaveLength(5);
-      expectAllLoading(commits);
-
-      calls[4]!.resolve(5);
-      await flush();
-      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 5 }, completedAt: 4_000, previousResult: undefined, cancelled: undefined });
-
-      // A closed gate ignores the retained refetch without starting a request.
-      commits.length = 0;
-      view.rerender(tree(adapter, <Probe filter="B" enabled={false} />));
-      await flush();
-      expectAllLoading(commits);
-      act(() => { refetchA(); });
-      await flush();
-      expect(calls).toHaveLength(5);
-      expectAllLoading(commits);
-      expect(protectedEntries(client)).toHaveLength(1);
+      expect(commits.at(-1)).toEqual({
+        status: 'done',
+        outcome: 'ok',
+        data: { n: 2, input: 'A' },
+        completedAt: 2_000,
+        previousResult: undefined,
+        cancelled: undefined,
+      });
+      expect(commits.filter(c => c.status === 'done')).toHaveLength(1);
+      expect(commits.some(c => c.data?.input === 'STALE_FIRST')).toBe(false);
+      expect(protectedEntries(client)).toEqual([]);
 
       view.unmount();
       await flush();
@@ -827,297 +1234,215 @@ describe('useProtectedPlatformQuery', () => {
     }
   });
 
-  it('isolates instances, replaces on session generation changes, and scopes identity by context vs session', async () => {
-    const { adapter, switchUser, bumpRevision } = harness();
-    const { calls: callsA, run: runA } = taggedDeferredAdapter();
-    const { calls: callsB, run: runB } = taggedDeferredAdapter();
-    let stateA!: QueryState<{ n: number; input: string }>;
-    let stateB!: QueryState<{ n: number; input: string }>;
-    let setGlobal!: ReturnType<typeof useHostPlatform>['setGlobal'];
+  it('H5: StrictMode offline mount starts exactly 1 call on reconnect (one live listener)', async () => {
+    onlineManager.setOnline(false);
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    let current!: QueryState<{ n: number; input: string }>;
     let client!: QueryClient;
+    let effectRuns = 0;
 
     function Probe() {
-      const platform = useHostPlatform();
       const engine = useQueryEngine();
-      const a = useProtectedPlatformQuery(signal => runA(signal, 'same'), { pageInputs: 'same', identity: 'context' });
-      const b = useProtectedPlatformQuery(signal => runB(signal, 'same'), { pageInputs: 'same', identity: 'session' });
-      useLayoutEffect(() => {
-        setGlobal = platform.setGlobal;
-        client = engine.client;
-        stateA = a;
-        stateB = b;
+      const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+        pageInputs: 'A',
+        identity: 'session',
       });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+      });
+      useEffect(() => { effectRuns += 1; }, []);
       return null;
     }
 
-    const view = render(tree(adapter, <Probe />));
+    const view = render(<StrictMode>{tree(adapter, <Probe />)}</StrictMode>);
     await flush();
-    expect(callsA).toHaveLength(1);
-    expect(callsB).toHaveLength(1);
-    callsA[0]!.resolve({ n: 10, input: 'A' });
-    callsB[0]!.resolve({ n: 20, input: 'B' });
-    await flush();
-    expect(stateA.response?.data).toEqual({ n: 10, input: 'A' });
-    expect(stateB.response?.data).toEqual({ n: 20, input: 'B' });
+    expect(effectRuns).toBe(2);
+    expect(calls).toHaveLength(0);
+    expect(snapshotOf(current)).toEqual(loadingSnapshot);
+    expect(current.cancel).toBeTypeOf('function');
 
-    // Changing global Context replaces the context-scoped read and leaves the session-scoped read settled.
-    act(() => setGlobal({ scopeId: 's2' }));
+    act(() => onlineManager.setOnline(true));
     await flush();
-    expect(callsA).toHaveLength(2);
-    expect(callsB).toHaveLength(1);
-    expect(stateA.status).toBe('loading');
-    expect(stateA.response).toBeNull();
-    expect(stateB.response?.data).toEqual({ n: 20, input: 'B' });
-    callsA[1]!.resolve({ n: 11, input: 'A2' });
+    expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+      { input: 'A', aborted: false },
+    ]);
+    calls[0]!.resolve();
     await flush();
-    expect(stateA.response?.data).toEqual({ n: 11, input: 'A2' });
-
-    // Session revision and user changes replace both hooks and drop older generation entries.
-    bumpRevision();
-    await flush();
-    expect(callsA).toHaveLength(3);
-    expect(callsB).toHaveLength(2);
-    expect(stateA.status).toBe('loading');
-    expect(stateB.status).toBe('loading');
-
-    switchUser('u2');
-    await flush();
-    expect(callsA).toHaveLength(4);
-    expect(callsB).toHaveLength(3);
-    expect(callsA[2]!.signal.aborted).toBe(true);
-    expect(callsB[1]!.signal.aborted).toBe(true);
-    callsA[3]!.resolve({ n: 12, input: 'A3' });
-    callsB[2]!.resolve({ n: 22, input: 'B3' });
-    await flush();
-    expect(stateA.response?.data).toEqual({ n: 12, input: 'A3' });
-    expect(stateB.response?.data).toEqual({ n: 22, input: 'B3' });
-    expect(protectedEntries(client)).toHaveLength(2);
+    expect(current.status).toBe('done');
+    expect(current.response?.data).toEqual({ n: 1, input: 'A' });
+    expect(protectedEntries(client)).toEqual([]);
 
     view.unmount();
     await flush();
     expect(protectedEntries(client)).toEqual([]);
   });
 
-  describe('Activity reveal after activation moved while hidden', () => {
-    it.each([
-      ['input change while hidden', true],
-      ['input change on the reveal render', false],
-    ] as const)('never sends the pre-hide read on reveal (%s) and sweeps the rebuilt pre-hide entry', async (_label, changeWhileHidden) => {
+  it('H6: layout-effect trail of full public state never exposes prior response/completedAt and keeps previousResult undefined', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
       const { adapter } = harness();
       const { calls, run } = taggedDeferredAdapter();
+      const trail: FullTrailSnapshot<{ n: number; input: string }>[] = [];
       let current!: QueryState<{ n: number; input: string }>;
       let client!: QueryClient;
 
-      function Probe({ filter }: { filter: string }) {
+      function Probe({ filter, epoch = 0, enabled = true }: { filter: string; epoch?: number; enabled?: boolean }) {
         const engine = useQueryEngine();
         const query = useProtectedPlatformQuery(signal => run(signal, filter), {
           pageInputs: filter,
           identity: 'session',
-        });
-        useLayoutEffect(() => {
-          client = engine.client;
-          current = query;
-        });
-        return null;
-      }
-
-      const ui = (mode: 'visible' | 'hidden', filter: string) => tree(adapter, <Activity mode={mode}><Probe filter={filter} /></Activity>);
-
-      const view = render(ui('visible', 'A'));
-      await flush();
-      expect(calls.map(c => c.input)).toEqual(['A']);
-      calls[0]!.resolve();
-      await flush();
-      expect(current.response?.data).toEqual({ n: 1, input: 'A' });
-
-      view.rerender(ui('hidden', 'A'));
-      await flush();
-      if (changeWhileHidden) {
-        view.rerender(ui('hidden', 'B'));
-        await flush();
-      }
-      expect(calls.map(c => c.input)).toEqual(['A']);
-
-      view.rerender(ui('visible', 'B'));
-      await flush();
-      expect(calls.map(c => c.input)).toEqual(['A', 'B']);
-      expect(calls[1]!.signal.aborted).toBe(false);
-      expect(current.status).toBe('loading');
-      expect(current.response).toBeNull();
-
-      calls[1]!.resolve();
-      await flush();
-      expect(current.status).toBe('done');
-      expect(current.response?.data).toEqual({ n: 2, input: 'B' });
-      expect(protectedEntries(client)).toHaveLength(1);
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(client)).toEqual([]);
-    });
-
-    it('never sends the pre-hide read on reveal after an epoch-only bump while hidden', async () => {
-      const { adapter } = harness();
-      const { calls, run } = taggedDeferredAdapter();
-      let current!: QueryState<{ n: number; input: string }>;
-      let client!: QueryClient;
-
-      function Probe({ epoch }: { epoch: number }) {
-        const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => run(signal, `A@${epoch}`), {
-          pageInputs: 'A',
-          identity: 'session',
           refreshEpoch: epoch,
-        });
-        useLayoutEffect(() => {
-          client = engine.client;
-          current = query;
-        });
-        return null;
-      }
-
-      const ui = (mode: 'visible' | 'hidden', epoch: number) => tree(adapter, <Activity mode={mode}><Probe epoch={epoch} /></Activity>);
-
-      const view = render(ui('visible', 0));
-      await flush();
-      expect(calls.map(c => c.input)).toEqual(['A@0']);
-      calls[0]!.resolve();
-      await flush();
-      expect(current.response?.data).toEqual({ n: 1, input: 'A@0' });
-
-      view.rerender(ui('hidden', 0));
-      await flush();
-      view.rerender(ui('hidden', 1));
-      await flush();
-      expect(calls.map(c => c.input)).toEqual(['A@0']);
-
-      view.rerender(ui('visible', 1));
-      await flush();
-      expect(calls.map(c => c.input)).toEqual(['A@0', 'A@1']);
-      expect(calls[1]!.signal.aborted).toBe(false);
-
-      calls[1]!.resolve();
-      await flush();
-      expect(current.status).toBe('done');
-      expect(current.response?.data).toEqual({ n: 2, input: 'A@1' });
-      expect(protectedEntries(client)).toHaveLength(1);
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(client)).toEqual([]);
-    });
-
-    it('never sends the pre-hide read on reveal when the gate closed while hidden', async () => {
-      const { adapter } = harness();
-      const { calls, run } = taggedDeferredAdapter();
-      let current!: QueryState<{ n: number; input: string }>;
-      let client!: QueryClient;
-
-      function Probe({ enabled }: { enabled: boolean }) {
-        const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
-          pageInputs: 'A',
-          identity: 'session',
           enabled,
         });
         useLayoutEffect(() => {
           client = engine.client;
           current = query;
+          trail.push(fullSnapshotOf(query));
         });
         return null;
       }
 
-      const ui = (mode: 'visible' | 'hidden', enabled: boolean) => tree(adapter, <Activity mode={mode}><Probe enabled={enabled} /></Activity>);
+      const assertNoPriorLeak = (
+        snapshots: readonly FullTrailSnapshot<{ n: number; input: string }>[],
+        expectedHasCancelWhileLoading: boolean,
+      ) => {
+        expect(snapshots.length).toBeGreaterThan(0);
+        for (const s of snapshots) {
+          expect(s.previousResult).toBeUndefined();
+          expect(s.missingCount).toBe(0);
+          expect(s.status).toBe('loading');
+          expect(s.outcome).toBeNull();
+          expect(s.data).toBeNull();
+          expect(s.completedAt).toBeNull();
+          expect(s.cancelled).toBeUndefined();
+          expect(s.hasCancel).toBe(expectedHasCancelWhileLoading);
+        }
+      };
 
-      const view = render(ui('visible', true));
+      // 1. Mount A -> settle A#1 at t=1000
+      vi.setSystemTime(1_000);
+      const view = render(tree(adapter, <Probe filter="A" />));
       await flush();
+      assertNoPriorLeak(trail, true);
+      expect(protectedEntries(client)).toEqual([]);
+
+      trail.length = 0;
       calls[0]!.resolve();
       await flush();
-      expect(current.response?.data).toEqual({ n: 1, input: 'A' });
+      expect(trail).toEqual([{
+        status: 'done', outcome: 'ok', data: { n: 1, input: 'A' }, completedAt: 1_000,
+        previousResult: undefined, cancelled: undefined, hasCancel: false, missingCount: 0,
+      }]);
 
-      view.rerender(ui('hidden', true));
-      await flush();
-      view.rerender(ui('hidden', false));
-      await flush();
-
-      view.rerender(ui('visible', false));
+      // Unrelated re-render keeps the settled answer without refetching.
+      trail.length = 0;
+      view.rerender(tree(adapter, <Probe filter="A" />));
       await flush();
       expect(calls).toHaveLength(1);
-      expect(snapshotOf(current)).toEqual(loadingSnapshot);
+      expect(trail).toEqual([{
+        status: 'done', outcome: 'ok', data: { n: 1, input: 'A' }, completedAt: 1_000,
+        previousResult: undefined, cancelled: undefined, hasCancel: false, missingCount: 0,
+      }]);
+
+      // 2. Input change A -> B
+      trail.length = 0;
+      vi.setSystemTime(2_000);
+      view.rerender(tree(adapter, <Probe filter="B" />));
+      await flush();
+      assertNoPriorLeak(trail, true);
+      calls[1]!.resolve();
+      await flush();
+      expect(trail.at(-1)).toEqual({
+        status: 'done', outcome: 'ok', data: { n: 2, input: 'B' }, completedAt: 2_000,
+        previousResult: undefined, cancelled: undefined, hasCancel: false, missingCount: 0,
+      });
+
+      // 3. Return to earlier input B -> A
+      trail.length = 0;
+      vi.setSystemTime(3_000);
+      view.rerender(tree(adapter, <Probe filter="A" />));
+      await flush();
+      assertNoPriorLeak(trail, true);
+      calls[2]!.resolve();
+      await flush();
+      expect(trail.at(-1)).toEqual({
+        status: 'done', outcome: 'ok', data: { n: 3, input: 'A' }, completedAt: 3_000,
+        previousResult: undefined, cancelled: undefined, hasCancel: false, missingCount: 0,
+      });
+
+      // 4. Refetch
+      trail.length = 0;
+      vi.setSystemTime(4_000);
+      act(() => { current.refetch(); });
+      await flush();
+      assertNoPriorLeak(trail, true);
+      calls[3]!.resolve();
+      await flush();
+      expect(trail.at(-1)).toEqual({
+        status: 'done', outcome: 'ok', data: { n: 4, input: 'A' }, completedAt: 4_000,
+        previousResult: undefined, cancelled: undefined, hasCancel: false, missingCount: 0,
+      });
+
+      // 5. Epoch bump
+      trail.length = 0;
+      vi.setSystemTime(5_000);
+      view.rerender(tree(adapter, <Probe filter="A" epoch={1} />));
+      await flush();
+      assertNoPriorLeak(trail, true);
+      calls[4]!.resolve();
+      await flush();
+      expect(trail.at(-1)).toEqual({
+        status: 'done', outcome: 'ok', data: { n: 5, input: 'A' }, completedAt: 5_000,
+        previousResult: undefined, cancelled: undefined, hasCancel: false, missingCount: 0,
+      });
+
+      // 6. Gate close (enabled=false) -> hides immediately, hasCancel=false
+      trail.length = 0;
+      view.rerender(tree(adapter, <Probe filter="A" epoch={1} enabled={false} />));
+      await flush();
+      assertNoPriorLeak(trail, false);
+
+      // 7. Gate reopen (enabled=true) -> loading with hasCancel=true, settles A#6
+      trail.length = 0;
+      vi.setSystemTime(6_000);
+      view.rerender(tree(adapter, <Probe filter="A" epoch={1} enabled />));
+      await flush();
+      assertNoPriorLeak(trail, true);
+      calls[5]!.resolve();
+      await flush();
+      expect(trail.at(-1)).toEqual({
+        status: 'done', outcome: 'ok', data: { n: 6, input: 'A' }, completedAt: 6_000,
+        previousResult: undefined, cancelled: undefined, hasCancel: false, missingCount: 0,
+      });
+
+      // 8. ok -> error: previousResult stays undefined, completedAt updates to error timestamp
+      trail.length = 0;
+      vi.setSystemTime(7_000);
+      act(() => { current.refetch(); });
+      await flush();
+      assertNoPriorLeak(trail, true);
+      calls[6]!.reject(new Error('boom'));
+      await flush();
+      expect(trail.at(-1)).toEqual({
+        status: 'done', outcome: 'error', data: null, completedAt: 7_000,
+        previousResult: undefined, cancelled: undefined, hasCancel: false, missingCount: 0,
+      });
+      expect(protectedEntries(client)).toEqual([]);
 
       view.unmount();
       await flush();
       expect(protectedEntries(client)).toEqual([]);
-    });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  describe.each(['own', 'child'] as const)('layout-effect callbacks (%s layout effect)', placement => {
-    function createLayoutHarness() {
-      const { adapter } = harness();
-      const { calls, run } = taggedDeferredAdapter();
-      let current!: QueryState<{ n: number; input: string }>;
-      let client!: QueryClient;
-      let pendingAction: (() => void) | null = null;
-      let fireCurrentCancelOnMount = false;
-
-      function ChildEffect({ trigger, query }: { trigger: number; query: QueryState<{ n: number; input: string }> }) {
-        const mountedRef = useRef(false);
-        useLayoutEffect(() => {
-          if (!mountedRef.current) {
-            mountedRef.current = true;
-            if (fireCurrentCancelOnMount) {
-              fireCurrentCancelOnMount = false;
-              query.cancel?.();
-            }
-          }
-          const action = pendingAction;
-          pendingAction = null;
-          action?.();
-        }, [trigger, query]);
-        return null;
-      }
-
-      function Probe({ filter, enabled = true, epoch = 0, trigger = 0 }: { filter: string; enabled?: boolean; epoch?: number; trigger?: number }) {
-        const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => run(signal, filter), {
-          pageInputs: filter,
-          identity: 'session',
-          enabled,
-          refreshEpoch: epoch,
-        });
-        const mountedRef = useRef(false);
-        useLayoutEffect(() => {
-          client = engine.client;
-          current = query;
-          if (placement === 'own') {
-            if (!mountedRef.current) {
-              mountedRef.current = true;
-              if (fireCurrentCancelOnMount) {
-                fireCurrentCancelOnMount = false;
-                query.cancel?.();
-              }
-            }
-            const action = pendingAction;
-            pendingAction = null;
-            action?.();
-          }
-        });
-        return placement === 'child' ? <ChildEffect trigger={trigger} query={query} /> : null;
-      }
-
-      return {
-        adapter,
-        calls,
-        Probe,
-        get current() { return current; },
-        get client() { return client; },
-        scheduleOnNextCommit(fn: () => void) { pendingAction = fn; },
-        cancelOnMount() { fireCurrentCancelOnMount = true; },
-      };
-    }
-
-    it('input commit + retained refetch sends no retired input call and settles the live current call', async () => {
-      const h = createLayoutHarness();
+  describe.each(['own', 'child'] as const)('H7–H10 layout-effect callbacks (%s layout effect)', placement => {
+    it('H7: input commit + retained refetch (and retained cancel) sends no retired call after commit and settles one live current call', async () => {
+      // Variant 1: input commit + retained refetch
+      const h = createLayoutHarness(useProtectedPlatformQuery, placement);
       const view = render(tree(h.adapter, <h.Probe filter="A" trigger={0} />));
       await flush();
       expect(h.calls).toHaveLength(1);
@@ -1142,89 +1467,77 @@ describe('useProtectedPlatformQuery', () => {
       await flush();
       expect(h.current.status).toBe('done');
       expect(h.current.response?.data).toEqual({ n: 3, input: 'B' });
-
-      view.unmount();
-      await flush();
       expect(protectedEntries(h.client)).toEqual([]);
-    });
+      view.unmount();
 
-    it('input commit + retained cancel ignores the retired cancel and settles the new input', async () => {
-      const h = createLayoutHarness();
-      const view = render(tree(h.adapter, <h.Probe filter="A" trigger={0} />));
+      // Variant 2: input commit + retained cancel
+      const h2 = createLayoutHarness(useProtectedPlatformQuery, placement);
+      const view2 = render(tree(h2.adapter, <h2.Probe filter="A" trigger={0} />));
       await flush();
-      const cancelA = h.current.cancel!;
+      const cancelA = h2.current.cancel!;
 
-      h.scheduleOnNextCommit(cancelA);
-      view.rerender(tree(h.adapter, <h.Probe filter="B" trigger={1} />));
+      h2.scheduleOnNextCommit(cancelA);
+      view2.rerender(tree(h2.adapter, <h2.Probe filter="B" trigger={1} />));
       await flush();
 
-      expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+      expect(h2.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
         { input: 'A', aborted: true },
         { input: 'B', aborted: false },
       ]);
-      expect(h.current.cancelled).toBeUndefined();
-
-      h.calls[1]!.resolve();
+      expect(h2.current.cancelled).toBeUndefined();
+      h2.calls[1]!.resolve();
       await flush();
-      expect(h.current.status).toBe('done');
-      expect(h.current.response?.data).toEqual({ n: 2, input: 'B' });
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(h.client)).toEqual([]);
+      expect(h2.current.status).toBe('done');
+      expect(h2.current.response?.data).toEqual({ n: 2, input: 'B' });
+      expect(protectedEntries(h2.client)).toEqual([]);
+      view2.unmount();
     });
 
-    it('gate close commit + retained refetch sends no request and stays loading', async () => {
-      const h = createLayoutHarness();
+    it('H8: gate-close commit + retained refetch sends no call and stays loading; gate-close + retained cancel aborts without starting', async () => {
+      // Variant 1: gate close + retained refetch
+      const h = createLayoutHarness(useProtectedPlatformQuery, placement);
       const view = render(tree(h.adapter, <h.Probe filter="A" enabled trigger={0} />));
       await flush();
       h.calls[0]!.resolve();
       await flush();
       const retainedRefetch = h.current.refetch;
-      const hashBeforeClose = protectedEntries(h.client)[0]!.queryHash;
 
       h.scheduleOnNextCommit(retainedRefetch);
       view.rerender(tree(h.adapter, <h.Probe filter="A" enabled={false} trigger={1} />));
       await flush();
-
       expect(h.calls).toHaveLength(1);
       expect(snapshotOf(h.current)).toEqual(loadingSnapshot);
-      expect(protectedEntries(h.client).map(q => q.queryHash)).toEqual([hashBeforeClose]);
-
-      view.unmount();
-      await flush();
       expect(protectedEntries(h.client)).toEqual([]);
-    });
+      view.unmount();
 
-    it('gate close commit + retained cancel aborts without starting a read and stays loading', async () => {
-      const h = createLayoutHarness();
-      const view = render(tree(h.adapter, <h.Probe filter="A" enabled trigger={0} />));
+      // Variant 2: gate close + retained cancel
+      const h2 = createLayoutHarness(useProtectedPlatformQuery, placement);
+      const view2 = render(tree(h2.adapter, <h2.Probe filter="A" enabled trigger={0} />));
       await flush();
-      const cancelA = h.current.cancel!;
+      const cancelA = h2.current.cancel!;
 
-      h.scheduleOnNextCommit(cancelA);
-      view.rerender(tree(h.adapter, <h.Probe filter="A" enabled={false} trigger={1} />));
+      h2.scheduleOnNextCommit(cancelA);
+      view2.rerender(tree(h2.adapter, <h2.Probe filter="A" enabled={false} trigger={1} />));
       await flush();
-
-      expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+      expect(h2.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
         { input: 'A', aborted: true },
       ]);
-      expect(snapshotOf(h.current)).toEqual(loadingSnapshot);
+      expect(snapshotOf(h2.current)).toEqual(loadingSnapshot);
 
-      view.rerender(tree(h.adapter, <h.Probe filter="A" enabled trigger={2} />));
+      // Reopen still starts cleanly.
+      view2.rerender(tree(h2.adapter, <h2.Probe filter="A" enabled trigger={2} />));
       await flush();
-      expect(h.calls).toHaveLength(2);
-      h.calls[1]!.resolve();
+      expect(h2.calls).toHaveLength(2);
+      h2.calls[1]!.resolve();
       await flush();
-      expect(h.current.response?.data).toEqual({ n: 2, input: 'A' });
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(h.client)).toEqual([]);
+      expect(h2.current.response?.data).toEqual({ n: 2, input: 'A' });
+      expect(protectedEntries(h2.client)).toEqual([]);
+      view2.unmount();
     });
 
-    it('gate reopen commit + retained refetch runs two reads for the current input with the first aborted and settles the second', async () => {
-      const h = createLayoutHarness();
+    it('H9: gate-reopen commit + retained refetch/cancel makes current-input calls only, ignores pre-close cancel, and settles', async () => {
+      // Variant 1: gate reopen + retained refetch
+      const h = createLayoutHarness(useProtectedPlatformQuery, placement);
       const view = render(tree(h.adapter, <h.Probe filter="A" enabled trigger={0} />));
       await flush();
       const retainedRefetch = h.current.refetch;
@@ -1243,48 +1556,91 @@ describe('useProtectedPlatformQuery', () => {
         { input: 'A', aborted: true },
         { input: 'A', aborted: false },
       ]);
+      h.calls[2]!.resolve();
+      await flush();
+      expect(h.current.status).toBe('done');
+      expect(h.current.response?.data).toEqual({ n: 3, input: 'A' });
+      expect(protectedEntries(h.client)).toEqual([]);
+      view.unmount();
+
+      // Variant 2: gate reopen + pre-close retained cancel
+      const h2 = createLayoutHarness(useProtectedPlatformQuery, placement);
+      const view2 = render(tree(h2.adapter, <h2.Probe filter="A" enabled trigger={0} />));
+      await flush();
+      const cancelBeforeClose = h2.current.cancel!;
+
+      view2.rerender(tree(h2.adapter, <h2.Probe filter="A" enabled={false} trigger={1} />));
+      await flush();
+
+      h2.scheduleOnNextCommit(cancelBeforeClose);
+      view2.rerender(tree(h2.adapter, <h2.Probe filter="A" enabled trigger={2} />));
+      await flush();
+
+      expect(h2.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: true },
+        { input: 'A', aborted: false },
+      ]);
+      expect(h2.current.cancelled).toBeUndefined();
+      h2.calls[1]!.resolve();
+      await flush();
+      expect(h2.current.status).toBe('done');
+      expect(h2.current.response?.data).toEqual({ n: 2, input: 'A' });
+      expect(protectedEntries(h2.client)).toEqual([]);
+      view2.unmount();
+    });
+
+    it('H10a: separate committed epoch and layout refetch produce A1(ab), A2(ab), A3 and settle A3; pre-epoch cancel is void', async () => {
+      const h = createLayoutHarness(useProtectedPlatformQuery, placement);
+      const view = render(tree(h.adapter, <h.Probe filter="A" epoch={0} trigger={0} />));
+      await flush();
+      const retainedRefetch = h.current.refetch;
+
+      h.scheduleOnNextCommit(retainedRefetch);
+      view.rerender(tree(h.adapter, <h.Probe filter="A" epoch={1} trigger={1} />));
+      await flush();
+
+      expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: true },
+        { input: 'A', aborted: true },
+        { input: 'A', aborted: false },
+      ]);
+
+      h.calls[0]!.resolve();
+      h.calls[1]!.resolve();
+      await flush();
+      expect(snapshotOf(h.current)).toEqual(loadingSnapshot);
 
       h.calls[2]!.resolve();
       await flush();
       expect(h.current.status).toBe('done');
       expect(h.current.response?.data).toEqual({ n: 3, input: 'A' });
-
-      view.unmount();
-      await flush();
       expect(protectedEntries(h.client)).toEqual([]);
-    });
+      view.unmount();
 
-    it('gate reopen commit + retained cancel ignores the pre-close cancel and settles the reopened read', async () => {
-      const h = createLayoutHarness();
-      const view = render(tree(h.adapter, <h.Probe filter="A" enabled trigger={0} />));
+      // Earlier cancel probe: epoch commit on running read + retained pre-epoch cancel -> void, A2 settles.
+      const hCancel = createLayoutHarness(useProtectedPlatformQuery, placement);
+      const viewCancel = render(tree(hCancel.adapter, <hCancel.Probe filter="A" epoch={0} trigger={0} />));
       await flush();
-      const cancelBeforeClose = h.current.cancel!;
+      const cancelBeforeEpoch = hCancel.current.cancel!;
 
-      view.rerender(tree(h.adapter, <h.Probe filter="A" enabled={false} trigger={1} />));
+      hCancel.scheduleOnNextCommit(cancelBeforeEpoch);
+      viewCancel.rerender(tree(hCancel.adapter, <hCancel.Probe filter="A" epoch={1} trigger={1} />));
       await flush();
-
-      h.scheduleOnNextCommit(cancelBeforeClose);
-      view.rerender(tree(h.adapter, <h.Probe filter="A" enabled trigger={2} />));
-      await flush();
-
-      expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+      expect(hCancel.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
         { input: 'A', aborted: true },
         { input: 'A', aborted: false },
       ]);
-      expect(h.current.cancelled).toBeUndefined();
-
-      h.calls[1]!.resolve();
+      expect(hCancel.current.cancelled).toBeUndefined();
+      hCancel.calls[1]!.resolve();
       await flush();
-      expect(h.current.status).toBe('done');
-      expect(h.current.response?.data).toEqual({ n: 2, input: 'A' });
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(h.client)).toEqual([]);
+      expect(hCancel.current.status).toBe('done');
+      expect(hCancel.current.response?.data).toEqual({ n: 2, input: 'A' });
+      expect(protectedEntries(hCancel.client)).toEqual([]);
+      viewCancel.unmount();
     });
 
-    it('epoch commit on a settled read + retained refetch produces A, A(aborted), A and settles the third', async () => {
-      const h = createLayoutHarness();
+    it('H10b: epoch commit on settled read + retained refetch settles A3; settled epoch + retained cancel is a no-op', async () => {
+      const h = createLayoutHarness(useProtectedPlatformQuery, placement);
       const view = render(tree(h.adapter, <h.Probe filter="A" epoch={0} trigger={0} />));
       await flush();
       const retainedRefetch = h.current.refetch;
@@ -1300,141 +1656,681 @@ describe('useProtectedPlatformQuery', () => {
         { input: 'A', aborted: true },
         { input: 'A', aborted: false },
       ]);
-
       h.calls[2]!.resolve();
       await flush();
       expect(h.current.status).toBe('done');
       expect(h.current.response?.data).toEqual({ n: 3, input: 'A' });
-
-      view.unmount();
-      await flush();
       expect(protectedEntries(h.client)).toEqual([]);
-    });
+      view.unmount();
 
-    it('epoch commit on a settled read + retained cancel is a no-op and settles the new read', async () => {
-      const h = createLayoutHarness();
-      const view = render(tree(h.adapter, <h.Probe filter="A" epoch={0} trigger={0} />));
+      // Epoch commit on settled read + retained cancel from A1 is a no-op and A2 settles.
+      const h2 = createLayoutHarness(useProtectedPlatformQuery, placement);
+      const view2 = render(tree(h2.adapter, <h2.Probe filter="A" epoch={0} trigger={0} />));
       await flush();
-      const cancel0 = h.current.cancel!;
-      h.calls[0]!.resolve();
-      await flush();
-
-      h.scheduleOnNextCommit(cancel0);
-      view.rerender(tree(h.adapter, <h.Probe filter="A" epoch={1} trigger={1} />));
+      const cancel0 = h2.current.cancel!;
+      h2.calls[0]!.resolve();
       await flush();
 
-      expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+      h2.scheduleOnNextCommit(cancel0);
+      view2.rerender(tree(h2.adapter, <h2.Probe filter="A" epoch={1} trigger={1} />));
+      await flush();
+      expect(h2.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
         { input: 'A', aborted: false },
         { input: 'A', aborted: false },
       ]);
-      expect(h.current.cancelled).toBeUndefined();
-
-      h.calls[1]!.resolve();
+      expect(h2.current.cancelled).toBeUndefined();
+      h2.calls[1]!.resolve();
       await flush();
-      expect(h.current.status).toBe('done');
-      expect(h.current.response?.data).toEqual({ n: 2, input: 'A' });
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(h.client)).toEqual([]);
+      expect(h2.current.status).toBe('done');
+      expect(h2.current.response?.data).toEqual({ n: 2, input: 'A' });
+      expect(protectedEntries(h2.client)).toEqual([]);
+      view2.unmount();
     });
 
-    it('epoch commit on a running read + retained refetch keeps the running read alive and runs one follow-up with neither aborted', async () => {
-      const h = createLayoutHarness();
-      const view = render(tree(h.adapter, <h.Probe filter="A" epoch={0} trigger={0} />));
-      await flush();
-      const retainedRefetch = h.current.refetch;
-
-      h.scheduleOnNextCommit(retainedRefetch);
-      view.rerender(tree(h.adapter, <h.Probe filter="A" epoch={1} trigger={1} />));
-      await flush();
-
-      expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
-        { input: 'A', aborted: false },
-      ]);
-
-      h.calls[0]!.resolve();
-      await flush();
-      expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
-        { input: 'A', aborted: false },
-        { input: 'A', aborted: false },
-      ]);
-      expect(snapshotOf(h.current)).toEqual(loadingSnapshot);
-
-      h.calls[1]!.resolve();
-      await flush();
-      expect(h.current.status).toBe('done');
-      expect(h.current.response?.data).toEqual({ n: 2, input: 'A' });
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(h.client)).toEqual([]);
-    });
-
-    it('epoch commit on a running read + retained cancel ends done + cancelled with one aborted call and no follow-up', async () => {
-      const h = createLayoutHarness();
-      const view = render(tree(h.adapter, <h.Probe filter="A" epoch={0} trigger={0} />));
-      await flush();
-      const cancel0 = h.current.cancel!;
-
-      h.scheduleOnNextCommit(cancel0);
-      view.rerender(tree(h.adapter, <h.Probe filter="A" epoch={1} trigger={1} />));
-      await flush();
-
-      expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
-        { input: 'A', aborted: true },
-      ]);
-      expect(snapshotOf(h.current)).toEqual(cancelledSnapshot);
-
-      h.calls[0]!.resolve();
-      await flush();
-      expect(h.calls).toHaveLength(1);
-      expect(snapshotOf(h.current)).toEqual(cancelledSnapshot);
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(h.client)).toEqual([]);
-    });
-
-    it('mount commit + cancel from a layout effect ends cancelled with the initial call aborted', async () => {
-      const h = createLayoutHarness();
+    it('H10c: mount commit + layout cancel ends cancelled with one aborted call', async () => {
+      const h = createLayoutHarness(useProtectedPlatformQuery, placement);
       h.cancelOnMount();
       const view = render(tree(h.adapter, <h.Probe filter="A" trigger={0} />));
       await flush();
 
-      expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
-        { input: 'A', aborted: true },
-      ]);
-      expect(snapshotOf(h.current)).toEqual(cancelledSnapshot);
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(h.client)).toEqual([]);
+      try {
+        expect(snapshotOf(h.current)).toEqual(cancelledSnapshot);
+        expect(protectedEntries(h.client)).toEqual([]);
+        expect(h.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+          { input: 'A', aborted: true },
+        ]);
+      } finally {
+        view.unmount();
+      }
     });
   });
 
-  describe('offline pause and engine cancel rule', () => {
-    it.each([
-      ['disabled while paused', 'disable'],
-      ['cancelled while paused', 'cancel'],
-      ['unmounted while paused', 'unmount'],
-    ] as const)('never sends a paused read on reconnect when %s', async (_label, action) => {
+  it('H10a same-commit comparison: epoch bump and refetch in the same commit produce A1(ab), A2 and settle A2', async () => {
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    let current!: QueryState<{ n: number; input: string }>;
+    let client!: QueryClient;
+    let bumpAndRefetch!: () => void;
+
+    function SameCommitProbe() {
+      const engine = useQueryEngine();
+      const [epoch, setEpoch] = useState(0);
+      const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+        pageInputs: 'A',
+        identity: 'session',
+        refreshEpoch: epoch,
+      });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+        bumpAndRefetch = () => {
+          setEpoch(e => e + 1);
+          query.refetch();
+        };
+      });
+      return null;
+    }
+
+    const view = render(tree(adapter, <SameCommitProbe />));
+    await flush();
+    expect(calls).toHaveLength(1);
+
+    act(() => { bumpAndRefetch(); });
+    await flush();
+    expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+      { input: 'A', aborted: true },
+      { input: 'A', aborted: false },
+    ]);
+
+    calls[0]!.resolve();
+    await flush();
+    expect(snapshotOf(current)).toEqual(loadingSnapshot);
+
+    calls[1]!.resolve();
+    await flush();
+    expect(current.status).toBe('done');
+    expect(current.response?.data).toEqual({ n: 2, input: 'A' });
+    expect(protectedEntries(client)).toEqual([]);
+    view.unmount();
+  });
+
+  it('H11: abort-and-restart rule (refetch while running -> A1(ab) A2; k=3 separate -> 4 calls/3 aborted; 3 in one commit -> 1 call)', async () => {
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    const commits: ProtectedSnapshot<{ n: number; input: string }>[] = [];
+    let current!: QueryState<{ n: number; input: string }>;
+    let client!: QueryClient;
+
+    function Probe({ epoch = 0 }: { epoch?: number }) {
+      const engine = useQueryEngine();
+      const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+        pageInputs: 'A',
+        identity: 'session',
+        refreshEpoch: epoch,
+      });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+        commits.push(snapshotOf(query));
+      });
+      return null;
+    }
+
+    // 1. Refetch while running -> A1(ab) A2, only A2 shown.
+    const view = render(tree(adapter, <Probe />));
+    await flush();
+    expect(calls).toHaveLength(1);
+    act(() => { current.refetch(); });
+    await flush();
+    expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+      { input: 'A', aborted: true },
+      { input: 'A', aborted: false },
+    ]);
+    commits.length = 0;
+    calls[0]!.resolve();
+    await flush();
+    expect(commits).toEqual([]);
+    calls[1]!.resolve();
+    await flush();
+    expect(current.response?.data).toEqual({ n: 2, input: 'A' });
+    view.unmount();
+
+    // 2. k=3 demands in separate commits during flight -> 4 calls, 3 aborted, one settled answer.
+    const d2 = taggedDeferredAdapter();
+    function Probe2({ epoch = 0 }: { epoch?: number }) {
+      const engine = useQueryEngine();
+      const query = useProtectedPlatformQuery(signal => d2.run(signal, 'A'), {
+        pageInputs: 'A',
+        identity: 'session',
+        refreshEpoch: epoch,
+      });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+      });
+      return null;
+    }
+    const view2 = render(tree(adapter, <Probe2 epoch={0} />));
+    await flush();
+    for (const nextEpoch of [1, 2, 3]) {
+      view2.rerender(tree(adapter, <Probe2 epoch={nextEpoch} />));
+      await flush();
+    }
+    expect(d2.calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+      { input: 'A', aborted: true },
+      { input: 'A', aborted: true },
+      { input: 'A', aborted: true },
+      { input: 'A', aborted: false },
+    ]);
+    for (const c of d2.calls.slice(0, 3)) c.resolve();
+    await flush();
+    expect(snapshotOf(current)).toEqual(loadingSnapshot);
+    d2.calls[3]!.resolve();
+    await flush();
+    expect(current.status).toBe('done');
+    expect(current.response?.data).toEqual({ n: 4, input: 'A' });
+    view2.unmount();
+
+    // 3. 3 demands in one commit -> 1 call (both from settled and while running).
+    const d3 = taggedDeferredAdapter();
+    function Probe3() {
+      const engine = useQueryEngine();
+      const query = useProtectedPlatformQuery(signal => d3.run(signal, 'A'), {
+        pageInputs: 'A',
+        identity: 'session',
+      });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+      });
+      return null;
+    }
+    const view3 = render(tree(adapter, <Probe3 />));
+    await flush();
+    d3.calls[0]!.resolve();
+    await flush();
+    expect(d3.calls).toHaveLength(1);
+
+    act(() => {
+      current.refetch();
+      current.refetch();
+      current.refetch();
+    });
+    await flush();
+    expect(d3.calls).toHaveLength(2);
+    expect(d3.calls[1]!.signal.aborted).toBe(false);
+
+    act(() => {
+      current.refetch();
+      current.refetch();
+      current.refetch();
+    });
+    await flush();
+    expect(d3.calls).toHaveLength(3);
+    expect(d3.calls[1]!.signal.aborted).toBe(true);
+    expect(d3.calls[2]!.signal.aborted).toBe(false);
+    d3.calls[2]!.resolve();
+    await flush();
+    expect(current.response?.data).toEqual({ n: 3, input: 'A' });
+    expect(protectedEntries(client)).toEqual([]);
+    view3.unmount();
+  });
+
+  it('H12: offline mount A inside visible Suspense, suspend sibling, reconnect during fallback, resolve, reveal -> 1 call A, done', async () => {
+    for (const resolveBeforeReveal of [true, false]) {
       onlineManager.setOnline(false);
-      try {
-        const { adapter } = harness();
-        const { calls, run } = taggedDeferredAdapter();
-        let current!: QueryState<{ n: number; input: string }>;
-        function Probe({ enabled }: { enabled: boolean }) {
-          current = useProtectedPlatformQuery(signal => run(signal, 'A'), {
-            pageInputs: 'A',
-            identity: 'session',
-            enabled,
+      const { adapter } = harness();
+      const { calls, run } = taggedDeferredAdapter();
+      let current!: QueryState<{ n: number; input: string }>;
+      let client!: QueryClient;
+      let suspendSibling!: (promise: Promise<void> | null) => void;
+
+      function Probe() {
+        const engine = useQueryEngine();
+        const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+          pageInputs: 'A',
+          identity: 'session',
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+        });
+        return <div data-testid="probe">{query.status}:{query.response?.data?.input ?? 'none'}</div>;
+      }
+
+      function Sibling() {
+        const [pendingPromise, setPendingPromise] = useState<Promise<void> | null>(null);
+        suspendSibling = setPendingPromise;
+        if (pendingPromise) throw pendingPromise;
+        return <div data-testid="sibling">ready</div>;
+      }
+
+      const view = render(
+        tree(
+          adapter,
+          <Suspense fallback={<div data-testid="fallback">suspending</div>}>
+            <Probe />
+            <Sibling />
+          </Suspense>,
+        ),
+      );
+      await flush();
+      expect(view.getByTestId('sibling')).toBeInTheDocument();
+      expect(calls).toHaveLength(0);
+
+      let releaseSibling!: () => void;
+      const blocker = new Promise<void>(resolve => { releaseSibling = resolve; });
+      act(() => { suspendSibling(blocker); });
+      await flush();
+      expect(view.getByTestId('fallback')).toBeInTheDocument();
+      expect(calls).toHaveLength(0);
+
+      act(() => onlineManager.setOnline(true));
+      await flush();
+      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+        { input: 'A', aborted: false },
+      ]);
+
+      if (resolveBeforeReveal) {
+        calls[0]!.resolve();
+        await flush();
+      }
+
+      act(() => {
+        suspendSibling(null);
+        releaseSibling();
+      });
+      await flush();
+
+      if (!resolveBeforeReveal) {
+        calls[0]!.resolve();
+        await flush();
+      }
+
+      expect(calls).toHaveLength(1);
+      expect(current.status).toBe('done');
+      expect(current.response?.data).toEqual({ n: 1, input: 'A' });
+      expect(view.getByTestId('probe')).toHaveTextContent('done:A');
+      expect(protectedEntries(client)).toEqual([]);
+
+      view.unmount();
+      await flush();
+      expect(protectedEntries(client)).toEqual([]);
+    }
+  });
+
+  it('H13: Activity hide/reveal with run v1->v2 (no re-read on accepted activation; input change calls [v1, v2]; mid-flight run change keeps v1)', async () => {
+    const { adapter } = harness();
+
+    // Variant 1: settle with v1 -> hide -> set v2 with same identity -> reveal => no extra call, stays v1.
+    {
+      const seenVersions: string[] = [];
+      const resolvers: Array<() => void> = [];
+      let current!: QueryState<string>;
+      let client!: QueryClient;
+
+      function Probe({ version }: { version: string }) {
+        const engine = useQueryEngine();
+        const query = useProtectedPlatformQuery<string>(
+          () => new Promise<ApiResponse<string>>(resolve => {
+            seenVersions.push(version);
+            resolvers.push(() => resolve({ outcome: 'ok', data: version, assessments: [], trust: null, correlationId: version }));
+          }),
+          { pageInputs: 'A', identity: 'session' },
+        );
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+        });
+        return null;
+      }
+
+      const ui = (mode: 'visible' | 'hidden', version: string) =>
+        tree(adapter, <Activity mode={mode}><Probe version={version} /></Activity>);
+
+      const view = render(ui('visible', 'v1'));
+      await flush();
+      expect(seenVersions).toEqual(['v1']);
+      resolvers[0]!();
+      await flush();
+      expect(current.response?.data).toBe('v1');
+
+      view.rerender(ui('hidden', 'v1'));
+      await flush();
+      view.rerender(ui('hidden', 'v2'));
+      await flush();
+      view.rerender(ui('visible', 'v2'));
+      await flush();
+
+      expect(seenVersions).toEqual(['v1']);
+      expect(current.status).toBe('done');
+      expect(current.response?.data).toBe('v1');
+      expect(protectedEntries(client)).toEqual([]);
+      view.unmount();
+    }
+
+    // Variant 2: input change while hidden with run v1->v2 => calls [v1, v2], answer v2.
+    {
+      const seenVersions: string[] = [];
+      const resolvers: Array<() => void> = [];
+      let current!: QueryState<string>;
+      let client!: QueryClient;
+
+      function Probe({ filter, version }: { filter: string; version: string }) {
+        const engine = useQueryEngine();
+        const query = useProtectedPlatformQuery<string>(
+          () => new Promise<ApiResponse<string>>(resolve => {
+            seenVersions.push(version);
+            resolvers.push(() => resolve({ outcome: 'ok', data: version, assessments: [], trust: null, correlationId: version }));
+          }),
+          { pageInputs: filter, identity: 'session' },
+        );
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+        });
+        return null;
+      }
+
+      const ui = (mode: 'visible' | 'hidden', filter: string, version: string) =>
+        tree(adapter, <Activity mode={mode}><Probe filter={filter} version={version} /></Activity>);
+
+      const view = render(ui('visible', 'A', 'v1'));
+      await flush();
+      resolvers[0]!();
+      await flush();
+      expect(current.response?.data).toBe('v1');
+
+      view.rerender(ui('hidden', 'A', 'v1'));
+      await flush();
+      view.rerender(ui('hidden', 'B', 'v2'));
+      await flush();
+      expect(seenVersions).toEqual(['v1']);
+
+      view.rerender(ui('visible', 'B', 'v2'));
+      await flush();
+      expect(seenVersions).toEqual(['v1', 'v2']);
+      resolvers[1]!();
+      await flush();
+      expect(current.response?.data).toBe('v2');
+      expect(protectedEntries(client)).toEqual([]);
+      view.unmount();
+    }
+
+    // Variant 3: changing run during a flight => no new call, answer from v1.
+    {
+      const seenVersions: string[] = [];
+      const resolvers: Array<() => void> = [];
+      let current!: QueryState<string>;
+      let client!: QueryClient;
+
+      function Probe({ version }: { version: string }) {
+        const engine = useQueryEngine();
+        const query = useProtectedPlatformQuery<string>(
+          () => new Promise<ApiResponse<string>>(resolve => {
+            seenVersions.push(version);
+            resolvers.push(() => resolve({ outcome: 'ok', data: version, assessments: [], trust: null, correlationId: version }));
+          }),
+          { pageInputs: 'A', identity: 'session' },
+        );
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+        });
+        return null;
+      }
+
+      const view = render(tree(adapter, <Probe version="v1" />));
+      await flush();
+      expect(seenVersions).toEqual(['v1']);
+
+      view.rerender(tree(adapter, <Probe version="v2" />));
+      await flush();
+      expect(seenVersions).toEqual(['v1']);
+
+      resolvers[0]!();
+      await flush();
+      expect(current.response?.data).toBe('v1');
+      expect(protectedEntries(client)).toEqual([]);
+      view.unmount();
+    }
+  });
+
+  it('H14: Activity reveal after input/epoch change while hidden sends #1:A #2:B with no retired call; gate closed sends no call', async () => {
+    const { adapter } = harness();
+
+    // Variant 1 & 2: input change while hidden AND on reveal render.
+    for (const changeWhileHidden of [true, false]) {
+      const { calls, run } = taggedDeferredAdapter();
+      let current!: QueryState<{ n: number; input: string }>;
+      let client!: QueryClient;
+
+      function Probe({ filter }: { filter: string }) {
+        const engine = useQueryEngine();
+        const query = useProtectedPlatformQuery(signal => run(signal, filter), {
+          pageInputs: filter,
+          identity: 'session',
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+        });
+        return null;
+      }
+
+      const ui = (mode: 'visible' | 'hidden', filter: string) =>
+        tree(adapter, <Activity mode={mode}><Probe filter={filter} /></Activity>);
+
+      const view = render(ui('visible', 'A'));
+      await flush();
+      calls[0]!.resolve();
+      await flush();
+      expect(current.response?.data).toEqual({ n: 1, input: 'A' });
+
+      view.rerender(ui('hidden', 'A'));
+      await flush();
+      if (changeWhileHidden) {
+        view.rerender(ui('hidden', 'B'));
+        await flush();
+      }
+      expect(calls.map(c => c.input)).toEqual(['A']);
+
+      view.rerender(ui('visible', 'B'));
+      await flush();
+      expect(calls.map(c => c.input)).toEqual(['A', 'B']);
+      expect(calls[1]!.signal.aborted).toBe(false);
+      expect(snapshotOf(current)).toEqual(loadingSnapshot);
+
+      calls[1]!.resolve();
+      await flush();
+      expect(current.response?.data).toEqual({ n: 2, input: 'B' });
+      expect(protectedEntries(client)).toEqual([]);
+      view.unmount();
+    }
+
+    // Variant 3: epoch bump while hidden.
+    {
+      const { calls, run } = taggedDeferredAdapter();
+      let current!: QueryState<{ n: number; input: string }>;
+      let client!: QueryClient;
+
+      function Probe({ epoch }: { epoch: number }) {
+        const engine = useQueryEngine();
+        const query = useProtectedPlatformQuery(signal => run(signal, `A@${epoch}`), {
+          pageInputs: 'A',
+          identity: 'session',
+          refreshEpoch: epoch,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+        });
+        return null;
+      }
+
+      const ui = (mode: 'visible' | 'hidden', epoch: number) =>
+        tree(adapter, <Activity mode={mode}><Probe epoch={epoch} /></Activity>);
+
+      const view = render(ui('visible', 0));
+      await flush();
+      calls[0]!.resolve();
+      await flush();
+      expect(current.response?.data).toEqual({ n: 1, input: 'A@0' });
+
+      view.rerender(ui('hidden', 0));
+      await flush();
+      view.rerender(ui('hidden', 1));
+      await flush();
+      expect(calls.map(c => c.input)).toEqual(['A@0']);
+
+      view.rerender(ui('visible', 1));
+      await flush();
+      expect(calls.map(c => c.input)).toEqual(['A@0', 'A@1']);
+      calls[1]!.resolve();
+      await flush();
+      expect(current.response?.data).toEqual({ n: 2, input: 'A@1' });
+      expect(protectedEntries(client)).toEqual([]);
+      view.unmount();
+    }
+
+    // Variant 4: gate closed while hidden -> no new call on reveal.
+    {
+      const { calls, run } = taggedDeferredAdapter();
+      let current!: QueryState<{ n: number; input: string }>;
+      let client!: QueryClient;
+
+      function Probe({ enabled }: { enabled: boolean }) {
+        const engine = useQueryEngine();
+        const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+          pageInputs: 'A',
+          identity: 'session',
+          enabled,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+        });
+        return null;
+      }
+
+      const ui = (mode: 'visible' | 'hidden', enabled: boolean) =>
+        tree(adapter, <Activity mode={mode}><Probe enabled={enabled} /></Activity>);
+
+      const view = render(ui('visible', true));
+      await flush();
+      calls[0]!.resolve();
+      await flush();
+
+      view.rerender(ui('hidden', true));
+      await flush();
+      view.rerender(ui('hidden', false));
+      await flush();
+      view.rerender(ui('visible', false));
+      await flush();
+
+      expect(calls).toHaveLength(1);
+      expect(snapshotOf(current)).toEqual(loadingSnapshot);
+      expect(protectedEntries(client)).toEqual([]);
+      view.unmount();
+    }
+  });
+
+  it('H15: refetch in a held transition + urgent epoch never shows a stale answer or retired-input call', async () => {
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    const observedCommits: Array<{ epoch: number; status: string; data: { n: number; input: string } | null }> = [];
+    let current!: QueryState<{ n: number; input: string }>;
+    let triggerTransitionRefetch!: () => void;
+    let bumpUrgentEpoch!: () => void;
+    let releaseTransition!: () => void;
+
+    function Probe() {
+      const [epoch, setEpoch] = useState(0);
+      const [, startTransition] = useTransition();
+      const query = useProtectedPlatformQuery(signal => run(signal, `A@${epoch}`), {
+        pageInputs: 'A',
+        identity: 'session',
+        refreshEpoch: epoch,
+      });
+
+      useLayoutEffect(() => {
+        current = query;
+        observedCommits.push({ epoch, status: query.status, data: query.response?.data ?? null });
+        triggerTransitionRefetch = () => {
+          startTransition(async () => {
+            query.refetch();
+            await new Promise<void>(resolve => { releaseTransition = resolve; });
           });
-          return null;
-        }
-        const view = render(tree(adapter, <Probe enabled />));
+        };
+        bumpUrgentEpoch = () => setEpoch(prev => prev + 1);
+      });
+      return null;
+    }
+
+    const view = render(tree(adapter, <Probe />));
+    await flush();
+    expect(calls.map(c => c.input)).toEqual(['A@0']);
+    calls[0]!.resolve();
+    await flush();
+    expect(current.response?.data).toEqual({ n: 1, input: 'A@0' });
+
+    act(() => { triggerTransitionRefetch(); });
+    await flush();
+
+    act(() => { bumpUrgentEpoch(); });
+    await flush();
+
+    for (const c of calls.filter(x => !x.settled)) c.resolve();
+    await flush();
+
+    act(() => { releaseTransition(); });
+    await flush();
+    for (const c of calls.filter(x => !x.settled)) c.resolve();
+    await flush();
+
+    for (const commit of observedCommits) {
+      if (commit.epoch === 1 && commit.data !== null) {
+        expect(commit.data.input).toBe('A@1');
+      }
+    }
+    expect(calls.slice(1).every(c => c.input === 'A@1')).toBe(true);
+    expect(current.status).toBe('done');
+    expect(current.response?.data?.input).toBe('A@1');
+    view.unmount();
+  });
+
+  it('H16: offline waiting then disable/cancel/unmount sends 0 calls and leaves 0 listeners; offline input switch, window events & latest run work', async () => {
+    // 1-3: disable, cancel, unmount while waiting offline.
+    for (const action of ['disable', 'cancel', 'unmount'] as const) {
+      onlineManager.setOnline(false);
+      const { adapter } = harness();
+      const { calls, run } = taggedDeferredAdapter();
+      let current!: QueryState<{ n: number; input: string }>;
+      let client!: QueryClient;
+      let tracker!: ReturnType<typeof trackOnlineSubscriptions>;
+
+      function Probe({ enabled }: { enabled: boolean }) {
+        const engine = useQueryEngine();
+        const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+          pageInputs: 'A',
+          identity: 'session',
+          enabled,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+        });
+        return null;
+      }
+
+      const view = render(tree(adapter, null));
+      await flush();
+      tracker = trackOnlineSubscriptions();
+      try {
+        view.rerender(tree(adapter, <Probe enabled />));
         await flush();
         expect(calls).toHaveLength(0);
+        expect(tracker.active).toBe(1);
 
         if (action === 'disable') {
           view.rerender(tree(adapter, <Probe enabled={false} />));
@@ -1444,456 +2340,744 @@ describe('useProtectedPlatformQuery', () => {
           view.rerender(tree(adapter, null));
         }
         await flush();
+        expect(tracker.active).toBe(0);
 
         act(() => onlineManager.setOnline(true));
         await flush();
         expect(calls).toHaveLength(0);
+        expect(tracker.active).toBe(0);
         if (action === 'cancel') expect(snapshotOf(current)).toEqual(cancelledSnapshot);
         if (action === 'disable') expect(snapshotOf(current)).toEqual(loadingSnapshot);
-      } finally {
-        onlineManager.setOnline(true);
-      }
-    });
-
-    it('offline input switch sends only the current input on reconnect', async () => {
-      onlineManager.setOnline(false);
-      try {
-        const { adapter } = harness();
-        const { calls, run } = taggedDeferredAdapter();
-        let current!: QueryState<{ n: number; input: string }>;
-        let client!: QueryClient;
-        function Probe({ filter }: { filter: string }) {
-          const engine = useQueryEngine();
-          const query = useProtectedPlatformQuery(signal => run(signal, filter), {
-            pageInputs: filter,
-            identity: 'session',
-          });
-          useLayoutEffect(() => {
-            client = engine.client;
-            current = query;
-          });
-          return null;
-        }
-        const view = render(tree(adapter, <Probe filter="A" />));
-        await flush();
-        expect(calls).toHaveLength(0);
-        const hashA = protectedEntries(client)[0]!.queryHash;
-
-        view.rerender(tree(adapter, <Probe filter="B" />));
-        await flush();
-        expect(calls).toHaveLength(0);
-
-        act(() => onlineManager.setOnline(true));
-        await flush();
-        expect(calls.map(c => c.input)).toEqual(['B']);
-        expect(protectedEntries(client).map(q => q.queryHash)).not.toContain(hashA);
-        calls[0]!.resolve();
-        await flush();
-        expect(current.response?.data).toEqual({ n: 1, input: 'B' });
-
-        view.unmount();
-        await flush();
         expect(protectedEntries(client)).toEqual([]);
       } finally {
+        tracker.restore();
+        view.unmount();
+        await flush();
+        expect(onlineManager.hasListeners()).toBe(false);
         onlineManager.setOnline(true);
       }
-    });
+    }
 
-    it('uses the latest committed run when a read paused offline starts on reconnect', async () => {
+    // 4: offline input switch sends only the current input on reconnect.
+    {
       onlineManager.setOnline(false);
-      try {
-        const { adapter } = harness();
-        const seenTags: string[] = [];
-        let current!: QueryState<string>;
-        function Probe({ tag }: { tag: string }) {
-          current = useProtectedPlatformQuery<string>(async () => {
-            seenTags.push(tag);
-            return { outcome: 'ok', data: tag, assessments: [], trust: null, correlationId: tag };
-          }, {
-            pageInputs: 'same',
-            identity: 'session',
-          });
-          return null;
-        }
-        const view = render(tree(adapter, <Probe tag="v1" />));
-        await flush();
-        expect(seenTags).toEqual([]);
-
-        view.rerender(tree(adapter, <Probe tag="v2" />));
-        await flush();
-        expect(seenTags).toEqual([]);
-
-        act(() => onlineManager.setOnline(true));
-        await flush();
-        expect(seenTags).toEqual(['v2']);
-        expect(current.response?.data).toBe('v2');
-      } finally {
-        onlineManager.setOnline(true);
-      }
-    });
-  });
-
-  it('generated protected sequences preserve liveness, cancel stability, full-response isolation, follow-up attribution and cache eviction', async () => {
-    const SEED = 0x4164_0004;
-    const SEQUENCES = 36;
-    const STEPS_PER_SEQUENCE = 20;
-    let prng = SEED >>> 0;
-    const nextInt = (max: number) => {
-      prng = (prng + 0x6d2b79f5) >>> 0;
-      let t = Math.imul(prng ^ (prng >>> 15), 1 | prng);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) % max;
-    };
-
-    type Payload = { callId: number; input: 'A' | 'B' };
-    type SettleKind = 'ok' | 'empty' | 'forbidden' | 'error';
-    type PendingCall = {
-      id: number;
-      input: 'A' | 'B';
-      activation: number;
-      signal: AbortSignal;
-      settled: boolean;
-      settle: (kind: SettleKind) => void;
-    };
-    type RetainedCancel = {
-      fn: () => void;
-      input: 'A' | 'B';
-      activation: number;
-      label: string;
-    };
-
-    const parseResponseIdentity = (response: ApiResponse<Payload>): { callId: number; input: 'A' | 'B' } | null => {
-      const errorMatch = response.outcome === 'error' ? response.message?.match(/call#(\d+):([AB])/) : null;
-      if (errorMatch) return { callId: Number(errorMatch[1]), input: errorMatch[2] as 'A' | 'B' };
-      const idMatch = response.correlationId.match(/^call#(\d+):([AB])$/);
-      if (idMatch) return { callId: Number(idMatch[1]), input: idMatch[2] as 'A' | 'B' };
-      return null;
-    };
-
-    let livenessChecks = 0;
-    let cancelStabilityChecks = 0;
-    let emptyAnswers = 0;
-    let errorAnswers = 0;
-    let forbiddenAnswers = 0;
-    let queuedFollowUps = 0;
-
-    for (let seqIndex = 0; seqIndex < SEQUENCES; seqIndex++) {
-      const steps: string[] = [];
-      const calls: PendingCall[] = [];
-      const retainedCancels: RetainedCancel[] = [];
       const { adapter } = harness();
-
-      let filter: 'A' | 'B' = nextInt(2) === 0 ? 'A' : 'B';
-      let epoch = 0;
-      let enabled = true;
-
-      let oracleActivation = 1;
-      let oracleCancelled = false;
-      let oracleQueued = false;
-      let minProtectedCallId = 0;
-
-      let current!: QueryState<Payload>;
+      const { calls, run } = taggedDeferredAdapter();
+      let current!: QueryState<{ n: number; input: string }>;
       let client!: QueryClient;
-      let activeRenderProps = { filter, enabled, minProtectedCallId };
-      const commitViolations: string[] = [];
 
-      const run = (signal: AbortSignal, callInput: 'A' | 'B') => new Promise<ApiResponse<Payload>>((resolve, reject) => {
-        const id = calls.length + 1;
-        const priorInActivation = calls.find(c => c.activation === oracleActivation);
-        if (priorInActivation) {
-          commitViolations.push(`call#${id} attributed to retired activation ${oracleActivation} (already used by call#${priorInActivation.id})`);
-        }
-        const entry: PendingCall = {
-          id,
-          input: callInput,
-          activation: oracleActivation,
-          signal,
-          settled: false,
-          settle: kind => {
-            entry.settled = true;
-            const tag = `call#${id}:${callInput}`;
-            if (kind === 'error') {
-              reject(new Error(tag));
-            } else if (kind === 'empty') {
-              resolve({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: tag });
-            } else if (kind === 'forbidden') {
-              resolve({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: tag });
-            } else {
-              resolve({ outcome: 'ok', data: { callId: id, input: callInput }, assessments: [], trust: null, correlationId: tag });
-            }
-          },
-        };
-        calls.push(entry);
-      });
-
-      function Probe({ input, refreshEpoch, isEnabled }: { input: 'A' | 'B'; refreshEpoch: number; isEnabled: boolean }) {
+      function Probe({ filter }: { filter: string }) {
         const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery<Payload>(signal => run(signal, input), {
-          pageInputs: input,
+        const query = useProtectedPlatformQuery(signal => run(signal, filter), {
+          pageInputs: filter,
           identity: 'session',
-          enabled: isEnabled,
-          refreshEpoch,
         });
         useLayoutEffect(() => {
           client = engine.client;
           current = query;
-          const response = query.response;
-          if (response !== null) {
-            const identity = parseResponseIdentity(response);
-            if (!identity) {
-              commitViolations.push(`shown response (${response.outcome}) had no tracked request identity`);
-            } else {
-              if (identity.input !== input) {
-                commitViolations.push(`shown ${response.outcome} response from input ${identity.input} (call#${identity.callId}) while current input is ${input}`);
-              }
-              if (identity.callId <= activeRenderProps.minProtectedCallId) {
-                commitViolations.push(`shown stale ${response.outcome} call#${identity.callId} <= cutoff ${activeRenderProps.minProtectedCallId}`);
-              }
-              if (!isEnabled) {
-                commitViolations.push(`shown ${response.outcome} call#${identity.callId} while disabled`);
-              }
-            }
-          }
-          if (query.previousResult !== undefined) {
-            commitViolations.push('protected hook exposed previousResult');
-          }
         });
         return null;
       }
 
-      const fail = (reason: string): never => {
-        throw new Error(`Generated sequence failed (seed=0x${SEED.toString(16)}, seq=${seqIndex}): ${reason}\nSteps:\n${steps.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}`);
-      };
-
-      const renderCurrent = () => {
-        activeRenderProps = { filter, enabled, minProtectedCallId };
-        return tree(adapter, <Probe input={filter} refreshEpoch={epoch} isEnabled={enabled} />);
-      };
-
-      const recordRetainedCancel = () => {
-        if (!current.cancel) return;
-        if (retainedCancels.some(item => item.fn === current.cancel)) return;
-        retainedCancels.push({
-          fn: current.cancel,
-          input: filter,
-          activation: oracleActivation,
-          label: `cancel(in=${filter},act=${oracleActivation})`,
-        });
-      };
-
-      const hasInFlightCurrent = () =>
-        enabled && !oracleCancelled &&
-        calls.some(c => !c.settled && !c.signal.aborted && c.activation === oracleActivation);
-
-      const replaceActivation = () => {
-        oracleActivation += 1;
-        oracleQueued = false;
-        oracleCancelled = false;
-        minProtectedCallId = calls.length;
-      };
-
-      steps.push(`mount(in=${filter},enabled=${enabled})`);
-      const view = render(renderCurrent());
+      const view = render(tree(adapter, null));
       await flush();
-      recordRetainedCancel();
-      const retainedRefetch = current.refetch;
-
+      const tracker = trackOnlineSubscriptions();
       try {
-        for (let step = 0; step < STEPS_PER_SEQUENCE; step++) {
-          const callsBefore = calls.length;
-          const roll = nextInt(100);
-          let stepStartedDemand = false;
+        view.rerender(tree(adapter, <Probe filter="A" />));
+        await flush();
+        expect(calls).toHaveLength(0);
+        expect(tracker.active).toBe(1);
 
-          if (roll < 16) {
-            filter = filter === 'A' ? 'B' : 'A';
-            replaceActivation();
-            stepStartedDemand = true;
-            steps.push(`input(${filter})`);
-            view.rerender(renderCurrent());
-            await flush();
-          } else if (roll < 30) {
-            epoch += 1;
-            if (enabled) {
-              stepStartedDemand = true;
-              if (hasInFlightCurrent()) {
-                oracleQueued = true;
-                minProtectedCallId = calls.length;
-              } else {
-                replaceActivation();
-              }
-            }
-            steps.push(`epoch(${epoch})`);
-            view.rerender(renderCurrent());
-            await flush();
-          } else if (roll < 42) {
-            const wasEnabled = enabled;
-            enabled = !enabled;
-            if (enabled && !wasEnabled) {
-              replaceActivation();
-              stepStartedDemand = true;
-            } else {
-              oracleCancelled = false;
-              oracleQueued = false;
-            }
-            steps.push(`gate(${enabled ? 'open' : 'close'})`);
-            view.rerender(renderCurrent());
-            await flush();
-          } else if (roll < 56) {
-            const useRetained = nextInt(2) === 0;
-            if (enabled) {
-              stepStartedDemand = true;
-              if (hasInFlightCurrent()) {
-                oracleQueued = true;
-                minProtectedCallId = calls.length;
-              } else {
-                replaceActivation();
-              }
-            }
-            steps.push(useRetained ? 'refetch(retained)' : 'refetch()');
-            activeRenderProps = { filter, enabled, minProtectedCallId };
-            act(() => { (useRetained ? retainedRefetch : current.refetch)(); });
-            await flush();
-          } else if (roll < 68) {
-            if (current.cancel) {
-              oracleCancelled = true;
-              oracleQueued = false;
-              steps.push(`cancelCurrent(in=${filter},act=${oracleActivation})`);
-              act(() => { current.cancel?.(); });
-              await flush();
-            } else {
-              steps.push('cancelCurrent(unavailable)');
-            }
-          } else if (roll < 80 && retainedCancels.length > 0) {
-            const stale = retainedCancels.find(c => c.activation !== oracleActivation);
-            const chosen = nextInt(2) === 0 && stale ? stale : retainedCancels[nextInt(retainedCancels.length)]!;
-            steps.push(`cancelLate(${chosen.label})`);
-            if (enabled && chosen.activation === oracleActivation) {
-              oracleCancelled = true;
-              oracleQueued = false;
-            }
-            act(() => { chosen.fn(); });
-            await flush();
-          } else {
-            const unsettled = calls.filter(c => !c.settled);
-            if (unsettled.length > 0) {
-              const chosen = unsettled[nextInt(unsettled.length)]!;
-              const settleKinds: readonly SettleKind[] = ['error', 'empty', 'forbidden', 'ok', 'ok', 'ok', 'ok', 'ok'];
-              const kind = settleKinds[nextInt(settleKinds.length)]!;
-              steps.push(`settle(${kind},call#${chosen.id},in=${chosen.input},act=${chosen.activation},aborted=${chosen.signal.aborted})`);
-              const drainsQueue = enabled && !oracleCancelled && oracleQueued && chosen.activation === oracleActivation && !chosen.signal.aborted;
-              if (drainsQueue) {
-                // Advance the oracle activation before flushing so the follow-up call is attributed to the new activation.
-                oracleActivation += 1;
-                oracleQueued = false;
-                queuedFollowUps += 1;
-              }
-              chosen.settle(kind);
-              await flush();
-              if (current.response) {
-                if (current.response.outcome === 'empty') emptyAnswers += 1;
-                if (current.response.outcome === 'error') errorAnswers += 1;
-                if (current.response.outcome === 'forbidden') forbiddenAnswers += 1;
-              }
-            } else {
-              steps.push('settle(none)');
-            }
-          }
+        view.rerender(tree(adapter, <Probe filter="B" />));
+        await flush();
+        expect(calls).toHaveLength(0);
+        expect(tracker.active).toBe(1);
 
-          recordRetainedCancel();
-
-          if (commitViolations.length > 0) {
-            fail(commitViolations[0]!);
-          }
-
-          if (enabled && oracleCancelled && !stepStartedDemand) {
-            if (calls.length !== callsBefore) {
-              fail(`cancelled read started adapter call#${calls.length} without new demand (was ${callsBefore})`);
-            }
-            if (current.cancelled !== true) {
-              fail(`expected cancelled=true while cancelled without new demand, got status=${current.status} cancelled=${String(current.cancelled)}`);
-            }
-          }
-
-          if (enabled && !oracleCancelled && current.cancelled === true) {
-            fail('unexpected cancelled=true when oracle expects active/uncancelled');
-          }
-        }
-
-        if (enabled && oracleCancelled) {
-          cancelStabilityChecks += 1;
-          const countBeforeDrain = calls.length;
-          for (const pending of calls.filter(c => !c.settled)) {
-            steps.push(`drainCancelled(call#${pending.id})`);
-            pending.settle('ok');
-            await flush();
-          }
-          if (calls.length !== countBeforeDrain) {
-            fail(`cancelled read started call after draining pending calls (${countBeforeDrain} -> ${calls.length})`);
-          }
-          if (current.cancelled !== true) {
-            fail('cancelled state lost after draining pending calls');
-          }
-        } else if (enabled && !oracleCancelled) {
-          livenessChecks += 1;
-          for (let round = 0; round < 6; round++) {
-            const pending = calls.filter(c => !c.settled);
-            if (pending.length === 0) break;
-            const draining = oracleQueued && pending.some(c => c.activation === oracleActivation && !c.signal.aborted);
-            if (draining) {
-              oracleActivation += 1;
-              oracleQueued = false;
-              queuedFollowUps += 1;
-            }
-            for (const item of pending) {
-              steps.push(`drain(call#${item.id})`);
-              item.settle('ok');
-            }
-            await flush();
-          }
-          if (current.status === 'loading') {
-            fail(`stuck in loading while ready, online and uncancelled (calls=${calls.length})`);
-          }
-          if (current.cancelled !== undefined) {
-            fail(`unexpected cancelled=${String(current.cancelled)} after drain while uncancelled`);
-          }
-          const response = current.response;
-          if (response === null) {
-            fail('response is null after drain while ready, online and uncancelled');
-            return;
-          }
-          const identity = parseResponseIdentity(response);
-          if (!identity) {
-            fail(`final ${response.outcome} response had no tracked identity`);
-            return;
-          }
-          if (identity.input !== filter) {
-            fail(`shown ${response.outcome} answer for ${identity.input} instead of current input ${filter}`);
-          }
-          if (identity.callId <= minProtectedCallId) {
-            fail(`shown stale ${response.outcome} call#${identity.callId} <= cutoff ${minProtectedCallId}`);
-          }
-        }
-
-        if (commitViolations.length > 0) {
-          fail(commitViolations[0]!);
-        }
-
+        act(() => onlineManager.setOnline(true));
+        await flush();
+        expect(calls.map(c => c.input)).toEqual(['B']);
+        expect(tracker.active).toBe(0);
+        calls[0]!.resolve();
+        await flush();
+        expect(current.response?.data).toEqual({ n: 1, input: 'B' });
+        expect(protectedEntries(client)).toEqual([]);
+      } finally {
+        tracker.restore();
         view.unmount();
         await flush();
-        const leftover = protectedEntries(client);
-        if (leftover.length > 0) {
-          fail(`unmount left ${leftover.length} protected cache entries behind`);
-        }
-      } finally {
-        view.unmount();
+        onlineManager.setOnline(true);
       }
     }
 
-    expect(livenessChecks).toBeGreaterThan(0);
-    expect(cancelStabilityChecks).toBeGreaterThan(0);
-    expect(emptyAnswers).toBeGreaterThan(0);
-    expect(errorAnswers).toBeGreaterThan(0);
-    expect(forbiddenAnswers).toBeGreaterThan(0);
-    expect(queuedFollowUps).toBeGreaterThan(0);
+    // 5: waiting read uses the latest committed `run` on reconnect.
+    {
+      onlineManager.setOnline(false);
+      const { adapter } = harness();
+      const seenTags: string[] = [];
+      let current!: QueryState<string>;
+
+      function Probe({ tag }: { tag: string }) {
+        current = useProtectedPlatformQuery<string>(
+          async () => {
+            seenTags.push(tag);
+            return { outcome: 'ok', data: tag, assessments: [], trust: null, correlationId: tag };
+          },
+          { pageInputs: 'same', identity: 'session' },
+        );
+        return null;
+      }
+
+      const view = render(tree(adapter, <Probe tag="v1" />));
+      await flush();
+      expect(seenTags).toEqual([]);
+
+      view.rerender(tree(adapter, <Probe tag="v2" />));
+      await flush();
+      expect(seenTags).toEqual([]);
+
+      act(() => onlineManager.setOnline(true));
+      await flush();
+      expect(seenTags).toEqual(['v2']);
+      expect(current.response?.data).toBe('v2');
+      view.unmount();
+      onlineManager.setOnline(true);
+    }
+
+    // 6: browser window offline/online events wire through Provider client.mount() to onlineManager;
+    // returning to earlier input, bumping epoch (to forbidden), and refetching offline never replay stale data.
+    {
+      const setBrowserOnline = (online: boolean) => {
+        Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => online });
+        act(() => { window.dispatchEvent(new Event(online ? 'online' : 'offline')); });
+      };
+      const { adapter } = harness();
+      let seq = 0;
+      let nextOutcome: 'ok' | 'forbidden' = 'ok';
+      const seen: string[] = [];
+      let current!: QueryState<string>;
+
+      function Probe({ filter, epoch = 0 }: { filter: string; epoch?: number }) {
+        current = useProtectedPlatformQuery<string>(
+          async () => {
+            seq += 1;
+            seen.push(`${filter}#${seq}`);
+            return nextOutcome === 'forbidden'
+              ? { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: `c-${seq}` }
+              : { outcome: 'ok', data: `${filter}#${seq}`, assessments: [], trust: null, correlationId: `c-${seq}` };
+          },
+          { pageInputs: filter, identity: 'session', refreshEpoch: epoch },
+        );
+        return null;
+      }
+
+      try {
+        setBrowserOnline(true);
+        const view = render(tree(adapter, <Probe filter="A" />));
+        await flush();
+        expect(current.response?.data).toBe('A#1');
+
+        view.rerender(tree(adapter, <Probe filter="B" />));
+        await flush();
+        expect(current.response?.data).toBe('B#2');
+
+        setBrowserOnline(false);
+        view.rerender(tree(adapter, <Probe filter="A" />));
+        await flush();
+        expect(seen).toEqual(['A#1', 'B#2']);
+        expect(snapshotOf(current)).toEqual(loadingSnapshot);
+
+        setBrowserOnline(true);
+        await flush();
+        expect(current.response?.data).toBe('A#3');
+
+        setBrowserOnline(false);
+        nextOutcome = 'forbidden';
+        view.rerender(tree(adapter, <Probe filter="A" epoch={1} />));
+        await flush();
+        expect(snapshotOf(current)).toEqual(loadingSnapshot);
+
+        setBrowserOnline(true);
+        await flush();
+        expect(current.response?.outcome).toBe('forbidden');
+        expect(current.response?.data).toBeNull();
+
+        setBrowserOnline(false);
+        nextOutcome = 'ok';
+        act(() => { current.refetch(); });
+        await flush();
+        expect(snapshotOf(current)).toEqual(loadingSnapshot);
+
+        setBrowserOnline(true);
+        await flush();
+        expect(current.response?.data).toBe('A#5');
+        view.unmount();
+      } finally {
+        setBrowserOnline(true);
+      }
+    }
+  });
+
+  it('H17: going offline mid-flight keeps signal live and accepts the response', async () => {
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    let current!: QueryState<{ n: number; input: string }>;
+    let client!: QueryClient;
+
+    function Probe() {
+      const engine = useQueryEngine();
+      const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+        pageInputs: 'A',
+        identity: 'session',
+      });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+      });
+      return null;
+    }
+
+    const view = render(tree(adapter, <Probe />));
+    await flush();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.signal.aborted).toBe(false);
+
+    act(() => onlineManager.setOnline(false));
+    await flush();
+    expect(calls[0]!.signal.aborted).toBe(false);
+
+    calls[0]!.resolve();
+    await flush();
+    expect(current.status).toBe('done');
+    expect(current.response?.data).toEqual({ n: 1, input: 'A' });
+    expect(protectedEntries(client)).toEqual([]);
+
+    view.unmount();
+    onlineManager.setOnline(true);
+  });
+
+  it('H18: generation change hides old answer in the same render, aborts old call, and drops late old response', async () => {
+    const { adapter, bumpRevision, switchUser } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    const trail: ProtectedSnapshot<{ n: number; input: string }>[] = [];
+    let current!: QueryState<{ n: number; input: string }>;
+    let client!: QueryClient;
+
+    function Probe() {
+      const engine = useQueryEngine();
+      const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+        pageInputs: 'A',
+        identity: 'session',
+      });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+        trail.push(snapshotOf(query));
+      });
+      return null;
+    }
+
+    const view = render(tree(adapter, <Probe />));
+    await flush();
+    calls[0]!.resolve({ n: 1, input: 'GEN1' });
+    await flush();
+    expect(current.response?.data).toEqual({ n: 1, input: 'GEN1' });
+
+    trail.length = 0;
+    bumpRevision();
+    await flush();
+    expectAllLoading(trail);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.signal.aborted).toBe(false);
+
+    trail.length = 0;
+    switchUser('u2');
+    await flush();
+    expectAllLoading(trail);
+    expect(calls).toHaveLength(3);
+    expect(calls[1]!.signal.aborted).toBe(true);
+    expect(calls[2]!.signal.aborted).toBe(false);
+
+    const countBeforeLate = trail.length;
+    calls[1]!.resolve({ n: 2, input: 'STALE_GEN2' });
+    await flush();
+    expect(trail).toHaveLength(countBeforeLate);
+    expect(snapshotOf(current)).toEqual(loadingSnapshot);
+
+    calls[2]!.resolve({ n: 3, input: 'GEN3' });
+    await flush();
+    expect(current.status).toBe('done');
+    expect(current.response?.data).toEqual({ n: 3, input: 'GEN3' });
+    expect(protectedEntries(client)).toEqual([]);
+
+    view.unmount();
+  });
+
+  it('H19: sync throw -> error envelope; rejection after kernel abort -> dropped; adapter AbortError without kernel abort -> error envelope', async () => {
+    const { adapter } = harness();
+
+    // 1. Sync throw -> error envelope.
+    {
+      let current!: QueryState<string>;
+      let client!: QueryClient;
+      function Probe() {
+        const engine = useQueryEngine();
+        current = useProtectedPlatformQuery<string>(() => {
+          throw new Error('sync-boom');
+        }, { pageInputs: 'sync', identity: 'session' });
+        useLayoutEffect(() => { client = engine.client; });
+        return null;
+      }
+      const view = render(tree(adapter, <Probe />));
+      await flush();
+      expect(current.status).toBe('done');
+      expect(current.response?.outcome).toBe('error');
+      expect(current.response?.message).toContain('sync-boom');
+      expect(current.previousResult).toBeUndefined();
+      expect(protectedEntries(client)).toEqual([]);
+      view.unmount();
+    }
+
+    // 2. Rejection after kernel abort -> dropped.
+    {
+      const { calls, run } = taggedDeferredAdapter();
+      const commits: ProtectedSnapshot<{ n: number; input: string }>[] = [];
+      let current!: QueryState<{ n: number; input: string }>;
+      function Probe() {
+        const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+          pageInputs: 'A',
+          identity: 'session',
+        });
+        useLayoutEffect(() => {
+          current = query;
+          commits.push(snapshotOf(query));
+        });
+        return null;
+      }
+      const view = render(tree(adapter, <Probe />));
+      await flush();
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(calls[0]!.signal.aborted).toBe(true);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+
+      const countBeforeReject = commits.length;
+      calls[0]!.reject(new DOMException('aborted', 'AbortError'));
+      await flush();
+      expect(commits).toHaveLength(countBeforeReject);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      view.unmount();
+    }
+
+    // 3. Adapter AbortError while signal is NOT aborted -> error envelope (#183).
+    {
+      const { calls, run } = taggedDeferredAdapter();
+      let current!: QueryState<{ n: number; input: string }>;
+      function Probe() {
+        current = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+          pageInputs: 'A',
+          identity: 'session',
+        });
+        return null;
+      }
+      const view = render(tree(adapter, <Probe />));
+      await flush();
+      expect(calls[0]!.signal.aborted).toBe(false);
+      calls[0]!.reject(new DOMException('adapter-internal-timeout', 'AbortError'));
+      await flush();
+      expect(current.status).toBe('done');
+      expect(current.response?.outcome).toBe('error');
+      expect(current.response?.message).toContain('adapter-internal-timeout');
+      view.unmount();
+    }
+
+    // 4. Transient NetworkError -> error envelope with retryable recovery.
+    {
+      const { calls, run } = taggedDeferredAdapter();
+      let current!: QueryState<{ n: number; input: string }>;
+      function Probe() {
+        current = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+          pageInputs: 'A',
+          identity: 'session',
+        });
+        return null;
+      }
+      const view = render(tree(adapter, <Probe />));
+      await flush();
+      calls[0]!.reject(new DOMException('net-down', 'NetworkError'));
+      await flush();
+      expect(current.status).toBe('done');
+      expect(current.response?.outcome).toBe('error');
+      expect(current.response?.recovery).toEqual({ retryable: true });
+      view.unmount();
+    }
+  });
+
+  it('H20: two instances with identical inputs never share; context vs session identity scoping', async () => {
+    const { adapter, switchUser, bumpRevision } = harness();
+    const { calls: callsCtx1, run: runCtx1 } = taggedDeferredAdapter();
+    const { calls: callsCtx2, run: runCtx2 } = taggedDeferredAdapter();
+    const { calls: callsSess, run: runSess } = taggedDeferredAdapter();
+    let stateCtx1!: QueryState<{ n: number; input: string }>;
+    let stateCtx2!: QueryState<{ n: number; input: string }>;
+    let stateSess!: QueryState<{ n: number; input: string }>;
+    let setGlobal!: ReturnType<typeof useHostPlatform>['setGlobal'];
+    let client!: QueryClient;
+
+    function Probe() {
+      const platform = useHostPlatform();
+      const engine = useQueryEngine();
+      const c1 = useProtectedPlatformQuery(signal => runCtx1(signal, 'same'), { pageInputs: 'same', identity: 'context' });
+      const c2 = useProtectedPlatformQuery(signal => runCtx2(signal, 'same'), { pageInputs: 'same', identity: 'context' });
+      const s = useProtectedPlatformQuery(signal => runSess(signal, 'same'), { pageInputs: 'same', identity: 'session' });
+      useLayoutEffect(() => {
+        setGlobal = platform.setGlobal;
+        client = engine.client;
+        stateCtx1 = c1;
+        stateCtx2 = c2;
+        stateSess = s;
+      });
+      return null;
+    }
+
+    const view = render(tree(adapter, <Probe />));
+    await flush();
+    expect(callsCtx1).toHaveLength(1);
+    expect(callsCtx2).toHaveLength(1);
+    expect(callsSess).toHaveLength(1);
+
+    callsCtx1[0]!.resolve({ n: 10, input: 'C1' });
+    callsCtx2[0]!.resolve({ n: 11, input: 'C2' });
+    callsSess[0]!.resolve({ n: 20, input: 'S1' });
+    await flush();
+    expect(stateCtx1.response?.data).toEqual({ n: 10, input: 'C1' });
+    expect(stateCtx2.response?.data).toEqual({ n: 11, input: 'C2' });
+    expect(stateSess.response?.data).toEqual({ n: 20, input: 'S1' });
+
+    act(() => setGlobal({ scopeId: 's2' }));
+    await flush();
+    expect(callsCtx1).toHaveLength(2);
+    expect(callsCtx2).toHaveLength(2);
+    expect(callsSess).toHaveLength(1);
+    expect(stateCtx1.status).toBe('loading');
+    expect(stateCtx2.status).toBe('loading');
+    expect(stateSess.response?.data).toEqual({ n: 20, input: 'S1' });
+
+    callsCtx1[1]!.resolve({ n: 12, input: 'C1b' });
+    callsCtx2[1]!.resolve({ n: 13, input: 'C2b' });
+    await flush();
+
+    bumpRevision();
+    await flush();
+    expect(callsCtx1).toHaveLength(3);
+    expect(callsCtx2).toHaveLength(3);
+    expect(callsSess).toHaveLength(2);
+
+    switchUser('u2');
+    await flush();
+    expect(callsCtx1[2]!.signal.aborted).toBe(true);
+    expect(callsCtx2[2]!.signal.aborted).toBe(true);
+    expect(callsSess[1]!.signal.aborted).toBe(true);
+    expect(protectedEntries(client)).toEqual([]);
+
+    view.unmount();
+  });
+
+  it('H21: refetch reference stays stable across activations; cancel defined only while pending; retained cancel after settle is a no-op', async () => {
+    const { adapter, bumpRevision } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    let current!: QueryState<{ n: number; input: string }>;
+    let client!: QueryClient;
+
+    function Probe({ filter, enabled = true, epoch = 0 }: { filter: string; enabled?: boolean; epoch?: number }) {
+      const engine = useQueryEngine();
+      const query = useProtectedPlatformQuery(signal => run(signal, filter), {
+        pageInputs: filter,
+        identity: 'session',
+        enabled,
+        refreshEpoch: epoch,
+      });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+      });
+      return null;
+    }
+
+    const view = render(tree(adapter, <Probe filter="A" />));
+    await flush();
+    const initialRefetch = current.refetch;
+    expect(current.cancel).toBeTypeOf('function');
+    const cancel1 = current.cancel!;
+
+    // Settle -> cancel becomes undefined; calling retained cancel1 after settle is a no-op.
+    calls[0]!.resolve();
+    await flush();
+    expect(current.status).toBe('done');
+    expect(current.cancel).toBeUndefined();
+    expect(current.refetch).toBe(initialRefetch);
+
+    act(() => { cancel1(); });
+    await flush();
+    expect(current.status).toBe('done');
+    expect(current.cancelled).toBeUndefined();
+    expect(current.response?.data).toEqual({ n: 1, input: 'A' });
+    expect(calls).toHaveLength(1);
+
+    // Waiting offline -> cancel is defined, refetch stays identical.
+    onlineManager.setOnline(false);
+    act(() => { current.refetch(); });
+    await flush();
+    expect(current.refetch).toBe(initialRefetch);
+    expect(current.cancel).toBeTypeOf('function');
+    expect(calls).toHaveLength(1);
+
+    // Cancel while waiting offline -> cancel becomes undefined, refetch stays identical.
+    act(() => { current.cancel?.(); });
+    await flush();
+    expect(current.cancel).toBeUndefined();
+    expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+    expect(current.refetch).toBe(initialRefetch);
+    onlineManager.setOnline(true);
+
+    // Input change, epoch bump, gate close/reopen, generation change -> refetch stays identical;
+    // retained refetch on a closed gate is a no-op.
+    view.rerender(tree(adapter, <Probe filter="B" />));
+    await flush();
+    expect(current.refetch).toBe(initialRefetch);
+    view.rerender(tree(adapter, <Probe filter="B" epoch={1} />));
+    await flush();
+    expect(current.refetch).toBe(initialRefetch);
+    view.rerender(tree(adapter, <Probe filter="B" epoch={1} enabled={false} />));
+    await flush();
+    expect(current.cancel).toBeUndefined();
+    expect(current.refetch).toBe(initialRefetch);
+    const callsWhileClosed = calls.length;
+    act(() => { initialRefetch(); });
+    await flush();
+    expect(calls).toHaveLength(callsWhileClosed);
+    view.rerender(tree(adapter, <Probe filter="B" epoch={1} enabled />));
+    await flush();
+    expect(current.refetch).toBe(initialRefetch);
+    bumpRevision();
+    await flush();
+    expect(current.refetch).toBe(initialRefetch);
+    expect(protectedEntries(client)).toEqual([]);
+
+    view.unmount();
+  });
+});
+
+describe('useProtectedPlatformQuery — generated oracle (O1–O5)', () => {
+  it('O1, O2, O4, O5: fixed-seed generator verifies independent observed transport identity, all 6 outcomes + rejection, and coverage', async () => {
+    const coverage = await runGeneratedOracle({
+      useHook: useProtectedPlatformQuery,
+      seed: 0x4164_0005,
+      sequences: 48,
+      stepsPerSequence: 24,
+    });
+
+    for (const outcome of OUTCOMES) {
+      expect(coverage.outcomes[outcome], `expected outcome ${outcome} >= 1`).toBeGreaterThanOrEqual(1);
+    }
+    expect(coverage.outcomes.errorEnvelope).toBeGreaterThanOrEqual(1);
+    expect(coverage.outcomes.errorRejection).toBeGreaterThanOrEqual(1);
+
+    expect(coverage.restarts).toBeGreaterThanOrEqual(1);
+    expect(coverage.inFlightRestarts).toBeGreaterThanOrEqual(1);
+    expect(coverage.cancels).toBeGreaterThanOrEqual(1);
+    expect(coverage.offlineWaits).toBeGreaterThanOrEqual(1);
+    expect(coverage.livenessChecks).toBeGreaterThanOrEqual(1);
+    expect(coverage.cancelStabilityChecks).toBeGreaterThanOrEqual(1);
+  });
+
+  it('O3: unchanged oracle rejects test-only retired-activation restart and stale-error faults, and passes restored green', async () => {
+    // Test-only fault 1: restarts transport while reporting the retired activation id.
+    function useFaultyRetiredActivationRestart<T>(
+      run: (signal: AbortSignal) => Promise<ApiResponse<T>>,
+      options: PlatformQueryOptions = {},
+    ): QueryState<T> {
+      const retiredActivationRef = useRef<number | null>(null);
+      const lastObservedRef = useRef<number>(1);
+      useLayoutEffect(() => {
+        transportObserver.transformStart = event => {
+          if (retiredActivationRef.current !== null) {
+            return { activation: retiredActivationRef.current };
+          }
+          lastObservedRef.current = event.activation;
+          return event;
+        };
+        return () => { transportObserver.transformStart = null; };
+      }, []);
+      const state = useProtectedPlatformQuery(run, options);
+      const faultyRefetch = useCallback(() => {
+        retiredActivationRef.current = lastObservedRef.current;
+        state.refetch();
+      }, [state]);
+      return { ...state, refetch: faultyRefetch };
+    }
+
+    let fault1Message = '';
+    try {
+      await runGeneratedOracle({
+        useHook: useFaultyRetiredActivationRestart,
+        seed: 0x4164_0005,
+        sequences: 48,
+        stepsPerSequence: 24,
+      });
+    } catch (error) {
+      fault1Message = error instanceof Error ? error.message.split('\n')[0]! : String(error);
+    }
+    expect(fault1Message).toMatch(/core activation|reused retired core activation/);
+
+    // Test-only fault 2: exposes a superseded call's error envelope/rejection into committed state.
+    function useFaultyStaleError<T>(
+      run: (signal: AbortSignal) => Promise<ApiResponse<T>>,
+      options: PlatformQueryOptions = {},
+    ): QueryState<T> {
+      const [staleError, setStaleError] = useState<ApiResponse<T> | null>(null);
+      const wrappedRun = useCallback((signal: AbortSignal) => {
+        const promise = run(signal);
+        promise.then(
+          res => {
+            if (signal.aborted && res.outcome === 'error') {
+              setStaleError(res);
+            }
+          },
+          error => {
+            if (signal.aborted) {
+              setStaleError({
+                outcome: 'error',
+                data: null,
+                assessments: [],
+                trust: null,
+                correlationId: 'fault-stale',
+                message: String(error),
+              });
+            }
+          },
+        );
+        return promise;
+      }, [run]);
+      const state = useProtectedPlatformQuery(wrappedRun, options);
+      if (staleError && options.enabled !== false && !state.cancelled) {
+        return { ...state, status: 'done', response: staleError };
+      }
+      return state;
+    }
+
+    let fault2Message = '';
+    try {
+      await runGeneratedOracle({
+        useHook: useFaultyStaleError,
+        seed: 0x4164_0005,
+        sequences: 48,
+        stepsPerSequence: 24,
+      });
+    } catch (error) {
+      fault2Message = error instanceof Error ? error.message.split('\n')[0]! : String(error);
+    }
+    expect(fault2Message).toMatch(/shown stale error|shown error from input|does not match live call/);
+
+    // Restored green with the exact same oracle and real hook.
+    const restored = await runGeneratedOracle({
+      useHook: useProtectedPlatformQuery,
+      seed: 0x4164_0005,
+      sequences: 12,
+      stepsPerSequence: 20,
+    });
+    expect(restored.totalCalls).toBeGreaterThan(0);
+  });
+});
+
+describe('useProtectedPlatformQuery — structural absence (S1–S4)', () => {
+  it('S1: activation core and protected hook contain zero queue state identifiers', () => {
+    const coreSrc = readFileSync(resolve(queryDir, 'activation-read.ts'), 'utf8');
+    const hookSrc = readFileSync(resolve(queryDir, 'protected-query.ts'), 'utf8');
+    const pattern = /\b(queued|discardThrough|lastProtectedRequest)\b/g;
+    expect(coreSrc.match(pattern)).toBeNull();
+    expect(hookSrc.match(pattern)).toBeNull();
+  });
+
+  it('S2: PlatformQueryOptions rejects freshOnActivation at compile time and protected source has no freshOnActivation', () => {
+    // @ts-expect-error freshOnActivation was removed in favor of useProtectedPlatformQuery
+    const rejected: PlatformQueryOptions = { freshOnActivation: true };
+    expect(rejected).toBeDefined();
+
+    const coreSrc = readFileSync(resolve(queryDir, 'activation-read.ts'), 'utf8');
+    const hookSrc = readFileSync(resolve(queryDir, 'protected-query.ts'), 'utf8');
+    expect(coreSrc.match(/\bfreshOnActivation\b/g)).toBeNull();
+    expect(hookSrc.match(/\bfreshOnActivation\b/g)).toBeNull();
+  });
+
+  it('S3: no useQuery import and zero QueryClient protected entries including K5-C3 offline Activity sequence', async () => {
+    const coreSrc = readFileSync(resolve(queryDir, 'activation-read.ts'), 'utf8');
+    const hookSrc = readFileSync(resolve(queryDir, 'protected-query.ts'), 'utf8');
+    expect(coreSrc.match(/\buseQuery\b/g)).toBeNull();
+    expect(hookSrc.match(/\buseQuery\b/g)).toBeNull();
+
+    // K5-C3 offline Activity sequence: settle A -> hide -> offline -> input B -> reveal -> reconnect -> unmount.
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    let current!: QueryState<{ n: number; input: string }>;
+    let client!: QueryClient;
+
+    function Probe({ filter }: { filter: string }) {
+      const engine = useQueryEngine();
+      const query = useProtectedPlatformQuery(signal => run(signal, filter), {
+        pageInputs: filter,
+        identity: 'session',
+      });
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+      });
+      return null;
+    }
+
+    const ui = (mode: 'visible' | 'hidden', filter: string) =>
+      tree(adapter, <Activity mode={mode}><Probe filter={filter} /></Activity>);
+
+    const view = render(ui('visible', 'A'));
+    await flush();
+    expect(protectedEntries(client)).toEqual([]);
+    calls[0]!.resolve();
+    await flush();
+    expect(current.response?.data).toEqual({ n: 1, input: 'A' });
+    expect(protectedEntries(client)).toEqual([]);
+
+    view.rerender(ui('hidden', 'A'));
+    await flush();
+    expect(protectedEntries(client)).toEqual([]);
+
+    onlineManager.setOnline(false);
+    view.rerender(ui('hidden', 'B'));
+    await flush();
+    expect(protectedEntries(client)).toEqual([]);
+
+    view.rerender(ui('visible', 'B'));
+    await flush();
+    expect(calls.map(c => c.input)).toEqual(['A']);
+    expect(protectedEntries(client)).toEqual([]);
+
+    act(() => onlineManager.setOnline(true));
+    await flush();
+    expect(calls.map(c => c.input)).toEqual(['A', 'B']);
+    expect(protectedEntries(client)).toEqual([]);
+
+    calls[1]!.resolve();
+    await flush();
+    expect(current.response?.data).toEqual({ n: 2, input: 'B' });
+    expect(protectedEntries(client)).toEqual([]);
+
+    view.unmount();
+    await flush();
+    expect(protectedEntries(client)).toEqual([]);
+  });
+
+  it('S4: test file defines exactly one shared typed cancelled-state expectation', () => {
+    const testSrc = readFileSync(resolve(testDir, 'protected-query.test.tsx'), 'utf8');
+    const needle = new RegExp(`const ${'cancelledSnapshot'}\\b`, 'g');
+    const matches = testSrc.match(needle) ?? [];
+    expect(matches).toHaveLength(1);
   });
 });
