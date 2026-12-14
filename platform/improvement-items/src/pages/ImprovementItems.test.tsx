@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, type ApiResponse, type PlatformAdapter } from '@ap/contracts';
+import * as components from '@ap/components';
 import { manifests } from '../index';
 import { MANAGE_PERMISSION, type ItemRow, type Quest, type QuestSearchPage, type QuestSearchParams } from '../endpoints';
 import ImprovementItems from './ImprovementItems';
@@ -734,4 +735,49 @@ it('explains a restricted saved comparison without claiming the targets are hidd
   await screen.findByText('test problem');
   expect(screen.getByText('저장된 비교의 분석 조건이 접근 범위 밖이라 열 수 없습니다.')).toBeTruthy();
   expect(screen.queryByText(/대상과 분석 정보를 표시할 수 없습니다/)).toBeNull();
+});
+
+it.each([false, true])('normalizes an assigned person in the improvement screen (detail=%s)', async detail => {
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'row' ? 32 : 420; });
+  const assigned = { ...row, assignee: { id: 'synthetic-actor', displayName: 'synthetic-actor' } };
+  mount({ detail, overrides: { menuQuery: async request => {
+    if (request.endpoint === 'improvement.itemDetail') return response(assigned);
+    if (request.endpoint === 'improvement.items') return response({ rows: [assigned], total: 1 });
+    return response(null);
+  } } });
+  try {
+    expect(await screen.findByText('이름 확인 불가')).toBeTruthy();
+  } finally {
+    height.mockRestore();
+  }
+});
+
+it('normalizes an unusable improvement history actor snapshot', async () => {
+  const actor = { id: 'synthetic-actor', displayName: 'synthetic-actor' };
+  mount({ detail: true, overrides: { menuQuery: async request => {
+    if (request.endpoint === 'improvement.itemDetail') return response(row);
+    if (request.endpoint === 'improvement.itemEvents') return response({ rows: [{
+      id: 'synthetic-event', eventType: 'assigned', actor, changes: {}, occurredAt: row.updatedAt,
+    }], total: 1 });
+    return response(null);
+  } } });
+  expect(await screen.findByText(/이름 확인 불가/)).toBeTruthy();
+  expect(screen.queryByText(/synthetic-actor/)).toBeNull();
+});
+
+it('passes normalized assignee export values to the Improvement Items table without configuring a download', async () => {
+  const table = vi.spyOn(components, 'PlatformDataTable');
+  mount();
+  try {
+    await screen.findByRole('table', { name: '개선 아이템' });
+    const props = table.mock.calls.at(-1)?.[0];
+    expect(props?.export).toBeUndefined();
+    const exportValue = props?.columns.find(column => column.id === 'assignee')?.exportValue;
+    const id = '13280000-0000-4000-8000-000000000051';
+    expect(exportValue?.({ ...row, assignee: { id, displayName: '  합성 담당자  ' } })).toBe('합성 담당자');
+    expect(exportValue?.({ ...row, assignee: { id, displayName: '' } })).toBe('이름 확인 불가');
+    expect(exportValue?.({ ...row, assignee: { id, displayName: id } })).toBe('이름 확인 불가');
+  } finally {
+    table.mockRestore();
+  }
 });

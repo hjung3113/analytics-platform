@@ -2,6 +2,7 @@
 // Detail and execution state live in their Finding-owned section controllers.
 
 import { ProgressNotesSection } from '../../../cross-system/progress-notes/ProgressNotesSection';
+import { isRateLimited } from '../../../../lib/api/types';
 import {
   FINDING_CONFIDENCE_LABELS,
   FINDING_SOURCE_TYPE_LABELS,
@@ -24,6 +25,7 @@ import {
   type SeverityEnum,
   SkeletonBlocks,
   UserChip,
+  personFallbackLabel,
 } from '@ap/ui';
 import { Lock } from 'lucide-react';
 import type * as React from 'react';
@@ -69,6 +71,7 @@ export function FullFindingDetail({
     setLinkTaskOpen,
     actorsById,
     actorsError,
+    actorsPending,
     eligibleOwners,
     managedSystemsById,
     analyticsAreasById,
@@ -82,6 +85,9 @@ export function FullFindingDetail({
     markNotActionableDisabled,
     notActionableHistory,
   } = useFindingDetailController(finding);
+  const creatorName = actorsById.get(finding.created_by);
+  const creatorRateLimited = !creatorName && isRateLimited(actorsError);
+  const creatorUnavailableLabel = personFallbackLabel({});
   const executionController = useFindingExecutionSection(finding);
   const evidenceVocs = useFindingEvidenceVocs(finding.id);
   const { canLink } = useHostSeam();
@@ -165,14 +171,17 @@ export function FullFindingDetail({
               canManage={canManage}
               actorsById={actorsById}
               actorsError={actorsError}
+              actorsPending={actorsPending}
               eligibleOwners={eligibleOwners}
             />
             <FieldList>
               <FieldRow label="생성자" inset="none">
                 <UserChip
-                  user={{
-                    display_name: actorsById.get(finding.created_by) ?? readErrorMessage(actorsError, GLOSSARY.unknownUser),
-                  }}
+                  user={creatorName ? { display_name: creatorName } : null}
+                  pending={actorsPending && !creatorRateLimited}
+                  unavailableLabel={creatorRateLimited
+                    ? readErrorMessage(actorsError, creatorUnavailableLabel)
+                    : creatorUnavailableLabel}
                   size="sm"
                 />
               </FieldRow>
@@ -355,6 +364,7 @@ export function FullFindingDetail({
               resource={{ kind: 'finding', id: finding.id }}
               canCompose={canManage}
               actorNamesById={actorsById}
+              actorsPending={actorsPending}
               renderStatusBadge={(status: FindingStatus) => (
                 <FitBadge>{FINDING_STATUS_LABELS[status]}</FitBadge>
               )}

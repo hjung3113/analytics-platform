@@ -2,7 +2,7 @@ import { IMPROVEMENT_ITEMS_MESSAGES, useCopy } from '../messages';
 import { useI18n, PlatformLink, useMenuFetch, usePlatform } from '@ap/kernel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { encodeFilterParam, type ColumnFilterSpec, type Pair } from '@ap/contracts';
+import { encodeFilterParam, personFallbackLabel, type ColumnFilterSpec, type Pair } from '@ap/contracts';
 import { ManagementLayout, PageKeyWarning, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField, type TableUrlState } from '@ap/components';
 import { Button, InfoTip, Input, SearchInput, Tabs, TabsContent, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
 import { MANAGE_PERMISSION, SORT_IDS, filterSpecs, itemsEndpoint, type ItemRow, type Origin } from '../endpoints';
@@ -48,15 +48,20 @@ function ItemTable({ q, view, onClear }: { q: string; view: View; onClear: () =>
     const op = activeQuest?.op === 'in' || activeQuest?.op === 'notIn' ? activeQuest.op : 'in';
     urlState.onChange({ sorting: urlState.sorting, page: null, filters: [...rest, { id: 'questId', op, value: values }] }, 'user');
   };
-  const columns = useMemo<PlatformColumn<ItemRow>[]>(() => [
-    { id: 'itemNo', header: c.number, size: 92, minSize: 84, cell: row => <PlatformLink className="font-mono text-accent-primary hover:underline" href={linkTo('improvement-item', { params: { itemId: row.id }, returnTo: true })}>IM-{row.itemNo}</PlatformLink> },
-    { id: 'problem', header: c.problem, sortable: false, size: 240, cell: row => <div className="space-y-1"><p className="whitespace-normal break-words">{row.problem}</p>{row.status === 'done' && <p className="text-xs text-text-secondary">{c.effectPending}</p>}</div> },
-    { id: 'status', header: c.status, size: 132, minSize: 118, filter: specs.status, filterPinned: 1, cell: row => <ItemStatus status={row.status} /> },
-    { id: 'assignee', header: c.assignee, size: 120, minSize: 112, sortable: false, filter: specs.assignee, filterPinned: 2, exportValue: row => row.assignee?.displayName ?? c.unset, cell: row => row.assignee?.displayName ?? c.unset },
-    { id: 'quest', header: c.quest, size: 200, minSize: 160, sortable: false, exportValue: row => row.quest?.titleSnapshot ?? c.questNone, cell: row => row.quest ? <QuestReference id={row.quest.id} snapshot={row.quest.titleSnapshot} /> : <span className="text-text-secondary">{c.questNone}</span> },
-    { id: 'targets', header: c.target, size: 150, sortable: false, exportValue: row => row.restricted ? c.restricted : row.targets.map(t => formatTarget(t, c)).join(' · '), cell: row => <span className="whitespace-normal break-words">{row.restricted ? c.restricted : row.targets.map(t => formatTarget(t, c)).join(' · ') || c.unset}</span> },
-    { id: 'actionDate', header: c.actionDate, size: 120, sortable: false, cell: row => row.actionDate ?? c.unset },
-  ], [c, linkTo, specs]);
+  const columns = useMemo<PlatformColumn<ItemRow>[]>(() => {
+    const assigneeLabel = (row: ItemRow) => row.assignee
+      ? personFallbackLabel({ ...row.assignee, unavailableText: c.nameUnavailable })
+      : c.unset;
+    return [
+      { id: 'itemNo', header: c.number, size: 92, minSize: 84, cell: row => <PlatformLink className="font-mono text-accent-primary hover:underline" href={linkTo('improvement-item', { params: { itemId: row.id }, returnTo: true })}>IM-{row.itemNo}</PlatformLink> },
+      { id: 'problem', header: c.problem, sortable: false, size: 240, cell: row => <div className="space-y-1"><p className="whitespace-normal break-words">{row.problem}</p>{row.status === 'done' && <p className="text-xs text-text-secondary">{c.effectPending}</p>}</div> },
+      { id: 'status', header: c.status, size: 132, minSize: 118, filter: specs.status, filterPinned: 1, cell: row => <ItemStatus status={row.status} /> },
+      { id: 'assignee', header: c.assignee, size: 120, minSize: 112, sortable: false, filter: specs.assignee, filterPinned: 2, exportValue: assigneeLabel, cell: assigneeLabel },
+      { id: 'quest', header: c.quest, size: 200, minSize: 160, sortable: false, exportValue: row => row.quest?.titleSnapshot ?? c.questNone, cell: row => row.quest ? <QuestReference id={row.quest.id} snapshot={row.quest.titleSnapshot} /> : <span className="text-text-secondary">{c.questNone}</span> },
+      { id: 'targets', header: c.target, size: 150, sortable: false, exportValue: row => row.restricted ? c.restricted : row.targets.map(t => formatTarget(t, c)).join(' · '), cell: row => <span className="whitespace-normal break-words">{row.restricted ? c.restricted : row.targets.map(t => formatTarget(t, c)).join(' · ') || c.unset}</span> },
+      { id: 'actionDate', header: c.actionDate, size: 120, sortable: false, cell: row => row.actionDate ?? c.unset },
+    ];
+  }, [c, linkTo, specs]);
   const fields = useMemo<TableFilterField[]>(() => {
     const { questLinked, origin } = specs;
     if (questLinked === undefined || origin === undefined) throw new Error('Improvement item filters require questLinked and origin specs');

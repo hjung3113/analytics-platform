@@ -1,3 +1,4 @@
+import { personFallbackLabel } from '@ap/ui';
 import { PERMISSION_GATE_TEXT } from '../../../lib/copy/permission-requests';
 // Wraps a region of UI in a backend permission check. On `approved` renders
 // `children`; on every other state renders `<PermissionBlockedPanel>` (or the
@@ -79,7 +80,13 @@ function renderBlockedState(
   const copy = gateCopy.states[state];
   const adminNames = workspaceActors
     ?.filter((actor) => actor.role_level === 'admin')
-    .map((actor) => actor.display_name);
+    .map(actor => personFallbackLabel({
+      id: actor.id,
+      displayName: actor.display_name,
+      email: actor.email,
+      unavailableText: '',
+    }))
+    .filter(Boolean);
   const contactReason =
     state === 'blocked_non_requestable'
       ? `${gateCopy.contactAdmin}${adminNames && adminNames.length > 0 ? ` ${adminNames.join(', ')}` : ''}`

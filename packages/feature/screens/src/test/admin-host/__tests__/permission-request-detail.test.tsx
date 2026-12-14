@@ -126,7 +126,6 @@ describe('Permission Requests public page', () => {
   test('AC-D8c renders the unknown-requester fallback when no matching actor is returned', async () => {
     installFetch([]);
     renderPage();
-    // #589: Korean-first fallback copy; not prototype copy.
-    await screen.findByText('이름 미확인', { exact: true });
+    await screen.findByText('이름 확인 불가', { exact: true });
   });
 });

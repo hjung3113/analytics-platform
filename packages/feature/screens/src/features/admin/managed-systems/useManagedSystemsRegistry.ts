@@ -25,6 +25,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   areasByMs: Map<string, AnalyticsAreaDto[]>;
   renderedAreaCount: number;
   resolved: ResolveActorsResponse | undefined;
+  actorsPending: boolean;
   listQuery: { isPending: boolean; isError: boolean; isFetching: boolean; error: unknown };
   diagnosticsQuery: ReturnType<typeof useDefaultDiagnostics>;
   invalidate: () => Promise<void>;
@@ -93,6 +94,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     areasByMs,
     renderedAreaCount,
     resolved: resolveQuery.data,
+    actorsPending: resolveQuery.isPending,
     listQuery: {
       isPending: listQuery.isPending,
       isError: listQuery.isError,

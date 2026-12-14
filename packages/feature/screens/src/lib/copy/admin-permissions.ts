@@ -220,7 +220,7 @@ export const PERMISSION_REVIEW_TEXT = {
   request: { ko: '권한 요청', en: 'Permission request' },
   requestInfo: { ko: '요청 정보', en: 'Request information' },
   requester: { ko: '요청자', en: 'Requester' },
-  unknownName: { ko: '이름 미확인', en: 'Name unavailable' },
+  unknownName: { ko: '이름 확인 불가', en: 'Name unavailable' },
   capability: { ko: '요청 권한', en: 'Requested permission' },
   unknownCapability: { ko: '권한 이름 미확인', en: 'Permission name unavailable' },
   undeclared: { ko: '선언에 없음', en: 'Missing from declarations' },

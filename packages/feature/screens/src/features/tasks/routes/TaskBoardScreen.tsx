@@ -1,4 +1,5 @@
-import { GLOSSARY } from '../../../lib/copy/glossary';
+import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
+import { personFallbackLabel } from '@ap/ui';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
@@ -177,6 +178,7 @@ export interface TaskBoardScreenProps {
     taskId: string,
     options: {
       actorNamesById: ReadonlyMap<string, string>;
+      actorsPending?: boolean | undefined;
       managedSystemNamesById: ReadonlyMap<string, string>;
       hasActionFooter: boolean;
       onMoveToNextStatus(taskId: string): void;
@@ -284,8 +286,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     caches,
     JSON.stringify({ groupBy, ...scope, filters: serverFilters }),
   );
-  const { actors, error: actorsError } = useWorkspaceActors();
-  const unknownActorLabel = readErrorMessage(actorsError, GLOSSARY.unknownUser);
+  const { actors, error: actorsError, isPending: actorsPending } = useWorkspaceActors();
+  const unknownActorLabel = readErrorMessage(actorsError, personFallbackLabel({ pending: actorsPending }));
   const systemNames = useTaskManagedSystemNames();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -295,7 +297,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     }),
   );
   const actorNames = React.useMemo(
-    () => new Map((actors ?? []).map((a) => [a.id, a.display_name])),
+    () => actorLabelsById(actors),
     [actors],
   );
   const items = data.loaded;
@@ -566,11 +568,11 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
         label: '담당자',
         options: [
           { value: '__unassigned', label: '미배정' },
-          ...(actors ?? []).map((actor) => ({ value: actor.id, label: actor.display_name })),
+          ...(actors ?? []).map((actor) => ({ value: actor.id, label: actorNames.get(actor.id) ?? personFallbackLabel({}) })),
         ],
       },
     ],
-    [actors, milestoneOptions],
+    [actors, actorNames, milestoneOptions],
   );
   if (denied) {
     return (
@@ -665,6 +667,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       {selected
         ? renderDetail(selected.id, {
             actorNamesById: actorNames,
+            actorsPending,
             managedSystemNamesById: systemNames,
             hasActionFooter: selected.status !== 'released',
             onMoveToNextStatus: moveToNextStatus,

@@ -816,3 +816,13 @@ describe('reason cell keyboard access (#3728)', () => {
     }
   });
 });
+
+it.each(['', ACTOR_1, 'synthetic-actor-id'])('normalizes the defect verifier and previous decider for %j', async displayName => {
+  const actor = { id: displayName === 'synthetic-actor-id' ? displayName : ACTOR_1, displayName };
+  mount(() => ok(makeResponse({
+    rows: [makeDefect({ confirmation: { ...makeDefect().confirmation, actor } })],
+    reconfirm: { rows: [makeReconfirm({ previousDecision: { ...makeReconfirm().previousDecision, actor } })], total: 1, nextCursor: null, closedTotal: 0 },
+  })));
+  await waitFor(() => expect(document.body.textContent).toContain('VF-004'));
+  expect(document.body.textContent?.match(/이름 확인 불가/g)).toHaveLength(2);
+});

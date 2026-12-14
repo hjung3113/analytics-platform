@@ -1,7 +1,8 @@
+import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 // Product adaptation of the approved a2 editor and share dialog (#2408).
 import { useId, useRef, useState } from 'react';
 import { CAPABILITIES, isSensitiveCapability, canIncludeInPersonalPermissionGroup, createPermissionGroupSchema, updatePermissionGroupSchema, PERMISSION_GROUP_NAME_MAX, PERMISSION_GROUP_DESCRIPTION_MAX, PERMISSION_GROUP_SHARE_MAX, PERMISSION_BATCH_MAX_ITEMS, type PermissionGroupItem, type DeclaredCapabilityItem } from '@ap/feature-shared';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, GROUPED_SELECTION_MESSAGES, GroupedSelectionList, Input, Label, SearchInput, Textarea, copyText } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, GROUPED_SELECTION_MESSAGES, GroupedSelectionList, Input, Label, SearchInput, Textarea, copyText, personFallbackLabel } from '@ap/ui';
 import { usePermissionGroupWrite, createPermissionGroup, updatePermissionGroup, sharePermissionGroup } from '../../../lib/api/permission-groups';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
@@ -10,6 +11,10 @@ import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } 
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { useHostLang } from '../../../lib/host/host-seam';
+
+export function groupPersonLabel(person: PermissionGroupItem['owner'], unavailableText: string): string {
+  return personFallbackLabel({ id: person.actor_id, displayName: person.display_name, unavailableText });
+}
 
 export type GroupDraft = { name: string; description: string; capabilities: string[] };
 export const draftOf = (group?: PermissionGroupItem | null): GroupDraft => ({ name: group?.name ?? '', description: group?.description ?? '', capabilities: [...(group?.capabilities ?? [])] });
@@ -62,15 +67,21 @@ export function SharePermissionGroupDialog({ group, link, onClose }: { group: Pe
   const actors = useWorkspaceActors({ retry: false });
   const { key } = useIdempotencyKey(JSON.stringify({ id: group.id, people }));
   const mutation = usePermissionGroupWrite(() => sharePermissionGroup(group.id, { actor_ids: people.map(person => person.actor_id) }, key));
+  const names = actorLabelsById(actors.actors);
+  const recipientLabel = (person: PermissionGroupItem['owner']) =>
+    groupPersonLabel(person, names.get(person.actor_id) ?? COPY.nameUnavailable);
   const matches = (actors.actors ?? []).filter(actor => actor.actor_type !== 'system' && actor.id !== group.owner.actor_id && !people.some(person => person.actor_id === actor.id) && query.trim() && actor.display_name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) onClose(); }}><DialogContent className="break-keep" closeLabel={COPY.close} onOpenAutoFocus={event => { event.preventDefault(); searchRef.current?.focus(); }}>
     <DialogHeader><DialogTitle>{COPY.shareTitle(group.name)}</DialogTitle><DialogDescription>{COPY.shareNotice}</DialogDescription></DialogHeader>
     <fieldset disabled={mutation.isPending}><Label>{COPY.searchPeople}<SearchInput inputRef={searchRef} aria-label={COPY.searchPeople} value={query} onValueChange={setQuery} placeholder={COPY.search} /></Label></fieldset>
     {actors.isError ? <p role="alert">{COPY.peopleError}</p> : null}
     {query.trim() && !actors.isPending && !actors.isError && !matches.length ? <p>{COPY.noPeople}</p> : null}
-    <ul>{matches.map(actor => <li key={actor.id} className="flex items-center justify-between gap-2"><span>{actor.display_name}</span><Button variant="ghost" disabled={mutation.isPending || people.length >= PERMISSION_GROUP_SHARE_MAX} aria-label={COPY.addPerson(actor.display_name)} onClick={() => { setPeople([...people, { actor_id: actor.id, display_name: actor.display_name }]); setQuery(''); }}>{COPY.add}</Button></li>)}</ul>
+    <ul>{matches.map(actor => {
+      const label = names.get(actor.id) ?? COPY.nameUnavailable;
+      return <li key={actor.id} className="flex items-center justify-between gap-2"><span>{label}</span><Button variant="ghost" disabled={mutation.isPending || people.length >= PERMISSION_GROUP_SHARE_MAX} aria-label={COPY.addPerson(label)} onClick={() => { setPeople([...people, { actor_id: actor.id, display_name: actor.display_name }]); setQuery(''); }}>{COPY.add}</Button></li>;
+    })}</ul>
     {people.length >= PERMISSION_GROUP_SHARE_MAX ? <p>{COPY.shareLimit(PERMISSION_GROUP_SHARE_MAX)}</p> : null}
-    <ul className="flex flex-wrap gap-2">{people.map(person => <li key={person.actor_id} className="rounded-pill bg-text-secondary/10 px-2 py-1 text-xs text-text-secondary">{person.display_name}<Button variant="ghost" size="icon-xs" disabled={mutation.isPending} aria-label={COPY.unshare(person.display_name)} onClick={() => setPeople(people.filter(item => item.actor_id !== person.actor_id))}>×</Button></li>)}</ul>
+    <ul className="flex flex-wrap gap-2">{people.map(person => <li key={person.actor_id} className="rounded-pill bg-text-secondary/10 px-2 py-1 text-xs text-text-secondary">{recipientLabel(person)}<Button variant="ghost" size="icon-xs" disabled={mutation.isPending} aria-label={COPY.unshare(recipientLabel(person))} onClick={() => setPeople(people.filter(item => item.actor_id !== person.actor_id))}>×</Button></li>)}</ul>
     <Label htmlFor="permission-group-link">{COPY.link}</Label><Input id="permission-group-link" readOnly value={link} /><Button variant="secondary" onClick={() => { void copyText(link).then(ok => setCopyState(ok ? 'copied' : 'failed')); }}>{copyState === 'copied' ? COPY.copied : COPY.copy}</Button>
     {copyState === 'failed' ? <p role="alert">{COPY.copyFailed}</p> : null}
     {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error, { lang }).message}</p> : null}

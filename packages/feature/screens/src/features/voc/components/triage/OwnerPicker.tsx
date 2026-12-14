@@ -16,7 +16,7 @@
  */
 
 import { MANAGED_SYSTEM_COPY } from '../../../../lib/copy/managed-systems';
-import { Combobox, UserAvatar, cn } from '@ap/ui';
+import { Combobox, UserAvatar, cn, personFallbackLabel } from '@ap/ui';
 import { Check } from 'lucide-react';
 import type * as React from 'react';
 import { PickerOptionGrid } from './PickerOptionGrid';
@@ -69,9 +69,10 @@ export function OwnerPicker({
   }
 
   function candidateLabel(candidate: OwnerCandidate): string {
+    const name = candidate.kind === 'team' ? candidate.display_name : personFallbackLabel({ id: candidate.id, displayName: candidate.display_name });
     return candidate.eligible === false
-      ? `${candidate.display_name} · ${MANAGED_SYSTEM_COPY.categories.ineligible_actor}`
-      : candidate.display_name;
+      ? `${name} · ${MANAGED_SYSTEM_COPY.categories.ineligible_actor}`
+      : name;
   }
 
   // Combobox mode (>5 candidates)
@@ -120,7 +121,7 @@ export function OwnerPicker({
           displayName={candidateLabel(actor)}
           meta={actor.meta}
           isActive={value === actor.id}
-          user={actor.kind === 'user' ? { display_name: actor.display_name } : undefined}
+          user={actor.kind === 'user' && personFallbackLabel({ id: actor.id, displayName: actor.display_name, unavailableText: '' }) ? { display_name: actor.display_name } : undefined}
           onClick={() => {
             onChange(toOwnerValue(actor.id));
           }}

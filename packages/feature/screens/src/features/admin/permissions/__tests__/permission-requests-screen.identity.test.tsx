@@ -1,3 +1,4 @@
+import { personStates } from '../../../../test/person-states';
 import type { AdminPermissionRequestRow } from '../../../../lib/api';
 import { render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -19,6 +20,7 @@ const consoleState = vi.hoisted(() => ({
   activeTab: 'pending' as const,
   selected: null as AdminPermissionRequestRow | null,
   selectedId: null as string | null,
+  actorsPending: false,
   actorNames: { '20000000-0000-0000-0000-000000000002': '김하나' } as Record<string, string>,
   managedSystemNames: { '30000000-0000-0000-0000-000000000003': 'Billing Ops' } as Record<
     string,
@@ -48,6 +50,7 @@ import { PermissionRequestsScreen } from '../permission-requests-screen.js';
 
 describe('PermissionRequestsScreen identity', () => {
   beforeEach(() => {
+    consoleState.actorsPending = false;
     consoleState.actorNames = { '20000000-0000-0000-0000-000000000002': '김하나' };
     consoleState.managedSystemNames = { '30000000-0000-0000-0000-000000000003': 'Billing Ops' };
   });
@@ -70,10 +73,20 @@ describe('PermissionRequestsScreen identity', () => {
 
     render(<PermissionRequestsScreen />);
 
-    expect(screen.getByText('이름 미확인 · Finding 관리')).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가 · Finding 관리')).toBeInTheDocument();
     expect(screen.getByText('시스템')).toBeInTheDocument();
     expect(screen.queryByText('20000000')).not.toBeInTheDocument();
     expect(screen.queryByText('30000000')).not.toBeInTheDocument();
+  });
+
+  it.each(['name', 'blank', 'uuid', 'lookingUp', 'failed'] as const)('renders the permission requester in the %s state', state => {
+    const { displayName, pending, label } = personStates[state];
+    const request = consoleState.allRequests[0];
+    if (!request) throw new Error('Expected a permission request fixture');
+    consoleState.actorNames = displayName === undefined ? {} : { [request.requester_actor_id]: displayName };
+    consoleState.actorsPending = pending;
+    render(<PermissionRequestsScreen />);
+    expect(screen.getByText(`${label} · Finding 관리`)).toBeInTheDocument();
   });
 
   it('renders the permission-request empty state through the shared list message', () => {

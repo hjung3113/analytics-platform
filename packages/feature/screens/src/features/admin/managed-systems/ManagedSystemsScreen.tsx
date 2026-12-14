@@ -1,3 +1,4 @@
+import { readableActorLabel } from '../../../lib/cross-system/actor-labels';
 // /admin/managed-systems — Managed System Registry (issue #87).
 //
 // Rebuilt from the raw HTML-table CRUD harness to the design prototype
@@ -119,6 +120,7 @@ function ManagedSystemsBody({
     areasByMs,
     renderedAreaCount,
     resolved,
+    actorsPending,
     listQuery,
     diagnosticsQuery,
     invalidate,
@@ -169,6 +171,7 @@ function ManagedSystemsBody({
                 row={m}
                 areas={areasByMs.get(m.id) ?? []}
                 resolved={resolved}
+                actorsPending={actorsPending}
                 last={i === systems.length - 1}
                 warning={Boolean(
                   diagnosticsQuery.data?.items.some((item) => item.managed_system_id === m.id),
@@ -299,6 +302,8 @@ function ManagedSystemsBody({
       />
       <EditDialog
         target={editTarget}
+        resolvedActors={resolved?.actors}
+        actorsPending={actorsPending}
         onOpenChange={(open) => {
           if (!open) setEditTarget(null);
         }}
@@ -357,25 +362,23 @@ function ManagedSystemsFilter({
   );
 }
 
-function ownerUser(
-  row: ManagedSystemDto,
+function defaultAssigneeName(
+  actorId: string | null | undefined,
+  teamId: string | null | undefined,
   resolved: ResolveActorsResponse | undefined,
-): { display_name: string } | null {
-  if (row.default_owner_actor_id) {
-    const a = resolved?.actors.find((x) => x.id === row.default_owner_actor_id);
-    return a ? { display_name: a.display_name } : null;
+): string | undefined {
+  if (actorId) {
+    const actor = resolved?.actors.find((entry) => entry.id === actorId);
+    return actor ? readableActorLabel(actor) : undefined;
   }
-  if (row.default_owner_team_id) {
-    const t = resolved?.teams.find((x) => x.id === row.default_owner_team_id);
-    return t ? { display_name: t.name } : null;
-  }
-  return null;
+  return resolved?.teams.find((team) => team.id === teamId)?.name;
 }
 
 function RegistryRow({
   row,
   areas,
   resolved,
+  actorsPending,
   last,
   warning,
   onConfigure,
@@ -383,15 +386,14 @@ function RegistryRow({
   row: ManagedSystemDto;
   areas: AnalyticsAreaDto[];
   resolved: ResolveActorsResponse | undefined;
+  actorsPending: boolean;
   last: boolean;
   warning: boolean;
   onConfigure: (trigger: HTMLElement) => void;
 }) {
   const mark = scopeMark(row.slug, row.name);
-  const owner = ownerUser(row, resolved);
-  const reviewer = row.default_reviewer_actor_id
-    ? resolved?.actors.find((actor) => actor.id === row.default_reviewer_actor_id)?.display_name
-    : resolved?.teams.find((team) => team.id === row.default_reviewer_team_id)?.name;
+  const owner = defaultAssigneeName(row.default_owner_actor_id, row.default_owner_team_id, resolved);
+  const reviewer = defaultAssigneeName(row.default_reviewer_actor_id, row.default_reviewer_team_id, resolved);
   return (
     <div
       data-testid={`managed-system-row-${row.slug}`}
@@ -415,7 +417,7 @@ function RegistryRow({
           {row.default_owner_actor_id === null && row.default_owner_team_id === null ? (
             <span className="text-xs text-text-muted">(미지정)</span>
           ) : (
-            <UserChip user={owner} size="sm" />
+            <UserChip user={owner ? { display_name: owner } : null} pending={Boolean(row.default_owner_actor_id) && actorsPending} size="sm" />
           )}
         </div>
         <div className="flex min-w-0 flex-col gap-0.5">
@@ -423,7 +425,7 @@ function RegistryRow({
           {!row.default_reviewer_actor_id && !row.default_reviewer_team_id ? (
             <span className="text-xs text-text-muted">(미지정)</span>
           ) : (
-            <UserChip user={reviewer ? { display_name: reviewer } : null} size="sm" />
+            <UserChip user={reviewer ? { display_name: reviewer } : null} pending={Boolean(row.default_reviewer_actor_id) && actorsPending} size="sm" />
           )}
         </div>
       </div>

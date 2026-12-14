@@ -23,6 +23,7 @@ export interface MilestoneDetailPanelProps {
   listDenied?: boolean;
   onClose: () => void;
   actorNamesById: ReadonlyMap<string, string>;
+  actorsPending?: boolean | undefined;
   managedSystemNamesById: ReadonlyMap<string, string>;
   analyticsAreaNamesById: ReadonlyMap<string, string>;
   /** R3 — reports whether a title draft is unsaved, so the route can run the
@@ -46,6 +47,7 @@ export function useMilestoneDetailParts({
   listDenied = false,
   onClose,
   actorNamesById,
+  actorsPending = false,
   managedSystemNamesById,
   analyticsAreaNamesById,
   onTitleDirtyChange,
@@ -146,6 +148,7 @@ export function useMilestoneDetailParts({
           milestone={milestone}
           scrollRef={scrollRef}
           actorNamesById={actorNamesById}
+          actorsPending={actorsPending}
           managedSystemNamesById={managedSystemNamesById}
           analyticsAreaNamesById={analyticsAreaNamesById}
           titleEdit={titleEdit}

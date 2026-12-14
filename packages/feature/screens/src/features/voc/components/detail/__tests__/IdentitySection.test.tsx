@@ -1,4 +1,3 @@
-import { GLOSSARY } from '../../../../../lib/copy/glossary';
 import { vocDetailEnvelopeSchema } from '@ap/feature-shared';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -77,7 +76,7 @@ describe('<IdentitySection>', () => {
   it('uses the glossary unknown-user label when the reporter name is unresolved', () => {
     render(<IdentitySection voc={{ ...DETAIL_ENVELOPE, reporter_id: OTHER_ACTOR_ID }} />);
 
-    expect(screen.getByText(GLOSSARY.unknownUser)).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
   });
 
   it('omits Analytics Area from the metadata strip', () => {

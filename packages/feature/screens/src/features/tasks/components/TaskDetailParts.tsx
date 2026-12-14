@@ -115,6 +115,7 @@ export interface UseTaskDetailPartsArgs extends DetailPartsOptions {
   taskId: string;
   onClose: () => void;
   actorNamesById: ReadonlyMap<string, string>;
+  actorsPending?: boolean | undefined;
   managedSystemNamesById: ReadonlyMap<string, string>;
   /** 생략 시 backlog. copy URL과 board 전용 footer의 스위치. */
   view?: 'backlog' | 'my' | 'board';
@@ -168,6 +169,7 @@ export function useTaskDetailParts({
   taskId,
   onClose,
   actorNamesById,
+  actorsPending,
   managedSystemNamesById,
   view = 'backlog',
   hasActionFooter = false,
@@ -610,6 +612,7 @@ export function useTaskDetailParts({
                 resource={{ kind: 'task', id: task.id }}
                 canCompose={canManageNotes}
                 actorNamesById={actorNamesById}
+                actorsPending={actorsPending}
                 renderStatusBadge={(status: TaskStatus) => <InternalTaskBadge status={status} />}
               />
             </div>

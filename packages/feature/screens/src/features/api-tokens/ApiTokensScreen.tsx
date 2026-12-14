@@ -1,3 +1,4 @@
+import { readableActorLabel } from '../../lib/cross-system/actor-labels';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Plus } from 'lucide-react';
@@ -78,15 +79,20 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
     retry: false,
   });
   const rows = tokens.data?.items ?? [];
-  const actorIds = [...new Set(rows.map(row => row.actorId))].sort();
+  const actorIds = [...new Set(rows.map(row => row.actorId).filter(Boolean))].sort();
   const owners = useQuery({ queryKey: ['api-token-owners', actorIds], queryFn: ({ signal }) => resolveActors({ actorIds }, signal), enabled: service && enabled && actorIds.length > 0 });
   const refresh = () => client.invalidateQueries({ queryKey: API_TOKENS_QUERY_KEY });
   if (!enabled) return <Callout tone="amber" title={COPY.serviceTitle}><p className="break-keep">{COPY.adminOnly}</p></Callout>;
   const columns: ApiTokenTableParts['columns'] = [
     { id: 'name', header: '이름 · 접두사', sortable: false, cell: row => <div className="space-y-1"><p className="font-medium">{row.name}</p><p className="text-xs text-text-secondary"><span className="font-mono">ap_{row.prefix}_…</span>{service ? <span> · {row.kind === 'service' ? '서비스' : '개인'}</span> : null}</p></div> },
     ...(service ? [{ id: 'actor', header: '귀속 Actor', sortable: false as const, cell: (row: ApiTokenItem) => {
+      if (!row.actorId) return <span className="text-text-muted">—</span>;
       const actor = owners.data?.actors.find(a => a.id === row.actorId);
-      return actor ? <UserChip user={{ display_name: actor.display_name }} size="sm" /> : <span className="text-text-muted">—</span>;
+      if (actors.data?.some(a => a.id === row.actorId)) {
+        return actor ? <UserChip user={{ display_name: actor.display_name }} size="sm" /> : <span className="text-text-muted">—</span>;
+      }
+      const name = actor ? readableActorLabel(actor) : '';
+      return <UserChip user={name ? { display_name: name } : null} pending={owners.isPending} size="sm" />;
     } }] : []),
     { id: 'scopes', header: '권한', sortable: false, cell: row => scopeLabel(row.scopes) },
     { id: 'expiresAt', header: COPY.expiry, sortable: false, cell: row => row.expiresAt ? <FeatureTimestamp at={row.expiresAt} notation="list" /> : <StatusBadge tone="neutral">{COPY.never}</StatusBadge> },

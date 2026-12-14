@@ -2,7 +2,7 @@ import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { formatDateOnly } from '../../../../lib/format/datetime';
 import type { MilestoneDetailDto } from '@ap/feature-shared';
-import { FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
+import { UserChip, personFallbackLabel, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 
 import { MilestoneOwnerChip, MilestonePanelSectionTitle } from '../MilestoneIdentity';
 import { STATUS_OPTIONS } from './constants';
@@ -12,11 +12,13 @@ import type { UseMilestoneTitleEditResult } from './useMilestoneTitleEdit';
 export function MilestonePropertiesPresenter({
   milestone,
   ownerName,
+  ownerPending,
   titleEdit,
   statusEdit,
 }: {
   milestone: MilestoneDetailDto;
   ownerName: string | undefined;
+  ownerPending: boolean;
   titleEdit: UseMilestoneTitleEditResult;
   statusEdit: UseMilestoneStatusEditResult;
 }) {
@@ -60,10 +62,11 @@ export function MilestonePropertiesPresenter({
             )}
           </span>
         </FieldRow>
-        {/* Missing owner lookup keeps the explicit em dash fallback. */}
         <FieldRow label={GLOSSARY.owner} inset="none">
-          {ownerName !== undefined ? (
+          {ownerName && personFallbackLabel({ id: milestone.owner_actor_id, displayName: ownerName, unavailableText: '' }) ? (
             <MilestoneOwnerChip name={ownerName} />
+          ) : milestone.owner_actor_id ? (
+            <UserChip user={null} pending={ownerPending} size="sm" />
           ) : (
             <span className="text-text-muted">—</span>
           )}

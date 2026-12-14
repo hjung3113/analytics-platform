@@ -1,3 +1,4 @@
+import { actorLabelsById } from './actor-labels';
 // Resolves a mention's stored `actor_id` to a display name for RichEditor /
 // RichContentRenderer (`resolveMentionLabel`). The document keeps only the id;
 // names come from the cached workspace actor list. Unknown ids return null so
@@ -16,7 +17,7 @@ export function useMentionLabelResolver(
 ): (actorId: string) => string | null {
   const { actors } = useWorkspaceActors(options.enabled === undefined ? {} : { enabled: options.enabled });
   return React.useMemo(() => {
-    const names = new Map((actors ?? []).map((a) => [a.id, a.display_name]));
+    const names = actorLabelsById(actors);
     return (actorId: string) => names.get(actorId) ?? null;
   }, [actors]);
 }

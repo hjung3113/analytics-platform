@@ -16,7 +16,7 @@ import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { isTipTapDocBlank } from '@ap/feature-shared';
 import type { FindingStatus, TaskStatus } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { RichContentRenderer, type TipTapDoc, UserChip } from '@ap/ui';
+import { personFallbackLabel, RichContentRenderer, type TipTapDoc, UserChip } from '@ap/ui';
 import type * as React from 'react';
 import type { ProgressNoteDto } from './useProgressNotes';
 
@@ -29,6 +29,7 @@ export interface ProgressNoteEntryProps {
   kindBadgeLabel: string;
   actorFallbackName: string;
   actorDisplayName?: string | undefined;
+  actorsPending?: boolean | undefined;
   renderStatusBadge: RenderStatusBadge;
   isLast: boolean;
 }
@@ -45,14 +46,12 @@ export function ProgressNoteEntry({
   kindBadgeLabel,
   actorFallbackName,
   actorDisplayName,
+  actorsPending = false,
   renderStatusBadge,
   isLast,
 }: ProgressNoteEntryProps): React.ReactElement {
   const resolveMentionLabel = useMentionLabelResolver();
-  const actor: { display_name: string } = { display_name: actorFallbackName };
-  if (actorDisplayName !== undefined) {
-    actor.display_name = actorDisplayName;
-  }
+  const actorName = personFallbackLabel({ id: entry.actor_id, displayName: actorDisplayName, unavailableText: '' });
 
   return (
     <div
@@ -61,7 +60,7 @@ export function ProgressNoteEntry({
     >
       {/* Top row: actor chip + kind badge */}
       <div className="flex items-center justify-between gap-2">
-        <UserChip user={actor} size="sm" />
+        <UserChip user={actorName ? { display_name: actorName } : null} pending={actorsPending} unavailableLabel={actorFallbackName} size="sm" />
         <div className="flex items-center gap-2">
           <FeatureTimestamp at={entry.created_at} notation="feed" className="text-xs text-text-muted" />
           <OutlineBadge>{kindBadgeLabel}</OutlineBadge>

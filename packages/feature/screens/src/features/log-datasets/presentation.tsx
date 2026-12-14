@@ -1,8 +1,12 @@
 import type { ReactNode } from 'react';
-import { Button, Callout, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
-import type { ReadState, Stale, WriteResult } from './contracts';
+import { Button, Callout, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, personFallbackLabel } from '@ap/ui';
+import type { Person, ReadState, Stale, WriteResult } from './contracts';
 import { datasetMessages as m } from './messages';
 import { useHostText, type HostText } from '../../lib/host/host-text';
+
+export function datasetPersonLabel(person: Person, lang: keyof HostText): string {
+  return personFallbackLabel({ ...person, unavailableText: m.nameUnavailable[lang] });
+}
 
 export const TAG_LABEL: Record<string, HostText> = { ...m.tag };
 /** State codes shown as a badge; an unknown code stays literal, no value reads as no result. */

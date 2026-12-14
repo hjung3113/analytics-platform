@@ -1,3 +1,4 @@
+import { personStates, testPersonUuid } from '../../../test/person-states';
 import { CAPABILITY_LABELS } from '../../../lib/copy/capabilities';
 import { TOKEN_SCOPE_CAPABILITIES, TOKEN_ONLY_SCOPES, isTokenOnlyCapability } from '@ap/feature-shared';
 import { useState, type ReactNode } from 'react';
@@ -23,6 +24,7 @@ const row = (over: Partial<ApiTokenItem> = {}): ApiTokenItem => ({
   createdAt: '2026-10-01T00:00:00Z', createdBy: ACTOR, actorId: ACTOR, unusedWarning: false, ...over,
 });
 let rows: ApiTokenItem[];
+let resolvedOwners: unknown[];
 let nextCursor: string | null;
 let issueError: unknown;
 let issueErrorStatus: number;
@@ -58,12 +60,14 @@ async function openIssue() {
 beforeEach(() => {
   configureApiClient({ basePath: '/api/features' });
   adminAllowed = true;
+  resolvedOwners = [];
   rows = [row()]; nextCursor = null; issueError = undefined; issueErrorStatus = 422; revokeFailure = undefined; calls = []; notices.mockClear();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input); const method = init?.method ?? 'GET';
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ path, method, body });
     if (path.includes('/me/permissions/check')) return json({ state: adminAllowed ? 'approved' : 'blocked_non_requestable', decision: { allow: adminAllowed } });
+    if (path.includes('/actors/resolve')) return json({ actors: resolvedOwners, teams: [] });
     if (path.includes('/actors?')) return json({ actors: [{ id: ACTOR, display_name: '검증 워커', email: 'system@example.test', role_level: 'user', actor_type: 'system' }] });
     if (method === 'POST' && path.endsWith('/revoke') && revokeFailure) return json(revokeFailure.body, revokeFailure.status);
     if (method === 'POST' && path.endsWith('/revoke')) { rows = rows.map(r => row({ ...r, revokedAt: '2026-11-07T00:00:00Z' })); return json({ item: rows[0] }); }
@@ -282,7 +286,7 @@ describe('API token management', () => {
     expect(await screen.findByText('홍길동')).toBeVisible();
     expect(screen.getByText('서비스 워커')).toBeVisible();
     expect(screen.queryByText(missing)).toBeNull();
-    expect(within(screen.getAllByRole('row')[3] as HTMLElement).getByText('—')).toHaveClass('text-text-muted');
+    expect(within(screen.getAllByRole('row')[3] as HTMLElement).getByText('이름 확인 불가')).toHaveClass('text-text-muted');
     const request = vi.mocked(fetch).mock.calls.find(([input]) => String(input).includes('/actors/resolve?'));
     expect(new URL(String(request?.[0]), 'http://x').searchParams.get('actor_ids')?.split(',').sort()).toEqual([ACTOR, system, missing].sort());
   });
@@ -516,4 +520,12 @@ describe('API token management', () => {
     expect(screen.getByLabelText('토큰 이름')).toBeVisible();
   });
 
+});
+
+it.each(['name', 'login', 'blank', 'uuid', 'failed'] as const)('renders a service token’s human owner in the %s state', async state => {
+  const { displayName, email, label } = personStates[state];
+  rows = [row({ actorId: testPersonUuid })];
+  resolvedOwners = displayName === undefined ? [] : [{ id: testPersonUuid, display_name: displayName, email }];
+  mount(true);
+  expect(await screen.findByText(label, { exact: true })).toBeInTheDocument();
 });

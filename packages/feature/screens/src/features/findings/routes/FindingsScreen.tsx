@@ -1,3 +1,4 @@
+import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 // The /findings list screen (FO ADR-0020 ListShell finding list), free of the router so the standalone route and the platform bridge mount one
 // definition (platform ADR-0071; #762 l). The URL goes through the host seam; the detail slot is the host's: `renderDetail` returns it
 // (standalone: the Finding detail panel, the empty state or nothing for a denied list; the bridge: `undefined`, the platform page draws the drawer).
@@ -43,6 +44,7 @@ import { OutlineBadge } from '../../../ui/index';
 import { FindingStatusBadge } from '../components/FindingStatusBadge';
 import {
   ActiveFilterBar,
+  personFallbackLabel,
   type AvatarUser,
   Checkbox,
   ListShell,
@@ -280,14 +282,8 @@ function FindingsListShell({
   const retryList = React.useCallback((): void => {
     void (listFailed ? refetchList() : refetchUnfiltered());
   }, [listFailed, refetchList, refetchUnfiltered]);
-  const { actors } = useWorkspaceActors();
-  const actorsById = React.useMemo(() => {
-    const map = new Map<string, AvatarUser>();
-    for (const actor of actors ?? []) {
-      map.set(actor.id, { display_name: actor.display_name });
-    }
-    return map;
-  }, [actors]);
+  const { actors, isPending: actorsPending } = useWorkspaceActors();
+  const actorsById = React.useMemo(() => actorLabelsById(actors), [actors]);
   // Team owners resolve by name for the visible page (same source as the
   // detail panel's owner field); `팀 · <short id>` stays the fallback while
   // unresolved.
@@ -466,6 +462,7 @@ function FindingsListShell({
             }
             selectedId={selectedId}
             actorsById={actorsById}
+            actorsPending={actorsPending}
             teamNamesById={teamNamesById}
             onSelect={onSelect}
             onRetry={scopedPermission.state === 'error' ? scopedPermission.retry : retryList}
@@ -504,6 +501,7 @@ function FindingsListBody({
   filterDescription,
   selectedId,
   actorsById,
+  actorsPending,
   teamNamesById,
   onSelect,
   onRetry,
@@ -524,7 +522,8 @@ function FindingsListBody({
   hasFilterBar: boolean;
   filterDescription: string | undefined;
   selectedId: string | null;
-  actorsById: Map<string, AvatarUser>;
+  actorsById: ReadonlyMap<string, string>;
+  actorsPending: boolean;
   teamNamesById: Map<string, string>;
   onSelect: (id: string) => void;
   onRetry: () => void;
@@ -600,20 +599,22 @@ function FindingsListBody({
         </div>
       ) : (
         <div data-testid="finding-list">
-          {findings.map((finding) => (
-            <FindingRow
-              key={finding.id}
-              finding={finding}
-              selected={selectedId === finding.id}
-              owner={
-                finding.owner_actor_id ? (actorsById.get(finding.owner_actor_id) ?? null) : null
-              }
-              teamName={
-                finding.owner_team_id ? (teamNamesById.get(finding.owner_team_id) ?? null) : null
-              }
-              onClick={() => onSelect(finding.id)}
-            />
-          ))}
+          {findings.map((finding) => {
+            const ownerName = finding.owner_actor_id ? actorsById.get(finding.owner_actor_id) : undefined;
+            return (
+              <FindingRow
+                key={finding.id}
+                finding={finding}
+                selected={selectedId === finding.id}
+                owner={ownerName ? { display_name: ownerName } : null}
+                ownerPending={actorsPending}
+                teamName={
+                  finding.owner_team_id ? (teamNamesById.get(finding.owner_team_id) ?? null) : null
+                }
+                onClick={() => onSelect(finding.id)}
+              />
+            );
+          })}
         </div>
       )}
     </section>
@@ -624,12 +625,14 @@ function FindingRow({
   finding,
   selected,
   owner,
+  ownerPending,
   teamName,
   onClick,
 }: {
   finding: FindingDto;
   selected: boolean;
   owner: AvatarUser | null;
+  ownerPending: boolean;
   teamName: string | null;
   onClick: () => void;
 }): React.ReactElement {
@@ -657,7 +660,7 @@ function FindingRow({
           <span>
             {GLOSSARY.owner}:{' '}
             {finding.owner_actor_id
-              ? (owner?.display_name ?? GLOSSARY.unknownUser)
+              ? personFallbackLabel({ id: finding.owner_actor_id, displayName: owner?.display_name, pending: ownerPending })
               : finding.owner_team_id
                 ? (teamName ?? `${OWNER_COPY.team} · ${finding.owner_team_id.slice(0, 8)}`)
                 : GLOSSARY.unassigned}
@@ -666,7 +669,7 @@ function FindingRow({
           <span><FeatureTimestamp at={finding.created_at} notation="list" /></span>
         </>
       }
-      trailing={owner !== null ? <UserAvatar user={owner} size="sm" /> : null}
+      trailing={finding.owner_actor_id ? <UserAvatar user={owner} size="sm" /> : null}
     />
   );
 }

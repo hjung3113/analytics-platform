@@ -1,3 +1,4 @@
+import { personFallbackLabel } from '@ap/ui';
 /** Summary of staged changes in the triage panel. */
 
 import { GLOSSARY } from '../../../../lib/copy/glossary';
@@ -14,6 +15,7 @@ export interface TriageSummaryCardProps {
   panelState: TriagePanelLocalState;
   baseline: TriagePanelLocalState;
   actorMap?: Map<string, AvatarUser>;
+  actorsPending?: boolean;
   baselineAnalyticsAreaName?: string | null | undefined;
   analyticsAreaName?: string | null | undefined;
   ownerTeamName?: string | null | undefined;
@@ -28,8 +30,9 @@ function ownerLabel(
   ownerTeamId: string | null,
   actorMap: Map<string, AvatarUser> | undefined,
   ownerTeamName: string | null | undefined,
+  actorsPending: boolean,
 ): string {
-  if (ownerUserId !== null) return actorMap?.get(ownerUserId)?.display_name ?? GLOSSARY.unknownUser;
+  if (ownerUserId !== null) return personFallbackLabel({ id: ownerUserId, displayName: actorMap?.get(ownerUserId)?.display_name, pending: actorsPending });
   if (ownerTeamId !== null) return ownerTeamName ?? '알 수 없는 팀';
   return '미지정';
 }
@@ -50,6 +53,7 @@ export function TriageSummaryCard({
   panelState,
   baseline,
   actorMap,
+  actorsPending = false,
   baselineAnalyticsAreaName,
   analyticsAreaName,
   ownerTeamName,
@@ -92,12 +96,13 @@ export function TriageSummaryCard({
             <DiffRow
               id="Owner"
               label={GLOSSARY.owner}
-              from={ownerLabel(baseline.ownerUserId, baseline.ownerTeamId, actorMap, ownerTeamName)}
+              from={ownerLabel(baseline.ownerUserId, baseline.ownerTeamId, actorMap, ownerTeamName, actorsPending)}
               to={ownerLabel(
                 panelState.ownerUserId,
                 panelState.ownerTeamId,
                 actorMap,
                 ownerTeamName,
+                actorsPending,
               )}
             />
           )}

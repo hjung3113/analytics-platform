@@ -1,3 +1,5 @@
+import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
+import { personFallbackLabel } from '@ap/ui';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { listMilestones } from '../../../lib/api/milestones';
@@ -165,7 +167,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     staleTime: 30 * 1000,
   });
 
-  const { actors } = useWorkspaceActors();
+  const { actors, isPending: actorsPending } = useWorkspaceActors();
   // Opus P3-2 — the create contract accepts only an Admin or Developer as
   // owner_actor_id (a User owner is 422 validation.failed with out_of_scope),
   // so the create form's Owner options carry eligible actors only. Display
@@ -214,7 +216,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     [countsUnavailable, countQuery.data?.items],
   );
   const actorNamesById = React.useMemo(
-    () => new Map((actors ?? []).map((actor) => [actor.id, actor.display_name])),
+    () => actorLabelsById(actors),
     [actors],
   );
   const managedSystemNamesById = React.useMemo(
@@ -464,6 +466,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                         }
                         {...(areaName !== undefined ? { areaName } : {})}
                         {...(ownerName !== undefined ? { owner: { display_name: ownerName } } : {})}
+                        ownerPending={actorsPending}
                         onSelect={selectMilestone}
                       />
                     );
@@ -518,9 +521,9 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
             managed_system_id: area.managed_system_id,
             archived: area.archived_at !== null,
           }))}
-          actors={eligibleOwnerActors.map(({ id, display_name }) => ({
+          actors={eligibleOwnerActors.map(({ id }) => ({
             id,
-            display_name,
+            display_name: actorNamesById.get(id) ?? personFallbackLabel({}),
           }))}
           defaultManagedSystemId={
             managedSystem !== undefined && managedSystem !== 'all' ? managedSystem : null
@@ -562,6 +565,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
           listDenied={denied}
           onClose={closeMilestone}
           actorNamesById={actorNamesById}
+          actorsPending={actorsPending}
           managedSystemNamesById={managedSystemNamesById}
           analyticsAreaNamesById={analyticsAreaNamesById}
           onTitleDirtyChange={setDetailTitleDirty}

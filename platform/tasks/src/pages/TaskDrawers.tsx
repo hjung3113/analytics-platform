@@ -1,24 +1,25 @@
+import { personFallbackLabel } from '@ap/ui';
 import { FeatureDetailDrawer } from '@ap/feature-bridge';
 import { useTaskDetailParts, useTaskManagedSystemNames, useWorkspaceActors } from '@ap/feature-screens/operator-screens/task-detail';
-
-/** Actor id → display name, the map `useTaskDetailParts` shows assignees and reviewers from (only the screens hold it in feature). */
-function useActorNames(): ReadonlyMap<string, string> {
-  const { actors } = useWorkspaceActors();
-  return new Map((actors ?? []).map(actor => [actor.id, actor.display_name]));
-}
 
 /**
  * The Task detail of Task 목록 and 내 Task in the shell detail slot. It renders inside `FeatureBridge` (the feature providers) and portals into the slot through
  * `FeatureDetailDrawer`; `onClose` drops `focus`. Key it on the Task.
  */
 export function TaskDetailDrawer({ taskId, view, onClose }: { taskId: string; view: 'backlog' | 'my'; onClose: () => void }) {
-  const parts = useTaskDetailParts({ taskId, view, onClose, titleInHeader: true, actorNamesById: useActorNames(), managedSystemNamesById: useTaskManagedSystemNames() });
+  const { actors, isPending: actorsPending } = useWorkspaceActors();
+  const actorNamesById = new Map((actors ?? []).map(actor => [
+    actor.id,
+    personFallbackLabel({ id: actor.id, displayName: actor.display_name, email: actor.email, unavailableText: '' }),
+  ]));
+  const parts = useTaskDetailParts({ taskId, view, onClose, titleInHeader: true, actorNamesById, actorsPending, managedSystemNamesById: useTaskManagedSystemNames() });
   return <FeatureDetailDrawer copyPage={null} parts={parts} onClose={onClose} requestClose={parts.requestClose} />;
 }
 
 /** What `TaskBoardScreen` hands `renderDetail` (the board owns the move and the close). */
 export type BoardDetailOptions = {
   actorNamesById: ReadonlyMap<string, string>;
+  actorsPending?: boolean | undefined;
   managedSystemNamesById: ReadonlyMap<string, string>;
   hasActionFooter: boolean;
   onMoveToNextStatus(taskId: string): void;

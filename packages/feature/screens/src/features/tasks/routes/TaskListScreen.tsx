@@ -1,3 +1,5 @@
+import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
+import { personFallbackLabel } from '@ap/ui';
 import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
@@ -202,7 +204,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
       placeholderDataForSearchOnly(tasksKey, previousData, previousQuery),
     staleTime: 30 * 1000,
   });
-  const { actors } = useWorkspaceActors();
+  const { actors, isPending: actorsPending } = useWorkspaceActors();
   const managedSystemNamesById = useTaskManagedSystemNames();
   const items = React.useMemo(
     () => tasksQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -251,7 +253,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
     retry: false,
   });
   const actorNamesById = React.useMemo(
-    () => new Map((actors ?? []).map((actor) => [actor.id, actor.display_name])),
+    () => actorLabelsById(actors),
     [actors],
   );
 
@@ -393,7 +395,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
                     meta={
                       <>
                         <span>{TASK_PRIORITY_LABELS[task.priority]}</span>
-                        {view !== 'my' ? (
+                        {view !== 'my' || task.assignee_actor_id ? (
                           <>
                             {dot()}
                             <span>
@@ -401,7 +403,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
                                 assignee.kind === 'resolved' ? (
                                   assignee.displayName
                                 ) : (
-                                  GLOSSARY.unknownUser
+                                  personFallbackLabel({ pending: actorsPending })
                                 )
                               ) : task.assignee_team_id ? (
                                 taskTeamMark(task.assignee_team_id, teamNames)

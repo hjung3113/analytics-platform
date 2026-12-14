@@ -5,6 +5,7 @@ import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailResult } from '../../../../../lib/cross-system/useVocDetail';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import type { UseInfiniteQueryResult, UseQueryResult } from '@tanstack/react-query';
+import type { useVocDetailPanelController } from '../useVocDetailPanelController';
 
 // ── Stub actors ──────────────────────────────────────────────────────────────
 
@@ -21,6 +22,19 @@ export const ME_RESPONSE: MeResponse = {
   },
   workspace_id: 'ws-1111',
 };
+
+type VocDetailController = ReturnType<typeof useVocDetailPanelController>;
+
+export function makeEmptyActorDirectory(): Pick<
+  VocDetailController, 'actorsById' | 'actorNamesById' | 'actorDirectoryState'
+> {
+  const actorsById: VocDetailController['actorsById'] = new Map();
+  return {
+    actorsById,
+    actorNamesById: new Map(Array.from(actorsById.values(), (actor) => [actor.id, actor.display_name])),
+    actorDirectoryState: 'ready',
+  };
+}
 
 // ── Canonical detail envelope ────────────────────────────────────────────────
 

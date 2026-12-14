@@ -1,3 +1,4 @@
+import { personStates } from '../../../test/person-states';
 import {
   type NotificationDto,
   type NotificationEventType,
@@ -1035,4 +1036,20 @@ it.each(['leaving the page', 'replacing the session'])('drops the waiting inbox 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each(['name', 'login', 'blank', 'uuid', 'failed'] as const)('uses only a readable inbox actor prefix in the %s state', async state => {
+  const person = personStates[state];
+  const summary = '권한 요청이 승인되었습니다.';
+  installNotificationFetch([makeNotification({
+    event_type: 'permission_request.decided',
+    subject_type: 'permission_request',
+    summary,
+    detail: { permission_request_id: VOC_ID, actor_id: ACTOR_ID, status: 'approved' },
+  })], { resolvedActors: person.displayName === undefined ? [] : [{ id: ACTOR_ID, display_name: person.displayName, email: person.email ?? '' }] });
+  renderInbox();
+  const expected = state === 'name' || state === 'login'
+    ? HOME_INBOX_COPY.notificationActorSummary(person.label, summary)
+    : summary;
+  expect(await screen.findByText(expected)).toBeInTheDocument();
 });

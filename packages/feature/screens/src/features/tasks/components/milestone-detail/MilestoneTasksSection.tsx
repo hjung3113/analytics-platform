@@ -1,10 +1,9 @@
-import { isPermissionDenied } from '../../../../lib/api/types';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
+import { isPermissionDenied } from '../../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
 import type { TaskDto } from '@ap/feature-shared';
 import { EmptyState, PermissionBlockedPanel } from '@ap/ui';
 
-import { resolveTaskAssignee } from '../../adapters/taskDisplayAdapters';
 import { MilestonePanelSectionTitle } from '../MilestoneIdentity';
 import { MilestoneTaskRow } from './MilestoneTaskRow';
 
@@ -12,10 +11,12 @@ export function MilestoneTasksSection({
   childTasks,
   error,
   actorNamesById,
+  actorsPending = false,
 }: {
   childTasks: TaskDto[] | undefined;
   error: Error | null;
   actorNamesById: ReadonlyMap<string, string>;
+  actorsPending?: boolean | undefined;
 }) {
   return (
     // #514 B2d-tasks — flat child Task list (screen-milestones.jsx:402-416).
@@ -40,14 +41,8 @@ export function MilestoneTasksSection({
       ) : childTasks !== undefined ? (
         <div className="flex flex-col gap-1.5">
           {childTasks.map((task) => {
-            const assignee = resolveTaskAssignee(task.assignee_actor_id, actorNamesById);
-            const assigneeName =
-              assignee.kind === 'unassigned'
-                ? undefined
-                : assignee.kind === 'resolved'
-                  ? assignee.displayName
-                  : GLOSSARY.unknownUser;
-            return <MilestoneTaskRow key={task.id} task={task} assigneeName={assigneeName} />;
+            const assigneeName = task.assignee_actor_id ? actorNamesById.get(task.assignee_actor_id) : undefined;
+            return <MilestoneTaskRow key={task.id} task={task} assigneeName={assigneeName} assigneePending={actorsPending} />;
           })}
         </div>
       ) : null}

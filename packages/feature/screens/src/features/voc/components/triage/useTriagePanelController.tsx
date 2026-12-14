@@ -293,6 +293,7 @@ export function useTriagePanelController({
     scrollRef,
     candidates,
     actorMap,
+    actorsPending: ownerCandidatesQuery.isPending,
     analyticsAreasQuery,
     aaOptions,
     currentOwnerId,

@@ -344,3 +344,13 @@ describe('<PermissionGate>', () => {
     expect(fetchMock).toHaveBeenCalledWith('/actors?workspace=current', expect.anything());
   });
 });
+
+test('lists only readable admin contacts', async () => {
+  mockPermissionState('blocked_non_requestable', [
+    { id: '11111111-1111-4111-8111-111111111111', display_name: '   ', email: 'helpdesk@example.test', role_level: 'admin' },
+    { id: '22222222-2222-4222-8222-222222222222', display_name: '22222222-2222-4222-8222-222222222222', email: '', role_level: 'admin' },
+  ]);
+  wrap(<PermissionGate capability="workspace.admin"><p>protected content</p></PermissionGate>);
+  expect(await screen.findByText('담당 관리자에게 문의하세요. helpdesk')).toBeInTheDocument();
+  expect(screen.queryByText(/helpdesk@example.test/)).not.toBeInTheDocument();
+});

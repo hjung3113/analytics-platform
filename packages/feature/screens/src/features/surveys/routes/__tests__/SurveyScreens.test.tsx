@@ -1,3 +1,4 @@
+import { personStates, testPersonId } from '../../../../test/person-states';
 import { SURVEY_QUESTION_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
 import { registerAnchorLinkHost } from '../../../../test/anchor-link-host';
@@ -516,6 +517,19 @@ describe('설문 screens', () => {
     expect(questionList).toHaveClass('min-h-0', 'overflow-y-auto');
   });
 
+  it.each(['name', 'login', 'blank', 'uuid', 'lookingUp', 'failed'] as const)(
+    'renders a survey list operator in the %s state',
+    (state) => {
+      const { displayName, pending, label } = personStates[state];
+      const names = displayName !== undefined
+        ? new Map([[testPersonId, state === 'login' ? label : displayName]])
+        : pending ? undefined : new Map<string, string>();
+      render(<SurveyList surveys={[{ ...survey, operator_actor_id: testPersonId }]} isLoading={false}
+        error={null} onSelect={vi.fn()} actorNamesById={names} />);
+      expect(within(screen.getByTestId(`survey-row-${SURVEY_ID}`)).getByText(label, { exact: true })).toBeInTheDocument();
+    },
+  );
+
   it('resolves list row names and removes response placeholders and UUIDs', () => {
     const managedSystemId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     const operatorId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
@@ -569,7 +583,7 @@ describe('설문 screens', () => {
     );
     const row = screen.getByTestId(`survey-row-${SURVEY_ID}`);
     expect(row).toHaveTextContent('알 수 없는 시스템');
-    expect(row).toHaveTextContent('알 수 없는 사용자');
+    expect(row).toHaveTextContent('이름 확인 불가');
     expect(row).not.toHaveTextContent(unknownSystemId);
     expect(row).not.toHaveTextContent(unknownActorId);
   });
@@ -582,9 +596,10 @@ describe('설문 screens', () => {
     render(<SurveyList surveys={[rowSurvey]} isLoading={false} error={null} onSelect={vi.fn()} />);
 
     const row = screen.getByTestId(`survey-row-${SURVEY_ID}`);
-    expect(within(row).getAllByText('—', { exact: true }).length).toBeGreaterThanOrEqual(2);
+    expect(within(row).getByText('—', { exact: true })).toBeInTheDocument();
+    expect(within(row).getByText('…', { exact: true })).toBeInTheDocument();
     expect(row).not.toHaveTextContent('알 수 없는 시스템');
-    expect(row).not.toHaveTextContent('알 수 없는 사용자');
+    expect(row).not.toHaveTextContent('이름 확인 불가');
   });
 
   it.each([

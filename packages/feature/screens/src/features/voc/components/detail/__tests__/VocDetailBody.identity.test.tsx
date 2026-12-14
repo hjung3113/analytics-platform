@@ -1,16 +1,17 @@
-import { GLOSSARY } from '../../../../../lib/copy/glossary';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { DETAIL_ENVELOPE, ME_RESPONSE } from './_fixtures';
+import { DETAIL_ENVELOPE, ME_RESPONSE, makeEmptyActorDirectory } from './_fixtures';
 import { VocDetailBody } from '../VocDetailBody';
 import type { DetailCloseGuard } from '../useDetailCloseGuard';
+import type { useVocDetailPanelController } from '../useVocDetailPanelController';
 
 const arm = vi.hoisted(() => ({ reporter: false, scroll: { current: null as HTMLElement | null } }));
+const TEAM_ID = '00000000-0000-4000-8000-000000000050';
 vi.mock('../useVocDetailPanelController', () => ({
-  useVocDetailPanelController: () => ({
+  useVocDetailPanelController: ({ voc }: Parameters<typeof useVocDetailPanelController>[0]) => ({
     scrollRef: arm.scroll,
-    actorNamesById: new Map(),
-    ownerTeamName: '운영팀',
+    ...makeEmptyActorDirectory(),
+    ownerTeamName: voc.owner_team_id === TEAM_ID ? '운영팀' : null,
     analyticsAreasById: new Map(),
     canTriage: true,
     canCreateFinding: true,
@@ -72,7 +73,7 @@ afterEach(cleanup);
 
 it('uses unknown reporter when the empty actor-name map cannot resolve someone else', () => {
   mount({ ...DETAIL_ENVELOPE, reporter_id: '00000000-0000-4000-8000-000000000051' });
-  expect(screen.getByText(GLOSSARY.unknownUser)).toBeInTheDocument();
+  expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
   expect(screen.queryByText(ME_RESPONSE.actor.display_name)).not.toBeInTheDocument();
 });
 
@@ -82,7 +83,7 @@ it('keeps the self reporter fallback when the actor-name map is empty', () => {
 });
 
 it('passes a resolved team name to the real detail triage block', () => {
-  mount({ ...DETAIL_ENVELOPE, owner_team_id: '00000000-0000-4000-8000-000000000050' });
+  mount({ ...DETAIL_ENVELOPE, owner_team_id: TEAM_ID });
   expect(screen.getByText('팀 · 운영팀')).toBeInTheDocument();
   expect(screen.queryByText('담당자 없음')).not.toBeInTheDocument();
 });

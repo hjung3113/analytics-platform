@@ -1,3 +1,4 @@
+import { personFallbackLabel } from '@ap/ui';
 import { ROLE_LEVEL_DISPLAY_TEXT, permissionRequestStatusText } from '../../../lib/copy/enum-labels';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { OriginalDisclosure } from '../../../components/OriginalDisclosure';
@@ -58,7 +59,7 @@ export function PermissionRequestDetail({
   const groupCopy = PERMISSION_GROUP_TEXT[lang];
   const names = { ...managedSystemNames };
   if (request.requested_managed_system_id && managedSystemName) names[request.requested_managed_system_id] = managedSystemName;
-  const requester = actorName || COPY.unknownName[lang];
+  const requester = personFallbackLabel({ id: request.requester_actor_id, displayName: actorName, unavailableText: COPY.unknownName[lang] });
   const scope = requestedScopeTargetLabel(request, lang) ??
     (request.requested_managed_system_id ? (managedSystemName ?? COPY.system[lang]) : COPY.all[lang]);
   const staleAlertRef = React.useRef<HTMLParagraphElement>(null);

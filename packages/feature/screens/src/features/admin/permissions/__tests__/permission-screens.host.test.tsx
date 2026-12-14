@@ -174,7 +174,7 @@ describe('PermissionRequestsScreen over the host seam', () => {
 
   it('autoSelect=false: opening writes nothing', async () => {
     mount({}, () => <PermissionRequestsScreen autoSelect={false} renderDetail={() => null} />);
-    await screen.findByText('이름 미확인 · Finding 관리');
+    await screen.findByText('이름 확인 불가 · Finding 관리');
     expect(calls).toEqual([]);
   });
 

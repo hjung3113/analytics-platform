@@ -5,7 +5,8 @@
 import { useSurvey } from '../../hooks/useSurveys';
 import { useSurveyManageGate } from '../../routes/SurveyPermissionGate';
 import { SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
+import { actorLabelsById } from '../../../../lib/cross-system/actor-labels';
+import { personFallbackLabel } from '@ap/ui';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
 import { SURVEY_PARTICIPATION_COPY } from '../../../../lib/copy/survey-participation';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
@@ -63,10 +64,8 @@ export function useSurveyDetailNames(options?: { enabled?: boolean }): {
   const actorsQuery = useWorkspaceActors(options);
   const actorNamesById = React.useMemo(
     () =>
-      actorsQuery.isSuccess
-        ? new Map((actorsQuery.actors ?? []).map((actor) => [actor.id, actor.display_name]))
-        : undefined,
-    [actorsQuery.actors, actorsQuery.isSuccess],
+      actorsQuery.isPending ? undefined : actorLabelsById(actorsQuery.actors),
+    [actorsQuery.actors, actorsQuery.isPending],
   );
   return { managedSystemNamesById, actorNamesById };
 }
@@ -107,9 +106,11 @@ export function surveyDetailPieces({
   const questions = survey.questions ?? [];
   const availabilityCopy = surveyAvailabilityCopy(survey);
   const operatorName = survey.operator_actor_id
-    ? actorNamesById === undefined
-      ? '—'
-      : (actorNamesById.get(survey.operator_actor_id) ?? GLOSSARY.unknownUser)
+    ? personFallbackLabel({
+        id: survey.operator_actor_id,
+        displayName: actorNamesById?.get(survey.operator_actor_id),
+        pending: actorNamesById === undefined,
+      })
     : '담당자 미지정';
   const canEditQuestions = canManage && survey.status === 'draft';
   const builderHref = `/surveys/${survey.id}?builder=true`;

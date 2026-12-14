@@ -3,17 +3,20 @@ import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { formatDateOnly } from '../../../../lib/format/datetime';
 import type { TaskDto } from '@ap/feature-shared';
 import { InternalTaskBadge, UnassignedBadge } from '../../../../ui/index';
-import { SeverityIndicator, UserAvatar } from '@ap/ui';
+import { personFallbackLabel, SeverityIndicator, UserAvatar, UserChip } from '@ap/ui';
 import { taskPriorityToSeverity } from '../../adapters/taskDisplayAdapters';
 
 // Read-only child Task row mirroring screen-milestones.jsx:214-238.
 export function MilestoneTaskRow({
   task,
   assigneeName,
+  assigneePending = false,
 }: {
   task: TaskDto;
   assigneeName?: string | undefined;
+  assigneePending?: boolean;
 }) {
+  const name = personFallbackLabel({ id: task.assignee_actor_id, displayName: assigneeName, unavailableText: '' });
   return (
     // G-columns (FO ADR-0050 choice a, design §7 item 12): the prototype's estimate slot
     // renders the Task due_date; no estimate field exists.
@@ -34,11 +37,11 @@ export function MilestoneTaskRow({
           <span>· 업데이트 <FeatureTimestamp at={task.updated_at} notation="list" /></span>
         </div>
       </div>
-      {assigneeName !== undefined ? (
-        <UserAvatar user={{ display_name: assigneeName }} size="sm" />
-      ) : task.assignee_actor_id === null ? (
+      {task.assignee_actor_id ? (
+        name ? <UserAvatar user={{ display_name: name }} size="sm" /> : <UserChip user={null} pending={assigneePending} size="sm" />
+      ) : (
         <UnassignedBadge />
-      ) : null}
+      )}
     </div>
   );
 }

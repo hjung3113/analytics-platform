@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { Button, ListShell, ObjectRow } from '@ap/ui';
+import { Button, ListShell, ObjectRow, personFallbackLabel } from '@ap/ui';
 import { resolveActors } from '../../../lib/api/actors';
 import { useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 import { useDepartmentRules } from '../../../lib/api/department-rules';
@@ -55,7 +55,12 @@ export function DepartmentRulesScreen({ renderDetail }: {
     ...managedSystemsCatalogQuery(),
     enabled: rows.some(rule => rule.managed_system_id !== null),
   });
-  const creators = new Map((actors.data?.actors ?? []).map(actor => [actor.id, actor.display_name]));
+  const creators = new Map((actors.data?.actors ?? []).map(actor => [actor.id, actor]));
+  function creatorLabel(id: string): string {
+    const actor = creators.get(id);
+    return personFallbackLabel({ id, displayName: actor?.display_name, email: actor?.email,
+      pending: actors.isPending, unavailableText: COPY.actorUnavailable });
+  }
   const systemNames = new Map((systems.data?.items ?? []).map(system => [system.id, system.name]));
   const selected = rows.find(rule => rule.id.toLowerCase() === search.selected);
   const drawer = renderDetail ?? standaloneDetail;
@@ -72,7 +77,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
   let detail: ReactNode;
   if (creating && admin.allowed) detail = <DepartmentRuleCreate renderDetail={drawer} onClose={close} />;
   else if (search.selected) detail = <DepartmentRuleDetail key={search.selected} rule={selected}
-    creator={creators.get(selected?.created_by_actor_id ?? '') ?? COPY.actorUnavailable}
+    creator={selected ? creatorLabel(selected.created_by_actor_id) : COPY.actorUnavailable}
     scope={selected ? departmentRuleScopeLabel(selected, systemNames, lang) : ''}
     pending={listState === 'loading'} failed={listState === 'error'} denied={listState === 'denied'} renderDetail={drawer} onClose={close} />;
 
@@ -84,7 +89,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
       key={rule.id} title={rule.department}
       selected={rule.id === selected?.id}
       meta={`${rule.group_name} · ${departmentRuleScopeLabel(rule, systemNames, lang)}`}
-      trailing={<span className="text-xs text-text-secondary">{creators.get(rule.created_by_actor_id) ?? COPY.actorUnavailable} · <FeatureTimestamp at={rule.created_at} notation="list" /></span>}
+      trailing={<span className="text-xs text-text-secondary">{creatorLabel(rule.created_by_actor_id)} · <FeatureTimestamp at={rule.created_at} notation="list" /></span>}
       onClick={() => { setCreating(false); write(() => ({ selected: rule.id })); }}
     />)}
   </section>;

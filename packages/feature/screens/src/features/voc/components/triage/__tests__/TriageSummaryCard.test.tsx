@@ -1,4 +1,3 @@
-import { GLOSSARY } from '../../../../../lib/copy/glossary';
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { TriagePanelLocalState } from '../../../hooks/useTriagePanelState';
@@ -95,13 +94,13 @@ describe('TriageSummaryCard', () => {
     expect(screen.queryByText('Cluster')).not.toBeInTheDocument();
   });
 
-  it('uses the glossary unknown-user label when the owner actor cannot be resolved', () => {
+  it('uses the unavailable-name label when the owner actor cannot be resolved', () => {
     const panelState = { ...BASE_STATE, ownerUserId: 'unresolved-actor' };
     render(
       <TriageSummaryCard panelState={panelState} baseline={BASE_STATE} actorMap={new Map()} />,
     );
 
-    expect(screen.getByTestId('summary-diff-row-Owner')).toHaveTextContent(GLOSSARY.unknownUser);
+    expect(screen.getByTestId('summary-diff-row-Owner')).toHaveTextContent('이름 확인 불가');
   });
 
   it('uses the neutral Owner team label without leaking an unresolved team id', () => {

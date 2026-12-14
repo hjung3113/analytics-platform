@@ -1,3 +1,4 @@
+import { personStates, testPersonId } from '../../../../../test/person-states';
 import { TRIAGE_STATE_LABELS } from '../../../../../lib/copy/enum-labels';
 import { triageStateEnumSchema } from '@ap/feature-shared';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -143,3 +144,23 @@ it('renders a team owner instead of the unassigned badge', () => {
   expect(screen.getByText('팀 · 운영팀')).toBeInTheDocument();
   expect(screen.queryByText('담당자 없음')).not.toBeInTheDocument();
 });
+
+it.each(['name', 'login', 'blank', 'uuid', 'lookingUp', 'failed'] as const)(
+  'renders the read-only VOC triage owner in the %s state',
+  state => {
+    const { displayName, email, pending, label } = personStates[state];
+    const { container } = render(
+      <TriageBlock
+        voc={{ ...DETAIL_ENVELOPE, owner_user_id: testPersonId, owner_team_id: null }}
+        ownerDisplayName={displayName}
+        ownerEmail={email}
+        ownerPending={pending}
+        canTriage={false}
+      />,
+    );
+    expect(screen.getByText(label)).toBeInTheDocument();
+    if (state !== 'name' && state !== 'login') {
+      expect(container.querySelector('.border-dashed')).toHaveTextContent('');
+    }
+  },
+);

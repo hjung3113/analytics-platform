@@ -1,3 +1,4 @@
+import { personFallbackLabel } from '@ap/ui';
 import { Button } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
@@ -48,6 +49,7 @@ export function usePermissionReviewState(members: ReviewMember[]) {
 export function SelectedPermissionRequestDetail({
   id,
   actorNames,
+  actorsPending,
   managedSystemNames,
   approvalSystemNames,
   systemNamesRead,
@@ -56,6 +58,7 @@ export function SelectedPermissionRequestDetail({
 }: {
   id: string;
   actorNames: Record<string, string>;
+  actorsPending?: boolean;
   managedSystemNames: Record<string, string>;
   approvalSystemNames?: Record<string, string> | undefined;
   systemNamesRead?: SystemNamesRead | undefined;
@@ -111,7 +114,8 @@ export function SelectedPermissionRequestDetail({
     <PermissionRequestDetail
       key={revisionKey}
       request={detail}
-      actorName={detail.requester.display_name || actorNames[detail.requester_actor_id]}
+      actorName={personFallbackLabel({ id: detail.requester_actor_id, displayName: detail.requester.display_name, unavailableText: '' })
+        || personFallbackLabel({ displayName: actorNames[detail.requester_actor_id], pending: actorsPending, unavailableText: COPY.unknownName[lang] })}
       managedSystemNames={managedSystemNames}
       approvalSystemNames={approvalSystemNames}
       systemNamesRead={systemNamesRead}

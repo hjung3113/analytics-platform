@@ -1,3 +1,4 @@
+import { personStates, testPersonId } from '../../../../test/person-states';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -22,4 +23,13 @@ describe('ProgressNoteEntry time (#2587)', () => {
     expect(time).toHaveAttribute('dateTime', AT);
     expect(time).toHaveAttribute('title', `title:${AT}`);
   });
+});
+
+it.each(['name', 'blank', 'uuid', 'lookingUp', 'failed'] as const)('renders a progress note author in the %s state', async state => {
+  onTestFinished(await registerTaggedTimeHost());
+  const { displayName, label, pending } = personStates[state];
+  const entry = { id: 'n-1', actor_id: testPersonId, kind: 'note', body_rich_content: { type: 'doc', content: [] }, created_at: AT } as unknown as ProgressNoteDto;
+  render(<ProgressNoteEntry entry={entry} kindBadgeLabel="메모" actorDisplayName={displayName}
+    {...{ actorsPending: pending }} actorFallbackName={personStates.failed.label} renderStatusBadge={undefined} isLast />);
+  expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
 });

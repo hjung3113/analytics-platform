@@ -132,6 +132,7 @@ export function TriagePanel({
     scrollRef,
     candidates,
     actorMap,
+    actorsPending,
     analyticsAreasQuery,
     aaOptions,
     currentOwnerId,
@@ -291,6 +292,7 @@ export function TriagePanel({
             panelState={panelState}
             baseline={baseline}
             actorMap={actorMap}
+            actorsPending={actorsPending}
             baselineAnalyticsAreaName={baselineAreaName}
             analyticsAreaName={stagedAreaName}
             currentReporterStatus={voc.reporter_facing_status}

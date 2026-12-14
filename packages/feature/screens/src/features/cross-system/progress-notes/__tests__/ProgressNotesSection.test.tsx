@@ -5,7 +5,6 @@
 //   4. a 403 read maps to a permission-blocked panel, not a blank failure
 
 import { ApiError } from '../../../../lib/api/types';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import type { FindingStatus } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
@@ -113,7 +112,7 @@ describe('<ProgressNotesSection>', () => {
 
       render(section, { wrapper: makeWrapper() });
 
-      expect(await screen.findByText(GLOSSARY.unknownUser)).toBeInTheDocument();
+      expect(await screen.findByText('이름 확인 불가')).toBeInTheDocument();
     },
   );
 

@@ -162,6 +162,15 @@ describe('audit change panel', () => {
     expect(panel.textContent).not.toContain(SETTINGS_EVENT.target.id);
   });
 
+  it('shows the raw actor ID once in audit detail', async () => {
+    const actor = '14810000-0000-4000-8000-000000000501';
+    renderAudit(auditPath, () => [{ ...SETTINGS_EVENT, actor }]);
+    fireEvent.click(await screen.findByRole('button', { name: /운영 워크스페이스.*권한 요청 직접 승인/ }));
+    const panel = await screen.findByRole('dialog', { name: '운영 워크스페이스' });
+    expect(within(panel).getAllByText(actor, { exact: true })).toHaveLength(1);
+    expect(within(panel).queryByTitle(actor)).toBeNull();
+  });
+
   it('uses the target type if a display-ID collision would otherwise expose a full UUID in the heading', async () => {
     const otherId = SETTINGS_EVENT.target.id.replace('-0000-4000-', '-0001-4000-');
     renderAudit(auditPath, () => [
@@ -264,3 +273,16 @@ describe('audit change panel', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '운영 워크스페이스' })).toBeNull());
   });
 });
+
+it.each(['', '  ', 'internal-actor', UNRESOLVED_UUID])(
+  'renders unavailable audit actors and person targets consistently for %j',
+  actorLabel => {
+    renderAudit('/operations/admin-audit', () => [{
+      ...SYSTEM_EVENT,
+      actor: 'internal-actor',
+      actorLabel,
+      target: { type: 'actor', id: UNRESOLVED_UUID, scopeId: null },
+    }]);
+    return waitFor(() => expect(screen.getAllByText('이름 확인 불가')).toHaveLength(2));
+  },
+);

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { DETAIL_ENVELOPE, ME_RESPONSE } from './_fixtures';
+import { DETAIL_ENVELOPE, ME_RESPONSE, makeEmptyActorDirectory } from './_fixtures';
 import { VocDetailBody, type VocDetailRegionLayout } from '../VocDetailBody';
 import type { DetailCloseGuard } from '../useDetailCloseGuard';
 
@@ -9,7 +9,8 @@ const arm = vi.hoisted(() => ({ reporter: false, scroll: { current: null as HTML
 vi.mock('../useVocDetailPanelController', () => ({
   useVocDetailPanelController: () => ({
     scrollRef: arm.scroll,
-    actorNamesById: new Map(),
+    ...makeEmptyActorDirectory(),
+    ownerTeamName: null,
     analyticsAreasById: new Map(),
     canTriage: true,
     canCreateFinding: true,

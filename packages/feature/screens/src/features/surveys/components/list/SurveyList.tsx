@@ -1,3 +1,4 @@
+import { personFallbackLabel } from '@ap/ui';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { RequestAccessButton } from '../../../admin/public';
 import type { FrontendPermissionState } from '../../../../lib/api/permission-reads';
@@ -16,7 +17,7 @@ import {
   ListToolbar,
   type ListToolbarTab,
   SkeletonRows,
-  UserAvatar,
+  UserChip,
 } from '@ap/ui';
 import { Grid2X2, List, Plus } from 'lucide-react';
 import * as React from 'react';
@@ -262,9 +263,11 @@ export function SurveyList({
               const operatorLookupPending =
                 survey.operator_actor_id !== null && actorNamesById === undefined;
               const operatorName = survey.operator_actor_id
-                ? actorNamesById === undefined
-                  ? '—'
-                  : (actorNamesById.get(survey.operator_actor_id) ?? GLOSSARY.unknownUser)
+                ? personFallbackLabel({
+                    id: survey.operator_actor_id,
+                    displayName: actorNamesById?.get(survey.operator_actor_id),
+                    unavailableText: '',
+                  })
                 : null;
               return (
                 <button
@@ -296,13 +299,8 @@ export function SurveyList({
                   >
                     {operatorName === null ? (
                       <span>담당자 미지정</span>
-                    ) : operatorLookupPending ? (
-                      <span>—</span>
                     ) : (
-                      <>
-                        <UserAvatar user={{ display_name: operatorName }} size="sm" />
-                        <span className="truncate">{operatorName}</span>
-                      </>
+                      <UserChip user={operatorName ? { display_name: operatorName } : null} pending={operatorLookupPending} size="sm" />
                     )}
                   </span>
                 </button>

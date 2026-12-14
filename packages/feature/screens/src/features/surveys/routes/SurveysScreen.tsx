@@ -1,3 +1,4 @@
+import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 // The /surveys list screen (list context from the URL, selection, stale-drop, create), free of the router so the standalone route and the
 // platform bridge mount one definition (platform ADR-0071; #764 l). The URL goes through the host seam; the detail slot is the host's:
 // `renderDetail` returns it (standalone: the Survey detail aside; the bridge: `undefined`, the platform page draws the drawer from the
@@ -46,13 +47,11 @@ export function SurveysScreen({ renderDetail }: SurveysScreenProps): React.React
   const managedSystemNamesById = managedSystemNames.isSuccess
     ? managedSystemNames.namesById
     : undefined;
-  const { actors, isSuccess: actorsResolved } = useWorkspaceActors();
+  const { actors, isPending: actorsPending } = useWorkspaceActors();
   const actorNamesById = React.useMemo(
     () =>
-      actorsResolved
-        ? new Map((actors ?? []).map((actor) => [actor.id, actor.display_name]))
-        : undefined,
-    [actors, actorsResolved],
+      actorsPending ? undefined : actorLabelsById(actors),
+    [actors, actorsPending],
   );
   const selectedId = search.selected ?? null;
   const selected = useSurvey(selectedId ?? '');

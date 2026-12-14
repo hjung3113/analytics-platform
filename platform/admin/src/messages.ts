@@ -80,7 +80,7 @@ export const ADMIN_MESSAGES = {
   // AuditTrail
   auditTrailOriginal: { ko: '원본', en: 'Raw' },
   auditTrailOriginalView: { ko: '원본', en: 'View raw values' },
-  auditTrailUnknownActor: { ko: '이름 미확인', en: 'Name unavailable' },
+  auditTrailUnknownActor: { ko: '이름 확인 불가', en: 'Name unavailable' },
   auditTrailUnknownType: { ko: '알 수 없는 유형', en: 'Unknown type' },
   auditTrailRegistered: { ko: '등록', en: 'Registered' },
   auditTrailSubmitted: { ko: '제출', en: 'Submitted' },
@@ -89,6 +89,8 @@ export const ADMIN_MESSAGES = {
   auditTrailLinked: { ko: '연결', en: 'Linked' },
   auditTrailAt: { ko: '시각', en: 'At' },
   auditTrailActor: { ko: '행위자', en: 'Actor' },
+  auditTrailActorID: { ko: '행위자 ID', en: 'Actor ID' },
+  auditTrailExactIDHint: { ko: '이름으로 구분하기 어려우면 감사 행의 «원본»에서 ID를 확인해 입력하세요.', en: 'If the names are hard to tell apart, enter the ID from the audit row’s Raw view.' },
   auditTrailAction: { ko: '작업', en: 'Action' },
   auditTrailSource: { ko: '출처', en: 'Source' },
   auditTrailTargetType: { ko: '대상 유형', en: 'Target type' },

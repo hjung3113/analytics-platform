@@ -1,3 +1,4 @@
+import { personFallbackLabel } from '@ap/ui';
 import {
   type PermissionRequestAdminDetail,
   isCapability,
@@ -35,6 +36,7 @@ import type { PermissionRequestDecisionAction } from '../../../lib/api/permissio
 import {
   PERMISSION_APPROVAL_SCOPE_COPY,
   PERMISSION_DECISION_TEXT,
+  PERMISSION_REVIEW_TEXT,
   PERMISSION_SELF_APPROVAL_CAPTURE_TEXT,
 } from '../../../lib/copy/admin-permissions';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
@@ -748,7 +750,8 @@ export function PermissionRequestDecisionForm({
             </span>
             <span>{captureCopy.recordedAs}</span>
             <span>
-              {captureCopy.approver}: {me.data?.actor.display_name ?? decisionCopy.unknownUser}
+              {captureCopy.approver}: {personFallbackLabel({ id: me.data?.actor.id, displayName: me.data?.actor.display_name,
+                email: me.data?.actor.email, pending: me.isPending, unavailableText: PERMISSION_REVIEW_TEXT.unknownName[lang] })}
               {' · '}
               {captureCopy.requester}: {actorName ?? decisionCopy.unknownUser}
             </span>
