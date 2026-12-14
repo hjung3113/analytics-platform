@@ -153,18 +153,20 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
   let sourceError: MessageRef | null = null;
   if (sourceRefused) sourceError = msg('knowledgeSourceForbidden');
   else if (!handoffOrReceiverRefused && sourceUnavailable) sourceError = msg('knowledgeSourceUnavailable');
-  const archived = investigation.status === 'archived';
+  const basketBlock = isLineDraft ? null : knowledgeHandoffBlock(investigation);
+  const investigationBlock = basketBlock ?? (investigation.status === 'archived' ? 'handoffOnlyOpen' : null);
   let reason: MessageRef | null = null;
-  if (detailRetry || detailRefreshing || check.loading) reason = msg('knowledgeChecking');
-  else if (archived) reason = msg('handoffOnlyOpen');
+  if (detailRetry) reason = msg('knowledgeChecking');
+  else if (investigationBlock) reason = msg(investigationBlock);
+  else if (detailRefreshing || check.loading) reason = msg('knowledgeChecking');
   else if (sourceError) reason = sourceError;
   else if (handoffOrReceiverRefused) reason = msg('handoffErrForbidden');
   else if (eligible.length === 0) reason = msg('knowledgeNoEligible');
   else if (certainCount > 20) reason = msg('knowledgeTooManyCount', { count: certainCount });
   else if (mode === 'create' && !required) reason = msg('knowledgeCreateRequired');
   else if (mode === 'append' && !selected) reason = msg('knowledgeAppendRequired');
-  const reasonDescription = reason && !detailRetry && !sourceError ? `${uid}-reason` : undefined;
-  const submitDescription = checkNotice ? `${uid}-check-outcome` : reasonDescription;
+  const visibleReason = !detailRetry && !handoffOrReceiverRefused && (investigationBlock || (!sourceError && !checkNotice)) ? reason : null;
+  const submitDescription = visibleReason ? `${uid}-reason` : checkNotice ? `${uid}-check-outcome` : undefined;
   const close = () => { if (closeBlocked) return; if (dirty || retry) setAsking(true); else onClose(); };
   function edit(patch: Partial<typeof form>) {
     if (patch.modelId !== undefined) setModelPicked(true);
@@ -222,7 +224,7 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
     setErrorOnFields(r.outcome === 'invalid' && guidance.length > 0 && guidance.every(field => field.control));
     setErrorRefs(r.outcome === 'conflict' ? [msg('investigationChangedReopen')] : guidance.length ? guidance.map(field => field.message) : [msg('knowledgeCorrectInput')]);
   }
-  const submitBlocked = !!detailRetry || archived || pending || check.loading || checkNotice || !!sourceError || handoffOrReceiverRefused
+  const submitBlocked = !!detailRetry || !!investigationBlock || pending || check.loading || checkNotice || !!sourceError || handoffOrReceiverRefused
     || (!retry && (!!reason || conflict));
   function confirm() {
     if (submitBlocked) return;
@@ -272,7 +274,7 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
       </Tabs>
       <div className="grid gap-2 text-xs empty:hidden">
       {!detailRetry && mode === 'append' && selected && <p>{t('knowledgeAppendSummary', { existing: selected.evidenceCount, added: eligible.length, total })}</p>}
-      {reason && !detailRetry && !sourceError && !checkNotice && !handoffOrReceiverRefused && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{t(reason.key, reason.params)}</p>}
+      {visibleReason && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{t(visibleReason.key, visibleReason.params)}</p>}
       {!reason && !handoffOrReceiverRefused && <p className="text-xs text-text-secondary">{mode === 'create' ? t(eligible.length === 1 ? 'knowledgeCreateReadyOne' : 'knowledgeCreateReady', { count: eligible.length }) : t('knowledgeAppendReady')}</p>}
       {error && <p ref={alertRef} role="alert" tabIndex={-1} className={errorOnFields && Object.keys(fieldErrors).length > 0 ? 'sr-only' : 'text-sm text-text-danger-label'}>{error}</p>}
       {conflict && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => { drafts.retry(); setDraftId(''); setConflict(false); }}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}

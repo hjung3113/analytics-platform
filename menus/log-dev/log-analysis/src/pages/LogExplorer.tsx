@@ -221,7 +221,7 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   const pending = JSON.stringify(filters.draft) !== JSON.stringify(filters.applied);
   const filterAddress = (values: InvestigationFilters) => Object.fromEntries(FILTER_KEYS.map(key => [pageKeys[key], typeof values[key] === 'string' && values[key] !== '' ? values[key] : null]));
   const applyFilters = () => {
-    if (contextInvalid) return;
+    if (detailRetained || contextInvalid) return;
     setFilters(f => ({ ...f, applied: f.draft }));
     setPage(filterAddress(filters.draft));
     setFilterOpen(false);
@@ -260,18 +260,29 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
         if (event.key === 'Enter') { event.preventDefault(); applyFilters(); }
       }}>
         {FILTER_BAR_KEYS.map((key, index) => <FormField key={key} id={`log-explorer-${key}`} label={t(FILTER_LABEL_KEY[key])}>
-          {control => <Input {...control} ref={index === 0 ? firstFilterRef : undefined} data-testid={key} maxLength={FILTER_MAX_LENGTH[key]} value={String(filters.draft[key] ?? '')} onChange={event => { const value = event.currentTarget.value.slice(0, FILTER_MAX_LENGTH[key]); setFilters(f => ({ ...f, draft: { ...f.draft, [key]: value } })); }} />}
+          {control => <Input {...control} ref={index === 0 ? firstFilterRef : undefined} data-testid={key} disabled={detailRetained} maxLength={FILTER_MAX_LENGTH[key]} value={String(filters.draft[key] ?? '')} onChange={event => { const value = event.currentTarget.value.slice(0, FILTER_MAX_LENGTH[key]); setFilters(f => ({ ...f, draft: { ...f.draft, [key]: value } })); }} />}
         </FormField>)}
         <p className="text-xs text-text-secondary">{t('periodRangeUnsupported')}</p>
         {contextInvalid && <p role="alert" className="text-xs text-text-danger-label">{t('contextPairRequired')}</p>}
         <div className="flex flex-wrap justify-end gap-2 border-t border-border-subtle pt-3">
-          <Button size="toolbar" disabled={!pending || contextInvalid} onClick={applyFilters}>{t('apply')}</Button>
-          <Button variant="ghost" size="toolbar" onClick={clearFilters}>{t('reset')}</Button>
-          {!embedded && <Button variant="secondary" size="toolbar" disabled={!!detailRetry || update.pending || !investigation.canInvestigate || investigation.status !== 'open' || pending || contextInvalid} onClick={() => { void update.run({ id: investigation.id, filters: filters.applied }, { expectedVersion: currentInvestigation.version }).then(r => { if (r.outcome === 'ok' && r.version) acceptVersion(r.version); setWriteNotice(msg(r.outcome === 'ok' ? 'conditionsSaved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'saveOutcomeUnknown' : 'conditionsSaveFailed')); }).catch(() => undefined); }}>{t('saveConditions')}</Button>}
+          <Button size="toolbar" disabled={detailRetained || !pending || contextInvalid} onClick={applyFilters}>{t('apply')}</Button>
+          <Button variant="ghost" size="toolbar" disabled={detailRetained} onClick={clearFilters}>{t('reset')}</Button>
+          {!embedded && <Button variant="secondary" size="toolbar" disabled={detailRetained || update.pending || !investigation.canInvestigate || investigation.status !== 'open' || pending || contextInvalid} onClick={() => { void update.run({ id: investigation.id, filters: filters.applied }, { expectedVersion: currentInvestigation.version }).then(r => { if (r.outcome === 'ok' && r.version) acceptVersion(r.version); setWriteNotice(msg(r.outcome === 'ok' ? 'conditionsSaved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'saveOutcomeUnknown' : 'conditionsSaveFailed')); }).catch(() => undefined); }}>{t('saveConditions')}</Button>}
         </div>
       </div>
     </PopoverContent>
   </Popover>;
+  const summarySearch = <fieldset disabled={detailRetained} className="min-w-0">
+    <SearchInput placeholder={t('searchSummaryPlaceholder')} value={String(filters.draft.text ?? '')} onValueChange={text => {
+      if (detailRetained) return;
+      setFilters(f => ({ ...f, draft: { ...f.draft, text: text.slice(0, FILTER_MAX_LENGTH.text) } }));
+    }} onCommit={() => {
+      if (detailRetained) return;
+      const text = String(filters.draft.text ?? '');
+      setFilters(f => ({ ...f, applied: { ...f.applied, text } }));
+      setPage({ [pageKeys.text]: text || null });
+    }} />
+  </fieldset>;
   const rawCount = data?.rows.length ?? 0;
   const periodCount = periodData?.rows.length ?? 0;
   const fileCount = set?.files.length ?? 0;
@@ -287,7 +298,7 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
           {accessDenied && <Button variant="secondary" size="toolbar" onClick={() => { closeDrawer(); setAccessDenied(false); records.retry(); periods.retry(); }}>{t('recheckAccess')}</Button>}
           {tab === 'raw' && !accessDenied && data && sourceReadable(data.state) && <>
             {/* The read range is the table's result line and the keyset cursor buttons its footer (#2305). */}
-            <div className="flex min-h-0 flex-1 flex-col"><PlatformDataTable<SourceRow> fill externalPagination={{ summary: <span className="whitespace-normal">{t(rawCount === 1 ? 'rawRangeSummaryOne' : 'rawRangeSummary', { count: rawCount })}</span>, controls: <><Button variant="secondary" size="toolbar" disabled={paging.index === 0} onClick={() => setPaging(p => ({ ...p, index: p.index - 1 }))}>{t('previousRange')}</Button><Button variant="secondary" size="toolbar" disabled={!data.nextCursor} onClick={() => { if (data.nextCursor) setPaging(p => ({ ...p, cursors: [...p.cursors.slice(0, p.index + 1), data.nextCursor], index: p.index + 1 })); }}>{t('nextRange')}</Button></> }} search={<SearchInput placeholder={t('searchSummaryPlaceholder')} value={String(filters.draft.text ?? '')} onValueChange={text => setFilters(f => ({ ...f, draft: { ...f.draft, text: text.slice(0, FILTER_MAX_LENGTH.text) } }))} onCommit={() => { const text = String(filters.draft.text ?? ''); setFilters(f => ({ ...f, applied: { ...f.applied, text } })); setPage({ [pageKeys.text]: text || null }); }} />} title={t('sourceEventListTitle')} ariaLabel={t('sourceEventListTitle')} columns={columns} getRowId={r => `${r.fileOrder}:${r.line}`} preferenceKey="log-explorer-records:v1" pageSize={200} filterKey={JSON.stringify([filterKey, cursor, records.response?.correlationId])} activeRowId={focus} loadPage={async (): Promise<ApiResponse<PageResult<SourceRow>>> => ({ outcome: 'ok', data: { rows: data.rows, total: data.rows.length }, assessments: [], trust: null, correlationId: records.response?.correlationId ?? 'source' })} rowAction={row => <RowAction compact icon={PanelRight} label={t('rowDetailAria', { location: `${row.fileRef}:${row.line}` })} text={t('rowDetailText')} onClick={() => setPage({ [pageKeys.focus]: `${row.fileOrder}:${row.line}`, [pageKeys.drawer]: 'record' })} />} /></div>
+            <div className="flex min-h-0 flex-1 flex-col"><PlatformDataTable<SourceRow> fill externalPagination={{ summary: <span className="whitespace-normal">{t(rawCount === 1 ? 'rawRangeSummaryOne' : 'rawRangeSummary', { count: rawCount })}</span>, controls: <><Button variant="secondary" size="toolbar" disabled={paging.index === 0} onClick={() => setPaging(p => ({ ...p, index: p.index - 1 }))}>{t('previousRange')}</Button><Button variant="secondary" size="toolbar" disabled={!data.nextCursor} onClick={() => { if (data.nextCursor) setPaging(p => ({ ...p, cursors: [...p.cursors.slice(0, p.index + 1), data.nextCursor], index: p.index + 1 })); }}>{t('nextRange')}</Button></> }} search={summarySearch} title={t('sourceEventListTitle')} ariaLabel={t('sourceEventListTitle')} columns={columns} getRowId={r => `${r.fileOrder}:${r.line}`} preferenceKey="log-explorer-records:v1" pageSize={200} filterKey={JSON.stringify([filterKey, cursor, records.response?.correlationId])} activeRowId={focus} loadPage={async (): Promise<ApiResponse<PageResult<SourceRow>>> => ({ outcome: 'ok', data: { rows: data.rows, total: data.rows.length }, assessments: [], trust: null, correlationId: records.response?.correlationId ?? 'source' })} rowAction={row => <RowAction compact icon={PanelRight} label={t('rowDetailAria', { location: `${row.fileRef}:${row.line}` })} text={t('rowDetailText')} onClick={() => setPage({ [pageKeys.focus]: `${row.fileOrder}:${row.line}`, [pageKeys.drawer]: 'record' })} />} /></div>
           </>}
           {tab === 'sequence' && !accessDenied && track && periodData && <><div className="flex shrink-0 items-center justify-between gap-2 text-xs text-text-secondary"><span>{t(periodCount === 1 ? 'periodRangeSummaryOne' : 'periodRangeSummary', { count: periodCount })}</span><div className="flex gap-2"><Button variant="ghost" size="toolbar" disabled={periodPaging.index === 0} onClick={() => setPeriodPaging(p => ({ ...p, index: p.index - 1 }))}>{t('previousPeriodRange')}</Button><Button variant="ghost" size="toolbar" disabled={!periodData.nextCursor} onClick={() => { if (periodData.nextCursor) setPeriodPaging(p => ({ ...p, cursors: [...p.cursors.slice(0, p.index + 1), periodData.nextCursor], index: p.index + 1 })); }}>{t('nextPeriodRange')}</Button></div></div><OrderedIntervalTrack ariaLabel={t('tabSequence')} description={t('sequenceDescription')} {...track} height={Math.min(288, track.lanes.length * 28 + 56)} states={sequenceStates} axisLabel={t('sequenceAxisLabel')} selectedId={set ? periodSelectionOf(set, periodData.rows, focus) : null} onSelect={item => setPage({ [pageKeys.focus]: item?.id ?? null, [pageKeys.drawer]: item ? 'record' : null })} state={!sourceReadable(periodData.state) ? { kind: periodData.state === 'permission_denied' ? 'forbidden' : 'unsupported', title: t('sequenceUnsupportedTitle'), body: t('sequenceUnsupportedBody') } : periodData.nextCursor || periodData.state === 'partial' ? { kind: 'partial', title: t('sequencePartialTitle') } : undefined} /></>}
         </>}

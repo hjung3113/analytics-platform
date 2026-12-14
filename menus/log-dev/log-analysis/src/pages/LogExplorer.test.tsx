@@ -1855,6 +1855,46 @@ describe('first-use investigation drafts (#4038)', () => {
     expect(write.mock.calls[0]?.[0]).toMatchObject({ expectedVersion: '2', input: { refs: [replacement], target: { title: '바구니 제목', observation: '바구니 관찰' } } });
   });
 
+  it('keeps the basket draft text and append target when recovery blocks handoff (C11)', async () => {
+    const readBefore = read.getMockImplementation()!;
+    read.mockImplementation((request, signal) => request.endpoint === 'logExplorer.handoffDrafts'
+      ? Promise.resolve(ok({ rows: [{ draftId: model.id, title: '내 합성 초안', ownerLabel: model.code, status: 'draft', evidenceCount: 1, version: '1', updatedAt: investigation.updatedAt }] }))
+      : readBefore(request, signal));
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    const dialog = await basketDraft();
+    const panel = within(dialog);
+    const title = panel.getByLabelText(/제목/);
+    const observation = panel.getByLabelText(/관찰 사실/);
+    fireEvent.change(title, { target: { value: '바구니 제목' } });
+    fireEvent.change(observation, { target: { value: '바구니 관찰' } });
+    const append = '내 초안에 덧붙이기';
+    fireEvent.keyDown(panel.getByRole('tab', { name: append }), { key: 'Enter' });
+    const radio = await panel.findByRole('radio', { name: /내 합성 초안/ });
+    fireEvent.click(radio);
+    const submit = panel.getByRole('button', { name: append }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+
+    for (const recovered of [
+      { status: 'open', evidence: [], reason: '담은 근거 위치 없음' },
+      { status: 'archived', evidence: [entry(line)], reason: '열린 조사만' },
+    ] as const) {
+      const complete = deferDetailRead();
+      fireEvent.click(screen.getByText('조사 재조회'));
+      await complete(detailFailure);
+      investigation = { ...investigation, status: recovered.status, evidence: [...recovered.evidence], version: recovered.status === 'open' ? '2' : '3' };
+      fireEvent.click(await detailRetry(panel));
+      expect(await panel.findByText(recovered.reason)).toBeTruthy();
+      expect(await draft()).toBe(dialog);
+      expect(panel.getByLabelText(/제목/)).toBe(title);
+      expect(title).toHaveProperty('value', '바구니 제목');
+      expect(observation).toHaveProperty('value', '바구니 관찰');
+      expect(radio.getAttribute('aria-checked')).toBe('true');
+      expect(submit.disabled).toBe(true);
+      fireEvent.submit(submit.form!);
+      expect(write).not.toHaveBeenCalled();
+    }
+  });
+
   it('keeps a held-line draft but blocks save when the recovered investigation was archived (C11)', async () => {
     investigation.evidence = [entry(line)];
     const { dialog } = await openLineDraft(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
@@ -1937,11 +1977,13 @@ describe('first-use investigation drafts (#4038)', () => {
     expect(screen.getByPlaceholderText('요약 검색')).toHaveProperty('value', '검색어');
     await openFilters();
     expect(screen.getByTestId('module')).toHaveProperty('value', 'Parser');
-    fireEvent.click(screen.getByRole('button', { name: '적용' }));
-    await openFilters();
     expect(screen.getByRole('button', { name: '조건 저장' })).toHaveProperty('disabled', true);
     investigation = { ...investigation, version: '2' };
     fireEvent.click(retry);
+    await openFilters();
+    const apply = screen.getByRole('button', { name: '적용' });
+    await waitFor(() => expect(apply).toHaveProperty('disabled', false));
+    fireEvent.click(apply);
     await openFilters();
     const submit = screen.getByRole('button', { name: '조건 저장' });
     await waitFor(() => expect(submit).toHaveProperty('disabled', false));
@@ -1967,6 +2009,42 @@ describe('first-use investigation drafts (#4038)', () => {
     await openFilters();
     expect(screen.getByTestId('module')).toHaveProperty('value', 'Parser');
     expect(screen.getByTestId('event')).toHaveProperty('value', 'start');
+  });
+
+  it('blocks reset and condition changes while a saved-conditions refresh has failed (C12)', async () => {
+    mount();
+    await openFilters();
+    fireEvent.change(await screen.findByTestId('module'), { target: { value: 'Parser' } });
+    fireEvent.click(screen.getByRole('button', { name: '적용' }));
+    await openFilters();
+    const save = screen.getByRole('button', { name: '조건 저장' });
+    write.mockImplementationOnce(async () => {
+      investigation = { ...investigation, version: '2', filters: { module: 'Parser' } };
+      return { outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'test' };
+    });
+    const complete = deferDetailRead();
+    fireEvent.click(save);
+    await complete(detailFailure);
+    const retry = await detailRetry();
+
+    const reset = screen.getByRole('button', { name: '초기화' });
+    const filter = screen.getByTestId('module');
+    const search = screen.getByPlaceholderText('요약 검색');
+    expect(save.matches(':disabled')).toBe(true);
+    expect(reset.matches(':disabled')).toBe(true);
+    expect(filter.matches(':disabled')).toBe(true);
+    expect(search.matches(':disabled')).toBe(true);
+    fireEvent.click(reset);
+    expect(filter).toHaveProperty('value', 'Parser');
+    expect(new URLSearchParams(window.location.search).get('module')).toBe('Parser');
+
+    fireEvent.click(retry);
+    await openFilters();
+    await waitFor(() => expect(reset.matches(':disabled')).toBe(false));
+    expect(filter).toHaveProperty('value', 'Parser');
+    expect(save.matches(':disabled')).toBe(false);
+    expect(search.matches(':disabled')).toBe(false);
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it.each(['add', 'remove'] as const)('blocks evidence %s during failure and uses the recovered investigation (C11)', async operation => {
