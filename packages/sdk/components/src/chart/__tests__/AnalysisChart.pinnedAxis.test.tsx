@@ -137,17 +137,26 @@ describe('overflowing heatmap column axis', () => {
   it('does no strip work when the viewport scrolls or the main plot hovers', async () => {
     const view = await mount(heatmap(10));
     const axis = await axisOf(view);
+    const canvas = view.axis()!.querySelector('canvas')!;
+    const before = paintedText.get(canvas)?.length ?? 0;
+    expect(before).toBeGreaterThan(0);
     const setOption = vi.spyOn(axis, 'setOption');
     const repaint = vi.fn();
     axis.on('rendered', repaint);
+    const hover = vi.fn();
+    view.main.on('mousemove', hover);
     const viewport = view.axis()!.parentElement!;
     viewport.scrollTop = 75;
     fireEvent.scroll(viewport);
-    fireEvent.mouseMove(view.plot.querySelector('canvas')!);
+    const clientX = view.main.convertToPixel('xAxis', 'Before 1');
+    const clientY = view.main.convertToPixel('yAxis', 'Row 23');
+    fireEvent.mouseMove(view.plot.querySelector('canvas')!, { clientX, clientY });
+    expect(hover).toHaveBeenCalledWith(expect.objectContaining({ componentType: 'series', dataIndex: 220 }));
     view.main.getZr().flush();
     axis.getZr().flush();
     expect(setOption).not.toHaveBeenCalled();
     expect(repaint).not.toHaveBeenCalled();
+    expect(paintedText.get(canvas)).toHaveLength(before);
   });
 
   it('lays out the same axis again on panel resize', async () => {
@@ -198,32 +207,42 @@ describe('overflowing heatmap column axis', () => {
   it('replaces the axis drawing for a same-size data update', async () => {
     const view = await mount(heatmap(10));
     const axis = await axisOf(view);
+    const canvas = view.axis()!.querySelector('canvas')!;
+    paintedText.delete(canvas);
     view.update(heatmap(10, { prefix: 'Updated' }));
-    expect(labels(axis, 'Before')).toHaveLength(0);
-    expect(labels(axis, 'Updated')).toEqual(labels(view.main, 'Updated'));
-    expect(labels(axis, 'Updated')).not.toHaveLength(0);
+    axis.getZr().flush();
+    const expected = labels(view.main, 'Updated').map(label => label.text);
+    const drawn = paintedText.get(canvas) ?? [];
+    expect(expected).not.toHaveLength(0);
+    expect(drawn.some(label => label.startsWith('Before'))).toBe(false);
+    expect(drawn).toEqual(expected);
   });
 
   it('disposes the strip on fit, recreates it on overflow, and disposes on empty and unmount', async () => {
     const many = heatmap(10);
     const view = await mount(many);
     let axis = await axisOf(view);
+    let host = view.axis()!;
     view.update(heatmap(10, { count: 2 }));
     act(() => observers.get(view.plot)?.([{ contentRect: dimensions(view.plot) } as ResizeObserverEntry], {} as ResizeObserver));
-    await waitFor(() => expect(axis.isDisposed()).toBe(true));
+    await waitFor(() => expect(host.hidden).toBe(true));
+    expect.soft(getInstanceById(axis.id), 'fit releases the axis engine').toBeUndefined();
+    expect.soft(host.querySelector('canvas'), 'fit removes the axis canvas').toBeNull();
     expect(view.plot.style.clipPath).toBe('');
 
     view.update(many);
     act(() => observers.get(view.plot)?.([{ contentRect: dimensions(view.plot) } as ResizeObserverEntry], {} as ResizeObserver));
     axis = await axisOf(view);
+    host = view.axis()!;
     view.update({ ...many, cells: [] });
-    expect(axis.isDisposed()).toBe(true);
+    expect.soft(getInstanceById(axis.id), 'empty data release the axis engine').toBeUndefined();
+    expect.soft(host.querySelector('canvas'), 'empty data remove the axis canvas').toBeNull();
     expect(view.container.querySelector(axisSelector)).toBeNull();
 
     view.update(many);
     axis = await axisOf(view);
     view.unmount();
-    expect(axis.isDisposed()).toBe(true);
+    expect(getInstanceById(axis.id), 'unmount releases the axis engine').toBeUndefined();
   });
 
   it('toggles the strip when only the scroll viewport height crosses overflow', async () => {
@@ -304,17 +323,25 @@ describe('overflowing heatmap column axis', () => {
     const repaint = vi.fn();
     axis.on('rendered', repaint);
     const host = view.plot.parentElement!.querySelector<HTMLElement>('[data-chart-tooltip]')!;
-    const visibleTip = () => Array.from(host.children).find(tip => tip instanceof HTMLElement
-      && tip.style.display !== 'none' && tip.style.visibility !== 'hidden' && tip.style.opacity !== '0');
     view.main.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 270 });
-    await waitFor(() => expect(visibleTip()?.textContent).toContain('Row 28'));
+    const tip = await waitFor(() => {
+      const element = host.querySelector<HTMLElement>('div');
+      expect(element?.textContent).toContain('Row 28');
+      return element!;
+    });
+    expect(tip.style.display).not.toBe('none');
+    view.main.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 220 });
+    expect(tip.textContent).toContain('Row 23');
+    expect(tip.style.display).not.toBe('none');
+    expect.soft(tip.style.transition).not.toMatch(/opacity|visibility/);
 
     const viewport = view.axis()!.parentElement!;
     viewport.scrollTop = 75;
     fireEvent.scroll(viewport);
-    expect(visibleTip()).toBeUndefined();
-    view.main.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 220 });
-    await waitFor(() => expect(visibleTip()?.textContent).toContain('Row 23'));
+    expect.soft(tip.style.display).toBe('none');
+    view.main.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 210 });
+    expect(tip.style.display).not.toBe('none');
+    expect(tip.textContent).toContain('Row 22');
     axis.getZr().flush();
     expect(setOption).not.toHaveBeenCalled();
     expect(repaint).not.toHaveBeenCalled();
