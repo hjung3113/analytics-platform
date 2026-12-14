@@ -1,94 +1,19 @@
-// Built by .storybook/state-designs.ts directly from workspace *.design.ts sources (never dist).
-declare module 'virtual:state-designs' {
-  import type { ComponentType } from 'react';
-  import type { HeatmapSpec } from '@ap/components';
-  import type { ComboboxOption, ComboboxProps, MultiComboboxOption, MultiComboboxProps } from '@ap/ui';
-  import type { ThemeColorToken } from '@ap/ui/theme';
+// The Vite virtual module loads these exact workspace definition and constant sources.
+import { commandPaletteMeaningDetails } from 'virtual:state-designs/command-palette-source';
+import { searchPopupSharedMeanings } from 'virtual:state-designs/search-popup-source';
 
-  export type SharedMeanings = Readonly<{
-    selection: string;
-    focus: string;
-    valuePreservation: string;
-  }>;
+export { CHART_MARKS } from 'virtual:state-designs/chart-marks-source';
+export { heatmapSharedMeanings, heatmapStates, type HeatmapSample } from 'virtual:state-designs/heatmap-source';
+export {
+  SEARCH_POPUP_MULTI_COPY, SEARCH_POPUP_SAMPLE_OPTIONS, searchPopupSharedMeanings,
+  searchPopupStates, type SearchPopupSample,
+} from 'virtual:state-designs/search-popup-source';
+export {
+  commandPaletteStates, type CommandPaletteSample, type CommandPaletteStateDesign,
+} from 'virtual:state-designs/command-palette-source';
+export type SharedMeanings = Record<keyof typeof searchPopupSharedMeanings, string>;
 
-  export type HeatmapPreviewAction =
-    | 'open-table'
-    | 'toggle-brush'
-    | 'narrow-ramp'
-    | 'compact-box'
-    | 'scroll-box'
-    | 'bind-mark-selection';
-
-  export type HeatmapSample = {
-    title: string;
-    unit: string;
-    spec: HeatmapSpec;
-    height?: number;
-    previewAction?: HeatmapPreviewAction;
-  };
-
-  export type HeatmapStateDesign = {
-    label: string;
-    expected: string;
-    interaction?: string;
-    marks: readonly string[];
-    tokens: readonly ThemeColorToken[];
-  } & ({ check: string; sample: HeatmapSample } | { reason: string });
-
-  export type SearchPopupSample = {
-    surface: 'combobox' | 'multi-combobox';
-    combobox?: Partial<Omit<ComboboxProps, 'onChange'>>;
-    multi?: Partial<Omit<MultiComboboxProps, 'onValuesChange'>>;
-    query?: string;
-    openByDefault?: boolean;
-    highlightFirst?: boolean;
-    openSelectedView?: boolean;
-  };
-
-  export type SearchPopupStateDesign = {
-    label: string;
-    expected: string;
-    interaction?: string;
-    tokens: readonly ThemeColorToken[];
-  } & ({ check: string; sample: SearchPopupSample } | { reason: string });
-
-  export type CommandPaletteSample = {
-    open: boolean;
-    query?: string;
-    moveDownSteps?: number;
-    includePlanned?: boolean;
-    blockLeave?: boolean;
-  };
-
-  export type CommandPaletteStateDesign = {
-    label: string;
-    expected: string;
-    interaction?: string;
-    tokens: readonly ThemeColorToken[];
-  } & ({ check: string; sample: CommandPaletteSample } | { reason: string });
-
-  export const CHART_MARKS: Readonly<Record<string, number | string>>;
-  export const heatmapSharedMeanings: SharedMeanings;
-  export const heatmapStates: Record<string, HeatmapStateDesign>;
-
-  export const SEARCH_POPUP_SAMPLE_OPTIONS: readonly (ComboboxOption & MultiComboboxOption)[];
-  export const SEARCH_POPUP_MULTI_COPY: {
-    readonly label: string;
-    readonly listboxLabel: string;
-    readonly emptyText: string;
-    readonly placeholder: string;
-    readonly searchPlaceholder: string;
-    readonly selectedSummaryLabel: (count: number) => string;
-    readonly moreLabel: string;
-    readonly clearAllLabel: string;
-    readonly removeLabel: (itemLabel: string) => string;
-    readonly loadingText: string;
-    readonly retryLabel: string;
-  };
-  export const searchPopupSharedMeanings: SharedMeanings;
-  export const searchPopupStates: Record<string, SearchPopupStateDesign>;
-
-  export const commandPaletteSharedMeanings: SharedMeanings;
-  export const commandPaletteStates: Record<string, CommandPaletteStateDesign>;
-  export const CommandPalette: ComponentType;
-}
+export const commandPaletteSharedMeanings: Record<
+  keyof typeof searchPopupSharedMeanings & keyof typeof commandPaletteMeaningDetails,
+  string
+>;

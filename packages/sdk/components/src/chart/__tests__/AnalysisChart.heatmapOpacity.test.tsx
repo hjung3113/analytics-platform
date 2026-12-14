@@ -14,7 +14,7 @@ import { itemAt } from '../../itemAt';
 import { CHART_MARKS } from '../chartMarks';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from '../heatmapCategories';
 import { heatmapCellRadius, heatmapMinCanvasHeight, heatmapSymbolSize } from '../analysisChartGeometry';
-import { heatmapSharedMeanings, heatmapStates, type HeatmapCheck } from '../heatmap.design';
+import { heatmapSharedMeanings, heatmapStates, type HeatmapRenderedId } from '../heatmap.design';
 import { HeatmapGridContext, heatmapHoverByDom, heatmapSizeByGrid, type HeatmapGridSpec } from '../heatmapGridContext';
 
 echarts.use([ScatterChart, CustomChart, GridComponent, TooltipComponent, BrushComponent, MarkAreaComponent, MarkLineComponent, SVGRenderer]);
@@ -595,7 +595,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
 
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled heatmap state check: ${String(value)}`);
+  throw new Error(`Unhandled heatmap state: ${String(value)}`);
 }
 
 describe('owner-picked heatmap marks (#4131, #4132)', () => {
@@ -613,29 +613,27 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
       continue;
     }
     it(state, async () => {
-      const check: HeatmapCheck = design.check;
+      const id = state as HeatmapRenderedId;
       const baseSpec = design.sample.spec;
-      if (check === 'ramp-narrow') {
+      if (id === 'ramp-narrow') {
         vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(110);
         vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(32);
       }
       const onActivate = vi.fn();
       const onCellClick = vi.fn();
       const onMarkChange = vi.fn();
-      const mountedSpec: HeatmapSpec = check === 'controlled-vs-local'
-        ? { ...baseSpec, cellActivation: { on: 'click', onActivate } }
-        : check === 'non-actionable'
-          ? { ...baseSpec, onCellClick, cellActivation: { on: 'click', onActivate } }
-          : check === 'brush-mode'
-            ? { ...baseSpec, cellActivation: { on: 'click', onActivate } }
-            : baseSpec;
-      const mounted = check === 'unshareable'
+      const mountedSpec: HeatmapSpec = {
+        ...baseSpec,
+        ...(design.sample.previewActivation && { cellActivation: { on: 'click' as const, onActivate } }),
+        ...(design.sample.previewActivation === 'execute-and-details' && { onCellClick }),
+      };
+      const mounted = id === 'unshareable'
         ? {
             update: undefined as ((next: HeatmapSpec) => void) | undefined,
             ...render(<I18nProvider><AnalysisChart chartId="heat-state" title={design.sample.title} unit={design.sample.unit} spec={mountedSpec} markSelection={{ keys: [], onChange: onMarkChange }} /></I18nProvider>),
           }
         : mount(mountedSpec);
-      if (check === 'empty') {
+      if (id === 'empty') {
         expect(screen.queryByRole('img')).toBeNull();
         expect(screen.getByText('데이터 없음')).toHaveClass('text-text-secondary');
         return;
@@ -648,7 +646,7 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
       const getHelpers = () => getSeries().slice(1) as HeatmapRing[];
       const [scatter, ...helpers] = getSeries();
 
-      switch (check) {
+      switch (id) {
         case 'rest': {
           expect(scatter.itemStyle?.opacity).toBe(1);
           expect(heatmapSymbolSize(20, 20, 1, 1)).toEqual([15, 15]);
@@ -790,14 +788,27 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
               borderType: 'dashed',
             },
           });
-          // Starting a brush drag and cancelling with empty selection preserves controlled selection.
-          act(() => {
-            plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: [] }] }] }, {} as never);
+          const drag = (dataIndex: number[]) => act(() => {
+            plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex }] }] }, {} as never);
           });
-          expect(getHelpers().some(helper => helper.id.startsWith('__selectionOutline'))).toBe(true);
-          act(() => { plot.onEvents?.brushEnd?.({}, {} as never); });
-          expect(getHelpers().some(helper => helper.id.startsWith('__selectionOutline'))).toBe(true);
-          expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('SYN · A');
+          const endDrag = () => act(() => { plot.onEvents?.brushEnd?.({}, {} as never); });
+          const expectControlledCell = () => {
+            expect(getHelpers().find(helper => helper.id === '__selectionOutline')?.data).toEqual([[0, 0, 0]]);
+            expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('SYN · A');
+          };
+          fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+          const second = screen.getByRole('checkbox', { name: '선택 SYN · B' });
+          drag([1]);
+          expectControlledCell();
+          expect(second).not.toBeChecked();
+          drag([]);
+          endDrag();
+          expectControlledCell();
+          expect(second).not.toBeChecked();
+          drag([1]);
+          endDrag();
+          expect(second).toBeChecked();
+          expectControlledCell();
           break;
         }
         case 'adjacent-selected': {
@@ -868,6 +879,15 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           expect(screen.getByText('기준 0')).toBeInTheDocument();
           break;
         }
+        case 'scale-diverging-reversed': {
+          const colors = [...design.tokens].reverse().map(color => readColorToken(color));
+          expect(scatter.data.map(cell => cell.itemStyle.color)).toEqual(colors);
+          const legend = screen.getByRole('group', { name: /-20 s.*20 s/ });
+          const steps = legend.querySelectorAll('[data-heatmap-step]');
+          expect(steps).toHaveLength(colors.length);
+          colors.forEach((color, index) => expect(steps[index]).toHaveStyle({ 'background-color': color }));
+          break;
+        }
         case 'scale-threshold': {
           const { svg, chart } = renderSvg(plot.option as Record<string, unknown>, { symbolSize: [40, 40] });
           try {
@@ -893,6 +913,11 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
             const pair = HEATMAP_CATEGORY_TOKENS[tone];
             expect(scatter.data[index]?.itemStyle.color).toBe(readColorToken(pair.fill));
             expect(scatter.data[index]?.label.color).toBe(readColorToken(pair.text));
+            const category = itemAt(baseSpec.categories ?? [], index);
+            const legendItem = screen.getByText(category.label.ko);
+            const swatch = legendItem.querySelector('[aria-hidden="true"]')
+              ?? legendItem.parentElement?.querySelector('[aria-hidden="true"]');
+            expect(swatch).toHaveStyle({ 'background-color': readColorToken(pair.fill) });
           }
           break;
         }
@@ -916,6 +941,8 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           fireEvent.click(itemAt(screen.getAllByRole('checkbox'), 1));
           expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('SYN · B');
           expect(selectionGeometry(2, 1, 40, 40).selection[0]?.data.map(row => row[0])).toEqual([1]);
+          fireEvent.click(screen.getByRole('button', { name: '선택 지점 실행' }));
+          expect(onActivate).toHaveBeenCalledExactlyOnceWith('B', 'SYN');
           mounted.update?.({ ...mountedSpec, selectedCell: null });
           expect(selectionGeometry(2, 1, 40, 40).selection).toHaveLength(0);
           break;
@@ -947,11 +974,40 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
         }
         case 'table-view': {
           fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-          const first = itemAt(screen.getAllByRole('checkbox'), 0);
+          const first = screen.getByRole('checkbox', { name: '선택 SYN · A' });
           fireEvent.click(first);
           expect(first).toBeChecked();
           expect(selectionGeometry(2, 1, 40, 40).selection[0]?.data.map(row => row[0])).toEqual([0]);
           expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('SYN · A');
+          fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+          act(() => plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 1 }, {} as never));
+          fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+          expect(screen.getByRole('checkbox', { name: '선택 SYN · A' })).toBeChecked();
+          expect(screen.getByRole('checkbox', { name: '선택 SYN · B' })).toBeChecked();
+          expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('SYN · B');
+          break;
+        }
+        case 'table-view-initial-unknown':
+        case 'table-view-updated-unknown': {
+          const changedCell = design.sample.previewValueUpdate!;
+          const initiallyUnknown = id === 'table-view-initial-unknown';
+          const selectedX = initiallyUnknown ? 'A' : 'B';
+          const selectedColumn = initiallyUnknown ? 0 : 1;
+          fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+          fireEvent.click(screen.getByRole('checkbox', { name: /^선택 SYN · B/ }));
+          for (const updateValue of [false, true]) {
+            if (updateValue) mounted.update?.({
+              ...mountedSpec,
+              cells: mountedSpec.cells.map(cell => cell.x === changedCell.x && cell.y === changedCell.y
+                ? { ...cell, value: changedCell.value }
+                : cell),
+            });
+            expect(screen.getByRole('checkbox', { name: /^선택 SYN · B/ })).toBeChecked();
+            expect(getHelpers().find(helper => helper.id === '__selectionOutline')?.data[0]?.[0]).toBe(selectedColumn);
+            expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent(`SYN · ${selectedX}`);
+            fireEvent.click(screen.getByRole('button', { name: '선택 지점 실행' }));
+            expect(onActivate).toHaveBeenLastCalledWith(selectedX, 'SYN');
+          }
           break;
         }
         case 'brush-mode': {
@@ -964,7 +1020,7 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           break;
         }
         default:
-          assertNever(check);
+          assertNever(id);
       }
     });
   }
@@ -1050,7 +1106,7 @@ it.each(['full', 'standard'] as const)('shows one middle swatch and the sole val
   expect(steps).toHaveLength(1);
   const color = (plot.option.series as HeatmapScatter[])[0]?.data[0]?.itemStyle.color;
   expect(color).toBe(readColorToken('chart-heat-seq-2'));
-  expect(steps[0]).toHaveStyle({ backgroundColor: color });
+  expect(steps[0]).toHaveStyle({ 'background-color': color });
 });
 
 it.each([

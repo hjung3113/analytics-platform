@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -15,6 +16,18 @@ import { STATE_DESIGN_SOURCES, stateDesigns } from '../state-designs';
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 
 describe('Storybook state designs virtual module (#4132)', () => {
+  it('declares and deploys every SDK package read by the virtual module', () => {
+    const pages = readFileSync(path.join(ROOT, '.github/workflows/pages.yml'), 'utf8');
+    const pushPaths = pages.match(/^    paths:\n((?:      - [^\n]+\n)+)/m)?.[1];
+    const storybook = JSON.parse(readFileSync(path.join(ROOT, 'tooling/storybook/package.json'), 'utf8'));
+    const packageRoots = new Set(Object.values(STATE_DESIGN_SOURCES).map(source => source.split('/src/')[0]));
+    for (const root of packageRoots) {
+      const { name } = JSON.parse(readFileSync(path.join(ROOT, root, 'package.json'), 'utf8'));
+      expect(storybook.devDependencies, root).toHaveProperty(name, 'workspace:*');
+      expect(pushPaths?.split('\n'), root).toContain(`      - ${root}/**`);
+    }
+  });
+
   it('reads workspace source files directly and never dist', () => {
     for (const [key, rel] of Object.entries(STATE_DESIGN_SOURCES)) {
       expect(rel, key).toMatch(/^packages\/sdk\/.+\/src\//);

@@ -11,7 +11,6 @@ export const STATE_DESIGN_SOURCES = {
   chartMarks: 'packages/sdk/components/src/chart/chartMarks.ts',
   searchPopupDesign: 'packages/sdk/ui/src/components/shadcn/searchPopup.design.ts',
   commandPaletteDesign: 'packages/sdk/shell/src/routing/commandPalette.design.ts',
-  commandPaletteComponent: 'packages/sdk/shell/src/routing/CommandPalette.tsx',
 } as const;
 
 export function stateDesigns(): Plugin {
@@ -25,12 +24,19 @@ export function stateDesigns(): Plugin {
         this.addWatchFile(full);
         return JSON.stringify(full);
       };
+      const sources = Object.fromEntries(
+        Object.entries(STATE_DESIGN_SOURCES).map(([key, rel]) => [key, resolveSource(rel)]),
+      );
       return [
-        `export { heatmapSharedMeanings, heatmapStates } from ${resolveSource(STATE_DESIGN_SOURCES.heatmapDesign)};`,
-        `export { CHART_MARKS } from ${resolveSource(STATE_DESIGN_SOURCES.chartMarks)};`,
-        `export { SEARCH_POPUP_MULTI_COPY, SEARCH_POPUP_SAMPLE_OPTIONS, searchPopupSharedMeanings, searchPopupStates } from ${resolveSource(STATE_DESIGN_SOURCES.searchPopupDesign)};`,
-        `export { commandPaletteSharedMeanings, commandPaletteStates } from ${resolveSource(STATE_DESIGN_SOURCES.commandPaletteDesign)};`,
-        `export { CommandPalette } from ${resolveSource(STATE_DESIGN_SOURCES.commandPaletteComponent)};`,
+        `export { heatmapSharedMeanings, heatmapStates } from ${sources.heatmapDesign};`,
+        `export { CHART_MARKS } from ${sources.chartMarks};`,
+        `export { SEARCH_POPUP_MULTI_COPY, SEARCH_POPUP_SAMPLE_OPTIONS, searchPopupSharedMeanings, searchPopupStates } from ${sources.searchPopupDesign};`,
+        `import { searchPopupSharedMeanings } from ${sources.searchPopupDesign};`,
+        `import { commandPaletteMeaningDetails } from ${sources.commandPaletteDesign};`,
+        `export { commandPaletteStates } from ${sources.commandPaletteDesign};`,
+        `export const commandPaletteSharedMeanings = Object.fromEntries(
+          Object.entries(searchPopupSharedMeanings).map(([id, meaning]) => [id, meaning + ' ' + commandPaletteMeaningDetails[id]])
+        );`,
       ].join('\n');
     },
   };

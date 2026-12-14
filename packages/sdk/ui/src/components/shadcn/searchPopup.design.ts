@@ -3,39 +3,16 @@ import type { ComboboxOption, ComboboxProps } from './combobox.js';
 import type { MultiComboboxOption, MultiComboboxProps } from './multi-combobox.js';
 
 /** Convert a typed Tailwind colour utility to its ThemeColorToken name without tripping raw-color lint rules. */
-export const themeColorFromClass = (
+const themeColorFromClass = (
   utility: `bg-${ThemeColorToken}` | `text-${ThemeColorToken}` | `border-${ThemeColorToken}`,
 ): ThemeColorToken => utility.slice(utility.indexOf('-') + 1) as ThemeColorToken;
 
-type TriggerClosedState =
-  | (ComboboxProps['value'] extends string | null ? 'closed-empty' | 'closed-selected' : never)
-  | (ComboboxProps['aria-invalid'] extends boolean | undefined ? 'closed-invalid' : never)
-  | (ComboboxProps['disabled'] extends boolean | undefined ? 'closed-disabled' : never)
-  | 'trigger-focus';
+type Density = NonNullable<ComboboxProps['density'] | MultiComboboxProps['density']>;
 
-type OpenListState =
-  | 'open-idle'
-  | 'open-filtering'
-  | 'option-active'
-  | 'option-selected'
-  | (ComboboxOption['disabled'] extends boolean | undefined
-      ? MultiComboboxOption['disabled'] extends boolean | undefined
-        ? 'option-disabled'
-        : never
-      : never)
-  | 'open-empty'
-  | (ComboboxProps['loading'] extends boolean | undefined ? 'open-loading' : never)
-  | (ComboboxProps['hasMore'] extends boolean | undefined ? 'open-has-more' : never)
-  | (MultiComboboxProps['error'] extends string | undefined ? 'open-error' : never)
-  | 'open-selected-view'
-  | (MultiComboboxProps['maxSelected'] extends number | undefined ? 'open-max-selected' : never)
-  | 'open-ime-composing'
-  | 'search-input-invalid'
-  | 'inline-mention-popup';
-
-export type SearchPopupState = TriggerClosedState | OpenListState;
-
-export type SearchPopupCheck =
+// Density is a rendered prop union. The remaining IDs name combinations of values and
+// interaction state (open, search, active option, selected values), which have no shared source union.
+export type SearchPopupState =
+  | `density-${Density}`
   | 'closed-empty'
   | 'closed-selected'
   | 'closed-invalid'
@@ -45,14 +22,22 @@ export type SearchPopupCheck =
   | 'open-filtering'
   | 'option-active'
   | 'option-selected'
+  | 'option-selected+active'
   | 'option-disabled'
   | 'open-empty'
   | 'open-loading'
+  | 'open-loading+results'
+  | 'open-loading+has-more'
   | 'open-has-more'
   | 'open-error'
   | 'open-selected-view'
   | 'open-max-selected'
-  | 'open-ime-composing';
+  | 'open-ime-composing'
+  | 'search-input-invalid'
+  | 'inline-mention-popup';
+
+type SearchPopupUnrenderedId = 'search-input-invalid' | 'inline-mention-popup';
+export type SearchPopupRenderedId = Exclude<SearchPopupState, SearchPopupUnrenderedId>;
 
 export type SearchPopupSurface = 'combobox' | 'multi-combobox';
 
@@ -64,6 +49,9 @@ export type SearchPopupSample = {
   openByDefault?: boolean;
   highlightFirst?: boolean;
   openSelectedView?: boolean;
+  composeEnter?: boolean;
+  focusTrigger?: boolean;
+  clearable?: boolean;
 };
 
 type SearchPopupStateBase = {
@@ -74,7 +62,6 @@ type SearchPopupStateBase = {
 };
 
 export type SearchPopupRenderedState = SearchPopupStateBase & {
-  check: SearchPopupCheck;
   sample: SearchPopupSample;
 };
 
@@ -84,13 +71,16 @@ export type SearchPopupUnrenderedState = SearchPopupStateBase & {
 
 export type SearchPopupStateDesign = SearchPopupRenderedState | SearchPopupUnrenderedState;
 
+type SearchPopupStateDefinitions = Record<SearchPopupRenderedId, SearchPopupRenderedState>
+  & Record<SearchPopupUnrenderedId, SearchPopupUnrenderedState>;
+
 export const searchPopupSharedMeanings = {
   selection:
-    '확정된 선택은 행의 Check · font-medium · aria-selected="true"와 닫힌 트리거 값·칩으로 표시한다. 탐색 중인 후보(active)는 popup-search-option-active(연한 강조 배경)와 forced-active-outline으로 분리한다.',
+    '탐색 후보와 확정 선택을 구분한다. 화살표로 후보를 옮겨도 값이나 경로는 바뀌지 않는다.',
   focus:
-    '팝업이 열리면 초점은 내부 popup-search-field 입력에 머물고(안쪽 2px 초점 링), 탐색 후보는 aria-activedescendant로 연결한다. 닫히면 트리거 또는 opener로 초점을 복원한다.',
+    '팝업이 열리면 초점은 내부 popup-search-field 입력에 머물고(focus-ring), 탐색 후보는 aria-activedescendant로 연결한다. 닫히면 트리거 또는 opener로 초점을 복원한다.',
   valuePreservation:
-    '열기·검색어 입력·화살표 이동·Escape 닫기만으로 확정 value/values가 바뀌지 않으며, 현재 목록 밖 기존 선택도 getLabel로 유지한다. IME 조합 Enter는 useImeEnterGuard로 차단한다.',
+    '열기·검색어 입력·화살표 이동·Escape 닫기는 현재 값이나 경로를 유지한다. IME 조합 Enter는 useImeEnterGuard로 차단한다.',
 } as const;
 
 export const SEARCH_POPUP_SAMPLE_OPTIONS: readonly (ComboboxOption & MultiComboboxOption)[] = [
@@ -125,11 +115,22 @@ const TEXT_SECONDARY = themeColorFromClass('text-text-secondary');
 const TEXT_DANGER_LABEL = themeColorFromClass('text-text-danger-label');
 
 /** Shared design evidence for search.popup (Combobox, MultiCombobox) tests and Storybook state collection. */
-export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign> = {
+export const searchPopupStates: SearchPopupStateDefinitions = {
+  'density-default': {
+    label: '기본 밀도',
+    expected: 'Combobox는 h-10, MultiCombobox는 min-h-10 트리거를 사용한다.',
+    tokens: [BORDER_CONTROL],
+    sample: { surface: 'combobox', combobox: { density: 'default' }, multi: { density: 'default' } },
+  },
+  'density-compact': {
+    label: '도구 모음 밀도',
+    expected: 'Combobox는 h-8, MultiCombobox는 min-h-8 트리거와 h-5 선택 칩을 사용한다.',
+    tokens: [BORDER_CONTROL],
+    sample: { surface: 'multi-combobox', combobox: { density: 'compact' }, multi: { density: 'compact', values: ['syn-a'] } },
+  },
   'closed-empty': {
     label: '닫힘 · 미선택',
-    expected: '트리거가 닫힌 상태(aria-expanded="false")에서 40px 기본 높이(compact는 32px), 투명 필드 배경(--surface-field)과 제어 테두리, 자리 문구 색으로 표시된다.',
-    check: 'closed-empty',
+    expected: '트리거가 닫힌 상태(aria-expanded="false")에서 투명 필드 배경(--surface-field)과 제어 테두리, 자리 문구 색으로 표시된다.',
     tokens: [BORDER_CONTROL, TEXT_MUTED],
     sample: {
       surface: 'combobox',
@@ -139,10 +140,10 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
   },
   'closed-selected': {
     label: '닫힘 · 선택됨',
-    expected: 'Combobox는 선택 라벨(또는 getLabel)을 기본 글자 색으로 보이고, MultiCombobox는 선택 칩과 +N 요약 버튼, 선택적 clearAction을 표시한다.',
-    check: 'closed-selected',
+    expected: 'Combobox는 선택 라벨(또는 getLabel)을 기본 글자 색으로 보이고, MultiCombobox는 선택 칩과 +N 요약 버튼, 선택적 clearAction을 표시한다. 두 부품 모두 현재 목록 밖 선택을 getLabel로 유지한다.',
     tokens: [BORDER_CONTROL, TEXT_PRIMARY],
     sample: {
+      clearable: true,
       surface: 'multi-combobox',
       combobox: { value: 'syn-a', options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: ['syn-a', 'syn-c', 'syn-d'], maxVisibleChips: 2, options: SEARCH_POPUP_SAMPLE_OPTIONS },
@@ -151,7 +152,6 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
   'closed-invalid': {
     label: '닫힘 · 오류 (aria-invalid)',
     expected: 'Combobox는 트리거 버튼 자체에, MultiCombobox는 바깥 래퍼에 오류 테두리 토큰을 적용한다.',
-    check: 'closed-invalid',
     tokens: [ACCENT_DANGER],
     sample: {
       surface: 'combobox',
@@ -162,7 +162,6 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
   'closed-disabled': {
     label: '닫힘 · 비활성 (disabled)',
     expected: '트리거가 비활성화(opacity-50, cursor-not-allowed)되어 클릭·키보드 열림을 막고, 열려 있던 Combobox가 비활성화되면 팝업을 닫고 검색어를 비운다.',
-    check: 'closed-disabled',
     tokens: [BORDER_CONTROL, TEXT_MUTED],
     sample: {
       surface: 'combobox',
@@ -174,9 +173,9 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
     label: '트리거 키보드 초점',
     expected: '트리거 버튼이 키보드 초점 링(focus-ring)을 가지며, 열린 팝업을 Escape로 닫으면 트리거로 초점이 복원된다.',
     interaction: '트리거에 초점을 맞춘 뒤 열었다가 Escape로 닫는다.',
-    check: 'trigger-focus',
     tokens: ['focus-ring', BORDER_CONTROL],
     sample: {
+      focusTrigger: true,
       surface: 'combobox',
       combobox: { value: null, options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: [], options: SEARCH_POPUP_SAMPLE_OPTIONS },
@@ -184,9 +183,8 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
   },
   'open-idle': {
     label: '열림 · 대기 (검색어 없음)',
-    expected: '오늘 동작: 팝업이 열리면 내부 popup-search-field가 자동 초점(안쪽 focus-ring)을 받고, 클릭으로 연 Combobox·MultiCombobox는 활성 후보가 없는 상태(-1/null)로 시작한다. 닫힌 트리거 ArrowUp은 Combobox 첫 항목, MultiCombobox 끝 항목으로 동작한다. 후속 결정: 초기 활성 항목 분리와 ArrowUp 끝 항목 통일은 별도 단계.',
+    expected: '오늘 동작: 팝업이 열리면 내부 popup-search-field가 자동 초점(안쪽 focus-ring)을 받고, 클릭으로 연 Combobox·MultiCombobox는 활성 후보가 없는 상태(-1/null)로 시작한다. 닫힌 트리거 ArrowUp은 Combobox 후보를 강조하지 않고 MultiCombobox 끝 항목을 강조한다. 후속 결정: 초기 활성 항목 분리와 ArrowUp 끝 항목 통일은 별도 단계.',
     interaction: '트리거를 클릭해 팝업을 연다.',
-    check: 'open-idle',
     tokens: ['surface-popover', BORDER_SUBTLE, BORDER_CONTROL, 'surface-field-filled', 'focus-ring', TEXT_MUTED],
     sample: {
       surface: 'combobox',
@@ -199,7 +197,6 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
     label: '열림 · 검색 필터링',
     expected: '검색어를 입력하면 일치 옵션만 남기고 활성 후보를 초기화(-1/null)하며 확정 선택은 바꾸지 않는다.',
     interaction: '검색 입력에 «세정»을 입력한다.',
-    check: 'open-filtering',
     tokens: [BORDER_CONTROL, 'surface-field-filled', TEXT_PRIMARY],
     sample: {
       surface: 'combobox',
@@ -213,7 +210,6 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
     label: '후보 강조 (active)',
     expected: '화살표 이동 시 검색 입력 초점을 유지한 채 aria-activedescendant를 갱신하고 활성 행에 popup-search-option-active 배경과 forced-active-outline을 그린다.',
     interaction: '열린 검색 입력에서 ArrowDown을 누른다.',
-    check: 'option-active',
     tokens: [ACCENT_PRIMARY_SOFT, 'focus-ring', TEXT_PRIMARY],
     sample: {
       surface: 'combobox',
@@ -225,9 +221,20 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
   },
   'option-selected': {
     label: '확정 선택 옵션 (selected)',
+    expected: '이미 고른 항목은 aria-selected="true", Check(opacity-100), font-medium으로 표시하고 후보 강조 배경은 그리지 않는다.',
+    interaction: '이미 선택된 항목이 있는 상태로 팝업을 연다.',
+    tokens: [TEXT_PRIMARY],
+    sample: {
+      surface: 'multi-combobox',
+      openByDefault: true,
+      combobox: { value: 'syn-a', options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
+      multi: { values: ['syn-a', 'syn-c'], options: SEARCH_POPUP_SAMPLE_OPTIONS },
+    },
+  },
+  'option-selected+active': {
+    label: '확정 선택 · 후보 강조 겹침',
     expected: '이미 고른 항목은 aria-selected="true", Check(opacity-100), font-medium으로 표시되며 active 강조가 겹쳐도 체크와 배경이 함께 유지된다.',
     interaction: '이미 선택된 항목이 있는 상태로 팝업을 열고 화살표로 강조를 겹쳐 본다.',
-    check: 'option-selected',
     tokens: [ACCENT_PRIMARY_SOFT, TEXT_PRIMARY],
     sample: {
       surface: 'multi-combobox',
@@ -241,7 +248,6 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
     label: '비활성 옵션 (option.disabled)',
     expected: 'disabled 옵션은 aria-disabled="true", opacity-50, cursor-not-allowed로 표시되며 화살표 탐색과 클릭 선택에서 건너뛴다.',
     interaction: '열린 목록에서 ArrowDown을 두 번 눌러 비활성 항목(SYN-B)을 건너뛰는지 확인한다.',
-    check: 'option-disabled',
     tokens: [TEXT_PRIMARY],
     sample: {
       surface: 'combobox',
@@ -254,7 +260,6 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
     label: '열림 · 결과 없음',
     expected: '일치 항목이 없으면 Combobox는 보조 흐린 문구(emptyText 또는 emptyContent), MultiCombobox는 보조 문구(emptyText)를 표시한다.',
     interaction: '검색 입력에 일치하지 않는 문자열을 입력한다.',
-    check: 'open-empty',
     tokens: [TEXT_MUTED, TEXT_SECONDARY],
     sample: {
       surface: 'combobox',
@@ -266,9 +271,8 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
   },
   'open-loading': {
     label: '열림 · 불러오는 중 (loading)',
-    expected: 'listbox에 aria-busy="true"를 설정하고 로딩 안내 문구를 표시한다.',
+    expected: '결과가 비어 있으면 listbox에 aria-busy="true"를 설정하고 로딩 안내 문구를 표시한다. Combobox의 emptyContent가 지정되면 그 내용을 표시한다.',
     interaction: 'loading={true} 상태로 팝업을 연다.',
-    check: 'open-loading',
     tokens: [TEXT_MUTED, TEXT_SECONDARY],
     sample: {
       surface: 'multi-combobox',
@@ -277,11 +281,32 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
       multi: { values: [], options: [], loading: true },
     },
   },
+  'open-loading+results': {
+    label: '열림 · 기존 결과 조회 중',
+    expected: '기존 결과와 aria-busy를 유지한다. MultiCombobox는 로딩 안내를 표시한다. Combobox는 hasMore가 없으면 로딩 안내를 표시하지 않는다.',
+    tokens: [TEXT_SECONDARY],
+    sample: {
+      surface: 'combobox',
+      openByDefault: true,
+      combobox: { loading: true, loadingText: '불러오는 중…' },
+      multi: { loading: true },
+    },
+  },
+  'open-loading+has-more': {
+    label: '열림 · 후속 결과 조회 중',
+    expected: '기존 결과와 aria-busy를 유지하고 더 보기 버튼을 비활성화한다. Combobox는 버튼에 로딩 문구를, MultiCombobox는 별도 상태 안내를 표시한다.',
+    tokens: [TEXT_SECONDARY, BORDER_SUBTLE],
+    sample: {
+      surface: 'multi-combobox',
+      openByDefault: true,
+      combobox: { loading: true, hasMore: true, loadingText: '불러오는 중…' },
+      multi: { loading: true, hasMore: true },
+    },
+  },
   'open-has-more': {
     label: '열림 · 더 보기 (hasMore)',
     expected: 'hasMore일 때 더 보기 버튼을 표시하고, MultiCombobox는 클릭 후에도 검색 입력 초점을 유지한다.',
     interaction: '열린 팝업 하단의 «더 보기» 버튼을 누른다.',
-    check: 'open-has-more',
     tokens: [ACCENT_PRIMARY, BORDER_SUBTLE],
     sample: {
       surface: 'combobox',
@@ -294,7 +319,6 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
     label: '열림 · 조회 오류 (MultiCombobox)',
     expected: 'MultiCombobox는 role="alert" 오류 문구와 재시도 버튼을 표시한다. Combobox는 emptyContent 슬롯으로 오류 표시를 위임한다.',
     interaction: 'error와 onRetry가 있는 상태로 팝업을 연다.',
-    check: 'open-error',
     tokens: [TEXT_DANGER_LABEL],
     sample: {
       surface: 'multi-combobox',
@@ -306,7 +330,6 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
     label: '열림 · 선택 목록 보기 (MultiCombobox)',
     expected: 'MultiCombobox의 +N 버튼 또는 «선택 N건» 탭을 누르면 선택된 항목 목록과 «모두 해제»가 있는 selectedView 영역으로 전환되고 focus-ring을 받는다.',
     interaction: 'MultiCombobox에서 «선택 N건» 탭이나 +N 버튼을 누른다.',
-    check: 'open-selected-view',
     tokens: ['focus-ring', BORDER_SUBTLE, TEXT_PRIMARY],
     sample: {
       surface: 'multi-combobox',
@@ -319,7 +342,6 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
     label: '열림 · 선택 상한 도달 (maxSelected)',
     expected: '오늘 동작: 선택 수가 maxSelected에 도달하면 role="note" 안내 문구를 표시하고 추가 선택을 막지만, 미선택 옵션은 비활성화하지 않는다. 후속 결정: 상한 도달 시 미선택 옵션 비활성화는 별도 단계.',
     interaction: '상한에 도달한 상태에서 다른 옵션을 클릭해 값이 늘지 않는지 확인한다.',
-    check: 'open-max-selected',
     tokens: [TEXT_SECONDARY],
     sample: {
       surface: 'multi-combobox',
@@ -336,9 +358,9 @@ export const searchPopupStates: Record<SearchPopupState, SearchPopupStateDesign>
     label: '열림 · IME 조합 Enter 보호',
     expected: '한글 등 IME 조합 중 Enter(isComposing, keyCode 229, Safari compositionend 직후 Enter)는 선택을 확정하지 않고 검색 입력 초점을 유지한다.',
     interaction: '후보를 강조한 상태에서 조합 Enter를 보내 선택이 일어나지 않는지 확인한다.',
-    check: 'open-ime-composing',
     tokens: ['focus-ring'],
     sample: {
+      composeEnter: true,
       surface: 'combobox',
       openByDefault: true,
       highlightFirst: true,

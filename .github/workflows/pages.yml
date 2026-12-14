@@ -13,6 +13,7 @@ on:
       - packages/sdk/ui/**
       - packages/sdk/components/**
       - packages/sdk/kernel/**
+      - packages/sdk/shell/**
       - DESIGN.md
       - docs/contract/components.md
       - docs/contract/components/**

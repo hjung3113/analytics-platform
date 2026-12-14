@@ -15,6 +15,7 @@
     "@ap/contracts": "workspace:*",
     "@ap/eslint-config": "workspace:*",
     "@ap/kernel": "workspace:*",
+    "@ap/shell": "workspace:*",
     "@ap/tsconfig": "workspace:*",
     "@ap/ui": "workspace:*",
     "@fontsource-variable/inter": "5.3.0",

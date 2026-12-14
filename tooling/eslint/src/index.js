@@ -849,10 +849,22 @@ export const app = [
 ];
 
 // Storybook (#2828, tooling/storybook): a dev-only consumer that sees the SDK like a menu (public entries only). Its story
-// fixtures (adapter, session, space) come from the kernel test entry (`TEST_ENTRY_SUBPATH`), the one subpath it adds.
+// fixtures (adapter, session, space) come from the kernel test entry (`TEST_ENTRY_SUBPATH`).
 const STORYBOOK_RESTRICTION = { ...MENU_RESTRICTION, allowSubpaths: [...UI_THEME_SUBPATHS, TEST_ENTRY_SUBPATH] };
 /** @type {import('eslint').Linter.Config[]} */
-export const storybook = [REACT_HOOKS, layerConfig({ restriction: STORYBOOK_RESTRICTION }), designSystem(), IME_ENTER_GUARD, switchExhaustiveness];
+export const storybook = [
+  REACT_HOOKS,
+  layerConfig({ restriction: STORYBOOK_RESTRICTION }),
+  // The palette preview assembles a Shell consumer and exercises the host's leave guard (#4132).
+  appOverride(['src/states/CommandPaletteHostPreview.tsx'], {
+    ...STORYBOOK_RESTRICTION,
+    allow: [...STORYBOOK_RESTRICTION.allow, 'shell'],
+    allowSubpaths: [...STORYBOOK_RESTRICTION.allowSubpaths, HOST_ENTRY_SUBPATH],
+  }),
+  designSystem(),
+  IME_ENTER_GUARD,
+  switchExhaustiveness,
+];
 
 /** @type {import('eslint').Linter.Config[]} */
 export const tooling = [

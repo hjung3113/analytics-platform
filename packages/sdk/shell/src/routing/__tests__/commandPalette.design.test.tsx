@@ -3,14 +3,14 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRegistry, I18nProvider, PlatformProvider, useUnsavedGuard } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId, type GroupId } from '@ap/contracts';
 import { CommandPalette } from '../CommandPalette';
 import {
-  commandPaletteSharedMeanings,
+  commandPaletteMeaningDetails,
   commandPaletteStates,
-  type CommandPaletteCheck,
+  type CommandPaletteRenderedId,
 } from '../commandPalette.design';
 
 const noFeatures = { export: false, savedView: false, annotate: false, compare: false };
@@ -56,7 +56,8 @@ function OpenButton() {
 
 function DirtyGuard({ active }: { active: boolean }) {
   useUnsavedGuard(active);
-  return null;
+  const request = useLeaveRequest();
+  return request && <output data-testid="leave-request">{request.via} · {request.destination?.ko}</output>;
 }
 
 function mountPalette({ open, blockLeave = false }: { open: boolean; blockLeave?: boolean }) {
@@ -80,14 +81,14 @@ function mountPalette({ open, blockLeave = false }: { open: boolean; blockLeave?
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled CommandPalette state check: ${String(value)}`);
+  throw new Error(`Unhandled CommandPalette state: ${String(value)}`);
 }
 
 describe('CommandPalette state definitions (#4132)', () => {
-  it('inherits and extends the shared search.popup meanings', () => {
-    expect(commandPaletteSharedMeanings.selection.trim().length).toBeGreaterThan(0);
-    expect(commandPaletteSharedMeanings.focus.trim().length).toBeGreaterThan(0);
-    expect(commandPaletteSharedMeanings.valuePreservation.trim().length).toBeGreaterThan(0);
+  it('documents the palette-specific meanings', () => {
+    expect(commandPaletteMeaningDetails.selection.trim().length).toBeGreaterThan(0);
+    expect(commandPaletteMeaningDetails.focus.trim().length).toBeGreaterThan(0);
+    expect(commandPaletteMeaningDetails.valuePreservation.trim().length).toBeGreaterThan(0);
   });
 
   for (const [state, design] of Object.entries(commandPaletteStates)) {
@@ -99,12 +100,12 @@ describe('CommandPalette state definitions (#4132)', () => {
     }
 
     it(state, () => {
-      const check: CommandPaletteCheck = design.check;
+      const id = state as CommandPaletteRenderedId;
       const { sample } = design;
       mountPalette({ open: sample.open, blockLeave: sample.blockLeave });
       const initialPath = window.location.pathname;
 
-      switch (check) {
+      switch (id) {
         case 'closed-empty': {
           expect(screen.queryByRole('dialog')).toBeNull();
           expect(screen.queryByRole('listbox')).toBeNull();
@@ -143,6 +144,8 @@ describe('CommandPalette state definitions (#4132)', () => {
           expect(options[1]).toHaveClass('bg-accent-primary-soft', 'forced-active-outline');
           expect(search).toHaveAttribute('aria-activedescendant', options[1]!.id);
           expect(options[0]).toHaveAttribute('aria-selected', 'false');
+          expect(options[1]?.querySelector('.lucide-corner-down-left')).toBeInTheDocument();
+          expect(options[0]?.querySelector('.lucide-corner-down-left')).toBeNull();
           break;
         }
         case 'open-empty': {
@@ -174,6 +177,11 @@ describe('CommandPalette state definitions (#4132)', () => {
           const plannedGroup = plannedHeading!.nextElementSibling as HTMLElement;
           const plannedOption = within(plannedGroup).getByRole('option', { name: /공지/ });
           expect(plannedOption).toHaveTextContent('예정');
+          fireEvent.mouseEnter(plannedOption);
+          expect(plannedOption).toHaveAttribute('aria-selected', 'true');
+          fireEvent.keyDown(screen.getByRole('combobox', { name: '메뉴 검색' }), { key: 'Enter' });
+          expect(window.location.pathname).toBe('/notices');
+          expect(screen.queryByRole('dialog')).toBeNull();
           break;
         }
         case 'close-button': {
@@ -184,16 +192,22 @@ describe('CommandPalette state definitions (#4132)', () => {
           break;
         }
         case 'leave-guarded': {
-          // Clicking Equipment while dirty raises a leaveRequest and keeps the palette mounted beneath it.
-          fireEvent.click(screen.getByRole('option', { name: /설비/ }));
-          expect(screen.getByRole('dialog')).toBeInTheDocument();
-          // Cmd/Ctrl+K does not toggle while leaveRequest is active.
+          const input = screen.getByRole('combobox', { name: '메뉴 검색' });
+          fireEvent.change(input, { target: { value: sample.query } });
+          const candidate = screen.getByRole('option', { name: /설비/ });
+          fireEvent.keyDown(input, { key: 'Enter' });
+          expect(screen.getByTestId('leave-request')).toHaveTextContent('palette · 설비');
+
           fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
           expect(screen.getByRole('dialog')).toBeInTheDocument();
+          expect(input).toHaveValue(sample.query);
+          expect(input).toHaveAttribute('aria-activedescendant', candidate.id);
+          expect(candidate).toHaveAttribute('aria-selected', 'true');
+          expect(window.location.pathname).toBe(initialPath);
           break;
         }
         default:
-          assertNever(check);
+          assertNever(id);
       }
     });
   }

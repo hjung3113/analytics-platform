@@ -6,6 +6,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/DESIGN.md",
+        "$TURBO_ROOT$/.github/workflows/pages.yml",
         "$TURBO_ROOT$/docs/contract/**",
         "$TURBO_ROOT$/docs/adr/0058-analysis-chart-spec-union.md",
         "$TURBO_ROOT$/docs/adr/0064-topn-bar-and-lane-timeline.md",

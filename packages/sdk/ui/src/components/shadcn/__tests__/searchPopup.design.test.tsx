@@ -7,7 +7,8 @@ import {
   SEARCH_POPUP_SAMPLE_OPTIONS,
   searchPopupSharedMeanings,
   searchPopupStates,
-  type SearchPopupCheck,
+  type SearchPopupRenderedId,
+  type SearchPopupSample,
 } from '../searchPopup.design.js';
 
 afterEach(() => {
@@ -16,7 +17,7 @@ afterEach(() => {
 });
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled search.popup state check: ${String(value)}`);
+  throw new Error(`Unhandled search.popup state: ${String(value)}`);
 }
 
 function renderCombobox(overrides: Partial<ComboboxProps> = {}) {
@@ -49,6 +50,17 @@ function renderMulti(overrides: Partial<MultiComboboxProps> = {}) {
   return { ...view, onValuesChange };
 }
 
+function forEachOpenSurface(sample: SearchPopupSample, check: (input: HTMLElement, change: ReturnType<typeof vi.fn>, multi: boolean) => void) {
+  const combo = renderCombobox({ ...sample.combobox, onLoadMore: sample.combobox?.hasMore ? vi.fn() : undefined });
+  fireEvent.click(screen.getByRole('combobox'));
+  check(screen.getByRole('textbox'), combo.onChange, false);
+  combo.unmount();
+
+  const multi = renderMulti({ ...sample.multi, onLoadMore: sample.multi?.hasMore ? vi.fn() : undefined });
+  fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }));
+  check(screen.getByRole('combobox'), multi.onValuesChange, true);
+}
+
 describe('search.popup state definitions (#4132)', () => {
   it('inherits the shared selection, focus and value-preservation meanings', () => {
     expect(searchPopupSharedMeanings.selection.trim().length).toBeGreaterThan(0);
@@ -65,10 +77,22 @@ describe('search.popup state definitions (#4132)', () => {
     }
 
     it(state, async () => {
-      const check: SearchPopupCheck = design.check;
+      const id = state as SearchPopupRenderedId;
       const { sample } = design;
 
-      switch (check) {
+      switch (id) {
+        case 'density-default':
+        case 'density-compact': {
+          const compact = id === 'density-compact';
+          const combo = renderCombobox(sample.combobox);
+          expect(screen.getByRole('combobox')).toHaveClass(compact ? 'h-8' : 'h-10');
+          combo.unmount();
+          renderMulti(sample.multi);
+          const trigger = screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label });
+          expect(trigger.closest('.border-border-control')).toHaveClass(compact ? 'min-h-8' : 'min-h-10');
+          if (compact) expect(screen.getByRole('button', { name: /선택 해제/ })).toHaveClass('h-5');
+          break;
+        }
         case 'closed-empty': {
           renderCombobox(sample.combobox);
           const comboTrigger = screen.getByRole('combobox');
@@ -166,52 +190,56 @@ describe('search.popup state definitions (#4132)', () => {
           break;
         }
         case 'open-filtering': {
-          const { onChange } = renderCombobox(sample.combobox);
-          fireEvent.click(screen.getByRole('combobox'));
-          const input = screen.getByRole('textbox');
-          fireEvent.keyDown(input, { key: 'ArrowDown' });
-          expect(input).toHaveAttribute('aria-activedescendant');
-          fireEvent.change(input, { target: { value: sample.query ?? '세정' } });
-          expect(screen.getAllByRole('option')).toHaveLength(1);
-          expect(screen.getByRole('option', { name: /SYN-C/ })).toBeInTheDocument();
-          expect(input).not.toHaveAttribute('aria-activedescendant');
-          expect(onChange).not.toHaveBeenCalled();
+          forEachOpenSurface(sample, (input, onChange) => {
+            fireEvent.keyDown(input, { key: 'ArrowDown' });
+            expect(input).toHaveAttribute('aria-activedescendant');
+            fireEvent.change(input, { target: { value: sample.query } });
+            expect(screen.getAllByRole('option')).toHaveLength(1);
+            expect(screen.getByRole('option', { name: /SYN-C/ })).toBeInTheDocument();
+            expect(input).not.toHaveAttribute('aria-activedescendant');
+            expect(onChange).not.toHaveBeenCalled();
+          });
           break;
         }
         case 'option-active': {
-          renderCombobox(sample.combobox);
-          fireEvent.click(screen.getByRole('combobox'));
-          const input = screen.getByRole('textbox');
-          fireEvent.keyDown(input, { key: 'ArrowDown' });
-          const first = screen.getAllByRole('option')[0]!;
-          expect(input).toHaveFocus();
-          expect(input).toHaveAttribute('aria-activedescendant', first.id);
-          expect(first).toHaveClass('popup-search-option-active', 'forced-active-outline');
+          forEachOpenSurface(sample, input => {
+            fireEvent.keyDown(input, { key: 'ArrowDown' });
+            const first = screen.getByRole('option', { name: /SYN-A/ });
+            expect(input).toHaveFocus();
+            expect(input).toHaveAttribute('aria-activedescendant', first.id);
+            expect(first).toHaveClass('popup-search-option-active', 'forced-active-outline');
+          });
           break;
         }
-        case 'option-selected': {
-          renderMulti(sample.multi);
-          fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }));
-          const input = screen.getByRole('combobox');
-          fireEvent.keyDown(input, { key: 'ArrowDown' });
-          const first = screen.getAllByRole('option')[0]!;
-          expect(first).toHaveAttribute('aria-selected', 'true');
-          expect(first).toHaveClass('font-medium', 'popup-search-option-active', 'forced-active-outline');
-          expect(first.querySelector('svg')).toHaveClass('opacity-100');
+        case 'option-selected':
+        case 'option-selected+active': {
+          forEachOpenSurface(sample, input => {
+            if (sample.highlightFirst) fireEvent.keyDown(input, { key: 'ArrowDown' });
+            const first = screen.getByRole('option', { name: /SYN-A/ });
+            expect(first).toHaveAttribute('aria-selected', 'true');
+            expect(first).toHaveClass('font-medium');
+            expect(first.querySelector('svg')).toHaveClass('opacity-100');
+            if (id === 'option-selected+active') {
+              expect(input).toHaveAttribute('aria-activedescendant', first.id);
+              expect(first).toHaveClass('popup-search-option-active', 'forced-active-outline');
+            } else {
+              expect(input).not.toHaveAttribute('aria-activedescendant');
+              expect(first).not.toHaveClass('popup-search-option-active');
+            }
+          });
           break;
         }
         case 'option-disabled': {
-          const { onChange } = renderCombobox(sample.combobox);
-          fireEvent.click(screen.getByRole('combobox'));
-          const disabledOption = screen.getByRole('option', { name: /SYN-B/ });
-          expect(disabledOption).toHaveAttribute('aria-disabled', 'true');
-          expect(disabledOption).toHaveClass('opacity-50', 'cursor-not-allowed');
-          fireEvent.click(disabledOption);
-          expect(onChange).not.toHaveBeenCalled();
-          const input = screen.getByRole('textbox');
-          fireEvent.keyDown(input, { key: 'ArrowDown' });
-          fireEvent.keyDown(input, { key: 'ArrowDown' });
-          expect(input).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: /SYN-C/ }).id);
+          forEachOpenSurface(sample, (input, onChange) => {
+            const disabledOption = screen.getByRole('option', { name: /SYN-B/ });
+            expect(disabledOption).toHaveAttribute('aria-disabled', 'true');
+            expect(disabledOption).toHaveClass('opacity-50', 'cursor-not-allowed');
+            fireEvent.click(disabledOption);
+            expect(onChange).not.toHaveBeenCalled();
+            fireEvent.keyDown(input, { key: 'ArrowDown' });
+            fireEvent.keyDown(input, { key: 'ArrowDown' });
+            expect(input).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: /SYN-C/ }).id);
+          });
           break;
         }
         case 'open-empty': {
@@ -237,6 +265,20 @@ describe('search.popup state definitions (#4132)', () => {
           fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }));
           expect(screen.getByRole('listbox')).toHaveAttribute('aria-busy', 'true');
           expect(screen.getByRole('status')).toHaveTextContent('불러오는 중…');
+          break;
+        }
+        case 'open-loading+results':
+        case 'open-loading+has-more': {
+          forEachOpenSurface(sample, (_input, _onChange, multi) => {
+            expect(screen.getByRole('listbox')).toHaveAttribute('aria-busy', 'true');
+            expect(screen.getByRole('option', { name: /SYN-A/ })).toBeInTheDocument();
+            if (multi) expect(screen.getByRole('status')).toHaveTextContent('불러오는 중…');
+            if (id === 'open-loading+has-more') {
+              expect(screen.getByRole('button', { name: multi ? '더 보기' : '불러오는 중…' })).toBeDisabled();
+            } else if (!multi) {
+              expect(screen.queryByText('불러오는 중…')).toBeNull();
+            }
+          });
           break;
         }
         case 'open-has-more': {
@@ -288,18 +330,27 @@ describe('search.popup state definitions (#4132)', () => {
           break;
         }
         case 'open-ime-composing': {
-          const { onChange } = renderCombobox(sample.combobox);
-          fireEvent.click(screen.getByRole('combobox'));
-          const input = screen.getByRole('textbox');
-          fireEvent.keyDown(input, { key: 'ArrowDown' });
-          const composingEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
-          fireEvent(input, composingEnter);
-          expect(onChange).not.toHaveBeenCalled();
-          expect(input).toHaveFocus();
+          forEachOpenSurface(sample, (input, onChange) => {
+            fireEvent.keyDown(input, { key: 'ArrowDown' });
+            fireEvent(input, new KeyboardEvent('keydown', {
+              key: 'Enter', bubbles: true, cancelable: true, isComposing: true,
+            }));
+            const legacyEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+            const imeKeyCode = 229;
+            Object.defineProperty(legacyEnter, 'keyCode', { value: imeKeyCode });
+            fireEvent(input, legacyEnter);
+            fireEvent.compositionStart(input);
+            fireEvent.compositionEnd(input);
+            fireEvent.keyDown(input, { key: 'Enter' });
+            expect(onChange).not.toHaveBeenCalled();
+            expect(input).toHaveFocus();
+            fireEvent.keyDown(input, { key: 'Enter' });
+            expect(onChange).toHaveBeenCalledOnce();
+          });
           break;
         }
         default:
-          assertNever(check);
+          assertNever(id);
       }
     });
   }

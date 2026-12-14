@@ -3625,6 +3625,9 @@ importers:
       '@ap/kernel':
         specifier: workspace:*
         version: link:../../packages/sdk/kernel
+      '@ap/shell':
+        specifier: workspace:*
+        version: link:../../packages/sdk/shell
       '@ap/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
