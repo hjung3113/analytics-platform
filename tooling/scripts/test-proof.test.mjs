@@ -569,3 +569,55 @@ test('a failed second build cannot kill a fault using the first fault’s artifa
   assert.match(rows[1].outcomes[0].preStep, /broken build/);
   assert.equal(result.output.proof, undefined);
 });
+
+test('a snapshot mismatch is an assertion and an error that only mentions a snapshot is not', () => {
+  const mismatch = 'Error: Snapshot `suite > boundary 1` mismatched\n    at case.test.js:1:1';
+  assert.equal(judge(report('failed', '', [mismatch]), selection, 'fault').status, 'killed');
+  assert.equal(judge(report('failed', '', [mismatch]), { ...selection, expect: 'mismatched' }, 'red').status, 'red');
+  assert.equal(judge(report('failed', '', ['Error: Snapshot could not be read']), selection, 'fault').status, 'runtime-error');
+});
+
+test('real Vitest: a product fault fails a snapshot and a fault on the snapshot is refused', async (t) => {
+  const { root, put, run, spec } = fixture(t);
+  const snapshot = '__snapshots__/case.test.js.snap';
+  seedVitest(root);
+  put(file, `
+    import { describe, expect, it } from 'vitest';
+    import { value } from '@ap/fixture';
+    describe('suite', () => it('boundary', () => expect(value).toMatchSnapshot()));
+  `);
+  put(snapshot, '// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html\n\nexports[`suite > boundary 1`] = `1`;\n');
+  const result = await run({ ...spec, tests: [{ ...selection, expect: 'mismatched' }] });
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  const refused = await run({ tests: spec.tests, faults: [{ file: snapshot, find: '`1`', replace: '`2`', breaks: 'expected value' }] });
+  assert.equal(refused.status, 2, refused.stdout || refused.stderr);
+  assert.deepEqual(refused.output.steps, []);
+});
+
+test('expected data read from a file belongs to the test, and data product code imports does not', async (t) => {
+  const golden = 'src/__fixtures__/value.golden.json';
+  const { root, put, run, spec } = fixture(t, { [golden]: '{"value":0}' });
+  put(golden, '{"value":1}');
+  const fault = { file: golden, find: '1', replace: '0', breaks: 'golden data' };
+  // The old product source meets the current golden data, so red fails for the stated reason.
+  reportFrom(`readFileSync('modules/fixture/value.js', 'utf8').includes('value = ' + JSON.parse(readFileSync('${golden}', 'utf8')).value)`, put);
+  const result = await run(spec);
+  assert.equal(result.output.steps.find(({ check }) => check === 'red').rows[0].status, 'red', result.stdout);
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  const refused = await run({ tests: spec.tests, faults: [fault] });
+  assert.equal(refused.status, 2, refused.stdout || refused.stderr);
+  assert.match(refused.output.error, /제품 코드/);
+  put('src/runtime.js', `import data from './__fixtures__/value.golden.json' with { type: 'json' };`);
+  execFileSync('git', ['add', '-N', 'src/runtime.js'], { cwd: root });
+  const runtime = await run({ tests: spec.tests, faults: [fault] });
+  assert.equal(runtime.output.steps.at(-1).rows[0].status, 'killed', runtime.stdout);
+});
+
+test('a helper shared with another test helper is still part of the test', async (t) => {
+  const { root, put, run, spec } = fixture(t);
+  put('src/test/host.js', "export { expected } from '../../test-support.js';");
+  execFileSync('git', ['add', '-N', 'src/test/host.js'], { cwd: root });
+  const result = await run({ tests: spec.tests, faults: [{ file: 'test-support.js', find: 'expected = 1', replace: 'expected = 0', breaks: 'expected value' }] });
+  assert.equal(result.status, 2, result.stdout || result.stderr);
+  assert.match(result.output.error, /제품 코드/);
+});

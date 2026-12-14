@@ -7,7 +7,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
-import { databaseVariable, discover, resolveModule, scan } from './test-proof-sources.mjs';
+import { codeFile, databaseVariable, discover, resolveModule, scan } from './test-proof-sources.mjs';
 import { git, inside, moveDependencies, prepareTrees, read, requireThat } from './test-proof-tree.mjs';
 
 export { scan } from './test-proof-sources.mjs';
@@ -57,8 +57,8 @@ function validate(root, spec) {
   return { before, tests: rows(spec.tests, ['file', 'name', 'expect']), faults: edits };
 }
 
-// Chai, Testing Library queries, and the matcher expression in jest-dom's plain Error.
-const assertionError = /^(?:AssertionError\b|TestingLibraryElementError\b|Error: expect\([^\r\n]*\)\.(?:not\.)?to[A-Z]\w*\()/;
+// Chai, Testing Library queries, the matcher expression in jest-dom's plain Error, and Vitest's snapshot mismatch.
+const assertionError = /^(?:AssertionError\b|TestingLibraryElementError\b|Error: expect\([^\r\n]*\)\.(?:not\.)?to[A-Z]\w*\(|Error: Snapshot [^\r\n]+ mismatched(?:$|[\r\n]))/;
 
 export function judge(report, test, mode) {
   const file = report.testResults.find((result) => result.name === test.file);
@@ -235,7 +235,7 @@ async function proof(root, spec, context) {
     moveDependencies(trees.dependencyDirs, current, old);
     try { return await run(old, 'red'); } finally { moveDependencies(trees.dependencyDirs, old, current); }
   }) : [];
-  const real = await time('real', () => [...oracleFiles].flatMap((file) => {
+  const real = await time('real', () => [...oracleFiles].filter((file) => codeFile.test(file)).flatMap((file) => {
     const { mocks, spies } = scan(read(join(current, file)));
     const rows = [...new Set(mocks)].map((module) => {
       const target = resolveModule(current, file, module);

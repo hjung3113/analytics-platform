@@ -36,6 +36,8 @@ export function scan(source) {
 }
 
 const support = /(?:^|\/)(?:test|__tests__|__fixtures__|__mocks__|test-support|testing|tests-kit|fixtures)(?:\/|\.)|(?:^|[./-])test-(?:setup|support)\./;
+const snapshot = /(?:^|\/)__snapshots__\//;
+export const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const testFile = /\.(?:test|spec)\.[^/]+$/;
 export const databaseVariable = (name) =>
   /(?:^|_)(?:DATABASE|DB|PG|POSTGRES(?:QL)?|MSSQL|MYSQL|REHEARSAL)(?:_|$)|^PG[A-Z]+$|^WORKSPACE_ID$/.test(name);
@@ -123,6 +125,7 @@ function setupPaths(source) {
 function oracle(root, tests, entries) {
   const imports = new Map();
   const importsOf = (file) => {
+    if (!codeFile.test(file)) return [];
     if (!imports.has(file)) {
       imports.set(file, scan(read(join(root, file))).imports.flatMap((specifier) => {
         const target = resolveModule(root, file, specifier);
@@ -131,16 +134,6 @@ function oracle(root, tests, entries) {
     }
     return imports.get(file);
   };
-  const vetoed = new Set();
-  const walk = (seeds) => {
-    const visited = new Set(seeds);
-    for (const file of visited) {
-      for (const { target, specifier } of importsOf(file)) {
-        if (!vetoed.has(target) && (support.test(target) || support.test(specifier) || testFile.test(target))) visited.add(target);
-      }
-    }
-    return visited;
-  };
   const importersByPackage = new Map();
   const importers = (file) => {
     const directory = packageDir(root, file);
@@ -148,7 +141,7 @@ function oracle(root, tests, entries) {
       const byTarget = new Map();
       const tracked = git(root, 'ls-files', '-z', '--cached', '--', directory).split('\0');
       for (const path of tracked) {
-        if (!/\.(?:[cm]?[jt]s|[jt]sx)$/.test(path) || testFile.test(path) || packageDir(root, path) !== directory
+        if (!codeFile.test(path) || testFile.test(path) || packageDir(root, path) !== directory
           || !existsSync(join(root, path)) || !inside(root, realpathSync(join(root, path)))) continue;
         for (const { target } of importsOf(path)) {
           if (!byTarget.has(target)) byTarget.set(target, []);
@@ -160,13 +153,28 @@ function oracle(root, tests, entries) {
     return importersByPackage.get(directory).get(file) ?? [];
   };
   const seeds = new Set([...tests, ...entries]);
-  let members = walk(seeds);
-  // A vetoed helper can be a product importer of another nominee.
-  for (;;) {
-    const product = [...members].filter((file) => !seeds.has(file) && importers(file).some((path) => !members.has(path)));
-    if (!product.length) break;
-    for (const file of product) vetoed.add(file);
-    members = walk(seeds);
+  const nominated = (file) => support.test(file) || testFile.test(file);
+  // A conventional name yields to real use: a chain of imports that starts in product code. Other helpers do not count.
+  const isProduct = (file, seen = new Set([file])) => importers(file).some((path) => {
+    if (seeds.has(path) || seen.has(path)) return false;
+    seen.add(path);
+    return !nominated(path) || isProduct(path, seen);
+  });
+  const walk = (start) => {
+    const visited = new Set(start);
+    for (const file of visited) {
+      for (const { target, specifier } of importsOf(file)) {
+        if (!visited.has(target) && (nominated(target) || support.test(specifier)) && !isProduct(target)) visited.add(target);
+      }
+    }
+    return visited;
+  };
+  const members = walk(seeds);
+  // Tests read expected data by path, which the import walk cannot see. The directory convention names it.
+  const files = git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0');
+  for (const file of files) {
+    if (codeFile.test(file) || !(support.test(file) || snapshot.test(file)) || !existsSync(join(root, file))) continue;
+    if (!isProduct(file)) members.add(file);
   }
   for (const file of walk(tests)) {
     const source = read(join(root, file));

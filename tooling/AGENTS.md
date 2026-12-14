@@ -43,7 +43,7 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 Copy `변이 증명:` into the PR. Use ` > ` in names. Options: `--json`, `--keep`. Requires installed deps, same lockfile and DB-free tests.
 
-The oracle overlays `before` and is hashed: tests, default config, literal setup and conventional helpers without tracked same-package product importers. Faults exclude oracle, test/spec and manifests.
+The oracle overlays `before` and is hashed: tests, default config, literal setup, and helpers, data and snapshots in test directories unless same-package product code imports them. Faults exclude oracle, tests and manifests.
 
 Scripts accept `&&` chains ending in optional prefix and `vitest run` with supported flags. The loaded config must match the scanned default. Pre-step failures stop green and annotate red/faults. Clean pre-steps reset build output between faults. Snapshot cwd and TMPDIR apply with Git env stripped. Absolute and parent writes can escape.
 
