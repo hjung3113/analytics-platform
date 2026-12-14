@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { PermissionRequestsScreen } from '../PermissionRequestsScreen';
-import { SharePermissionGroupDialog } from '../../../admin/permissions/permission-group-parts';
+import { GroupEditorDialog, SharePermissionGroupDialog } from '../../../admin/permissions/permission-group-parts';
 import { configureApiClient } from '../../../../lib/api/client';
 import { PermissionGroupCatalog } from '../PermissionGroupCatalog';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
@@ -109,6 +109,26 @@ it('share dialog focuses the labelled name search, uses workspace actors and pre
   fireEvent.change(search, { target: { value: '김하나' } });
   expect(await screen.findByRole('button', { name: '김하나 추가' })).toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: '링크' })).toHaveValue('https://platform.example/permission-requests?permissionGroup=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+});
+
+it.each(['editor', 'share'])('returns focus to the standalone %s opener without autofocus callbacks', async dialog => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ actors: [], items: [] })));
+  function StandaloneDialog() {
+    const [open, setOpen] = useState(false);
+    const onClose = () => setOpen(false);
+    return <>
+      <button type="button" onClick={() => setOpen(true)}>Open group dialog</button>
+      {open && (dialog === 'editor'
+        ? <GroupEditorDialog kind="personal" onClose={onClose} />
+        : <SharePermissionGroupDialog group={group} link="https://platform.example" onClose={onClose} />)}
+    </>;
+  }
+  const user = userEvent.setup();
+  mount(<StandaloneDialog />);
+  const opener = screen.getByRole('button', { name: 'Open group dialog' });
+  await user.click(opener);
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '취소' }));
+  await waitFor(() => expect(opener).toHaveFocus());
 });
 
 it('reports a failed copy and enforces the sharing limit', async () => {

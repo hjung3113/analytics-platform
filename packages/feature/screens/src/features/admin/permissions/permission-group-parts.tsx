@@ -1,6 +1,6 @@
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 // Product adaptation of the approved a2 editor and share dialog (#2408).
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ComponentProps } from 'react';
 import { CAPABILITIES, isSensitiveCapability, canIncludeInPersonalPermissionGroup, createPermissionGroupSchema, updatePermissionGroupSchema, PERMISSION_GROUP_NAME_MAX, PERMISSION_GROUP_DESCRIPTION_MAX, PERMISSION_GROUP_SHARE_MAX, PERMISSION_BATCH_MAX_ITEMS, type PermissionGroupItem, type DeclaredCapabilityItem } from '@ap/feature-shared';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, GROUPED_SELECTION_MESSAGES, GroupedSelectionList, Input, Label, SearchInput, Textarea, copyText, personFallbackLabel } from '@ap/ui';
 import { usePermissionGroupWrite, createPermissionGroup, updatePermissionGroup, sharePermissionGroup } from '../../../lib/api/permission-groups';
@@ -39,7 +39,9 @@ export function GroupEditorFields({ draft, onChange, kind, declared, disabled = 
   </fieldset>;
 }
 
-export function GroupEditorDialog({ group, kind, onClose }: { group?: PermissionGroupItem; kind: PermissionGroupItem['kind']; onClose: () => void }) {
+type GroupDialogFocusProps = Pick<ComponentProps<typeof DialogContent>, 'onOpenAutoFocus' | 'onCloseAutoFocus'>;
+
+export function GroupEditorDialog({ group, kind, onClose, ...focusProps }: GroupDialogFocusProps & { group?: PermissionGroupItem; kind: PermissionGroupItem['kind']; onClose: () => void }) {
   const lang = useHostLang();
   const COPY = PERMISSION_GROUP_TEXT[lang];
   const [draft, setDraft] = useState(() => draftOf(group));
@@ -49,7 +51,7 @@ export function GroupEditorDialog({ group, kind, onClose }: { group?: Permission
     if (group) return updatePermissionGroup(group.id, updatePermissionGroupSchema.parse({ ...draft, expected_updated_at: group.updated_at }), key);
     return createPermissionGroup(createPermissionGroupSchema.parse({ ...draft, kind }), key);
   });
-  return <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) onClose(); }}><DialogContent className="flex max-h-screen flex-col break-keep" closeLabel={COPY.close}>
+  return <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) onClose(); }}><DialogContent className="flex max-h-screen flex-col break-keep" closeLabel={COPY.close} {...focusProps}>
     <DialogHeader className="shrink-0"><DialogTitle>{group ? COPY.editTitle(group.name) : COPY.personalCreate}</DialogTitle><DialogDescription>{COPY.kind[kind]}</DialogDescription></DialogHeader>
     <div className="min-h-0 overflow-y-auto"><GroupEditorFields draft={draft} onChange={setDraft} kind={kind} declared={declared} disabled={mutation.isPending} /></div>
     {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error, { lang }).message}</p> : null}
@@ -57,7 +59,7 @@ export function GroupEditorDialog({ group, kind, onClose }: { group?: Permission
   </DialogContent></Dialog>;
 }
 
-export function SharePermissionGroupDialog({ group, link, onClose }: { group: PermissionGroupItem; link: string; onClose: () => void }) {
+export function SharePermissionGroupDialog({ group, link, onClose, onOpenAutoFocus, ...focusProps }: GroupDialogFocusProps & { group: PermissionGroupItem; link: string; onClose: () => void }) {
   const lang = useHostLang();
   const COPY = PERMISSION_GROUP_TEXT[lang];
   const [query, setQuery] = useState('');
@@ -71,7 +73,12 @@ export function SharePermissionGroupDialog({ group, link, onClose }: { group: Pe
   const recipientLabel = (person: PermissionGroupItem['owner']) =>
     groupPersonLabel(person, names.get(person.actor_id) ?? COPY.nameUnavailable);
   const matches = (actors.actors ?? []).filter(actor => actor.actor_type !== 'system' && actor.id !== group.owner.actor_id && !people.some(person => person.actor_id === actor.id) && query.trim() && actor.display_name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  return <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) onClose(); }}><DialogContent className="break-keep" closeLabel={COPY.close} onOpenAutoFocus={event => { event.preventDefault(); searchRef.current?.focus(); }}>
+  return <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) onClose(); }}><DialogContent className="break-keep" closeLabel={COPY.close} {...focusProps} onOpenAutoFocus={event => {
+    onOpenAutoFocus?.(event);
+    if (event.defaultPrevented || mutation.isPending) return;
+    event.preventDefault();
+    searchRef.current?.focus();
+  }}>
     <DialogHeader><DialogTitle>{COPY.shareTitle(group.name)}</DialogTitle><DialogDescription>{COPY.shareNotice}</DialogDescription></DialogHeader>
     <fieldset disabled={mutation.isPending}><Label>{COPY.searchPeople}<SearchInput inputRef={searchRef} aria-label={COPY.searchPeople} value={query} onValueChange={setQuery} placeholder={COPY.search} /></Label></fieldset>
     {actors.isError ? <p role="alert">{COPY.peopleError}</p> : null}

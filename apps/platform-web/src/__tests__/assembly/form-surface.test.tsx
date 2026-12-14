@@ -126,12 +126,17 @@ describe('Permission request exit and draft lifecycle', () => {
     check?: () => Promise<void>;
     declared?: () => Promise<Response>;
     alreadyHeld?: () => boolean;
+    editableGroup?: boolean;
+    writeGroup?: (method: string, body: unknown) => Response | Promise<Response>;
   } = {}) {
     setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
     const fixed = testSession(['platform:view'], { user: { id: 'developer' } });
     const session = { adapter: testAdapter({ session: () => fixed }) };
     stubFetch(async (url, method, init) => {
       const { pathname } = new URL(url, window.location.origin);
+      if (options.writeGroup && method !== 'GET' && pathname.startsWith('/api/features/permission-groups')) {
+        return options.writeGroup(method, typeof init?.body === 'string' ? JSON.parse(init.body) : undefined);
+      }
       if (method === 'POST') return options.post?.(typeof init?.body === 'string' ? JSON.parse(init.body) : undefined) ?? json({}, 400);
       switch (pathname) {
         case '/api/features/me':
@@ -141,7 +146,9 @@ describe('Permission request exit and draft lifecycle', () => {
         case '/api/features/me/permissions/declared-capabilities':
           return options.declared?.() ?? json({ items: [] });
         case '/api/features/permission-groups':
-          return json({ items: [group] });
+          return json({ items: [options.editableGroup ? { ...group, can_edit: true } : group] });
+        case '/api/features/actors':
+          return json({ actors: [{ id: ID_A, display_name: 'Recipient', actor_type: 'human', role_level: 'user', email: '' }] });
         case `/api/features/permission-groups/${ID_A}`:
           await options.linkedGroup?.();
           return json(group);
@@ -340,6 +347,121 @@ describe('Permission request exit and draft lifecycle', () => {
     expect(dialog.isConnected).toBe(false);
     expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
   }
+
+  const groupActions = [
+    { openerName: createGroup, method: 'POST' },
+    { openerName: '«Workspace readers» 고치기', method: 'PATCH' },
+    { openerName: '«Workspace readers» 공유', method: 'PUT' },
+  ];
+
+  async function openCatalogDialog(openerName: string, options: Parameters<typeof mountRequest>[1] = {}) {
+    const user = userEvent.setup();
+    mountRequest('tab=history', { ...options, editableGroup: true });
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    const requestReason = reason();
+    fireEvent.change(requestReason, { target: { value: 'Request draft' } });
+    const opener = await screen.findByRole('button', { name: openerName });
+    await user.click(opener);
+    return { user, opener, requestReason, dialog: await screen.findByRole('dialog') };
+  }
+
+  async function restorePendingGroupDialog(dialog: HTMLElement) {
+    await expectHistoryWithoutGroupDialog(dialog);
+    await waitFor(() => expect(screen.getByRole('tab', { name: '내 권한 요청' })).toHaveFocus());
+    await act(async () => { window.history.forward(); });
+    const restored = await screen.findByRole('dialog');
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    return restored;
+  }
+
+  async function saveGroupDialog(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, method: string) {
+    const fields = within(dialog);
+    if (method === 'POST') {
+      fireEvent.change(fields.getByRole('textbox', { name: '이름' }), { target: { value: 'New group' } });
+      await user.click(fields.getByRole('checkbox', { name: '전체 읽기' }));
+    }
+    await user.click(fields.getByRole('button', { name: '저장' }));
+  }
+
+  it('keeps focus inside a restored Share while search is disabled and retains the rejected draft', async () => {
+    const save = deferred();
+    const writeGroup = vi.fn(async () => {
+      await save.promise;
+      return json({ code: 'internal.unexpected', message: 'Group save failed' }, 503);
+    });
+    const { user, dialog, requestReason } = await openCatalogDialog('«Workspace readers» 공유', { writeGroup });
+    const search = within(dialog).getByRole('searchbox', { name: '사람 이름으로 추가' });
+    expect(search).toHaveFocus();
+    await user.type(search, 'Recipient');
+    await user.click(await within(dialog).findByRole('button', { name: 'Recipient 추가' }));
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    try {
+      await waitFor(() => expect(writeGroup).toHaveBeenCalledExactlyOnceWith('PUT', { actor_ids: [ID_A] }));
+      const restored = await restorePendingGroupDialog(dialog);
+      expect(within(restored).getByRole('searchbox')).toBeDisabled();
+      expect(restored.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).toBeEnabled();
+    } finally {
+      await act(async () => { save.resolve(); });
+      await waitFor(() => expect(featureQueryClient.isMutating()).toBe(0));
+    }
+    const rejected = within(screen.getByRole('dialog'));
+    expect(await rejected.findByRole('alert')).toHaveTextContent('일시적 오류가 발생했습니다.');
+    expect(rejected.getByRole('button', { name: 'Recipient 공유 해제' })).toBeEnabled();
+    expect(requestReason).toHaveValue('Request draft');
+    expect(writeGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(groupActions)('keeps the request address after a restored $method succeeds', async ({ openerName, method }) => {
+    const save = deferred();
+    const writeGroup = vi.fn(async () => {
+      await save.promise;
+      return json({ ...group, can_edit: true });
+    });
+    const { user, dialog } = await openCatalogDialog(openerName, { writeGroup });
+    await saveGroupDialog(user, dialog, method);
+
+    let address: string;
+    let historyLength: number;
+    try {
+      await waitFor(() => expect(writeGroup).toHaveBeenCalledTimes(1));
+      const restored = await restorePendingGroupDialog(dialog);
+      // Put focus inside Share even on the C3.1 baseline to isolate close autofocus.
+      if (method === 'PUT') await user.click(within(restored).getByRole('textbox', { name: '링크' }));
+      address = window.location.href;
+      historyLength = window.history.length;
+    } finally {
+      await act(async () => { save.resolve(); });
+      await waitFor(() => expect(featureQueryClient.isMutating()).toBe(0));
+    }
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect(window.location.href).toBe(address);
+    expect(window.history.length).toBe(historyLength);
+    const panel = screen.getByRole('tabpanel', { name: '새 권한 요청' });
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(reason()).toHaveValue('Request draft');
+    expect(writeGroup).toHaveBeenCalledExactlyOnceWith(method, expect.any(Object));
+  });
+
+  it.each(groupActions)('returns focus to the $method opener on ordinary cancel', async ({ openerName }) => {
+    const writeGroup = vi.fn(() => json({}, 400));
+    const { user, opener, dialog } = await openCatalogDialog(openerName, { writeGroup });
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(writeGroup).not.toHaveBeenCalled();
+  });
+
+  it.each(groupActions)('returns focus to the $method opener on ordinary save', async ({ openerName, method }) => {
+    const writeGroup = vi.fn(() => json({ ...group, can_edit: true }));
+    const { user, opener, dialog } = await openCatalogDialog(openerName, { writeGroup });
+    await saveGroupDialog(user, dialog, method);
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(writeGroup).toHaveBeenCalledExactlyOnceWith(method, expect.any(Object));
+  });
 
   it('keeps autofocus inside the restored personal group dialog while pending and after failure', async () => {
     const save = deferred();
