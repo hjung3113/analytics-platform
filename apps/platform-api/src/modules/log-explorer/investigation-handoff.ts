@@ -23,18 +23,19 @@ import {
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import type { HandoffDeps, InvestigationDeps } from './deps.js';
-import { storedEvidence } from './domain/evidence.js';
+import { addEvidence, type EvidenceRef, storedEvidence } from './domain/evidence.js';
 import {
   type HandoffInput,
   hashMismatchOf,
   parseHandoff,
   selectStoredRefs,
 } from './domain/handoff.js';
-import type { InvestigationRow } from './repositories/investigation-write.js';
+import { EXPLORER_INVESTIGATE_PERMISSION } from './investigation-actions.js';
+import { type InvestigationRow, patchInvestigation } from './repositories/investigation-write.js';
 
 export const EXPLORER_HANDOFF_PERMISSION = 'explorer.handoff';
 export const EXPLORER_HANDOFF_MENU_PERMISSION = 'explorer:handoff';
-export const EXPLORER_HANDOFF_INPUT_KEYS = ['id', 'refs', 'target'] as const;
+export const EXPLORER_HANDOFF_INPUT_KEYS = ['id', 'refs', 'target', 'add'] as const;
 
 export { HANDOFF_SOURCE_TOTAL_MS } from './handoff-source.js';
 import { resolveHandoffRefs } from './handoff-source.js';
@@ -68,6 +69,13 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
       EXPLORER_HANDOFF_PERMISSION,
       await deps.checkService.checkCapability(actor, EXPLORER_HANDOFF_PERMISSION, { workspace_id: actor.workspace_id }, { tx }),
     ).allow;
+  const holdsInvestigate = async (actor: PlatformActor, tx: Tx) =>
+    applyAdminModuleBypass(
+      actor.role_level,
+      EXPLORER_INVESTIGATE_PERMISSION,
+      await deps.checkService.checkCapability(actor, EXPLORER_INVESTIGATE_PERMISSION, { workspace_id: actor.workspace_id }, { tx }),
+    ).allow;
+  const needsInvestigate = (input: Record<string, unknown> | undefined) => input?.add !== undefined;
   /** The selected receiver's own right, read from the raw input without throwing; an unknown or missing kind is `undefined`. */
   const holdsReceiver = async (actor: PlatformActor, tx: Tx, input: Record<string, unknown> | undefined) => {
     const target: unknown = input?.target;
@@ -94,16 +102,18 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
       );
     },
     spec: shared.base('evidenceHandoff', EXPLORER_HANDOFF_INPUT_KEYS, EXPLORER_HANDOFF_MENU_PERMISSION),
-    // Judged before an idempotency replay too, so the receiver's right is part of it: read from the raw input without throwing
-    // (an unknown or missing kind adds nothing; `validate` refuses it later). Only the selected receiver's right is required.
+    // Judged before an idempotency replay too, so `explorer.investigate` (when `add` is sent) and the receiver's right are
+    // part of it: read from the raw input without throwing (an unknown or missing kind adds nothing; `validate` refuses it later).
     authorize: async (actor, tx, input) => {
       if (!(await holdsHandoff(actor, tx))) return false;
+      if (needsInvestigate(input) && !(await holdsInvestigate(actor, tx))) return false;
       return (await holdsReceiver(actor, tx, input)) ?? true;
     },
-    // At commit (#3431) the two rights answer as they do inside `handle`: the explorer's own right lost is `forbidden`, the
-    // receiver's right lost is the receiver's refusal `target/forbidden`.
+    // At commit (#3431) the rights answer as they do inside `handle`: explorer rights lost are `forbidden`, the receiver's
+    // right lost is the receiver's refusal `target/forbidden`.
     authorizeAtCommit: async (actor, tx, input) => {
       if (!(await holdsHandoff(actor, tx))) return false;
+      if (needsInvestigate(input) && !(await holdsInvestigate(actor, tx))) return false;
       if ((await holdsReceiver(actor, tx, input)) === false) throw invalid({ path: ['target'], code: 'forbidden' });
       return true;
     },
@@ -118,9 +128,18 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
       const request: HandoffInput = parsed.value;
       const row = await shared.open(tx, actor, request.id);
 
-      const selected = selectStoredRefs(request.refs, storedEvidence(row.evidence));
-      if (!selected.ok) throw new MenuActionInvalidError(selected.errors);
-      const refs = selected.value;
+      let refs: EvidenceRef[];
+      let nextEvidence: EvidenceRef[] | null = null;
+      if (request.add) {
+        const added = addEvidence(storedEvidence(row.evidence), request.add);
+        if (!added.ok) throw invalid({ path: ['add'], code: added.code });
+        nextEvidence = added.evidence;
+        refs = [request.add];
+      } else {
+        const selected = selectStoredRefs(request.refs, storedEvidence(row.evidence));
+        if (!selected.ok) throw new MenuActionInvalidError(selected.errors);
+        refs = selected.value;
+      }
 
       // The receiver's right is a plain refusal before any Source work (the receiver judges it again inside).
       const target = request.target;
@@ -180,6 +199,19 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
         detail = { targetKind: 'knowledgeDraft', targetId: result.draftId, ...common, hashMismatchCount };
       }
 
+      let version = String(row.rowVersion);
+      if (nextEvidence) {
+        version = String(await patchInvestigation(tx, actor.workspace_id, row.id, { evidence: nextEvidence }));
+        await audit.record(tx, {
+          workspace_id: actor.workspace_id,
+          actor_id: actor.actor_id,
+          event_type: 'explorer.evidence.added',
+          subject_type: 'investigation',
+          subject_id: row.id,
+          summary: 'log investigation evidence added',
+          detail: { evidenceCount: nextEvidence.length, noteLength: 0 },
+        });
+      }
       await audit.record(tx, {
         workspace_id: actor.workspace_id,
         actor_id: actor.actor_id,
@@ -189,8 +221,8 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
         summary: 'log investigation evidence locations handed off',
         detail,
       });
-      // The investigation row is not modified: the version returned is the current one.
-      return { data, version: String(row.rowVersion) };
+      // When `add` is absent the investigation row is unchanged and the current version is returned; with `add` the bumped version is returned.
+      return { data, version };
     },
   };
 }

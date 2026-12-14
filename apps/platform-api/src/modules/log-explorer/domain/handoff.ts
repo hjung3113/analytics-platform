@@ -25,6 +25,7 @@ export interface HandoffInput {
   id: string;
   refs: RequestedRef[];
   target: HandoffTarget;
+  add?: RequestedRef;
 }
 
 type Parse<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
@@ -137,13 +138,45 @@ export function parseHandoffTarget(raw: unknown): Parse<HandoffTarget> {
   return fail([...TARGET, 'mode'], 'malformed');
 }
 
+function parseHandoffAdd(raw: unknown): Parse<RequestedRef | undefined> {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (!isRecord(raw)) return fail(['add'], 'malformed');
+  if ('note' in raw) return fail(['add', 'note'], 'malformed');
+  const one = parseEvidenceRef(raw);
+  if (!one.ok) {
+    return { ok: false, errors: one.errors.map((e) => ({ path: ['add', ...e.path.slice(1)], code: e.code })) };
+  }
+  return { ok: true, value: { fileRef: one.value.fileRef, line: one.value.line, fileSha256: one.value.fileSha256 } };
+}
+
 export function parseHandoff(input: Record<string, unknown>): Parse<HandoffInput> {
   const id = requiredUuid(input, 'id', []);
   const refs = parseHandoffRefs(input.refs);
   const target = parseHandoffTarget(input.target);
-  const errors = [id, refs, target].flatMap((p) => (p.ok ? [] : p.errors));
-  if (errors.length > 0 || !id.ok || !refs.ok || !target.ok) return { ok: false, errors };
-  return { ok: true, value: { id: id.value, refs: refs.value, target: target.value } };
+  const add = parseHandoffAdd(input.add);
+  const errors = [id, refs, target, add].flatMap((p) => (p.ok ? [] : p.errors));
+  if (add.ok && add.value !== undefined) {
+    const createDraft = !target.ok || (target.value.kind === 'knowledgeDraft' && target.value.mode === 'create');
+    const onlyRef = refs.ok && refs.value.length === 1 ? refs.value[0] : undefined;
+    const matchesSingleRef =
+      !refs.ok ||
+      (onlyRef !== undefined &&
+        sameLocation(onlyRef, add.value) &&
+        onlyRef.fileSha256 === add.value.fileSha256);
+    if (!createDraft || !matchesSingleRef) {
+      errors.push({ path: ['add'], code: 'malformed' });
+    }
+  }
+  if (errors.length > 0 || !id.ok || !refs.ok || !target.ok || !add.ok) return { ok: false, errors };
+  return {
+    ok: true,
+    value: {
+      id: id.value,
+      refs: refs.value,
+      target: target.value,
+      ...(add.value ? { add: add.value } : {}),
+    },
+  };
 }
 
 /**

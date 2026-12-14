@@ -94,6 +94,14 @@ export const logAnalysisMock: readonly AnyMockEndpoint[] = [
     if (!row.sampleSet || !['synthetic-ok', 'synthetic-absent'].includes(row.sampleSet.sourceOwner)) return { state: 'source_unavailable', refs: [] };
     const selected = params.ref;
     const evidence = selected ? row.evidence.filter(({ ref }) => ref.fileRef === selected.fileRef && ref.line === selected.line) : row.evidence;
+    if (selected && evidence.length === 0) {
+      const sampleFile = row.canInvestigate && row.status === 'open' && row.evidence.length < EVIDENCE_REFS_MAX
+        ? row.sampleSet.files.find(file => file.fileRef === selected.fileRef)
+        : undefined;
+      if (!sampleFile) return { state: 'ok', refs: [] };
+      const missing = row.sampleSet.sourceOwner === 'synthetic-absent' || selected.line > 1250 || !files.some(file => file.fileRef === selected.fileRef);
+      return { state: 'ok', refs: [{ fileRef: selected.fileRef, line: selected.line, status: missing ? 'unresolved' as const : 'ok' as const }] };
+    }
     const refs = evidence.map(({ ref }) => {
       const location = { fileRef: ref.fileRef, line: ref.line };
       const missing = row.sampleSet?.sourceOwner === 'synthetic-absent' || ref.line > 1250 || !files.some(file => file.fileRef === ref.fileRef);
@@ -123,19 +131,36 @@ const open = (id: string, actor: string) => { const row = owned(id, actor); if (
 const touch = (row: Investigation) => { row.version = String(Number(row.version) + 1); return { data: { version: row.version }, version: row.version }; };
 const version = ({ input, actor }: { input: { id: string }; actor: string }) => owned(input.id, actor)?.version ?? null;
 const refErrors = (input: { ref: EvidenceRef }) => Object.keys(input.ref).some(k => !['fileRef', 'line', 'fileSha256', 'note'].includes(k)) || !input.ref.fileRef || !Number.isInteger(input.ref.line) || input.ref.line < 1 || !/^[0-9a-f]{64}$/.test(input.ref.fileSha256) ? [{ path: ['ref'], code: 'malformed' }] : [];
+const handoffAddErrors = (add: HandoffRef | undefined, refs: HandoffRef[], target: { kind?: string; mode?: string } | undefined) => {
+  if (add === undefined) return [];
+  if (!add || typeof add !== 'object' || Array.isArray(add)) return [{ path: ['add'], code: 'malformed' }];
+  if ('note' in add) return [{ path: ['add', 'note'], code: 'malformed' }];
+  if (Object.keys(add).some(k => !['fileRef', 'line', 'fileSha256'].includes(k)) || !add.fileRef || !Number.isInteger(add.line) || add.line < 1 || !/^[0-9a-f]{64}$/.test(add.fileSha256)) {
+    return [{ path: ['add'], code: 'malformed' }];
+  }
+  const matchesRef = Array.isArray(refs) && refs.length === 1 && refs[0]!.fileRef === add.fileRef && refs[0]!.line === add.line && refs[0]!.fileSha256 === add.fileSha256;
+  if (target?.kind !== 'knowledgeDraft' || target.mode !== 'create' || !matchesRef) return [{ path: ['add'], code: 'malformed' }];
+  return [];
+};
 export const logAnalysisActionsMock: readonly AnyMockAction[] = [
   defineMockAction(investigationCreate, { handle: ({ input, actor }) => { const id = `14730000-0000-4000-8001-${String(++serial).padStart(12, '0')}`; const row: Investigation = input.origin === 'round' ? { id, title: input.title, origin: 'round', roundId: input.roundId, status: 'open', version: '1', createdAt: stamp, updatedAt: stamp, filters: {}, sampleSet: { sourceOwner: 'synthetic-ok', files }, sampleSetState: 'round', canInvestigate: true, handoff: HANDOFF_RIGHTS, evidence: [] } : { id, title: input.title, origin: 'standalone', roundId: null, status: 'open', version: '1', createdAt: stamp, updatedAt: stamp, filters: {}, sampleSet: input.sampleSet, sampleSetState: 'inline', canInvestigate: true, handoff: HANDOFF_RIGHTS, evidence: [] }; investigations.unshift({ actor, row }); return { data: { id, version: '1' }, version: null }; } }),
   defineMockAction(investigationUpdate, { version, handle: ({ input, actor }) => { const row = open(input.id, actor); if (input.title !== undefined) row.title = input.title; if (input.filters !== undefined) row.filters = structuredClone(input.filters); return touch(row); } }),
   defineMockAction(evidenceAdd, { version, validate: refErrors, handle: ({ input, actor }) => { const row = open(input.id, actor); if (row.evidence.length >= EVIDENCE_REFS_MAX) return invalid('too_many'); if (row.evidence.some(e => e.ref.fileRef === input.ref.fileRef && e.ref.line === input.ref.line)) return invalid('duplicate'); row.evidence.push({ ref: { ...input.ref }, state: { code: 'available' }, sourceAccess: 'unchecked' }); return touch(row); } }),
   defineMockAction(evidenceRemove, { version, handle: ({ input, actor }) => { const row = open(input.id, actor); const at = row.evidence.findIndex(e => e.ref.fileRef === input.ref.fileRef && e.ref.line === input.ref.line); if (at < 0) return invalid('not_found'); row.evidence.splice(at, 1); return touch(row); } }),
-  defineMockAction(evidenceHandoff, { version, validate: ({ refs, target }) => !Array.isArray(refs) || refs.length < 1 || refs.length > EVIDENCE_REFS_MAX ? [{ path: ['refs'], code: 'malformed' }] : !['round', 'knowledgeDraft'].includes(target?.kind) ? [{ path: ['target'], code: 'not_available' }] : [], handle: ({ input, actor }) => {
+  defineMockAction(evidenceHandoff, { version, validate: ({ refs, target, add }) => !Array.isArray(refs) || refs.length < 1 || refs.length > EVIDENCE_REFS_MAX ? [{ path: ['refs'], code: 'malformed' }] : !['round', 'knowledgeDraft'].includes(target?.kind) ? [{ path: ['target'], code: 'not_available' }] : handoffAddErrors(add, refs, target), handle: ({ input, actor }) => {
     const row = open(input.id, actor);
     if (input.target.kind === 'knowledgeDraft') {
       const target = input.target;
       if (!row.handoff.knowledgeDraft) return invalid('forbidden', ['target']);
+      if (input.add) {
+        if (!row.canInvestigate) return invalid('forbidden', ['add']);
+        if (row.evidence.some(e => e.ref.fileRef === input.add!.fileRef && e.ref.line === input.add!.line)) return invalid('duplicate', ['add']);
+        if (row.evidence.length >= EVIDENCE_REFS_MAX) return invalid('too_many', ['add']);
+      }
+      if (row.sampleSet?.sourceOwner === 'synthetic-revoked') return invalid('source_forbidden', ['refs']);
       for (const [i, ref] of input.refs.entries()) {
-        if (!row.evidence.some(e => pointerKey(e.ref) === pointerKey(ref))) return invalid('not_in_investigation', ['refs', String(i)]);
-        if (ref.line > 1250 || !files.some(f => f.fileRef === ref.fileRef)) return invalid('unresolved', ['refs', String(i)]);
+        if (!input.add && !row.evidence.some(e => pointerKey(e.ref) === pointerKey(ref))) return invalid('not_in_investigation', ['refs', String(i)]);
+        if (row.sampleSet?.sourceOwner === 'synthetic-absent' || ref.line > 1250 || !files.some(f => f.fileRef === ref.fileRef)) return invalid('unresolved', ['refs', String(i)]);
       }
       if (target.mode === 'create') {
         if (target.title.includes('[conflict]')) return invalid('conflict', ['expectedVersion']);
@@ -146,6 +171,10 @@ export const logAnalysisActionsMock: readonly AnyMockAction[] = [
         if (input.refs.length > 20) return invalid('too_many', ['refs']);
         const draftId = `14740000-0000-4000-8001-${String(++serial).padStart(12, '0')}`;
         drafts.unshift({ draftId, title: target.title, ownerLabel: 'softwareId' in target.owner ? 'MX-100 · 3.2' : 'MX-100', status: 'draft', evidenceCount: input.refs.length, version: '1', updatedAt: stamp, actor, pointers: new Set(input.refs.map(pointerKey)) });
+        if (input.add) {
+          row.evidence.push({ ref: { ...input.add }, state: { code: 'available' }, sourceAccess: 'unchecked' });
+          row.version = String(Number(row.version) + 1);
+        }
         return { data: { targetKind: 'knowledgeDraft' as const, targetId: draftId, handedOff: input.refs.length, draftVersion: '1' }, version: row.version };
       }
       const draft = drafts.find(d => d.actor === actor && d.draftId === target.draftId);

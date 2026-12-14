@@ -159,7 +159,7 @@ export const EXPLORER_MESSAGES = {
   writeLineUnavailable: { ko: '이 조사에서 초안을 작성할 권한이 없습니다.', en: 'You do not have permission to create a draft in this investigation.' },
   writeLineSourceUnavailable: { ko: '원본 연결을 확인할 수 없습니다.', en: 'Could not verify the Source connection.' },
   writeLineBasketFull: { ko: '근거 위치 바구니가 가득 찼습니다.', en: 'The evidence basket is full.' },
-  writeLineCancelRetained: { ko: '담은 줄을 빼지 못했습니다. 근거 위치 바구니를 확인해 주세요.', en: 'Could not remove the added line. Check the evidence basket.' },
+  writeLineBasketOnSave: { ko: '저장하면 이 줄도 근거 위치 바구니에 담깁니다.', en: 'Saving also adds this line to the evidence basket.' },
   roundModelChecking: { ko: '차수에 연결된 모델을 확인하고 있습니다.', en: 'Checking the model linked to this Round.' },
   roundModelSelected: { ko: '차수에 연결된 모델을 먼저 골랐습니다.', en: 'The model linked to this Round is selected.' },
   roundModelUnavailable: { ko: '차수에 연결된 모델을 확인할 수 없습니다. 모델을 골라 주세요.', en: 'Could not verify the model linked to this Round. Choose a model.' },
@@ -301,10 +301,6 @@ export const EXPLORER_MESSAGES = {
   knowledgeSubmitCreate: { ko: '새 초안으로 넘기기', en: 'Hand off to new draft' },
   dirtyCloseTitle: { ko: '작성 중인 내용이 사라집니다. 닫을까요?', en: 'Unsaved changes will be lost. Close anyway?' },
   dirtyCloseMessage: { ko: '닫으면 이 창에서 입력하거나 고른 내용이 사라집니다. 바구니에 담은 근거 위치는 그대로 남습니다.', en: 'Closing discards what you entered or selected here. Evidence locations stay in the basket.' },
-  dirtyCloseAddedMessage: { ko: '닫으면 이 창에서 입력하거나 고른 내용이 사라지고, 방금 담은 이 줄은 바구니에서 빠집니다.', en: 'Closing discards what you entered or selected here and removes the line just added from the basket.' },
-  provisionalAddLeaveMessage: { ko: '이 줄을 근거 위치 바구니에 담고 있습니다. 이동하면 이 줄은 바구니에서 빠집니다.', en: 'Adding this line to the evidence basket. Leaving removes this line from the basket.' },
-  provisionalAddedLeaveMessage: { ko: '이동하면 방금 담은 이 줄이 바구니에서 빠집니다.', en: 'Leaving removes the line just added from the basket.' },
-  provisionalRemoveLeaveMessage: { ko: '방금 담은 줄을 바구니에서 빼고 있습니다. 이동하면 정리 결과를 이 화면에서 확인할 수 없습니다.', en: 'Removing the newly added line from the basket. Leaving before it finishes hides the result on this screen.' },
   dirtyKeepEditing: { ko: '계속 작성', en: 'Keep editing' },
 } as const satisfies Record<string, Text>;
 

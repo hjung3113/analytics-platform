@@ -3,7 +3,7 @@ import { OutcomeView } from '@ap/components';
 import type { ActionResult, ApiResponse } from '@ap/contracts';
 import { formatListTime, useI18n, useMenuAction, useMessages, useUnsavedGuard } from '@ap/kernel';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DirtyConfirmation, FieldLabel, Input, Label, RadioGroup, RadioGroupItem, Skeleton, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea } from '@ap/ui';
-import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, handoffRoundModelEndpoint, isUuid, type HandoffResult, type Investigation } from '../endpoints';
+import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, handoffRoundModelEndpoint, isUuid, type EvidenceRef, type HandoffResult, type Investigation } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 import { HandoffOwnerFields, type HandoffOwner } from './HandoffOwnerFields';
 import { usePageKeys } from './pageKeys';
@@ -33,6 +33,10 @@ const REFS_ERROR_KEYS: Record<string, ExplorerMessageKey> = {
   source_unavailable: 'knowledgeSourceUnavailable',
   too_many: 'knowledgeTooMany',
 };
+const ADD_ERROR_KEYS: Record<string, ExplorerMessageKey> = {
+  too_many: 'writeLineBasketFull',
+  duplicate: 'investigationChangedReopen',
+};
 function fieldGuidance(field: Answer['fieldErrors'][number], mode: 'create' | 'append', ownerKind: HandoffOwner['ownerKind']): { control?: InvalidField; message: MessageRef } {
   const path = field.path.filter(part => part !== 'target').join('.');
   const control: InvalidField | undefined = path === 'title' || path === 'observation' ? path
@@ -44,18 +48,23 @@ function fieldGuidance(field: Answer['fieldErrors'][number], mode: 'create' | 'a
     const group = control === 'model' || control === 'software' ? 'owner' : control;
     return { control, message: msg(FIELD_MESSAGE_KEYS[group][field.code] ?? 'knowledgeCorrectInput') };
   }
+  if (field.path[0] === 'add') return { message: msg(ADD_ERROR_KEYS[field.code] ?? 'knowledgeCorrectInput') };
   return { message: msg(field.path[0] === 'refs' ? REFS_ERROR_KEYS[field.code] ?? 'knowledgeCorrectInput' : 'knowledgeCorrectInput') };
 }
 type AuthorityRefusal = 'none' | 'source' | 'handoff' | 'receiver';
 
-export function KnowledgeHandoffDialog({ investigation, entry, cancelling = false, sourceDenied = false, onSourceDenied, onDiscardLeave, onClose, onDone, onCloseAutoFocus }: { investigation: Investigation; entry?: 'held' | 'added'; cancelling?: boolean; sourceDenied?: boolean; onSourceDenied?: () => void; onDiscardLeave?: () => void; onClose: () => void; onDone: (message: MessageRef) => void; onCloseAutoFocus?: (event: Event) => void }) {
-  const lineDraft = entry !== undefined;
+export function KnowledgeHandoffDialog({ investigation, lineDraft, sourceDenied = false, onSourceDenied, onClose, onDone, onCloseAutoFocus }: { investigation: Investigation; lineDraft?: { ref: EvidenceRef; held: boolean }; sourceDenied?: boolean; onSourceDenied?: () => void; onClose: () => void; onDone: (message: MessageRef, version?: string | null) => void; onCloseAutoFocus?: (event: Event) => void }) {
+  const isLineDraft = lineDraft !== undefined;
+  const freshLine = lineDraft !== undefined && !lineDraft.held;
   const uid = useId();
   const t = useMessages(EXPLORER_MESSAGES);
   const { t: kt } = useI18n();
   const { drawer, focus } = usePageKeys();
   const send = useMenuAction(evidenceHandoff);
-  const selectedRef = lineDraft ? investigation.evidence[0]?.ref : undefined;
+  const selectedRef = lineDraft?.ref;
+  const targetEvidence: Investigation['evidence'] = lineDraft
+    ? [{ ref: lineDraft.ref, state: { code: 'available' }, sourceAccess: 'unchecked' }]
+    : investigation.evidence;
   const fromRound = investigation.origin === 'round';
   const [refusal, setRefusal] = useState<AuthorityRefusal>('none');
   const [modelDenied, setModelDenied] = useState(false);
@@ -75,7 +84,7 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
   }
   const sourceRefused = effectiveRefusal === 'source';
   const handoffOrReceiverRefused = effectiveRefusal === 'handoff' || effectiveRefusal === 'receiver';
-  const drafts = useSourceRead(handoffDraftsEndpoint, {}, !lineDraft && !handoffOrReceiverRefused);
+  const drafts = useSourceRead(handoffDraftsEndpoint, {}, !isLineDraft && !handoffOrReceiverRefused);
   const [mode, setMode] = useState<'create' | 'append'>('create');
   const [edited, setForm] = useState<HandoffOwner & { title: string; observation: string }>({ ownerKind: 'model', modelId: '', softwareId: '', title: '', observation: '' });
   const [modelPicked, setModelPicked] = useState(false);
@@ -92,20 +101,11 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
   const [conflict, setConflict] = useState(false);
   const [again, setAgain] = useState<null | (() => Promise<Answer>)>(null);
   const [retryMode, setRetryMode] = useState(mode);
-  const pending = busy || send.pending || cancelling;
+  const pending = busy || send.pending;
   const locked = pending || again !== null;
-  const closeBlocked = pending || (lineDraft && again !== null);
+  const closeBlocked = pending;
   const dirty = Boolean(edited.title || edited.observation || edited.modelId || edited.softwareId || draftId);
-  let discardOnLeave: (() => void) | undefined;
-  if (!closeBlocked) {
-    if (entry === 'added') discardOnLeave = onDiscardLeave ?? onClose;
-    else if (entry === 'held') discardOnLeave = onClose;
-  }
-  const closeMessageKey: ExplorerMessageKey = entry === 'added' ? 'dirtyCloseAddedMessage' : 'dirtyCloseMessage';
-  let leaveMessageKey: ExplorerMessageKey = closeMessageKey;
-  if (cancelling) leaveMessageKey = 'provisionalRemoveLeaveMessage';
-  else if (entry === 'added' && !dirty) leaveMessageKey = 'provisionalAddedLeaveMessage';
-  useUnsavedGuard(dirty || locked || entry === 'added', { leaves: { pageKeys: [drawer, focus] }, message: t(leaveMessageKey), onDiscard: discardOnLeave });
+  useUnsavedGuard(dirty || locked, { leaves: { pageKeys: [drawer, focus] }, message: t('dirtyCloseMessage') });
   useEffect(() => {
     if (sourceRefused) onSourceDenied?.();
   }, [sourceRefused, onSourceDenied]);
@@ -140,8 +140,8 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
   const selected = rows.find(row => row.draftId === draftId);
   const statuses = new Map(data?.refs.map(ref => [`${ref.fileRef}:${ref.line}`, ref.status]));
   // A missing status is never guessed eligible (including stale or incomplete check responses).
-  const eligible = data?.state === 'ok' ? investigation.evidence.filter(({ ref }) => { const status = statuses.get(`${ref.fileRef}:${ref.line}`); return status === 'ok' || status === 'hash_mismatch'; }) : [];
-  const excluded = investigation.evidence.length - eligible.length;
+  const eligible = data?.state === 'ok' ? targetEvidence.filter(({ ref }) => { const status = statuses.get(`${ref.fileRef}:${ref.line}`); return status === 'ok' || status === 'hash_mismatch'; }) : [];
+  const excluded = targetEvidence.length - eligible.length;
   const mismatched = eligible.filter(({ ref }) => statuses.get(`${ref.fileRef}:${ref.line}`) === 'hash_mismatch').length;
   const total = eligible.length + (mode === 'append' ? selected?.evidenceCount ?? 0 : 0);
   const certainCount = Math.max(eligible.length, mode === 'append' ? selected?.evidenceCount ?? 0 : 0);
@@ -178,7 +178,7 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
       const doneKey = submittedMode === 'create'
         ? (count === 1 ? 'knowledgeCreatedDoneOne' : 'knowledgeCreatedDone')
         : (count === 1 ? 'knowledgeAppendedDoneOne' : 'knowledgeAppendedDone');
-      onDone(msg(doneKey, { count }));
+      onDone(msg(doneKey, { count }), r.version);
       return;
     }
     if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) {
@@ -218,15 +218,18 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
   function confirm() {
     if (pending || (!again && (checkNotice || reason || conflict))) return;
     setBusy(true); setErrorRefs([]); setFieldErrors({});
-    const work = again ? again() : send.run({ id: investigation.id, refs: eligible.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, fileSha256: ref.fileSha256 })), target: mode === 'create'
+    const refs = eligible.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, fileSha256: ref.fileSha256 }));
+    const addPayload = freshLine && refs.length === 1 ? { add: refs[0]! } : {};
+    const work = again ? again() : send.run({ id: investigation.id, refs, ...addPayload, target: mode === 'create'
       ? { kind: 'knowledgeDraft', mode: 'create', owner: form.ownerKind === 'model' ? { modelId: form.modelId } : { softwareId: form.softwareId }, title: form.title.trim(), observation: form.observation.trim() }
       : { kind: 'knowledgeDraft', mode: 'append', draftId, draftExpectedVersion: selected?.version ?? '' } }, { expectedVersion: investigation.version });
     void work.then(r => settle(r, again ? retryMode : mode)).catch(() => { setBusy(false); setErrorRefs([msg('handoffFailed')]); });
   }
-  return <><Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent closeLabel={kt('close')} className="flex max-h-11/12 max-w-xl flex-col break-keep" onOpenAutoFocus={lineDraft ? event => { event.preventDefault(); observationRef.current?.focus(); } : undefined} onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (closeBlocked) event.preventDefault(); }} onInteractOutside={event => { if (closeBlocked) event.preventDefault(); }}>
+  return <><Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent closeLabel={kt('close')} className="flex max-h-11/12 max-w-xl flex-col break-keep" onOpenAutoFocus={isLineDraft ? event => { event.preventDefault(); observationRef.current?.focus(); } : undefined} onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (closeBlocked) event.preventDefault(); }} onInteractOutside={event => { if (closeBlocked) event.preventDefault(); }}>
     <DialogHeader><DialogTitle>{t('knowledgeDialogTitle')}</DialogTitle><DialogDescription>{t('handoffConfirmNotice')}</DialogDescription></DialogHeader>
     <form ref={formRef} className="contents" onSubmit={event => { event.preventDefault(); confirm(); }}>
     <div className="-m-1 grid min-h-0 gap-4 overflow-y-auto p-1">
+      {freshLine && <p className="text-xs text-text-secondary">{t('writeLineBasketOnSave')}</p>}
       <section className="grid gap-2 text-xs" aria-label={t('knowledgePrecheckAria')}>
         {check.loading && <div aria-label={t('knowledgeCheckingAria')} aria-busy="true"><Skeleton className="h-4" /></div>}
         {checkOutcomeAnswer && <div id={`${uid}-check-outcome`}><OutcomeView<unknown> compact response={checkOutcomeAnswer} onRetry={check.retry}>{() => null}</OutcomeView></div>}
@@ -234,14 +237,14 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
         {!check.loading && !checkNotice && !sourceError && !handoffOrReceiverRefused && <>
           <p className="font-semibold">{t('knowledgeCheckCounts', { eligible: eligible.length, excluded, mismatched })}</p>
           <p className="text-text-secondary">{t('knowledgeMismatchNote')}</p>
-          <details><summary className="cursor-pointer">{t(investigation.evidence.length === 1 ? 'knowledgeCheckDetailsOne' : 'knowledgeCheckDetails', { count: investigation.evidence.length })}</summary><ul className="mt-2 grid gap-2" aria-label={t('knowledgeCheckListAria')}>{investigation.evidence.map(({ ref }) => {
+          <details><summary className="cursor-pointer">{t(targetEvidence.length === 1 ? 'knowledgeCheckDetailsOne' : 'knowledgeCheckDetails', { count: targetEvidence.length })}</summary><ul className="mt-2 grid gap-2" aria-label={t('knowledgeCheckListAria')}>{targetEvidence.map(({ ref }) => {
             const status = statuses.get(`${ref.fileRef}:${ref.line}`) ?? 'unresolved';
             return <li key={`${ref.fileRef}:${ref.line}`} className="grid gap-1 border-b border-border-subtle pb-2"><div className="flex flex-wrap items-center gap-2"><span className="t-mono">{ref.fileRef}:{ref.line}</span><StatusBadge tone={status === 'unresolved' ? 'danger' : status === 'hash_mismatch' ? 'warning' : 'neutral'}>{t(status === 'unresolved' ? 'knowledgeStatusUnresolved' : status === 'hash_mismatch' ? 'knowledgeStatusMismatch' : 'knowledgeStatusOk')}</StatusBadge></div><p className="break-all t-mono">SHA-256 {ref.fileSha256}</p><p>{status === 'unresolved' ? t('knowledgeUnresolvedDetail') : status === 'hash_mismatch' ? t('knowledgeMismatchPreview', { note: ref.note ?? '' }) : ref.note ?? ''}</p></li>;
           })}</ul></details>
         </>}
       </section>
       <Tabs value={mode} onValueChange={next => { if (!locked) { setMode(next === 'append' ? 'append' : 'create'); setErrorRefs([]); setFieldErrors({}); } }}>
-        <TabsList aria-label={t('knowledgeTargetTabsAria')}><TabsTrigger value="create" disabled={locked}>{t('knowledgeTabCreate')}</TabsTrigger>{!lineDraft && <TabsTrigger value="append" disabled={locked}>{t('knowledgeTabAppend')}</TabsTrigger>}</TabsList>
+        <TabsList aria-label={t('knowledgeTargetTabsAria')}><TabsTrigger value="create" disabled={locked}>{t('knowledgeTabCreate')}</TabsTrigger>{!isLineDraft && <TabsTrigger value="append" disabled={locked}>{t('knowledgeTabAppend')}</TabsTrigger>}</TabsList>
         <TabsContent value="create" forceMount hidden={mode !== 'create'}><div className="grid gap-4 text-sm">
           <HandoffOwnerFields uid={uid} value={form} roundDefault={roundDefault} roundHint={roundHint} authorityRefused={handoffOrReceiverRefused} onModelForbidden={clearModelSelection} disabled={locked || mode !== 'create'} errors={{ model: fieldErrors.model ? t(fieldErrors.model.key, fieldErrors.model.params) : undefined, software: fieldErrors.software ? t(fieldErrors.software.key, fieldErrors.software.params) : undefined }} onChange={edit} />
           <div className="grid content-start gap-1.5"><FieldLabel htmlFor={`${uid}-title`} required>{t('knowledgeTitleLabel')}</FieldLabel><Input id={`${uid}-title`} required aria-required="true" aria-invalid={!!fieldErrors.title} aria-describedby={`${uid}-title-hint${fieldErrors.title ? ` ${uid}-title-error` : ''}`} maxLength={200} disabled={locked || mode !== 'create'} value={form.title} onChange={e => edit({ title: e.target.value })} placeholder={t('knowledgeTitlePlaceholder')} /><p id={`${uid}-title-hint`} className="sr-only">{t('knowledgeTitleHint')}</p>{fieldErrors.title && <p id={`${uid}-title-error`} className="text-xs text-text-danger-label">{t(fieldErrors.title.key, fieldErrors.title.params)}</p>}</div>
@@ -268,6 +271,6 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
     <DialogFooter><Button type="button" variant="ghost" disabled={closeBlocked} onClick={close}>{kt('cancel')}</Button><Button type="submit" disabled={pending || (!again && (!!checkNotice || !!reason || conflict))} aria-describedby={submitDescription}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
     </form>
   </DialogContent></Dialog>
-    <DirtyConfirmation open={asking} title={t('dirtyCloseTitle')} message={t(closeMessageKey)} confirmLabel={kt('close')} cancelLabel={t('dirtyKeepEditing')} onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />
+    <DirtyConfirmation open={asking} title={t('dirtyCloseTitle')} message={t('dirtyCloseMessage')} confirmLabel={kt('close')} cancelLabel={t('dirtyKeepEditing')} onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />
   </>;
 }

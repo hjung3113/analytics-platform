@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { computeAccessibleName, getRole } from 'dom-accessibility-api';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
-import { memoryStorage, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
+import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../../index';
@@ -35,7 +35,13 @@ const read = vi.fn<PlatformAdapter['menuQuery']>(async request => {
   if (request.endpoint === 'logExplorer.window') return ok({ ...base, rows: [ROW], truncated: false });
   if (request.endpoint === 'logExplorer.parsed') return ok({ ...base, extractedFields: { Module: 'Module 1' }, parserIn: 'source-b:1', parserOut: '{"module":"Module 1"}', truncated: false });
   if (request.endpoint === 'logExplorer.periods') return ok({ ...base, rows: [{ fileRef: 'source-b', startLine: 1, endLine: 10, state: 'period', incomplete: false, synthetic: true }], nextCursor: null });
-  if (request.endpoint === 'logExplorer.handoffCheck') return ok({ state: 'ok', refs: investigation.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, status: ref.line === 2 ? 'unresolved' : ref.fileRef === 'source-a' ? 'hash_mismatch' : 'ok' })) });
+  if (request.endpoint === 'logExplorer.handoffCheck') {
+    const selectedRef = (request.params as { ref?: { fileRef: string; line: number } }).ref;
+    if (selectedRef) {
+      return ok({ state: 'ok', refs: [{ fileRef: selectedRef.fileRef, line: selectedRef.line, status: selectedRef.line === 2 ? 'unresolved' : 'ok' }] });
+    }
+    return ok({ state: 'ok', refs: investigation.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, status: ref.line === 2 ? 'unresolved' : ref.fileRef === 'source-a' ? 'hash_mismatch' : 'ok' })) });
+  }
   if (request.endpoint === 'logExplorer.handoffRoundModel') return ok({ roundModel: null });
   if (request.endpoint === 'logExplorer.handoffDrafts') return ok({ rows: [{ draftId: '14740000-0000-4000-8000-000000000020', title: '초기화 이후 응답 지연 확인', ownerLabel: 'MX-100', status: 'draft', evidenceCount: 4, version: '1', updatedAt: '2026-11-08T00:45:00.000Z' }] });
   if (request.endpoint === 'logExplorer.handoffModels') return ok({ rows: [{ id: MODEL_ID, code: 'MX-100', name: '식각 설비', vendorName: 'Vendor', active: true }], total: 1 });
@@ -261,60 +267,34 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     assertNoHangulInTextOrAccessibleNames();
   });
 
-  it('shows accurate English leave-guard and dirty-close messages for provisional line adds and open drafts', async () => {
-    function MessageProbe() {
-      const request = useLeaveRequest();
-      const message = typeof request?.message === 'string' ? request.message : '';
-      return request?.via === 'history'
-        ? <>
-            <output data-testid="en-leave-message">{message}</output>
-            <button type="button" onClick={request.cancel}>Stay</button>
-          </>
-        : null;
+  it.each(['fresh', 'held'] as const)('shows the English basket-on-save note for a fresh line only and uses the standard dirty-close message (%s) (#4038 b)', async kind => {
+    if (kind === 'held') {
+      investigation = {
+        ...investigation,
+        evidence: [{ ref: { fileRef: 'source-b', line: 1, fileSha256: 'b'.repeat(64) }, state: { code: 'available' }, sourceAccess: 'unchecked' }],
+      };
     }
-    let releaseAdd: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
-    write.mockImplementationOnce(() => new Promise(resolve => { releaseAdd = resolve; }));
-    mountEn(<><LogExplorer params={{}} /><MessageProbe /></>);
+    mountEn(<LogExplorer params={{}} />);
     fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 details' }));
     const action = await screen.findByRole('button', { name: 'Write an observation about this line' }) as HTMLButtonElement;
     await waitFor(() => expect(action.disabled).toBe(false));
     fireEvent.click(action);
-    await waitFor(() => expect(releaseAdd).not.toBeNull());
 
-    window.history.back();
-    const pendingMessage = (await screen.findByTestId('en-leave-message')).textContent;
-    await waitFor(() => expect(new URLSearchParams(window.location.search).get('drawer')).toBe('record'));
-    assertNoHangulInTextOrAccessibleNames();
-    fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
-    expect(pendingMessage).toBe('Adding this line to the evidence basket. Leaving removes this line from the basket.');
-
-    await act(async () => {
-      investigation = { ...investigation, version: '2', evidence: [{ ref: { fileRef: 'source-b', line: 1, fileSha256: 'b'.repeat(64) }, state: { code: 'available' }, sourceAccess: 'unchecked' }] };
-      releaseAdd!({ outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'en-add' });
-    });
     const dialog = await screen.findByRole('dialog', { name: 'Hand off to knowledge draft' });
-    window.history.back();
-    const openCleanMessage = (await screen.findByTestId('en-leave-message')).textContent;
-    await waitFor(() => expect(new URLSearchParams(window.location.search).get('drawer')).toBe('record'));
+    if (kind === 'fresh') {
+      expect(within(dialog).getByText('Saving also adds this line to the evidence basket.')).toBeTruthy();
+    } else {
+      expect(within(dialog).queryByText('Saving also adds this line to the evidence basket.')).toBeNull();
+    }
     assertNoHangulInTextOrAccessibleNames();
-    fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
-    expect(openCleanMessage).toBe('Leaving removes the line just added from the basket.');
 
     fireEvent.change(within(dialog).getByLabelText(/^Observation/), { target: { value: 'Observed delay' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     const confirm = await screen.findByRole('alertdialog', { name: 'Unsaved changes will be lost. Close anyway?' });
-    expect(within(confirm).getByText('Closing discards what you entered or selected here and removes the line just added from the basket.')).toBeTruthy();
+    expect(within(confirm).getByText('Closing discards what you entered or selected here. Evidence locations stay in the basket.')).toBeTruthy();
     assertNoHangulInTextOrAccessibleNames();
-
-    let releaseRemove: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
-    write.mockImplementationOnce(() => new Promise(resolve => { releaseRemove = resolve; }));
     fireEvent.click(within(confirm).getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(releaseRemove).not.toBeNull());
-    window.history.back();
-    const removingMessage = (await screen.findByTestId('en-leave-message')).textContent;
-    await waitFor(() => expect(new URLSearchParams(window.location.search).get('drawer')).toBe('record'));
-    assertNoHangulInTextOrAccessibleNames();
-    fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
-    expect(removingMessage).toBe('Removing the newly added line from the basket. Leaving before it finishes hides the result on this screen.');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Hand off to knowledge draft' })).toBeNull());
+    expect(write).not.toHaveBeenCalled();
   });
 });

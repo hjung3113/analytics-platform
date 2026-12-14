@@ -51,13 +51,13 @@ export type HandoffRef = Pick<EvidenceRef, 'fileRef' | 'line' | 'fileSha256'>;
 export type HandoffTarget = { kind: 'round'; roundId: string }
   | { kind: 'knowledgeDraft'; mode: 'create'; owner: { modelId: string } | { softwareId: string }; title: string; observation: string }
   | { kind: 'knowledgeDraft'; mode: 'append'; draftId: string; draftExpectedVersion: string };
-export type HandoffInput = { id: string; refs: HandoffRef[]; target: HandoffTarget };
+export type HandoffInput = { id: string; refs: HandoffRef[]; target: HandoffTarget; add?: HandoffRef };
 export type HandoffResult = { targetKind: 'round'; targetId: string; handedOff: number; alreadyAttached: number; byStatus: { match: number; hash_mismatch: number; unresolved: number } }
   | { targetKind: 'knowledgeDraft'; targetId: string; handedOff: number; draftVersion: string };
 export const evidenceHandoff = defineAction<HandoffInput, HandoffResult>({
   id: 'logExplorer.evidenceHandoff',
   menuId: 'log-explorer',
-  inputKeys: { id: true, refs: true, target: true },
+  inputKeys: { id: true, refs: true, target: true, add: true },
   permission: HANDOFF_PERMISSION,
   requiresScope: false,
   concurrency: 'version',

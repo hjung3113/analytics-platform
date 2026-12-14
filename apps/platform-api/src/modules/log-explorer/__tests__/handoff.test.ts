@@ -18,11 +18,25 @@ const codes = (input: Record<string, unknown>) => {
 const base = { id: ID, refs: [ref(1)], target: { kind: 'round', roundId: OTHER } };
 
 describe('parseHandoff', () => {
-  it('parses each target kind', () => {
+  it('parses each target kind and optional add for create knowledgeDraft', () => {
     expect(parseHandoff(base)).toMatchObject({ ok: true, value: { target: { kind: 'round', roundId: OTHER } } });
     expect(parseHandoff({ ...base, target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, title: 't', observation: 'o' } }).ok).toBe(true);
     expect(parseHandoff({ ...base, target: { kind: 'knowledgeDraft', mode: 'create', owner: { softwareId: OTHER }, title: 't', observation: 'o' } }).ok).toBe(true);
     expect(parseHandoff({ ...base, target: { kind: 'knowledgeDraft', mode: 'append', draftId: OTHER, draftExpectedVersion: '3' } }).ok).toBe(true);
+    expect(parseHandoff({
+      id: ID,
+      refs: [ref(1)],
+      add: ref(1),
+      target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, title: 't', observation: 'o' },
+    })).toEqual({
+      ok: true,
+      value: {
+        id: ID,
+        refs: [ref(1)],
+        add: ref(1),
+        target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, title: 't', observation: 'o' },
+      },
+    });
   });
 
   it.each([
@@ -43,6 +57,14 @@ describe('parseHandoff', () => {
     ['a create without a title', { ...base, target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, observation: 'o' } }, ['target.title:required']],
     ['an append without a version', { ...base, target: { kind: 'knowledgeDraft', mode: 'append', draftId: OTHER } }, ['target.draftExpectedVersion:required']],
     ['an unknown mode', { ...base, target: { kind: 'knowledgeDraft', mode: 'x' } }, ['target.mode:malformed']],
+    ['add as null', { ...base, add: null, target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, title: 't', observation: 'o' } }, ['add:malformed']],
+    ['add with a note', { ...base, add: ref(1, { note: 'x' }), target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, title: 't', observation: 'o' } }, ['add.note:malformed']],
+    ['add with a body key', { ...base, add: ref(1, { text: 'x' }), target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, title: 't', observation: 'o' } }, ['add.text:malformed']],
+    ['add on a round target', { ...base, add: ref(1) }, ['add:malformed']],
+    ['add on an append target', { ...base, add: ref(1), target: { kind: 'knowledgeDraft', mode: 'append', draftId: OTHER, draftExpectedVersion: '3' } }, ['add:malformed']],
+    ['add with multiple refs', { id: ID, refs: [ref(1), ref(2)], add: ref(1), target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, title: 't', observation: 'o' } }, ['add:malformed']],
+    ['add with a non-matching ref location', { id: ID, refs: [ref(2)], add: ref(1), target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, title: 't', observation: 'o' } }, ['add:malformed']],
+    ['add with a non-matching ref hash', { id: ID, refs: [ref(1, { fileSha256: H('b') })], add: ref(1), target: { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: OTHER }, title: 't', observation: 'o' } }, ['add:malformed']],
   ])('refuses %s', (_label, input, expected) => {
     expect(codes(input as Record<string, unknown>)).toEqual(expected);
   });

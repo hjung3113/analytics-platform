@@ -85,7 +85,7 @@ export const samples: Record<string, readonly Sample[]> = {
     ...(['evidenceAdd', 'evidenceRemove'] as const).map((name): Sample =>
       [name, { id: a, ref: evidenceRef }, {}, [['explorer.investigation', a]]]),
     ['evidenceHandoff', { id: a, target: { kind: 'round', roundId: b }, refs: [evidenceRef] }, { targetKind: 'round', targetId: c }, [['explorer.investigation', a], ['explorer.round', b], ['explorer.round', c]]],
-    ['evidenceHandoff', { id: a, target: { kind: 'knowledgeDraft', draftId: b, owner: { modelId: c, softwareId: d } } }, { targetKind: 'knowledgeDraft', targetId: e }, [['explorer.investigation', a], ['knowledge.model', c], ['knowledge.software', d], ['explorer.draft', b], ['explorer.draft', e]]],
+    ['evidenceHandoff', { id: a, add: evidenceRef, target: { kind: 'knowledgeDraft', draftId: b, owner: { modelId: c, softwareId: d } } }, { targetKind: 'knowledgeDraft', targetId: e }, [['explorer.investigation', a], ['knowledge.model', c], ['knowledge.software', d], ['explorer.draft', b], ['explorer.draft', e]]],
   ],
   logKnowledge: [
     ...['vendor', 'process', 'model', 'software'].flatMap((kind): Sample[] => {

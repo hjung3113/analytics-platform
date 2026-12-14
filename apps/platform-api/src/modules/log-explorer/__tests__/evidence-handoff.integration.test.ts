@@ -970,4 +970,104 @@ describe.skipIf(!runIntegration)('log explorer evidence handoff (#1474 X-h)', ()
       expect((await sql("select 1 from core.audit_log where subject_id = $1 and event_type like 'lifecycle.%'", [roundId])).rows).toEqual([]);
     });
   });
+
+  describe('atomic add on knowledge draft create (#4038 b)', () => {
+    it('adds the line and creates the draft in one transaction, bumps version, writes both audits and replays once', async () => {
+      const s = await seed([]);
+      const line = REF(15);
+      const key = randomUUID();
+      const input = { id: s.id, refs: [line], add: line, target: toNewDraft({ title: `${TAG} atomic add` }) };
+      const first = await act('evidenceHandoff', input, { expectedVersion: s.version, key });
+      expect(first.outcome, JSON.stringify(first)).toBe('ok');
+      expect(first.version).toBe(String(Number(s.version) + 1));
+      const row = await inv(s.id);
+      expect(String(row.row_version)).toBe(first.version);
+      expect(row.evidence).toEqual([line]);
+      expect((await allAudit(s.id)).map((a) => a.event_type)).toEqual([
+        'explorer.investigation.created',
+        'explorer.evidence.added',
+        'explorer.evidence_handed_off',
+      ]);
+      const replay = await act('evidenceHandoff', input, { expectedVersion: s.version, key });
+      expect(replay).toMatchObject({ outcome: 'ok', replayed: true, version: first.version, data: first.data });
+      expect((await inv(s.id)).evidence).toEqual([line]);
+      expect(await revisions(first.data.targetId as string)).toHaveLength(1);
+    });
+
+    it('rolls back the added line, version bump and audits on receiver refusal, Source refusal, unresolved line, duplicate and stale version', async () => {
+      const s = await seed([REF(16)]);
+      const before = await inv(s.id);
+      const auditsBefore = await allAudit(s.id);
+      const draftsBefore = await draftCount();
+
+      const receiverRefused = await act('evidenceHandoff', { id: s.id, refs: [REF(17)], add: REF(17), target: toNewDraft({ owner: { modelId: randomUUID() } }) }, { expectedVersion: s.version });
+      expect(receiverRefused.outcome).toBe('invalid');
+
+      const unresolved = await act('evidenceHandoff', { id: s.id, refs: [REF(99)], add: REF(99), target: toNewDraft() }, { expectedVersion: s.version });
+      expect(unresolved.outcome).toBe('invalid');
+      expect(fe(unresolved)).toEqual(['refs.0:unresolved']);
+
+      const noSourceRes = await act('evidenceHandoff', { id: s.id, refs: [REF(17)], add: REF(17), target: toNewDraft() }, { server: noSource, expectedVersion: s.version });
+      expect(noSourceRes.outcome).toBe('invalid');
+      expect(fe(noSourceRes)).toEqual(['refs:source_unavailable']);
+
+      const duplicate = await act('evidenceHandoff', { id: s.id, refs: [REF(16)], add: REF(16), target: toNewDraft() }, { expectedVersion: s.version });
+      expect(duplicate.outcome).toBe('invalid');
+      expect(fe(duplicate)).toEqual(['add:duplicate']);
+
+      const conflict = await act('evidenceHandoff', { id: s.id, refs: [REF(17)], add: REF(17), target: toNewDraft() }, { expectedVersion: '1' });
+      expect(conflict.outcome).toBe('conflict');
+
+      expect(await inv(s.id)).toEqual(before);
+      expect(await allAudit(s.id)).toEqual(auditsBefore);
+      expect(await draftCount()).toBe(draftsBefore);
+    });
+
+    it('requires explorer.investigate (including token scope) for add and checks unstored candidates in handoffCheck', async () => {
+      const s = await seed([]);
+      const line = REF(18);
+      const prefix = randomUUID().replace(/-/g, '').slice(0, 8);
+      const value = `ap_${prefix}_${Buffer.from(randomUUID() + randomUUID()).toString('base64url').slice(0, 43)}`;
+      const tokenId = (
+        await sql(
+          `insert into core.api_tokens (workspace_id, actor_id, kind, name, prefix, secret_hash, scopes, created_by) values ($1,$2,'personal','raw',$3,$4,$5,$2) returning id`,
+          [WORKSPACE_ID, holder.id, prefix, hashToken(value), ['explorer.handoff', 'knowledge.draft.create']],
+        )
+      ).rows[0].id as string;
+      tokenIds.push(tokenId);
+
+      const deniedAction = await app.inject({
+        method: 'POST',
+        url: '/api/v1/menu-action',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${value}` },
+        payload: JSON.stringify({
+          action: 'logExplorer.evidenceHandoff',
+          context: {},
+          input: { id: s.id, refs: [line], add: line, target: toNewDraft() },
+          idempotencyKey: randomUUID(),
+          expectedVersion: s.version,
+        }),
+      });
+      expect(deniedAction.statusCode === 403 || deniedAction.json<Answer>().outcome === 'forbidden', deniedAction.body).toBe(true);
+      expect((await inv(s.id)).evidence).toEqual([]);
+
+      const checkNoInvestigate = await app.inject({
+        method: 'POST',
+        url: '/api/v1/menu-query',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${value}` },
+        payload: JSON.stringify({ endpoint: 'logExplorer.handoffCheck', context: {}, params: { investigationId: s.id, ref: { fileRef: FILE_A, line: 18 } } }),
+      });
+      expect(checkNoInvestigate.statusCode, checkNoInvestigate.body).toBe(200);
+      expect(checkNoInvestigate.json<Answer>().data).toEqual({ state: 'ok', refs: [] });
+
+      const checkWithInvestigate = await app.inject({
+        method: 'POST',
+        url: '/api/v1/menu-query',
+        headers: { 'content-type': 'application/json', ...cookieHeader(holder.cookie) },
+        payload: JSON.stringify({ endpoint: 'logExplorer.handoffCheck', context: {}, params: { investigationId: s.id, ref: { fileRef: FILE_A, line: 18 } } }),
+      });
+      expect(checkWithInvestigate.statusCode, checkWithInvestigate.body).toBe(200);
+      expect(checkWithInvestigate.json<Answer>().data).toEqual({ state: 'ok', refs: [{ fileRef: FILE_A, line: 18, status: 'ok' }] });
+    });
+  });
 });

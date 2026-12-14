@@ -5,6 +5,7 @@ import cookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { currentAuthContext } from '../../../lib/auth-context.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { installAuthStore, installTokenGate } from '../../api-tokens/gate.js';
 import type { ApiTokenService } from '../../api-tokens/service.js';
@@ -80,6 +81,10 @@ async function buildHarness(options: HarnessOptions) {
     actorExists: true,
     roleLevel: 'developer' as PlatformActor['role_level'],
     holdsHandoff: true,
+    holdsInvestigate: true,
+    tokenScopes: ['explorer.handoff', 'explorer.investigate'] as string[],
+    investigationStatus: 'open' as 'open' | 'archived',
+    evidenceCount: 2,
     sourceAllowed: true,
     roundVisible: true,
     roundOwnerModelId: MODEL_ID as string | null,
@@ -87,6 +92,7 @@ async function buildHarness(options: HarnessOptions) {
     modelVisible: true,
     modelActive: true,
     investigationExists: true,
+    sourceStatus: 'ok' as 'ok' | 'source_absent',
   };
 
   let deferSourceOnce = Boolean(options.deferSource);
@@ -103,9 +109,12 @@ async function buildHarness(options: HarnessOptions) {
   vi.mocked(getOwned).mockImplementation(async () => {
     notePort('getOwned');
     if (!state.investigationExists) return null;
+    const evidence = state.evidenceCount === 2
+      ? STORED_REFS
+      : Array.from({ length: state.evidenceCount }, (_, i) => ({ fileRef: FILE_REF, line: i + 1, fileSha256: HASH }));
     return (options.origin === 'round'
-      ? { id: INVESTIGATION_ID, workspaceId: WORKSPACE, ownerActorId: ACTOR_ID, origin: 'round', roundId: ROUND_ID, sampleSet: null, evidence: STORED_REFS }
-      : { id: INVESTIGATION_ID, workspaceId: WORKSPACE, ownerActorId: ACTOR_ID, origin: 'standalone', roundId: null, sampleSet: SAMPLE_SET, evidence: STORED_REFS }
+      ? { id: INVESTIGATION_ID, workspaceId: WORKSPACE, ownerActorId: ACTOR_ID, status: state.investigationStatus, origin: 'round', roundId: ROUND_ID, sampleSet: null, evidence }
+      : { id: INVESTIGATION_ID, workspaceId: WORKSPACE, ownerActorId: ACTOR_ID, status: state.investigationStatus, origin: 'standalone', roundId: null, sampleSet: SAMPLE_SET, evidence }
     ) as unknown as NonNullable<Awaited<ReturnType<typeof getOwned>>>;
   });
 
@@ -117,10 +126,15 @@ async function buildHarness(options: HarnessOptions) {
   };
 
   const checkService = {
-    checkCapability: vi.fn(async (actor: PlatformActor) => {
+    checkCapability: vi.fn(async (actor: PlatformActor, capability: string) => {
       notePort('checkService.checkCapability');
+      const auth = currentAuthContext();
+      if (auth.kind === 'token' && !auth.scopes.includes(capability)) {
+        return { allow: false, reason: 'token_scope', requestable: null };
+      }
       if (actor.role_level === 'user') return { allow: false, reason: 'role_excluded', requestable: null };
-      return state.holdsHandoff
+      const held = capability === 'explorer.investigate' ? state.holdsInvestigate : state.holdsHandoff;
+      return held
         ? { allow: true, via: 'direct_grant' }
         : { allow: false, reason: 'no_grant', requestable: null };
     }),
@@ -161,6 +175,7 @@ async function buildHarness(options: HarnessOptions) {
         deferSourceOnce = false;
         await sourceGate.promise;
       }
+      if (state.sourceStatus === 'source_absent') return { status: 'source_absent' as const };
       return { status: 'ok' as const, rows: [], truncated: false };
     }),
   };
@@ -231,7 +246,7 @@ async function buildHarness(options: HarnessOptions) {
   const tokenService = {
     authenticate: async (value: string) =>
       value === 'tok-secret' && state.tokenActive
-        ? { ok: true as const, tokenId: TOKEN_ID, actorId: ACTOR_ID, workspaceId: WORKSPACE, roleLevel: state.roleLevel, scopes: ['explorer.handoff'], actor: actorRecord() }
+        ? { ok: true as const, tokenId: TOKEN_ID, actorId: ACTOR_ID, workspaceId: WORKSPACE, roleLevel: state.roleLevel, scopes: state.tokenScopes, actor: actorRecord() }
         : { ok: false as const, reason: 'revoked' as const, prefix: 'tok' },
     isActive: async (id: string) => id === TOKEN_ID && state.tokenActive,
     recordAuthFailure: async () => undefined,
@@ -253,7 +268,7 @@ async function buildHarness(options: HarnessOptions) {
   await app.ready();
   activeApp = app;
 
-  const sendCheck = (auth: 'cookie' | 'token', scope: 'basket' | 'ref') =>
+  const sendCheck = (auth: 'cookie' | 'token', scope: 'basket' | 'ref' | 'candidate' | { fileRef: string; line: number }) =>
     app.inject({
       method: 'POST',
       url: '/api/v1/menu-query',
@@ -266,7 +281,13 @@ async function buildHarness(options: HarnessOptions) {
         context: {},
         params: {
           investigationId: INVESTIGATION_ID,
-          ...(scope === 'ref' ? { ref: { fileRef: FILE_REF, line: 1 } } : {}),
+          ...(scope === 'ref'
+            ? { ref: { fileRef: FILE_REF, line: 1 } }
+            : scope === 'candidate'
+              ? { ref: { fileRef: FILE_REF, line: 105 } }
+              : typeof scope === 'object'
+                ? { ref: scope }
+                : {}),
         },
       },
     });
@@ -432,6 +453,69 @@ describe('handoffCheck final delivery decision over HTTP (#4038 C1)', () => {
       expect(h.getModel).not.toHaveBeenCalled();
       expect(h.canIntake).not.toHaveBeenCalled();
       expect(h.getRoundSourceBinding).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('candidate ref check and explorer.investigate final delivery verdict (#4038 b)', () => {
+    it.each([
+      ['standalone', 'cookie', 'ok'],
+      ['standalone', 'token', 'source_absent'],
+      ['round', 'cookie', 'ok'],
+      ['round', 'token', 'source_absent'],
+    ] as const)('%s (%s, source=%s): accepts an unstored sample-set line as a candidate (ok or unresolved only)', async (origin, auth, sourceStatus) => {
+      const h = await buildHarness({ origin });
+      h.state.sourceStatus = sourceStatus;
+      const res = await h.sendCheck(auth, 'candidate');
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        outcome: 'ok',
+        data: { state: 'ok', refs: [{ fileRef: FILE_REF, line: 105, status: sourceStatus === 'ok' ? 'ok' : 'unresolved' }] },
+      });
+      expect(h.portsCalledAfterDecision).toEqual([]);
+      expect(h.db.transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['missing explorer.investigate grant', 'cookie' as const, 'candidate' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.holdsInvestigate = false; }],
+      ['token without explorer.investigate scope', 'token' as const, 'candidate' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.tokenScopes = ['explorer.handoff']; }],
+      ['archived investigation', 'cookie' as const, 'candidate' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.investigationStatus = 'archived'; }],
+      ['basket at cap', 'cookie' as const, 'candidate' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.evidenceCount = 100; }],
+      ['file outside sample set', 'cookie' as const, { fileRef: 'outside.log', line: 9 }, () => undefined],
+    ])('returns no ref result without calling Source when %s', async (_label, auth, scope, mutate) => {
+      const h = await buildHarness({ origin: 'standalone' });
+      mutate(h.state);
+      const res = await h.sendCheck(auth, scope);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ outcome: 'ok', data: { state: 'ok', refs: [] } });
+      expect(h.sourceReadPort.getWindow).not.toHaveBeenCalled();
+      expect(h.portsCalledAfterDecision).toEqual([]);
+    });
+
+    it.each([
+      ['standalone', 'cookie'],
+      ['standalone', 'token'],
+      ['round', 'cookie'],
+      ['round', 'token'],
+    ] as const)('%s (%s): revoking explorer.investigate during Source refuses candidate delivery without leaking ref', async (origin, auth) => {
+      const h = await buildHarness({ origin, deferSource: true });
+      const pending = h.sendCheck(auth, 'candidate');
+      await h.waitForSource();
+      h.state.holdsInvestigate = false;
+      h.releaseSource();
+      const res = await pending;
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ outcome: 'forbidden', data: null });
+      expect(JSON.stringify(res.json())).not.toContain(FILE_REF);
+      expect(h.portsCalledAfterDecision).toEqual([]);
+    });
+
+    it('still checks a stored ref when explorer.investigate is not held', async () => {
+      const h = await buildHarness({ origin: 'standalone' });
+      h.state.holdsInvestigate = false;
+      h.state.tokenScopes = ['explorer.handoff'];
+      const res = await h.sendCheck('token', 'ref');
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ outcome: 'ok', data: { state: 'ok', refs: [{ fileRef: FILE_REF, line: 1, status: 'ok' }] } });
     });
   });
 });

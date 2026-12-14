@@ -15,10 +15,12 @@ export interface HandoffDeliveryInput {
   actor: PlatformActor;
   sourceOwner: string;
   roundId: string | null;
+  requireInvestigate?: boolean;
   signal?: AbortSignal | undefined;
   sessionActive?: (() => Promise<boolean>) | undefined;
   currentActor: (tx: Tx, actor: PlatformActor) => Promise<PlatformActor | null>;
   canHandoff: (actor: PlatformActor, tx: Tx) => Promise<boolean>;
+  canInvestigate?: ((actor: PlatformActor, tx: Tx) => Promise<boolean>) | undefined;
   tokenIsActive?: HandoffDeps['tokenIsActive'] | undefined;
   sourceOwnerAccess: HandoffDeps['sourceOwnerAccess'];
   lifecycleRead: InvestigationDeps['lifecycleRead'];
@@ -43,6 +45,9 @@ export async function decideHandoffDelivery(input: HandoffDeliveryInput): Promis
     }
     const freshActor = await input.currentActor(tx, input.actor);
     if (!freshActor || !(await input.canHandoff(freshActor, tx))) return { kind: 'forbidden' };
+    if (input.requireInvestigate && (!input.canInvestigate || !(await input.canInvestigate(freshActor, tx)))) {
+      return { kind: 'forbidden' };
+    }
     if (input.roundId) {
       const currentRound = await input.lifecycleRead.getRoundSampleSet(tx, freshActor.workspace_id, input.roundId, viewerOf(freshActor));
       if (!currentRound) return { kind: 'source_unavailable' };

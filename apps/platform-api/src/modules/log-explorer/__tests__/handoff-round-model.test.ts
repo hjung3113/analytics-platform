@@ -90,13 +90,13 @@ describe('handoffRoundModel projection (#4038 C1)', () => {
   });
 });
 
-describe('handoffCheck for one stored line (#4038)', () => {
-  it.each(['stored', 'missing'] as const)('checks a %s location without reading other stored evidence or roundModel', async state => {
+describe('handoffCheck for one stored or candidate line (#4038)', () => {
+  it.each(['stored', 'candidate', 'outside-sample'] as const)('checks a %s location without reading other stored evidence or roundModel', async state => {
     const chosen = { fileRef: 'synthetic', line: 1, fileSha256: 'a'.repeat(64) };
     const sample = { ...sampleSet, files: [{ fileRef: chosen.fileRef, sha256: chosen.fileSha256, order: 1 }] };
     vi.mocked(holdsMenuPermission).mockResolvedValue(true);
-    vi.mocked(getOwned).mockResolvedValue({ origin: 'standalone', evidence: [chosen, { ...chosen, line: 2 }], sampleSet: sample } as NonNullable<Awaited<ReturnType<typeof getOwned>>>);
-    vi.mocked(resolveHandoffRefs).mockResolvedValueOnce(state === 'stored' ? [true] : []);
+    vi.mocked(getOwned).mockResolvedValue({ status: 'open', origin: 'standalone', evidence: [chosen, { ...chosen, line: 2 }], sampleSet: sample } as NonNullable<Awaited<ReturnType<typeof getOwned>>>);
+    vi.mocked(resolveHandoffRefs).mockResolvedValueOnce(state === 'outside-sample' ? [] : [true]);
     const db = fakeDb();
     const deps = {
       db,
@@ -109,10 +109,22 @@ describe('handoffCheck for one stored line (#4038)', () => {
     } as unknown as InvestigationDeps;
     const endpoint = defined(handoffEndpoints(deps).find(item => item.spec.id === 'logExplorer.handoffCheck'));
     const actor = { actor_id: 'actor', workspace_id: 'workspace', role_level: 'developer' } as const;
-    const ref = { fileRef: chosen.fileRef, line: state === 'stored' ? chosen.line : 3 };
+    const ref = state === 'stored'
+      ? { fileRef: chosen.fileRef, line: chosen.line }
+      : state === 'candidate'
+        ? { fileRef: chosen.fileRef, line: 3 }
+        : { fileRef: 'other-file', line: 3 };
+    const expectedRef = state === 'stored'
+      ? [chosen]
+      : state === 'candidate'
+        ? [{ fileRef: chosen.fileRef, line: 3, fileSha256: chosen.fileSha256 }]
+        : [];
     const result = await endpoint.handle({ actor, params: { investigationId, ref }, scopes: [], context: {}, sessionVersion: async () => 'test', correlationId: 'test' });
-    expect(resolveHandoffRefs).toHaveBeenLastCalledWith(deps.handoff, actor, sample.sourceOwner, state === 'stored' ? [chosen] : [], undefined, undefined, undefined);
-    expect(result.data).toEqual({ state: 'ok', refs: state === 'stored' ? [{ fileRef: chosen.fileRef, line: chosen.line, status: 'ok' }] : [] });
+    expect(resolveHandoffRefs).toHaveBeenLastCalledWith(deps.handoff, actor, sample.sourceOwner, expectedRef, undefined, undefined, undefined);
+    expect(result.data).toEqual({
+      state: 'ok',
+      refs: state === 'outside-sample' ? [] : [{ fileRef: ref.fileRef, line: ref.line, status: 'ok' }],
+    });
     expect(result.data).not.toHaveProperty('roundModel');
     expect(db.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });

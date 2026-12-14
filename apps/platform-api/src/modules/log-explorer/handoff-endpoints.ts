@@ -1,16 +1,18 @@
 // Dialog reads: pointers and receiver-owned projections only. No Source body, persistence or audit.
 import type { SourceSampleSet } from '@ap/contract-schemas';
+import type { Tx } from '../../db/tx.js';
 import { isUuid } from '../../lib/input/fields.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import type { EndpointResult } from '../menu-dispatch/handler-results.js';
 import { markTypedHandler, MenuActionInvalidError, type EndpointHandlerArgs, type MenuEndpointDeclaration, type ParamsJudgment, type UntypedEndpointResult } from '../menu-dispatch/types.js';
 import { currentPlatformActor, holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { InvestigationDeps } from './deps.js';
-import { EVIDENCE_MAX, parseEvidenceKey, sameLocation, storedEvidence } from './domain/evidence.js';
+import { EVIDENCE_MAX, type EvidenceRef, parseEvidenceKey, sameLocation, storedEvidence } from './domain/evidence.js';
 import { hashMismatchOf } from './domain/handoff.js';
 import { parseDetailParams } from './domain/investigation-params.js';
 import { decideHandoffDelivery } from './handoff-delivery.js';
 import { resolveHandoffRefs } from './handoff-source.js';
+import { EXPLORER_INVESTIGATE_PERMISSION } from './investigation-actions.js';
 import { EXPLORER_HANDOFF_MENU_PERMISSION, EXPLORER_HANDOFF_PERMISSION } from './investigation-handoff.js';
 import { INVESTIGATION_MENU_ID } from './menu.js';
 import { getOwned } from './repositories/investigation-read.js';
@@ -36,6 +38,8 @@ export function handoffEndpoints(deps: InvestigationDeps): MenuEndpointDeclarati
   const currentActor = handoff.currentActor ?? currentPlatformActor;
   const canHandoff: MenuEndpointDeclaration['authorize'] = (actor, tx) =>
     holdsMenuPermission(deps.checkService, actor, EXPLORER_HANDOFF_PERMISSION, tx ? { tx } : {});
+  const canInvestigate = (actor: PlatformActor, tx?: Tx) =>
+    holdsMenuPermission(deps.checkService, actor, EXPLORER_INVESTIGATE_PERMISSION, tx ? { tx } : {});
   const declare = (name: string, paramKeys: string[], judge: Judge, run: (actor: PlatformActor, params: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>): MenuEndpointDeclaration => ({
     spec: { id: `logExplorer.${name}`, menuId: INVESTIGATION_MENU_ID, paramKeys, permission: EXPLORER_HANDOFF_MENU_PERMISSION, requiresScope: false, context: {}, mergeTimeDomain: false },
     authorize: canHandoff,
@@ -69,7 +73,26 @@ export function handoffEndpoints(deps: InvestigationDeps): MenuEndpointDeclarati
       if (stored.length > EVIDENCE_MAX) return { outcome: 'ok', data: unavailable };
       const match = params.ref === undefined ? null : parseEvidenceKey(params.ref);
       if (match && !match.ok) return { outcome: 'ok', data: unavailable };
-      const refs = match ? stored.filter(ref => sameLocation(ref, match.value)) : stored;
+      let refs: EvidenceRef[];
+      let isCandidate = false;
+      if (match) {
+        const held = stored.filter(ref => sameLocation(ref, match.value));
+        if (held.length > 0) {
+          refs = held;
+        } else {
+          const sampleFile = row.status === 'open' && stored.length < EVIDENCE_MAX
+            ? sample.files.find(file => file.fileRef === match.value.fileRef)
+            : undefined;
+          if (sampleFile && (await canInvestigate(actor))) {
+            refs = [{ fileRef: match.value.fileRef, line: match.value.line, fileSha256: sampleFile.sha256 }];
+            isCandidate = true;
+          } else {
+            refs = [];
+          }
+        }
+      } else {
+        refs = stored;
+      }
       let resolved: boolean[];
       try {
         // All database reads finish before Source work; no transaction is held while awaiting it.
@@ -93,10 +116,12 @@ export function handoffEndpoints(deps: InvestigationDeps): MenuEndpointDeclarati
         actor,
         sourceOwner: sample.sourceOwner,
         roundId,
+        requireInvestigate: isCandidate,
         signal,
         sessionActive,
         currentActor,
         canHandoff: (who, tx) => canHandoff(who, tx),
+        canInvestigate: (who, tx) => canInvestigate(who, tx),
         tokenIsActive: handoff.tokenIsActive,
         sourceOwnerAccess: handoff.sourceOwnerAccess,
         lifecycleRead: deps.lifecycleRead,
