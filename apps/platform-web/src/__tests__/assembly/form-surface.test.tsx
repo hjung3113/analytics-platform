@@ -98,7 +98,7 @@ describe('Permission request exit and draft lifecycle', () => {
     stubFetch(async () => json({}));
     window.history.replaceState(null, '', '/permission-requests');
     render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => fixed })} registry={registry} equipmentAxes={EQUIPMENT_AXES}><TestRoutes /></PlatformProvider></I18nProvider>);
-    await screen.findByRole('heading', { name: '새 권한 요청' }, { timeout: 60_000 });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' }, { timeout: 60_000 });
     cleanup();
     setFeatureApi(null);
     vi.unstubAllGlobals();

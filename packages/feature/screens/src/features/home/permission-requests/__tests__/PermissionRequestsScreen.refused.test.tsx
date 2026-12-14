@@ -60,29 +60,30 @@ afterEach(() => {
   configureApiClient({ basePath: '' });
 });
 
-function mount(props: { initialManagedSystemId?: string; returnTo?: string } = {}) {
+async function mountHistory() {
   const seam = { canLink: () => false, Link: () => null, notifyError: vi.fn(), notifySuccess: vi.fn() } satisfies HostSeam;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><HostSeamProvider value={seam}><PermissionRequestsScreen {...props} /></HostSeamProvider></QueryClientProvider>);
-  return { user: userEvent.setup() };
+  render(<QueryClientProvider client={client}><HostSeamProvider value={seam}><PermissionRequestsScreen /></HostSeamProvider></QueryClientProvider>);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('tab', { name: '내 권한 요청' }));
+  return { user };
 }
 
 describe('rejected request', () => {
   it('shows the reviewer reason on the newest rows and asks no detail for other rows', async () => {
     listRows = [row(idOf(1), 'pending'), row(idOf(2), 'approved'), row(idOf(3), 'rejected')];
-    mount();
+    await mountHistory();
     expect(await screen.findByText(`거절 사유: ${REASON}`)).toBeInTheDocument();
     expect(detailUrls).toEqual([`/api/features/permission-requests/${idOf(3)}`]);
   });
 
   it('lets a sixth refusal reveal its reason on demand and offers a retry when the read fails', async () => {
     listRows = Array.from({ length: 6 }, (_, i) => row(idOf(10 + i), 'rejected'));
-    mount();
+    const { user } = await mountHistory();
     await waitFor(() => expect(screen.getAllByText(`거절 사유: ${REASON}`)).toHaveLength(5));
     expect(detailUrls).toHaveLength(5);
     let calls = 0;
     detailFor = id => (++calls === 1 ? new Response('boom', { status: 500 }) : detailBody(id, decision('rejected', REASON)));
-    const { user } = { user: userEvent.setup() };
     await user.click(screen.getByRole('button', { name: /^거절 사유 보기/ }));
     await user.click(await screen.findByRole('button', { name: /^사유 다시 불러오기/ }));
     await waitFor(() => expect(screen.getAllByText(`거절 사유: ${REASON}`)).toHaveLength(6));
@@ -93,7 +94,7 @@ describe('explicitly denied request', () => {
   it('says it was denied by policy and shows no reason', async () => {
     listRows = [row(idOf(6), 'rejected')];
     detailFor = id => detailBody(id, decision('denied', null));
-    mount();
+    await mountHistory();
     expect(await screen.findByText(/관리자가 명시적으로 거부했습니다/)).toBeInTheDocument();
     expect(screen.queryByText(/거절 사유/)).toBeNull();
   });
@@ -102,7 +103,7 @@ describe('explicitly denied request', () => {
 describe('requests that are not refused', () => {
   it('read no refusal detail', async () => {
     listRows = [row(idOf(1), 'pending'), row(idOf(2), 'approved')];
-    mount();
+    await mountHistory();
     await screen.findByText(`approved 사유 ${idOf(2).slice(-4)}`);
     expect(detailUrls).toEqual([]);
   });

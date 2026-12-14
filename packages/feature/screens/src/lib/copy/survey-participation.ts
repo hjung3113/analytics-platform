@@ -41,6 +41,11 @@ export const SURVEY_PARTICIPATION_COPY = {
   viewAllHome: '설문 참여에서 모두 보기',
 } as const;
 
+export const SURVEY_MANAGEMENT_ACTION_TEXT = {
+  ko: SURVEY_PARTICIPATION_COPY.manage,
+  en: 'Survey management',
+} as const;
+
 export function respondentIdentityNotice(identityProtected: boolean): string {
   return identityProtected
     ? SURVEY_PARTICIPATION_COPY.identityProtected

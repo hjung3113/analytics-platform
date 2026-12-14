@@ -32,7 +32,7 @@ import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { permissionRequestStatusText } from '../../../lib/copy/enum-labels';
 import { HOME_PERMISSION_TEXT } from '../../../lib/copy/home';
-import { PERMISSION_REQUESTS_PAGE_TEXT } from '../../../lib/copy/permission-requests';
+import { PERMISSION_REQUEST_FLOW_COPY, PERMISSION_REQUESTS_PAGE_TEXT } from '../../../lib/copy/permission-requests';
 import {
   GRANT_SCOPE_TEXT,
   type PermissionScopeTargetKind,
@@ -66,6 +66,7 @@ import {
   GROUPED_SELECTION_MESSAGES,
   GroupedSelectionList,
   Label,
+  ListTabs,
   Select,
   SelectContent,
   SelectGroup,
@@ -104,11 +105,22 @@ type PermissionRequestsProps = {
 export function PermissionRequestsScreen(props: PermissionRequestsProps = {}): React.ReactElement {
   const lang = useHostLang();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
+  const [tab, setTab] = React.useState('request');
+  const id = React.useId();
+  const request = { value: 'request', label: COPY.newRequest, id: `${id}-request-tab`, controlsId: `${id}-request-panel` };
+  const history = { value: 'history', label: HOME_PERMISSION_TEXT[lang].title, id: `${id}-history-tab`, controlsId: `${id}-history-panel` };
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
-      <NewRequestForm key={JSON.stringify([props.permissionGroup, props.initialCapability, props.initialManagedSystemId, props.returnTo])} {...props} />
-      <MyRequests />
+      <ListTabs className="break-keep" ariaLabel={PERMISSION_REQUEST_FLOW_COPY[lang].request} activeTab={tab} onTabChange={setTab} tabs={[request, history]} />
+      <div id={request.controlsId} role="tabpanel" aria-labelledby={request.id} hidden={tab !== request.value}>
+        <NewRequestForm
+          key={JSON.stringify([props.permissionGroup, props.initialCapability, props.initialManagedSystemId, props.returnTo])}
+          labelledBy={request.id}
+          {...props}
+        />
+      </div>
+      <MyRequests id={history.controlsId} labelledBy={history.id} hidden={tab !== history.value} />
     </div>
   );
 }
@@ -123,7 +135,7 @@ function useManagedSystemsQuery() {
   });
 }
 
-function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo }: PermissionRequestsProps): React.ReactElement {
+function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo, labelledBy }: PermissionRequestsProps & { labelledBy: string }): React.ReactElement {
   const { notifySuccess, lang = 'ko' } = useHostSeam();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const scopeCopy = GRANT_SCOPE_TEXT[lang];
@@ -346,9 +358,6 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
 
   const header = (
     <>
-      <h2 id="permission-request-new-title" className="text-base font-semibold text-text-primary">
-        {COPY.newRequest}
-      </h2>
       <PermissionGroupCatalog selected={origin?.id ?? null} followLink={selection === null}
         selectionVersion={selectionVersion} requestable={requestable} openerSystemId={initialSystem?.id}
         {...(sentManagedSystemId ? { managedSystemId: sentManagedSystemId } : {})} {...(permissionGroup ? { linkId: permissionGroup } : {})} {...(groupLink ? { groupLink } : {})}
@@ -602,18 +611,18 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   );
 
   return (
-    <section aria-labelledby="permission-request-new-title">
-      <form {...surface.formProps}>
+    <>
+      <form {...surface.formProps} aria-labelledby={labelledBy}>
         <FormLayout header={header} actions={actions} summary={summary}>
           {isScope ? <>{scopeFields}{reasonField}</> : capabilityField}
         </FormLayout>
       </form>
       {surface.confirmation}
-    </section>
+    </>
   );
 }
 
-function MyRequests(): React.ReactElement {
+function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string; hidden: boolean }): React.ReactElement {
   const { notifyError, notifySuccess, lang = 'ko' } = useHostSeam();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const homeCopy = HOME_PERMISSION_TEXT[lang];
@@ -630,11 +639,11 @@ function MyRequests(): React.ReactElement {
   // The newest few refused rows read their reviewer reason up front; older ones reveal it on demand (one small read per row).
   const refusedEager = new Set((list.data?.requests ?? []).filter(row => row.status === 'rejected').slice(0, REFUSAL_REASON_ROWS).map(row => row.id));
   const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
-  // Where focus goes after the next commit: the confirm's 취소, a row's 요청 철회 (else the heading), or the row.
+  // Where focus goes after the next commit: the confirm's 취소, a row's 요청 철회, the row, or the panel if the row is gone.
   const [focusTarget, setFocusTarget] = React.useState<
     { kind: 'cancel' } | { kind: 'withdraw' | 'row'; id: string } | null
   >(null);
-  const headingRef = React.useRef<HTMLHeadingElement>(null);
+  const panelRef = React.useRef<HTMLElement>(null);
   const rowRefs = React.useRef(new Map<string, HTMLLIElement>());
   const withdrawRefs = React.useRef(new Map<string, HTMLButtonElement>());
   const cancelRef = React.useRef<HTMLButtonElement>(null);
@@ -645,7 +654,7 @@ function MyRequests(): React.ReactElement {
     if (focusTarget.kind === 'cancel') cancelRef.current?.focus();
     else {
       const map = focusTarget.kind === 'row' ? rowRefs.current : withdrawRefs.current;
-      (map.get(focusTarget.id) ?? headingRef.current)?.focus();
+      (map.get(focusTarget.id) ?? panelRef.current)?.focus();
     }
   }, [focusTarget]);
 
@@ -687,15 +696,7 @@ function MyRequests(): React.ReactElement {
   };
 
   return (
-    <section aria-labelledby="permission-request-mine-title" className="flex flex-col gap-3">
-      <h2
-        ref={headingRef}
-        tabIndex={-1}
-        id="permission-request-mine-title"
-        className="text-base font-semibold text-text-primary"
-      >
-        {homeCopy.title}
-      </h2>
+    <section ref={panelRef} id={id} role="tabpanel" aria-labelledby={labelledBy} tabIndex={0} hidden={hidden}>
       {list.isPending ? (
         <output className="flex flex-col gap-2" aria-label={homeCopy.loading}>
           {SKELETON_KEYS.map((k) => (

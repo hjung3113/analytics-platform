@@ -182,6 +182,7 @@ it('hydrates all open batch revisions when the 50-row history splits a batch and
     throw new Error(url);
   }));
   mount(<PermissionRequestsScreen />);
+  await userEvent.click(screen.getByRole('tab', { name: '내 권한 요청' }));
   fireEvent.change(await screen.findByLabelText('추가 정보'), { target: { value: '답변입니다' } });
   fireEvent.click(screen.getByRole('button', { name: '추가 정보 보내기' }));
   await waitFor(() => expect(posts).toHaveLength(1));
@@ -210,6 +211,7 @@ it('keeps requester batch members separate with per-row withdrawal and answers o
     throw new Error(url);
   }));
   mount(<PermissionRequestsScreen />);
+  await userEvent.click(screen.getByRole('tab', { name: '내 권한 요청' }));
   const answers = await screen.findAllByLabelText('추가 정보');
   expect(answers).toHaveLength(2);
   expect(screen.getAllByRole('button', { name: /요청 철회:/ })).toHaveLength(2);

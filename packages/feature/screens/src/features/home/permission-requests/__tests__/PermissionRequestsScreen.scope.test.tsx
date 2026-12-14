@@ -191,6 +191,7 @@ describe('내 권한 요청 — Site·공정 rows', () => {
     ];
     const { seam, user } = mount();
 
+    await user.click(screen.getByRole('tab', { name: '내 권한 요청' }));
     const roomRow = (await screen.findByText('Site SITE-A · 공정 RA2')).closest('li');
     const siteRow = screen.getByText('Site SITE-B 전체').closest('li');
     if (!roomRow || !siteRow) throw new Error('rows missing');
@@ -209,7 +210,7 @@ describe('내 권한 요청 — Site·공정 rows', () => {
 
 it.each(['Site 전체 (이후 추가되는 공정 포함)', 'Site·공정'])('uses the standard form for %s', async (kind) => {
   const { user } = mount();
-  const form = screen.getByRole('region', { name: '새 권한 요청' });
+  const form = screen.getByRole('tabpanel', { name: '새 권한 요청' });
   await choose(user, '요청 대상', kind);
 
   expect(form.querySelector('[data-form-layout-summary]')).not.toBeInTheDocument();

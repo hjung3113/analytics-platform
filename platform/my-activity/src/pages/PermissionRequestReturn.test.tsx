@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
@@ -54,6 +55,7 @@ async function openRequests(status: string, intent: string | null, permissions?:
   });
   mountAt(switchableAdapter('user-a', permissions).adapter, '/permission-requests');
   // The page body mounts lazily; under CI load the default 1 s wait is too short (traps.md).
+  await userEvent.click(await screen.findByRole('tab', { name: '내 권한 요청' }, LAZY_MOUNT_WAIT));
   return within((await screen.findByText('Need access', {}, LAZY_MOUNT_WAIT)).closest('li')!);
 }
 
