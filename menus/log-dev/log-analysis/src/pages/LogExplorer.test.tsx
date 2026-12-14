@@ -1636,6 +1636,153 @@ describe('first-use investigation drafts (#4038)', () => {
     fireEvent.click(screen.getByRole('button', { name: '근거 위치 바구니 · 100' }));
     expect(await screen.findByText('담은 근거 위치 100/100')).toBeTruthy();
   });
+
+  it.each(['empty', 'held', 'add-failed'] as const)(
+    'returns focus to «이 줄로 관찰 사실 쓰기» after direct action (%s)',
+    async mode => {
+      if (mode === 'held') investigation.evidence = [entry(line)];
+      let releaseAdd: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+      if (mode === 'empty' || mode === 'add-failed') {
+        write.mockImplementationOnce(() => new Promise(resolve => { releaseAdd = resolve; }));
+      }
+      if (mode === 'empty') {
+        write.mockImplementationOnce(async () => {
+          investigation = { ...investigation, version: '3', evidence: [] };
+          return { outcome: 'ok', data: { version: '3' }, version: '3', fieldErrors: [], replayed: false, correlationId: 'remove-focus-return' };
+        });
+      }
+      mount();
+      const action = await lineAction() as HTMLButtonElement;
+      await waitFor(() => expect(action.disabled).toBe(false));
+      action.focus();
+      expect(document.activeElement).toBe(action);
+      fireEvent.click(action);
+
+      if (mode === 'empty' || mode === 'add-failed') {
+        await waitFor(() => expect(releaseAdd).not.toBeNull());
+        expect(action.disabled).toBe(true);
+        // Real browsers blur a focused button when it becomes disabled, moving activeElement to document.body (jsdom keeps focus on disabled buttons).
+        const sink = document.createElement('button');
+        document.body.append(sink);
+        sink.focus();
+        sink.remove();
+        expect(document.activeElement).toBe(document.body);
+        await act(async () => {
+          if (mode === 'empty') {
+            investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+            releaseAdd!({ outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'add-focus-return' });
+          } else {
+            releaseAdd!({ outcome: 'error', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'add-focus-fail' });
+          }
+        });
+      }
+
+      if (mode === 'add-failed') {
+        expect(await screen.findByText('근거 위치를 담지 못했습니다.')).toBeTruthy();
+        await waitFor(() => expect(action.disabled).toBe(false));
+        await waitFor(() => expect(document.activeElement).toBe(action));
+        return;
+      }
+
+      const dialog = await draft();
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText(/관찰 사실/)));
+      fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(action));
+    },
+  );
+
+  it.each([
+    ['pending-add', '이 줄을 근거 위치 바구니에 담고 있습니다. 이동하면 이 줄은 바구니에서 빠집니다.'],
+    ['open-added-clean', '이동하면 방금 담은 이 줄이 바구니에서 빠집니다.'],
+    ['open-added-dirty', '닫으면 이 창에서 입력하거나 고른 내용이 사라지고, 방금 담은 이 줄은 바구니에서 빠집니다.'],
+    ['cancelling-added', '방금 담은 줄을 바구니에서 빼고 있습니다. 이동하면 정리 결과를 이 화면에서 확인할 수 없습니다.'],
+    ['open-held-dirty', '닫으면 이 창에서 입력하거나 고른 내용이 사라집니다. 바구니에 담은 근거 위치는 그대로 남습니다.'],
+  ] as const)('reports the truthful leave-guard message for %s', async (phase, expectedMessage) => {
+    function MessageProbe() {
+      const request = useLeaveRequest();
+      const message = typeof request?.message === 'string' ? request.message : '';
+      return request?.via === 'history'
+        ? <>
+            <output data-testid="leave-message">{message}</output>
+            <button type="button" data-testid="stay-here" onClick={request.cancel}>머무르기</button>
+          </>
+        : null;
+    }
+    if (phase === 'open-held-dirty') investigation.evidence = [entry(line)];
+    let releaseAdd: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    let releaseRemove: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    if (phase === 'pending-add') {
+      write.mockImplementationOnce(() => new Promise(resolve => { releaseAdd = resolve; }));
+    } else if (phase !== 'open-held-dirty') {
+      write.mockImplementationOnce(async () => {
+        investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+        return { outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: `add-${phase}` };
+      });
+      if (phase === 'cancelling-added') {
+        write.mockImplementationOnce(() => new Promise(resolve => { releaseRemove = resolve; }));
+      }
+    }
+    mount(<><LogExplorer params={{}} /><MessageProbe /></>);
+    const action = await lineAction() as HTMLButtonElement;
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('drawer')).toBe('record'));
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+
+    if (phase === 'pending-add') {
+      await waitFor(() => expect(releaseAdd).not.toBeNull());
+    } else {
+      const dialog = await draft();
+      if (phase === 'open-added-dirty' || phase === 'open-held-dirty') {
+        fireEvent.change(within(dialog).getByLabelText(/관찰 사실/), { target: { value: '합성 관찰' } });
+      }
+      if (phase === 'cancelling-added') {
+        fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+        await waitFor(() => expect(releaseRemove).not.toBeNull());
+      }
+    }
+
+    window.history.back();
+    const messageEl = await screen.findByTestId('leave-message');
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('drawer')).toBe('record'));
+    const actual = messageEl.textContent;
+    fireEvent.click(screen.getByTestId('stay-here'));
+    expect(actual).toBe(expectedMessage);
+  });
+
+  it.each([
+    ['added', '닫으면 이 창에서 입력하거나 고른 내용이 사라지고, 방금 담은 이 줄은 바구니에서 빠집니다.'],
+    ['held', '닫으면 이 창에서 입력하거나 고른 내용이 사라집니다. 바구니에 담은 근거 위치는 그대로 남습니다.'],
+  ] as const)('matches the open-draft dirty-close confirmation message to what happens to the line (%s)', async (entryKind, expectedMessage) => {
+    if (entryKind === 'held') {
+      investigation.evidence = [entry(line)];
+    } else {
+      write
+        .mockImplementationOnce(async () => {
+          investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+          return { outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'add-dirty-close' };
+        })
+        .mockImplementationOnce(async () => {
+          investigation = { ...investigation, version: '3', evidence: [] };
+          return { outcome: 'ok', data: { version: '3' }, version: '3', fieldErrors: [], replayed: false, correlationId: 'remove-dirty-close' };
+        });
+    }
+    mount();
+    const action = await lineAction() as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    action.focus();
+    fireEvent.click(action);
+    const dialog = await draft();
+    fireEvent.change(within(dialog).getByLabelText(/관찰 사실/), { target: { value: '합성 관찰' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+    const confirm = await screen.findByRole('alertdialog', { name: '작성 중인 내용이 사라집니다. 닫을까요?' });
+    expect(within(confirm).getByText(expectedMessage)).toBeTruthy();
+    fireEvent.click(within(confirm).getByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(action));
+    const expectedBasket = entryKind === 'held' ? '근거 위치 바구니 · 1' : '근거 위치 바구니 · 0';
+    expect(await screen.findByRole('button', { name: expectedBasket })).toBeTruthy();
+  });
 });
 
 describe('knowledge draft handoff (#1474c, confirmed A)', () => {

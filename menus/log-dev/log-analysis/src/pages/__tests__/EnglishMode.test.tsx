@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { computeAccessibleName, getRole } from 'dom-accessibility-api';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
-import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { memoryStorage, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../../index';
@@ -258,5 +258,62 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     expect(await screen.findByText('Enter an investigation title.')).toBeTruthy();
     expect(screen.queryByText('조사 이름을 입력하세요.')).toBeNull();
     assertNoHangulInTextOrAccessibleNames();
+  });
+
+  it('shows accurate English leave-guard and dirty-close messages for provisional line adds and open drafts', async () => {
+    function MessageProbe() {
+      const request = useLeaveRequest();
+      const message = typeof request?.message === 'string' ? request.message : '';
+      return request?.via === 'history'
+        ? <>
+            <output data-testid="en-leave-message">{message}</output>
+            <button type="button" onClick={request.cancel}>Stay</button>
+          </>
+        : null;
+    }
+    let releaseAdd: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    write.mockImplementationOnce(() => new Promise(resolve => { releaseAdd = resolve; }));
+    mountEn(<><LogExplorer params={{}} /><MessageProbe /></>);
+    fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 details' }));
+    const action = await screen.findByRole('button', { name: 'Write an observation about this line' }) as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    await waitFor(() => expect(releaseAdd).not.toBeNull());
+
+    window.history.back();
+    const pendingMessage = (await screen.findByTestId('en-leave-message')).textContent;
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('drawer')).toBe('record'));
+    assertNoHangulInTextOrAccessibleNames();
+    fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(pendingMessage).toBe('Adding this line to the evidence basket. Leaving removes this line from the basket.');
+
+    await act(async () => {
+      investigation = { ...investigation, version: '2', evidence: [{ ref: { fileRef: 'source-b', line: 1, fileSha256: 'b'.repeat(64) }, state: { code: 'available' }, sourceAccess: 'unchecked' }] };
+      releaseAdd!({ outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'en-add' });
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'Hand off to knowledge draft' });
+    window.history.back();
+    const openCleanMessage = (await screen.findByTestId('en-leave-message')).textContent;
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('drawer')).toBe('record'));
+    assertNoHangulInTextOrAccessibleNames();
+    fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(openCleanMessage).toBe('Leaving removes the line just added from the basket.');
+
+    fireEvent.change(within(dialog).getByLabelText(/^Observation/), { target: { value: 'Observed delay' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Unsaved changes will be lost. Close anyway?' });
+    expect(within(confirm).getByText('Closing discards what you entered or selected here and removes the line just added from the basket.')).toBeTruthy();
+    assertNoHangulInTextOrAccessibleNames();
+
+    let releaseRemove: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    write.mockImplementationOnce(() => new Promise(resolve => { releaseRemove = resolve; }));
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(releaseRemove).not.toBeNull());
+    window.history.back();
+    const removingMessage = (await screen.findByTestId('en-leave-message')).textContent;
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('drawer')).toBe('record'));
+    assertNoHangulInTextOrAccessibleNames();
+    fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(removingMessage).toBe('Removing the newly added line from the basket. Leaving before it finishes hides the result on this screen.');
   });
 });

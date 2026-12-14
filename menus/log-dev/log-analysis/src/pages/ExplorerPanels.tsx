@@ -339,12 +339,12 @@ export function useProvisionalLineDraft({
 
   const releaseAddGuard = useUnsavedGuard(op.phase === 'adding' && !op.discardRequested, {
     leaves: { pageKeys: [pageKeys.drawer, pageKeys.focus] },
-    message: t('dirtyCloseMessage'),
+    message: t('provisionalAddLeaveMessage'),
     onDiscard: discard,
   });
   useUnsavedGuard(op.phase === 'removing', {
     leaves: 'path',
-    message: t('dirtyCloseMessage'),
+    message: t('provisionalRemoveLeaveMessage'),
   });
 
   function start(line: ProvisionalLine, options: { held: boolean; expectedVersion: string }) {
@@ -418,6 +418,8 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   const parsedRead = useSourceRead(parsedEndpoint, { sourceOwner: set.sourceOwner, ...location }, !blocked);
   const add = useMenuAction(evidenceAdd);
   const [notice, setNotice] = useState<MessageRef | null>(null);
+  const writeLineButtonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusAfterAddRef = useRef(false);
   const windowOutcome = windowRead.cancelled ? null : windowRead.response;
   const parsedOutcome = parsedRead.cancelled ? null : parsedRead.response;
   const windowData = windowOutcome?.outcome === 'ok' ? windowOutcome.data : null;
@@ -465,9 +467,31 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
       setNotice(msg('evidenceAddFailed'));
     }
   }
+  useEffect(() => {
+    if (provisionalOp.phase === 'open') {
+      returnFocusAfterAddRef.current = false;
+      return;
+    }
+    if (!returnFocusAfterAddRef.current || provisionalOp.phase !== 'idle' || provisionalBusy || add.pending) return;
+    returnFocusAfterAddRef.current = false;
+    const target = writeLineButtonRef.current;
+    const active = document.activeElement;
+    if (target && target.isConnected && !target.disabled && (active === null || active === document.body)) {
+      target.focus();
+    }
+  }, [provisionalOp.phase, provisionalBusy, add.pending]);
+
+  function focusWriteLineButton(event: Event) {
+    const target = writeLineButtonRef.current;
+    if (!target || !target.isConnected || target.disabled) return;
+    event.preventDefault();
+    target.focus();
+  }
+
   function startDraft() {
     if (writeBlock || !ref || add.pending || provisionalBusy || !provisional) return;
     setNotice(null);
+    returnFocusAfterAddRef.current = !held;
     const line: ProvisionalLine = held
       ? { ref: held.ref, evidence: held }
       : { ref, evidence: { ref, state: { code: 'available' }, sourceAccess: 'unchecked' } };
@@ -479,9 +503,9 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
     <section className="flex flex-col gap-2"><h3 className="text-xs font-semibold text-text-secondary">{t('evidenceLocation')}</h3><p className="t-mono break-all">{selection.fileRef}:{selection.line}</p><p className="text-text-secondary">{t('fileHash')}</p><p className="t-mono break-all">{ref?.fileSha256}</p>
       {embedded && roundStart && <RoundStartButton action={roundStart} location="drawer" focus={startFocus} />}
       {!embedded && <><Button variant="secondary" size="toolbar" disabled={!writable || add.pending || provisionalBusy} onClick={() => { if (ref) void addLine(ref); }}>{held ? t('evidenceAddedLabel') : t('addEvidenceButton')}</Button>
-      <Button variant="secondary" size="toolbar" disabled={writeBlock !== null || add.pending || provisionalBusy} aria-describedby={writeBlock ? `${uid}-line-draft` : undefined} onClick={startDraft}>{t('writeLineObservation')}</Button>
+      <Button ref={writeLineButtonRef} variant="secondary" size="toolbar" disabled={writeBlock !== null || add.pending || provisionalBusy} aria-describedby={writeBlock ? `${uid}-line-draft` : undefined} onClick={startDraft}>{t('writeLineObservation')}</Button>
       {writeBlock && <p id={`${uid}-line-draft`} className="text-text-secondary">{t(writeBlock)}</p>}
-      {activeDraft && provisional && investigation.handoff.knowledgeDraft && can(evidenceHandoff.permission) && <KnowledgeHandoffDialog entry={activeDraft.entry} cancelling={activeDraft.cancelling} sourceDenied={denied} onSourceDenied={onDenied} investigation={{ ...investigation, version: activeDraft.version, evidence: [activeDraft.evidence] }} onClose={provisional.cancelInPlace} onDiscardLeave={provisional.discard} onDone={provisional.complete} />}
+      {activeDraft && provisional && investigation.handoff.knowledgeDraft && can(evidenceHandoff.permission) && <KnowledgeHandoffDialog entry={activeDraft.entry} cancelling={activeDraft.cancelling} sourceDenied={denied} onSourceDenied={onDenied} investigation={{ ...investigation, version: activeDraft.version, evidence: [activeDraft.evidence] }} onClose={provisional.cancelInPlace} onDiscardLeave={provisional.discard} onDone={provisional.complete} onCloseAutoFocus={focusWriteLineButton} />}
       {!investigation.canInvestigate && <p>{t('roundInvestigationPermission')}</p>}<p role="status">{notice ? t(notice.key, notice.params) : ''}</p></>}
     </section>
     {windowRead.loading || parsedRead.loading ? <div aria-busy="true"><Skeleton className="h-16" /><p>{t('loadingSource')}</p></div> : null}

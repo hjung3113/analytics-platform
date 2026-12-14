@@ -96,7 +96,11 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
     if (entry === 'added') discardOnLeave = onDiscardLeave ?? onClose;
     else if (entry === 'held') discardOnLeave = onClose;
   }
-  useUnsavedGuard(dirty || locked || entry === 'added', { leaves: { pageKeys: [drawer, focus] }, message: t('dirtyCloseMessage'), onDiscard: discardOnLeave });
+  const closeMessageKey: ExplorerMessageKey = entry === 'added' ? 'dirtyCloseAddedMessage' : 'dirtyCloseMessage';
+  let leaveMessageKey: ExplorerMessageKey = closeMessageKey;
+  if (cancelling) leaveMessageKey = 'provisionalRemoveLeaveMessage';
+  else if (entry === 'added' && !dirty) leaveMessageKey = 'provisionalAddedLeaveMessage';
+  useUnsavedGuard(dirty || locked || entry === 'added', { leaves: { pageKeys: [drawer, focus] }, message: t(leaveMessageKey), onDiscard: discardOnLeave });
   useEffect(() => {
     if (sourceRefused) onSourceDenied?.();
   }, [sourceRefused, onSourceDenied]);
@@ -257,6 +261,6 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
     <DialogFooter><Button type="button" variant="ghost" disabled={closeBlocked} onClick={close}>{kt('cancel')}</Button><Button type="submit" disabled={pending || (!again && (!!checkNotice || !!reason || conflict))} aria-describedby={submitDescription}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
     </form>
   </DialogContent></Dialog>
-    <DirtyConfirmation open={asking} title={t('dirtyCloseTitle')} message={t('dirtyCloseMessage')} confirmLabel={kt('close')} cancelLabel={t('dirtyKeepEditing')} onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />
+    <DirtyConfirmation open={asking} title={t('dirtyCloseTitle')} message={t(closeMessageKey)} confirmLabel={kt('close')} cancelLabel={t('dirtyKeepEditing')} onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />
   </>;
 }

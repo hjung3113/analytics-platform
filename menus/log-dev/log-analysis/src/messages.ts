@@ -301,6 +301,10 @@ export const EXPLORER_MESSAGES = {
   knowledgeSubmitCreate: { ko: '새 초안으로 넘기기', en: 'Hand off to new draft' },
   dirtyCloseTitle: { ko: '작성 중인 내용이 사라집니다. 닫을까요?', en: 'Unsaved changes will be lost. Close anyway?' },
   dirtyCloseMessage: { ko: '닫으면 이 창에서 입력하거나 고른 내용이 사라집니다. 바구니에 담은 근거 위치는 그대로 남습니다.', en: 'Closing discards what you entered or selected here. Evidence locations stay in the basket.' },
+  dirtyCloseAddedMessage: { ko: '닫으면 이 창에서 입력하거나 고른 내용이 사라지고, 방금 담은 이 줄은 바구니에서 빠집니다.', en: 'Closing discards what you entered or selected here and removes the line just added from the basket.' },
+  provisionalAddLeaveMessage: { ko: '이 줄을 근거 위치 바구니에 담고 있습니다. 이동하면 이 줄은 바구니에서 빠집니다.', en: 'Adding this line to the evidence basket. Leaving removes this line from the basket.' },
+  provisionalAddedLeaveMessage: { ko: '이동하면 방금 담은 이 줄이 바구니에서 빠집니다.', en: 'Leaving removes the line just added from the basket.' },
+  provisionalRemoveLeaveMessage: { ko: '방금 담은 줄을 바구니에서 빼고 있습니다. 이동하면 정리 결과를 이 화면에서 확인할 수 없습니다.', en: 'Removing the newly added line from the basket. Leaving before it finishes hides the result on this screen.' },
   dirtyKeepEditing: { ko: '계속 작성', en: 'Keep editing' },
 } as const satisfies Record<string, Text>;
 
