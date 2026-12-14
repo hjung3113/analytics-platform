@@ -226,10 +226,14 @@
   --dv-tabs-and-actions-container-height: var(--spacing-36);
 }
 .ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head]) .dv-right-actions-container {
-  /* Reserve the title at its intrinsic width, including the handle. The toolbar starts at its icon floor and takes the room left over. */
-  flex: 1 1 min-content;
+  /* With settings, the title and toolbar shrink from their natural widths. */
+  flex: 1 1 auto;
   width: auto;
   min-width: min-content;
+}
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head]):not(:has([data-chart-toolbar-start])) .dv-right-actions-container {
+  /* Without settings, fit the title before expanding the table icon to a label. */
+  flex-basis: min-content;
 }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab:has([data-dock-chart-head]) .dv-void-container {
   flex-grow: 0;
@@ -285,9 +289,6 @@
 /* Reclaim the background's end padding first. The active handle keeps the wide tab's start inset and text gap. */
 .ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) [data-dock-title] {
   padding-inline-end: 0;
-}
-.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) .dv-tab:not(.dv-active-tab) [data-dock-title] {
-  padding-inline-start: 0;
 }
 
 /* The empty strip moves all tabs. Keep an 8px grab area when the strip has no room for the group mark. */

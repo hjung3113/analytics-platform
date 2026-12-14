@@ -300,3 +300,43 @@ test.describe('fit workspace dock move', () => {
     expect(Math.abs(settling.at(-1)!.bar - end.bar)).toBeLessThanOrEqual(2);
   });
 });
+
+test.describe('unselected compact dock titles', () => {
+  test.use({ deviceScaleFactor: 3 });
+
+  for (const lang of ['ko', 'en'] as const) {
+    test(`unselected title keeps its inner start padding in a compact strip (${lang})`, async ({ page }, testInfo) => {
+      await signInAs(page, 'admin');
+      await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+      await page.goto(`${drillScreen}&view=steps`);
+      const source = tab(page, 'table');
+      const strip = group(page, 'table').locator('.dv-tabs-and-actions-container');
+      await expect(source).toHaveAttribute('aria-selected', 'false');
+      await page.evaluate(() => document.fonts.ready.then(() => {}));
+      const measure = () => source.evaluate(element => {
+        const title = element.querySelector<HTMLElement>('[data-dock-title]')!;
+        const text = title.querySelector('span')!.getBoundingClientRect();
+        const header = element.closest('.dv-tabs-and-actions-container')!;
+        const style = getComputedStyle(title);
+        return {
+          inset: Number.parseFloat(style.paddingInlineStart),
+          end: Number.parseFloat(style.paddingInlineEnd),
+          textWidth: text.width,
+          grabWidth: header.querySelector('.dv-void-container')!.getBoundingClientRect().width,
+        };
+      });
+      await strip.evaluate(element => { element.style.width = '360px'; });
+      await expect(strip).not.toHaveAttribute('data-dock-grips-compact', '');
+      const wide = await measure();
+      await strip.evaluate(element => { element.style.width = '200px'; });
+      await expect(strip).toHaveAttribute('data-dock-grips-compact', '');
+      const compact = await measure();
+      console.log(lang, JSON.stringify({ wide, compact }));
+      expect(wide.inset).toBeGreaterThan(0);
+      expect(compact.inset).toBe(wide.inset);
+      expect(compact.end).toBe(0);
+      expect(compact.grabWidth).toBe(8);
+      await testInfo.attach(`evidence:unselected-compact-title-${lang}`, { body: await strip.screenshot({ scale: 'device' }), contentType: 'image/png' });
+    });
+  }
+});
