@@ -1,7 +1,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { BarChart } from 'echarts/charts';
-import { GridComponent } from 'echarts/components';
+import { GridComponent, TimelineComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import type { ECharts } from 'echarts/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -42,6 +42,27 @@ const chartOption = (yAxis: unknown[], branchYAxis: unknown[], query: Record<str
 });
 
 afterEach(cleanup);
+
+it.each([false, true])('preserves timeline options when the engine registers TimelineComponent (explicit base: %s)', explicitBase => {
+  echarts.use([TimelineComponent]);
+  const timeline = Object.freeze({ axisType: 'category', data: Object.freeze(['first', 'second']), autoPlay: false });
+  const base = Object.freeze({
+    xAxis: { type: 'category', data: ['a'] }, yAxis: { type: 'value' },
+    series: [{ id: 'timeline-bars', type: 'bar', data: [1] }],
+  });
+  // ECharts accepts root timeline even alongside an explicit baseOption, for legacy declarations.
+  const options = Object.freeze([
+    Object.freeze({}),
+    Object.freeze({ useUTC: false, textStyle: Object.freeze({ fontFamily: 'serif' }), series: [{ id: 'timeline-bars', data: [2] }] }),
+  ]);
+  const chart = mount(Object.freeze({ ...(explicitBase ? { baseOption: base } : base), timeline, options }), 'timeline-options');
+  expect(chart.getOption()).toMatchObject({ useUTC: true, timeline: [{ currentIndex: 0 }], series: [{ data: [1] }] });
+  chart.dispatchAction({ type: 'timelineChange', currentIndex: 1 });
+  expect(chart.getOption()).toMatchObject({
+    useUTC: false, textStyle: { fontFamily: 'serif' }, timeline: [{ currentIndex: 1 }], series: [{ data: [2] }],
+  });
+  expect(base).not.toHaveProperty('timeline');
+});
 
 // A media branch entry is an added axis only when ECharts adds it: matched by id, then name, then index (#3590).
 describe('EChartImpl first draw gives SDK axis typography only to axes a media branch adds (#3590)', () => {

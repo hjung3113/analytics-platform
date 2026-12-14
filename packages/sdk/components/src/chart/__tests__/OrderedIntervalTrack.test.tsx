@@ -101,6 +101,162 @@ it('retains dimmed items and aria-busy while requesting a range', () => {
     'opacity-50',
   );
 });
+
+async function mountDeferredZoom() {
+  const resolveRange: ((rows: readonly OrderedTrackItem[]) => void)[] = [];
+  const loader = vi.fn(
+    () => new Promise<readonly OrderedTrackItem[]>((resolve) => resolveRange.push(resolve)),
+  );
+  const props = {
+    ...base,
+    markers: [{ kind: 'boundary' as const, order: 50, label: 'File boundary' }],
+    onRangeRequest: loader,
+  };
+  const view = mount(props);
+  await act(async () => resolveRange[0]!(items));
+  const track = screen.getByRole('region', { name: 'Track' });
+  const plot = screen.getByRole('img', { name: 'Track' });
+  const zoom = () => fireEvent.click(screen.getByRole('button', { name: '확대' }));
+  const resolveZoom = (rows: readonly OrderedTrackItem[]) =>
+    act(async () => resolveRange[1]!(rows));
+  return { ...view, props, track, plot, loader, zoom, resolveZoom };
+}
+
+it('paints zoom once while the range loader is pending', async () => {
+  const { track, plot, loader, zoom } = await mountDeferredZoom();
+  expect(context.fillRect).toHaveBeenCalledWith(112, expect.closeTo(1.2), expect.closeTo(9.76), expect.closeTo(21.6));
+  context.clearRect.mockClear();
+  context.fillRect.mockClear();
+  context.fillText.mockClear();
+  await act(async () => zoom());
+  expect(loader).toHaveBeenLastCalledWith(10, 90, expect.any(AbortSignal));
+  expect(track).toHaveAttribute('aria-busy', 'true');
+  expect(plot.closest('.opacity-50')).toHaveClass('opacity-50');
+  expect(context.fillRect).toHaveBeenCalledWith(112, expect.closeTo(1.2), expect.closeTo(6.1), expect.closeTo(21.6));
+  expect(context.fillText).toHaveBeenCalledWith('20', expect.closeTo(158), 13, 488);
+  expect(context.clearRect.mock.calls).toEqual([[0, 0, 600, 288], [0, 0, 600, 48]]);
+});
+
+it.each(['same rows', 'new row metadata'] as const)(
+  'keeps the settled canvas when a range response only changes loading state (%s)',
+  async (response) => {
+    const { track, plot, props, zoom, resolveZoom, rerender } = await mountDeferredZoom();
+    await act(async () => zoom());
+    context.clearRect.mockClear();
+    const rows = response === 'same rows' ? items : items.map((item) => ({ ...item, label: 'Updated metadata' }));
+    await resolveZoom(rows);
+    expect(track).toHaveAttribute('aria-busy', 'false');
+    expect(plot.closest('.opacity-50')).toBeNull();
+    if (response === 'new row metadata') expect(screen.getByRole('status')).toHaveTextContent('Updated metadata');
+    expect(context.clearRect).not.toHaveBeenCalled();
+
+    const onSelect = vi.fn();
+    await act(async () => {
+      rerender(
+        <I18nProvider>
+          <OrderedIntervalTrack
+            {...props}
+            description="Updated description"
+            lanes={props.lanes.map((lane) => ({ ...lane }))}
+            markers={props.markers.map((marker) => ({ ...marker }))}
+            onSelect={onSelect}
+          />
+        </I18nProvider>,
+      );
+    });
+    expect(context.clearRect).not.toHaveBeenCalled();
+    fireEvent.keyDown(track, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith(rows[3]);
+  },
+);
+
+it('repaints when the range response changes visible marks', async () => {
+  const { zoom, resolveZoom } = await mountDeferredZoom();
+  await act(async () => zoom());
+  context.clearRect.mockClear();
+  context.fillRect.mockClear();
+  await resolveZoom(items.map((item) => (
+    item.id === '4' && item.kind !== 'point' ? { ...item, orderEnd: 17 } : item
+  )));
+  expect(context.fillRect).toHaveBeenCalledWith(expect.closeTo(124.2), expect.closeTo(1.2), expect.closeTo(30.5), expect.closeTo(21.6));
+  expect(context.clearRect.mock.calls).toEqual([[0, 0, 600, 288], [0, 0, 600, 48]]);
+});
+
+it('repaints when scoped chart theme tokens change', async () => {
+  const themedClass = 'scoped-ordered-track-theme';
+  const style = document.createElement('style');
+  style.textContent = `
+    .${themedClass} canvas { --chart-series-1: 12 34 56; }
+    [data-theme="ordered-test"] canvas { --chart-series-1: 56 34 12; }
+  `;
+  document.head.append(style);
+  const fills = vi.fn();
+  const themedContext = {
+    ...context,
+    fillStyle: '',
+    fillRect: () => fills(themedContext.fillStyle),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    themedContext as unknown as CanvasRenderingContext2D,
+  );
+  function ThemedTrack() {
+    const [className, setClassName] = useState(themedClass);
+    return (
+      <div className={className} onClickCapture={() => setClassName('')}>
+        <I18nProvider><OrderedIntervalTrack {...base} /></I18nProvider>
+      </div>
+    );
+  }
+  try {
+    const { container } = render(<ThemedTrack />);
+    expect(fills).toHaveBeenCalledWith('rgb(12,34,56)');
+    const ancestor = container.firstElementChild as HTMLElement;
+    context.clearRect.mockClear();
+    fills.mockClear();
+    await act(async () => {
+      ancestor.dataset.theme = 'ordered-test';
+    });
+    expect(fills).toHaveBeenCalledWith('rgb(56,34,12)');
+    expect(context.clearRect).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      delete ancestor.dataset.theme;
+    });
+    context.clearRect.mockClear();
+    fills.mockClear();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '확대' })));
+    expect(fills).toHaveBeenCalled();
+    expect(fills).not.toHaveBeenCalledWith('rgb(12,34,56)');
+    expect(context.clearRect).toHaveBeenCalledTimes(2);
+  } finally {
+    style.remove();
+  }
+});
+
+it.each([
+  { input: 'lane labels', props: { lanes: lanes.map((lane) => ({ ...lane, label: `Updated ${lane.label}` })) }, text: ['Updated Lane A', 8, 16, 96] },
+  { input: 'formatted axis ticks', props: { formatTick: (order: number) => `#${order}` }, text: ['#0', 112, 13, 488] },
+])('repaints changed $input at a fixed range', ({ props, text }) => {
+  const { rerender } = mount();
+  context.fillText.mockClear();
+  rerender(<I18nProvider><OrderedIntervalTrack {...base} {...props} /></I18nProvider>);
+  expect(context.fillText).toHaveBeenCalledWith(...text);
+});
+
+it('paints and clears the brush band without changing the range', () => {
+  mount();
+  const track = screen.getByRole('region', { name: 'Track' });
+  fireEvent.keyDown(track, { key: 'ArrowRight', shiftKey: true });
+  expect(context.fillRect).toHaveBeenCalledWith(112, 0, expect.closeTo(24.4), 288);
+  expect(context.strokeRect).toHaveBeenCalledWith(112, 1, expect.closeTo(24.4), 286);
+
+  context.clearRect.mockClear();
+  context.fillRect.mockClear();
+  fireEvent.keyDown(track, { key: 'Escape' });
+  expect(context.clearRect.mock.calls).toEqual([[0, 0, 600, 288], [0, 0, 600, 48]]);
+  expect(context.fillRect).not.toHaveBeenCalledWith(112, 0, expect.closeTo(24.4), 288);
+  expect(screen.queryByRole('button', { name: '선택 구간 확대' })).toBeNull();
+});
 it('rejects responses above the documented performance limit and allows retry', async () => {
   const loader = vi.fn(async () =>
     Array.from({ length: ORDERED_TRACK_RESPONSE_LIMIT + 1 }, (_, i) => ({
