@@ -2,7 +2,7 @@ import { lazy, Suspense, useLayoutEffect, useRef } from 'react';
 import type { HierarchySource } from '@ap/contracts';
 import { useHierarchyNavState } from '@ap/components';
 import { useEndpointRefreshEpoch, useI18n, type MenuEntry, type PlatformMenuEntry } from '@ap/kernel';
-import { hierarchyOwner, useHierarchyRefreshSubscription, useHostPlatform, useScreenSessionGeneration } from '@ap/kernel/host';
+import { hierarchyOwner, hierarchyReadOnline, useHierarchyRefreshSubscription, useHostPlatform, useScreenSessionGeneration } from '@ap/kernel/host';
 import { cn } from '@ap/ui';
 import { ShellBoundary } from './ShellBoundary';
 
@@ -24,7 +24,7 @@ export function SidebarHierarchy({ menu }: { menu: MenuEntry }) {
 function HierarchySection({ menu, declaration, source }: { menu: MenuEntry; declaration: NonNullable<PlatformMenuEntry['navTree']>; source: HierarchySource }) {
   const { route, pageParam, registry } = useHostPlatform();
   const { tx } = useI18n();
-  const state = useHierarchyNavState(menu.id);
+  const state = useHierarchyNavState(menu.id, { canRead: hierarchyReadOnline });
   const subscribe = useHierarchyRefreshSubscription();
   useLayoutEffect(() => subscribe(event => {
     if ('menuId' in event && event.menuId !== menu.id) return;

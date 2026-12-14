@@ -38,11 +38,11 @@
 
 `navTree.refreshOn`에 선언한 조회 ID가 쓰기의 `invalidates`에 있으면 열린 계층이 기존 `refreshEpochs`를 따라 다시 읽는다.
 
-Kernel은 Provider마다 구독 전용 계층 갱신 신호를 하나 둔다. 숨겨진 탭이 보일 때 발생하는 visibility·focus는 한 번으로 합치고, 연결 복구는 기존 online manager에서 별도 이유로 알린다. 사이드바는 탭 복귀에만 응답 완료 후 30초 기준을 적용한다. 보이는 탭의 focus는 갱신을 일으키지 않는다. 일반 화면 쿼리는 두 이벤트로 다시 보내지 않는다.
+Kernel은 Provider별 계층 갱신 신호를 하나 둔다. 탭 복귀 때 visibility·focus를 한 번으로 합친다. online manager는 연결 복구를 따로 알린다. 응답 완료 후 30초 기준은 탭 복귀에만 적용한다. 보이는 탭의 focus는 무시한다. 일반 화면 쿼리는 두 이벤트로 다시 보내지 않는다.
 
-화면의 명시적 다시 읽기와 화면이 현재 요청의 종결 응답으로 수락한 `forbidden` 또는 `not_found`만 해당 메뉴 ID로 알린다. HTTP 어댑터의 `error / http_404`도 `not_found`로 분류한다. 선언 메뉴와 그 메뉴를 부모로 둔 숨은 자식 경로는 Registry에서 같은 계층에 연결된다. 취소·교체·비활성 조회와 다른 메뉴의 응답, Source가 `useMenuFetch`로 수행하는 분리 조회는 신호를 만들지 않는다.
+화면의 명시적 다시 읽기와 화면이 현재 요청의 종결 응답으로 수락한 `forbidden` 또는 `not_found`만 해당 메뉴 ID로 알린다. HTTP 어댑터의 `error / http_404`도 `not_found`로 분류한다. 소유 화면에 거부 안내가 처음 표시될 때 이전 계층 이름은 이미 가려져 있다. 선언 메뉴와 그 메뉴를 부모로 둔 숨은 자식 경로는 Registry에서 같은 계층에 연결된다. 취소·교체·비활성 조회와 다른 메뉴의 응답, Source가 `useMenuFetch`로 수행하는 분리 조회는 신호를 만들지 않는다.
 
-명시적 화면 다시 읽기 단추만 기존 콜백을 `useScreenReadRetry`로 연결한다. 열린 계층만 신호를 구독하며 표시는 [§13 HierarchyNav](../components/13-05-hierarchynav.md#hierarchynav)를 따른다.
+계층을 소유한 화면의 명시적 다시 읽기 단추는 기존 콜백을 `useScreenReadRetry`로 연결한다. 열린 계층만 신호를 구독하며 표시는 [§13 HierarchyNav](../components/13-05-hierarchynav.md#hierarchynav)를 따른다.
 
 Registry는 `navTree`와 `navHidden`의 병존, `navViews`의 병존(빈 배열 포함), 같은 공간·그룹의 두 번째 선언, 비어 있는 ko/en 제목을 거부한다. `ModuleMenuEntry.navTree`는 `undefined`다. 노드는 Registry에 등록하지 않고 이미 등록된 메뉴를 안정 객체 ID로 연다. 데이터·캐시·키보드 계약은 [§13 HierarchyNav](../components/13-05-hierarchynav.md#hierarchynav), 셸 배치는 [§7–8](../layout/07-application-shell.md#7-application-shell)이 소유한다.
 

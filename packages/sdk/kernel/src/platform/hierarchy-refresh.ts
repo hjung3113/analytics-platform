@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useRef } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 import type { ApiResponse } from '@ap/contracts';
 import type { MenuEntry, Registry } from '../registry/registry';
@@ -64,15 +64,29 @@ function useScreenHierarchy(endpointMenuId?: string, requestRoute?: string | nul
   return { channel: useRefreshChannel(), menuId, isCurrentGeneration };
 }
 
-export function useAcceptedScreenRefusal(response: ApiResponse<unknown> | null, answer: object | null, endpointMenuId?: string, requestRoute?: string | null) {
+/** Hold an eligible refusal's notice until its committed answer has invalidated the sidebar snapshot. */
+export function useScreenRefusalPending(response: ApiResponse<unknown> | null, answer: object | null, endpointMenuId?: string, requestRoute?: string | null) {
   const { channel, menuId, isCurrentGeneration } = useScreenHierarchy(endpointMenuId, requestRoute);
+  const [published, setPublished] = useState<object | null>(null);
+  // The HTTP read adapter represents a missing resource as an error envelope.
+  const refused = response?.outcome === 'forbidden'
+    || (response?.outcome === 'error' && (response.message === 'http_404' || response.message === 'not_found'));
+  const pending = !!menuId && !!answer && refused && published !== answer;
   useLayoutEffect(() => {
-    if (!menuId || !answer || !isCurrentGeneration()) return;
-    // The HTTP read adapter represents a missing resource as an error envelope.
-    if (response?.outcome === 'forbidden' || (response?.outcome === 'error' && (response.message === 'http_404' || response.message === 'not_found'))) {
+    if (!pending || !menuId || !answer) return;
+    let committed = true;
+    const publish = () => {
+      if (!committed || !isCurrentGeneration()) return false;
+      // Release the notice after the sidebar subscriber has withheld its snapshot.
       channel.refuse(menuId, answer);
-    }
-  }, [channel, menuId, isCurrentGeneration, response, answer]);
+      setPublished(answer);
+      return true;
+    };
+    // On visibility reactivation, the Provider's layout setup can follow the reader's.
+    if (!publish()) queueMicrotask(publish);
+    return () => { committed = false; };
+  }, [channel, menuId, isCurrentGeneration, answer, pending]);
+  return pending;
 }
 
 /** Bind an existing read retry to a screen's explicit refresh control. */

@@ -20,6 +20,37 @@ let restore: () => void;
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); window.history.replaceState(null, '', '/fixture?v=1'); restore = stubHierarchyGeometry(); });
 afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('HierarchyNav (#1448)', () => {
+  it.each([
+    { type: 'root page', currentNodeId: null },
+    { type: 'deep-link ancestors', currentNodeId: 'offline item' },
+  ])('a standalone hierarchy still starts its $type while offline', async ({ currentNodeId }) => {
+    function connection(online: boolean) {
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+      fireEvent(window, new Event(online ? 'online' : 'offline'));
+    }
+    // Mount the Provider first so its online-manager listener is installed.
+    const mounted = render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>{null}</PlatformProvider></I18nProvider>);
+    const listChildren = vi.fn<HierarchySource['listChildren']>().mockResolvedValue({ nodes: [node('offline item')] });
+    const resolveAncestors = vi.fn<HierarchySource['resolveAncestors']>().mockResolvedValue([]);
+    const read = currentNodeId ? resolveAncestors : listChildren;
+    read.mockRejectedValueOnce(new HierarchyFailure('error'));
+    connection(false);
+    try {
+      mounted.rerender(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><TooltipProvider>
+        <HierarchyNav menuId="fixture-home" label="Items" source={{ listChildren, resolveAncestors }} currentNodeId={currentNodeId} />
+      </TooltipProvider></PlatformProvider></I18nProvider>);
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+      expect(await screen.findByRole('link', { name: 'offline item' })).toBeVisible();
+      expect(read).toHaveBeenCalledTimes(2);
+      await act(async () => connection(true));
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(listChildren).toHaveBeenCalledTimes(currentNodeId ? 1 : 2);
+    } finally {
+      connection(true);
+    }
+  });
+
   it('checks failures structurally across package copies', () => {
     expect(isHierarchyFailure({ name: 'HierarchyFailure', kind: 'forbidden' })).toBe(true);
     expect(isHierarchyFailure({ name: 'AbortError', kind: 'error' })).toBe(false);

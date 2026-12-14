@@ -150,6 +150,10 @@ function mount({ path = modelPath, mode = 'tree', filterRead = false }: {
       try { deliverEvent(); } finally { observeCommit = undefined; }
       return observations;
     },
+    observeCommits: async (observe: () => void, deliver: () => Promise<void>) => {
+      observeCommit = observe;
+      try { await deliver(); } finally { observeCommit = undefined; }
+    },
     setServerPage: (next: HierarchyPage) => { rootPage = next; },
     answerRoot: (read: Read) => reply(read, response(rootPage)),
     setPage: (patch: Record<string, string>) => act(() => platform.setPage(patch)),
@@ -400,6 +404,27 @@ const refusedScreenReads = [
 ];
 
 describe.each(refusedScreenReads)('accepted screen refusal ($code)', ({ result, title }) => {
+  it.each(['ready', 'retaining'] as const)('the first commit with an owning screen refusal has no prior hierarchy names (%s)', async state => {
+    const host = mount();
+    await ready(host);
+    if (state === 'retaining') {
+      eligibleTabReturn();
+      await replacedRoot(host, 1);
+    }
+    host.setPage({ stage: 'alpha' });
+    const screenRead = await readAt(() => host.screenReads(modelRead), 1);
+    expect(names(oldName)).toBeVisible();
+    const refusalCommits: boolean[] = [];
+    await host.observeCommits(() => {
+      const menu = screen.queryByTestId('log-models');
+      if (menu && within(menu).queryByText(title)) {
+        refusalCommits.push(sidebarGroup()?.textContent?.includes(oldName) ?? false);
+      }
+    }, () => reply(screenRead, result));
+    expect(within(screen.getByTestId('log-models')).getByText(title)).toBeVisible();
+    expect(refusalCommits[0], 'prior name in the first commit with the actual notice').toBe(false);
+  });
+
   it('a refused hierarchy re-read stops without a feedback loop', async () => {
     const host = mount();
     await ready(host);
@@ -415,6 +440,19 @@ describe.each(refusedScreenReads)('accepted screen refusal ($code)', ({ result, 
     expect(host.hierarchyReads()).toHaveLength(2);
     expect(host.screenReads(modelRead)).toHaveLength(2);
   });
+});
+
+it('Start Board Retry re-reads its preview without refreshing the hierarchy', async () => {
+  const host = mount();
+  await ready(host);
+  host.navigate('log-start-board');
+  const previews = () => host.screenReads(modelRead);
+  await reply(await readAt(previews, 1), failedScreen);
+  fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+  await reply(await readAt(previews, 2), emptyScreen);
+  expect(previews()).toHaveLength(3);
+  expect(host.hierarchyReads()).toHaveLength(1);
+  expect(names(oldName)).toBeVisible();
 });
 
 const unrelatedEvents = ['unrelated endpoint write', 'filter', 'sort', 'search', 'page change'] as const;
@@ -840,10 +878,15 @@ it('a second owned screen refusal coalesces with an active refusal recheck', asy
   const host = mount();
   await ready(host);
   await refuse(host);
-  const active = await replacedRoot(host, 1);
+  const initialRecheck = await replacedRoot(host, 1);
+  await deliver(host, 'related write');
+  const active = await replacedRoot(host, 2);
+  expect(initialRecheck.signal?.aborted).toBe(true);
+  expect(names(oldName)).toBeNull();
+  expect(active.signal?.aborted).toBe(false);
   await refuse(host);
   expect(names(oldName)).toBeNull();
-  expect(host.hierarchyReads()).toHaveLength(2);
+  expect(host.hierarchyReads()).toHaveLength(3);
   expect(active.signal?.aborted).toBe(false);
   host.setServerPage(page(rootNode(newName)));
   await host.answerRoot(active);
@@ -1166,6 +1209,51 @@ it('a branch refusal drops affected cached search names before a fresh search an
   expect(names(branchName)).toBeNull();
   await reply(freshSearch, response(page()));
   expect(await tree().findByText(emptyTitle)).toBeVisible();
+});
+
+it.each([
+  { refusal: response(null, 'forbidden'), notice: deniedTitle },
+  { refusal: response({ failure: 'deleted' }), notice: '삭제되었거나 이동된 항목입니다.' },
+])('a branch refusal removes a cached deeper search hit before the search responds ($notice)', async ({ refusal, notice }) => {
+  const host = mount({ path: deepLink });
+  const process = { ...processNode(branchName), hasChildren: true };
+  const model = { ...processNode('Fixture nested model'), id: `${childId}/m/fixture-model`, parentId: childId, kind: 'model' };
+  await reply(await readAt(() => host.screenReads(modelRead), 0), emptyScreen);
+  await resolveDeepLink(host, 0, oldName, [process]);
+  expect(await tree().findByRole('treeitem', { name: branchName, current: 'location' })).toBeVisible();
+  expect(host.hierarchyReads().some(read => read.query.params.parentId === childId)).toBe(false);
+
+  fireEvent.change(search(), { target: { value: 'process' } });
+  await reply(await matching(host, 0, searchKey), response(page(model, otherNode)));
+  await reply(await matching(host, 0, { op: 'ancestors', nodeId: model.id }), response([rootNode(oldName), process]));
+  await reply(await matching(host, 0, { op: 'ancestors', nodeId: otherNode.id }), response([]));
+  expect(await tree().findByRole('link', { name: model.label })).toBeVisible();
+  fireEvent.change(search(), { target: { value: '' } });
+  expect(await tree().findByRole('treeitem', { name: branchName, current: 'location' })).toBeVisible();
+
+  const from = host.hierarchyReads().length;
+  await deliver(host, 'related write');
+  const staleRoute = await matching(host, from, ancestorKey);
+  await reply(await matching(host, from, rootKey), response(page(rootNode(oldName), otherNode)));
+  await reply(await matching(host, from, branchKey), refusal);
+  expect(await tree().findByText(notice)).toBeVisible();
+  expect(tree().queryByRole('treeitem', { current: 'location' })).toBeNull();
+  expect(staleRoute.signal?.aborted).toBe(true);
+  fireEvent.change(search(), { target: { value: 'process' } });
+  const replacement = await matching(host, from, searchKey);
+  expect.soft(names(model.label)).toBeNull();
+  expect.soft(names(departedName)).toBeVisible();
+  expect.soft(tree().queryByRole('link', { current: 'location' })).toBeNull();
+  await reply(staleRoute, response([rootNode(lateName)]));
+  expect(tree().queryByText(lateName)).toBeNull();
+  await reply(replacement, response(page(otherNode)));
+  expect(names(departedName)).toBeVisible();
+
+  fireEvent.change(search(), { target: { value: '' } });
+  const retryFrom = host.hierarchyReads().length;
+  await deliver(host, 'related write');
+  await resolveDeepLink(host, retryFrom, oldName, [process]);
+  expect(await tree().findByRole('treeitem', { name: branchName, current: 'location' })).toBeVisible();
 });
 
 it('a transient ancestor failure retains the restored row and offers Retry below it', async () => {

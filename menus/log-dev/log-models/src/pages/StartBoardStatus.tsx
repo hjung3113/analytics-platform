@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useSt
 import { OutcomeView, PlatformDataTable, useInPlaceDetail, type InPlaceDetail, type PlatformColumn } from '@ap/components';
 import { formatNumber, isUuid, shortId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
 import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, sharedText, STAGE_TEXT, STATE_TEXT, vfText, type Model, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { PlatformLink, useEndpointRefreshEpoch, useI18n, useMenuFetch, usePlatform, usePlatformQuery, useProtectedCursorList, useScreenReadRetry, useTimeNotation, type Text } from '@ap/kernel';
+import { PlatformLink, useEndpointRefreshEpoch, useI18n, useMenuFetch, usePlatform, usePlatformQuery, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
 import { Button, Callout, EmptyState, Input, StatusBadge, useImeEnterGuard } from '@ap/ui';
 import { GATE_DECIDE, ITEM_DECIDE, PROJECT_ACTIVITY_INVALIDATED_BY, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
 import { startBoardText as text } from '../messages';
@@ -249,19 +249,18 @@ function ReviewRead({ source, children }: {
     [lang, source, shown],
   );
   const rows = useMemo(() => loading ? null : { [REVIEW_STACK]: shown?.map(reviewRowId) ?? [] }, [loading, shown]);
-  const retryList = useScreenReadRetry(list.retry, list.status !== 'idle');
   let read: BoardRead<StartBoardReviewRow>;
   if (loading) {
     read = { status: 'loading' };
   } else if (staleSubject && withdrawn) {
     // Denied or lost detail can race the queue read. Withhold the stale preview and its total until the queue catches up.
     read = { status: 'unavailable', notice: <Empty title={withdrawn.reason === 'denied' ? sharedText.denied : vfText.notFound}
-      action={<RetryRead retry={retryList} />} /> };
+      action={<RetryRead retry={list.retry} />} /> };
   } else if (answer && shown) {
     read = { status: 'answered', rows: shown, total: answer.data.total,
       confirmedEmpty: confirmsEmpty(answer.response, answer.data.total) };
   } else {
-    read = { status: 'unavailable', notice: <ReadNotice response={list.response} retry={retryList} /> };
+    read = { status: 'unavailable', notice: <ReadNotice response={list.response} retry={list.retry} /> };
   }
   const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: !!ItemView, refresh: list.retry });
   const { selected, close, refresh } = detail;
@@ -328,7 +327,6 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
     signal => modelsFetch.fetch(projectParams, signal),
     { pageInputs: [models.id, projectParams], identity: 'session', enabled: modelsFetch.ready, refreshEpoch: activityEpoch },
   );
-  const retryProjects = useScreenReadRetry(query.refetch, modelsFetch.ready);
   const moreProjects = resolveLink(MODEL_MENU, { page: q ? { q } : undefined, returnTo: true });
   const viewAll = (target: typeof moreProjects, read: BoardRead<unknown>) => target.allowed && <Button asChild size="toolbar" variant="link">
     <PlatformLink href={target.href}>{tx(read.status === 'answered' && read.total === undefined ? text.viewMore : text.viewAll)}</PlatformLink>
@@ -344,7 +342,7 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
   } else if (response) {
     projects = {
       status: 'unavailable',
-      notice: <ReadNotice response={response} retry={retryProjects} />,
+      notice: <ReadNotice response={response} retry={query.refetch} />,
     };
   }
 
@@ -376,7 +374,7 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
         <PreviewTable id="log-start-board:projects" title={projectTitle} read={projects} columns={projectColumns} getRowId={projectRowId}
           controls={<div className="flex flex-wrap items-center gap-2">{search}{viewAll(moreProjects, projects)}</div>}
           empty={projects.status === 'answered' && projects.total !== undefined && projects.total > 0
-            ? <Empty title={text.statusError} action={<RetryRead retry={retryProjects} />} />
+            ? <Empty title={text.statusError} action={<RetryRead retry={query.refetch} />} />
             : q ? <Empty title={text.noSearchMatch} body={canCreate ? text.noSearchNext : undefined} action={clearSearch} />
               : <Empty title={text.noProjects} body={registrationBody} />} />
         {reviews && <PreviewTable id="log-start-board:review" title={tx(text.reviews)} read={reviews} columns={reviewColumns}

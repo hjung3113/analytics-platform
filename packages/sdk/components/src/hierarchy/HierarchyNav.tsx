@@ -73,8 +73,9 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
   const searching = snapshot.query.trim() !== '' && source.searchNodes !== undefined;
   const restoreResponse = pathLoad?.response;
   const restoreAllowsBrowsing = restoring && restoreResponse !== undefined && resolveOutcomeRecovery(restoreResponse).kind !== 'retry';
-  const browsingLocalBranch = restoreAllowsBrowsing && snapshot.localBranchRouteId === currentNodeId;
-  const restoreBlocksBrowsing = restoring && !(restoreAllowsBrowsing && (searching || browsingLocalBranch));
+  const browsingLocalBranch = restoring && snapshot.localBranchRouteId === currentNodeId
+    && (restoreAllowsBrowsing || pathLoad?.status === 'forbidden' || pathLoad?.status === 'deleted');
+  const restoreBlocksBrowsing = restoring && !browsingLocalBranch && !(restoreAllowsBrowsing && searching);
   const waitingSearch = searching && snapshot.query.trim() !== snapshot.readyQuery;
   const parentId = snapshot.path.at(-1)?.id ?? null;
   const currentKey = searching ? searchKey(snapshot.readyQuery) : childrenKey(parentId);

@@ -1,5 +1,5 @@
 import { serializeGlobal, type ApiResponse } from '@ap/contracts';
-import { screenReadRoute, useAcceptedScreenRefusal } from '../platform/hierarchy-refresh';
+import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { useActivationRead } from './activation-read';
@@ -46,15 +46,15 @@ export function useProtectedPlatformQuery<T>(
     onError: error => ({ response: errorEnvelope(error), requestRoute }),
   });
 
-  const response = read.answer?.response ?? null;
-  useAcceptedScreenRefusal(response, read.activation, undefined, read.answer?.requestRoute);
-  const status = read.cancelled || read.answer !== null ? 'done' : 'loading';
+  const refusalPending = useScreenRefusalPending(read.answer?.response ?? null, read.activation, undefined, read.answer?.requestRoute);
+  const answer = refusalPending ? null : read.answer;
+  const status = read.cancelled || answer !== null ? 'done' : 'loading';
 
   return {
     status,
-    response,
+    response: answer?.response ?? null,
     missing: [],
-    completedAt: read.completedAt,
+    completedAt: refusalPending ? null : read.completedAt,
     refetch: read.restart,
     cancel: read.cancel,
     cancelled: read.cancelled || undefined,

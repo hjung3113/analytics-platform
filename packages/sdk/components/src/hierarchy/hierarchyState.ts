@@ -1,6 +1,5 @@
 import { checkHierarchyPageShape, mergeHierarchyChain } from './pagePolicy';
 import { isHierarchyFailure, type ApiResponse, type HierarchyFailure, type HierarchyNode, type HierarchyPage, type HierarchySource } from '@ap/contracts';
-import { hierarchyReadOnline } from '@ap/kernel/host';
 import { itemAt } from '../itemAt';
 
 const TAB_RETURN_MIN_AGE_MS = 30_000;
@@ -57,7 +56,7 @@ export class HierarchyNavState {
     this.previousPageNodes.clear();
     this.update({ source, refresh: undefined, checkPath: undefined, hidePath: undefined, pages: {}, ancestors: dict({}), routeId: undefined, localBranchRouteId: undefined, locatedId: undefined, path: [], expanded: new Set(), query: '', readyQuery: '' });
   }
-  constructor(readonly identity: string) {}
+  constructor(readonly identity: string, private readonly canRead = () => true) {}
   private abortReads() {
     for (const controller of this.requests.values()) controller.abort();
     this.requests.clear();
@@ -91,7 +90,7 @@ export class HierarchyNavState {
     });
   }
   finishRefresh() {
-    if (this.snapshot.refresh && this.requests.size === 0 && hierarchyReadOnline()) this.update({ refresh: undefined });
+    if (this.snapshot.refresh && this.requests.size === 0 && this.canRead()) this.update({ refresh: undefined });
   }
   read = () => this.snapshot;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -123,7 +122,7 @@ export class HierarchyNavState {
   }
   loadPage(source: HierarchySource, key: string, parentId: string | null, query: string | null, limit: number, more = false) {
     const old = this.snapshot.pages[key];
-    if (!hierarchyReadOnline() || this.requests.has(key) || (more ? old?.status !== 'ready' : old !== undefined && !old.stale)) return;
+    if (!this.canRead() || this.requests.has(key) || (more ? old?.status !== 'ready' : old !== undefined && !old.stale)) return;
     const cursor = more ? old?.value?.nextCursor : undefined;
     if (more && cursor === undefined) return;
     if (!more) this.cursors.set(key, new Set());
@@ -156,7 +155,7 @@ export class HierarchyNavState {
       else this.page(key, failure);
     });
   }
-  private refuseChildren(key: string, parentId: string | null, failure: Load<HierarchyPage>, old?: HierarchyPage) {
+  private refuseChildren(key: string, parentId: string | null, failure: Omit<Load<HierarchyPage>, 'value'>, old?: HierarchyPage) {
     if (parentId === null) {
       this.abortReads();
       this.previousPageNodes.clear();
@@ -164,42 +163,81 @@ export class HierarchyNavState {
       return;
     }
 
-    // A branch refusal also retires its cached and in-flight descendant pages.
-    const pages = { ...this.snapshot.pages, [key]: failure };
-    const ancestors = dict(this.snapshot.ancestors);
-    const descendants = new Set(this.previousPageNodes.get(key));
-    old?.nodes.forEach(node => descendants.add(node.id));
-    this.previousPageNodes.delete(key);
+    const { pages: cachedPages, ancestors: cachedAncestors, path, routeId, locatedId } = this.snapshot;
+    const pages: Record<string, Load<HierarchyPage>> = { ...cachedPages, [key]: failure };
+    const ancestors = dict(cachedAncestors);
+    const searchPages = Object.entries(cachedPages).filter(([pageKey]) => pageKey.startsWith('["search",'));
+    // Search can reach a descendant even when its intermediate tree pages have never opened.
+    // Collect those edges before dropping any of the evidence that identifies the branch.
+    const children = new Map<string, Set<string>>();
+    const connect = (parent: string | null | undefined, id: string) => {
+      if (parent == null) return;
+      const known = children.get(parent);
+      if (known) known.add(id);
+      else children.set(parent, new Set([id]));
+    };
+    const connectPath = (nodes: HierarchyNode[], leaf?: string) => {
+      let parent: string | undefined;
+      for (const node of nodes) {
+        connect(parent, node.id);
+        parent = node.id;
+      }
+      if (leaf !== undefined) connect(parent, leaf);
+    };
+    connectPath(path);
+    for (const [id, load] of Object.entries(cachedAncestors)) {
+      if (load.value) connectPath(load.value, id);
+    }
+    for (const [, load] of searchPages) {
+      load.value?.nodes.forEach(node => connect(node.parentId, node.id));
+    }
+    const descendants = new Set([parentId]);
+    for (const id of descendants) {
+      const childKey = childrenKey(id);
+      const page = id === parentId ? old : cachedPages[childKey]?.value;
+      page?.nodes.forEach(node => descendants.add(node.id));
+      this.previousPageNodes.get(childKey)?.forEach(child => descendants.add(child));
+      children.get(id)?.forEach(child => descendants.add(child));
+    }
+    descendants.delete(parentId);
+
     const discard = (requestKey: string) => {
       this.requests.get(requestKey)?.abort();
       this.requests.delete(requestKey);
       this.cursors.delete(requestKey);
     };
+    discard(key);
+    this.previousPageNodes.delete(key);
     for (const id of descendants) {
       const childKey = childrenKey(id);
-      if (childKey === key) continue;
-      pages[childKey]?.value?.nodes.forEach(node => descendants.add(node.id));
-      this.previousPageNodes.get(childKey)?.forEach(child => descendants.add(child));
       delete pages[childKey];
       this.previousPageNodes.delete(childKey);
       discard(childKey);
-    }
-    for (const [id, load] of Object.entries(ancestors)) {
-      if (!descendants.has(id) && !load.value?.some(node => descendants.has(node.id))) continue;
       delete ancestors[id];
       discard(ancestorKey(id));
     }
-    for (const [search, load] of Object.entries(pages)) {
-      if (!search.startsWith('["search",') || !load.value?.nodes.some(node => descendants.has(node.id) || node.parentId === parentId)) continue;
-      delete pages[search];
+    for (const [search, load] of searchPages) {
+      const nodes = load.value?.nodes.filter(node => !descendants.has(node.id));
+      // An in-flight search can still return a descendant that was absent from the old page.
+      if (!this.requests.has(search) && nodes?.length === load.value?.nodes.length) continue;
       discard(search);
+      if (nodes?.length) pages[search] = { status: 'loading', stale: true, value: { nodes } };
+      else delete pages[search];
     }
-    const branchEnd = this.snapshot.path.findIndex(node => descendants.has(node.id));
-    this.update({ pages, ancestors, ...(branchEnd >= 0 ? { path: this.snapshot.path.slice(0, branchEnd) } : {}) });
+
+    const refusedRoute = routeId != null && descendants.has(routeId);
+    if (refusedRoute) ancestors[routeId] = failure;
+    const branchEnd = path.findIndex(node => descendants.has(node.id));
+    this.update({
+      pages, ancestors,
+      ...(branchEnd >= 0 ? { path: path.slice(0, branchEnd) } : {}),
+      ...(refusedRoute ? { routeId: undefined, localBranchRouteId: routeId, checkPath: undefined, hidePath: undefined } : {}),
+      ...(refusedRoute || (locatedId !== undefined && descendants.has(locatedId)) ? { locatedId: undefined } : {}),
+    });
   }
   loadAncestors(source: HierarchySource, id: string) {
     const old = this.snapshot.ancestors[id];
-    if (!hierarchyReadOnline() || this.requests.has(ancestorKey(id)) || (old !== undefined && !old.stale)) return;
+    if (!this.canRead() || this.requests.has(ancestorKey(id)) || (old !== undefined && !old.stale)) return;
     this.ancestors(id, { status: 'loading', value: old?.value, ...(old?.stale && { stale: true }) });
     this.request(ancestorKey(id), signal => source.resolveAncestors(id, signal), value => this.ancestors(id, { status: 'ready', value }), (kind, response) => {
       const failure = { status: kind, response, value: old?.stale && canKeepFailedRead(kind, response) ? old.value : undefined };
