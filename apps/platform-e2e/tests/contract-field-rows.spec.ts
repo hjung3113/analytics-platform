@@ -494,7 +494,11 @@ test('T9 content-sized FieldLists keep values on one line and columns stable', a
   await page.reload();
   await expect(page.getByRole('heading', { name: '권한 상세' })).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; });
-  for (const name of ['짧은 내용 너비', '긴 내용 너비']) {
+  for (const [name, expectedColumns] of [
+    ['짧은 내용 너비', undefined],
+    ['긴 내용 너비', undefined],
+    ['꺾이는 라벨 내용 너비', 2],
+  ] as const) {
     const list = page.getByRole('region', { name }).locator('dl');
     const samples = await list.evaluate(async el => {
       const frames = [];
@@ -515,7 +519,7 @@ test('T9 content-sized FieldLists keep values on one line and columns stable', a
     });
     for (const sample of samples) {
       expect(sample.width, name).toBeGreaterThan(0);
-      expect(sample.columns, name).toBe(samples[0]!.columns);
+      expect(sample.columns, name).toBe(expectedColumns ?? samples[0]!.columns);
       expect(sample.valueLines, name).toEqual([1, 1, 1]);
     }
   }

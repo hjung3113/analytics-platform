@@ -206,6 +206,9 @@ function ConsumerSizedLists() {
       <section aria-label="긴 내용 너비" className="flex w-[60rem]">
         <FieldList><ShortRows firstLabel={<span className="inline-block w-[20rem]">설비</span>} /></FieldList>
       </section>
+      <section aria-label="꺾이는 라벨 내용 너비" className="flex w-[60rem]">
+        <FieldList><ShortRows firstLabel="등록된 설비 상태와 운영 이력을 함께 확인하는 담당 조직의 상세 분류 기준 이름" /></FieldList>
+      </section>
       <section aria-label="나중에 추가되는 날짜" className="w-[31rem]">
         <FieldList>
           <DateToggleRow />
