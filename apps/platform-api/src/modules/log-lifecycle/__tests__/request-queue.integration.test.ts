@@ -1770,6 +1770,19 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader)).outcome).toBe('ok');
     });
 
+    it('conceals an excerpt on a hidden Round even with the Source-owner right', async () => {
+      const { request, ruleId, round } = await failedRequestWithExcerpt();
+      const params = { ruleResultId: ruleId, evidenceIndex: 0 };
+      expect(await read('excerpt', params, reader)).toMatchObject({ outcome: 'ok', data: { excerpt: EXCERPT } });
+      const readAudits = async () => (await audit(request.id)).filter((event) => event.event_type === 'lifecycle.excerpt.read');
+      const before = await readAudits();
+      expect(before).toHaveLength(1);
+
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [round.modelId]);
+      expect(await read('excerpt', params, reader)).toMatchObject({ outcome: 'ok', data: null });
+      expect(await readAudits()).toEqual(before);
+    });
+
     it('a token never reads an excerpt, and only an admin grants the right', async () => {
       const { ruleId } = await failedRequestWithExcerpt();
       expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader, noScopeToken)).outcome).toBe('forbidden');

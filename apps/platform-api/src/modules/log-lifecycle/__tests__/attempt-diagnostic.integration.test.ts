@@ -296,6 +296,29 @@ describe.skipIf(!runIntegration)('attempt diagnostics (#1815 B1)', { timeout: 30
     expect((await audit(s.requestId)).filter((a) => a.event_type === 'lifecycle.diagnostic.read')).toHaveLength(3);
     expect(JSON.stringify(await audit(s.requestId))).not.toContain(TEXT);
   });
+  it('requires a login session to read a diagnostic item', async () => {
+    const s = await succeeded();
+    expect((await write(s.requestId)).statusCode).toBe(200);
+    try {
+      expect((await grant(true)).outcome).toBe('ok');
+      const params = itemQuery(s.attemptId);
+      expect(await read('diagnosticItem', params, user)).toMatchObject({ outcome: 'ok', data: { item: { title: TEXT } } });
+
+      const issued = await app.inject({
+        method: 'POST', url: '/api-tokens', headers: { ...cookieHeader(user.cookie), 'x-csrf-token': user.csrf },
+        payload: { name: `${TAG}-diagnostic-read`, scopes: ['workspace.read'] },
+      });
+      expect(issued.statusCode).toBe(201);
+      const response = await app.inject({
+        method: 'POST', url: '/api/v1/menu-query', headers: bearer(issued.json<{ token: string }>().token),
+        payload: { endpoint: 'logLifecycle.diagnosticItem', context: {}, params },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ outcome: 'forbidden', data: null, message: 'diagnostic reads need a login session' });
+    } finally {
+      expect((await grant(false)).outcome).toBe('ok');
+    }
+  });
   it('returns null for hidden/unknown/suite attempts and refuses token reads', async () => {
     const s = await succeeded();
     expect((await write(s.requestId)).statusCode).toBe(200);

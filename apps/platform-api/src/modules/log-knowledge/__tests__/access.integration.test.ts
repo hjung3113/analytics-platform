@@ -63,8 +63,8 @@ describe.skipIf(!runIntegration)('log knowledge object access (#1504 S-a)', () =
     return { id, cookie, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
 
-  async function read(endpoint: string, params: Record<string, unknown>, who: Person = viewer): Promise<Answer> {
-    const res = await app.inject({
+  async function read(endpoint: string, params: Record<string, unknown>, who: Person = viewer, server = app): Promise<Answer> {
+    const res = await server.inject({
       method: 'POST',
       url: '/api/v1/menu-query',
       headers: { 'content-type': 'application/json', ...cookieHeader(who.cookie) },
@@ -307,6 +307,39 @@ describe.skipIf(!runIntegration)('log knowledge object access (#1504 S-a)', () =
       expect(sw.data.rows.map((r: { id: string }) => r.id)).toEqual([ids.swOpen]);
       const vendors = await read('logKnowledge.vendors', { q: `${TAG}-v`, pageSize: 100 });
       expect(vendors.data.rows[0].modelCount).toBe(1);
+    });
+
+    it('counts only visible models for processes and excludes processes from another workspace', async () => {
+      const processId = await catalog('process_category', `${TAG}-local-process`);
+      const foreignWorkspace = await one('insert into core.workspaces (name) values ($1) returning id', [`${TAG}-ws`]);
+      workspaceIds.push(foreignWorkspace);
+      const externalId = `${TAG}-foreign-admin`;
+      const foreign = await insertActorRow(dbHandle, { workspaceId: foreignWorkspace, externalId, roleLevel: 'admin' });
+      actorIds.push(foreign.id);
+      const foreignProcess = await catalog('process_category', `${TAG}-foreign-process`, {
+        workspace_id: foreignWorkspace, created_by: foreign.id, updated_by: foreign.id,
+      });
+      await sql('insert into knowledge.model_process (workspace_id, model_id, process_id, assigned_by) values ($1,$2,$4,$5), ($1,$3,$4,$5)',
+        [WORKSPACE_ID, ids.open, ids.closed, processId, viewer.id]);
+      const foreignApp = await buildServer({ config: { ...loadConfig(), WORKSPACE_ID: foreignWorkspace }, dbHandle });
+      try {
+        const params = { q: TAG, pageSize: 100 };
+        const foreignCookie = await loginAs(foreignApp, externalId);
+        const remote = await read('logKnowledge.processes', params, { id: foreign.id, cookie: foreignCookie, csrf: '' }, foreignApp);
+        expect(remote).toMatchObject({ outcome: 'ok', data: { total: 1, rows: [{ id: foreignProcess }] } });
+
+        expect(await read('logKnowledge.processes', params)).toMatchObject({
+          outcome: 'ok', data: { total: 1, rows: [{ id: processId, modelCount: 1 }] },
+        });
+        await rule('model', ids.closed, 'allow', { grantee: manager.id });
+        expect(await read('logKnowledge.processes', params, manager)).toMatchObject({
+          outcome: 'ok', data: { total: 1, rows: [{ id: processId, modelCount: 2 }] },
+        });
+      } finally {
+        await foreignApp.close();
+        await sql('delete from knowledge.model_process where process_id = $1', [processId]);
+        await sql('delete from knowledge.process_category where id = any($1)', [[processId, foreignProcess]]);
+      }
     });
 
     it('the item list total matches the visible rows and no filter reveals a hidden one', async () => {

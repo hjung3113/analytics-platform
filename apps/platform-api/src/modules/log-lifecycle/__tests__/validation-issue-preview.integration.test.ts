@@ -153,6 +153,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
       await client.query('delete from log_lifecycle.development_project where id = any($1)', [projects]);
       await client.query('delete from knowledge.equipment_model where id = any($1)', [models]);
       await client.query('delete from knowledge.vendor where id = any($1)', [vendors]);
+      await client.query('delete from core.api_tokens where actor_id = any($1)', [people]);
       for (const [table, column] of [['core.idempotency_keys', 'actor_id'], ['core.audit_log', 'actor_id'], ['core.sessions', 'actor_id'], ['core.actors', 'id']]) {
         await client.query(`delete from ${table} where ${column} = any($1)`, [people]);
       }
@@ -178,6 +179,27 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
       rows: [{ row: 1, cells: ['name', 'value'] }, { row: 2, cells: [CELL_TEXT, '1'] }, { row: 3, cells: ['synthetic-b', '2'] }],
       nextFrom: null, truncated: { columns: false, cells: false }, encodingReplaced: false,
     });
+  });
+
+  it('requires a login session to preview a validation issue attachment', async () => {
+    const { issueId, fileId } = await issueWithFile();
+    const params = window(issueId, fileId);
+    const allowed = await preview(params);
+    expect(allowed.outcome).toBe('ok');
+    expect(attachmentPreviewSchema.parse(allowed.data).attachmentId).toBe(fileId);
+
+    const issued = await app.inject({
+      method: 'POST', url: '/api-tokens', headers: { ...cookie(viewer), 'x-csrf-token': viewer.csrf },
+      payload: { name: `${tag}-preview-read`, scopes: ['workspace.read'] },
+    });
+    expect(issued.statusCode).toBe(201);
+    const { token } = issued.json<{ token: string }>();
+    const response = await app.inject({
+      method: 'POST', url: '/api/v1/menu-query', headers: { authorization: `Bearer ${token}` },
+      payload: { endpoint: ENDPOINT, context: {}, params },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<Answer>()).toMatchObject({ outcome: 'forbidden', data: null });
   });
 
   it('passes the text continuation through menu-query and audits the resumed window', async () => {

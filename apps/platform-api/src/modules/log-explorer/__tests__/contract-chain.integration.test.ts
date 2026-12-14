@@ -233,6 +233,19 @@ describe.skipIf(!runIntegration)('log explorer contract chain (#1476 k)', () => 
     expect(reads.length).toBeGreaterThanOrEqual(2);
     expect(reads.every((r) => (r.detail as Row).result === 'ok')).toBe(true);
 
+    // A Source reader with a matching owner grant still needs visibility of the bound Round.
+    const params = { roundId, sourceOwner: SET.sourceOwner, fileRef: FILE_A, line: 3, before: 0, after: 0 };
+    expect(await query('logExplorer.window', params)).toMatchObject({ outcome: 'ok', data: { state: 'ok', rows: [{ line: 3 }] } });
+
+    await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+    try {
+      expect(await query('logExplorer.window', params)).toMatchObject({
+        outcome: 'ok', data: { state: 'source_absent', reason: 'source_missing', rows: [] },
+      });
+    } finally {
+      await sql("update knowledge.equipment_model set access_mode = 'internal' where id = $1", [modelId]);
+    }
+
     // 4. Two evidence locations are stored as references only (location + hash), each write guarded by the version it saw.
     for (const line of [3, 5]) {
       const added = await act('evidenceAdd', { id: investigationId, ref: REF(line) }, { expectedVersion: version });
