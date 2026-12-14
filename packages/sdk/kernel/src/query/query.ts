@@ -78,7 +78,7 @@ export function isTransientReadError(error: unknown): boolean {
   return error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'NetworkError');
 }
 
-function errorEnvelope(error: unknown): ApiResponse<never> {
+export function errorEnvelope(error: unknown): ApiResponse<never> {
   return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId(), message: String(error),
     ...(isTransientReadError(error) ? { recovery: { retryable: true } } : {}) };
 }
