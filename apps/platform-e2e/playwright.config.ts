@@ -32,8 +32,8 @@ export default defineConfig({
   reporter: [['list'], ['./contract-reporter.ts', { outputDir: './contract-report' }], ['html', { outputFolder: './playwright-report', open: 'never' }]],
   use: { ...mockRunnerSettings.use, baseURL },
   webServer: [
-    { ...mockServer(PORT, baseURL), env: { AP_E2E_ADDRESS_MODE: 'v1' } },
-    { ...mockServer(STATE_PORT, stateURL), env: { AP_E2E_ADDRESS_MODE: 'state' } },
+    { ...mockServer(PORT, baseURL), env: { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '0' } },
+    { ...mockServer(STATE_PORT, stateURL), env: { AP_E2E_ADDRESS_MODE: 'state', VITE_AP_WP8_MOCK: '0' } },
     { ...mockServer(GRANTS_PORT, grantsURL), env: { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '1' } },
   ],
 });
