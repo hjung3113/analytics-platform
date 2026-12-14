@@ -89,4 +89,23 @@ describe('HW Time optional panels and projections', () => {
     expect(within(screen.getByRole('dialog', { name: '패널 표시 설정' })).getByText('표시할 회차 2개 · 일별 평균 2개')).toBeTruthy();
     expect(requests).toHaveLength(before); expect(window.location.search).toBe(url);
   });
+
+  it('uses plain unjudgeable at depth 1 when an equipment mixes unjudgeable reasons under verdict=unjudgeable', async () => {
+    await renderOverview('&verdict=unjudgeable', request => {
+      const response = answer(request);
+      if (request.endpoint === 'hwTime.matrix' && (request.params as { moduleType: string }).moduleType === 'PM') {
+        const data = response.data as HwTimeMatrix;
+        data.cells[0]!.motions.Chuck = { value: 2, lower: null, upper: null, status: 'unjudgeable', reason: 'recipe-unsplit' };
+        data.cells[0]!.motions.Dechuck = { value: 3, lower: null, upper: null, status: 'unjudgeable', reason: 'no-criteria' };
+      }
+      return response;
+    }, { realChart: 'hw-current' });
+    const chartRegion = screen.getByRole('region', { name: 'hw-current' });
+    fireEvent.click(within(chartRegion).getByRole('button', { name: '표로 보기' }));
+    const table = await within(chartRegion).findByRole('table');
+    const photo103Row = within(table).getAllByRole('row').find(row => row.textContent?.includes('PHOTO0103'))!;
+    expect(photo103Row.textContent).toContain('PM: ○ 판정 불가');
+    expect(photo103Row.textContent).not.toContain('PM: ○ Recipe 미구분');
+    expect(photo103Row.textContent).not.toContain('PM: ○ HTM 미등록');
+  });
 });

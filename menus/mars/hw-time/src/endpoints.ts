@@ -65,8 +65,11 @@ export type HwTimeMotionColors = Readonly<Record<string, HwTimeMotionColor>>;
 
 /**
  * HTM judgement status, decided by the server (#1794): `over` = the Motion average is above the HTM upper bound, `under` = below the lower
- * bound (a weaker caution than `over`), `unjudgeable` = no judgement (see `HtmUnjudgeableReason`). A Module's status is the server's roll-up of
- * its Motions. The screen draws the status as given and never compares a value with the bounds itself.
+ * bound (a weaker caution than `over`), `unjudgeable` = no judgement (see `HtmUnjudgeableReason`).
+ * A Module's status is the roll-up of its Motions (`rollUpHtm`), in priority order:
+ * `over` > `under` > unmeasured (`unjudgeable` with `value: null`) > `normal` > measured without criteria (`unjudgeable` with `value !== null`).
+ * When a Motion in the judged set has no value (`value: null`) and the remaining Motions are normal, the rolled-up status is `unjudgeable`.
+ * The screen draws the status as given and never compares a value with the bounds itself.
  */
 export const HTM_STATUSES = ['normal', 'over', 'under', 'unjudgeable'] as const;
 export type HtmStatus = typeof HTM_STATUSES[number];
@@ -86,13 +89,56 @@ export function validPanelDate(raw: string, from?: string | null, to?: string | 
   const start = `${raw}T00:00:00`;
   return raw >= from.slice(0, 10) && start < to;
 }
-/** Why a value is not judged: `recipe-unsplit` = the statistics are not split by Recipe/PPID yet; `no-criteria` = no HTM is registered for the key. */
-export type HtmUnjudgeableReason = 'recipe-unsplit' | 'no-criteria';
+/**
+ * Why a value is not judged: `recipe-unsplit` = the statistics are not split by Recipe/PPID yet; `no-criteria` = no HTM is registered for the key;
+ * `not-measured` = HTM criteria exist, but at least one Motion in the judged set has no measurement (`value: null`).
+ * Priority: `recipe-unsplit` > `no-criteria` > `not-measured`.
+ */
+export type HtmUnjudgeableReason = 'recipe-unsplit' | 'no-criteria' | 'not-measured';
 /**
  * One server judgement: the averaged value (seconds), the HTM bounds of its key (Maker + Model + PPID + Recipe + Module + Motion; `null` when
- * unknown) and the status. `reason` is present exactly when `status` is `unjudgeable`.
+ * unknown) and the status. `reason` is present exactly when `status` is `unjudgeable`. On a rolled-up Module with `reason: 'not-measured'`,
+ * `partial: true` marks a partly measured set (some Motions measured, some unmeasured); omitted means a single Motion or all unmeasured.
  */
-export type HtmJudgement = { value: number | null; lower: number | null; upper: number | null; status: HtmStatus; reason?: HtmUnjudgeableReason };
+export type HtmJudgement = {
+  value: number | null;
+  lower: number | null;
+  upper: number | null;
+  status: HtmStatus;
+  reason?: HtmUnjudgeableReason;
+  partial?: boolean;
+};
+
+const HTM_STATUS_PRIORITY: Record<HtmStatus, number> = { over: 4, under: 3, normal: 1, unjudgeable: 0 };
+const HTM_UNMEASURED_PRIORITY = 2;
+const HTM_REASON_PRIORITY: Record<HtmUnjudgeableReason, number> = { 'recipe-unsplit': 3, 'no-criteria': 2, 'not-measured': 1 };
+
+function htmItemPriority(item: HtmJudgement): number {
+  if (item.status === 'unjudgeable' && item.value === null) return HTM_UNMEASURED_PRIORITY;
+  return HTM_STATUS_PRIORITY[item.status];
+}
+
+/** Single roll-up rule shared by server mocks and client panels that judge checked Motions. */
+export function rollUpHtm(value: number | null, items: readonly HtmJudgement[]): HtmJudgement {
+  const worst = items.reduce<HtmJudgement | null>((best, item) => {
+    if (!best) return item;
+    const diff = htmItemPriority(item) - htmItemPriority(best);
+    if (diff > 0) return item;
+    if (diff < 0) return best;
+    if (item.status === 'unjudgeable' && best.status === 'unjudgeable') {
+      const left = item.reason ? HTM_REASON_PRIORITY[item.reason] : 0;
+      const right = best.reason ? HTM_REASON_PRIORITY[best.reason] : 0;
+      return left > right ? item : best;
+    }
+    return best;
+  }, null);
+  if (!worst || worst.status === 'unjudgeable') {
+    const reason = worst?.reason ?? 'recipe-unsplit';
+    const partial = reason === 'not-measured' && items.some(item => item.value !== null || item.partial === true);
+    return { value, lower: null, upper: null, status: 'unjudgeable', reason, ...(partial ? { partial: true } : {}) };
+  }
+  return { value, lower: null, upper: null, status: worst.status };
+}
 
 export const HW_TIME_UNIT = HW_TIME_MESSAGES.endpointHwTimeUnit;
 export const HW_TIME_MAX_ROWS = { level: 120, export: 120 } as const;

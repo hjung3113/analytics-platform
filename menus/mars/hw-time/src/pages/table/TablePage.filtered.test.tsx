@@ -57,3 +57,17 @@ it('allows the full verdict to wrap inside its column before the pinned action',
   expect([...badge.classList]).toEqual(expect.arrayContaining(['min-w-0', 'whitespace-normal']));
   expect(badge.classList.contains('whitespace-nowrap')).toBe(false);
 });
+
+it('shows partly not measured verdict in the raw table when a checked Motion has no value', () => {
+  function Verdict({ judgements }: { judgements: Record<string, import('../../endpoints').HtmJudgement> }) {
+    const column = useRawTableColumns(1, null, ['Pump', 'Vent']).find(item => item.id === 'judgement');
+    const fixture = { ...row, id: 'SYNTH0001.H1', equipmentId: 'SYNTH0001', subItem: 'H1' as const, judgements };
+    return <>{column?.cell?.(fixture)}</>;
+  }
+  const notMeasured = { value: null, lower: 2, upper: 4, status: 'unjudgeable' as const, reason: 'not-measured' as const };
+  const normal = { value: 3, lower: 2, upper: 4, status: 'normal' as const };
+  render(<I18nProvider><Verdict judgements={{ Pump: normal, Vent: notMeasured }} /></I18nProvider>);
+  expect(screen.getByText('일부 미측정 — 판정 불가')).toBeTruthy();
+  expect(screen.queryByText('정상')).toBeNull();
+  expect(screen.queryByText(/미등록/)).toBeNull();
+});

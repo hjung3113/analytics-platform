@@ -1,6 +1,6 @@
 import { MOCK_MODULE_TYPES } from './moduleTypes';
 /** Synthetic HTM judging of the mock server (#1794, #2328, #2329). The screen never judges; this file plays the server's part. */
-import { type HtmJudgement, type HtmStatus } from '../endpoints';
+import { rollUpHtm, type HtmJudgement, type HtmStatus } from '../endpoints';
 
 /** The one Module type the mock judges, as a demo of the future Recipe-split state (advisor decision). Every other type is not judgeable yet. */
 export const HTM_JUDGED_TYPE = 'LK';
@@ -23,14 +23,10 @@ export function judge(typeId: string, motion: string, value: number | null): Htm
   const bounds = htmBounds(typeId, motion);
   if (!bounds) return { value, lower: null, upper: null, status: 'unjudgeable', reason: 'recipe-unsplit' };
   const status: HtmStatus = value === null ? 'unjudgeable' : value > bounds.upper ? 'over' : value < bounds.lower ? 'under' : 'normal';
-  return { value, ...bounds, status, ...(status === 'unjudgeable' ? { reason: 'no-criteria' as const } : {}) };
+  return { value, ...bounds, status, ...(status === 'unjudgeable' ? { reason: 'not-measured' as const } : {}) };
 }
 
-const RANK: Record<HtmStatus, number> = { over: 3, under: 2, normal: 1, unjudgeable: 0 };
-
-/** A Module's status: the worst of its Motions (over > under > normal); unjudgeable only when no Motion was judged. */
+/** A Module's status: uses the shared roll-up rule (`over > under > unmeasured > normal > valued no-criteria`). */
 export function rollUp(value: number | null, motions: readonly HtmJudgement[]): HtmJudgement {
-  const worst = motions.reduce<HtmJudgement | null>((w, j) => (w === null || RANK[j.status] > RANK[w.status] ? j : w), null);
-  if (!worst || worst.status === 'unjudgeable') return { value, lower: null, upper: null, status: 'unjudgeable', reason: worst?.reason ?? 'recipe-unsplit' };
-  return { value, lower: null, upper: null, status: worst.status };
+  return rollUpHtm(value, motions);
 }

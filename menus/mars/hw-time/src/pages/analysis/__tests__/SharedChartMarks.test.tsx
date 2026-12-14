@@ -488,6 +488,25 @@ it('keeps the equipment-by-date heatmap unjudgeable when its checked Motion has 
   expect(within(row).getByRole('cell', { name: '판정 불가' }).textContent).toBe('판정 불가');
 });
 
+it('shows equipment-by-date cell as unjudgeable (not normal) for a partly measured day roll-up', async () => {
+  const { rollUpHtm } = await import('../../../endpoints');
+  const partlyDay = rollUpHtm(null, [
+    { value: 3, lower: 2, upper: 4, status: 'normal' },
+    { value: null, lower: 2, upper: 4, status: 'unjudgeable', reason: 'not-measured' },
+  ]);
+  const panel = await mount('hw-equipment-days', 'current', `${dayDrill}&verdict=unjudgeable`, request => {
+    const response = respond(request);
+    if (request.endpoint !== hwTimeOverview.equipmentDays.id) return response;
+    return { ...response, data: { rows: [{ equipmentId: 'SYNTH001', date, judgement: partlyDay }] } };
+  });
+  const row = (await table(panel)).getByRole('row', { name: /SYNTH001/ });
+  expect(within(row).getByRole('cell', { name: '미확인' }).textContent).toBe('미확인');
+  expect(within(row).getByRole('cell', { name: '판정 불가' }).textContent).toBe('판정 불가');
+  expect(within(row).getByRole('cell', { name: /일부 미측정 — 판정 불가/ }).textContent).toContain('일부 Motion이 미측정 상태여서');
+  expect(row.textContent).not.toContain('정상');
+  expect(row.textContent).not.toContain('미등록');
+});
+
 it.each(cases.filter(item => item.brush))('$panel commits Brush only on end and restores the mark set', async item => {
   const panel = await mount(item.chart, item.panel, item.address);
   fireEvent.click(panel.getByRole('button', { name: '구간 선택' }));

@@ -1233,6 +1233,16 @@ describe('HW Time approved stepped workspace', () => {
     expect(config().pins.moduleMotions).toBe(false);
     expect(config().ids).toContain('moduleMotions');
   });
+  it('shows «미측정 — 판정 불가» (never «미등록») in HTM judgement table for a null Motion with criteria', async () => {
+    await renderOverview('&moduleType=LK&drillMotion=Pump&drillModule=LK1&pins=motionTable', request => {
+      const response = answer(request);
+      if (request.endpoint !== 'hwTime.motionStats') return response;
+      return { ...response, data: { rows: [{ motion: 'Pump', judgement: { value: null, lower: 2.4, upper: 4, status: 'unjudgeable', reason: 'not-measured' } }] } };
+    });
+    const table = await screen.findByRole('table', { name: 'LK1 · Motion' });
+    expect(within(table).getByText('미측정 — 판정 불가')).toBeTruthy();
+    expect(within(table).queryByText(/미등록/)).toBeNull();
+  });
   it.each([
     ['type', '', 'PHOTO0103', 'moduleType', 'PM'],
     ['Motion', '&moduleType=PM', 'PHOTO0103 · PM1', 'drillMotion', 'Chuck'],

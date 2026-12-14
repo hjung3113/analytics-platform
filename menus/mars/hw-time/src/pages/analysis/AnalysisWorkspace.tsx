@@ -11,7 +11,7 @@ import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MES
 import { TREND_RANGE_OUTPUT } from '../../panels';
 import { formatSeconds } from '../../shared/format';
 import { useHwTimeLevel } from '../../shared/data';
-import { htmEmphasisStatus, htmStatusView } from '../../shared/htm';
+import { htmEmphasisStatus, htmGroupStatusView, htmStatusView } from '../../shared/htm';
 import { DAY_BASIS_ID, HW_TIME_DRILL, MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { CHART_MARK_KEYS, FRAME_MARK_KEY } from '../../shared/chartMarkKeys';
 import { frameMarksOverLimit, frameTarget, hasFrameMarks, isTrendFrameForSlot, useFrameMarks, withoutFrameMarks } from '../../shared/useFrameMarks';
@@ -227,9 +227,11 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   const statusOf = (point: ChartPoint) => {
     if (depth === 1 && verdict) {
       const checks = filter.selectionFor(point.seriesId);
-      const match = matrices[point.seriesId]?.cells.filter(cell => cell.equipmentId === point.x)
-        .flatMap(cell => (checks.motionsByModule.get(cell.moduleId) ?? []).map(id => cell.motions[id])).find(judgement => judgement?.status === verdict);
-      return verdictEmphasis(match, verdict, lang);
+      const matches = matrices[point.seriesId]?.cells.filter(cell => cell.equipmentId === point.x)
+        .flatMap(cell => (checks.motionsByModule.get(cell.moduleId) ?? []).map(id => cell.motions[id]))
+        .filter((judgement): judgement is NonNullable<typeof judgement> => judgement?.status === verdict) ?? [];
+      if (matches.length === 0) return undefined;
+      return verdict === 'normal' ? verdictEmphasis(matches[0], verdict, lang) : htmGroupStatusView(matches, lang);
     }
     if (!statuses || depth === 1) return undefined;
     if (verdict) {

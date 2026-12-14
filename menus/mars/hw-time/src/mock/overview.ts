@@ -127,14 +127,16 @@ function dailyMeans(points: readonly HwTimeRunObservation[], params: HwTimeRunPa
   return [...days.entries()].map(([id, group]) => {
     const first = group[0]!;
     const motions = Object.fromEntries(Object.keys(first.motions).map(motion => {
-      const mean = group.reduce((sum, point) => sum + point.motions[motion]!.value!, 0) / group.length;
+      const hasNull = group.some(point => point.motions[motion]?.value === null);
+      const mean = hasNull ? null : group.reduce((sum, point) => sum + point.motions[motion]!.value!, 0) / group.length;
       return [motion, judge(params.moduleType, motion, mean)];
     }));
     const judgement = motions[params.drillMotion]!;
     const values = Object.values(motions);
+    const total = values.some(j => j.value === null) ? null : values.reduce((sum, j) => sum + j.value!, 0);
     return { id, equipmentId: first.equipmentId, moduleId: first.moduleId, motion: params.drillMotion,
       at: `${first.at.slice(0, 10)}T00:00:00`, seconds: judgement.value!, judgement, motions,
-      module: rollUp(values.reduce((sum, j) => sum + j.value!, 0), values) };
+      module: rollUp(total, values) };
   });
 }
 
@@ -148,10 +150,11 @@ function runPopulation(ids: readonly string[], params: HwTimeRunParams, context:
       const motions = Object.fromEntries(vectors.map(({ motion, values }) => [motion, judge(params.moduleType, motion, values[run]!)]));
       const judgement = motions[params.drillMotion]!;
       const values = Object.values(motions);
+      const total = values.some(j => j.value === null) ? null : values.reduce((sum, j) => sum + j.value!, 0);
       return {
         id: `${equipmentId}.${params.drillModule}.${params.drillMotion}.${run}`, equipmentId, moduleId: params.drillModule,
         motion: params.drillMotion, seconds: judgement.value!, judgement, motions,
-        module: rollUp(values.reduce((sum, j) => sum + j.value!, 0), values),
+        module: rollUp(total, values),
         at: formatDateTime(new Date(from + Math.floor(span * (run + 0.5) / RUNS_PER_EQUIPMENT / WALL_CLOCK_SECOND_MS) * WALL_CLOCK_SECOND_MS)),
       };
     });

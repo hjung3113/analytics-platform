@@ -75,12 +75,13 @@
   - 이유: 같은 화면이 다섯 가지 단위의 질문(Q2–Q7)에 답한다.
   - 제안: 역채움, `menus/mars/hw-time/src/panels.ts`
 - **D10** 서버는 Motion 평균과 HTM 판정을 계산하고, Motion 평균의 합을 Module 값으로 낸다. 기존 차트의 히트맵은 Motion 드릴 전에는 체크한 Motion 값의 합을, Motion으로 드릴한 뒤에는 그 Motion의 서버 값만 표시한다. 깊이 1의 차트는 그 합의 Module 타입별 평균을 설비마다 표시한다. «종류로 만들기»의 Module·Motion 지표에는 `reaggregation: 'none'`을 선언해 서버 값을 설비·일·Motion에 걸쳐 재집계하지 않는다. 4단계 구간 분석은 별도의 회차 합계와 횟수를 사용한다. 선택한 날짜의 설비별 합을 횟수의 합으로 나누어 평균을 구하고, 전체 기간 평균과의 차이를 표시한다. 일별 평균을 다시 평균하지 않으며 구간 평균에는 HTM 판정을 붙이지 않는다.
+  - Module 판정 롤업(및 체크한 Motion만 따르는 화면의 판정 롤업)은 `상한 초과 > 하한 미달 > 미측정(값 없음, 판정 불가) > 정상 > 기준 없음(값 있음, 판정 불가)` 순서를 따른다(`rollUpHtm`). 판단 대상 Motion 가운데 값이 없는 항목이 하나라도 있고 나머지 항목이 정상이면(값이 있으나 기준이 없는 항목 포함) 결과는 «판정 불가»다. 체크를 따르는 화면(설비 × Module 히트맵, 산점도·추세 «Module 시간», 원본 표 Motion 단계)은 체크한 Motion만 판정해 체크하지 않은 `상한 초과`나 미측정이 섞이지 않게 하고, 체크를 무시하는 화면(설비 × 날짜 히트맵, 원본 표 Module 단계의 서버 Module 판정)은 서버의 전체 Motion 롤업을 따른다.
   - 이유: 판정 키(Maker + Model + PPID + Recipe + Module + Motion)를 서버만 안다.
   - 제안: 판정 계약 #1794, `newPanelData.ts`의 `heatmapValues`, `stepped.ts`의 `chartRows`, `chartFields`의 `reaggregation: 'none'`(#2761)
 - **D11** 산점도는 표본이고 `shown`/`total`을 함께 낸다. 일별 평균과 분포 구간은 표본 전 전체 모집단에서 서버가 계산한다. `hwTime.motionDays`는 같은 조회 조건과 Module·Motion 드릴, 판정(`verdict`), 날짜(`date`)를 적용한 전체 회차를 집계한다. 응답은 전체 기간의 분포 경계·횟수와 기준선, 일별 설비 회차 수·초 합계와 분포 구간별 횟수를 싣는다. 데이터의 크기는 일 수 × (설비 수 + 분포 구간 수)에 비례한다. Scope, 시간 커버리지, 64대 상한 및 초과 응답은 기존 분포 조회와 같다.
   - 이유: 회차 점을 다 그리지 않으면서 평균과 분포는 표본에 휘둘리지 않게 한다.
   - 제안: 역채움, `menus/mars/hw-time/src/endpoints.ts` `HwTimeRuns`·`HwTimeDistribution`
-- **D12** 값 상태: 판정은 정상·상한 초과·하한 미달·판정 불가이고, 판정 불가에는 이유(Recipe 미분리, 기준 없음)가 붙는다. 대상 셀이 빠지면 미측정, 값이 `null`이면 모름, Motion의 `modulesByMotion`에 없는 Module은 해당 없음(n/a)이다.
+- **D12** 값 상태: 판정은 정상·상한 초과·하한 미달·판정 불가이고, 판정 불가에는 우선순위 순으로 세 가지 이유(① Recipe 미분리 `recipe-unsplit` ② 기준 없음 `no-criteria` ③ 미측정 `not-measured`, 기준이 있으나 값이 `null`인 경우)가 붙는다. 단일 Motion 또는 모든 Motion이 미측정이면 «미측정 — 판정 불가», 일부 Motion만 측정되고 나머지가 미측정이면 `partial: true`로 «일부 미측정 — 판정 불가»를 표시한다. 사유가 서로 다른 판정 불가 항목을 한 묶음·개수로 합치거나 사유 없이 상태만 전달된 경우에는 사유를 붙이지 않고 «판정 불가»만 표시한다. 대상 셀이 빠지면 미측정, 값이 `null`이면 모름, Motion의 `modulesByMotion`에 없는 Module은 해당 없음(n/a)이다.
   - 이유: 미측정과 해당 없음을 섞으면 빈 칸이 기준 안으로 읽힌다.
   - 제안: 판정 계약 #1794, 계층 계약 #3347
 - **D13** 계층(Module 타입 → Module·Motion, Motion별 소속 Module)은 적용된 Scope·Context 모집단에서 서버가 낸다. 고정 목록이 아니다. ID는 비어 있지 않은 아무 글자(한글·공백 허용)이되 `~`로 시작하지 않고 `/`·` · `·NUL을 담지 않으며, 표의 고정 열 ID(`equipmentId`, `subItem`, `judgement`, `total`)는 예약이다.
