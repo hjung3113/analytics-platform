@@ -67,6 +67,43 @@ function archiveAdapter() {
   });
 }
 
+it('refuses a stale numbered Round without claiming its upload and replays the original numbered receipt', async () => {
+  setRole('admin');
+  const { projectId } = stageLifecycleFixture({ noOpenRound: true });
+  const adapter = archiveAdapter();
+  const act = (action: string, input: Record<string, unknown>, expectedVersion?: string, idempotencyKey = crypto.randomUUID()) => adapter.menuAction({
+    action: `logLifecycle.${action}`, input, context: {}, idempotencyKey,
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+  });
+  const upload = await adapter.uploadFile!({
+    file: new Blob([new Uint8Array(gzipSync('one\ntwo\n'))]), name: 'received.gz',
+    profile: 'log-archive', idempotencyKey: crypto.randomUUID(),
+  });
+  expect(upload.outcome).toBe('ok');
+  const attachmentId = upload.data!.id;
+  const query = (endpoint: string, params: Record<string, unknown>) =>
+    adapter.menuQuery({ endpoint: `logLifecycle.${endpoint}`, params, context: {} });
+  expect(await query('roundWorkspace', { projectId })).toMatchObject({ data: { project: { nextRoundSeq: 1 } } });
+  const other = await act('roundOpen', { projectId, sampleSet: {
+    sourceOwner: 'other-uploader', files: [{ fileRef: 'other.log', order: 1, sha256: 'a'.repeat(64) }],
+  } });
+  expect(other).toMatchObject({ outcome: 'ok', data: { seq: 1 } });
+  const first = other.data as { roundId: string; version: string };
+  expect(await act('roundClose', { id: first.roundId }, first.version)).toMatchObject({ outcome: 'ok' });
+  const input = { projectId, expectedRoundSeq: 1, logUploads: { attachmentIds: [attachmentId] } };
+  expect(await act('roundOpen', input)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['expectedRoundSeq'], code: 'round_seq_changed' }] });
+  expect(await query('roundWorkspace', { projectId })).toMatchObject({ data: { project: { openRound: null, nextRoundSeq: 2 }, rounds: [{ seq: 1 }] } });
+  expect(await query('roundLogInspect', { attachmentIds: [attachmentId] })).toMatchObject({ data: { rows: [{ ok: true }] } });
+
+  const retryInput = { ...input, expectedRoundSeq: 2 };
+  const key = crypto.randomUUID();
+  const opened = await act('roundOpen', retryInput, undefined, key);
+  expect(opened).toMatchObject({ outcome: 'ok', data: { seq: 2 } });
+  const second = opened.data as { roundId: string; version: string };
+  expect(await act('roundClose', { id: second.roundId }, second.version)).toMatchObject({ outcome: 'ok' });
+  expect(await act('roundOpen', retryInput, undefined, key)).toMatchObject({ outcome: 'ok', data: opened.data, replayed: true });
+});
+
 it('registers uploaded logs and a legacy manifest with the same source owner', async () => {
   resetLifecycle();
   setRole('admin');

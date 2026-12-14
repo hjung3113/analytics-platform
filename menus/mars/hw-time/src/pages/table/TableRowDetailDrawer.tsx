@@ -59,10 +59,11 @@ export type TableRowDetail =
   | { kind: 'missing' }
   | { kind: 'row'; data: HwTimeLevelData; row: HwTimeRow };
 
-export function TableRowDetailDrawer({ focus, level, detail, reveal, onClose }: {
+export function TableRowDetailDrawer({ focus, level, detail, subtitle, reveal, onClose }: {
   focus: string;
   level: TableLevel;
   detail: TableRowDetail;
+  subtitle?: string;
   /** Changes on each user open: brings the detail in front again when another drawer (panel settings) holds the slot (#3662). */
   reveal?: number;
   onClose: () => void;
@@ -81,6 +82,6 @@ export function TableRowDetailDrawer({ focus, level, detail, reveal, onClose }: 
     };
     content = <TableRowDetailBody block={block} row={row} level={level} />;
   }
-  return <DetailDrawer id={rowIdLabel(focus)} subtitle={m('tablePageRowDetailsSyntheticData')} reveal={reveal} onClose={onClose}
+  return <DetailDrawer id={rowIdLabel(focus)} subtitle={subtitle ?? m('tablePageRowDetailsSyntheticData')} reveal={reveal} onClose={onClose}
     tabs={[{ id: 'summary', label: m('tablePageBreakdown'), content }]} />;
 }

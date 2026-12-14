@@ -85,6 +85,9 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
     };
   }, [homeTodo]);
 
+  const noticeRows = notices.response?.outcome === 'ok' ? notices.response.data : undefined;
+  if (noticeRows === null) throw new Error('Successful home notice list requires data');
+
   const showTodo = !!homeTodo && hasTodoContent;
   // 최근 방문 always shows (its empty message when there are none): the assignment card is width-capped by its owner, so dropping
   // this panel would leave the rest of the first row blank.
@@ -128,7 +131,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
 
       <Panel title={<span className="inline-flex items-center gap-2"><Star className="size-4 text-accent-warn" aria-hidden />{t('favorites')}</span>} subtitle={m('operationsHomeOpensTheScreenSDefaultViewWithYour')}>
         {favoriteMenus.length === 0 ? <p ref={noFavoritesRef} tabIndex={-1}
-          className="text-xs text-text-secondary outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('noFavorites')}</p> :
+          className="rounded-sm text-xs text-text-secondary outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('noFavorites')}</p> :
           <ul className="divide-y divide-border-subtle">{favoriteMenus.map(menu => <li key={menu.id} className="flex items-center gap-3 py-2">
             <menu.icon className="size-4 text-text-muted" aria-hidden />
             <PlatformLink href={linkTo(menu.id, { page: Object.fromEntries((registry.carrySetOf(menu)?.pageKeys ?? []).map(key => [key, null])) })} className="min-w-0 flex-1 text-sm font-medium hover:text-accent-primary hover:underline">{tx(menu.label)}</PlatformLink>
@@ -157,7 +160,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
 
       <section aria-label={m('operationsHomeNotices')} className="space-y-2">
         {noticesLink.allowed && <PlatformLink href={noticesLink.href} className="inline-flex items-center gap-1 text-xs font-medium text-accent-primary hover:underline">{m('operationsHomeNoticeList')}</PlatformLink>}
-        {notices.response && notices.response.outcome === 'ok' && notices.response.data!.filter(notice => !dismissed.includes(notice.id)).map(notice =>
+        {noticeRows?.filter(notice => !dismissed.includes(notice.id)).map(notice =>
           <div key={notice.id} role="status" className="flex items-start gap-3 rounded-md border border-accent-primary/30 bg-accent-primary-soft px-4 py-2.5 text-sm">
             <Megaphone className="mt-0.5 size-4 shrink-0 text-accent-primary" aria-hidden />
             <span className="flex-1"><span className="t-mono mr-2 text-tiny text-text-muted">{notice.id}</span>{tx(notice.title)}</span>

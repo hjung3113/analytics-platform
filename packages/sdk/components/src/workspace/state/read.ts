@@ -1,6 +1,7 @@
 import { CAP, sumWeights } from '../../dock/engine/shares';
+import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
-import { isStackRowNode, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
+import { isStackRowNode, locatePanel, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
 import { weightFromPercent } from '../../dock/schema';
 import { validPreferred } from '../../dock/workspaceGeometry';
 import { migrate } from './migrate';
@@ -73,14 +74,16 @@ export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 
   return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
 }
 
-export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowHeightOrigin = 'live'): WorkspaceState {
+/** `seen` is the layout the user was reading, when the caller has already taken panels out of `state`. */
+export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowHeightOrigin = 'live', seen?: Layout): WorkspaceState {
   const { spec } = ctx;
   const preset = presetOf(spec, state.preset)?.id ?? spec.initialPreset;
   const layout = repairedLayout(state.layout);
   if (!layout) return initializedWorkspace(ctx, { mode: state.layout.mode, presetId: preset });
   const known = new Set(spec.panelIds);
   const selected = state.panels && Object.entries(state.panels).filter(([id, intent]) =>
-    known.has(id) && id !== spec.primaryId && (intent.place.at !== 'free' || intent.edge || intent.slot || intent.home));
+    (known.has(id) || spec.awayIds?.has(id)) && id !== spec.primaryId
+      && (intent.place.at !== 'free' || intent.edge || intent.slot || intent.home));
   const panels = selected?.length === Object.keys(state.panels ?? {}).length ? state.panels
     : selected?.length ? Object.fromEntries(selected) : undefined;
 
@@ -90,7 +93,11 @@ export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowH
     const { panels: _old, ...base } = repaired;
     repaired = panels ? { ...base, panels } : base;
   }
-  const next = reconcileStage(repaired, ctx, known, origin);
+  const staged = reconcileStage(repaired, ctx, known, origin);
+  // The primary comes to the front when the layout did not hold it (new, returning or put away) or when the front tab
+  // of its group left here. Otherwise the user's tab stays.
+  const front = locatePanel(seen ?? layout, spec.primaryId)?.group.active;
+  const next = front && locatePanel(staged.layout, front) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
   if (!next.maximized || next.layout === state.layout) return next;
   const { maximized: _snapshot, ...normal } = next;
   return normal;

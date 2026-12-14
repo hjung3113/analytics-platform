@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { Button, FieldRow, ListShell, ListTabs, ObjectRow, PanelSectionTitle } from '@ap/ui';
+import { Button, FieldList, FieldRow, ListShell, ListTabs, ObjectRow, PanelSectionTitle } from '@ap/ui';
 import { PERMISSION_BATCH_MAX_ITEMS, createPermissionGroupSchema, updatePermissionGroupSchema, type PermissionGroupItem } from '@ap/feature-shared';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
@@ -73,10 +73,15 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
   const body = <div className="flex flex-col gap-5 break-keep">
     {stale ? <p role="alert">{PERMISSION_REQUEST_COPY.staleWrite}</p> : null}
     {editing ? <GroupEditorFields kind={group?.kind ?? 'operator'} draft={draft} onChange={setDraft} declared={declared} disabled={mutation.isPending} /> : group ? <>
-      <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.kind[group.kind]}</PanelSectionTitle><FieldRow label={COPY.description} inset="none">{group.description ?? '—'}</FieldRow>
-      <FieldRow label={COPY.creator} inset="none">{group.owner.display_name}</FieldRow>
-      {group.kind === 'personal' ? <FieldRow label={COPY.sharedWith} inset="none">{group.shared_with.map(actor => actor.display_name).join(', ') || COPY.none}</FieldRow> : <FieldRow label={COPY.grants} inset="none">{COPY.grantValue(group.grant_count)}</FieldRow>}
-      <FieldRow label={COPY.updated} inset="none"><FeatureTimestamp at={group.updated_at} notation="summary" /></FieldRow></section>
+      <section className="flex flex-col gap-2">
+        <PanelSectionTitle>{COPY.kind[group.kind]}</PanelSectionTitle>
+        <FieldList columns>
+          <FieldRow label={COPY.description} inset="none" wide>{group.description ?? '—'}</FieldRow>
+          <FieldRow label={COPY.creator} inset="none">{group.owner.display_name}</FieldRow>
+          {group.kind === 'personal' ? <FieldRow label={COPY.sharedWith} inset="none">{group.shared_with.map(actor => actor.display_name).join(', ') || COPY.none}</FieldRow> : <FieldRow label={COPY.grants} inset="none">{COPY.grantValue(group.grant_count)}</FieldRow>}
+          <FieldRow label={COPY.updated} inset="none"><FeatureTimestamp at={group.updated_at} notation="summary" /></FieldRow>
+        </FieldList>
+      </section>
       <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.count(group.capabilities.length)}</PanelSectionTitle><ul className="flex flex-col gap-1.5 text-sm">{group.capabilities.map(capability => <li key={capability} className="flex flex-wrap items-baseline gap-2">{getCapabilityDisplayLabel(capability, declared)} <span className="font-mono text-xs text-text-muted">{capability}</span></li>)}</ul></section><p className="text-xs text-text-secondary">{COPY.nonRetroactive}</p>
     </> : null}
     {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error).message}</p> : null}

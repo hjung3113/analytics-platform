@@ -13,7 +13,7 @@ const meta = {
       story: { inline: false, iframeHeight: 240 },
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/dropdown-menu.tsx',
       page: guidedPage(
-        [['DESIGN.md', '▾는 메뉴 버튼에만 둔다'], ['DESIGN.md', '보조 동작은 있으면 ⋯ 메뉴에 두며']],
+        [['DESIGN.md', '▾는 메뉴 버튼에만 둔다'], ['DESIGN.md', '주 동작은 같은 크기로 남기고 보조 동작은 있을 때만 ⋯ 메뉴에 둔다.']],
         [['DESIGN.md', '표에 따로 둔']],
       ),
     },

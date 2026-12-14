@@ -16,14 +16,17 @@ it('draws the selected heatmap outline as a pixel rectangle above the status rin
   await screen.findByRole('img');
   gesture('click');
   type Ring = { id: string; type: string; z: number; silent: boolean; renderItem: (params: unknown, api: {
-    value: (dimension: number) => number; coord: () => number[];
+    value: (dimension: number) => number; coord: () => number[]; size: () => number[];
   }) => unknown };
   const series = (plot.option as { series: Ring[] }).series;
   const ring = series.find(item => item.id === '__selectionOutline');
   expect(ring).toMatchObject({ type: 'custom', silent: true });
   expect(ring!.z).toBeGreaterThan(series.find(item => item.id === '__statusOutline')!.z);
-  expect(ring!.renderItem(null, { value: () => 0, coord: () => [100, 50] }))
-    .toMatchObject({ type: 'rect', style: { fill: 'none', lineWidth: 1.5 } });
+  expect(ring!.renderItem({ coordSys: { type: 'cartesian2d', x: 0, y: 0, width: 204, height: 102 } }, {
+    value: () => 0, coord: () => [51, 51], size: () => [102, 102],
+  })).toMatchObject({
+    type: 'rect', style: { fill: 'none', lineWidth: 1.5 },
+  });
 });
 
 it('activates on click while keeping selection and Details separate', async () => {

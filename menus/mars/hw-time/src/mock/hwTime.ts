@@ -1,7 +1,7 @@
 import { hasModuleType, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
 /** Deterministic synthetic HW Time data. The package mock never reads real equipment names or records. */
-import { bucketStart, shift, type PageSort } from '@ap/contracts';
-import { defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
+import { parseDateTime, periodDates, shift, type PageSort } from '@ap/contracts';
+import { defineMockEndpoint, MockRequestError, type AnyMockEndpoint } from '@ap/mock-server';
 import {
   HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_MAX_TREND_ROWS, HW_TIME_MOTION_COLORS, SUB_ITEM_IDS, hwTime, isHwTimeTrendId,
   type HwTimeBlock, type HwTimeDrill, type HwTimeRow, type HwTimeSeries, type HwTimeTableFilter, type HwTimeTableRow,
@@ -172,33 +172,50 @@ function validateTrend(rowIds: string[]): string | null {
  * A sub-item's daily total over all Modules and Motions: the latest day equals its L1 total (the measured values summed, as the
  * table shows them per Module), earlier days vary deterministically within ±15% so a trend reads next to the table value.
  */
-function subItemTrend(equipmentNumber: number, subItem: number, type: HwTimeModuleType): number[] {
+function subItemTrend(equipmentNumber: number, subItem: number, type: HwTimeModuleType, days: number): number[] {
   const seed = equipmentNumber * 4 + subItem - 1;
   const subItemIndex = subItem - 1;
   const total = type.modules.reduce((sum, module) => sum + type.motions.reduce((inner, motion, motionIndex) =>
     inner + (hasRecords(module, motion) ? motionValue(equipmentNumber, subItemIndex, module, motionIndex, type) ?? 0 : 0), 0), 0);
-  return Array.from({ length: 8 }, (_, dayIndex) => dayIndex === 7 ? total : total * (1 + (((seed * 37 + dayIndex * 53) % 301) - 150) / 1_000));
+  // Anchor the existing sample values to the end of the period, even when earlier days are added.
+  const originalLastDayIndex = 7;
+  const variationSteps = 301;
+  return Array.from({ length: days }, (_, dayIndex) => {
+    const daysBeforeLast = days - 1 - dayIndex;
+    if (daysBeforeLast === 0) return total;
+    const step = (seed * 37 + (originalLastDayIndex - daysBeforeLast) * 53) % variationSteps;
+    return total * (1 + ((step + variationSteps) % variationSteps - 150) / 1_000);
+  });
 }
 
 /** A sub-item id gives its own daily values; an equipment id gives their per-day sum over H1–H4. */
-function trendValues(id: string, type: HwTimeModuleType): number[] {
+function trendValues(id: string, type: HwTimeModuleType, days: number): number[] {
   const [equipmentId, subItem] = id.split('.H');
   const equipmentNumber = numberOf(equipmentId!);
-  if (subItem !== undefined) return subItemTrend(equipmentNumber, Number(subItem), type);
-  const items = [1, 2, 3, 4].map(item => subItemTrend(equipmentNumber, item, type));
-  return Array.from({ length: 8 }, (_, dayIndex) => items.reduce((sum, item) => sum + item[dayIndex]!, 0));
+  if (subItem !== undefined) return subItemTrend(equipmentNumber, Number(subItem), type, days);
+  const items = [1, 2, 3, 4].map(item => subItemTrend(equipmentNumber, item, type, days));
+  return items[0]!.map((_, dayIndex) => items.reduce((sum, item) => sum + item[dayIndex]!, 0));
 }
 
+const MAX_SYNTHETIC_TREND_DAYS = 366;
+
 function trendRows(equipmentIds: readonly string[], rowIds: string[], from: string, to: string, type: HwTimeModuleType) {
-  const endDay = bucketStart(to, 'day');
-  const lastDay = to === endDay ? shift(endDay, -24) : endDay;
+  const { start, end } = periodDates({ from, to });
+  const firstDay = `${start}T00:00:00`;
+  const lastDay = `${end}T00:00:00`;
+  const hoursPerDay = 24;
+  const dayMs = hoursPerDay * 3_600_000;
+  const days = (parseDateTime(lastDay, 'to').getTime() - parseDateTime(firstDay, 'from').getTime()) / dayMs + 1;
+  if (days > MAX_SYNTHETIC_TREND_DAYS) {
+    throw new MockRequestError(`hw_time_trend_days_limit: ${days}/${MAX_SYNTHETIC_TREND_DAYS}`, 'too_large');
+  }
+  const dates = Array.from({ length: days }, (_, index) => shift(firstDay, index * hoursPerDay).slice(0, 10));
   return {
     rows: rowIds.filter(id => equipmentIds.includes(id.split('.')[0]!)).map(id => {
-      const values = trendValues(id, type);
+      const values = trendValues(id, type, dates.length);
       return {
         id,
-        points: values.map((value, dayIndex) => ({ at: shift(lastDay, -24 * (7 - dayIndex)).slice(0, 10), value }))
-          .filter(point => point.at >= from.slice(0, 10)),
+        points: values.map((value, dayIndex) => ({ at: dates[dayIndex]!, value })),
       };
     }),
     limits: { maxRows: HW_TIME_MAX_TREND_ROWS },

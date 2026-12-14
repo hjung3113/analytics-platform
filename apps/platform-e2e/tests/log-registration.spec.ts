@@ -27,6 +27,8 @@ test('registers a model with the first day of logs and opens its workspace', asy
   await page.getByRole('button', { name: '등록하고 자동 검증 시작' }).click();
   await expect(page).toHaveURL(/\/log-model-project\/[a-f0-9-]+/);
   await expect(page.getByRole('heading', { name: 'CLEAN-90 · 개발 건' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '1차', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '차수 목록' })).toHaveText('1차 열림');
+  await page.getByRole('button', { name: '로그', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '1차 로그', exact: true })).toBeVisible();
   await expect(page.getByRole('table', { name: '차수 로그 파일' })).toContainText(files[0]!);
 });

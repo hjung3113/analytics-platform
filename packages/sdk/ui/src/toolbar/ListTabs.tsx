@@ -17,7 +17,7 @@ import {
 import { TAB_MARK_BASE } from '../internal/tabMark.js';
 import { useHorizontalOverflow } from '../internal/useHorizontalOverflow.js';
 import { cn } from '../utils/cn.js';
-import { prefersReducedMotion } from '../utils/motion.js';
+import { motionScroll } from '../utils/motionScroll.js';
 
 export interface ListToolbarTab {
   value: string;
@@ -114,9 +114,8 @@ export function ListTabs({
       const destination = Math.max(0, Math.min(maxScrollLeft, viewport.scrollLeft + left));
       const scrollDelta = destination - viewport.scrollLeft;
       if (scrollDelta !== 0)
-        viewport.scrollBy({
+        motionScroll(viewport, 'scrollBy', {
           left: scrollDelta,
-          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
         });
     }
   }, []);
@@ -134,12 +133,11 @@ export function ListTabs({
   const scrollTabs = (direction: 'left' | 'right') => {
     const viewport = tabViewportRef.current;
     if (!viewport) return;
-    viewport.scrollBy({
+    motionScroll(viewport, 'scrollBy', {
       left:
         direction === 'right'
           ? Math.max(viewport.clientWidth * 0.75, 120)
           : -Math.max(viewport.clientWidth * 0.75, 120),
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     });
   };
 

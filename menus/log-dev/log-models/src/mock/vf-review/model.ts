@@ -7,7 +7,7 @@ import {
 } from '../../endpoints';
 import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, LIFECYCLE_PEOPLE, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture, visibleMockLogRound } from '../fixtures';
 import { roundSoftwareLabel } from '../software';
-import { handleIssueAction, issueProject, stageValidationIssue, validateIssueAction } from '../issues';
+import { handleIssueAction, isMockIssueVisible, issueProject, mockIssueFirstRoundId, stageValidationIssue, validateIssueAction } from '../issues';
 
 type Params = Record<string, unknown>;
 type VfCommand = 'itemDecide' | 'vfFollowupCreate' | 'vfFollowupCancel';
@@ -37,7 +37,7 @@ const followupReceipts = new Map<string, { actor: RoleId; submitted: string; dat
  * #3809 d: the discussion issue of each VF item, keyed by request and item; insert-only like the server's link table.
  * `hidden` (#3809 e): the mock viewer cannot see that issue, as the server judges with object access.
  */
-const issueLinks = new Map<string, { issueId: string; hidden: boolean }>();
+const issueLinks = new Map<string, { requestId: string; itemId: string; issueId: string; hidden: boolean; createdAt: string }>();
 const linkKey = (requestId: string, itemId: string) => `${requestId}\n${itemId}`;
 /** A seeded issue no mock viewer can see (not in the issue store): the target of VF-003's hidden link. */
 const HIDDEN_ISSUE_ID = fixtureId(1809301);
@@ -63,7 +63,7 @@ function defectQueueItems(): Item[][] {
   return [
     [{ id: 'VF-007', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'duplicate_event', decisions: [seededDecision(342707, 'confirm', '동일한 이벤트가 두 번 기록됐습니다.', { ...reviewerB, at: '2026-11-21T09:32:00Z' })] }],
     [{ id: 'VF-012', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'end_event_late', decisions: [seededDecision(342712, 'confirm', '센서 종료 이벤트가 기준 시각을 초과했습니다.', { actor: 342641, name: '검토자 A', version: 2, at: '2026-10-15T04:10:00Z' })] }],
-    [{ id: 'VF-009', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'evidence_changed', seedStale: true, decisions: [seededDecision(342709, 'confirm', '닫힌 Round에서 재병합 뒤 이전 확인 근거가 변경되었습니다.', { ...reviewerB, at: '2026-11-28T06:00:00Z' })] }],
+    [{ id: 'VF-009', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'evidence_changed', seedStale: true, decisions: [seededDecision(342709, 'confirm', '종료된 차수에서 재병합한 뒤 이전 확인 근거가 바뀌었습니다.', { ...reviewerB, at: '2026-11-28T06:00:00Z' })] }],
   ];
 }
 function seedItems(): Item[] {
@@ -95,7 +95,7 @@ export function resetVfReview() {
   });
   snapshots.set(REQUEST_ID, { attemptId: ATTEMPT_ID, items: seedItems(), followups: [applied] });
   // VF-003 is on hold and is excluded from both workspace queues.
-  issueLinks.set(linkKey(REQUEST_ID, 'VF-003'), { issueId: HIDDEN_ISSUE_ID, hidden: true });
+  issueLinks.set(linkKey(REQUEST_ID, 'VF-003'), { requestId: REQUEST_ID, itemId: 'VF-003', issueId: HIDDEN_ISSUE_ID, hidden: true, createdAt: AT });
   defectQueueItems().forEach((items, i) => snapshots.set(DEFECT_QUEUE_TARGETS[i]!.requestId, { attemptId: DEFECT_QUEUE_TARGETS[i]!.attemptId, items, followups: [] }));
 }
 resetVfReview();
@@ -175,9 +175,11 @@ function decisionState(item: Item) {
   return { stored, stale, current, pending, waitingReason: pending ? reason : null };
 }
 
-function itemIssueLink(requestId: string, itemId: string) {
+function itemIssueLink(requestId: string, itemId: string, actor: RoleId) {
   const link = issueLinks.get(linkKey(requestId, itemId));
-  const issueLink = issueLinkState(link !== undefined, link?.hidden === false);
+  const firstRoundId = link && !link.hidden ? mockIssueFirstRoundId(link.issueId) : null;
+  const visible = !!link && !link.hidden && (firstRoundId === null || Boolean(visibleMockLogRound(firstRoundId, actor)));
+  const issueLink = issueLinkState(link !== undefined, visible);
   return { issueLink, validationIssueId: issueLink === 'visible' ? link?.issueId ?? null : null };
 }
 
@@ -193,14 +195,14 @@ export function mockVfWaitingRows(actor: RoleId) {
       return [{
         requestId, attemptId: snapshot.attemptId, projectId: request.projectId, roundId: round.id,
         modelId: request.modelId, modelCode: request.modelCode, softwareId: round.ownerSoftwareId, roundSeq: round.seq,
-        itemId: item.id, itemKind: 'single' as const, reviewKind: item.reviewKind, reviewState: item.state,
-        waitingSince: item.waitingSince ?? AT, waitingReason, ...itemIssueLink(requestId, item.id),
+        itemId: item.id, checkIds: mockCheckIds(item), itemKind: 'single' as const, reviewKind: item.reviewKind, reviewState: item.state,
+        waitingSince: item.waitingSince ?? AT, waitingReason, ...itemIssueLink(requestId, item.id, actor),
       }];
     });
   });
 }
 
-function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot: Snapshot) {
+function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot: Snapshot, actor: RoleId) {
   const { id: requestId, roundId, projectId, modelId, modelCode, roundSeq } = request;
   const softwareLabel = roundSoftwareLabel(roundId);
   const { attemptId, items, followups } = snapshot;
@@ -230,7 +232,7 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
       ...classification, requestId, roundId, attemptId, projectId, modelId, modelCode, softwareLabel, roundSeq,
       reviewState: item.state, stale, pending, waitingReason,
       decisionVersion: decision?.version ?? 0, currentDecision, previousDecision,
-      ...itemIssueLink(requestId, item.id),
+      ...itemIssueLink(requestId, item.id, actor),
       confirmedDefect: item.state === 'decidable' && currentDecision !== null && isDefect(item, stored),
       staleReconfirmEligible: pending && stale && isDefect(item, stored),
       applyState: applied ? (applied.decisionId === currentDecision?.decisionId ? 'applied' : 'changed') : 'unapplied',
@@ -251,6 +253,8 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
 
 const matchesException = (row: VfRow, chip: VfException) =>
   chip === 'stale' ? row.pending && row.stale : chip === row.reviewState;
+const mockCheckIds = (item: Item) => [item.id];
+
 function detail(row: VfRow, item: Item): VfDetail {
   const locator = `artifact:vf-review.${item.id}`;
   const file = rounds.find(round => round.id === row.roundId)?.sampleSet.files[0];
@@ -268,7 +272,7 @@ function detail(row: VfRow, item: Item): VfDetail {
       checks: [{ checkId: item.id, expected: '기준 이벤트', observed: defect ? '다른 이벤트' : '기준 이벤트' }],
     },
     logRefs: file ? [{ fileRef: file.fileRef, lineRange: { start: 1, end: 1 }, role: defect ? 'defect' : 'related' }] : [],
-    checkIds: [item.id], memberCount: 1,
+    checkIds: mockCheckIds(item), memberCount: 1,
     decisions: item.decisions.slice(0, HISTORY_LIMIT).map(d => ({ ...summary(d), reason: d.reason })),
     hasMoreDecisions: item.decisions.length > HISTORY_LIMIT,
   };
@@ -301,6 +305,33 @@ export function mockRoundVfSnapshot(roundId: string) {
   };
 }
 
+/** VF decision, follow-up and visible issue-link timestamps for requests on rounds visible to the caller. */
+export function mockVfActivityTimestamps(
+  visibleRequestIds: ReadonlySet<string>,
+  projectId: string,
+  visibleRoundIds: ReadonlySet<string>,
+): string[] {
+  const times: string[] = [];
+  for (const requestId of visibleRequestIds) {
+    const snapshot = snapshots.get(requestId);
+    if (!snapshot) continue;
+    times.push(AT);
+    for (const item of snapshot.items) {
+      for (const decision of item.decisions) times.push(decision.recordedAt);
+    }
+    for (const entry of snapshot.followups) {
+      times.push(entry.createdAt);
+      if (entry.cancelledAt) times.push(entry.cancelledAt);
+    }
+  }
+  for (const link of issueLinks.values()) {
+    if (!visibleRequestIds.has(link.requestId) || link.hidden) continue;
+    if (!isMockIssueVisible(link.issueId, projectId, visibleRoundIds)) continue;
+    times.push(link.createdAt);
+  }
+  return times;
+}
+
 export function readVfReview(params: Params, actor: RoleId): VfReview | null {
   const request = requestOf(String(params.requestId).toLowerCase());
   const attemptId = String(params.attemptId).toLowerCase();
@@ -316,7 +347,7 @@ export function readVfReview(params: Params, actor: RoleId): VfReview | null {
       followups: { open: null, lastSuccessfulApply: null, history: [], hasMoreHistory: false, updateNeeded: false },
     };
   }
-  const { rows, counts, decisionSetDigest, followups, apply } = projection(request, snapshot);
+  const { rows, counts, decisionSetDigest, followups, apply } = projection(request, snapshot, actor);
   const filter = params.filter ?? 'all';
   const exceptions = validExceptions(params.exceptions) ? [...new Set(params.exceptions)].sort() : [];
   const limit = Number(params.limit ?? DEFAULT_LIMIT);
@@ -413,7 +444,7 @@ export function handleVfCommand(name: VfCommand, input: Params, actor: RoleId, i
   if (!request || !hasOpenRound(request.roundId)) return invalid('requestId', 'round_closed');
   if (!snapshot) return invalid('verdictRevision', 'proposal_pending');
   if (input.verdictRevision !== REVISION) return invalid('verdictRevision', 'projection_changed');
-  const projected = projection(request, snapshot);
+  const projected = projection(request, snapshot, actor);
   if (kind === 'apply' && input.decisionSetDigest !== projected.decisionSetDigest) return invalid('decisionSetDigest', 'projection_changed');
   if (kind === 'apply' && !projected.frozen.length) return invalid('decisionSetDigest', 'no_applicable_decisions');
   if (snapshot.followups.some(isOpen)) return invalid('kind', 'followup_already_open');
@@ -470,7 +501,9 @@ export function handleVfIssueCommand(name: VfIssueCommand, input: Params, actor:
   const issueId = name === 'vfItemCreateIssue'
     ? String(handleIssueAction('validationIssueRegister', { projectId: target.projectId, firstRoundId: target.roundId, title: input.title, body: input.body ?? input.title }, actor, rounds, []).data.id)
     : String(input.issueId).toLowerCase();
-  issueLinks.set(linkKey(target.requestId, target.itemId), { issueId, hidden: false });
+  issueLinks.set(linkKey(target.requestId, target.itemId), {
+    requestId: target.requestId, itemId: target.itemId, issueId, hidden: false, createdAt: new Date().toISOString(),
+  });
   return { data: { issueId }, version: issueId };
 }
 /** A fresh request with a VF snapshot per conformance request; a link sample also gets a fresh issue of that project. */

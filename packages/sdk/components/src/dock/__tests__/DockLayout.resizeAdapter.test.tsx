@@ -46,7 +46,7 @@ it('redraws nested track bounds on shrink, growth and maximize exit while retain
     const subscription = api.onDidAddGroup(newGroup);
     try {
       function checkTracks(width: number, height: number) {
-        const expected = drawPx(tree, { width, height }, () => engineGroupLimits(minPanelSize), dockTheme(true).gap);
+        const expected = drawPx(tree, { width, height }, () => engineGroupLimits(minPanelSize), dockTheme.gap);
         const actual = Object.fromEntries(original.slice(0, -1).map(({ id, group: live }) =>
           [id, groupBounds(live.element, live.width, live.height)]));
         expect(actual).toEqual(Object.fromEntries(expected.groups.map(({ group: item, box }) => [item.active, box])));

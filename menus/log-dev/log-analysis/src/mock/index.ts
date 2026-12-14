@@ -1,5 +1,5 @@
 /** Synthetic request-local Source answers, never imported by a production assembly. */
-import { defineMockEndpoint, defineMockAction, MockActionInvalid, MockRequestError, type AnyMockEndpoint, type AnyMockAction } from '@ap/mock-server';
+import { defineMockEndpoint, defineMockAction, MockActionInvalid, MockRequestError, type AnyMockEndpoint, type AnyMockAction, type RoleId } from '@ap/mock-server';
 import { investigationDetailEndpoint, investigationsEndpoint, recordsEndpoint, windowEndpoint, parsedEndpoint, periodsEndpoint, investigationCreate, investigationUpdate, evidenceAdd, evidenceRemove, investigationArchive, evidenceHandoff, type Investigation, type SampleSet, type SourceRow, type SourceAnswer, type PagedRead, type EvidenceRef, handoffCheckEndpoint, handoffDraftsEndpoint, handoffModelsEndpoint, handoffSoftwareEndpoint, type HandoffDraft, type HandoffRef } from '../endpoints';
 
 type Owned = { actor: string; row: Investigation };
@@ -17,7 +17,12 @@ const SOFTWARE_ID = '14740000-0000-4000-8000-000000000011';
 const models = [{ id: MODEL_ID, code: 'MX-100', name: '식각 설비', vendorName: '합성 설비사', active: true }];
 const software = [{ id: SOFTWARE_ID, versionLabel: '3.2', name: '제어 SW', active: true }];
 const pointerKey = (ref: HandoffRef) => `${ref.fileRef}:${ref.line}:${ref.fileSha256}`;
-let handed = new Map<string, Set<string>>();
+let handed = new Map<string, Map<string, string>>();
+type RoundHandoffSink = (roundId: string, refs: readonly HandoffRef[], actor: RoleId, at: string) => void;
+let roundHandoffSink: RoundHandoffSink | null = null;
+export function setExplorerMockRoundHandoff(sink: RoundHandoffSink | null) {
+  roundHandoffSink = sink;
+}
 const stamp = '2026-11-08T00:45:00.000Z';
 const files = ['source-b', 'source-a', 'source-d', 'source-c'].map((fileRef, i) => ({ fileRef, order: i + 1, sha256: 'badc'[i].repeat(64) }));
 const modes = ['ok', 'partial', 'absent', 'revoked', 'truncated', 'unsupported'];
@@ -25,7 +30,7 @@ export function resetExplorer() {
   serial = 0; cursors = new Map();
   investigations = modes.map((mode, i) => ({ actor: 'engineer', row: { id: `14730000-0000-4000-8000-00000000000${i + 1}`, title: i === 0 ? '합성 샘플 · 파일 4개' : `합성 상태 · ${mode}`, origin: 'standalone', roundId: null, status: 'open', version: '1', createdAt: stamp, updatedAt: stamp, filters: {}, sampleSet: { sourceOwner: `synthetic-${mode}`, files }, sampleSetState: 'inline', canInvestigate: true, handoff: HANDOFF_RIGHTS, evidence: [] } }));
   handed = new Map();
-  investigations.push({ actor: 'engineer', row: { id: ROUND_INVESTIGATION, title: '합성 Round 조사', origin: 'round', roundId: ROUND_ID, status: 'open', version: '1', createdAt: stamp, updatedAt: stamp, filters: {}, sampleSet: { sourceOwner: 'synthetic-ok', files }, sampleSetState: 'round', canInvestigate: true, handoff: HANDOFF_RIGHTS, evidence: [] } });
+  investigations.push({ actor: 'engineer', row: { id: ROUND_INVESTIGATION, title: '합성 차수 조사', origin: 'round', roundId: ROUND_ID, status: 'open', version: '1', createdAt: stamp, updatedAt: stamp, filters: {}, sampleSet: { sourceOwner: 'synthetic-ok', files }, sampleSetState: 'round', canInvestigate: true, handoff: HANDOFF_RIGHTS, evidence: [] } });
   drafts = [
     { draftId: '14740000-0000-4000-8000-000000000020', title: '초기화 이후 응답 지연 확인', ownerLabel: 'MX-100', status: 'draft', evidenceCount: 4, version: '1', updatedAt: stamp, actor: 'engineer', pointers: new Set(Array.from({ length: 4 }, (_, i) => `seed:${i}`)) },
     { draftId: '14740000-0000-4000-8000-000000000021', title: '제어 SW 재시도 위치 확인', ownerLabel: 'MX-100 · 제어 SW 3.2', status: 'changes_requested', evidenceCount: 19, version: '1', updatedAt: stamp, actor: 'engineer', pointers: new Set(Array.from({ length: 19 }, (_, i) => `seed:${i}`)) },
@@ -137,10 +142,13 @@ export const logAnalysisActionsMock: readonly AnyMockAction[] = [
     if (row.origin !== 'round' || row.roundId !== input.target.roundId) return invalid('forbidden', ['target']);
     const keys = input.refs.map(r => `${r.fileRef}:${r.line}`);
     if (keys.some(k => !row.evidence.some(e => `${e.ref.fileRef}:${e.ref.line}` === k))) return invalid('not_in_investigation', ['refs']);
-    const seen = handed.get(row.id) ?? new Set<string>();
-    const fresh = keys.filter(k => !seen.has(k));
-    fresh.forEach(k => seen.add(k)); handed.set(row.id, seen);
-    return { data: { targetKind: 'round' as const, targetId: input.target.roundId, handedOff: fresh.length, alreadyAttached: keys.length - fresh.length, byStatus: { match: fresh.length, hash_mismatch: 0, unresolved: 0 } }, version: row.version };
+    const seen = handed.get(row.id) ?? new Map<string, string>();
+    const freshRefs = input.refs.filter((r, i) => !seen.has(keys[i]!));
+    const handedAt = new Date().toISOString();
+    for (const ref of freshRefs) seen.set(`${ref.fileRef}:${ref.line}`, handedAt);
+    handed.set(row.id, seen);
+    if (freshRefs.length > 0) roundHandoffSink?.(input.target.roundId, freshRefs, actor, handedAt);
+    return { data: { targetKind: 'round' as const, targetId: input.target.roundId, handedOff: freshRefs.length, alreadyAttached: keys.length - freshRefs.length, byStatus: { match: freshRefs.length, hash_mismatch: 0, unresolved: 0 } }, version: row.version };
   } }),
   defineMockAction(investigationArchive, { version, handle: ({ input, actor }) => { const row = open(input.id, actor); row.status = 'archived'; return touch(row); } }),
 ];

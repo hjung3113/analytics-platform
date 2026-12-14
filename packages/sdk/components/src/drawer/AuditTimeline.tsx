@@ -115,7 +115,7 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
   const announcement = last && (last.added > 0 ? m(last.added === 1 ? 'auditLoadedMoreOne' : 'auditLoadedMoreMany', { count: last.added }) : '') + (more.status === 'end' ? `${last.added > 0 ? ' ' : ''}${endText}` : '');
   return <div className="space-y-3">
     {list}
-    {more.status === 'end' ? (last && <p ref={captionRef} tabIndex={-1} className="t-caption text-text-muted outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{endText}</p>)
+    {more.status === 'end' ? (last && <p ref={captionRef} tabIndex={-1} className="t-caption rounded-sm text-text-muted outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{endText}</p>)
       : <div className="space-y-2">
         <Button ref={buttonRef} type="button" variant="secondary" size="sm" className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           aria-disabled={loading || undefined} aria-busy={loading || undefined}

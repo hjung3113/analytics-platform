@@ -99,7 +99,8 @@ export function MappingTab({ input, board, setBoard, saveScope, setSaveScope, da
   const move = (step: number) => {
     if (!rows.length) return;
     const index = selected ? rows.indexOf(selected) : -1;
-    select(rows[Math.min(rows.length - 1, Math.max(0, index + step))]!.alias);
+    const row = rows[Math.min(rows.length - 1, Math.max(0, index + step))];
+    if (row) select(row.alias);
   };
   const edit = (change: BoardEdit) => {
     if (!writable || save.pending) return;

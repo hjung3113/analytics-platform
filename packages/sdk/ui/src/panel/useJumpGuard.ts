@@ -4,7 +4,7 @@
  */
 
 import * as React from 'react';
-import { prefersReducedMotion } from '../utils/motion.js';
+import { prefersReducedMotion, subscribeMotion } from '../utils/motionPreference.js';
 
 /** Stall net. It starts only once the jump's scroll moves, and restarts on each pulse. */
 const JUMP_SAFETY_MS = 700;
@@ -18,6 +18,7 @@ interface JumpRelease {
   root: HTMLElement;
   onScroll: () => void;
   onScrollEnd: () => void;
+  stopMotion?: () => void;
   timeoutId: ReturnType<typeof setTimeout> | null;
 }
 
@@ -29,6 +30,7 @@ function clearJumpRelease(release: JumpRelease | null): void {
   if (!release) return;
   if (release.timeoutId !== null) clearTimeout(release.timeoutId);
   release.timeoutId = null;
+  release.stopMotion?.();
   release.root.removeEventListener('scroll', release.onScroll);
   release.root.removeEventListener('scrollend', release.onScrollEnd);
 }
@@ -114,7 +116,16 @@ export function useJumpGuard(): JumpGuard {
     releaseRef.current = release;
     root.addEventListener('scroll', release.onScroll, { passive: true });
     root.addEventListener('scrollend', release.onScrollEnd);
-    root.scrollTo({ top: targetTop, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    const reduced = prefersReducedMotion();
+    if (!reduced) {
+      release.stopMotion = subscribeMotion(() => {
+        if (prefersReducedMotion()) {
+          root.scrollTo({ top: targetTop, behavior: 'auto' });
+          releaseJump(phaseRef, releaseRef, landingTopRef);
+        }
+      });
+    }
+    root.scrollTo({ top: targetTop, behavior: reduced ? 'auto' : 'smooth' });
     if (phaseRef.current === 'jumping' && scrollReachedJumpEnd(root, targetTop)) {
       releaseJump(phaseRef, releaseRef, landingTopRef);
     } else if (phaseRef.current === 'jumping' && release.timeoutId === null) {

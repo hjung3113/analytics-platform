@@ -1,44 +1,196 @@
 import { FileLink } from '@ap/components';
-import { WriteError, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { combineAdmissions, nextStepDecision, WriteError, type Admission, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { RoundWorkspace } from '@ap/contracts';
 import { formatFileSize, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface } from '@ap/ui';
-import { useId, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actionNamed, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, ROUND_MANAGE } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { workspaceFilesText as text } from './workspace-files.messages';
 
+const attachAction = actionNamed('projectMaterialAttach');
 const deleteAction = actionNamed('projectMaterialDelete');
 export const WORKSPACE_MATERIAL_EXTENSIONS = ['.doc', '.xls', '.ppt', '.json', '.xlsx', '.pptx', '.docx', '.pdf', '.txt', '.png', '.jpg', '.jpeg', '.gif', '.webp'] as const;
 type Material = RoundWorkspace['materials']['rows'][number];
 const missingReceipt: WriteResult = { outcome: 'unknown', data: null, fieldErrors: [], version: null };
 
-export function WorkspaceMaterialUpload({ projectId }: { projectId: string }) {
-  const { tx } = useI18n();
-  const { can } = usePlatform();
-  const attach = useMenuAction(actionNamed('projectMaterialAttach'));
-  const [attachResult, setAttachResult] = useState<WriteResult | null>(null);
-  const reportAttach = (result: WriteResult) => setAttachResult(result.outcome === 'ok' ? null : result);
-  return <WorkspaceUpload profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
-    hint={text.materialHint} reason={can(ROUND_MANAGE) ? undefined : tx(text.noPermission)} pending={attach.pending}
-    notice={attachResult && <WriteError result={attachResult} retryDisabled={attach.pending}
-      onRetry={() => { void attachResult.retry?.().then(reportAttach, () => setAttachResult(missingReceipt)); }} />}
-    onReset={() => setAttachResult(null)} onBatchUploaded={files => {
-      void attach.run({ projectId, attachmentIds: files.map(file => file.id) }).then(reportAttach, () => setAttachResult(missingReceipt));
-    }} />;
+type PendingMaterialBatch = { token: symbol; projectId: string; attachmentIds: string[] };
+type MaterialDiscardReason = 'permission' | 'access';
+type AttachSession = { generation: number; pendingBatch: PendingMaterialBatch | null; attachResult: WriteResult | null };
+
+function useProjectMaterialAttach() {
+  return useMenuAction(attachAction);
+}
+type AttachAction = ReturnType<typeof useProjectMaterialAttach>;
+
+function isAbortError(cause: unknown): boolean {
+  return typeof cause === 'object' && cause !== null && 'name' in cause && cause.name === 'AbortError';
 }
 
-export function WorkspaceMaterials({ projectId, rows }: { projectId: string; rows: readonly Material[] }) {
+function MaterialAttachSlot({ onAction }: { onAction(action: AttachAction): void }) {
+  const attach = useProjectMaterialAttach();
+  const latestRun = useRef(attach.run);
+  useLayoutEffect(() => { latestRun.current = attach.run; }, [attach.run]);
+  const run = useCallback<AttachAction['run']>((...args) => latestRun.current(...args), []);
+  useLayoutEffect(() => {
+    onAction({ ready: attach.ready, pending: attach.pending, run });
+  }, [onAction, attach.ready, attach.pending, run]);
+  return null;
+}
+
+export function WorkspaceMaterialUpload({ projectId, admission = 'held' }: { projectId: string; admission?: Admission }) {
+  const { tx } = useI18n();
+  const { can } = usePlatform();
+  const canManage = can(ROUND_MANAGE);
+  const [grantGeneration, setGrantGeneration] = useState(0);
+  const [hadManage, setHadManage] = useState(canManage);
+  const [discardNotice, setDiscardNotice] = useState<MaterialDiscardReason | null>(null);
+  const [session, setSession] = useState<AttachSession>({ generation: 0, pendingBatch: null, attachResult: null });
+  const [attachSlot, setAttachSlot] = useState<{ generation: number; action: AttachAction } | null>(null);
+  // Changing manage permission retires all attach inputs, retries and in-flight results of the old
+  // generation without remounting the persistent project owner; only a read-only notice may outlive it.
+  if (hadManage !== canManage) {
+    const nextGeneration = grantGeneration + 1;
+    if (!canManage && session.generation === grantGeneration && session.pendingBatch?.projectId === projectId) {
+      setDiscardNotice('permission');
+    }
+    setHadManage(canManage);
+    setGrantGeneration(nextGeneration);
+    setSession({ generation: nextGeneration, pendingBatch: null, attachResult: null });
+    setAttachSlot(null);
+  }
+  const currentSession = session.generation === grantGeneration
+    ? session
+    : { generation: grantGeneration, pendingBatch: null, attachResult: null };
+  if (currentSession !== session) setSession(currentSession);
+  const { pendingBatch, attachResult } = currentSession;
+
+  const onAttachAction = useCallback((action: AttachAction) => {
+    setAttachSlot({ generation: grantGeneration, action });
+  }, [grantGeneration]);
+  const activeAttach = canManage && attachSlot?.generation === grantGeneration ? attachSlot.action : null;
+
+  const writeAdmission = combineAdmissions(
+    canManage ? 'held' : 'lost',
+    admission,
+    activeAttach?.ready ? 'held' : 'proving',
+  );
+  const decision = nextStepDecision(writeAdmission);
+
+  const live = useRef({ generation: grantGeneration, writeAdmission, canManage, activeAttach, active: true });
+  useLayoutEffect(() => {
+    live.current = { generation: grantGeneration, writeAdmission, canManage, activeAttach, active: true };
+    return () => { live.current.active = false; };
+  });
+
+  const inFlight = useRef<{ generation: number; token: symbol } | null>(null);
+  // Single dispatch point for immediate attach, automatic release and same-request retry.
+  const dispatchAttach = (startedGeneration: number, start: () => Promise<WriteResult>) => {
+    if (!live.current.active || live.current.generation !== startedGeneration) return false;
+    if (nextStepDecision(live.current.writeAdmission, live.current.active) !== 'send') return false;
+    if (inFlight.current?.generation === startedGeneration) return false;
+    const token = Symbol('materialAttachRun');
+    inFlight.current = { generation: startedGeneration, token };
+    const finish = () => { if (inFlight.current?.token === token) inFlight.current = null; };
+    const report = (result: WriteResult) => {
+      finish();
+      if (!live.current.active || live.current.generation !== startedGeneration) return;
+      if (result.outcome === 'ok') {
+        setDiscardNotice(null);
+        setSession(old => old.generation === startedGeneration ? { ...old, attachResult: null } : old);
+      } else if (result.outcome === 'forbidden') {
+        setDiscardNotice('permission');
+        setSession(old => old.generation === startedGeneration ? { ...old, attachResult: null } : old);
+      } else {
+        setSession(old => old.generation === startedGeneration ? { ...old, attachResult: result } : old);
+      }
+    };
+    void start().then(report, cause => {
+      finish();
+      if (!live.current.active || live.current.generation !== startedGeneration || isAbortError(cause)) return;
+      setSession(old => old.generation === startedGeneration ? { ...old, attachResult: missingReceipt } : old);
+    });
+    return true;
+  };
+  const dispatchRef = useRef(dispatchAttach);
+  useLayoutEffect(() => { dispatchRef.current = dispatchAttach; });
+
+  const dispatchedToken = useRef<symbol | null>(null);
+  useEffect(() => {
+    if (!pendingBatch || decision === 'wait') return;
+    if (dispatchedToken.current === pendingBatch.token) return;
+    dispatchedToken.current = pendingBatch.token;
+    setSession(old => old.generation === grantGeneration ? { ...old, pendingBatch: null } : old);
+    if (pendingBatch.projectId !== projectId) return;
+    if (decision === 'send') {
+      const attach = live.current.activeAttach;
+      if (attach) {
+        dispatchRef.current(grantGeneration, () => attach.run({ projectId: pendingBatch.projectId, attachmentIds: pendingBatch.attachmentIds }));
+      }
+    } else {
+      setDiscardNotice(canManage ? 'access' : 'permission');
+    }
+  }, [decision, pendingBatch, projectId, grantGeneration, canManage]);
+
+  const busy = activeAttach?.pending === true || pendingBatch !== null;
+  const reset = () => {
+    const nextGeneration = grantGeneration + 1;
+    setDiscardNotice(null);
+    setGrantGeneration(nextGeneration);
+    setSession({ generation: nextGeneration, pendingBatch: null, attachResult: null });
+    setAttachSlot(null);
+  };
+  const notice = attachResult ? (
+    <WriteError result={attachResult} retryDisabled={busy || decision !== 'send'}
+      onRetry={() => {
+        const retry = attachResult.retry;
+        if (retry) dispatchRef.current(grantGeneration, retry);
+      }} />
+  ) : discardNotice ? (
+    <div className="grid gap-1">
+      <p role="status" className="text-xs text-text-secondary">{tx(text.materialStored)}</p>
+      <p role="alert" className="text-sm text-text-danger-label">
+        {tx(discardNotice === 'permission' ? text.materialAttachSkippedPermission : text.materialAttachSkippedAccess)}
+      </p>
+    </div>
+  ) : null;
+
+  return <>
+    {canManage && <MaterialAttachSlot key={grantGeneration} onAction={onAttachAction} />}
+    <WorkspaceUpload generation={grantGeneration} profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
+      hint={text.materialHint} reason={canManage ? undefined : tx(text.noPermission)} pending={busy}
+      notice={notice}
+      onReset={reset} onBatchUploaded={files => {
+        if (!live.current.active || live.current.generation !== grantGeneration) return;
+        const attachmentIds = files.map(file => file.id);
+        const step = nextStepDecision(live.current.writeAdmission, live.current.active);
+        if (step === 'send') {
+          const attach = live.current.activeAttach;
+          if (attach) dispatchRef.current(grantGeneration, () => attach.run({ projectId, attachmentIds }));
+        } else if (step === 'wait') {
+          setSession(old => old.generation === grantGeneration
+            ? { ...old, pendingBatch: { token: Symbol('materialAttach'), projectId, attachmentIds } }
+            : old);
+        } else {
+          setDiscardNotice(live.current.canManage ? 'access' : 'permission');
+        }
+      }} />
+  </>;
+}
+
+export function WorkspaceMaterials({ projectId, rows }: { projectId: string; rows: readonly Material[] | null }) {
   const { tx } = useI18n();
   const { can } = usePlatform();
   const [deleting, setDeleting] = useState<Material | null>(null);
+  const canDelete = can(deleteAction.permission);
+  const target = deleting && (rows ? rows.find(file => file.id === deleting.id) : deleting);
+  if (deleting && (!canDelete || !target)) setDeleting(null);
   return <>
-    <h2 className="text-sm font-semibold">{tx(text.materials)}</h2>
-    {rows.length ? <ul className="grid gap-1">{rows.map(file =>
+    {rows && (rows.length ? <ul className="grid gap-1">{rows.map(file =>
       <WorkspaceFileRow key={file.id} id={file.id} name={file.name} size={file.sizeBytes}
-        action={can(deleteAction.permission) && <Button variant="ghost" size="toolbar" onClick={() => setDeleting(file)}>{tx(text.deleteFile(file.name))}</Button>} />
-    )}</ul> : <p className="text-xs text-text-secondary">{tx(text.noMaterials)}</p>}
-    {deleting && <MaterialDeleteDialog key={deleting.id} projectId={projectId} material={deleting} onClose={() => setDeleting(null)} />}
+        action={canDelete && <Button variant="ghost" size="toolbar" onClick={() => setDeleting(file)}>{tx(text.deleteFile(file.name))}</Button>} />
+    )}</ul> : <p className="text-xs text-text-secondary">{tx(text.noMaterials)}</p>)}
+    {canDelete && target && <MaterialDeleteDialog key={target.id} projectId={projectId} material={target} suspended={rows === null} onClose={() => setDeleting(null)} />}
   </>;
 }
 
@@ -52,7 +204,7 @@ export function WorkspaceFileRow({ id, name, size, action }: {
   </li>;
 }
 
-function MaterialDeleteDialog({ projectId, material, onClose }: { projectId: string; material: Material; onClose: () => void }) {
+function MaterialDeleteDialog({ projectId, material, suspended, onClose }: { projectId: string; material: Material; suspended: boolean; onClose: () => void }) {
   const { tx } = useI18n();
   const remove = useMenuAction(deleteAction);
   const [reason, setReason] = useState('');
@@ -68,6 +220,7 @@ function MaterialDeleteDialog({ projectId, material, onClose }: { projectId: str
   };
   const surface = useFormSurface({
     modal: true,
+    active: !suspended,
     values: { reason },
     defaults: { reason: '' },
     onClose,
@@ -78,6 +231,7 @@ function MaterialDeleteDialog({ projectId, material, onClose }: { projectId: str
       .then(reportDelete, () => setDeleteResult(missingReceipt)),
   });
   const pending = surface.pending || remove.pending;
+  if (suspended) return null;
   return <Dialog open onOpenChange={open => { if (!pending) surface.onOpenChange(open); }}>
     <DialogContent onOpenAutoFocus={surface.onOpenAutoFocus}>
       <DialogHeader><DialogTitle>{tx(text.deleteFile(material.name))}</DialogTitle><DialogDescription>{tx(text.materialDelete)}</DialogDescription></DialogHeader>

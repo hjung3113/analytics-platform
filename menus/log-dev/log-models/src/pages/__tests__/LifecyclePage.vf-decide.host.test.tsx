@@ -380,6 +380,51 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     await waitFor(() => expect(reasonInput().value).toBe(''));
   });
 
+  it.each([
+    { lang: 'ko', actor: 'the signed-in reader', actorId: ID, recordedChoice: 'confirm' as const, decisionId: ID, notice: '내 ‘확인’ 결정이 이미 기록되어 있습니다.' },
+    { lang: 'ko', actor: 'another reader with the same name', actorId: OTHER_USER, recordedChoice: 'confirm' as const, decisionId: ID, notice: 'u1가 먼저 ‘확인’로 결정했습니다.' },
+    { lang: 'ko', actor: 'the signed-in reader with a different choice and decision id', actorId: ID, recordedChoice: 'reject' as const, decisionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', notice: '내 ‘거절’ 결정이 이미 기록되어 있습니다.' },
+    { lang: 'en', actor: 'the signed-in reader', actorId: ID, recordedChoice: 'confirm' as const, decisionId: ID, notice: 'Your decision ‘Confirm’ is already recorded.' },
+  ])('attributes a newer decision after a lost reply to $actor ($lang)', async ({ lang, actorId, recordedChoice, decisionId, notice }) => {
+    const storage = memoryStorage();
+    storage.setItem('platform:lang', lang);
+    vi.stubGlobal('localStorage', storage);
+    const controls = lang === 'ko'
+      ? { confirm: '확인', record: '결정 기록', recheck: '같은 요청 다시 확인', reRecord: '내 결정으로 다시 기록', edit: '결정 바꾸기', draftChoice: '내가 고른 결정 확인', saved: '결정을 기록했습니다' }
+      : { confirm: 'Confirm', record: 'Record decision', recheck: 'Re-check same request', reRecord: 'Re-record my decision', edit: 'Change decision', draftChoice: 'Your selection: Confirm', saved: 'Decision recorded' };
+    let newer = false;
+    const host = mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        const current = detail('VF-002', newer ? {
+          pending: false, waitingReason: null, decisionVersion: 1,
+          currentDecision: { decisionId, choice: recordedChoice, actor: { id: actorId, displayName: 'u1' }, recordedAt: AT, version: 1 },
+          reason: recordedChoice === 'confirm' ? '확인 사유' : '다른 거절 사유',
+        } : {});
+        return ok(review({ rows: [current], selected: q.params.itemId ? current : null }));
+      },
+      () => {
+        newer = true;
+        return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'lost', message: 'timeout' };
+      },
+    );
+
+    await waitFor(() => expect(button(controls.record)).toBeTruthy());
+    act(() => radio(controls.confirm).click());
+    setInput(reasonInput(), '확인 사유');
+    act(() => button(controls.record).click());
+
+    await waitFor(() => expect(document.body.textContent).toContain(notice));
+    expect(document.body.textContent).toContain(controls.draftChoice);
+    expect(button(controls.recheck)).toBeTruthy();
+    expect(() => button(controls.reRecord)).toThrow();
+    expect(() => button(controls.record)).toThrow();
+    expect(() => button(controls.edit)).toThrow();
+    expect(document.body.textContent).not.toContain(controls.saved);
+    expect(host.actions).toHaveLength(1);
+    expect(decisionId).not.toBe(host.actions[0]?.idempotencyKey);
+  });
+
   it('F2: a re-record whose reply is lost offers only the same-request retry once the detail version rises', async () => {
     let phase: 'initial' | 'conflict' | 'landed' = 'initial';
     let sends = 0;

@@ -475,6 +475,19 @@ it.each(cases)('$panel plot selection writes its mark without repurposing link f
   else expect(requests).toHaveLength(count);
 });
 
+it('keeps the equipment-by-date heatmap unjudgeable when its checked Motion has no reading', async () => {
+  const panel = await mount('hw-equipment-days', 'current', dayDrill, request => {
+    const response = respond(request);
+    if (request.endpoint !== hwTimeOverview.equipmentDays.id) return response;
+    return { ...response, data: { rows: [{ equipmentId: 'SYNTH001', date, judgement: {
+      value: null, lower: 3, upper: 4, status: 'unjudgeable', reason: 'no-criteria',
+    } }] } };
+  });
+  const row = (await table(panel)).getByRole('row', { name: /SYNTH001/ });
+  expect(within(row).getByRole('cell', { name: '미확인' }).textContent).toBe('미확인');
+  expect(within(row).getByRole('cell', { name: '판정 불가' }).textContent).toBe('판정 불가');
+});
+
 it.each(cases.filter(item => item.brush))('$panel commits Brush only on end and restores the mark set', async item => {
   const panel = await mount(item.chart, item.panel, item.address);
   fireEvent.click(panel.getByRole('button', { name: '구간 선택' }));

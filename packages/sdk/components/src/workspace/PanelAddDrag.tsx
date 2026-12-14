@@ -127,7 +127,7 @@ export function usePanelAddDrag(slotRef: RefObject<HTMLDivElement | null>, optio
 
   const preview = gesture.preview;
   const announced = statusText(gesture.status, m('workspaceDropTargetChanged'));
-  const overlays = preview && createPortal(<div className={`${dockTheme(true).className} pointer-events-none absolute inset-0 overflow-hidden`} data-panel-add-overlay aria-hidden>
+  const overlays = preview && createPortal(<div className={`${dockTheme.className} pointer-events-none absolute inset-0 overflow-hidden`} data-panel-add-overlay aria-hidden>
     {preview.zones.filter(zone => zone.reason || zone === preview.pick?.zone).map(zone => {
       const { rect, reason } = zone;
       const position = reason ? undefined : preview.pick?.position;

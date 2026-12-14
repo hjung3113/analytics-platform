@@ -193,6 +193,35 @@ beforeEach(() => {
 afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace: remount 0, query 0', () => {
+  it('follows the new default on an untouched workspace without replacing retained panels', async () => {
+    const app = mountWorkspace({ defaultLayoutRevision: 'normal' });
+    await ready();
+    const queryCount = menuQuery.mock.calls.length;
+    const before = groups();
+    const root = screen.getByRole('region', { name: '작업 영역 패널' });
+    app.rerender(shell(<PanelWorkspace {...BASE} defaultLayoutRevision="linked" initialPreset="focus" />));
+    await waitFor(() => expect(groups()).toEqual([['trend'], ['detail', 'kpi', 'selector']]));
+    expect(screen.getByRole('region', { name: '작업 영역 패널' })).toBe(root);
+    expect(mounts).toEqual({ trend: 1, selector: 1, detail: 1, kpi: 1 });
+    expect(menuQuery.mock.calls).toHaveLength(queryCount);
+    app.rerender(shell(<PanelWorkspace {...BASE} defaultLayoutRevision="normal" />));
+    await waitFor(() => expect(groups()).toEqual(before));
+    expect(mounts).toEqual({ trend: 1, selector: 1, detail: 1, kpi: 1 });
+    expect(written()).toEqual([]);
+  });
+
+  it.each(['during the opening', 'before the opening'])('keeps a layout arranged %s and gives new answers their own groups', async when => {
+    if (when === 'before the opening') save({ preset: 'focus' });
+    const app = mountWorkspace({ defaultLayoutRevision: 'normal' });
+    await ready();
+    if (when === 'during the opening') await choose('집중');
+    const preset = { ...PRESETS[0]!, layout: group(['trend', 'selector', 'detail', 'kpi', 'answer1', 'answer2']) };
+    const answers = ['answer1', 'answer2'].map(id => ({ id, title: { ko: id, en: id }, placement: { row: 'answers' }, render: () => <Probe id={id} /> }));
+    app.rerender(shell(<PanelWorkspace {...BASE} defaultLayoutRevision="linked" panels={[...PANELS, ...answers]} presets={[preset]} />));
+    await waitFor(() => expect(groups()).toEqual([['trend'], ['detail', 'kpi', 'selector'], ['answer1'], ['answer2']]));
+    expect(mounts).toMatchObject({ trend: 1, selector: 1, detail: 1, kpi: 1 });
+  });
+
   it('renders the initial preset', async () => {
     mountWorkspace();
     await ready();
@@ -475,6 +504,59 @@ describe('PanelWorkspace: commands host', () => {
 });
 
 describe('PanelWorkspace: compact', () => {
+  const layout = group(['trend', 'selector', 'detail', 'kpi'], 'trend');
+
+  it.each(['layout', 'preset'] as const)('shows the new compact %s after editing the previous arrangement', async target => {
+    const next = { compactPreset: 'balanced' } satisfies Partial<PanelWorkspaceProps>;
+    const props = target === 'layout' ? { compactLayout: PRESETS[0]!.layout } : next;
+    const view = mountWorkspace({ compactLayout: layout });
+    await ready();
+    observer.resize(600);
+    await waitFor(() => expect(groups()).toEqual([['detail', 'kpi', 'selector', 'trend']]));
+    await userEvent.click(screen.getByRole('tab', { name: '상세' }));
+    expect(screen.getByRole('tab', { name: '상세' })).toHaveAttribute('aria-selected', 'true');
+    view.rerender(shell(<PanelWorkspace {...BASE} {...props} />));
+    await waitFor(() => expect(groups()).toEqual([['selector'], ['kpi'], ['trend'], ['detail']]));
+  });
+
+  it('keeps the compact tab edit when the layout is recreated with equal content', async () => {
+    const view = mountWorkspace({ compactLayout: layout });
+    await ready();
+    observer.resize(600);
+    await waitFor(() => expect(groups()).toEqual([['detail', 'kpi', 'selector', 'trend']]));
+    await userEvent.click(screen.getByRole('tab', { name: '상세' }));
+    view.rerender(shell(<PanelWorkspace {...BASE} compactLayout={structuredClone(layout)} />));
+    expect(screen.getByRole('tab', { name: '상세' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('isolates compactLayout edits from storage and restores the stored layout when widened', async () => {
+    save({ preset: 'focus', mode: 'fit' });
+    mountWorkspace({ compactLayout: layout });
+    await ready();
+    const storedGroups = groups();
+    observer.resize(600);
+    await waitFor(() => expect(groups()).toEqual([['detail', 'kpi', 'selector', 'trend']]));
+    await userEvent.click(screen.getByRole('tab', { name: '상세' }));
+    expect(screen.getByRole('tab', { name: '상세' })).toHaveAttribute('aria-selected', 'true');
+    observer.resize(1200);
+    await waitFor(() => expect(groups()).toEqual(storedGroups));
+    await sleep(400);
+    expect(written()).toEqual([]);
+  });
+
+  it('publishes only the declared presets with a temporary arrangement', async () => {
+    let commands: readonly WorkspaceCommand[] = [];
+    function Reader() { commands = useWorkspaceCommands(); return null; }
+    render(shell(<WorkspaceCommandsHost><Reader /><PanelWorkspace {...BASE} compactLayout={layout} /></WorkspaceCommandsHost>));
+    await ready();
+    observer.resize(600);
+    await waitFor(() => expect(groups()).toEqual([['detail', 'kpi', 'selector', 'trend']]));
+    expect(commands.filter(command => command.id.startsWith('preset:')).map(command => command.id))
+      .toEqual(PRESETS.map(preset => `preset:${preset.id}`));
+    expect(commands.find(command => command.id === 'preset:balanced')?.description).toBe('임시 배치를 표시합니다.');
+    expect(commands.find(command => command.id === 'mode:fit')?.description).toBe('임시 배치를 표시합니다.');
+  });
+
   it('F11-2 repairs an edited compact layout when a shared declaration disappears', async () => {
     const panels = PANELS.map(panel => ['selector', 'detail'].includes(panel.id)
       ? { ...panel, placement: { row: panel.id } } : panel);
@@ -562,6 +644,28 @@ describe('PanelWorkspace: compact', () => {
 });
 
 describe('PanelWorkspace: local preference', () => {
+  it('restores away edge intent only in the scope where it was set', async () => {
+    const app = mountWorkspace({ persistenceScope: 'A' });
+    await ready();
+    await chooseFromMenu('상세 동작', '위로 접기');
+    const edge = () => screen.queryByRole('button', { name: /^상세$/ });
+    await waitFor(() => expect(edge()).toBeInTheDocument());
+    const away = { panels: PANELS.filter(panel => panel.id !== 'detail'), awayPanels: ['detail'] };
+    const open = (scope: string, props?: Partial<PanelWorkspaceProps>) =>
+      app.rerender(shell(<PanelWorkspace {...BASE} persistenceScope={scope} {...props} />));
+    open('A', away);
+    expect(edge()).toBeNull();
+    open('B', away);
+    open('B');
+    await screen.findByRole('tab', { name: '상세' });
+    expect(edge()).toBeNull();
+    open('A', away);
+    expect(edge()).toBeNull();
+    open('A');
+    await waitFor(() => expect(edge()).toBeInTheDocument());
+    expect(screen.queryByRole('tab', { name: '상세' })).toBeNull();
+  });
+
   it('keeps split widths independent for matching panel IDs in two layout scopes (#3001)', async () => {
     const view = mountWorkspace({ persistenceScope: 'A' });
     await ready();

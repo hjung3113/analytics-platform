@@ -78,7 +78,7 @@ const overlays = useMemo<TimelineOverlay[]>(() => [
 
 `TimelineSegment.start/end`는 시간대 없는 설비 wall-clock을 UTC getter 기반 epoch ms로 인코딩한 값이며 `start <= end`다. 화면에는 `YYYY-MM-DD HH:mm:ss` 형식으로 시간대 없이 표시한다. `depth`는 0 기반 레이아웃 입력이다. `rank`는 소비자 문자열이며 SDK가 뜻을 추론하지 않는다. `paletteTokens`는 기본 네 series 색을 대체하고 `neutralColorToken`은 neutral 구간의 대체색이다. `colorToken`이 구간에 있으면 우선한다. `outlineMode`는 strong/weak/off이고 선택 테두리는 독립이다.
 
-`description`과 `trust: { source, updated, coverage }`로 설명·기존 공통 Trust footer를 제공할 수 있다.
+`description`으로 설명을 제공하고 응답의 `trust`와 `assessments`를 넘겨 신뢰 버튼을 표시한다. 기존 `{ source, updated, coverage }` 문자열은 버튼의 상세에서 읽는다. 응답 Trust도 있는 소비자는 문자열 객체의 `trust`에 응답 Trust를 전달할 수 있다.
 
 `selectedId: string | null`과 `onSelectedChange`로 선택을 제어한다. 없으면 `defaultSelectedId`에서 시작한다. region에 Tab으로 진입해 방향키/Home/End로 구간을 탐색하고 Enter로 선택, Escape로 해제한다. 포커스된 구간의 lane·시작/종료 시각·`depth`·`rank`·시작/종료 경계 의미는 DOM 요약으로 읽을 수 있다. `formatTooltip(segment, lane)`는 안전한 텍스트를 반환하며 의미 경계와 기본 시간 요약이 덧붙는다. `formatTick(time)`으로 축 표시를 바꾸어도 좌표는 epoch ms를 유지한다. `표로 보기` 표와 `내보내기 CSV`의 상태 칸은 선택 `formatState(segment, lane)` 글자(없으면 `rank`)다. 열·게이트·CSV 규격은 [06 §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract) «캔버스 차트의 표로 보기·내보내기»(#2792).
 

@@ -56,24 +56,20 @@ function renderAnalysis(reg: typeof registry, permissions: Parameters<typeof tes
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
-// #1167 A-3·UX-1 kept the trust text as one flowing line; #1942 replaces that: in the narrow detail drawer the three
-// fragments (headline · coverage · updated) are left-aligned and break only between each other (`wrap`).
+// #1167 / #1942 / #4036: in the narrow detail drawer, DataTrustIndicator keeps wrapping enabled and renders icon-only when clear.
 describe('EquipmentDetail data trust line', () => {
-  it('renders the trust line with the wrap API so a fragment never splits across lines', async () => {
+  it('renders the trust indicator with the wrap API and icon-only clear form', async () => {
     window.history.replaceState(null, '', '/equipment/EQ1?v=1&scopeId=MEM&tab=attributes');
     render(<I18nProvider><PlatformProvider adapter={testAdapter({
       session: () => session,
       getEntity: async () => ({ outcome: 'ok', data: { equipmentId: 'EQ1', status: 'active' }, assessments: [], trust: { updatedAt: '2026-10-30T09:00:00.000Z', dataThrough: null, coverage: 0.98, provisional: false, source: 'synthetic' }, correlationId: 'corr-trust' }),
     })} registry={registry}><EquipmentDetail params={{ equipmentId: 'EQ1' }} /></PlatformProvider></I18nProvider>);
-    const button = await screen.findByRole('button', { name: '데이터 신뢰' });
+    const button = await screen.findByRole('button', { name: '데이터 신뢰 · 문제 없음' });
     expect(button.classList.contains('flex-wrap')).toBe(true);
     expect(button.classList.contains('text-left')).toBe(true);
     expect(button.classList.contains('break-keep')).toBe(true);
-    const fragments = [...button.querySelectorAll('[data-trust-summary-details] .tabular')];
-    for (const f of fragments) expect(f.classList.contains('whitespace-nowrap')).toBe(true);
-    // The dot rides with the headline and the info icon with the last fragment, so neither sits alone on a line.
-    expect(fragments[0]!.parentElement!.classList.contains('whitespace-nowrap')).toBe(true);
-    expect(fragments.at(-1)!.parentElement!.querySelector('svg')).not.toBeNull();
+    expect(button.textContent).toBe('');
+    expect(button.querySelector('svg.lucide-database')).not.toBeNull();
   });
 });
 

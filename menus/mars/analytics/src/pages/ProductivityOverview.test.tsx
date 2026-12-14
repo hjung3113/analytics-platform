@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Timer } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useConditionPreset, usePlatform } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { manifests } from '../index';
-import { trendEndpoint, type KpiSet, type KpisData, type TrendBucket, type TrendData } from '../endpoints';
+import { attentionEndpoint, cycleKpiEndpoint, trendEndpoint, type AttentionRow, type KpiSet, type KpisData, type TrendBucket, type TrendData } from '../endpoints';
 import ProductivityOverview from './ProductivityOverview';
-import { groupId, menuPermission, spaceId, type ApiResponse, type Assessment } from '@ap/contracts';
+import CycleTimeDrilldown from './CycleTimeDrilldown';
+import { buildQuery, emptyGlobal, groupId, menuPermission, spaceId, type ApiResponse, type Assessment, type MenuQuery } from '@ap/contracts';
 import { TEST_AXES } from '../test-axes';
+import { installWorkspaceGeometry } from './workspaceTestSupport';
 
 const chartCanvas = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 beforeEach(() => { chartCanvas.init.mockClear(); chartCanvas.dispose.mockClear(); chartCanvas.options.length = 0; });
@@ -37,6 +39,67 @@ function renderPage(path: string) {
   window.history.replaceState(null, '', path);
   render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} adapter={adapter} registry={registry}><ProductivityOverview params={{}} /></PlatformProvider></I18nProvider>);
 }
+
+it('declares everyday Korean and English search terms for the productivity overview', () => {
+  expect(manifests.find(menu => menu.id === 'productivity-overview')?.keywords)
+    .toMatchObject({ ko: expect.arrayContaining(['가동']), en: expect.arrayContaining(['utilization']) });
+});
+
+describe('ProductivityOverview attention rows (#4036)', () => {
+  const rows: AttentionRow[] = [
+    { kind: 'dwell', equipmentId: 'SYNTH1', room: 'PHOTO', stgroup: 'G1', dwellPerJobH: 0.084, p95Min: null, jobs: 25 },
+    { kind: 'dwell', equipmentId: 'SYNTH2', room: 'PHOTO', stgroup: 'G1', dwellPerJobH: 0.082, p95Min: null, jobs: 25 },
+  ];
+  const from = '2026-09-12T00:00:00';
+  const to = '2026-09-26T00:00:00';
+
+  function Screen() {
+    const { route } = usePlatform();
+    const preset = useConditionPreset();
+    if (route?.menu.id === 'cycle-time') return <>
+      <output>{preset?.presets.find(option => option.id === preset.appliedId)?.label.ko}</output>
+      <CycleTimeDrilldown params={{}} />
+    </>;
+    return <ProductivityOverview params={{}} />;
+  }
+
+  function mount() {
+    vi.stubGlobal('localStorage', memoryStorage());
+    const send = vi.fn(async (request: MenuQuery): Promise<ApiResponse<unknown>> => request.endpoint === attentionEndpoint.id ? {
+      ...empty, outcome: 'ok', data: rows,
+      assessments: attentionEndpoint.kinds.map(kind => ({ kind, state: 'clear' })),
+    } : empty);
+    window.history.replaceState(null, '', '/analytics/productivity' + buildQuery({
+      ...emptyGlobal, scopeId: 'MEM', from, to, condition: { stgroup: ['G1'] },
+    }, []));
+    render(<I18nProvider><PlatformProvider equipmentAxes={TEST_AXES} registry={registry}
+      adapter={testAdapter({ session: () => session, menuQuery: send })}><Screen /></PlatformProvider></I18nProvider>);
+    return send;
+  }
+
+  it('distinguishes ranked dwell values at three decimals', async () => {
+    mount();
+    const list = within(await screen.findByRole('list', { name: '비Process 체류 상위' }));
+    expect(list.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      expect.stringContaining('0.084 시간/Job'), expect.stringContaining('0.082 시간/Job'),
+    ]);
+  });
+
+  it('opens cycle time on the equipment preset and queries the selected equipment, process and period', async () => {
+    const restoreGeometry = installWorkspaceGeometry();
+    try {
+      const send = mount();
+      const list = within(await screen.findByRole('list', { name: '비Process 체류 상위' }));
+      fireEvent.click(within(list.getAllByRole('listitem')[0]!).getByRole('link', { name: '사이클타임 상세' }));
+      expect(await screen.findByText('설비 기준', { selector: 'output' })).toBeTruthy();
+      await waitFor(() => expect(send.mock.calls.map(([request]) => request)).toContainEqual(expect.objectContaining({
+        endpoint: cycleKpiEndpoint.id, context: expect.objectContaining({ scopeId: 'MEM', selection: ['SYNTH1'], roomNames: ['PHOTO'], from, to }),
+      })));
+    } finally {
+      restoreGeometry();
+    }
+  });
+});
 
 // #304 FIX1: the invalid-page-key alert names each field's user name and the raw value as entered,
 // one sentence per field — never `key=value`.
@@ -155,6 +218,13 @@ describe('ProductivityOverview cycle-time delta label (#398)', () => {
   });
 
   // Variant A (#2743): which way is good is the menu's declaration; the card reads it out as improved / worsened / no change.
+  it('shows the menu’s ±2%p band for a small occupancy decrease', async () => {
+    const previous = kpiSet(40);
+    const current = { ...previous, occupancy: { num: 172, den: 200, pct: 86 } };
+    renderWithKpis({ ...kpis(40, 40), data: { current, previous: { ...previous, occupancy: { num: 173.4, den: 200, pct: 86.7 } } } });
+    expect(await screen.findByRole('button', { name: /물리 점유율.*변화 없음.*±2%p 이내/ })).toBeTruthy();
+  });
+
   it.each([
     { card: '물리 점유율', change: (s: KpiSet): KpiSet => ({ ...s, occupancy: { num: 103, den: 200, pct: 51.5 } }), tone: '변화 없음' },
     { card: '물리 점유율', change: (s: KpiSet): KpiSet => ({ ...s, occupancy: { num: 106, den: 200, pct: 53 } }), tone: '좋아짐' },
@@ -250,16 +320,19 @@ describe('ProductivityOverview throughput trend observation totals (#2532)', () 
     } else expect(screen.queryByText('합계 미확인')).toBeNull();
   });
 
-  it('sums and counts known current buckets, including observed zero, and includes the count in footer coverage', async () => {
+  it('sums and counts known current buckets, including observed zero, and includes the count in the trend trust details', async () => {
     renderWithTrend(trendReply('ok', {
       equipmentCount: 2,
       current: [bucket('2026-09-25T09:00:00', true, 4), bucket('2026-09-25T10:00:00', false, null), bucket('2026-09-25T11:00:00', true, 0)],
       previous: [bucket('2026-09-18T09:00:00', true, 100)],
     }));
     expect(await screen.findByText(/관측 2\/3 구간 합계 4 Job/)).toBeTruthy();
-    const footer = [...document.querySelectorAll('footer')].find(node => node.textContent?.includes('throughput source'));
-    expect(footer?.textContent).toContain('관측 2/3 구간');
-    expect(footer?.textContent).toContain('80.0%');
+    const trend = screen.getByRole('region', { name: '주요 추세' });
+    fireEvent.click(within(trend).getByRole('button', { name: /^데이터 신뢰/ }));
+    const details = screen.getByRole('dialog');
+    expect(details.textContent).toContain('throughput source');
+    expect(details.textContent).toContain('관측 2/3 구간');
+    expect(details.textContent).toContain('80.0%');
   });
 
   it('keeps unknown source coverage unknown and preserves a fully observed zero total', async () => {
@@ -269,8 +342,11 @@ describe('ProductivityOverview throughput trend observation totals (#2532)', () 
       previous: [bucket('2026-09-18T09:00:00', true, 100)],
     }, null));
     expect(await screen.findByText(/합계 0 Job/)).toBeTruthy();
-    const footer = [...document.querySelectorAll('footer')].find(node => node.textContent?.includes('throughput source'));
-    expect(footer?.textContent).toContain('미확인');
-    expect(footer?.textContent).not.toContain('100.0%');
+    const trend = screen.getByRole('region', { name: '주요 추세' });
+    fireEvent.click(within(trend).getByRole('button', { name: /^데이터 신뢰/ }));
+    const details = screen.getByRole('dialog');
+    expect(details.textContent).toContain('throughput source');
+    expect(details.textContent).toContain('미확인');
+    expect(details.textContent).not.toContain('100.0%');
   });
 });

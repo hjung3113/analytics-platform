@@ -60,7 +60,7 @@ export function PageConditionLayer({ id, open, onClose, globalSummary, onEditCon
             <Button type="button" variant="ghost" size="icon-sm" aria-label={m('close')} onClick={onClose}><X className="size-4" aria-hidden /></Button>
           </div>
           <div role="group" aria-label={m('context')} className="space-y-1 text-xs text-text-secondary [overflow-wrap:anywhere]">{globalSummary}</div>
-          <button type="button" className="text-xs text-accent-primary underline focus-visible:ring-2 focus-visible:ring-focus-ring" onClick={onEditContext}>{m('editContext')}</button>
+          <button type="button" className="rounded-sm text-xs text-accent-primary underline focus-visible:ring-2 focus-visible:ring-focus-ring" onClick={onEditContext}>{m('editContext')}</button>
         </header>
         <div data-page-condition-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">{notice && <p role="alert" className="mb-3 text-xs text-text-danger-label">{notice}</p>}<PageConditionCategories {...categories} /></div>
         {footer && <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle p-4">{footer}</footer>}

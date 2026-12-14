@@ -4,10 +4,10 @@ import { COMPONENTS_MESSAGES } from '../messages';
 
 type Lang = 'ko' | 'en';
 
-/** The text pieces a chart frame's Trust footer shows (`source`, `updated`, `coverage`). */
+/** The three fields displayed in chart trust details (`source`, `updated`, `coverage`). */
 export type TrustFooterText = { source: string; updated: string; coverage: string };
 
-/** The formatted triples a panel footer and a chart footer show for one Trust. */
+/** Compare the displayed metadata when chart and panel may share one indicator. */
 export function sameTrustFooter(a: TrustFooterText, b: TrustFooterText): boolean {
   return a.source === b.source && a.updated === b.updated && a.coverage === b.coverage;
 }
@@ -45,9 +45,9 @@ export function trustFooterText(trust: Trust, lang: Lang, timeZone?: string): Tr
  * What a chart frame's `trust` prop accepts (06 §16 trust footer):
  * - a contracts `Trust` (the response's `trust`) — formatted here, the same way as `DataTrustIndicator`;
  * - `null` — the response carried no Trust: no footer;
- * - the already formatted text triple `{ source, updated, coverage }` — shown as given (kept for existing callers).
+ * - the already formatted text triple `{ source, updated, coverage }` — shown as given in the popover, with optional response Trust for badges and other fields.
  */
-export type ChartTrust = TrustFooterText | Trust | null;
+export type ChartTrust = (TrustFooterText & { trust?: Trust | null }) | Trust | null;
 
 /** Footer text for a `ChartTrust`; `undefined`/`null` → no footer. A `Trust` is told apart by `updatedAt`, a key the text triple never has. */
 export function chartTrustText(trust: ChartTrust | undefined, lang: Lang): TrustFooterText | undefined {

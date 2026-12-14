@@ -4,7 +4,7 @@ import { I18nProvider } from '@ap/kernel';
 import EChartImpl from '../EChartImpl';
 
 // #1862: a chart whose first draw throws must leave nothing registered; the engine is a fake whose first setOption fails.
-const engine = vi.hoisted(() => ({ dispose: vi.fn(), on: vi.fn(), off: vi.fn(), handlerDispose: vi.fn(), setOption: vi.fn(), disposeThrows: false }));
+const engine = vi.hoisted(() => ({ dispose: vi.fn(), on: vi.fn(), off: vi.fn(), dispatchAction: vi.fn(), handlerDispose: vi.fn(), setOption: vi.fn(), disposeThrows: false }));
 const observers = vi.hoisted(() => ({ disconnect: vi.fn() }));
 
 vi.mock('echarts/core', async importOriginal => {
@@ -12,7 +12,7 @@ vi.mock('echarts/core', async importOriginal => {
   return {
     ...actual,
     init: vi.fn(() => ({
-      setOption: engine.setOption, on: engine.on, off: engine.off, resize: vi.fn(), getWidth: () => 100, isDisposed: () => false,
+      setOption: engine.setOption, on: engine.on, off: engine.off, dispatchAction: engine.dispatchAction, resize: vi.fn(), getWidth: () => 100, isDisposed: () => false,
       getZr: () => ({ handler: { dispose: engine.handlerDispose } }),
       dispose: () => { engine.dispose(); if (engine.disposeThrows) throw new Error('dispose failed'); },
     })),
@@ -31,11 +31,12 @@ it('a failed first draw disposes the engine, disconnects the observer and regist
   engine.setOption.mockImplementation(() => { throw new Error('no context'); });
   engine.disposeThrows = true;
   const onReady = vi.fn();
-  const { unmount } = render(<I18nProvider><EChartImpl option={option} ariaLabel="plot" onEvents={{ click: () => {} }} onReady={onReady} /></I18nProvider>);
+  const { unmount } = render(<I18nProvider><EChartImpl option={option} ariaLabel="plot" onEvents={{ click: () => {}, globalcursortaken: () => {} }} brushCursor={{ brushType: 'rect' }} onReady={onReady} /></I18nProvider>);
   expect(engine.dispose).toHaveBeenCalledTimes(1);
   expect(engine.handlerDispose).toHaveBeenCalledTimes(1);
   expect(observers.disconnect).toHaveBeenCalledTimes(1);
   expect(engine.on).not.toHaveBeenCalled();
+  expect(engine.dispatchAction).not.toHaveBeenCalled();
   expect(onReady).not.toHaveBeenCalled();
   unmount();
   expect(engine.dispose).toHaveBeenCalledTimes(1);

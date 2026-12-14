@@ -16,14 +16,15 @@ import { createPortal } from 'react-dom';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { ANALYSIS_SELECTION_MAX_VALUES, useDrill, useI18n, useMessages, usePlatformOptional, type MenuPlatform } from '@ap/kernel';
 import { useChartInstanceSelectionOutput } from '@ap/kernel/host';
-import { EQUIPMENT_SELECTION_DIMENSION, overlapsHalfOpen, wallClockEpochMs, canClientSum, formatDateTime, parseDateTime, formatNumber, formatWallClock, isAnswered, normalizeSet, ContractError, type AnalysisSelectionShape, type Reaggregation } from '@ap/contracts';
-import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, prefersReducedMotion } from '@ap/ui';
+import { EQUIPMENT_SELECTION_DIMENSION, overlapsHalfOpen, wallClockEpochMs, canClientSum, formatDateTime, parseDateTime, formatNumber, formatWallClock, isAnswered, normalizeSet, ContractError, type AnalysisSelectionShape, type Assessment, type Reaggregation } from '@ap/contracts';
+import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { StateMessage } from '../StateView';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, FILL_CARD_CLASS, FILL_CHART_MIN_HEIGHT, FILL_PLOT_BASE_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
 import { EChartInternal } from './EChart';
+import { ChartDirectRange, type ChartDirectRangeOptions } from './ChartDirectRange';
 import { trackAxisTooltip, type AxisTooltip } from './chartAxisTooltip';
 import { downloadChartCsv } from './analysisChartCsv';
 import { ChartImageCopyButton, ChartImagePrintButton, type ChartExportActionsPolicy } from './ChartImageCopyButton';
@@ -232,6 +233,10 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   emphasisFocus?: 'series' | 'none';
   /** Temporarily outlines marks whose x value matches, across visible series. Pass an empty array to clear. */
   highlightedValues?: readonly string[];
+  /** Category line plots only. Adds a local range gesture alongside the existing Brush output. */
+  directRange?: ChartDirectRangeOptions;
+  /** Retain marks with stable identities across compatible updates. Geometry draws at its final value. */
+  markContinuity?: boolean;
   chartId: string;
   title: ReactNode;
   description?: ReactNode;
@@ -262,8 +267,10 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   /** Category axes only. 'axis' (default) shows the row; 'item' shows the hovered point or segment. */
   tooltipMode?: 'axis' | 'item';
   height?: number; size?: ChartSize;
-  /** Trust footer: the response `Trust` (formatted by the SDK, viewer time zone), `null` (no footer), or an already formatted `{ source, updated, coverage }` text triple (shown as given). */
+  /** Trust footer: the response `Trust` (shown via `DataTrustIndicator`, details in popover), `null` (no footer), or an already formatted `{ source, updated, coverage }` text triple (moved into the trust detail popover). */
   trust?: ChartTrust;
+  /** Response `assessments` paired with `trust` so confirmed problems show as a warning label in the chart footer. */
+  assessments?: Assessment[];
   /** Time axis only: allow promoting a brushed range to the global period (explicit Apply). */
   canApplyRange?: boolean;
   /** Page-owned range actions. Plain items can also appear in the selection chip menu. */
@@ -548,6 +555,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const itemTooltipMode = itemTooltipRequested && xType === 'category';
   // Imperative instance effects replay when the lazy EChartImpl is ready, even if Brush was clicked during chunk load (#48 P1).
   const [instanceReady, setInstanceReady] = useState(0);
+  const [directChart, setDirectChart] = useState<ECharts | null>(null);
   const themeRevision = useThemeRevision();
   // The chart instance's width in px: label budgets are cut from it, so a container resize must reach the option (#399 F3).
   const [chartWidth, setChartWidth] = useState(NOTE_FALLBACK_WIDTH);
@@ -656,6 +664,23 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const statusParts = (x: string) => displayed.flatMap(s => { const status = statuses.get(chartPointKey({ seriesId: s.id, x })); return status ? [{ id: s.id, name: s.name, status, csvLabel: frameStatusCsvLabel(s, horizontal, status) }] : []; });
   // StartAlign turns Brush off: x is no longer one value scale, so a dragged range would not mean seconds.
   const brushMode = !priorResult && range.brushMode && !startAlign && !outputSuspended;
+  const direct = p.directRange && !priorResult && !zoomOnly && !horizontal && xType === 'category'
+    && displayed.length > 0 && displayed.every(series => series.kind === 'line') ? p.directRange : undefined;
+  const directEnabled = direct !== undefined;
+  const directChange = (next: Selection | null) => {
+    const hasOutputRange = selectionOutput.selection?.shape === 'range';
+    const hasMarkRange = !priorResult && !outputSuspended && p.markSelection?.range != null;
+    if (selection || hasOutputRange || hasMarkRange) {
+      rangeActions.clear();
+      if (rangeOutput) {
+        const outputWritten = hasOutputRange && clearOutput();
+        if (hasMarkRange) p.markSelection?.onChange({ range: null }, { replace: outputWritten });
+      } else {
+        writeRange(null);
+      }
+    }
+    direct?.onChange(next);
+  };
   const revealedCategory = useRef<string | null | undefined>(undefined);
   // revealActive: an outside change of the active row scrolls it into the plot window (grid top + index × pitch). Focus never moves.
   // A row pitch that appears while a row is active (the rows stop fitting the panel) reveals that row again: the new scroll box starts at the top.
@@ -911,7 +936,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     // A root `data-theme` change re-resolves them too (#2723).
     void instanceReady; void themeRevision; void fontGeneration;
     return buildChartOption({
-      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText, exactPointOutline }),
+      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, directRange: directEnabled, markContinuity: p.markContinuity, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText, exactPointOutline }),
       rowAxisFontSize,
       tooltipSeriesUnit: liveTooltipSeriesUnit,
       tooltipRowName: liveTooltipRowName,
@@ -919,7 +944,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       tooltipRowLabel: liveTooltipRowLabel,
       palette: resolveChartPalette(plotSeries),
     });
-  }, [plotEmpty, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, plotRowLabels, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, exactPointOutline, liveTooltipSeriesUnit, liveTooltipRowName, liveTooltipRowLabel, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);
+  }, [plotEmpty, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, directEnabled, p.markContinuity, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, plotRowLabels, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, exactPointOutline, liveTooltipSeriesUnit, liveTooltipRowName, liveTooltipRowLabel, zoomOnly, instanceReady, themeRevision, rowAxisFontSize, fontGeneration]);
   useLayoutEffect(() => {
     if (plotEmpty) {
       chart.current = null;
@@ -932,14 +957,15 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, [plotEmpty, measuresRowLabels, instanceReady, themeRevision, chartWidth, builtOption, live]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   const brushAxis = horizontal ? 'lineY' : 'lineX';
-  useEffect(() => {
-    const instance = chart.current;
-    if (!yFit || !instance || instance.isDisposed?.()) { setAxisBreak(undefined); return; }
+  const syncAxisBreak = useCallback((instance: ECharts) => {
+    if (!yFit) return;
     // ECharts exposes the laid-out axis scale through its runtime model (not in its public TS surface).
-    const model = (instance as unknown as { getModel?: () => { getComponent: (name: string, index?: number) => { axis?: { scale?: { getExtent: () => number[] } } } | undefined } }).getModel?.();
-    const [min = 0, max = 0] = model?.getComponent('yAxis', 0)?.axis?.scale?.getExtent() ?? [];
+    const model = (instance as unknown as { getModel?: () => { getComponent: (name: string, index: number) => { get: (key: string) => unknown; axis?: { scale?: { getExtent: () => number[] } } } | undefined } }).getModel?.();
+    const axis = model?.getComponent('yAxis', 0);
+    const [min = 0, max = 0] = axis?.get('scale') ? axis.axis?.scale?.getExtent() ?? [] : [];
     setAxisBreak(min > 0 ? 'bottom' : max < 0 ? 'top' : undefined);
-  }, [option, yFit]);
+  }, [yFit]);
+  useEffect(() => { if (!yFit || plotEmpty) setAxisBreak(undefined); }, [yFit, plotEmpty]);
 
   const eventPoint = useCallback((params: PointEvent): ChartPoint | null => {
     if (!params.seriesId) return null;
@@ -973,6 +999,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, [brushMode, priorResult, eventPoint, zoomOnly, setOutput, choosePoint, horizontal, onActiveCategoryChange]);
 
   const onEvents = useMemo(() => ({
+    // A hidden panel's option can change before ECharts draws it. Read the axis after the engine update.
+    ...(yFit ? { updated: (_: unknown, instance: ECharts) => syncAxisBreak(instance) } : {}),
     brushEnd: (params: { areas?: { coordRange?: [number, number] }[] }, instance: ECharts) => {
       const brushed = params.areas?.[0]?.coordRange;
       instance.dispatchAction({ type: 'brush', areas: [] });
@@ -1028,7 +1056,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }
     },
-  }), [xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
+  }), [yFit, syncAxisBreak, xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));
@@ -1306,7 +1334,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (nextAnalysisTarget === undefined) return row;
     return nextAnalysisTarget ? createPortal(row, nextAnalysisTarget) : confirmPeriod;
   };
-  const rangeForm = draft && <div role="group" aria-label={m('chartRangeByStartEnd')} className="mb-2 flex flex-wrap items-center gap-2">
+  const rangeForm = rangeEditorOpen && draft && <div role="group" aria-label={m('chartRangeByStartEnd')} className="mb-2 flex flex-wrap items-center gap-2">
     <span className="text-text-secondary">{m('chartStart')}</span>
     <Select value={draft.from} onValueChange={chooseStart}>
       <SelectTrigger ref={rangeStart} aria-label={m('chartRangeStart')} className="h-8 w-44 border-border-control">
@@ -1345,12 +1373,25 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       }
       rangeActions.toggleBrush();
     }}><BrushIcon className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartBrush')}</span>}</Button>;
-  const gestureHint = useChartGestureHint({
+  const brushTool = !zoomOnly && !outputSuspended && <Popover open={canEditRange && rangeEditorOpen} onOpenChange={setRangeEditorOpen}>
+      <PopoverTrigger asChild>{brushButton}</PopoverTrigger>
+      {canEditRange && <PopoverContent align="start" aria-label={m('chartRangeByStartEnd')} className="w-max max-w-full"
+        onOpenAutoFocus={onRangeEditorFocus} onCloseAutoFocus={event => {
+          // The range action can move focus to a chip or another control before the overlay unmounts.
+          if (document.activeElement && document.activeElement !== document.body) event.preventDefault();
+        }}>
+        {rangeForm}
+        {quickRanges}
+        {brushMode && <p className="mt-2 text-xs text-text-secondary">{m('chartBrushHint')}</p>}
+      </PopoverContent>}
+    </Popover>;
+  const brushGestureHint = useChartGestureHint({
     point: !zoomOnly && canSelectPoint,
     drill: !zoomOnly && canDrill && canSelectPoint,
     range: !zoomOnly && !priorResult && !startAlign && !outputSuspended && displayed.some(item => item.points.length > 1),
     brushing: brushMode,
   });
+  const gestureHint = direct && !brushMode ? m('chartDirectHint') : brushGestureHint;
   const inlineHeading = zoomOnly ? <div className="min-w-0">
     <h3 id={titleId} className="t-card-title">{p.title}</h3>
     {p.legendCaption != null && <div className="t-caption">{p.legendCaption}</div>}
@@ -1382,23 +1423,12 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         <Button type="button" variant={chartToolVariant(compactTools)} size={toolbarButtonSize} aria-label={m('chartPanRight')} title={rangeLockReason ?? m('chartPanRight')} aria-describedby={rangeLockReason ? rangeLockReasonId : undefined} disabled={lockDockRange || zoom[1] >= 100} onClick={() => rangeActions.pan(1)}><ArrowRight className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartPanRight')}</span>}</Button>
       </>}
     </>}
-    brush={!zoomOnly && !outputSuspended && <Popover open={canEditRange && rangeEditorOpen} onOpenChange={setRangeEditorOpen}>
-      <PopoverTrigger asChild>{brushButton}</PopoverTrigger>
-      {canEditRange && <PopoverContent align="start" aria-label={m('chartRangeByStartEnd')} className="w-max max-w-full"
-        onOpenAutoFocus={onRangeEditorFocus} onCloseAutoFocus={event => {
-          // The range action can move focus to a chip or another control before the overlay unmounts.
-          if (document.activeElement && document.activeElement !== document.body) event.preventDefault();
-        }}>
-        {rangeForm}
-        {quickRanges}
-        {brushMode && <p className="mt-2 text-xs text-text-secondary">{m('chartBrushHint')}</p>}
-      </PopoverContent>}
-    </Popover>}
+    brush={direct ? undefined : brushTool}
     reset={zoomOnly ? <>
       <ChartZoomButton label={m('laneZoomReset')} icon={RotateCcw} onClick={resetLocal} disabled={lockDockRange} reason={rangeLockReason} reasonId={rangeLockReasonId} />
       {rangeLockNote}
     </> : <>
-      <Button type="button" variant={chartToolVariant(compactTools)} size={toolbarButtonSize} aria-label={m('chartReset')} title={rangeLockReason ?? m('chartReset')} aria-describedby={rangeLockReason ? rangeLockReasonId : undefined} disabled={priorResult || lockDockRange} onClick={resetLocal}><RotateCcw className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartReset')}</span>}</Button>
+      <Button type="button" variant={chartToolVariant(compactTools)} size={toolbarButtonSize} aria-label={m('chartReset')} title={rangeLockReason ?? m('chartReset')} aria-describedby={rangeLockReason ? rangeLockReasonId : undefined} disabled={priorResult || lockDockRange} onClick={() => { resetLocal(); if (direct?.value) direct.onChange(null); }}><RotateCcw className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartReset')}</span>}</Button>
       {rangeLockNote}
     </>}
     compare={canCompare && <Button type="button" variant={chartToolVariant(compactTools, compare)} size={toolbarButtonSize} aria-label={m('chartCompare')} title={m('chartCompare')} aria-pressed={compare} disabled={priorResult} onClick={toggleCompare}><GitCompare className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartCompare')}</span>}</Button>}
@@ -1412,6 +1442,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       {p.imagePrint && <ChartImagePrintButton disabledReason={imageDisabledReason} standalone={p.exportActions} onOutcome={host.notify} title={() => document.getElementById(titleId)?.textContent ?? ''} capture={() => echartImageBlob(chart.current)} />}
     </>}
     secondary={(!zoomOnly || docked) && <>
+      {direct && brushTool}
       {pointToolsInMore && !priorResult && pointTools}{!priorResult && p.extraActions}
       {chrome === 'minimal' && frameLegend}
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{localStateNote}</p>
@@ -1464,9 +1495,12 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }}><EChartInternal option={option} height={height} onEvents={onEvents}
         onInit={c => { live.current.axisTooltip = trackAxisTooltip(c); }}
-        onReady={c => { chart.current = c; setChartWidth(c.getWidth()); setInstanceReady(v => v + 1); }} onResize={setChartWidth}
-      brushCursor={brushMode ? { brushType: brushAxis, brushMode: 'single' } : { brushType: false }}
+        onReady={c => { chart.current = c; setDirectChart(c); setChartWidth(c.getWidth()); setInstanceReady(v => v + 1); syncAxisBreak(c); }} onMeasureWidth={setChartWidth} onResize={setChartWidth}
+      markContinuity={p.markContinuity}
+      brushCursor={zoomOnly && p.markContinuity ? undefined : brushMode ? { brushType: brushAxis, brushMode: 'single' } : { brushType: false }}
       ariaLabel={`${typeof p.title === 'string' ? p.title : p.chartId}: ${visible.map(s => s.name).join(', ')}`} />
+      {direct && directChart && categories.length >= 2 && <ChartDirectRange chart={directChart} categories={categories} value={selection ? null : direct.value}
+        brushing={brushMode} onChange={directChange} />}
       {basisDrill && basisChoices && <ChartDrillBasisMenu anchor={basisActivation?.anchor} choices={basisChoices}
         current={basisChoices.some(choice => choice.id === rememberedBasis) ? rememberedBasis ?? undefined : undefined}
         onClose={() => setBasisActivation(null)} onCancel={() => pointChart.current?.focus({ preventScroll: true })}
@@ -1509,7 +1543,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       editor={editor} annotationAlert={annotationAlert} omittedAnnotations={omittedAnnotations}
       priorResult={priorResult} t={t} m={m} />}
 
-    <ChartTrustFooter trust={p.trust} metricVersion={docked ? p.metricVersion : undefined} singleLine={docked} />
+    <ChartTrustFooter trust={p.trust} assessments={p.assessments} metricVersion={docked ? p.metricVersion : undefined} singleLine={docked} />
     </AnalysisChartPart>
     {!priorResult && nextAnalysis && !outputSuspended && (selection || urlSet || selectedPointKeys.length > 0) &&
       <NextAnalysisItems chartId={p.chartId} output={output} selection={selectionOutput.selection}

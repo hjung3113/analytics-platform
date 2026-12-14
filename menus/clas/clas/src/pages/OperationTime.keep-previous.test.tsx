@@ -31,7 +31,10 @@ vi.mock('@ap/kernel', async importOriginal => ({
 }));
 vi.mock('@ap/components', () => ({
   PlatformPage: ({ children, queryBarExtension }: { children?: unknown; queryBarExtension?: typeof pageExtension }) => { pageExtension = queryBarExtension; return <>{children as never}</>; },
-  QueryView: ({ children }: { children: (data: unknown) => unknown }) => acceptedResponse?.data ? children(acceptedResponse.data) as never : emptyResult ? children({ ranking: [], lanes: [], equipmentId: null, missingEquipment: null }) as never : null,
+  QueryView: ({ children }: { children: (data: OperationTimeData, response: ApiResponse<OperationTimeData>) => unknown }) => {
+    const response = acceptedResponse ?? (emptyResult ? responseFor([], null) : null);
+    return response?.data ? children(response.data, response) as never : null;
+  },
   DataTrustIndicator: () => null,
   AnalysisLayout: ({ kpi, charts, breakdown }: { kpi: { node: unknown }; charts: { node: unknown }[]; breakdown: { node: unknown } }) => <>{kpi.node as never}{charts.map((chart, index) => <section key={index}>{chart.node as never}</section>)}{breakdown.node as never}</>,
   AnalysisChart: ({ trust, description }: { description: string; trust: { source: string; updated: string; coverage: string } }) => <><p>{description}</p><footer>{trust.source} · {trust.updated} · {trust.coverage}</footer></>,

@@ -523,6 +523,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
     expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two'], [['Row B | B1', 3], ['Row A | A1', 5]]);
+    fireEvent.click(screen.getByRole('button', { name: /^데이터 신뢰/ }));
     expect(screen.getByText(/Test source/)).toBeTruthy();
     expect(screen.getByText(/Test coverage/)).toBeTruthy();
   });

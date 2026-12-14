@@ -9,7 +9,7 @@ import { StatusBadge } from '@ap/ui';
 import { RCC_MESSAGES as M } from '../messages';
 import { layerLabel, usageLabel, type ComparisonUnit } from '../prototype/comparisonUnits';
 import {
-  STRUCTURE_TYPES, STRUCTURES, comparisonFor, layerTimes, totalTimes,
+  STRUCTURE_TYPES, STRUCTURES, comparisonFor, layerTimes, stepValue, totalTimes,
   type Cohort, type EQUIPMENT, type Step, type Structure,
 } from '../prototype/timeCompareFixture';
 import { StepEvidence } from './StepEvidence';
@@ -25,6 +25,11 @@ const MATRIX_PANEL_CHROME = 96;
 const MATRIX_COLOR_LIMIT = 1.6;
 const TREE_SHARE = 18;
 const COLORS = ['chart-series-1', 'chart-series-2', 'chart-series-3', 'chart-series-4'] as const;
+function seriesColor(index: number) {
+  const color = COLORS[index % COLORS.length];
+  if (color === undefined) throw new Error(`Missing RCC series color at index ${index}`);
+  return color;
+}
 const treeVisibility = new Set<string>();
 const keepTreeVisibility = () => {};
 const group = (id: string): PanelWorkspaceLayout => ({ type: 'group', panels: [id] });
@@ -92,7 +97,7 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
     render: () => {
       const layers = layerTimes(days, unit.usages, targets);
       const series: ChartSeries[] = layers.map((layer, i) => ({
-        id: layer.id, name: `${layerLabel(layer)} · ${layer.recipe}`, color: COLORS[i % COLORS.length]!,
+        id: layer.id, name: `${layerLabel(layer)} · ${layer.recipe}`, color: seriesColor(i),
         points: layer.points.map(([id, value]) => [id, held.some(item => item.id === id) ? null : value]),
       }));
       // One layer has nothing to start-align: the SDK draws a plain bar, so the row total is its value label (chart.md §value labels).
@@ -133,11 +138,11 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
     const stepRows = STRUCTURES[structure].map(item => ({ ...item, label: m('stepLabel', { no: item.no, seq: item.seq }) }));
     const columns = comparison.equipment.map(item => ({ ...item, label: item.id.slice('EQ'.length) }));
     const series: ChartSeries[] = stepRows.map((item, i) => ({
-      id: item.id, name: item.label, color: COLORS[i % COLORS.length]!,
+      id: item.id, name: item.label, color: seriesColor(i),
       points: comparison.equipment.map(equipmentRow => [equipmentRow.id, equipmentRow.steps[item.id] ?? null]),
     }));
     const cells: HeatmapCell[] = stepRows.flatMap(item => columns.map(column => ({
-      x: column.label, y: item.label, value: column.held ? null : column.steps[item.id]! - comparison.stepBaseline[item.id]!,
+      x: column.label, y: item.label, value: column.held ? null : stepValue(column.steps, item.id) - stepValue(comparison.stepBaseline, item.id),
     })));
     const selectedRow = stepRows.find(item => item.id === step?.id);
     const selectedColumn = columns.find(item => item.id === focus);
@@ -182,7 +187,7 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
     previousChart = undefined;
     if (step) {
       evidence = <StepEvidence cohort={usage} {...{ days, structure, step, baseline, baselineLabel, targets }}
-        equipment={focus} baselineValue={comparison.stepBaseline[step.id]!} onClearFocus={() => setPage({ equipment: null })} />;
+        equipment={focus} baselineValue={stepValue(comparison.stepBaseline, step.id)} onClearFocus={() => setPage({ equipment: null })} />;
     } else {
       panels.push(layerPanel(true));
       previousChart = 'layers';

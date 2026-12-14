@@ -10,9 +10,9 @@ import { DockChartPaneId, useDockPendingChart } from '../dock/DockChartHead';
 import { useContextEditorOpener } from '../filters/QueryBarStatus';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { PanelBadge } from '../workspace/PanelBadge';
-import { DeclaredQueryPanelContext, QueryPanelContentContext, useInQueryPanel, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { DeclaredQueryPanelContext, QueryPanelContentContext, QueryPanelTrustContext, useInQueryPanel, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { usePublishWorkspaceQueryOverflow, useWorkspaceQueryHead, type QueryMenuItem } from '../workspace/WorkspaceQueryHeads';
-import { DataTrustIndicatorContent } from './DataTrustIndicator';
+import { DataTrustIndicatorContent, isQueryTrustNotice } from './DataTrustIndicator';
 import { emptyCauses, emptyOutcomeText } from './emptyCause';
 import { useOutcomeRecovery } from './OutcomeActions';
 import { useElementSize } from './useElementSize';
@@ -32,7 +32,7 @@ export type QueryPanelOptions<T> = {
   /** Declare only when the known reason for an empty reply is this selection. */
   selection?: { label: string; clear: () => void };
   emptyNote?: ReactNode;
-  /** Overrides the formatted Trust footer, for example to add observation counts. */
+  /** Overrides the formatted source, update time and coverage in Trust details, for example to add observation counts. */
   footerTrust?: (data: T, response: ApiResponse<T>) => ChartTrust;
 } & (
   | { kind: 'chart' | 'table' | 'chart-table' }
@@ -51,8 +51,8 @@ const INLINE_ACTION_MIN_WIDTH = 640;
 const INLINE_ERROR_MIN_WIDTH = 420;
 const recoveryOptions = { singleAction: true, retrySize: 'toolbar' } as const;
 
-function retainedTrustFooter(custom: ChartTrust | undefined, fallbackSource: string, lang: 'ko' | 'en') {
-  if (!custom) return { source: fallbackSource };
+function panelTrustDetails(custom: ChartTrust | undefined, lang: 'ko' | 'en') {
+  if (!custom) return undefined;
   if ('updatedAt' in custom) {
     return {
       source: custom.source,
@@ -65,7 +65,7 @@ function retainedTrustFooter(custom: ChartTrust | undefined, fallbackSource: str
 
 function PanelPlaceholder<T>({ panel, loading }: { panel: QueryPanelOptions<T>; loading: boolean }) {
   if (!loading && panel.kind !== 'kpi') return null;
-  return <div aria-hidden={loading || undefined} className={cn('flex min-h-0 flex-1 flex-col gap-3 py-2', loading && 'motion-safe:animate-panel-skeleton')}>
+  return <div aria-hidden={loading || undefined} className={cn('flex min-h-0 flex-1 flex-col gap-3 py-2', loading && 'animate-panel-skeleton')}>
     {panel.kind === 'kpi' && <div className={KPI_GRID}>{panel.columns.map(label => <div key={label} className="space-y-2 p-3">
       <div className="truncate text-sm font-medium text-text-secondary">{label}</div>
       {loading ? <SkeletonBlocks appearance="panel" blocks={[{ kind: 'title', size: 'large', width: 'half' }, { kind: 'line', width: 'two-thirds' }]} /> : <span className="t-stat">—</span>}
@@ -242,28 +242,36 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const empty = response?.outcome === 'empty';
   const causes = empty ? emptyCauses(response) : [];
   const emptyExplanation = causes.length ? emptyOutcomeText(causes, t).body : undefined;
-  const trust = !loading && !query.cancelled && response?.outcome === 'ok'
-    ? chartTrustText(panel.footerTrust ? panel.footerTrust(response.data as T, response) : response.trust, lang) : undefined;
   const customShownTrust = result && panel.footerTrust ? panel.footerTrust(result.data as T, result) : undefined;
-  // The drawn result's Trust (current, refreshing or previous): a chart drawing that same result folds its source line into this footer.
-  const shownTrust = result ? chartTrustText(panel.footerTrust ? customShownTrust : result.trust, lang) ?? null : null;
-  // A declared workspace panel prints the drawn result's Trust (its chart folds into this line); the page flow keeps the settled one.
-  const footerTrust = workspace ? shownTrust : trust;
-  const source = footerTrust?.source ?? result?.trust?.source ?? response?.trust?.source ?? '—';
+  // The drawn result's Trust (current, refreshing or previous): a chart drawing that same result omits its duplicate indicator.
+  const shownTrust = result ? chartTrustText(customShownTrust ?? result.trust, lang) ?? null : null;
+  const panelTrust = result && shownTrust ? { text: shownTrust, trust: result.trust, assessments: result.assessments } : null;
+  const source = shownTrust?.source ?? result?.trust?.source ?? response?.trust?.source ?? '—';
   const visibleError = !loading && !query.cancelled ? error : null;
-  const retainedFailure = prior && visibleError && hasFailureCause ? prior : null;
-  const retainedFooter = retainedTrustFooter(customShownTrust, source, lang);
-  const dataTrust = retainedFailure
-    ? <DataTrustIndicatorContent compact hideProvisional className="h-7 min-h-0 shrink-0 gap-1 px-1" retainedFooter={retainedFooter}
-        trust={retainedFailure.response.trust} assessments={retainedFailure.response.assessments} />
-    : <DataTrustIndicatorContent summary query={query} />;
-  const footer = <footer className={cn('flex h-8 items-center border-t border-border-subtle px-4 text-tiny text-text-muted', workspace && 'shrink-0 justify-between gap-2', retainedFailure && 'px-2')}>
-    {retainedFailure
-      ? <span className="min-w-0 flex-1 wrap-anywhere leading-4 whitespace-normal text-text-secondary">{failureNotice}</span>
-      : <span className="truncate">{t('source')} <span className="t-mono">{source}</span>
-        {footerTrust && <> · {t('updated')} {footerTrust.updated} · {t('coverage')} {footerTrust.coverage}</>}</span>}
-    {workspace && dataTrust}
-  </footer>;
+  const retained = prior && visibleError ? prior : null;
+  const retainedFailure = retained && hasFailureCause ? retained : null;
+  const customFooterDetails = panelTrustDetails(customShownTrust, lang);
+  const trustResponse = result ?? (!loading && !query.cancelled && response?.trust ? response : undefined);
+  // A drawn result or an empty reply carrying Trust keeps its own Trust button, so a chart can omit a duplicate.
+  // The query-state notice stands beside it; a failure with a named cause is already worded in the footer.
+  const showNotice = !retainedFailure && isQueryTrustNotice(query, Boolean(customFooterDetails));
+  // A named failure takes the footer line, so a previous result without Trust keeps a button that says so.
+  const trustDetails = customFooterDetails ?? (retainedFailure && !retainedFailure.response.trust ? { source } : undefined);
+  const dataTrust = <>
+    {showNotice && <DataTrustIndicatorContent className="min-h-6" wrap footerDetails={customFooterDetails} query={query} />}
+    {trustResponse && <DataTrustIndicatorContent className="min-h-6" wrap footerDetails={trustDetails} responseBacked
+      trust={trustResponse.trust} assessments={trustResponse.assessments} />}
+  </>;
+  const footer = workspace
+    ? <footer className={cn('flex min-h-8 shrink-0 items-center gap-2 border-t border-border-subtle text-tiny text-text-muted', retainedFailure ? 'justify-between px-2' : 'justify-end px-4')}>
+        {retainedFailure && <span className="min-w-0 flex-1 wrap-anywhere leading-4 whitespace-normal text-text-secondary">{failureNotice}</span>}
+        {dataTrust}
+      </footer>
+    : retainedFailure
+      ? <footer className="flex min-h-8 items-center border-t border-border-subtle px-2 text-tiny text-text-muted">
+          <span className="min-w-0 flex-1 wrap-anywhere leading-4 whitespace-normal text-text-secondary">{failureNotice}</span>
+        </footer>
+      : undefined;
   const trustUpdated = prior && trustInstantText(prior.response.trust?.updatedAt, lang);
   const priorTime = prior && (trustUpdated && trustUpdated !== '—' ? trustUpdated : formatInstant(prior.completedAt, lang, undefined, 'monthDayMinute')).split(' ').at(-1);
   const priorLabel = priorTime && m('panelPrior', { time: priorTime });
@@ -338,7 +346,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     </QueryPanelContentContext.Provider>
   </>;
   const panelClass = 'min-w-0 break-keep focus-visible:outline-2 focus-visible:outline-focus-ring';
-  if (workspace) return <DeclaredQueryPanelContext.Provider value={{ trust: shownTrust, lang }}>
+  if (workspace) return <DeclaredQueryPanelContext.Provider value={{ trust: shownTrust, lang }}><QueryPanelTrustContext.Provider value={panelTrust}>
     <section ref={bindPanel} tabIndex={-1} aria-label={panel.title} aria-describedby={notice.bannerId}
     className={cn(panelClass, 'flex h-full min-h-0 flex-col focus-visible:-outline-offset-2')}
     onFocus={event => { lastFocused.current = event.target; }}
@@ -348,8 +356,8 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     {panel.subtitle && <p className="truncate px-4 text-xs text-text-secondary">{panel.subtitle}</p>}
     {content}{footer}
     </section>
-  </DeclaredQueryPanelContext.Provider>;
-  return <Panel ref={bindPanel} tabIndex={-1} aria-describedby={notice.bannerId} id={id} title={panel.title} subtitle={panel.subtitle}
+  </QueryPanelTrustContext.Provider></DeclaredQueryPanelContext.Provider>;
+  return <QueryPanelTrustContext.Provider value={panelTrust}><Panel ref={bindPanel} tabIndex={-1} aria-describedby={notice.bannerId} id={id} title={panel.title} subtitle={panel.subtitle}
     className={cn(panelClass, 'scroll-mt-40', compactError && '[&>header]:px-2 [&>header_h2]:min-w-0', fill && PAGE_FLOW_FILL_COLUMN)}
     bodyClassName={fill ? PAGE_FLOW_FILL_COLUMN : undefined} badge={signal} footer={footer}
     actions={<>{dataTrust}
@@ -366,5 +374,5 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
         </PopoverContent>
       </Popover></>}>
     {content}
-  </Panel>;
+  </Panel></QueryPanelTrustContext.Provider>;
 }

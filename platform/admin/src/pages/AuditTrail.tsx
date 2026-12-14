@@ -1,10 +1,11 @@
-import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform } from '@ap/kernel';
+import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform, type Lang } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
-import { useMemo } from 'react';
-import { shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
-import { Minus, ArrowRight } from 'lucide-react';
-import { useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, createContext, useContext } from 'react';
+import { isAnswered, isUuid, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
+import { Minus, ArrowRight, PanelRight } from 'lucide-react';
+import { DetailDrawer, useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, type TableCell, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
 import { Button, Popover, PopoverContent, PopoverTrigger, StatusBadge } from '@ap/ui';
+import { auditChangeFieldLabel, formatAuditChanges } from '../audit-changes';
 import { auditDestination } from '../audit-destination';
 import { auditActionLabel, auditTypeLabel, SORT_FIELDS, SOURCE_LABEL, TYPE_LABEL } from '../audit-query';
 import { AUDIT_PINNED, auditFilterSpecs, auditTimeEntry, auditValueCheck, toAuditQuery } from '../audit-filters';
@@ -54,25 +55,158 @@ function displayChoices(rows: readonly AuditEvent[], read: (row: AuditEvent) => 
 function AuditOriginal({ event }: { event: AuditEvent }) {
   const m = useMessages(ADMIN_MESSAGES);
   const original = { actor: event.actor, type: event.target.type, targetId: event.target.id, scopeId: event.target.scopeId, changes: event.changes };
-  return <Popover>
-    <PopoverTrigger asChild><Button variant="ghost" size="toolbar">{m('auditTrailOriginal')}</Button></PopoverTrigger>
-    <PopoverContent align="end" aria-label={m('auditTrailOriginal')}>
+  // Same reach into the cell padding as the change summary, so the button text lines up with the header.
+  return <div className="-mx-2 flex"><Popover>
+    <PopoverTrigger asChild><Button variant="ghost" size="toolbar" aria-label={m('auditTrailOriginalView')}>{m('auditTrailOriginal')}</Button></PopoverTrigger>
+    <PopoverContent align="end" aria-label={m('auditTrailOriginalView')}>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all t-mono text-xs">{JSON.stringify(original, null, 2)}</pre>
     </PopoverContent>
-  </Popover>;
+  </Popover></div>;
 }
 
-/**
- * 변경 감사 (issue #50, 06 §12.3 management list). The console's index over the shared audit store: the
- * table is the index, the destination's own AuditTimeline is the detail, and a row links out with resolveLink
- * instead of opening a second timeline in a drawer. Server-side sort/page (offset, not cursor), the client
- * never re-sorts a page; the default sort is the server's newest-first and no URL key is written for it.
- */
+/** Every column before the reason stays clear of the pinned actions at 1440. English headers are longer, so its change summary is shorter (#4039). */
+const AUDIT_WIDTHS = {
+  ko: { action: 100, targetType: 136, changes: 176, original: 76 },
+  en: { action: 116, targetType: 146, changes: 156, original: 70 },
+};
+
+/** Read by the cells, so opening a record does not rebuild the columns and remount the button that opened it. */
+const OpenAuditRow = createContext<string | null>(null);
+
+function AuditChangesCell({ row, lang, onOpen }: {
+  row: AuditRow;
+  lang: Lang;
+  onOpen: (cell: TableCell, opener: HTMLButtonElement) => void;
+}) {
+  const m = useMessages(ADMIN_MESSAGES);
+  const open = useContext(OpenAuditRow) === row.id;
+  const fields = Object.keys(row.changes ?? {});
+  const [first] = fields;
+  if (!first) return <span className="text-text-muted">—</span>;
+  const label = auditChangeFieldLabel(first, lang);
+  const rest = fields.length - 1;
+  const more = rest > 0 ? m('auditTrailChangesMore', { count: String(rest) }) : '';
+  const summary = more ? `${label} ${more}` : label;
+  const target = row.target.label?.trim() || row.targetDisplayId;
+  // The ghost button reaches into the cell padding so its text lines up with the header and keeps the full field name.
+  return <div className="-mx-2 flex min-w-0"><Button
+    type="button"
+    variant="ghost"
+    size="toolbar"
+    aria-expanded={open}
+    aria-label={m('auditTrailChangesOpenAria', { target, summary })}
+    className="max-w-full min-w-0 justify-start"
+    onClick={event => onOpen({ row: row.id, column: 'changes' }, event.currentTarget)}
+  >
+    <span className="flex min-w-0 items-baseline whitespace-nowrap text-xs font-medium text-text-primary">
+      <span className="min-w-0 truncate" title={label}>{label}</span>
+      {more && <span className="shrink-0 whitespace-pre text-text-secondary">{' '}{more}</span>}
+    </span>
+    <PanelRight className="size-3.5 shrink-0 text-text-muted" aria-hidden />
+  </Button></div>;
+}
+
+function AuditChangesDrawer({ row, lang, timeZone, fullPageHref, returnFocusRef, returnFocus, onClose }: {
+  row: AuditRow;
+  lang: Lang;
+  timeZone: string;
+  fullPageHref?: string;
+  returnFocusRef: RefObject<HTMLElement | null>;
+  returnFocus: () => boolean;
+  onClose: () => void;
+}) {
+  const m = useMessages(ADMIN_MESSAGES);
+  const entries = useMemo(() => formatAuditChanges(row, lang), [row, lang]);
+  const targetLabel = row.target.label?.trim() || row.targetDisplayId;
+  const targetName = isUuid(targetLabel) ? auditTypeLabel(row.target.type)[lang] : targetLabel;
+  const actorName = row.actorLabel?.trim() || m('auditTrailUnknownActor');
+  return <DetailDrawer
+    identity={row.id}
+    title={targetName}
+    subtitle={formatListTime(row.at, { timeZone })}
+    fullPageHref={fullPageHref}
+    copyPage={null}
+    closeOnSuperseded
+    returnFocusRef={returnFocusRef}
+    returnFocus={returnFocus}
+    onClose={onClose}
+    context={<span className="flex flex-wrap items-center gap-2 break-keep">
+      <span>{auditTypeLabel(row.target.type)[lang]}</span>
+      <span aria-hidden>·</span>
+      <span className="font-medium text-text-primary">{auditActionLabel(row)[lang]}</span>
+      <span aria-hidden>·</span>
+      <span>{actorName}</span>
+      <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge>
+    </span>}
+    tabs={[{
+      id: 'changes',
+      label: m('auditTrailChangesTitle'),
+      content: <div className="space-y-3 break-keep">
+        {entries.length > 0 && <p className="t-card-title">{m('auditTrailChangesChangedHeading', { count: String(entries.length) })}</p>}
+        {row.reason && <p className="t-caption text-text-secondary user-text">{row.reason}</p>}
+        {entries.length === 0 ? <p className="text-xs text-text-muted">{m('auditTrailChangesEmpty')}</p> :
+        <table className="w-full table-fixed border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-border-subtle bg-surface-sunken text-text-secondary">
+              <th scope="col" className="t-table-header w-[34%] px-2.5 py-2">{m('auditTrailChangesFieldHeader')}</th>
+              <th scope="col" className="t-table-header w-[33%] px-2.5 py-2">{m('auditTrailChangesBeforeHeader')}</th>
+              <th scope="col" className="t-table-header w-[33%] px-2.5 py-2">{m('auditTrailChangesAfterHeader')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map(entry => <tr key={entry.field} className="border-b border-border-row align-top">
+              <th scope="row" className="px-2.5 py-2 font-medium text-text-primary wrap-anywhere">{entry.label}</th>
+              <td className={`px-2.5 py-2 wrap-anywhere tabular ${entry.rawBefore === null ? 'text-text-muted' : 'text-text-secondary'}`} title={entry.beforeTitle}>
+                {entry.before}
+              </td>
+              <td className={`px-2.5 py-2 wrap-anywhere tabular ${entry.rawAfter === null ? 'text-text-muted' : 'font-semibold text-text-primary'}`} title={entry.afterTitle}>
+                {entry.after}
+              </td>
+            </tr>)}
+          </tbody>
+        </table>}
+      </div>,
+    }]}
+  />;
+}
+
+/** The detail belongs to the selected, currently loaded audit record. */
 export default function AuditTrail() {
+  const { revision, user, scope } = usePlatform();
+  return <AuditTrailView key={JSON.stringify([user?.id, revision, scope.scopeId, scope.status])} />;
+}
+
+function AuditTrailView() {
   const m = useMessages(ADMIN_MESSAGES);
   const { lang } = useI18n();
   const timeZone = viewerTimeZone();
   const { adapter, resolveLink } = usePlatform();
+  const [selectedCell, setSelectedCell] = useState<TableCell | null>(null);
+  const [openRow, setOpenRow] = useState<AuditRow | null>(null);
+  const rowsById = useRef(new Map<string, AuditRow>());
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const close = useCallback(() => setOpenRow(null), []);
+  const tableBox = useRef<HTMLDivElement>(null);
+  // The panel follows the selected row, so closing returns to that record, not to the cell that first opened it.
+  const returnToRecord = useCallback((rowId: string) => {
+    const row = [...tableBox.current?.querySelectorAll<HTMLElement>('[data-row-id]') ?? []].find(node => node.dataset.rowId === rowId);
+    const stored = returnFocus.current;
+    const target = stored && row?.contains(stored) ? stored : (row ?? tableBox.current)?.querySelector<HTMLElement>('[data-table-focus-column][tabindex="0"]');
+    target?.focus({ preventScroll: true });
+    return !!target && document.activeElement === target;
+  }, []);
+  const selectCell = useCallback((cell: TableCell) => {
+    setSelectedCell(cell);
+    const row = rowsById.current.get(cell.row);
+    if (row) setOpenRow(current => current ? row : current);
+  }, []);
+  const activateCell = useCallback((cell: TableCell, opener?: HTMLElement) => {
+    const row = rowsById.current.get(cell.row);
+    if (!row) return;
+    if (opener) returnFocus.current = opener;
+    setSelectedCell(cell);
+    setOpenRow(row);
+  }, []);
   // ADR-0105: every condition is one hidden repeated page key `filter`. A bad sort/page/condition is the table warning, which clears exactly the bad keys.
   const filterDeclarations = useMemo<TableFilterDeclaration[]>(() => {
     const specs = auditFilterSpecs(lang);
@@ -87,69 +221,112 @@ export default function AuditTrail() {
   }, [lang, timeZone]);
   const { urlFilters, filterColumnProps } = useTableFilterDeclaration('filter', filterDeclarations, { lang, validate: auditValueCheck });
   const { urlState, invalid, sentences, recoverKeys, cause } = useTableUrlState(SORT_FIELDS, { filters: urlFilters });
+  useEffect(() => {
+    if (invalid) {
+      rowsById.current.clear();
+      setSelectedCell(null);
+      close();
+    }
+  }, [close, invalid]);
   const conditions = urlState?.filters ?? NO_FILTERS;
+  // New conditions hide the rows on screen at once, so the open record cannot stay until they answer.
+  const conditionKey = JSON.stringify(conditions);
+  const shownConditions = useRef(conditionKey);
+  useEffect(() => {
+    if (shownConditions.current === conditionKey) return;
+    shownConditions.current = conditionKey;
+    setSelectedCell(null);
+    close();
+  }, [close, conditionKey]);
   const clearButton = useClearFiltersAction({ filterKey: urlFilters.key, hasFilters: conditions.length > 0 });
   const selectedType = conditions.find(condition => condition.id === 'targetType' && condition.op === 'equals');
   const targetType = selectedType?.op === 'equals' ? selectedType.value : undefined;
   const columns = useMemo<PlatformColumn<AuditRow>[]>(() => [
-    { ...filterColumnProps('at'), size: 125, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
-    { ...filterColumnProps('actor'), size: 112, isCellEmpty: row => !row.actorLabel?.trim(),
+    { ...filterColumnProps('at'), size: 160, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
+    { ...filterColumnProps('actor'), size: 110, isCellEmpty: row => !row.actorLabel?.trim(),
       filterChoices: rows => displayChoices(rows, row => ({ value: row.actor, label: row.actorLabel, context: SOURCE_LABEL[row.source][lang] })),
       cell: row => row.actorLabel?.trim() || m('auditTrailUnknownActor') },
-    { ...filterColumnProps('action'), size: 120, cell: row => auditActionLabel(row)[lang] },
-    { ...filterColumnProps('source'), size: 120, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
-    { ...filterColumnProps('targetType'), value: row => row.target.type, size: 148,
+    { ...filterColumnProps('action'), size: AUDIT_WIDTHS[lang].action, cell: row => auditActionLabel(row)[lang] },
+    { ...filterColumnProps('source'), size: 128, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
+    { ...filterColumnProps('targetType'), value: row => row.target.type, size: AUDIT_WIDTHS[lang].targetType,
       filterChoices: () => ({ options: Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label: label[lang] })), fallbackLabel: m('auditTrailUnknownType') }),
       cell: row => auditTypeLabel(row.target.type)[lang] },
-    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 124,
+    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 120,
       filterChoices: rows => displayChoices(rows.filter(row => row.target.type === targetType), row => ({
         value: row.target.id, label: row.target.label, context: row.target.scopeId,
       })),
       cell: row => row.target.label?.trim() || <span className="t-mono text-text-muted" title={row.target.id}>{row.targetDisplayId}</span> },
-    { id: 'changes', header: m('auditTrailChangedFields'), sortable: false, size: 126,
-      cell: row => row.changes ? m('auditTrailChangeCount', { count: String(Object.keys(row.changes).length) }) : '—' },
-    { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: 125, cell: row => <AuditOriginal event={row} /> },
-    { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 200, cellKind: 'longText',
-      isCellEmpty: row => !row.reason, cell: () => '—' },
-  ], [m, lang, timeZone, filterColumnProps, targetType]);
+    { id: 'changes', header: m('auditTrailChangedFields'), sortable: false, size: AUDIT_WIDTHS[lang].changes,
+      cell: row => <AuditChangesCell row={row} lang={lang} onOpen={activateCell} /> },
+    { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: AUDIT_WIDTHS[lang].original, cell: row => <AuditOriginal event={row} /> },
+    { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 88, cellKind: 'longText',
+      isCellEmpty: row => !row.reason, value: row => row.reason, cell: () => '—' },
+  ], [m, lang, timeZone, filterColumnProps, targetType, activateCell]);
+  const destination = openRow && auditDestination(resolveLink, openRow.target);
+  const drawer = !invalid && openRow && <AuditChangesDrawer
+    row={openRow}
+    lang={lang}
+    timeZone={timeZone}
+    fullPageHref={destination?.ok ? destination.href : undefined}
+    returnFocusRef={returnFocus}
+    returnFocus={() => returnToRecord(openRow.id)}
+    onClose={close}
+  />;
   return <PlatformPage description={m('auditTrailMasterChangeLogAcrossAllSitesRow')}>
     <ManagementLayout
-      table={invalid ? <TableUrlWarning sentences={sentences} recoverKeys={recoverKeys} cause={cause} /> :
-    <PlatformDataTable<AuditRow>
-        // #1167 B-1: the page head already shows this title; keep it for the outline only, the table's name is ariaLabel.
-        title={m('auditTrailAuditTrail')}
-        hideTitle
-        ariaLabel={m('auditTrailAuditTrailList')}
-        subtitle={m('auditTrailDefaultSortIsNewestFirstNoRoom')}
-        columns={columns} getRowId={row => row.id}
-        preferenceKey="admin-audit:columns:v1" pageSize={25}
-        urlState={urlState}
-        loadPage={async (pageQuery, signal) => {
-          // The port answers AuditTrailPage { items, total }; the table wants PageResult { rows, total }.
-          const response = await adapter.auditTrail({ ...toAuditQuery(pageQuery.filters ?? NO_FILTERS, { page: pageQuery.page + 1, pageSize: 25, sorting: pageQuery.sorting }), includeLabels: true }, signal);
-          const displayIds = response.data === null ? null : unnamedTargetLabels(response.data.items);
-          return {
-            outcome: response.outcome,
-            data: response.data === null ? null : {
-              rows: response.data.items.map(item => ({ ...item, targetDisplayId: displayIds!.get(item.target.id) ?? shortId(item.target.id) })),
-              total: response.data.total,
-            },
-            assessments: response.assessments,
-            trust: response.trust,
-            correlationId: response.correlationId,
-            ...(response.message !== undefined && { message: response.message }),
-          };
-        }}
-        emptyAction={clearButton}
-        rowAction={(row, { compact }) => {
-          const link = auditDestination(resolveLink, row.target);
-          const name = m('auditTrailDetail', { id: row.target.label?.trim() || row.targetDisplayId });
-          if (link.ok) return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('auditTrailDetail2')} link={<PlatformLink href={link.href} />} />;
-          const none = m('auditTrailNoDetailPage');
-          return <span className={compact ? 'flex size-8 items-center justify-center text-text-muted' : 'text-xs text-text-muted'} title={m('auditTrailNoDetailScreenForThisTarget')}>
-            {compact ? <><Minus className="size-4" aria-hidden /><span className="sr-only">{none}</span></> : none}
-          </span>;
-        }}
-      />} />
+      drawer={drawer}
+      table={invalid ? <TableUrlWarning sentences={sentences} recoverKeys={recoverKeys} cause={cause} /> : (
+        <OpenAuditRow.Provider value={openRow?.id ?? null}><div ref={tableBox} className="contents" onFocusCapture={event => {
+          if (event.target instanceof HTMLElement && event.target.closest('[role="gridcell"]')) returnFocus.current = event.target;
+        }}>
+          <PlatformDataTable<AuditRow>
+            // #1167 B-1: the page head already shows this title; keep it for the outline only, the table's name is ariaLabel.
+            title={m('auditTrailAuditTrail')}
+            hideTitle
+            ariaLabel={m('auditTrailAuditTrailList')}
+            subtitle={m('auditTrailDefaultSortIsNewestFirstNoRoom')}
+            columns={columns} getRowId={row => row.id}
+            preferenceKey="admin-audit:columns:v1" pageSize={25}
+            activeRowId={openRow?.id}
+            selectedCell={selectedCell}
+            onSelectCell={selectCell}
+            onActivateCell={activateCell}
+            urlState={urlState}
+            loadPage={async (pageQuery, signal) => {
+              const settleRows = (rows: readonly AuditRow[]) => {
+                if (signal.aborted) return;
+                const byId = new Map(rows.map(row => [row.id, row]));
+                rowsById.current = byId;
+                setOpenRow(current => current ? byId.get(current.id) ?? null : null);
+                setSelectedCell(current => current && byId.has(current.row) ? current : null);
+              };
+              let response;
+              try {
+                response = await adapter.auditTrail({ ...toAuditQuery(pageQuery.filters ?? NO_FILTERS, { page: pageQuery.page + 1, pageSize: 25, sorting: pageQuery.sorting }), includeLabels: true }, signal);
+              } catch (error) {
+                settleRows([]);
+                throw error; // PlatformDataTable displays the failed load and its recovery.
+              }
+              const { data } = response;
+              const items = data?.items ?? [];
+              const displayIds = unnamedTargetLabels(items);
+              const rows = items.map(item => ({ ...item, targetDisplayId: displayIds.get(item.target.id) ?? shortId(item.target.id) }));
+              settleRows(isAnswered(response.outcome) ? rows : []);
+              return { ...response, data: data && { rows, total: data.total } };
+            }}
+            emptyAction={clearButton}
+            rowAction={(row, { compact }) => {
+              const link = auditDestination(resolveLink, row.target);
+              const name = m('auditTrailDetail', { id: row.target.label?.trim() || row.targetDisplayId });
+              if (link.ok) return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('auditTrailDetail2')} link={<PlatformLink href={link.href} />} />;
+              const none = m('auditTrailNoDetailPage');
+              return <span className={compact ? 'flex size-8 items-center justify-center text-text-muted' : 'text-xs text-text-muted'} title={m('auditTrailNoDetailScreenForThisTarget')}>
+                {compact ? <><Minus className="size-4" aria-hidden /><span className="sr-only">{none}</span></> : none}
+              </span>;
+            }}
+          />
+        </div></OpenAuditRow.Provider>
+      )}
+    />
   </PlatformPage>;
 }

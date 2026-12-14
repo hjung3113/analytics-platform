@@ -298,12 +298,13 @@ export default function StudioEditor({ layoutId, layouts, templatesQuery, import
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="alertdialog"]')) return;
     const key = event.key.toLowerCase();
+    const arrow = ARROWS[event.key];
     if ((event.metaKey || event.ctrlKey) && key === 'z') update(event.shiftKey ? redo : undo);
     else if (selected && (event.key === '[' || event.key === ']') && !event.altKey && !event.ctrlKey && !event.metaKey) rotateSelected(event.key === '[' ? -ROTATE_STEP : ROTATE_STEP);
     else if (selected && event.key === 'Delete' && impact?.blockedBy === null) setDialog('delete');
-    else if (selected && ARROWS[event.key] && event.altKey && !event.ctrlKey && !event.metaKey) {
+    else if (selected && arrow && event.altKey && !event.ctrlKey && !event.metaKey) {
       const step = (snap ? DEFAULT_SNAP.grid : 1) * (event.shiftKey ? 10 : 1);
-      const [dx, dy] = ARROWS[event.key]!;
+      const [dx, dy] = arrow;
       update(s => moveBy(s, selected.id, dx * step, dy * step, snapOptions));
     } else return;
     event.preventDefault();

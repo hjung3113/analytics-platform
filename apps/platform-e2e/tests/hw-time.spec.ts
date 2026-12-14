@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, forceEndpointOutcome, query, queryBar, signInAs } from './support';
+import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, forceEndpointOutcome, query, queryBar, signInAs, waitForFiniteAnimations } from './support';
 
 const SCREEN = '/mars/hw-time?v=1&scopeId=MEM';
 const TARGETED_SCREEN = `${SCREEN}&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD`;
@@ -9,9 +9,10 @@ const TWO_DAYS = '&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00';
 const MOTION_ROW = 'PHOTO0103 · PM1';
 const workspace = (page: Page) => page.getByRole('region', { name: 'HW Time 분석 영역', exact: true });
 const panel = (page: Page, id: string) => workspace(page).locator(`[data-dock-panel="${id}"]`);
-// #2740 ②: «HTM 추세» opens in «나눠 보기» (one shared-axis tile per equipment); the overlaid chart is «겹쳐 보기».
+// The linked Motion drill starts in «겹쳐 보기». Other trend contexts retain their existing view.
 const defaultTrend = (page: Page) => panel(page, 'default-trend');
 const trendGrid = (page: Page) => defaultTrend(page).getByRole('grid');
+const showSplit = (page: Page) => defaultTrend(page).getByRole('radio', { name: '나눠 보기', exact: true }).click();
 const showOverlay = (page: Page) => defaultTrend(page).getByRole('radio', { name: '겹쳐 보기', exact: true }).click();
 const chartMore = (page: Page, id: string) => {
   const head = workspace(page).locator(`[data-dock-group-actions][data-dock-active="${id}"]`);
@@ -117,10 +118,12 @@ test.describe('HW Time narrow workspace query line', () => {
     await workspace(page).getByRole('tab', { name: '원본 표', exact: true }).click();
     await workspace(page).getByRole('button', { name: '원본 표 동작', exact: true }).click();
     await page.getByRole('menuitem', { name: '패널 설정', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: '원본 표', exact: true })).toBeVisible();
+    const settings = page.getByRole('dialog', { name: '원본 표', exact: true });
+    await expect(settings).toBeVisible();
     await expect(row.getByRole('button', { name: /^\+\d+$/ })).toBeVisible();
     await expectPageActions();
 
+    await waitForFiniteAnimations(settings);
     await expect.poll(() => row.evaluate(line => {
       const bounds = line.getBoundingClientRect();
       const controls = Array.from(line.querySelectorAll<HTMLElement>('button, a[href]'))
@@ -157,7 +160,7 @@ test.describe('HW Time narrow docked chart header', () => {
   test('keeps the tab title and controls apart with the panel settings drawer open', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInAs(page, 'engineer');
-    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table&motionEquipment=PHOTO0103&motionEquipment=PHOTO0105`);
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&trend=PM2/Pump&pins=table&motionEquipment=PHOTO0103&motionEquipment=PHOTO0105`);
     await workspace(page).getByRole('tab', { name: '원본 표', exact: true }).click();
     await workspace(page).getByRole('button', { name: '원본 표 동작', exact: true }).click();
     await page.getByRole('menuitem', { name: '패널 설정', exact: true }).click();
@@ -223,6 +226,37 @@ test.describe('HW Time narrow docked chart header', () => {
   });
 });
 
+test.describe('HW Time charts behind a tab (#4124)', () => {
+  // A hidden chart is not painted until its tab opens, so opening it has to draw it. The depth test waits for shown charts only.
+  test('draws the chart of each step tab when the tab opens', async ({ page }, testInfo) => {
+    await signInAs(page, 'engineer');
+    await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`);
+    // Docked content is not a DOM child of its tabpanel, so each chart is found by its own name, shown or not.
+    const chartNamed = (name: string) => workspace(page).getByRole('img', { name, exact: true, includeHidden: true });
+    const previous = chartNamed('PM · Chuck · 설비–Module별 · 앞 단계: Chuck');
+    const current = chartNamed('PM1 · Chuck · 설비별: Chuck');
+    // «앞 단계» mounts behind the tree. Wait for it there, still unpainted, so that opening its tab is its first draw.
+    // The screen and its chart each get their own wait: a cold server can spend one on the route alone.
+    await expect(workspace(page).getByRole('tab', { name: '앞 단계', exact: true })).toHaveAttribute('aria-selected', 'false');
+    await expect(previous).toBeAttached();
+    await expect(previous).toBeHidden();
+    await expect(previous.locator('canvas')).toHaveCount(0);
+    for (const [name, chart, shot] of [['앞 단계', previous, 'previous-step-tab'], ['현재 단계', current, 'current-step-tab']] as const) {
+      const tab = workspace(page).getByRole('tab', { name, exact: true });
+      await expect(tab).toHaveAttribute('aria-selected', 'false');
+      await tab.click();
+      await expect(chart).toBeVisible();
+      await expect.poll(() => chart.locator('canvas').evaluateAll(canvases => canvases.some(canvas => {
+        const { width, height } = canvas as HTMLCanvasElement;
+        if (!width || !height) return false;
+        const pixels = (canvas as HTMLCanvasElement).getContext('2d')?.getImageData(0, 0, width, height).data;
+        return pixels?.some((value, index) => index % 4 === 3 && value > 0) ?? false;
+      })), { message: `«${name}» chart painted after its tab opened` }).toBe(true);
+      await evidence(page, testInfo, shot);
+    }
+  });
+});
+
 test.describe('HW Time analysis selection', () => {
   test('edits motionEquipment through the analysis selection chip', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
@@ -247,8 +281,28 @@ test.describe('HW Time analysis selection', () => {
     const table = panel(page, 'table').getByRole('table', { name: 'HW Time 동작시간 표' });
     const unselectedRow = table.getByRole('cell', { name: 'PHOTO0103', exact: true });
     const selectedRow = table.getByRole('cell', { name: 'PHOTO0105', exact: true });
+    // The rows are virtualized and a narrow panel keeps only a few of them: the total comes from the table's
+    // row count (24 rows and the header), and a row further down is scrolled to before it is read.
+    const expectAllRows = async () => {
+      await expect(table).toHaveAttribute('aria-rowcount', '25');
+      await expect.poll(async () => {
+        if (await unselectedRow.count() > 0) return true;
+        await table.evaluate(element => {
+          for (let box: Element | null = element; box; box = box.parentElement) {
+            if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)) return box.scrollBy(0, box.clientHeight / 2);
+          }
+        });
+        return false;
+      }).toBe(true);
+      await unselectedRow.scrollIntoViewIfNeeded();
+      await expect(unselectedRow).toBeVisible();
+    };
+    const expectOnlySelectedRow = async () => {
+      await expect(table).toHaveAttribute('aria-rowcount', '2');
+      await expect(unselectedRow).toHaveCount(0);
+    };
     await tableTab.click();
-    await expect(unselectedRow).toBeVisible();
+    await expectAllRows();
     await expect(tableTab).not.toHaveAttribute('aria-description', /필터됨/);
 
     const chartTab = workspace(page).getByRole('tab', { name: 'PM1 · Motion별', exact: true });
@@ -269,7 +323,7 @@ test.describe('HW Time analysis selection', () => {
     await expect.poll(() => query(page).getAll('motionEquipment')).toEqual(['PHOTO0105']);
     await tableTab.click();
     await expect(selectedRow).toBeVisible();
-    await expect(unselectedRow).toHaveCount(0);
+    await expectOnlySelectedRow();
     await expect(tableTab).toHaveAttribute('aria-description', '필터됨 · 1 · 선택 적용');
     await evidence(page, testInfo, 'analysis-selection-filtered');
 
@@ -282,14 +336,14 @@ test.describe('HW Time analysis selection', () => {
     await expect.poll(() => query(page).has('motionEquipment')).toBe(false);
     expect(query(page).get('row')).toBe('PHOTO0105');
     await tableTab.click();
-    await expect(unselectedRow).toBeVisible();
+    await expectAllRows();
     await expect(tableTab).not.toHaveAttribute('aria-description', /필터됨/);
 
     await page.goto(sharedUrl);
     await page.reload();
     await tableTab.click();
     await expect(selectedRow).toBeVisible();
-    await expect(unselectedRow).toHaveCount(0);
+    await expectOnlySelectedRow();
     await expect(tableTab).toHaveAttribute('aria-description', '필터됨 · 1 · 선택 적용');
     await chartTab.click();
     await more.press('Enter');
@@ -300,7 +354,7 @@ test.describe('HW Time analysis selection', () => {
     await expect.poll(() => query(page).has('motionEquipment')).toBe(false);
     expect(query(page).get('row')).toBe('PHOTO0105');
     await tableTab.click();
-    await expect(unselectedRow).toBeVisible();
+    await expectAllRows();
     await expect(tableTab).not.toHaveAttribute('aria-description', /필터됨/);
   });
 });
@@ -314,7 +368,8 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
     await showOverlay(page);
     const trend = defaultTrend(page).getByRole('region', { name: '추세', exact: true });
     await expect(trend.getByRole('img', { name: /^추세:/ })).toBeVisible();
-    await trend.getByRole('button', { name: '구간 선택', exact: true }).press('Enter');
+    await trend.getByRole('button', { name: '추세 더보기', exact: true }).press('Enter');
+    await page.getByRole('dialog', { name: '추세 더보기 메뉴', exact: true }).getByRole('button', { name: '구간 선택', exact: true }).press('Enter');
     const rangeForm = page.getByRole('dialog', { name: '시작과 끝으로 구간 선택', exact: true });
     await rangeForm.getByRole('combobox', { name: '구간 끝' }).click();
     await page.getByRole('option', { name: '09-24', exact: true }).click();
@@ -375,16 +430,42 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
 test.describe('HW Time stepped workspace — drill, options, add and pin', () => {
   test.beforeEach(async ({ page }) => { await signInAs(page, 'engineer'); });
 
-  test('explains the aggregation refusal for a seven-day PHOTO query', async ({ page }) => {
+  test('explains the aggregation refusal for a seven-day PHOTO query', async ({ page, context }, testInfo) => {
     await page.goto(`${SCREEN}&roomNames=PHOTO&pins=table&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00`);
     const banners = page.locator('[data-outcome-banner][data-outcome-compact]');
     const refusal = banners.filter({ hasText: '집계 불가' });
     await expect(refusal.getByText('집계 불가 ·', { exact: true })).toBeVisible();
-    // #2535: the strip names the cause and affected equipment; the full sentence sits under «자세히».
-    await expect(refusal).toContainText('영향 설비');
+    await expect(refusal.getByText('영향 설비 2대', { exact: true })).toBeVisible();
+    await expect(refusal).not.toContainText('PHOTO0103');
+    await evidence(page, testInfo, 'hw-time-outcome-equipment-count');
     await refusal.getByRole('button', { name: '자세히', exact: true }).click();
-    await expect(page.getByText('시간 기준이 확인되지 않아 함께 집계할 수 없습니다.').first()).toBeVisible();
+    const details = page.getByRole('dialog', { name: '데이터를 불러오지 못했습니다', exact: true });
+    await expect(details).toContainText('시간 기준이 확인되지 않아 함께 집계할 수 없습니다.');
+    const equipment = details.getByText('영향 설비 PHOTO0103, PHOTO0105', { exact: true });
+    await expect(equipment).toBeVisible();
     await expect(banners.filter({ hasText: '서버 오류' })).toHaveCount(0);
+
+    // Extend the rendered list for the browser overflow check. The mock query has two affected IDs.
+    const longEvidence = '영향 설비 ' + Array.from({ length: 400 }, (_, index) => `TEST${String(index).padStart(6, '0')}`).join(', ');
+    await equipment.evaluate((element, value) => { element.textContent = value; }, longEvidence);
+    await expect(details).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => details.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+    await details.hover();
+    await page.mouse.wheel(0, 600);
+    await expect.poll(() => details.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    const longList = details.getByText(longEvidence, { exact: true });
+    await expect(longList).toHaveCSS('user-select', 'text');
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await longList.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    await page.keyboard.press('ControlOrMeta+c');
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(longEvidence);
+    await evidence(page, testInfo, 'hw-time-outcome-equipment-details');
   });
 
   test('first entry stays idle until a target is applied', async ({ page }, testInfo) => {
@@ -403,11 +484,14 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await evidence(page, testInfo, 'hw-time-waiting-for-target');
     const bar = queryBar(page);
     // An idle screen opens the query bar, whose editor covers the body; its missing-target button opens the same picker.
-    await queryEditor(page, bar).getByRole('button', { name: '대상을 선택하세요', exact: true }).click();
+    await queryEditor(page, bar).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '대상', exact: true });
     const process = dialog.getByRole('button', { name: /^공정 / });
     if (await process.getAttribute('aria-expanded') !== 'true') await process.click();
-    await dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true }).click();
+    const photo = dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true });
+    await expect(photo).toHaveText('PHOTO');
+    await photo.click();
+    await evidence(page, testInfo, 'hw-time-target-name-selected');
     await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
     expect(query(page).get('roomNames')).toBeNull();
     await expect(treeItems).toHaveCount(0);
@@ -428,7 +512,9 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await queryEditor(page, bar).getByRole('button', { name: /^대상 (설비|확인 중)/ }).click();
     const dialog = page.getByRole('dialog', { name: '대상', exact: true });
     await dialog.getByRole('button', { name: /^PRC 그룹 / }).click();
-    await dialog.getByRole('button', { name: 'PRC-PHOTO-0만 선택', exact: true }).click();
+    const groupName = dialog.getByRole('button', { name: 'PRC-PHOTO-0만 선택', exact: true });
+    await expect(groupName).toHaveText('PRC-PHOTO-0');
+    await groupName.click();
     await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
     expect(query(page).get('prcGroups')).toBeNull();
     await queryEditor(page, bar).getByRole('button', { name: '적용', exact: true }).click();
@@ -462,6 +548,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
       await expect(panel(page, 'current').getByRole('group', { name: '범례', exact: true })).toHaveCount(0);
       await drill(page, 'PM/Pump/PM2');
       await expect.poll(() => query(page).get('drillModule')).toBe('PM2');
+      await showSplit(page);
       await expect(trendGrid(page)).toBeVisible();
       await expect(panel(page, 'scatter')).toHaveCount(0);
       await expect(panel(page, 'current')).toContainText('PM2');
@@ -470,6 +557,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
       await evidence(page, testInfo, `hw-stepped-${viewport.width}`);
       await page.reload();
       await expect(node(page, 'PM/Pump/PM2')).toHaveAttribute('aria-current', 'true');
+      await showSplit(page);
       await expect(trendGrid(page)).toBeVisible();
       await expect.poll(() => page.locator('main').evaluate(main => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
     });
@@ -539,6 +627,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
 
   test('add list gives disabled reasons, and tree checks persist without new reads', async ({ page }) => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`);
+    await showSplit(page);
     await expect(trendGrid(page)).toBeVisible();
     await showOverlay(page);
     await expect(defaultTrend(page).getByRole('img', { name: /^추세:/ })).toBeVisible();
@@ -584,9 +673,11 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     });
     await page.goto('/board?sheet=hw-legacy');
     await expect(panel(page, 'tree')).toBeVisible();
+    await showSplit(page);
     await expect(trendGrid(page)).toBeVisible();
     expect(new URL(page.url()).pathname).toBe('/board');
     await page.reload();
+    await showSplit(page);
     await expect(trendGrid(page)).toBeVisible();
     const saved = await page.evaluate(() => localStorage.getItem('platform:board:v2:engineer') ?? '');
     expect(saved).toContain('"menuId":"hw-time"');
@@ -635,7 +726,7 @@ test.describe('HW Time query history — drill steps from the SDK (#2770)', () =
 });
 
 test.describe('HW Time kept placement (#3451)', () => {
-  const PM1_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`;
+  const PM1_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1&trend=PM2/Chuck`;
   const MOTION_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck`;
   const HISTOGRAM = '분포 · 히스토그램';
   const box = async (page: Page, id: string) => (await panel(page, id).boundingBox())!;
@@ -666,6 +757,7 @@ test.describe('HW Time kept placement (#3451)', () => {
 
     await page.getByRole('button', { name: 'PM1 단계로 이동', exact: true }).click();
     await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
+    await page.goto(PM1_STEP);
     await add(page, HISTOGRAM);
 
     const histogramTab = workspace(page).getByRole('tab', { name: HISTOGRAM, exact: true });
@@ -696,7 +788,7 @@ test.describe('HW Time workspace layout — stack track gaps (#3531)', () => {
         layout: { mode: 'stack', rows: children.map((node, index) => ({ node, px: px[index] })) },
         preferredSeen: Object.fromEntries(allPanels.map((id) => [id, 20_000])),
       });
-      await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table`);
+      await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trend=PM2/Pump&pins=table`);
       const separators = workspace(page).locator('[data-dock-row-separator]');
       await expect(separators).toHaveCount(count);
       await expect.poll(() => separators.evaluateAll((nodes) => nodes.map((node) => Number(node.getAttribute('aria-valuenow'))))).toEqual(px);
@@ -742,7 +834,7 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
   test('keeps neighbouring cell texts apart and the selection controls on one line', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInAs(page, 'engineer');
-    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=heatmap&pins=table&focus=PHOTO0103`);
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&trend=PM2/Pump&pins=heatmap&pins=table&focus=PHOTO0103`);
     const heat = panel(page, 'heatmap');
     const table = heat.getByRole('table');
     // The heatmap shares a dock group with other panels; its tab is not the selected one on entry.

@@ -175,9 +175,8 @@ test.describe('메뉴 간 Context 보존과 미적용 표시 (06 §6, §22)', ()
     // Pick a Lot that really exists in the period so the destination can prove the filter, not just the chip.
     await page.goto(`/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`);
     await showSlowExecutions(page);
-    // The period spans the mock logic cutover (#1008): the table's own status line carries the mixed signal. In this narrow pane the
-    // trust line is the one-line summary (#1166), which keeps the warning in the button's name instead of a visible badge (§18).
-    await expect(tableStatusLine(page).getByRole('button', { name: /로직 버전 혼재/ })).toBeVisible();
+    // The period spans the mock logic cutover (#1008). The table keeps the mixed badge visible in its narrow pane.
+    await expect(tableStatusLine(page).getByRole('button', { name: /로직 버전 혼재/ }).getByText('로직 버전 혼재', { exact: true })).toBeVisible();
     const lots = await lotColumn(page);
     const lot = lots[0];
     expect(lots.some(l => l !== lot), 'fixture needs more than one Lot in the unfiltered period').toBe(true);
@@ -994,7 +993,9 @@ test.describe('커스텀 조회 그룹 (06 §6.4, ADR-0164)', () => {
     // A facet with picks in the URL opens expanded; only a collapsed one needs the header click.
     const room = dialog.getByRole('button', { name: /^공정 / });
     if (await room.getAttribute('aria-expanded') !== 'true') await room.click();
-    await dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true }).click();
+    const photo = dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true });
+    await expect(photo).toHaveText('PHOTO');
+    await photo.click();
     await dialog.getByRole('button', { name: '그룹으로 저장', exact: true }).click();
     await dialog.getByRole('textbox', { name: '이름', exact: true }).fill('PHOTO rule');
     await dialog.getByRole('button', { name: '저장', exact: true }).click();

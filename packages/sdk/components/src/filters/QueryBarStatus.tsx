@@ -18,6 +18,8 @@ export type QueryBarStatus = {
   conditionEditorKeys?: readonly string[];
   /** The editor has a period and the applied address is still missing it. */
   periodAwaitingApply?: boolean;
+  /** The draft satisfies the required target alternative. Readers use this only when the applied query still lists it as missing. */
+  targetAwaitingApply?: boolean;
 };
 
 export type ContextEditorRequest = { key: string; opener: HTMLButtonElement };

@@ -43,10 +43,14 @@ it('emphasizes the selected equipment only while pointing to the selection chip'
 it.each(['pointer', 'keyboard'])('marks the default HW Time source panel and bars on %s interaction', async gesture => {
   const picked = ['PHOTO0105', 'PHOTO0103'];
   await renderOverview(`&moduleType=PM&drillMotion=Pump&drillModule=PM1${selection(picked)}`, answer, { showSelectionChips: true, realWorkspace: true });
+  // The Motion answer in front is where checks find the current result; the step bars sit behind it.
+  expect(document.querySelector('[data-workspace-primary]')?.getAttribute('data-dock-panel')).toBe('motion-breakdown');
+  expect(document.querySelector('[data-workspace-primary]')?.getAttribute('data-dock-visible')).toBe('true');
+  await showCurrentStep();
   const current = screen.getByTestId('hw-current');
   expect(current.closest('[data-dock-panel="current"]')).not.toBeNull();
   expect([...document.querySelectorAll('[data-dock-panel]')].map(panel => panel.getAttribute('data-dock-panel')).sort())
-    .toEqual(['current', 'default-trend', 'previous', 'tree']);
+    .toEqual(['current', 'default-trend', 'motion-breakdown', 'motion-distribution', 'motion-equipment', 'previous', 'tree']);
   const chip = within(screen.getByRole('group', { name: '분석 선택' }));
   const clear = chip.getByRole('button', { name: /선택 지우기/ });
   const icon = chip.getByRole('img');
@@ -308,7 +312,8 @@ it.each([
 it('adds the eligible raw table and follows the equipment set from the workspace', async () => {
   await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105', answer,
     { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
-  const row = within(screen.getByRole('group', { name: '다음 분석' }));
+  await showCurrentStep();
+  const row = within(await screen.findByRole('group', { name: '다음 분석' }));
   const add = row.getByRole('button', { name: '새 패널' });
   expect(tableReads()).toEqual([]);
   fireEvent.click(add);
@@ -328,8 +333,14 @@ it('adds the eligible raw table and follows the equipment set from the workspace
 
 const heldLink = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105';
 const tableTab = () => document.querySelector<HTMLElement>('[role="tab"][data-tab-panel-id="table"]')!;
+async function showCurrentStep() {
+  const tab = screen.getByRole('tab', { name: '현재 단계' });
+  if (tab.getAttribute('aria-selected') !== 'true') pressTab(tab);
+  await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+}
 const newPanel = async (name: string) => {
-  fireEvent.click(within(screen.getByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
+  await showCurrentStep();
+  fireEvent.click(within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
   fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name }));
   await settle();
 };
@@ -511,7 +522,8 @@ it('offers «원본 표 · 붙잡기» beside a placed following table in the re
   await renderOverview(`${heldLink}&pins=table`, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
   await followsTo('PHOTO0105');
   expect(tabOf('table')!.textContent).toMatch(/^원본 표\d*$/);
-  fireEvent.click(within(screen.getByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
+  await showCurrentStep();
+  fireEvent.click(within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
   // The following table is placed: only its other mode is offered.
   const picker = within(await screen.findByRole('dialog', { name: '새 패널' }));
   expect(picker.getByRole('button', { name: '원본 표 · 붙잡기' })).toBeTruthy();
@@ -561,7 +573,8 @@ it.each(['following first', 'held first'] as const)('shows both raw table bodies
 it('shows the second raw table when the chart was maximized, and brings a hidden second back (#2862 ② R2 C1)', async () => {
   await renderOverview(`${heldLink}&pins=table`, answer, { realWorkspace: true, realChart: 'hw-current', showSelectionChips: true });
   await followsTo('PHOTO0105');
-  fireEvent.click(screen.getByRole('button', { name: 'PM1 · Pump · 설비별 최대화' }));
+  await showCurrentStep();
+  fireEvent.click(screen.getByRole('button', { name: '현재 단계 최대화' }));
   await settle();
   await newPanel('원본 표 · 붙잡기');
   await waitFor(() => expect(['table', 'saved-instance-table-held'].map(bodyShown)).toEqual([true, true]));
@@ -681,9 +694,10 @@ it.each([
 it('opens the raw table body on the first add from a maximized chart', async () => {
   await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105', answer,
     { realWorkspace: true, realChart: 'hw-current' });
-  fireEvent.click(screen.getByRole('button', { name: 'PM1 · Pump · 설비별 최대화' }));
+  await showCurrentStep();
+  fireEvent.click(screen.getByRole('button', { name: '현재 단계 최대화' }));
   expect(screen.getByRole('button', { name: '원래 크기로' })).toBeTruthy();
-  const add = within(screen.getByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' });
+  const add = within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' });
   fireEvent.click(add);
   fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name: '원본 표' }));
   await waitFor(() => {

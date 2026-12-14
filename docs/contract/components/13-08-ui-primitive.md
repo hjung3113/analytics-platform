@@ -11,7 +11,11 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../../architectur
 
 `ShortHash`(`@ap/ui`)는 `value` 앞 8자를 고정폭 글꼴로 한 줄에 표시한다. `prefixLength`는 양의 정수로 바꿀 수 있다. 버튼을 누르면 공유 `copyText`가 원본 전체를 복사하고 `role="status"`로 성공(「복사했습니다」) 또는 실패를 알린다. 줄인 값에는 포인터 hover와 키보드 포커스에서 전체 값이 담긴 공유 Tooltip이 열리고, 보조 기술에는 같은 값이 버튼의 설명으로 제공된다. 원래 길이가 표시 길이 이하면 Tooltip을 붙이지 않는다. 복사 문구는 `lang`(`ko` 기본, `en` 지원)을 따른다.
 
-`FieldList layout="inline"`(선택): 객체 메타를 한 줄로 둔다. `dl`이 `flex flex-wrap`이 되고 안의 `FieldRow`는 라벨(muted, `text-xs`)·값(`text-sm`) 가로 쌍이 되며 `dt`/`dd`는 그대로다. 넘치면 줄을 바꾸고 값을 자르지 않는다. 행의 `layout`이 목록 값보다 우선하고, `FieldRow layout="inline"`은 목록 밖에서도 `span` 쌍으로 쓴다. stepper·Gate·경고 같은 배지는 `dl` 밖 형제로 둔다. 값을 주지 않은 `FieldList`·`FieldRow`는 바뀌지 않는다.
+기본 `FieldRow`에서 한 줄 값은 행 오른쪽 끝에 붙인다. 이름과 ID처럼 짧은 값을 여러 줄로 쌓으면 각 줄을 행 오른쪽 끝에 붙인다. `UserChip`의 짧은 이름과 둘째 줄도 같다. 둘째 줄이 줄바꿈되면 이름을 둘째 줄과 같은 왼쪽 시작점에 맞춘다. 이름과 둘째 줄에는 글자 크기에 맞는 기본 줄높이를 쓴다. 너비가 부족해 줄이 바뀌는 글은 값 영역의 왼쪽에 맞추고 라벨은 값 첫 줄의 기준선에 맞춘다. 한글은 단어 사이에서 줄을 바꾸며, 공백 없는 긴 식별자는 값 영역 안에서 줄을 바꾼다. 날짜, 상태 배지, 버튼, 입력처럼 한 줄인 값은 오른쪽에 둔다.
+
+`FieldList columns`를 주면 목록 자체의 너비가 28rem 이상일 때 두 열, 52rem 이상일 때 세 열로 표시한다. 28rem 미만에서는 기본 한 열로 표시한다. 열 배치를 켜면 `className`은 너비를 정하는 바깥 요소에 적용한다. 열 사이는 1.5rem, 열 안의 라벨과 값 사이는 0.75rem 띄운다. 열 안에서는 라벨 옆에 값을 왼쪽 정렬하고 두 첫 줄의 기준선을 맞춘다. 값 안에 쌓은 항목은 한 열일 때처럼 내용 너비를 써서 배지나 버튼이 열 너비만큼 늘어나지 않는다. 상태 배지와 단독 입력·버튼은 줄 가운데에 맞춘다. 같은 열의 라벨 너비는 내용에 맞추되 최대 7rem이며 긴 라벨은 줄을 바꾼다. `FieldRow wide`, `layout`을 명시한 행, 행 이외의 자식은 전체 너비를 차지한다. 행 이외의 자식도 `dl`의 내용이므로 `dt`·`dd`를 담은 `div` 묶음으로 쓰고, 안내 문구는 목록 밖 형제로 둔다. `FieldRow wide`의 값은 첫 번째 열의 값과 같은 위치에서 시작한다. 행이 기본 여백(`inset` 기본값)을 쓰면 열 배치에서는 목록이 그 좌우 여백을 가져가 라벨의 시작점이 한 열일 때와 같다. 여백이 이미 있는 컨테이너 안의 목록은 행에 `inset="none"`을 쓰고, 한 목록에서 두 값을 섞지 않는다. `DatePicker`가 있는 목록은 날짜가 잘리지 않도록 35rem부터 두 열, 59rem부터 세 열을 쓴다. `columns`의 기본값은 꺼짐이다. 카드의 입력과 동작은 [§12.9](../layout/12-09-form-placement.md#129-입력-폼-배치)를 따른다.
+
+`FieldList layout="inline"`(선택)은 객체 메타를 한 줄로 둔다. `dl`이 `flex flex-wrap`이 되고 안의 `FieldRow`는 라벨(muted, `text-xs`)·값(`text-sm`) 가로 쌍이 되며 `dt`/`dd`는 그대로다. 넘치면 줄을 바꾸고 값을 자르지 않는다. 행의 `layout`이 목록 값보다 우선하고, `FieldRow layout="inline"`은 목록 밖에서도 `span` 쌍으로 쓴다. 인라인 목록에는 `columns`를 적용하지 않는다. stepper·Gate·경고 같은 배지는 `dl` 밖 형제로 둔다.
 
 `Callout size="compact"`(선택, 기본 `default`): 주 내용 카드 안 얇은 알림 한 줄. 패딩(`px-2.5 py-1.5`)·줄 높이·제목 글자(12px)만 줄이고 tone·아이콘·제목·동작과 본문 글자(12px)는 그대로다. 글은 그대로 보인다(hover 전용 금지).
 
@@ -27,11 +31,15 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../../architectur
 - `SeverityIndicator`는 심각도를 막대로 표시할 때 쓰며, 옆에 심각도 라벨을 이미 표시하면 `decorative`로 접근 이름이 중복되지 않게 한다.
 - SDK 기본은 목록·표·패널의 빈 조회 결과에 왼쪽 정렬 `StateMessage` 카드, 첫 사용으로 화면 전체가 비었을 때 가운데 정렬 `EmptyState`다. 기능 화면의 목록 빈 상태에는 같은 카드(아이콘·제목, 다음 단계가 있으면 본문)를 그리는 `ListStateMessage align="start"`를 쓴다. 표의 첫 사용 안내는 [§19 선언한 빈 문구](19-01-rules.md#19-loading--empty--error-taxonomy)를 따른다.
 
+`Combobox`·`MultiCombobox`의 팝업 검색 필드와 아래 목록 행은 팝업 테두리 바깥쪽에서 좌우 16px에 맞추고 같은 모서리 반경을 쓴다. 스크롤바가 자리를 차지하든 목록 위에 겹쳐 보이든 얇은 스크롤바는 오른쪽 여백 안에 둔다. 포커스 링은 입력받는 검색 필드 안쪽에만 표시하고 활성 행은 배경(강제 색상 모드에서는 모서리를 따르는 윤곽선)으로만 구분한다.
+
 `Badge variant="secondary"`의 바탕·테두리·hover는 [DESIGN의 배지 규칙](../../../DESIGN.md#status--badges)을 따른다. `SeverityIndicator`에 `severity={null}`을 주면 막대 폭에 맞춰 가운데에 줄표(—)를 표시한다. 기본 접근 이름은 「심각도 미지정」이며 `label`로 지정할 수 있다. `decorative`를 주면 보조 기술에서 숨긴다.
 
 `StatusBadgeFrame`(`@ap/ui`)은 소비자가 고른 `tone`으로 글자색과 12% 배경색을 정한다. `dot`을 주면 같은 tone의 장식용 점을 라벨 앞에 표시하며, `indicator`를 주면 그 표시를 우선한다. `tone`과 `token`을 함께 주면 그 token으로 배경을 칠한다. 호출자가 `token` 없이 `tintClassName`을 주면 앞점이 있어도 그 배경을 쓴다. `token`과 `tintClassName`을 모두 생략하고 앞점이 그려질 때(`tone`과 `dot`이 있고 `indicator`가 없을 때)는 앞점의 tone token으로 배경과 `data-token`을 정한다. 그 밖에는 `data-token`에 명시한 `token`을 적고, `token`을 생략했으면 `data-token`이 없다. `muted`는 배경에 muted 색을 쓰고 라벨에는 `text-text-secondary`를 써서 선택 행에서도 읽을 수 있게 한다. 라벨과 점의 색은 `StatusBadge`와 같은 tone 표(`statusTone.ts`, `muted` = `StatusBadge`의 `neutral`)에서 오고, 배경만 배지마다 다르다(`StatusBadge`는 `accent-*-soft`, Frame은 tone 12%).
 
 **Dialog 닫은 뒤 포커스:** `DialogContent`·`DialogContentBare`·`AlertDialogContent`는 열릴 때 `document.activeElement`를 기억하고, 닫을 때 Radix 기본 처리 뒤에도 포커스가 `body`에 있으면(`DialogTrigger`가 없어 Radix가 null 트리거에 포커스를 보낸 경우) 그 요소가 연결돼 있을 때 되돌린다. Escape·닫기 버튼 모두 같다. 트리거가 있는 대화상자는 Radix가 트리거로 보내므로 달라지지 않는다. 소비자의 `onCloseAutoFocus`가 `preventDefault`하면 소비자가 이긴다(다른 요소로 보내거나 되돌리지 않을 때). 오버레이 scope가 숨겨져 `useScopedAutofocus`가 이벤트를 막은 경로는 소비자 호출도 복원도 하지 않는다. 화면은 이 동작을 손으로 되풀이하지 않고, 열기 요소와 다른 대상(행 트리거·목록 제목 등)으로 보낼 때만 `onCloseAutoFocus`를 쓴다.
+
+`DialogContent`는 기본 스크림에서 바깥 모서리 닫기 버튼을 렌더링하고 `scrim="palette"`에서는 그 버튼을 생략한다. 셸의 Command Palette는 접근 가능한 이름을 붙인 `DialogClose`를 검색 필드 안쪽에 직접 배치한다.
 
 **미저장 변경 이동 확인 (ADR-0115):** 셸의 `LeaveConfirmDialog`가 Kernel `useLeaveRequest()`의 대기 요청 하나를 표준 `AlertDialog`(`alertdialog`)로 그린다. 메뉴가 주는 상세는 「이동하면 변경이 사라집니다.」 위에 더하고, 알려진 목적지 이름은 별도 줄에 둔다. 목적지가 지금 메뉴이면(메뉴 안 page 키 변경) 그 줄을 뺀다. `머무르기`는 기본 포커스·primary, `변경 버리고 이동`은 destructive다. Escape·바깥 클릭도 머무르기이며, 취소·확인의 포커스는 [§26](../platform-ui-contract/26-accessibility-baseline.md#26-accessibility-baseline)을 따른다. 팔레트에서 취소하면 검색어·선택 결과·검색 칸 포커스를 유지한다.
 

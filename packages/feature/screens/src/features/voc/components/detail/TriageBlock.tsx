@@ -6,7 +6,7 @@ import { shortId } from '../../../../lib/identity';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { SeverityBadge, UnassignedBadge } from '../../../../ui/index';
-import { Button, FieldRow, PanelSectionTitle, UserChip, cn } from '@ap/ui';
+import { Button, FieldList, FieldRow, PanelSectionTitle, UserChip, cn } from '@ap/ui';
 import type * as React from 'react';
 
 export interface TriageBlockProps {
@@ -48,41 +48,43 @@ export function TriageBlock({
         )}
       </div>
 
-      {/* 심각도 */}
-      <FieldRow label="심각도" inset="none">
-        {voc.severity != null ? (
-          <SeverityBadge severity={voc.severity} />
-        ) : (
-          <span className="text-text-muted text-sm">미설정</span>
-        )}
-      </FieldRow>
+      <FieldList columns>
+        {/* 심각도 */}
+        <FieldRow label="심각도" inset="none">
+          {voc.severity != null ? (
+            <SeverityBadge severity={voc.severity} />
+          ) : (
+            <span className="text-text-muted text-sm">미설정</span>
+          )}
+        </FieldRow>
 
-      {/* 담당자 */}
-      <FieldRow label="담당자" inset="none">
-        {voc.owner_user_id !== null ? (
-          <UserChip user={{ display_name: ownerDisplayName ?? GLOSSARY.owner }} size="sm" />
-        ) : voc.owner_team_id != null ? (
-          <span className="text-sm text-text-primary">
-            {RESPONSIBILITY_COPY.teamMark} · {ownerTeamName ?? `팀 ${shortId(voc.owner_team_id)}`}
-          </span>
-        ) : (
-          <UnassignedBadge />
-        )}
-      </FieldRow>
+        {/* 담당자 */}
+        <FieldRow label="담당자" inset="none">
+          {voc.owner_user_id !== null ? (
+            <UserChip user={{ display_name: ownerDisplayName ?? GLOSSARY.owner }} size="sm" />
+          ) : voc.owner_team_id != null ? (
+            <span className="text-sm text-text-primary">
+              {RESPONSIBILITY_COPY.teamMark} · {ownerTeamName ?? `팀 ${shortId(voc.owner_team_id)}`}
+            </span>
+          ) : (
+            <UnassignedBadge />
+          )}
+        </FieldRow>
 
-      {/* Analytics Area */}
-      <FieldRow label="분석 영역" inset="none">
-        {voc.analytics_area_id !== null ? (
-          <span className="text-sm text-text-primary">{analyticsAreaName ?? '분석 영역'}</span>
-        ) : (
-          <span className="text-sm text-text-warning">미지정</span>
-        )}
-      </FieldRow>
+        {/* Analytics Area */}
+        <FieldRow label="분석 영역" inset="none">
+          {voc.analytics_area_id !== null ? (
+            <span className="text-sm text-text-primary">{analyticsAreaName ?? '분석 영역'}</span>
+          ) : (
+            <span className="text-sm text-text-warning">미지정</span>
+          )}
+        </FieldRow>
 
-      {/* Triage 상태 */}
-      <FieldRow label="분류 상태" inset="none">
-        <span className="text-sm text-text-primary">{TRIAGE_STATE_LABELS[voc.triage_state]}</span>
-      </FieldRow>
+        {/* Triage 상태 */}
+        <FieldRow label="분류 상태" inset="none">
+          <span className="text-sm text-text-primary">{TRIAGE_STATE_LABELS[voc.triage_state]}</span>
+        </FieldRow>
+      </FieldList>
     </div>
   );
 }

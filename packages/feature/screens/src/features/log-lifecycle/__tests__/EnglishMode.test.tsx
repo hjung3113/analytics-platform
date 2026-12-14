@@ -28,7 +28,7 @@ const unclassifiedModel: Model = { ...model, id: ID_2, code: 'CMP-120', processe
 const requestRow: RequestRow = { id: ID, roundId: ID, roundSeq: 3, projectId: ID, modelId: ID, modelCode: 'ETCH-300', softwareLabel: null, priority: 2, immediate: true, state: 'queued', attemptCount: 0, maxAttempts: 3, leaseExpiresAt: AT, lastHeartbeatAt: null, requestedBy: { id: ID, displayName: '김개발' }, createdAt: AT, endedAt: null, latestVerdict: null, version: '1' };
 const unknownRequesterRow: RequestRow = { ...requestRow, id: ID_2, requestedBy: { id: ID_2, displayName: '' } };
 const requestDetail: RequestDetail = { ...requestRow, state: 'succeeded', attempts: [{ id: 'a1', attemptNo: 1, outcome: 'succeeded', workerActorId: 'w1', verdict: 'incomplete', manifestMatches: false, counts: {}, requiredUnchecked: 1, ruleCount: 3, startedAt: AT, endedAt: AT, ruleSetRevision: 'r1', inputManifestDigest: '', ruleSet: { state: 'matched', ruleSetKey: 'core', revision: 'r1', isCurrent: false, status: 'retired' } }], cancelReason: null };
-const roundDetail: RoundDetail = { id: ID, projectId: ID, seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: AT, specPin: null, sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'team', files: [] }, gateDecisions: [], gateAvailability: { targetStage: 'beta', projectVersion: '1', reasons: [], decisions: { approved: { allowed: true, reasons: [] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: {} } };
+const roundDetail: RoundDetail = { id: ID, projectId: ID, seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: AT, specPin: null, sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'team', files: [] }, gateDecisions: [], gateAvailability: { targetStage: 'beta', projectVersion: '1', reasons: [], decisions: { approved: { allowed: true, reasons: [] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: { decisiveAttemptId: ID, attempts: [{ requestId: ID, attemptId: ID, verdict: 'incomplete' }] } } };
 const queueStatus: QueueStatus = { runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: false }, immediateLimit: 2, serverAt: AT, withinWindow: false };
 const rounds: Round[] = [{ id: ID, projectId: ID, seq: 3, stage: 'alpha', status: 'open', sampleManifestDigest: '', specPin: null, note: null, version: '1', createdAt: AT }];
 
@@ -46,7 +46,7 @@ function assertNoHangulUi() {
     for (const node of el.childNodes) {
       if (!(node instanceof Text)) continue;
       const value = node.data.trim();
-      const dataCell = el.closest('td, dd, [role="option"], [role="cell"]');
+      const dataCell = el.closest('td, dd, [role="option"], [role="cell"], [data-testid="workspace-summary"]');
       const opinionAuthor = el.matches('[role="dialog"] ol li .text-text-secondary > span') && value === '김개발';
       const gateAuthor = el.matches('section[aria-label="Gate decision"] > div > p') && el.querySelector('time') && value === '김개발';
       const mock = opinionAuthor || gateAuthor || (dataCell && MOCK_VALUES.some(mockValue => mockValue === value));
@@ -220,9 +220,9 @@ describe('Scope B screens in English mode (#3722)', () => {
       </MenuQueryHost>
     );
     const { rerender } = render(view('ko'));
-    expect(screen.getByRole('button', { name: '자료 올리기' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '설비 자료 0개' })).toBeVisible();
     rerender(view('en'));
-    expect(screen.getByRole('button', { name: 'Upload materials' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Equipment materials (0)' })).toBeVisible();
     expect(screen.getByRole('list', { name: 'Workspace progress' })).toBeVisible();
     expect(screen.getByRole('tablist', { name: 'Development project detail' })).toBeVisible();
     assertNoHangulUi();
@@ -271,7 +271,7 @@ describe('Scope B screens in English mode (#3722)', () => {
 
   it.each<{ lang: 'ko' | 'en'; name: string; wrap: boolean }>([
     { lang: 'en', name: 'Round detail views', wrap: true },
-    { lang: 'ko', name: 'Round 상세 보기', wrap: false },
+    { lang: 'ko', name: '차수 상세 보기', wrap: false },
   ])('wraps the Round tab list only in English ($lang)', ({ lang, name, wrap }) => {
     render(
       <MenuQueryHost navigate={vi.fn()} time={time} lang={lang}>
@@ -312,7 +312,7 @@ describe('Scope B screens in English mode (#3722)', () => {
       </MenuQueryHost>,
     );
     expect(screen.getByRole('region', { name: 'Gate decision' })).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Server decision basis' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Round 3 · Server decision basis' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Exception' })).toBeTruthy();
     await user.click(screen.getByRole('radio', { name: 'Exception' }));
     await user.click(screen.getByRole('button', { name: 'Record Gate decision' }));

@@ -273,8 +273,8 @@ describe('DefectsPage', () => {
     mount(() => ok(makeResponse({ rows: [makeDefect({ itemId: 'VF-001' })], total: 1 })));
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-    expect(document.querySelector('h1')?.textContent).toBe('Log validation defects');
-    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('Log validation defects');
+    expect(document.querySelector('h1')?.textContent).toBe('Defects');
+    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('Defects');
   });
 
   it.each([
@@ -310,7 +310,7 @@ describe('DefectsPage', () => {
       makeResponse({ rows: [], total: 0, modelCounts: [], reconfirm: { rows: [], total: 0, nextCursor: null, closedTotal: 0 } }),
       'No confirmed defects.',
       () => {
-        expect(document.querySelector('h1')?.textContent).toBe('Log validation defects');
+        expect(document.querySelector('h1')?.textContent).toBe('Defects');
       },
     ],
   ] as const)('leaves no Hangul UI copy in English mode (%s) (#3722)', async (_case, response, marker, assertAccessible) => {
@@ -363,9 +363,9 @@ describe('DefectsPage', () => {
     mount(() => ok(makeResponse({ rows: [row1, row2, row3], total: 3 })));
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-    expect(document.body.textContent).toContain('로그 검증 결함 큐');
+    expect(document.body.textContent).toContain('결함 목록');
     expect(document.body.textContent).toContain('ETCH-300');
-    expect(document.body.textContent).toContain('Round 3');
+    expect(document.body.textContent).toContain('3차');
     expect(document.body.textContent).toContain('3.2.1');
     expect(document.body.textContent).toContain('적용됨');
     expect(document.body.textContent).toContain('적용 뒤 변경');
@@ -505,7 +505,7 @@ describe('DefectsPage', () => {
 
     await waitFor(() => expect(document.body.textContent).toContain('근거 변경으로 재확인 대기 2건'));
     const reconfirmSection = () => element('[data-testid="vf-defects-reconfirm"]');
-    expect(reconfirmSection().textContent).toContain('닫힌 Round 1건');
+    expect(reconfirmSection().textContent).toContain('종료된 차수 1건');
     expect(reconfirmSection().textContent).toContain('VF-004');
 
     click(button('다음', reconfirmSection()));
@@ -778,7 +778,7 @@ describe('DefectsPage', () => {
       expect(text).not.toContain('ETCH-300');
       expect(text).not.toContain('7건');
       expect(text).not.toContain('근거 변경으로 재확인 대기');
-      expect(text).not.toContain('닫힌 Round');
+      expect(text).not.toContain('종료된 차수');
       expect(text).not.toContain('VF-004');
       expect(document.querySelector('[role="combobox"][aria-label="모델"]')).toBeNull();
 

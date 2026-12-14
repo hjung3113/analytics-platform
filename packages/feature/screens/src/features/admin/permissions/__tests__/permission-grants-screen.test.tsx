@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { fieldRows, pairRow, wideRow } from '../../../../test/field-rows';
 import {
   Outlet,
   RouterProvider,
@@ -769,6 +770,25 @@ describe('/admin/permissions/grants screen', () => {
       const detail = within(screen.getByTestId('permission-grants-detail-panel'));
       expect(detail.getByText(tab === 'grants' ? '부여 정보' : '차단 정보')).toBeInTheDocument();
       expect(detail.getByText('처리')).toBeInTheDocument();
+      expect(fieldRows(screen.getByTestId('permission-grants-detail-panel'))).toEqual(tab === 'grants'
+        ? [
+          pairRow('대상자'),
+          pairRow('권한'),
+          pairRow('범위'),
+          pairRow('부여자'),
+          pairRow('부여일'),
+          pairRow('만료'),
+          pairRow('ID'),
+        ]
+        : [
+          pairRow('대상자'),
+          pairRow('권한'),
+          pairRow('범위'),
+          pairRow('차단자'),
+          pairRow('차단일'),
+          wideRow('차단 사유'),
+          pairRow('ID'),
+        ]);
       expect(screen.getByRole('tab', { name: tab === 'grants' ? /권한/ : /차단/ })).toHaveAttribute(
         'aria-selected',
         'true',

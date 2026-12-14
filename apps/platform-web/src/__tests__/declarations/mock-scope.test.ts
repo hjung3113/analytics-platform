@@ -1,4 +1,5 @@
 import { calendarPeriod, emptyGlobal, isAnswered, isRecord, missingRequiredContext, projectContext, shift, type AnyEndpointSpec, type GlobalContext, type PlatformAdapter } from '@ap/contracts';
+import { testAdapter } from '@ap/kernel/testing';
 import { describe, expect, it } from 'vitest';
 import { createMockAdapter, EQUIPMENT, getRole, jobsForEquipmentDay, setRole, type RoleId } from '@ap/mock-server';
 import { MOCK_ENDPOINTS } from '../../dev/mock-assembly';
@@ -175,6 +176,20 @@ async function asRole<T>(role: RoleId, check: () => Promise<T>): Promise<T> {
 
 describeMockScope(samples, adapter, new Set(EQUIPMENT.map(row => row.equipmentId)), SAMPLE_CONTEXT, check => asRole('admin', check));
 
+it('requires an equipment ID in a successful motionDays scope sample', () => asRole('admin', async () => {
+  const spec = endpointSpec('hwTime.motionDays');
+  const sample = { spec, params: params[spec.id] ?? {}, context: sampleContext(spec.id) };
+  const missingIds = testAdapter({ session: adapter.session, defaultRangeTo: adapter.defaultRangeTo, menuQuery: async () => ({
+    outcome: 'ok', data: { bounds: { lower: null, upper: null }, bins: [], days: [] }, assessments: [], trust: null, correlationId: 'scope-fixture',
+  }) });
+  const master = new Set(EQUIPMENT.map(row => row.equipmentId));
+  const real = await scanMockScope([sample], adapter, master, SAMPLE_CONTEXT);
+  expect(real.violations).toEqual([]);
+  expect(real.references).toBeGreaterThan(0);
+  const fault = await scanMockScope([sample], missingIds, master, SAMPLE_CONTEXT);
+  expect(fault.violations).toEqual([`${spec.menuId} · ${spec.id}: successful sample yielded zero equipment IDs`]);
+}));
+
 it('reads the applied sample when the default period answers empty', () => asRole('admin', async () => {
   // An empty default answer must not end the check: the applied sample can still name equipment outside the master.
   const spec = endpointSpec('waferRuns.modules');
@@ -268,6 +283,7 @@ describe('HW Time matrix equipment membership', () => {
     ['hwTime.motionStats', pmModule],
     ['hwTime.runs', pmMotion],
     ['hwTime.distribution', pmMotion],
+    ['hwTime.motionDays', pmMotion],
     ['hwTime.equipmentDays', pmMotion],
   ] as const)('%s refuses 65 resolved equipment before generating observations', async (id, params) => {
     const endpoint = endpoints.find(entry => entry.spec.id === id);
@@ -295,6 +311,8 @@ describe('HW Time matrix equipment membership', () => {
     ['hwTime.motionStats', alternateModule, { rows: [expect.objectContaining({ judgement: expect.objectContaining({ value: expect.any(Number) }) })] }],
     ['hwTime.runs', alternateDrill, { total: 24, daily: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
     ['hwTime.distribution', alternateDrill, { total: 24, equipment: 1 }],
+    ['hwTime.motionDays', alternateDrill, { days: expect.arrayContaining([{ date: expect.any(String),
+      equipment: [expect.objectContaining({ equipmentId: alternateEquipment })], binCounts: expect.any(Array) }]) }],
     ['hwTime.equipmentDays', alternateDrill, { rows: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
     ['hwTime.levelRows', { moduleType: 'AL' }, { rows: [expect.objectContaining(alternateRow)] }],
     ['hwTime.tableRows', { moduleType: 'AL', ...page }, { rows: [expect.objectContaining(alternateRow)], total: 1 }],

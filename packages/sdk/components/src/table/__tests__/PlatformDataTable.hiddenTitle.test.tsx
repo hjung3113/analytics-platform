@@ -120,6 +120,54 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
     expect(within(toolbar()).getByRole('button', { name: '더보기' })).toBeTruthy();
   });
 
+  it('shows secondary result text beside the workspace count and keeps the offset pager', async () => {
+    const user = userEvent.setup();
+    render(<InWorkspacePanelProvider value><I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}>
+      <PlatformDataTable title="감사" ariaLabel="감사 목록" columns={columns} getRowId={row => row.id}
+        rows={[{ id: 'a' }, { id: 'b' }]} pageSize={1} resultSummaryText="조회 조건" preferenceKey="result-text" height={300} />
+    </PlatformProvider></I18nProvider></InWorkspacePanelProvider>);
+    const count = await screen.findByText('2건 · 1/2 페이지');
+    const text = screen.getByText('조회 조건');
+    expect(text).toBeVisible();
+    expect(text.closest('[data-table-status-line]')).toBe(count.closest('[data-table-status-line]'));
+    await user.click(screen.getByRole('button', { name: '다음' }));
+    expect(await screen.findByText('2건 · 2/2 페이지')).toBeVisible();
+    expect(text).toBeVisible();
+  });
+
+  it('renders inline result summary content in the polite result line', async () => {
+    render(<I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}>
+      <PlatformDataTable title="Audit" ariaLabel="Audit rows" columns={columns} getRowId={row => row.id}
+        rows={[{ id: 'a' }]} resultSummaryText={<>Aggregated for <span className="whitespace-nowrap">12-31 → 01-01 (2d)</span></>}
+        preferenceKey="result-content" height={300} />
+    </PlatformProvider></I18nProvider>);
+    const period = await screen.findByText('12-31 → 01-01 (2d)');
+    expect(period).toHaveClass('whitespace-nowrap');
+    expect(period.parentElement?.textContent).toBe('Aggregated for 12-31 → 01-01 (2d)');
+    expect(period.closest('[data-table-status-line]')).not.toBeNull();
+    expect(period.closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
+  });
+
+  it.each([
+    { lang: 'ko', count: '2건 · 1/2 페이지', period: '조회 기간 2026-12-29~2027-01-03 집계' },
+    { lang: 'en', count: '2 results · page 1/2', period: 'Aggregated for 2026-12-29~2027-01-03' },
+  ])('can wrap the $lang cross-year period separately from the result count', async ({ lang, count, period }) => {
+    width = 200;
+    localStorage.setItem('platform:lang', lang);
+    render(<InWorkspacePanelProvider value><I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}>
+      <PlatformDataTable title="Audit" ariaLabel="Audit rows" columns={columns} getRowId={row => row.id}
+        rows={[{ id: 'a' }, { id: 'b' }]} pageSize={1} resultSummaryText={period} preferenceKey="result-text-wrap" height={300} />
+    </PlatformProvider></I18nProvider></InWorkspacePanelProvider>);
+    const countText = await screen.findByText(count);
+    const periodItem = screen.getByText(period);
+    expect(countText).toHaveClass('whitespace-nowrap');
+    expect(periodItem).toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere', 'break-keep');
+    expect(countText.parentElement).toContainElement(periodItem);
+    expect(countText.parentElement).toHaveClass('flex', 'flex-wrap', 'max-w-full');
+    expect(within(countText).getByText('·')).toHaveAttribute('aria-hidden', 'true');
+    expect(countText.parentElement?.textContent).toBe(`${count} · ${period}`);
+  });
+
   it('uses the merged toolbar width for overflow at 220px and keeps filters and count reachable', async () => {
     width = 220;
     const user = userEvent.setup();
@@ -133,18 +181,18 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
     expect(screen.getByRole('menuitem', { name: '표 크기: 보통' })).toBeTruthy();
   });
 
-  it('expands trust after the band grows even when the compact summary stays the same width', async () => {
+  it('keeps the icon-only trust button across narrow and wide band widths without a short fallback (#4036)', async () => {
     width = 640;
     trustFit = true;
     render(<Table trusted />);
     await screen.findByText(/1건 · 1\/1 페이지/);
-    expect(document.querySelector('[data-trust-short]')).not.toBeNull();
+    const button = screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' });
+    expect(button.textContent).toBe('');
     act(() => {
       width = 1440;
       for (const { cb, target } of observers) cb([{ target, contentRect: { width: measuredWidth(target), height: 800 } } as ResizeObserverEntry], {} as ResizeObserver);
     });
-    expect(document.querySelector('[data-trust-short]')).toBeNull();
-    expect(document.querySelector('[data-trust-summary-details]')).not.toHaveClass('sr-only');
+    expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' }).textContent).toBe('');
   });
 
   it('does not create a description button or link without a subtitle', async () => {
@@ -197,15 +245,15 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
       expect(view().closest('.sr-only')).toBeNull();
     });
 
-    it('folds the trust summary to one line when the page controls take the band width', async () => {
+    it('keeps the icon-only trust button beside page controls without a short summary fallback (#4036)', async () => {
       trustFit = true;
       const { unmount } = render(<Table trusted />);
       await screen.findByText(/1건 · 1\/1 페이지/);
-      expect(document.querySelector('[data-trust-short]')).toBeNull();
+      expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' }).textContent).toBe('');
       unmount();
       render(<Table trusted controls />);
       await screen.findByText(/1건 · 1\/1 페이지/);
-      expect(document.querySelector('[data-trust-short]')).not.toBeNull();
+      expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' }).textContent).toBe('');
     });
   });
 
@@ -232,7 +280,7 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
       await screen.findByText(/1건 · 1\/1 페이지/);
       expect(bands()).toBe(expected);
       // The live result line and its role stay the same element kind in both layouts.
-      expect(document.querySelector('[data-table-status-line]')).toHaveAttribute('aria-live', 'polite');
+      expect(screen.getByText(/1건 · 1\/1 페이지/)).toHaveAttribute('aria-live', 'polite');
     });
 
     it('subtracts measured page controls before the fit', async () => {

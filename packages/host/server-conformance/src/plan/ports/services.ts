@@ -46,7 +46,7 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
       const first = await adapter.patchPreferences({ set: { [a]: { n: [1, 'x', null] }, [b]: null } });
       const bad = snapshotProblem(first, 'patchPreferences');
       if (bad) return bad;
-      const merged = await adapter.patchPreferences({ remove: [b], set: { lang: 'ko' } });
+      const merged = await adapter.patchPreferences({ remove: [b], set: { lang: 'ko', motion: 'reduce' } });
       const mergedBad = snapshotProblem(merged, 'patchPreferences (merge)');
       if (mergedBad) return mergedBad;
       const read = await adapter.readPreferences();
@@ -55,7 +55,8 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
       const values = read.data!.values;
       if (JSON.stringify(values[a]) !== JSON.stringify({ n: [1, 'x', null] })) return 'a later patch overwrote a key it did not name — writes patch keys, never the whole account';
       if (Object.hasOwn(values, b)) return 'remove did not delete the key';
-      if (values['lang'] !== 'ko') return 'set did not store the value';
+      if (values['lang'] !== 'ko') return 'set did not store the language preference';
+      if (values['motion'] !== 'reduce') return 'readPreferences did not return the motion choice written by patchPreferences';
       const stored = await adapter.patchPreferences({ set: { [b]: null } });
       if (stored.outcome !== 'ok' || stored.data?.values[b] !== null) return 'null must be stored as null, not treated as remove';
       return null;

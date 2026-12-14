@@ -1,5 +1,5 @@
 import { expect, test } from './origin-guard';
-import { evidence, signInAs } from './support';
+import { evidence, settledBox, signInAs } from './support';
 
 const PROJECT = '14470000-0000-4000-8000-000000000101';
 const ROUND = '14470000-0000-4000-8000-000000000201';
@@ -23,6 +23,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     expect(new URL(page.url()).searchParams.get('node')).toBe(modelNode);
     await page.reload();
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-current', 'location');
+    await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(roundPath));
     expect(new URL(page.url()).searchParams.get('node')).toBe(modelNode);
@@ -46,7 +47,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     const hierarchy = page.getByRole('group', { name: '모델 계층' });
     await expect(hierarchy.getByRole('treeitem', { name: '3.2.1', exact: true })).toHaveAttribute('aria-current', 'location');
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByTestId('log-model-project').getByText('3.2.1', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('log-model-project').getByText('SW 3.2.1', { exact: true })).toBeVisible();
     await evidence(page, testInfo, 'model-hierarchy-sw-restored');
   });
 
@@ -56,6 +57,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page.getByRole('table', { name: '모델 목록' })).toBeVisible();
     await page.getByRole('button', { name: 'ETCH-300', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/log-dev/log-model-project/${PROJECT}`));
+    await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(roundPath));
     await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
@@ -63,8 +65,8 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     const gate = page.getByRole('dialog', { name: 'Gate 결정' });
     for (const width of [1440, 1280]) {
       await page.setViewportSize({ width, height: 900 });
+      const gateBox = await settledBox(gate);
       const rulesBox = await page.getByRole('table', { name: '규칙 결과', exact: true }).boundingBox();
-      const gateBox = await gate.boundingBox();
       expect(rulesBox).not.toBeNull(); expect(gateBox).not.toBeNull();
       expect(gateBox!.x).toBeGreaterThan(rulesBox!.x);
       expect(gateBox!.x + gateBox!.width).toBeLessThanOrEqual(width);
@@ -112,7 +114,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page.getByRole('heading', { name: '원문 줄', exact: true }).locator('xpath=..')).toContainText(new RegExp(`${line} Module \\d (Start|End) Job-\\d`));
     await expect(page.getByRole('button', { name: /근거 위치 바구니|조건 저장|근거 위치 담기/ })).toHaveCount(0);
     await expect(page.getByRole('combobox', { name: '샘플 목록', exact: true })).toHaveCount(0);
-    await expect(page.getByTestId('round-source-slot').getByRole('button', { name: '이 Round로 조사 시작', exact: true })).toBeVisible();
+    await expect(page.getByTestId('round-source-slot').getByRole('button', { name: '이 차수에서 조사 시작', exact: true })).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Gate 결정' })).toHaveCount(0);
     await expect(page.getByTestId('round-source-slot').getByLabel('스크롤 가능한 행 영역', { exact: true })).toBeVisible();
     // Rows scroll inside the table, bounded by the remaining pane; the page itself does not scroll.
@@ -127,7 +129,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await page.getByRole('button', { name: '적용', exact: true }).click();
     await expect(page).toHaveURL(/sourceModule=module-a/);
     await expect(conditions).toContainText('Module module-a');
-    await expect(page.getByTestId('round-source-slot').getByRole('button', { name: '이 Round로 조사 시작', exact: true })).toBeVisible();
+    await expect(page.getByTestId('round-source-slot').getByRole('button', { name: '이 차수에서 조사 시작', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /근거 위치 바구니|조건 저장|근거 위치 담기/ })).toHaveCount(0);
     await evidence(page, testInfo, 'round-source-tab-1440');
     await page.getByRole('tab', { name: '시퀀스', exact: true }).click();

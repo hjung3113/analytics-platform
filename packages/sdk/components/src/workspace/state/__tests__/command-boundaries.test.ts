@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { FreeNode } from '../../../dock/engine/tree';
+import { locatePanel, type FreeNode } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { layoutWithRowPx } from '../rows';
 import { readWorkspace } from '../read';
@@ -51,12 +51,67 @@ it('uses the next available group when a hidden preset tab has no surviving peer
   expect(result.panels).toEqual({ c: { place: { at: 'hidden' } } });
 });
 
-it('uses the live specification to reinstate a missing primary at the first tab', () => {
+it('uses the live specification to reinstate a missing primary at the first tab, in front', () => {
   const ctx = context(a, ['a', 'b']);
-  expect(readWorkspace(fit(b), ctx.spec, ctx)).toEqual(fit({ ...b, panels: ['a', 'b'] }));
+  expect(readWorkspace(fit(b), ctx.spec, ctx)).toEqual(fit({ ...b, panels: ['a', 'b'], active: 'a' }));
   expect(readWorkspace(fit(c), ctx.spec, ctx)).toEqual(fit({ ...a, panels: ['a', 'b'] }));
   const stack = { ...fit(a), layout: { mode: 'stack', rows: [{ node: c, px: 450 }] } };
   expect(readWorkspace(stack, ctx.spec, ctx).layout).toEqual({ mode: 'stack', rows: [{ node: { ...a, panels: ['a', 'b'] } }] });
+});
+
+it.each(['its saved tab slot', 'a slot that no longer matches'])(
+  'opens a returning primary in front of the tab the user left in %s', (slot) => {
+    const linked = context(branch('row', [1, 1, 1], a, b, c), ['a', 'b', 'c']);
+    const away: Ctx = { viewport, spec: { ...linked.spec, panelIds: ['b', 'c'], primaryId: 'c',
+      presets: [{ id: 'base', layout: branch('row', [1, 1], b, c) }] } };
+    const moved = applyCommand(readWorkspace(null, linked.spec, linked), { type: 'move', panelId: 'a', target: { panelId: 'b', position: 'center' } }, linked);
+    const reading = applyCommand(moved, { type: 'engineEdit', edit: { kind: 'activate', panelId: 'b' } }, linked);
+    const departed = readWorkspace(reading, away.spec, away);
+    const saved = slot === 'its saved tab slot' ? departed
+      : applyCommand(departed, { type: 'move', panelId: 'c', target: { panelId: 'b', position: 'center' } }, away);
+    const reopened = readWorkspace(saved, linked.spec, linked);
+    expect(locatePanel(reopened.layout, 'a')?.group.active).toBe('a');
+  });
+
+it('keeps the tab the user put in front across reload, drill and restore while the primary is in the layout', () => {
+  const linked = context(branch('row', [1, 1, 1], a, b, c), ['a', 'b', 'c']);
+  const moved = applyCommand(readWorkspace(null, linked.spec, linked), { type: 'move', panelId: 'b', target: { panelId: 'a', position: 'center' } }, linked);
+  const reading = applyCommand(moved, { type: 'engineEdit', edit: { kind: 'activate', panelId: 'b' } }, linked);
+  const front = (state: WorkspaceState) => locatePanel(state.layout, 'a')?.group.active;
+  expect(front(reading)).toBe('b');
+  // Reload.
+  expect(front(readWorkspace(reading, linked.spec, linked))).toBe('b');
+  // Drill to a step whose primary is another panel, then back.
+  const drilled: Ctx = { viewport, spec: { ...linked.spec, primaryId: 'c' } };
+  const down = readWorkspace(reading, drilled.spec, drilled);
+  expect(front(down)).toBe('b');
+  expect(front(readWorkspace(down, linked.spec, linked))).toBe('b');
+  // A panel that left with its step is restored elsewhere without moving the front tab.
+  const without: Ctx = { viewport, spec: { ...linked.spec, panelIds: ['a', 'b'] } };
+  const restored = readWorkspace(readWorkspace(reading, without.spec, without), linked.spec, linked);
+  expect(front(restored)).toBe('b');
+  expect(locatePanel(restored.layout, 'c')).not.toBeNull();
+});
+
+// [x, old, result]: the user reads `old`, and `old` leaves with its step.
+it.each([
+  ['becomes primary', 'a', 'c'],
+  ['was primary already', 'c', 'c'],
+])('brings the result forward when the front tab of its group leaves and it %s', (_, before, after) => {
+  const tabs: FreeNode = { type: 'group', panels: ['b', 'a', 'c'], active: 'a' };
+  const full: Ctx = { viewport, spec: { ...context(branch('row', [1, 1], tabs, d), ['a', 'b', 'c', 'd']).spec, primaryId: before } };
+  const left: Ctx = { viewport, spec: { ...full.spec, panelIds: ['b', 'c', 'd'], primaryId: after } };
+  const reading = applyCommand(readWorkspace(null, full.spec, full), { type: 'engineEdit', edit: { kind: 'activate', panelId: 'a' } }, full);
+  expect(locatePanel(reading.layout, 'c')?.group.active).toBe('a');
+  expect(locatePanel(readWorkspace(reading, left.spec, left).layout, 'c')?.group.active).toBe('c');
+});
+
+it('shows the first tab, as before, when the front tab of a group without the primary leaves', () => {
+  const tabs: FreeNode = { type: 'group', panels: ['b', 'd', 'c'], active: 'd' };
+  const full = context(branch('row', [1, 1], a, tabs), ['a', 'b', 'c', 'd']);
+  const left = context(branch('row', [1, 1], a, tabs), ['a', 'b', 'c']);
+  const saved = readWorkspace(null, full.spec, full);
+  expect(locatePanel(readWorkspace(saved, left.spec, left).layout, 'c')?.group.active).toBe('b');
 });
 
 it('preserves the edge when renderer read-back docks a floating panel', () => {

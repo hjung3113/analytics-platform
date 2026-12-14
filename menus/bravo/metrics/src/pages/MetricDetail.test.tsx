@@ -194,7 +194,7 @@ function renderDetail(path: string, metricId: string, adapter: PlatformAdapter =
 async function expectNoDefinitionTrust(path: string, metricId: string, badge: string) {
   renderDetail(path, metricId);
   expect((await screen.findAllByText(badge)).length).toBeGreaterThan(0);
-  expect(screen.queryByRole('button', { name: '데이터 신뢰' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^데이터 신뢰/ })).toBeNull();
 }
 
 beforeEach(() => {

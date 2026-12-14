@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
-import { formatNumber, type AuditEvent, type Text } from '@ap/contracts';
-import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, isWorkspaceStage, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { formatNumber, isRecord, type AuditEvent, type Text } from '@ap/contracts';
+import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
@@ -28,31 +28,113 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 }
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
-export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en'): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== 'object') return String(value);
-  return Object.entries(value).map(([key, entry]) => {
-    const field = own(lifecycleMessages.timelineFields, key);
-    const label = field ? formatText(field, lang) : key;
-    let text: Text | undefined;
+const projectKinds = { new: formText.kindNew, redevelopment: formText.kindRedevelopment };
+/** Text a person typed is shown as typed (LOG-12). UUIDs in system text are shortened. */
+const TYPED_TEXT_FIELDS = new Set(['recipient']);
+/** Internal row references with nothing for a reader to act on. */
+const INTERNAL_FIELDS = new Set(['eventId']);
+/** Inside `summaryRef`, attempt/gate UUIDs are internal references; readable fields (`verdict`, `verdictRevision`) stay. */
+const SUMMARY_OMIT_FIELDS = new Set(['attemptId', 'gateDecisionId']);
+const OMIT_ROUND_ID = new Set(['roundId']);
+
+function formatSnapshotScalar(key: string | null, entry: unknown, lang: 'ko' | 'en'): string {
+  let text: Text | undefined;
+  if (typeof entry === 'boolean') text = entry ? lifecycleMessages.booleanYes : lifecycleMessages.booleanNo;
+  else if (entry === null) text = lifecycleMessages.unassigned;
+  else if (key !== null) {
     switch (key) {
-      case 'kind': text = own(lifecycleMessages.timelineKinds, String(entry)); break;
+      case 'kind': text = own(projectKinds, String(entry)); break;
       case 'stage':
       case 'targetStage': text = own(STAGE_TEXT, String(entry)); break;
       case 'decision': text = own(GATE_TEXT, String(entry)); break;
-      default: if (entry === null) text = lifecycleMessages.unassigned;
+      case 'verdict': text = own(STATE_TEXT, String(entry)); break;
     }
-    const identity = key === 'modelId' || key === 'ownerActorId' || key === 'softwareId';
-    const display = text ? formatText(text, lang) : identity ? lifecycleIds.shortUuidsIn(String(entry)) : String(entry);
-    return `${label}: ${display}`;
-  }).join(' · ');
+  }
+  if (text) return formatText(text, lang);
+  const raw = String(entry);
+  return key === null || TYPED_TEXT_FIELDS.has(key) ? raw : lifecycleIds.shortUuidsIn(raw);
 }
-function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projectId: string }) {
+
+function formatSnapshotArray(key: string | null, items: readonly unknown[], lang: 'ko' | 'en'): string {
+  if (items.length === 0) return formatText(lifecycleMessages.none, lang);
+  return items.map(item => {
+    if (item === null || item === undefined) return formatText(lifecycleMessages.unassigned, lang);
+    if (Array.isArray(item)) return formatSnapshotArray(key, item, lang);
+    if (isRecord(item)) return formatSnapshotRecord(item, lang, { separator: ', ', emptyAsNone: true }) ?? formatText(lifecycleMessages.none, lang);
+    return formatSnapshotScalar(key, item, lang);
+  }).join(', ');
+}
+
+type SnapshotRecordOptions = {
+  omit?: ReadonlySet<string>;
+  omitNulls?: boolean;
+  separator?: string;
+  emptyAsNone?: boolean;
+};
+
+function formatSnapshotRecord(record: Record<string, unknown>, lang: 'ko' | 'en', options: SnapshotRecordOptions = {}): string | null {
+  const { omit, omitNulls = false, separator = ' · ', emptyAsNone = false } = options;
+  const hasRoundSeq = Object.hasOwn(record, 'roundSeq');
+  const parts: string[] = [];
+  for (const [key, entry] of Object.entries(record)) {
+    if (entry === undefined) continue;
+    if (INTERNAL_FIELDS.has(key) || omit?.has(key)) continue;
+    if (key === 'roundId' && hasRoundSeq) continue;
+    if (omitNulls && entry === null) continue;
+    const field = own(lifecycleMessages.timelineFields, key);
+    const label = field ? formatText(field, lang) : key;
+    if (key === 'summaryRef' && isRecord(entry)) {
+      const summary = formatSnapshotRecord(entry, lang, { omit: SUMMARY_OMIT_FIELDS, omitNulls: true, separator: ', ' });
+      if (summary) parts.push(`${label}: ${summary}`);
+      continue;
+    }
+    let display: string;
+    if (Array.isArray(entry)) display = formatSnapshotArray(key, entry, lang);
+    else if (isRecord(entry)) display = formatSnapshotRecord(entry, lang, { separator: ', ', emptyAsNone: true }) ?? formatText(lifecycleMessages.none, lang);
+    else display = formatSnapshotScalar(key, entry, lang);
+    parts.push(`${label}: ${display}`);
+  }
+  if (parts.length === 0) return emptyAsNone ? formatText(lifecycleMessages.none, lang) : null;
+  return parts.join(separator);
+}
+
+export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en', options?: { omit?: ReadonlySet<string> }): string | null {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) return formatSnapshotArray(null, value, lang);
+  if (!isRecord(value)) return formatSnapshotScalar(null, value, lang);
+  return formatSnapshotRecord(value, lang, options);
+}
+
+function ProjectTimeline({ events, projectId, rounds }: { events: ProjectEvent[]; projectId: string; rounds: Parameters<Presentation['timeline']>[2] }) {
   const { lang } = useI18n();
+  const roundSeq = new Map(rounds.map(round => [round.id.toLowerCase(), round.seq]));
   const mapped: AuditEvent[] = events.map(e => {
-    const event = own(lifecycleMessages.timelineEvents, e.kind);
+    let event = own(lifecycleMessages.timelineEvents, e.kind);
+    let omitAfter: ReadonlySet<string> | undefined;
+    if (e.kind === 'result_sent' || e.kind === 'round_log_file_deleted' || e.kind === 'round_logs_opened') {
+      const roundId = isRecord(e.after) ? e.after.roundId : undefined;
+      const seq = typeof roundId === 'string' ? roundSeq.get(roundId.toLowerCase()) : undefined;
+      if (seq !== undefined) {
+        omitAfter = OMIT_ROUND_ID;
+        if (e.kind !== 'round_logs_opened') {
+          const baseEvent = e.kind === 'result_sent' ? projectText.sentReceipt : event;
+          if (baseEvent) event = projectText.roundAction(seq, baseEvent);
+        }
+      } else if (e.kind === 'result_sent') {
+        event = projectText.sentReceipt;
+      }
+    }
     const label = event ? formatText(event, lang) : e.kind;
-    return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [formatProjectEventSnapshot(e.before, lang), formatProjectEventSnapshot(e.after, lang)] } };
+    return {
+      id: e.id,
+      at: e.at,
+      actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang),
+      action: e.kind === 'created' ? 'create' : 'update',
+      source: 'user',
+      target: { type: 'log_project', id: projectId, scopeId: null },
+      reason: e.reason ?? undefined,
+      changes: { [label]: [formatProjectEventSnapshot(e.before, lang), formatProjectEventSnapshot(e.after, lang, omitAfter ? { omit: omitAfter } : undefined)] },
+    };
   });
   return <div className="min-w-0 [overflow-wrap:anywhere]"><AuditTimeline events={mapped} /></div>;
 }
@@ -140,7 +222,7 @@ const ui: Presentation = {
   },
   table: parts => <MetadataTable {...parts} />,
   drawer: parts => <LifecycleDrawer parts={parts} />,
-  timeline: (events, projectId) => <ProjectTimeline events={events} projectId={projectId} />,
+  timeline: (events, projectId, rounds) => <ProjectTimeline events={events} projectId={projectId} rounds={rounds} />,
   trust: (reasons, completedAt) => completedAt ? <DataTrustIndicator summary wrap showWithoutTrust trust={null} assessments={reasons.length ? [{ kind: 'coverage', state: 'unknown', reason: 'check_failed', detail: reasons.join(', ') }] : []} /> : null,
 };
 
@@ -174,17 +256,22 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, can, pageParam, setPage, linkTo]);
   const projectId = params.projectId?.toLowerCase();
   const roundId = params.roundId;
+  const [resetLogsFor, setResetLogsFor] = useState<string>();
+  const clearLogsReset = useCallback(() => setResetLogsFor(undefined), []);
   const isWorkspace = !!projectId && !roundId;
+  const logsResetKey = `${sessionGeneration}:${projectId}`;
+  const recoveringLogsAddress = resetLogsFor === logsResetKey && pageParam('stage') === 'validate' && !pageParam('round');
   const selection = pageParam('request');
   const register = pageParam('register');
   const keys = usePageKeyRules([
     { key: 'register', label: registrationText.title, valid: value => value === 'new' || isUuid(value) },
     { key: 'node', label: { ko: '계층 노드', en: 'Hierarchy node' }, valid: isModelHierarchyNodeId },
+    ...(isWorkspace ? [{ key: 'round', label: { ko: '차수', en: 'Round' }, valid: isUuid }] : []),
     ...['request', 'attempt', 'rule', 'issue', 'vendorId', 'modelId'].map(key => ({ key, label: { ko: key, en: key }, valid: isUuid })),
     { key: 'processId', label: { ko: '공정', en: 'Process' }, valid: v => v === 'none' || isUuid(v) },
     ...['page', 'requestsPage', 'rulesPage'].map(key => ({ key, label: { ko: '페이지', en: 'Page' }, valid: (v: string) => /^[1-9]\d{0,6}$/.test(v) && Number(v) <= 1000001 })),
     { key: 'q', label: { ko: '검색', en: 'Search' }, valid: v => v.length <= MODEL_SEARCH_MAX_LENGTH },
-    { key: 'stage', label: { ko: '개발 단계', en: 'Stage' }, valid: isWorkspace ? isWorkspaceStage : v => ['registered','kickoff','alpha','beta','completed','cancelled','empty'].includes(v) },
+    { key: 'stage', label: { ko: '개발 단계', en: 'Stage' }, valid: v => isWorkspace || ['registered','kickoff','alpha','beta','completed','cancelled','empty'].includes(v) },
     { key: 'validation', label: { ko: '검증 상태', en: 'Validation' }, valid: v => ['none','queued','claimed','pass','fail','incomplete'].includes(v) },
     { key: 'state', label: { ko: '요청 상태', en: 'Request state' }, valid: v => ['queued','claimed','succeeded','failed','cancelled','expired'].includes(v) },
     { key: 'priority', label: { ko: '우선순위', en: 'Priority' }, valid: v => ['0','1','2'].includes(v) },
@@ -202,13 +289,20 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     // Real instants with an offset; an old offset-less value is a KST wall clock and still accepted (#2587).
     ...['requestedFrom','requestedTo'].map(key => ({ key, label: { ko: key, en: key }, valid: isRequestPeriodValue })),
   ]);
+  function recoverPageKeys() {
+    if (!keys.badKeys.includes('round')) return keys.recover();
+    const recoverLogs = isWorkspace && pageParam('stage') === 'logs';
+    if (recoverLogs) setResetLogsFor(logsResetKey);
+    props.setState?.({ ...workspaceRoundPanelAddress, ...Object.fromEntries(keys.badKeys.map(key => [key, undefined])),
+      ...(recoverLogs ? { stage: 'validate' } : {}) });
+  }
   const searchPeople = platform.searchPeople;
   const ownerCandidates = user.name.trim() && user.name !== user.id ? [{ userId: user.id, displayName: user.name, affiliation: '' }] : [];
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
   return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
-    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(roundId ? { roundId } : { files: {
+    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(recoveringLogsAddress ? { recoverLogsAddress: clearLogsReset } : {})} {...(roundId ? { roundId } : { files: {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
-      materialUpload: id => <WorkspaceMaterialUpload key={String(props.canRound)} projectId={id} />,
+      materialUpload: (id, admission) => <WorkspaceMaterialUpload key={id} projectId={id} {...(admission ? { admission } : {})} />,
       logUpload: (id, project, recovery) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} {...recovery} />,
       formatCount: count => formatNumber(count, lang),
       resultSend: {
@@ -216,7 +310,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
         exportResults: exportWorkspaceResults,
       },
       previewEvidence: (id, file, line, opener, onClose) => workspaceEntryExcerpt({ ui, roundId: id, file, line, opener, onClose }),
-      logs: round => <WorkspaceLogTable key={round.id} ui={ui} round={round} />,
+      logs: (round, { suspended }) => <WorkspaceLogTable key={round.id} ui={ui} round={round} suspended={suspended} />,
     } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} emptyModelSearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.requests)} /> : register === 'new' ? <RegistrationEntry /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={ui} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
       Picker: PersonPicker,
       search: searchPeople,

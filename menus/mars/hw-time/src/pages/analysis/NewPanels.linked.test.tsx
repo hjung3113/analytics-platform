@@ -7,6 +7,7 @@ import { groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery } fr
 import { LayoutDashboard } from 'lucide-react';
 import { manifests } from '../../index';
 import HwTimePage from '../../HwTimePage';
+import { emptyMotionDaysFixture } from './motionDays.fixture';
 
 vi.mock('@ap/components', async original => {
   const actual = await original<typeof import('@ap/components')>();
@@ -44,7 +45,7 @@ function response(request: MenuQuery): ApiResponse<unknown> {
   };
   if (request.endpoint === 'hwTime.equipmentDays') data = { rows: [{ equipmentId: 'PHOTO0103', date: '2026-09-20', judgement }] };
   if (request.endpoint === 'hwTime.runs') data = { points: [], daily: ['2026-09-20', '2026-09-21'].map(date => ({ id: date, equipmentId: 'PHOTO0103', moduleId: 'PM1', motion: 'Pump', at: `${date}T00:00:00`, seconds: 6, judgement, motions: { Pump: judgement }, module: judgement })), shown: 0, total: 0, bounds: [] };
-  return { outcome: 'ok', data, assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }], trust: null, correlationId: 'new-panels-linked' };
+  return { outcome: 'ok', data, ...(request.endpoint === 'hwTime.motionDays' && emptyMotionDaysFixture), assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }], trust: null, correlationId: 'new-panels-linked' };
 }
 beforeEach(() => { requests.length = 0; canvas.handlers.clear(); vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
@@ -58,17 +59,20 @@ async function mount(extra = '') {
 const page = () => new URLSearchParams(window.location.search);
 const runReads = () => requests.filter(request => request.endpoint === 'hwTime.runs');
 async function readyScatter() { await screen.findByTestId('hw-overview-scatter', {}, { timeout: 5000 }); }
+async function expectFilteredReads(since: number, endpoints: string[], params: Record<string, string>) {
+  await waitFor(() => expect(requests.slice(since).map(request => request.endpoint).sort()).toEqual(endpoints));
+  for (const request of requests.slice(since)) expect(request.params).toMatchObject(params);
+}
 describe('real chart output and request boundaries', () => {
-  it('selects a slice locally; Details writes verdict and refetches scatter only', async () => {
+  it('selects a slice locally; Details writes verdict and refetches scatter and the answer population', async () => {
     await mount('&pins=scatter'); await readyScatter();
     const before = requests.length;
     await chartClick('판정 비율 도넛', 1);
     expect(page().has('verdict')).toBe(false);
     expect(requests).toHaveLength(before);
     fireEvent.click(within(screen.getByRole('region', { name: '판정 비율 도넛' })).getByRole('button', { name: '상세' }));
-    await waitFor(() => expect(requests).toHaveLength(before + 1));
+    await expectFilteredReads(before, ['hwTime.motionDays', 'hwTime.runs'], { verdict: 'over' });
     expect(page().get('verdict')).toBe('over');
-    expect(requests.at(-1)).toMatchObject({ endpoint: 'hwTime.runs', params: { verdict: 'over' } });
     expect(runReads().filter(request => !('verdict' in (request.params as object)))).toHaveLength(1);
   });
   it('activates and reactivates a date cell through the real canvas; trend never refetches', async () => {
@@ -77,21 +81,20 @@ describe('real chart output and request boundaries', () => {
     const before = requests.length;
     await chartClick('설비 × 날짜 히트맵', 0);
     await waitFor(() => expect(page().get('date')).toBe('2026-09-20'));
-    await waitFor(() => expect(requests).toHaveLength(before + 1));
-    expect(requests.at(-1)).toMatchObject({ endpoint: 'hwTime.runs', params: { date: '2026-09-20' } });
+    await expectFilteredReads(before, ['hwTime.motionDays', 'hwTime.runs'], { date: '2026-09-20' });
     await chartClick('설비 × 날짜 히트맵', 0);
     await waitFor(() => expect(page().has('date')).toBe(false));
-    await waitFor(() => expect(requests).toHaveLength(before + 2));
-    expect(requests.slice(before).every(request => request.endpoint === 'hwTime.runs')).toBe(true);
+    await expectFilteredReads(before + 2, ['hwTime.motionDays', 'hwTime.runs'], {});
+    expect(requests.slice(before + 2).every(request => !('date' in (request.params as object)))).toBe(true);
     expect(runReads().filter(request => !('date' in (request.params as object)))).toHaveLength(2);
   });
-  it('date activation without scatter performs no new read', async () => {
+  it('date activation without scatter refetches only the answer population', async () => {
     await mount();
     await screen.findByRole('img', { name: '설비 × 날짜 히트맵' }, { timeout: 5000 });
     const before = requests.length;
     await chartClick('설비 × 날짜 히트맵', 0);
     await waitFor(() => expect(page().get('date')).toBe('2026-09-20'));
-    expect(requests).toHaveLength(before);
+    await expectFilteredReads(before, ['hwTime.motionDays'], { date: '2026-09-20' });
   });
   it('restores URL summary, exposes focusable clears, and follows back/forward', async () => {
     await mount('&pins=scatter&verdict=over&date=2026-09-20'); await readyScatter();

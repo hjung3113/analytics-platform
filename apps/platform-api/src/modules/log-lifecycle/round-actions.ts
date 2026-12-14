@@ -37,6 +37,7 @@ import {
   lockProject,
   lockRound,
   mapUnique,
+  nextRoundSeq,
 } from './repositories/lifecycle-write.js';
 
 import { lockRoundProject, projectIdOfRound } from './repositories/gate.js';
@@ -88,6 +89,8 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
       throw invalid({ path: ['expectedStage'], code: 'project_stage_changed' });
     }
     if (!isOpenStage(project.stage)) throw invalid({ path: ['projectId'], code: 'project_not_open' });
+    const seq = value.expectedRoundSeq === undefined ? undefined : await nextRoundSeq(tx, ws, project.id);
+    if (seq !== value.expectedRoundSeq) throw invalid({ path: ['expectedRoundSeq'], code: 'round_seq_changed' });
     const attachmentIds = 'logUploads' in value ? value.logUploads.attachmentIds : [];
     const rows = attachmentIds.length ? await readRoundLogUploads(tx, actor, attachmentIds, { lock: 'for-open' }) : [];
     const files = roundLogFiles(rows.map(row => {
@@ -111,7 +114,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
           sampleManifestDigest: sampleManifestDigest(sampleSet),
           specPin,
           note: value.note ?? null,
-        }),
+        }, seq),
       OPEN_ROUND_CONSTRAINT,
       () => invalid({ path: ['projectId'], code: 'open_round_exists' }),
     );
@@ -211,7 +214,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.round', input.roundId], ['lifecycle.round', replayField(receipt, 'roundId')],
     ),
-    spec: { ...base('roundResultSend', 'none'), id: ROUND_RESULT_SEND_ID, invalidates: ['logLifecycle.roundWorkspace', 'logLifecycle.projectEvents'] },
+    spec: { ...base('roundResultSend', 'none'), id: ROUND_RESULT_SEND_ID, invalidates: ['logLifecycle.roundWorkspace', 'logLifecycle.projectEvents', 'logLifecycle.models'] },
     async authorize(actor, tx, input) {
       if (currentAuthContext().kind !== 'session') return false;
       const roundId = input?.roundId;

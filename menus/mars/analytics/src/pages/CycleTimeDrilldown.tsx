@@ -54,14 +54,18 @@ function summaryFor(global: GlobalContext, page: readonly Pair[], lang: 'ko' | '
     { key: 'percentile', label: tailFieldLabel, value: tail.ok ? tailOptions.find(option => option.value === tail.value)?.label ?? tail.value : unknownRaw(raw('percentile')) },
     { key: 'sort', label: sortFieldLabel, value: sort.ok ? sortOptions.find(option => option.value === encodeSort(sort.id, sort.desc))?.label ?? encodeSort(sort.id, sort.desc) : unknownRaw(raw('sort')) },
     // One bucket/bin text with the chips (#1218 FORMAT); a value the page refuses stays the raw token, never corrected.
-    ...(['bucket', 'bin', 'page'] as const).filter(key => raw(key) !== null).map(key => ({
-      key,
-      label: key === 'bucket' ? (formatText(ANALYTICS_MESSAGES.cycleTimeDrilldownBucket, lang)) : key === 'bin' ? (formatText(ANALYTICS_MESSAGES.cycleTimeDrilldownHistogram, lang)) : (formatText(ANALYTICS_MESSAGES.cycleTimeDrilldownPage, lang)),
-      value: key === 'bucket'
-        ? bucketText(raw('bucket')!, grain.ok ? grain.value : 'hour', lang)
-        : key === 'bin' && bin.ok && bin.value !== null ? binText(bin.value, lang)
-        : raw(key)!,
-    })),
+    ...(['bucket', 'bin', 'page'] as const).flatMap(key => {
+      const value = raw(key);
+      if (value === null) return [];
+      return [{
+        key,
+        label: key === 'bucket' ? (formatText(ANALYTICS_MESSAGES.cycleTimeDrilldownBucket, lang)) : key === 'bin' ? (formatText(ANALYTICS_MESSAGES.cycleTimeDrilldownHistogram, lang)) : (formatText(ANALYTICS_MESSAGES.cycleTimeDrilldownPage, lang)),
+        value: key === 'bucket'
+          ? bucketText(value, grain.ok ? grain.value : 'hour', lang)
+          : key === 'bin' && bin.ok && bin.value !== null ? binText(bin.value, lang)
+          : value,
+      }];
+    }),
   ];
 }
 
@@ -210,6 +214,9 @@ export default function CycleTimeDrilldown(_: PageProps) {
   ].filter(([, , ok]) => !ok).map(([key, label]) => ({ key: String(key), label: String(label), reason: unknownRaw(draftParam(String(key))) }));
   const resetFilters = <Button type="button" variant="ghost" size="toolbar" onClick={() => queryDraft.setDraftPage({ granularity: null, percentile: null, sort: null, bucket: null, bin: null, page: null })}>{m('cycleTimeDrilldownResetPageFilters')}</Button>;
 
+  const kpiData = kpi.response?.outcome === 'ok' ? kpi.response.data : undefined;
+  if (kpiData === null) throw new Error('Successful cycle-time KPI requires data');
+
   return <PlatformPage layout="fill"
     queryResult={{ completedAt: kpi.completedAt, status: kpi.status, failed: kpi.response != null && !isAnswered(kpi.response.outcome), message: kpi.response?.message }}
     queryBarExtension={{ pageSummary, appliedPageSummary, historyPageSummary, issues }}
@@ -297,6 +304,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
                 ]}
                 referenceMarks={data.populationP95 === null ? undefined : [{ type: 'line', axis: 'y', kind: 'statistic', value: data.populationP95, label: `P95 ${formatMin(data.populationP95, lang)}` }]}
                 trust={response.trust}
+                assessments={response.assessments}
                 onPointClick={(x, seriesId) => {
                   if (seriesId.endsWith('-prev')) {
                     toast(m('cycleTimeDrilldownPreviousPeriodPointsAreForComparisonThe'));
@@ -329,6 +337,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
                 size="fill"
                 series={[{ id: 'hist', name: m('cycleTimeDrilldownExecutions2'), color: 'chart-blue', kind: 'bar', points: data.bins.map((item): [string, number] => [item.id, item.count]) }]}
                 trust={response.trust}
+                assessments={response.assessments}
                 selectionActions={selection => <Button size="toolbar" onClick={() => setPage({ bin: selection.from === selection.to ? selection.from : `${selection.from}..${selection.to}`, page: null })}>{m('cycleTimeDrilldownShowExecutionsInThisRange')}</Button>}
               />}
             </QueryView>
@@ -336,7 +345,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
           { id: 'slow', icon: ListFilter, preferredHeight: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownSlowExecutions2, render: () => <div className="flex h-full min-h-0 flex-col gap-3 p-3">
           <PlatformDataTable<SlowRow>
             title={m('cycleTimeDrilldownSlowExecutions3')}
-            subtitle={m('cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation', { predicate: tailMode === 'all' ? m('cycleTimePredicateAll') : `≥ ${tailMode.toUpperCase()}`, population: kpi.response === null ? m('cycleTimePopulationLoading') : kpi.response.outcome === 'ok' ? m('cycleTimePopulationCount', { count: formatNumber(kpi.response.data!.count, lang) }) : m('cycleTimePopulationUnavailable') })}
+            subtitle={m('cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation', { predicate: tailMode === 'all' ? m('cycleTimePredicateAll') : `≥ ${tailMode.toUpperCase()}`, population: kpi.response === null ? m('cycleTimePopulationLoading') : kpiData !== undefined ? m('cycleTimePopulationCount', { count: formatNumber(kpiData.count, lang) }) : m('cycleTimePopulationUnavailable') })}
             ariaLabel={m('cycleTimeDrilldownSlowExecutions4')}
             columns={columns}
             getRowId={executionKey}

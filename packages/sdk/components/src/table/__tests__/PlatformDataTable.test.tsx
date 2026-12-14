@@ -73,10 +73,9 @@ it('wraps the mixed trust badge in the table status line', async () => {
   });
   render(<UncontrolledHarness loadPage={loadPage} />);
   const badge = await screen.findByText('로직 버전 혼재');
-  const button = screen.getByRole('button', { name: '데이터 신뢰 · 로직 버전 혼재' });
+  const button = screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정 · 로직 버전 혼재' });
   expect(badge.parentElement).toBe(button);
   expect(button).toHaveClass('max-w-full', 'flex-wrap');
-  expect(button.querySelector('[data-trust-summary-details]')).toHaveClass('flex-wrap');
 });
 
 describe('PlatformDataTable inside a workspace panel', () => {
@@ -1711,7 +1710,7 @@ describe('same-Context refresh keeps rows unfaded (#301)', () => {
     const row = screen.getByText('s0-0').closest('[role="row"]');
     expect(row).not.toBeNull();
     expect(row!.className).not.toContain('opacity-');
-    const refreshing = screen.getByRole('status'); // role="status" is name-from-author; assert its text instead
+    const refreshing = screen.getByText('같은 조건으로 갱신 중');
     expect(refreshing).toBeVisible();
     expect(refreshing).toHaveTextContent('같은 조건으로 갱신 중');
     expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'true');
@@ -1719,6 +1718,25 @@ describe('same-Context refresh keeps rows unfaded (#301)', () => {
     await act(async () => { release(okPage(1)); });
     await waitFor(() => expect(screen.getByRole('table', { name: 'table' })).toHaveAttribute('aria-busy', 'false'));
     expect(screen.getByText('s1-0')).toBeTruthy();
+  });
+
+  it('keeps exactly one live region on the result line while refreshing without nested status role (R4)', async () => {
+    let release!: (r: ApiResponse<PageResult<Row>>) => void;
+    const pending = new Promise<ApiResponse<PageResult<Row>>>(resolve => { release = resolve; });
+    const loadPage = vi.fn(async (q: PageQuery): Promise<ApiResponse<PageResult<Row>>> =>
+      q.page === 0 ? okPage(0) : pending);
+    const view = render(<Harness page={1} sorting={[]} onChange={vi.fn()} loadPage={loadPage} />);
+    await screen.findByText('s0-0');
+
+    view.rerender(<Harness page={2} sorting={[]} onChange={vi.fn()} loadPage={loadPage} />);
+    const statusLine = document.querySelector('[data-table-status-line]')!;
+    const liveRegions = statusLine.querySelectorAll('[aria-live], [role="status"], [role="alert"]');
+    expect(liveRegions).toHaveLength(1);
+    expect(liveRegions[0]).toHaveAttribute('aria-live', 'polite');
+    expect(screen.getByText('같은 조건으로 갱신 중').closest('[aria-live]')).toBe(liveRegions[0]);
+    expect(statusLine.querySelector('[role="status"]')).toBeNull();
+
+    await act(async () => { release(okPage(1)); });
   });
 });
 

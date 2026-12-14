@@ -1,6 +1,6 @@
 import { flattenOf, insert, removePanels, type Share } from '../../dock/engine/edit';
 import { CAP, FULL, rebase, sumWeights } from '../../dock/engine/shares';
-import { isColumn, locate, locatePanel, panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout } from '../../dock/engine/tree';
+import { isColumn, locate, locatePanel, panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, sharedDeclaration, unsizeSharedRows } from './rows';
@@ -49,7 +49,7 @@ function rowShare(id: string, spec: WorkspaceSpec): Share {
   return split && 'below' in split ? { ofBranch: split.below } : { ofBranch: FULL / 2 };
 }
 
-function sharedNode(ids: string[], widths: Record<string, number> | undefined): FreeNode {
+function sharedNode(ids: string[], widths: Record<string, number> | undefined): StackRow['node'] {
   if (ids.length === 1) return singleGroup(ids[0]!);
   const weights = ids.map((id) => widths?.[id] ?? Math.floor(FULL / ids.length));
   return {
@@ -89,7 +89,9 @@ function applySharedArrival(
   });
   const node = sharedNode(ids, memory?.widths);
   const without = old ? removePanels(layout, new Set(existing)).layout : layout;
-  if (!without) return { layout, reserved };
+  // The saved layout can hold nothing but this row's members, and the arriving primary must still be placed.
+  if (!without) return { layout: layout.mode === 'fit' ? { mode: 'fit', root: node }
+    : { mode: 'stack', rows: [{ node, ...(old?.px !== undefined && { px: old.px }) }] }, reserved };
   const index = order.indexOf(declaration);
   const predecessorIds = new Set(order.slice(0, index).flatMap(({ panels }) => [...panels]));
   const beforeOrdinary = spec.below?.length || index > 0;
@@ -178,7 +180,8 @@ export function reconcileStage(
   let layout = removal.layout ?? absentLayout(state.layout, spec.primaryId);
   const marked = state.memory?.marked;
   const oldRecords = state.memory?.departures;
-  let departures = removal.slots.length ? captureDepartures(removal, oldRecords ?? [], marked ?? [], state.layout) : oldRecords;
+  const captureMarks = spec.awayIds ? [...marked ?? [], ...spec.awayIds] : marked ?? [];
+  let departures = removal.slots.length ? captureDepartures(removal, oldRecords ?? [], captureMarks, state.layout) : oldRecords;
   const present = new Set(layout === state.layout ? removal.before : layoutPanelOrder(layout));
   const arrivals = spec.panelIds.filter((id) => !present.has(id) && (id === spec.primaryId || (intentOf(state, id)?.place.at ?? 'free') === 'free'));
   const restored = new Set<string>();
@@ -212,7 +215,10 @@ export function reconcileStage(
     if (marked.includes(id) && !restored.has(id)) fallback.add(id);
   }
   const awaiting = new Set(arrivals.filter((id) => !restored.has(id)));
-  if (!locatePanel(layout, spec.primaryId)) {
+  // A primary that declares a shared row arrives with that row, not as a tab of the first group.
+  const primaryJoinsRow = awaiting.has(spec.primaryId) && !fallback.has(spec.primaryId)
+    && !!spec.sharedRows?.some(row => row.panels.includes(spec.primaryId));
+  if (!primaryJoinsRow && !locatePanel(layout, spec.primaryId)) {
     const first = layoutPanelOrder(layout)[0]!;
     layout = insert(layout, singleGroup(spec.primaryId), { panelId: first, position: 'center' }, half, { tabIndex: 0 }).layout;
     awaiting.delete(spec.primaryId);
@@ -275,8 +281,14 @@ export function reconcileStage(
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
   }
   if (departures?.length && (removal.layout !== state.layout || arrivals.length)) {
+    // A newly declared shared row can fill the step while a saved standalone row is away.
+    const withoutNewSharedRows = arrivedShared.size && layout.mode === 'stack' ? { ...layout,
+      rows: layout.rows.filter(({ node }) => !panelOrder(node).every(id => arrivedShared.has(id))),
+    } : layout;
     // A return in this transition frees a slot before the oldest still-away entry can be evicted.
-    const kept = departures.filter(record => !present.has(record.panelId) && !arrivals.includes(record.panelId) && matchesPlacement(layout, record));
+    const kept = departures.filter(record => !present.has(record.panelId) && !arrivals.includes(record.panelId)
+      && (matchesPlacement(layout, record) || (spec.awayIds?.has(record.panelId) && record.slot.rowsAfter && withoutNewSharedRows !== layout
+        && matchesPlacement(withoutNewSharedRows, record))));
     if (kept.length > departureLimit) {
       const historical = kept.filter(({ slot }) => !flattenOf(slot)).slice(-departureLimit);
       const remaining = departureLimit - historical.length;

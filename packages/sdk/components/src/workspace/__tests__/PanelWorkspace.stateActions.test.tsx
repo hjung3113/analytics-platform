@@ -159,9 +159,7 @@ const STATE_ACTION_TABLE: Record<PanelState, Record<Action, Expected>> = {
     clickTabOrChip:    { kind: 'effect', next: 'collapsedLeft', localState: 'unmounted', focusEdge: 'left' },
     clickBody:         { kind: 'effect', next: 'peekedLeft',    localState: 'preserved', bodyClicked: true },
     contextDelivery:   { kind: 'effect', next: 'peekedLeft',    localState: 'preserved', contextDelivered: 'immediate' },
-    // Suspected defect: pointerdown on the selection chip in the context bar triggers outside-click dismissal before drag starts,
-    // even though the same panel's ⋯ menu offers and delivers «분석 선택 붙잡기» while keeping peek open.
-    selectionDrop:     { kind: 'effect', next: 'collapsedLeft', localState: 'unmounted', selectionDelivered: false, focusEdge: 'left' },
+    selectionDrop:     { kind: 'effect', next: 'peekedLeft',    localState: 'preserved', selectionDelivered: true },
     selectionMenuHold: { kind: 'effect', next: 'peekedLeft',    localState: 'preserved', selectionDelivered: true },
     collapse:          { kind: 'effect', next: 'collapsedLeft', localState: 'unmounted', focusEdge: 'left' },
     expand:            { kind: 'effect', next: 'dockedActive',  localState: 'preserved' },
@@ -172,9 +170,7 @@ const STATE_ACTION_TABLE: Record<PanelState, Record<Action, Expected>> = {
     clickTabOrChip:    { kind: 'effect', next: 'collapsedTop', localState: 'unmounted', focusEdge: 'top' },
     clickBody:         { kind: 'effect', next: 'peekedTop',    localState: 'preserved', bodyClicked: true },
     contextDelivery:   { kind: 'effect', next: 'peekedTop',    localState: 'preserved', contextDelivered: 'immediate' },
-    // Suspected defect: pointerdown on the selection chip in the context bar triggers outside-click dismissal before drag starts,
-    // even though the same panel's ⋯ menu offers and delivers «분석 선택 붙잡기» while keeping peek open.
-    selectionDrop:     { kind: 'effect', next: 'collapsedTop', localState: 'unmounted', selectionDelivered: false, focusEdge: 'top' },
+    selectionDrop:     { kind: 'effect', next: 'peekedTop',     localState: 'preserved', selectionDelivered: true },
     selectionMenuHold: { kind: 'effect', next: 'peekedTop',    localState: 'preserved', selectionDelivered: true },
     collapse:          { kind: 'effect', next: 'collapsedTop', localState: 'unmounted', focusEdge: 'top' },
     expand:            { kind: 'effect', next: 'dockedActive', localState: 'preserved' },
@@ -362,8 +358,8 @@ const queryEdgeChip = (id: string, edge?: 'left' | 'top') => document.querySelec
 );
 const queryDraftInput = () => queryBody(SUBJECT_ID)?.querySelector<HTMLInputElement>(`input[aria-label="${DRAFT_INPUT_LABEL}"]`) ?? null;
 
-function dispatchPointer(target: Window | Element, type: string, x: number) {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: DRAG_Y });
+function dispatchPointer(target: Window | Element, type: string, x: number, button = 0) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button, clientX: x, clientY: DRAG_Y });
   fireEvent(target, Object.assign(event, { pointerId: 1, isPrimary: true }));
 }
 
@@ -790,5 +786,142 @@ describe('PanelWorkspace state × action contract table (#4032)', () => {
       observer.resize(WIDE_WIDTH, WIDE_HEIGHT);
       await assertState('dockedActive');
     }
+  });
+});
+
+describe('PanelWorkspace peek and selection chip press (#4077)', () => {
+  const peekEdges = [
+    { state: 'peekedLeft' as const, collapsed: 'collapsedLeft' as const, edge: 'left' as const },
+    { state: 'peekedTop' as const, collapsed: 'collapsedTop' as const, edge: 'top' as const },
+  ];
+
+  it.each(peekEdges)('keeps $state open on a plain click on the draggable selection chip and closes editor before peek on Escape', async ({ state, collapsed, edge }) => {
+    const ctx = await mountInState(state);
+    const mountsBefore = ctx.mounts();
+    const chip = screen.getByRole('region', { name: 'Selection bar' }).querySelector<HTMLButtonElement>('[data-analysis-chip-edit="equipment"]')!;
+    expect(chip).toHaveClass('cursor-grab');
+
+    await ctx.user.click(chip);
+    await assertState(state);
+    expect(ctx.mounts()).toBe(mountsBefore);
+    expect(queryDraftInput()?.value).toBe(DRAFT_VALUE);
+    expect(ctx.onDrop).not.toHaveBeenCalled();
+
+    const editor = await screen.findByRole('dialog', { name: 'equipment E1' });
+    await waitFor(() => expect(editor.contains(document.activeElement)).toBe(true));
+
+    await ctx.user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'equipment E1' })).toBeNull());
+    await assertState(state);
+    await waitFor(() => expect(chip).toHaveFocus());
+
+    await ctx.user.keyboard('{Escape}');
+    await assertState(collapsed);
+    await waitFor(() => expect(queryEdgeChip(SUBJECT_ID, edge)).toHaveFocus());
+  });
+
+  it.each(peekEdges)('dismisses $state when pressing the draggable selection chip with a button startGesture refuses', async ({ state, collapsed, edge }) => {
+    const ctx = await mountInState(state);
+    const chip = screen.getByRole('region', { name: 'Selection bar' }).querySelector<HTMLButtonElement>('[data-analysis-chip-edit="equipment"]')!;
+    expect(chip).toHaveClass('cursor-grab');
+
+    dispatchPointer(chip, 'pointerdown', DRAG_START_X, 2);
+    await assertState(collapsed);
+    dispatchPointer(window, 'pointerup', DRAG_START_X, 2);
+    await waitFor(() => expect(queryEdgeChip(SUBJECT_ID, edge)).toHaveFocus());
+    expect(screen.queryByRole('dialog', { name: 'equipment E1' })).toBeNull();
+    expect(ctx.onDrop).not.toHaveBeenCalled();
+  });
+
+  it.each(peekEdges)('dismisses $state when pressing elsewhere in the context bar', async ({ state, collapsed, edge }) => {
+    const ctx = await mountInState(state);
+    await ctx.user.click(screen.getByRole('region', { name: 'Selection bar' }));
+    await assertState(collapsed);
+    await waitFor(() => expect(queryEdgeChip(SUBJECT_ID, edge)).toHaveFocus());
+
+    await ctx.user.click(queryEdgeChip(SUBJECT_ID, edge)!);
+    await assertState(state);
+    await ctx.user.click(within(screen.getByRole('region', { name: 'Selection bar' })).getByRole('button', { name: '모두 지우기' }));
+    await assertState(collapsed);
+    await waitFor(() => expect(queryEdgeChip(SUBJECT_ID, edge)).toHaveFocus());
+  });
+
+  it('dismisses an outer workspace peek when pressing a nested workspace’s draggable selection chip', async () => {
+    const nestedRegistry = createRegistry({
+      spaces: [testSpace()],
+      groups: [{ id: groupId('analysis'), space: spaceId('mars'), label: label('Analysis'), icon: House }],
+      menus: [{
+        id: 'home', group: groupId('analysis'), primary: true, path: '/', icon: House,
+        label: label('Home'), description: label(''), permission: 'platform:view', requiresScope: false,
+        context: { ...noContext, time: 'apply' }, pageType: 'analysis', query: { mode: 'live' }, features: NO_FEATURES,
+        pageKeys: ['equipment', 'nestedEquipment'], repeatedPageKeys: ['equipment', 'nestedEquipment'], contextResetKeys: ['equipment', 'nestedEquipment'],
+        panels: [
+          {
+            id: 'trend', title: label('추세'), grain: 'run', queryInputs: {}, displayInputs: {}, endpoints: [],
+            outputs: [{ key: 'equipment', action: 'select', selection: { dimension: 'equipment', shape: 'set' } }],
+          },
+          {
+            id: 'nested-source', title: label('중첩 소스'), grain: 'run', queryInputs: {}, displayInputs: {}, endpoints: [],
+            outputs: [{ key: 'nestedEquipment', action: 'select', selection: { dimension: 'equipment', shape: 'set' } }],
+          },
+        ],
+      }],
+    });
+    window.history.replaceState(null, '', `/?v=1&from=${INITIAL_FROM}&to=${INITIAL_TO}&equipment=E1&nestedEquipment=E2`);
+    seedStateCommands([{ type: 'collapse', panelId: SUBJECT_ID, edge: 'left' }]);
+    const outerDrop = vi.fn();
+    const nestedDrop = vi.fn();
+    const nestedPresets = [{ id: 'nested', label: label('중첩'), layout: group(['nested-source', 'nested-target']) }];
+    const nestedPanels: PanelWorkspacePanel[] = [
+      { id: 'nested-source', title: label('중첩 소스'), primary: true, render: () => <div>중첩 소스 본문</div> },
+      { id: 'nested-target', title: label('중첩 대상'), analysisSelectionDrop: { onDrop: nestedDrop }, render: () => <div>중첩 대상 본문</div> },
+    ];
+    const outerPanels: PanelWorkspacePanel[] = [
+      {
+        id: 'trend',
+        title: label('추세'),
+        primary: true,
+        render: () => (
+          <PanelWorkspace
+            panels={nestedPanels}
+            presets={nestedPresets}
+            initialPreset="nested"
+            initialMode="fit"
+            persistKey="nested-child"
+            label={label('중첩 작업 영역')}
+          />
+        ),
+      },
+      { id: SUBJECT_ID, title: label(SUBJECT_TITLE), analysisSelectionDrop: { onDrop: outerDrop }, render: () => <div>바깥 대상 본문</div> },
+      { id: 'detail', title: label('상세'), render: () => <div>상세 본문</div> },
+    ];
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
+    render(
+      <I18nProvider>
+        <PlatformProvider registry={nestedRegistry} adapter={adapter}>
+          <NextAnalysisBridge>
+            <section aria-label="Selection bar"><AnalysisSelectionChipZone /></section>
+            <PanelWorkspace
+              panels={outerPanels}
+              presets={PRESETS}
+              initialPreset="balanced"
+              initialMode="fit"
+              persistKey={PERSIST_KEY}
+              label={label('바깥 작업 영역')}
+            />
+          </NextAnalysisBridge>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(queryEdgeChip(SUBJECT_ID, 'left')).not.toBeNull());
+    await user.click(queryEdgeChip(SUBJECT_ID, 'left')!);
+    await waitFor(() => expect(queryFloating(SUBJECT_ID)).not.toBeNull());
+
+    const nestedChip = screen.getByRole('region', { name: 'Selection bar' }).querySelector<HTMLButtonElement>('[data-analysis-chip-edit="nestedEquipment"]')!;
+    expect(nestedChip).toHaveClass('cursor-grab');
+    dispatchPointer(nestedChip, 'pointerdown', DRAG_START_X);
+    await waitFor(() => expect(queryFloating(SUBJECT_ID)).toBeNull());
+    dispatchPointer(window, 'pointerup', DRAG_START_X);
+    expect(outerDrop).not.toHaveBeenCalled();
   });
 });

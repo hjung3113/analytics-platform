@@ -1,13 +1,14 @@
 import { useContext, useState, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Button, cn, InfoTip } from '@ap/ui';
-import { formatMetricVersion } from '@ap/contracts';
+import { formatMetricVersion, type Assessment } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { ChartChrome, ChartChromeOptions } from './chartChrome';
 import type { AnalysisChartFrameProps } from './AnalysisChartFrame';
 import { chartTrustText, sameTrustFooter, type ChartTrust } from '../state/trustFormat';
-import { DeclaredQueryPanelContext } from '../workspace/panelContext';
+import { DataTrustIndicatorContent } from '../state/DataTrustIndicator';
+import { DeclaredQueryPanelContext, QueryPanelTrustContext } from '../workspace/panelContext';
 
 /** Internal frame fragments: preserve the time-series frame's element tree. */
 export function AnalysisChartPart({ enabled, body, bounded, children }: { enabled: boolean; body?: boolean; bounded?: boolean; children: ReactNode }) {
@@ -60,18 +61,26 @@ export function ChartHeading({ titleId, title, description, gestureHint, descrip
   </div>;
 }
 
-export function ChartTrustFooter({ trust: input, metricVersion, singleLine }: { trust?: ChartTrust; metricVersion?: string; singleLine?: boolean }) {
+export function ChartTrustFooter({ trust: input, assessments, metricVersion, singleLine }: { trust?: ChartTrust; assessments?: Assessment[]; metricVersion?: string; singleLine?: boolean }) {
   const { t, lang } = useI18n();
   const declared = useContext(DeclaredQueryPanelContext);
-  const trust = chartTrustText(input, lang);
-  const panelTrust = declared?.trust ?? null;
-  // Drop only the duplicate source line. A different Trust, or a panel with no result yet, keeps the chart's own line.
-  const sourceTrust = trust != null && panelTrust != null && sameTrustFooter(trust, panelTrust) ? undefined : trust;
+  const queryPanelTrust = useContext(QueryPanelTrustContext);
+  const trustText = chartTrustText(input, lang);
+  const panelText = queryPanelTrust?.text ?? declared?.trust;
+  const contractsTrust = input && 'updatedAt' in input ? input : input?.trust ?? null;
+  const matchingResult = !queryPanelTrust || (
+    (!contractsTrust || contractsTrust === queryPanelTrust.trust)
+    && (!assessments || assessments === queryPanelTrust.assessments)
+  );
+  const duplicate = matchingResult && trustText != null && panelText != null && sameTrustFooter(trustText, panelText);
+  const showTrust = !duplicate && input != null;
   // singleLine: each item stays whole and a narrow pane wraps between items, never a sideways scroll.
   const item = singleLine ? 'whitespace-nowrap' : undefined;
-  return (sourceTrust || metricVersion) && <footer className={cn('shrink-0 border-t border-border-subtle px-4 py-2 t-caption tabular')}>
-    {sourceTrust && <><span className={item}>{t('source')}: <span className="t-mono">{sourceTrust.source}</span></span> · <span className={item}>{t('updated')}: {sourceTrust.updated}</span> · <span className={item}>{t('coverage')}: {sourceTrust.coverage}</span></>}
-    {metricVersion && <>{sourceTrust && ' · '}<span className={item}>{t('metricVersion')} {formatMetricVersion(metricVersion)}</span></>}
+  if (!showTrust && !metricVersion) return null;
+  const footerDetails = input && !('updatedAt' in input) ? input : undefined;
+  return <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle px-4 py-1 t-caption tabular">
+    {showTrust && <DataTrustIndicatorContent trust={contractsTrust} assessments={assessments} footerDetails={footerDetails} wrap className="min-h-6" />}
+    {metricVersion && <span className={item}>{t('metricVersion')} {formatMetricVersion(metricVersion)}</span>}
   </footer>;
 }
 

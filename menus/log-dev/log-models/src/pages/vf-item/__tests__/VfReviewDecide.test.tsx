@@ -843,11 +843,11 @@ describe('VF item decisions — review 4 (#3426 part b: generation action slot, 
     fillAndSave('확인', '닫히기 직전');
     await waitFor(() => expect(vfRead.mock.calls.length).toBeGreaterThan(before));
     await waitFor(() => expect(drawer().queryByRole('button', { name: '결정 기록' })).toBeNull());
-    expect(drawer().getByText('종료된 Round의 항목은 결정할 수 없습니다.')).toBeVisible();
+    expect(drawer().getByText('종료된 차수의 항목은 결정할 수 없습니다.')).toBeVisible();
     expect(drawer().queryByRole('button', { name: '결정 바꾸기' })).toBeNull();
     expect(drawer().queryByRole('radio')).toBeNull();
     rerender();
-    expect(drawer().getByText('종료된 Round의 항목은 결정할 수 없습니다.')).toBeVisible();
+    expect(drawer().getByText('종료된 차수의 항목은 결정할 수 없습니다.')).toBeVisible();
     expect(drawer().queryByRole('button', { name: '결정 기록' })).toBeNull();
   });
 });

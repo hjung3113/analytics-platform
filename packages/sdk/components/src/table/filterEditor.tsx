@@ -3,10 +3,10 @@
  * a value control per kind, 지우기 / 적용. The draft lives here; 적용/Enter applies one condition, Esc/outside discards (the popover
  * unmounts the editor). `+ 필터`, a chip body, a pinned button and a header funnel all open this same component.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { betweenOrdered, FILTER_OPS_BY_KIND, type ColumnFilter, type ColumnFilterOp, type ColumnFilterSpec, type Text } from '@ap/contracts';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { betweenOrdered, calendarPeriod, FILTER_OPS_BY_KIND, instantEpochMs, type CalendarPeriodPreset, type ColumnFilter, type ColumnFilterOp, type ColumnFilterSpec, type Text } from '@ap/contracts';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
-import { Button, Checkbox, Input, Label, PopoverContent, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
+import { Button, Checkbox, cn, Input, Label, PopoverContent, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { OutcomeContent, OutcomeView } from '../StateView';
 import { addDays, inclusiveDay, type FilterLimit } from './columnFilters';
@@ -49,6 +49,8 @@ function toLocalInput(iso: string | undefined, entry: InstantEntry | undefined):
 /** A browser drops `:00` seconds from a `datetime-local` value, so compare without it. */
 const trimSeconds = (text: string): string => text.replace(/\.000$/, '').replace(/(T\d{2}:\d{2}):00$/, '$1');
 const sameLocal = (a: string, b: string): boolean => trimSeconds(a) === trimSeconds(b);
+
+const sameInstant = (a: string | undefined, b: string | undefined): boolean => a !== undefined && b !== undefined && instantEpochMs(a) === instantEpochMs(b);
 
 const ZONE_ISSUES: Record<LocalFieldFailure, Text> = {
   format: COMPONENTS_MESSAGES.tableFilterZoneFormat,
@@ -136,7 +138,26 @@ const LIMIT_TEXT: Record<FilterLimit, Text> = {
   'too-many-values': COMPONENTS_MESSAGES.tableFilterLimitValues,
   'too-long': COMPONENTS_MESSAGES.tableFilterLimitLong,
 };
+const PRESET_LABEL_KEY: Record<CalendarPeriodPreset, 'tableFilterPresetToday' | 'tableFilterPresetYesterday' | 'tableFilterPresetLast7Days' | 'tableFilterPresetLastWeek' | 'tableFilterPresetLastMonth'> = {
+  today: 'tableFilterPresetToday',
+  yesterday: 'tableFilterPresetYesterday',
+  last7Days: 'tableFilterPresetLast7Days',
+  lastWeek: 'tableFilterPresetLastWeek',
+  lastMonth: 'tableFilterPresetLastMonth',
+};
 const SEARCH_FROM = 6;
+
+function instantPresetRange(preset: CalendarPeriodPreset, nowMs: number, entry: InstantEntry | undefined): { from: string; to: string } | null {
+  const zone = strictZone(entry) ?? browserZone();
+  const now = new Date(nowMs);
+  if (!Number.isFinite(now.getTime())) return null;
+  const field = instantToLocalField(now.toISOString(), zone);
+  if (!field) return null;
+  const range = calendarPeriod(field.replace(' ', 'T'), preset);
+  if (!range) return null;
+  const formatBound = (wall: string) => (withSeconds(entry) ? wall : wall.slice(0, 16));
+  return { from: formatBound(range.from), to: formatBound(range.to) };
+}
 
 /** The form for one field's editor (labelled by `titleId`, the caller's dialog name): `onApply(null)` clears the condition. The caller closes its popover after `onApply`. */
 export function FilterEditorForm({ field, active, lang, onApply, titleId, limit, check }: {
@@ -150,6 +171,12 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   const m = useMessages(COMPONENTS_MESSAGES);
   const { spec } = field;
   const [draft, setDraft] = useState<Draft>(() => initialDraft(spec, active, field.entry));
+  const [openedAt] = useState(() => Date.now());
+  const presets = field.entry?.presets;
+  const presetRanges = useMemo(() => presets?.map(preset => {
+    const range = instantPresetRange(preset, openedAt, field.entry);
+    return { preset, range, instants: range && { from: fromLocalInput(range.from, undefined, field.entry).value, to: fromLocalInput(range.to, undefined, field.entry).value } };
+  }), [presets, openedAt, field.entry]);
   const [query, setQuery] = useState('');
   const [refused, setRefused] = useState<FilterLimit | null>(null);
   const ime = useImeEnterGuard();
@@ -166,8 +193,9 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   const choices = draft.op === 'equals' ? field.choices : undefined;
   const single = !!choices || (spec.kind === 'enum' && spec.multiple === false);
   const choiceOptions = choices?.options ?? (spec.kind === 'enum' ? spec.options : []);
-  const unlisted = choices?.fallbackLabel && draft.a && !choiceOptions.some(option => option.value === draft.a);
-  const available = unlisted ? [...choiceOptions, { value: draft.a, label: choices.fallbackLabel! }] : choiceOptions;
+  const fallbackLabel = choices?.fallbackLabel;
+  const unlisted = fallbackLabel && draft.a && !choiceOptions.some(option => option.value === draft.a);
+  const available = unlisted ? [...choiceOptions, { value: draft.a, label: fallbackLabel }] : choiceOptions;
   const word = (op: ColumnFilterOp) => FILTER_OP_LABELS[op][lang];
 
   let value: ReactNode = null;
@@ -189,18 +217,43 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
     } else if (spec.kind === 'date' && (draft.op === 'before' || draft.op === 'after')) {
       value = <Input data-editor-focus type="date" aria-label={m('tableFilterDate')} value={draft.a} onChange={e => patch({ a: e.target.value })} />;
     } else if (spec.kind === 'date') {
-      value = <div className="space-y-1">
-        <Label htmlFor={`${baseId}-a`}>{m('tableFilterDateFrom')}</Label>
-        <Input data-editor-focus id={`${baseId}-a`} type="date" value={draft.a} onChange={e => patch({ a: e.target.value })} />
-        <Label htmlFor={`${baseId}-b`}>{m('tableFilterDateTo')}</Label>
-        <Input id={`${baseId}-b`} type="date" value={draft.b} onChange={e => patch({ b: e.target.value })} />
+      value = <div className="space-y-4">
+        <div className="space-y-2">
+          <Label htmlFor={`${baseId}-a`}>{m('tableFilterDateFrom')}</Label>
+          <Input data-editor-focus id={`${baseId}-a`} type="date" value={draft.a} onChange={e => patch({ a: e.target.value })} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${baseId}-b`}>{m('tableFilterDateTo')}</Label>
+          <Input id={`${baseId}-b`} type="date" value={draft.b} onChange={e => patch({ b: e.target.value })} />
+        </div>
       </div>;
     } else if (spec.kind === 'instant') {
-      value = <div className="space-y-1">
-        <Label htmlFor={`${baseId}-a`}>{m('tableFilterInstantFrom')}</Label>
-        <Input data-editor-focus id={`${baseId}-a`} type="datetime-local" step={withSeconds(field.entry) ? 1 : undefined} value={draft.a} onChange={e => patch({ a: e.target.value })} />
-        <Label htmlFor={`${baseId}-b`}>{m('tableFilterInstantTo')}</Label>
-        <Input id={`${baseId}-b`} type="datetime-local" step={withSeconds(field.entry) ? 1 : undefined} value={draft.b} onChange={e => patch({ b: e.target.value })} />
+      value = <div className="space-y-4">
+        {presetRanges && presetRanges.length > 0 && <div role="group" aria-label={m('tableFilterInstantPresets')} className="flex flex-wrap gap-1 break-keep">
+          {presetRanges.map(({ preset, range, instants }) => {
+            // Compare what 적용 would send: an untouched bound keeps milliseconds the field does not show.
+            const pressed = filter?.op === 'between' && instants !== null
+              && sameInstant((filter.value as { from?: string }).from, instants.from)
+              && sameInstant((filter.value as { to?: string }).to, instants.to);
+            return <Button
+              key={preset}
+              type="button"
+              size="toolbar"
+              variant="toggle"
+              aria-pressed={pressed}
+              disabled={range === null}
+              onClick={() => { if (range) patch({ a: range.from, b: range.to, keep: undefined }); }}
+            >{m(PRESET_LABEL_KEY[preset])}</Button>;
+          })}
+        </div>}
+        <div className="space-y-2">
+          <Label htmlFor={`${baseId}-a`}>{m('tableFilterInstantFrom')}</Label>
+          <Input data-editor-focus id={`${baseId}-a`} type="datetime-local" step={withSeconds(field.entry) ? 1 : undefined} value={draft.a} onChange={e => patch({ a: e.target.value })} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${baseId}-b`}>{m('tableFilterInstantTo')}</Label>
+          <Input id={`${baseId}-b`} type="datetime-local" step={withSeconds(field.entry) ? 1 : undefined} value={draft.b} onChange={e => patch({ b: e.target.value })} />
+        </div>
       </div>;
     } else {
       const needle = query.trim().toLowerCase();
@@ -260,12 +313,16 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   </form>;
 }
 
+export function hasInstantPresets(field: ResolvedFilterField): boolean {
+  return field.spec.kind === 'instant' && Boolean(field.entry?.presets?.length);
+}
+
 /** The popover surface of an editor opened directly (chip, pinned button, header funnel). */
 export function FilterEditorContent({ field, active, lang, onApply, limit, check, align = 'start' }: {
   field: ResolvedFilterField; active: ColumnFilter | undefined; lang: Lang; onApply: (next: ColumnFilter | null) => void; limit?: (next: ColumnFilter) => FilterLimit | null; check?: (next: ColumnFilter) => Text | null; align?: 'start' | 'end';
 }) {
   const titleId = useId();
-  return <PopoverContent align={align} className="w-80" aria-labelledby={titleId}>
+  return <PopoverContent align={align} className={cn('w-80', hasInstantPresets(field) && 'w-96 max-w-(--radix-popover-content-available-width)')} aria-labelledby={titleId}>
     <FilterEditorForm field={field} active={active} lang={lang} onApply={onApply} titleId={titleId} limit={limit} check={check} />
   </PopoverContent>;
 }

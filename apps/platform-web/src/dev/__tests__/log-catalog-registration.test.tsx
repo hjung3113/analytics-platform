@@ -8,11 +8,12 @@ import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { AppShell } from '@ap/shell';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { resetCatalog } from '@ap/menu-log-knowledge/mock';
-import { PROJECT_ID, resetLifecycle } from '@ap/menu-log-models/mock';
+import { PROJECT_ID, ROUND_ID, resetLifecycle } from '@ap/menu-log-models/mock';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { createAssembly, MOCK_ACTIONS, MOCK_ENDPOINTS } from '../mock-assembly';
 import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
+import { stubCompactTableGeometry } from '../../__tests__/dev/test-support';
 
 function Route({ shell = false }: { shell?: boolean }) {
   const { route } = usePlatform();
@@ -31,6 +32,7 @@ const modelName = 'Synthetic continuation model';
 const query = (endpoint: string, params: Record<string, unknown>) => adapter.menuQuery({ endpoint, params, context: {} });
 let previousRole: ReturnType<typeof getRole>;
 let savedViews: SavedViewStore;
+let restoreGeometry: () => void;
 
 beforeAll(async () => {
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
@@ -42,11 +44,13 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  restoreGeometry = stubCompactTableGeometry(1200);
   previousRole = getRole();
   setRole('admin');
 });
 afterEach(() => {
   cleanup();
+  restoreGeometry();
   vi.unstubAllGlobals();
   localStorage.clear();
   resetLifecycle();
@@ -185,21 +189,49 @@ it('announces a denied continuation, reloads the saved model and returns Back to
 
 const searchLabel = '모델 코드 또는 이름';
 
-it('offers a visible search label in both pickers and opens the upload workspace at Logs', async () => {
+it.each([false, true])('opens the Round view the viewer can use (can decide Gate: %s)', async canGate => {
+  const gateRight = menuPermission('lifecycle:gate-decide');
+  open('/log-dev/log-start-board?v=1', canGate ? [gateRight] : []);
+  const row = within(await screen.findByRole('row', { name: /ETCH-300/ }));
+  if (!canGate) {
+    expect(row.queryByRole('link', { name: 'Gate 근거' })).toBeNull();
+    expect(row.getByText(/Gate 결정 권한이 없습니다/)).toBeVisible();
+  }
+  fireEvent.click(row.getByRole('link', { name: canGate ? 'Gate 근거' : '차수 결과' }));
+  expect(await screen.findByRole('heading', { name: 'ETCH-300 · 3차' })).toBeVisible();
+  expect(location.pathname).toBe(`/log-dev/log-model-round/${PROJECT_ID}/${ROUND_ID}`);
+  if (canGate) {
+    expect(await screen.findByRole('dialog', { name: 'Gate 결정' })).toBeVisible();
+  } else {
+    expect(await screen.findByRole('table', { name: /^규칙 결과$/ })).toBeVisible();
+    expect(screen.queryByRole('dialog', { name: 'Gate 결정' })).toBeNull();
+  }
+});
+
+it('opens the exact development project at the Logs step from its list action', async () => {
+  const closed = await adapter.menuAction({
+    action: 'logLifecycle.roundClose', input: { id: ROUND_ID }, context: {}, expectedVersion: '1', idempotencyKey: crypto.randomUUID(),
+  });
+  expect(closed.outcome).toBe('ok');
   open('/log-dev/log-start-board?v=1');
-  fireEvent.click(await screen.findByRole('button', { name: '받은 로그 올리기' }));
-  expect(await screen.findByText(searchLabel, { selector: 'label' })).toBeVisible();
-  expect(screen.getByRole('searchbox', { name: searchLabel })).toBeVisible();
-  const choice = await screen.findByRole('link', { name: /ETCH-300/ });
-  fireEvent.click(choice);
-  expect(await screen.findByRole('button', { name: /차 로그/, pressed: true })).toBeVisible();
-  expect(window.location.pathname).toBe(`/log-dev/log-model-project/${PROJECT_ID}`);
-  cleanup();
+  const row = within(await screen.findByRole('row', { name: /ETCH-300/ }));
+  fireEvent.click(row.getByRole('link', { name: '다음 로그 올리기' }));
+  expect(await screen.findByRole('button', { name: '로그', pressed: true })).toBeVisible();
+  expect(location.pathname).toBe(`/log-dev/log-model-project/${PROJECT_ID}`);
+  expect(new URLSearchParams(location.search).get('stage')).toBe('logs');
+});
+
+it('opens the existing-model picker and the new-model drawer from the two header actions', async () => {
   open('/log-dev/log-start-board?v=1');
-  fireEvent.click(screen.getByRole('link', { name: '새 모델 등록·검증 시작' }));
+  fireEvent.click(await screen.findByRole('link', { name: '기존 모델로 시작' }));
   await screen.findByRole('heading', { name: '개발 건 등록' });
   expect(await screen.findByText(searchLabel, { selector: 'label' })).toBeVisible();
   expect(screen.getByRole('searchbox', { name: searchLabel })).toBeVisible();
+  cleanup();
+  open('/log-dev/log-start-board?v=1');
+  fireEvent.click(await screen.findByRole('link', { name: '새 모델 등록' }));
+  expect(await screen.findByRole('heading', { name: '모델 등록' })).toBeVisible();
+  expect(new URLSearchParams(location.search).get('focus')).toBe('new-project-model');
 });
 
 it('distinguishes a matching open project from a search with no models', async () => {
@@ -229,20 +261,18 @@ it('keeps old route aliases and canonical destinations distinct from the board',
 });
 
 it.each([
-  { shape: 'full rights', permissions: ['lifecycle:project-manage', 'lifecycle:round-manage', 'lifecycle:item-decide', 'knowledge:catalog-manage'].map(menuPermission), allowed: [true, true, true] },
-  { shape: 'registrant only', permissions: ['lifecycle:project-manage'].map(menuPermission), allowed: [true, false, false] },
-  { shape: 'no action rights', permissions: [], allowed: [false, false, false] },
-])('renders all three actions with local reasons for $shape', async ({ permissions, allowed }) => {
+  { shape: 'full rights', permissions: ['lifecycle:project-manage', 'lifecycle:round-manage', 'lifecycle:item-decide', 'knowledge:catalog-manage'].map(menuPermission), existing: true, create: true },
+  { shape: 'registrant only', permissions: ['lifecycle:project-manage'].map(menuPermission), existing: true, create: false },
+  { shape: 'no action rights', permissions: [], existing: false, create: false },
+])('offers the available header paths for $shape', async ({ permissions, existing, create }) => {
   open('/log-dev/log-start-board?v=1', permissions);
-  await screen.findByRole('heading', { name: '작업 시작판' });
-  for (const [index, name] of ['새 모델 등록·검증 시작', '받은 로그 올리기', '내가 검수할 것'].entries()) {
-    if (allowed[index] && name !== '받은 로그 올리기') expect(screen.getByRole('link', { name })).toBeVisible();
-    else if (allowed[index]) expect(screen.getByRole('button', { name })).toBeEnabled();
-    else {
-      const button = screen.getByRole('button', { name });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAccessibleDescription(/권한/);
-    }
+  await screen.findByRole('heading', { name: '개발 작업' });
+  expect(screen.getByRole('link', { name: existing ? '기존 모델로 시작' : '모델 목록 보기' })).toBeVisible();
+  if (create) expect(screen.getByRole('link', { name: '새 모델 등록' })).toBeVisible();
+  else {
+    expect(screen.queryByRole('link', { name: '새 모델 등록' })).toBeNull();
+    expect(screen.getByText(existing ? '카탈로그 모델 추가, 차수 관리, 로그 검증 항목 결정 권한이 없습니다.'
+      : /개발 건 등록·로그 업로드·검수 권한이 없습니다/)).toBeVisible();
   }
 });
 
@@ -251,12 +281,12 @@ it('opens the board and the first queue from the rail while keeping personal rev
   open('/log-dev/log-rules?v=1', undefined, { shell: true });
   const sections = within(await screen.findByRole('group', { name: '시스템 섹션' }));
   const primary = () => within(screen.getByRole('navigation', { name: '주 메뉴' }));
-  const personal = '내 로그 검증 대기';
+  const personal = '검수 대기';
   expect(sections.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
     '로그 개발 프로세스', '대기열', '기준', '지식 허브', '로그 분석',
   ]);
   fireEvent.click(sections.getByRole('button', { name: '로그 개발 프로세스' }));
-  expect(await screen.findByRole('button', { name: '받은 로그 올리기' })).toBeVisible();
+  expect(await screen.findByRole('link', { name: '기존 모델로 시작' })).toBeVisible();
   expect(location.pathname).toBe('/log-dev/log-start-board');
   expect(primary().queryByRole('link', { name: personal })).toBeNull();
   expect(within(screen.getByRole('region', { name: '즐겨찾기' })).getByRole('link', { name: personal })).toBeVisible();
@@ -266,14 +296,28 @@ it('opens the board and the first queue from the rail while keeping personal rev
   fireEvent.change(search, { target: { value: personal } });
   fireEvent.click(await screen.findByRole('option', { name: new RegExp(personal) }));
   await waitFor(() => expect(location.pathname).toBe('/log-dev/log-my-queue'));
-  expect(primary().queryByRole('link', { name: personal })).toBeNull();
+  expect(primary().getByRole('link', { name: personal })).toBeVisible();
 
+  fireEvent.click(sections.getByRole('button', { name: '기준' }));
+  await waitFor(() => expect(location.pathname).toBe('/log-dev/log-rules'));
   fireEvent.click(sections.getByRole('button', { name: '대기열' }));
-  await waitFor(() => expect(location.pathname).toBe('/log-dev/log-validation-requests'));
-  expect(await primary().findByRole('link', { name: '검증 실행 요청' })).toBeVisible();
-  expect(primary().getByRole('link', { name: '로그 검증 결함 큐' })).toBeVisible();
+  await waitFor(() => expect(location.pathname).toBe('/log-dev/log-my-queue'));
+  expect(await primary().findByRole('link', { name: '검증 요청' })).toBeVisible();
+  expect(primary().getByRole('link', { name: '결함 목록' })).toBeVisible();
   const recent = within(await screen.findByRole('region', { name: '최근 방문' }));
   expect(await recent.findByRole('link', { name: '최근 방문: ' + personal })).toBeVisible();
+});
+
+it.each([
+  { role: 'reviewer', permissions: [menuPermission('lifecycle:item-decide')], menu: 'log-my-queue', links: ['검수 대기', '검증 요청', '결함 목록'] },
+  { role: 'viewer', permissions: [], menu: 'log-validation-requests', links: ['검증 요청', '결함 목록'] },
+])('opens the first available queue and lists its links in order for a $role', async ({ permissions, menu, links }) => {
+  open('/log-dev/log-rules?v=1', permissions, { shell: true });
+  fireEvent.click(await screen.findByRole('button', { name: '대기열' }));
+
+  const primary = within(await screen.findByRole('navigation', { name: '주 메뉴' }));
+  expect.soft(primary.getAllByRole('link').map(link => link.textContent?.trim())).toEqual(links);
+  expect(location.pathname).toBe(`/log-dev/${menu}`);
 });
 
 const missingRegistration = '찾는 모델이 없으면 새로 등록';
@@ -316,12 +360,13 @@ it('offers registration after searching the model hierarchy', async () => {
   expect(await screen.findByRole('link', { name: missingRegistration })).toHaveAttribute('href', expect.stringContaining('register=new'));
 });
 
-it('offers registration after searching the upload picker', async () => {
+it('offers registration after searching the development list', async () => {
   open('/log-dev/log-start-board?v=1');
-  fireEvent.click(await screen.findByRole('button', { name: '받은 로그 올리기' }));
-  fireEvent.change(await screen.findByRole('searchbox', { name: searchLabel }), { target: { value: 'SYNTHETIC-NO-MATCH' } });
-  fireEvent.click(screen.getByRole('button', { name: '검색' }));
-  expect(await screen.findByRole('link', { name: missingRegistration })).toHaveAttribute('href', expect.stringContaining('register=new'));
+  const search = await screen.findByRole('searchbox', { name: '모델명 또는 코드 검색' });
+  fireEvent.change(search, { target: { value: 'SYNTHETIC-NO-MATCH' } });
+  fireEvent.submit(search.closest('form')!);
+  expect(await screen.findByText('찾는 모델이 없으면 새로 등록하세요.')).toBeVisible();
+  expect(screen.getByRole('link', { name: '새 모델 등록' })).toHaveAttribute('href', expect.stringContaining('focus=new-project-model'));
 });
 
 async function activateEmptyRegistration(search: HTMLElement) {

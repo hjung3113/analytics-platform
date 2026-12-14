@@ -197,10 +197,11 @@ const RETIRED_MENUS: readonly RetiredMenu[] = (['steps', 'compare', 'overview', 
 
 /** These groups compose menus from independent Log Dev packages. Route identities stay menu-owned. */
 function placeLogDevelopmentMenus(menus: readonly MenuEntry[]): MenuEntry[] {
-  return menus.map(menu => {
+  const placed = menus.map(menu => {
     if (menu.module !== undefined) return menu;
     switch (menu.id) {
       case 'log-my-queue':
+        return { ...menu, group: groupId('logCross'), primary: false, sidebarHidden: false, permission: menuPermission('lifecycle:item-decide'), additionalPermissions: [menu.permission] };
       case 'log-recent-models':
         return { ...menu, group: groupId('logModels'), primary: false };
       case 'log-validation-requests':
@@ -211,9 +212,14 @@ function placeLogDevelopmentMenus(menus: readonly MenuEntry[]): MenuEntry[] {
         return menu;
     }
   });
+  const queueIds = new Set(['log-my-queue', 'log-validation-requests', 'log-defects']);
+  const queues = [...queueIds].map(id => placed.find(menu => menu.id === id) ?? fail(`placeLogDevelopmentMenus: menu "${id}" is not declared`));
+  // The rail opens the first available queue. Leave the other registry positions intact.
+  let nextQueue = 0;
+  return placed.map(menu => queueIds.has(menu.id) ? queues[nextQueue++] : menu);
 }
 
-/** The generator needs the personal-review package's ownership row. The app places both destinations in logModels. */
+/** The generator keeps the personal-review package's ownership row. The app places its destinations in the existing Log Dev groups. */
 const registryGroups = GROUPS.filter(group => group.id !== groupId('logMyWork'));
 
 /** Full declarations for mock fixtures and direct Registry tests. */

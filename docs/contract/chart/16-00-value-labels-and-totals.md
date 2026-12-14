@@ -63,8 +63,10 @@ Description / Metric Version
 Legend
 Plot
 Selection Summary
-Source · Updated · Coverage
+Data Trust
 ```
 
-꼬리말 `Source · Updated · Coverage`는 네 차트 틀(`AnalysisChartFrame`·`AnalysisChart`·`LaneTimeline`·`OrderedIntervalTrack`)의 `trust` prop이 그린다. `trust`는 응답의 `Trust | null`을 그대로 받는다. SDK가 `DataTrustIndicator`와 같은 함수로 글자를 만든다: 갱신은 `formatInstant`로 보는 사람의 시간대에 맞춘 `MM-DD HH:mm`, 커버리지는 `NN.N%`, 커버리지 없음은 「미확인」(en `Not confirmed`), 오프셋 없는 등 잘못된 시각은 「—」. `null`이면 꼬리말을 그리지 않는다. 메뉴는 Trust를 손으로 글자로 바꾸지 않는다. 이미 만든 글자 세 값 `{ source, updated, coverage }`도 그대로 받아 보인다. 응답 Trust가 아닌 합성 견본 표기에만 쓴다.
+차트 꼬리말에는 [Data Trust 버튼](../components/18-data-trust.md)을 둔다. 원천·갱신 시각·커버리지는 상태와 판정 근거와 함께 버튼의 팝오버에서 확인한다. 잠정·로직 버전 혼재 배지는 꼬리말에 표시한다. 패널과 결과가 같으면 패널의 버튼에 모은다.
+
+네 차트 틀(`AnalysisChartFrame`·`AnalysisChart`·`LaneTimeline`·`OrderedIntervalTrack`)에 응답의 `trust`와 `assessments`를 전달한다. `trust`가 `null`이면 차트 신뢰 버튼을 생략한다. 기존 `{ source, updated, coverage }` 문자열은 상세에 그대로 표시한다. 문자열과 응답 Trust를 함께 전달하려면 문자열 객체에 `trust`를 추가한다. 커버리지 없음은 「미확인」, 오프셋이 없는 등 잘못된 시각은 「—」로 표시한다.
 

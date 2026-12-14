@@ -14,8 +14,8 @@ it('registers table and request menus with hidden stable-ID project/Round childr
 
 it('gives every menu an English name of its own, hidden details included (#3690)', () => {
   expect(manifests.map(m => [m.id, m.label.en])).toEqual([
-    ['log-start-board', 'Start board'],
-    ['log-models', 'Model stages'],
+    ['log-start-board', 'Development work'],
+    ['log-models', 'Model list'],
     ['log-model-project', 'Development project detail'],
     ['log-model-round', 'Round detail'],
     ['log-validation-requests', 'Validation requests'],

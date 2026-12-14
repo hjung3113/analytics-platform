@@ -31,7 +31,7 @@ export const MODEL_FILTER_SPECS = {
   },
 } as const satisfies Record<string, CatalogFilterFieldSpec>;
 
-export const MODEL_SORT_IDS = ['code', 'name', 'vendorName', 'active', 'softwareCount', 'stage', 'createdAt', 'updatedAt'] as const;
+export const MODEL_SORT_IDS = ['code', 'name', 'vendorName', 'active', 'softwareCount', 'stage', 'createdAt', 'updatedAt', 'projectActivity'] as const;
 export const MODEL_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters', 'includeClosedProjects'] as const;
 export const PROJECT_PARAM_KEYS = ['projectId'] as const;
 export const EVENT_PARAM_KEYS = ['projectId', 'page', 'pageSize'] as const;

@@ -70,8 +70,9 @@ export type ModuleHost = {
   query?<P, T>(spec: EndpointSpec<P, T>, params: P, signal?: AbortSignal): Promise<ApiResponse<T>>;
   /**
    * Feature `write` (ADR-0054). One server write: the host mints the idempotency key, applies the Scope gate and, on `ok`,
-   * `conflict` or `unknown`, refreshes the queries in `spec.invalidates`. `concurrency: 'version'` needs `expectedVersion`
-   * (a `RangeError` before anything is sent). A second call for the same `spec.id` while one is unsettled returns that call's
+   * `conflict`, `unknown` or a refusal named in `spec.invalidatesOnRefusal`, refreshes the queries in `spec.invalidates`.
+   * `concurrency: 'version'` needs `expectedVersion` (a `RangeError` before anything is sent).
+   * A second call for the same `spec.id` while one is unsettled returns that call's
    * promise. Rejects `AbortError` when the screen is released or the session generation changes before the answer; a sent write is
    * not undone. `error` and `unknown` answers carry `retry()`, which resends the identical request.
    */

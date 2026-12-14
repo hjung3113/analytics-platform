@@ -36,6 +36,16 @@ export function ModelsScreen({ title, emptySearchAction, ...props }: ScreenProps
   const { draft, setDraft, commit } = useCommittedSearchDraft({ committed: q, validate: validSearchDraft, preserveWhitespace: true, write: writeSearch });
   const searchError = !validSearchDraft(draft);
   const searchErrorId = useId();
+  const describeSearchError = useCallback((input: HTMLInputElement | null) => {
+    if (!input) return;
+    if (searchError) {
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', searchErrorId);
+    } else {
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('aria-describedby');
+    }
+  }, [searchError, searchErrorId]);
   const [stage, setStage] = usePageValue(props, 'stage', 'all');
   const [validation, setValidation] = usePageValue(props, 'validation', 'all');
   const [vendorId, setVendorId] = usePageValue(props, 'vendorId', 'all');
@@ -48,11 +58,11 @@ export function ModelsScreen({ title, emptySearchAction, ...props }: ScreenProps
   const registration = q.trim() ? emptySearchAction : undefined;
   return ui.page({ title: title ?? tx(modelsText.title), trust: { reasons: [], completedAt: query.completedAt }, children: <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="log-models">
     <div className="flex min-w-0 flex-wrap items-start gap-3">
-      <form role="search" aria-describedby={searchError ? searchErrorId : undefined} className="min-w-0 max-w-sm flex-1"
+      <form role="search" className="min-w-0 max-w-sm flex-1"
         onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
         onSubmit={event => { event.preventDefault(); commit(); }}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) commit(); }}>
-        <SearchInput size="toolbar" aria-label={tx(modelsText.search)} placeholder={tx(modelsText.search)} clearLabel={tx(sharedText.clear)} value={draft} onValueChange={setDraft} />
+        <SearchInput size="toolbar" aria-label={tx(modelsText.search)} placeholder={tx(modelsText.search)} clearLabel={tx(sharedText.clear)} value={draft} onValueChange={setDraft} inputRef={describeSearchError} />
         {searchError && <p id={searchErrorId} role="alert" className="text-xs text-text-danger-label">{tx(modelsText.searchTooLong(MODEL_SEARCH_MAX_LENGTH))}</p>}
       </form>
       <Disclosure label={tx(modelsText.filters)}>

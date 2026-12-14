@@ -1,0 +1,434 @@
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
+import type { ECharts } from 'echarts/core';
+import { useMessages } from '@ap/kernel';
+import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
+import { COMPONENTS_MESSAGES } from '../messages';
+import { changeRange, RANGE_RELEASE, settleRange, springRange, type RangeGrip, type RangeIndices } from './directRange';
+import type { Selection } from './useChartRange';
+
+export type ChartDirectRangeOptions = {
+  value: Selection | null;
+  onChange: (range: Selection | null, source?: 'drag') => void;
+};
+
+type Rect = { x: number; y: number; width: number; height: number };
+type Geometry = Rect & { first: number; step: number };
+type Drag = {
+  pointer: number; grip: RangeGrip; initial: RangeIndices; visualStart: RangeIndices; anchor: number; startX: number;
+  lastX: number; at: number; velocity: number; moved: boolean; rail: boolean;
+  before: Selection | null; last: Selection | null; emitted: Set<string>;
+};
+
+const DRAG_DISTANCE = 4;
+const RAIL_HEIGHT = 24;
+const BAND_BORDER_WIDTH = 1;
+const DIRECTION = new Map([['ArrowLeft', -1], ['ArrowDown', -1], ['ArrowRight', 1], ['ArrowUp', 1]]);
+
+function geometryOf(chart: ECharts): Geometry | null {
+  // ECharts' laid-out grid and category scale are available through its runtime model.
+  const model = (chart as unknown as { getModel?: () => { getComponent: (type: string) => { coordinateSystem?: { getRect: () => Rect } } | undefined } }).getModel?.();
+  const rect = model?.getComponent('grid')?.coordinateSystem?.getRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const first = Number(chart.convertToPixel({ xAxisIndex: 0 }, 0));
+  const step = Number(chart.convertToPixel({ xAxisIndex: 0 }, 1)) - first;
+  return Number.isFinite(first) && step > 0 ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height, first, step } : null;
+}
+
+function resolvedRange(categories: readonly string[], value: Selection | null): RangeIndices | null {
+  const from = value ? categories.indexOf(value.from) : -1;
+  const to = value ? categories.indexOf(value.to) : -1;
+  return from >= 0 && to >= from ? [from, to] : null;
+}
+
+function matchRange(a: Selection | null, b: Selection | null) {
+  return a?.from === b?.from && a?.to === b?.to;
+}
+
+const rangeKey = (range: Selection | null) => range === null ? 'null' : JSON.stringify([range.from, range.to]);
+
+export function ChartDirectRange({ chart, categories, value, brushing, onChange }: ChartDirectRangeOptions & {
+  chart: ECharts;
+  categories: readonly string[];
+  brushing: boolean;
+}) {
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  const live = useRef({ categories, value, onChange });
+  const control = useRef<{ sync: (previous: typeof live.current) => void; cancel: () => void } | null>(null);
+  useLayoutEffect(() => {
+    const previous = live.current;
+    live.current = { categories, value, onChange };
+    control.current?.sync(previous);
+  }, [categories, value, onChange]);
+  useEffect(() => {
+    if (!chart.isDisposed?.()) setHost(chart.getDom().parentElement);
+  }, [chart]);
+  useLayoutEffect(() => {
+    const overlay = layer.current;
+    if (!host || !overlay || brushing) return;
+    const [before, after, band, rail, start, end, move] = Array.from(overlay.children) as HTMLElement[];
+    if (!before || !after || !band || !rail || !start || !end || !move) return;
+    const startBar = start.firstElementChild as HTMLElement;
+    const endBar = end.firstElementChild as HTMLElement;
+    let plot: Geometry | null = null;
+    let drag: Drag | null = null;
+    let visual: RangeIndices | null = null;
+    let anchorClick: number | null = null;
+    let suppressClick = false;
+    let redraw = 0;
+    let spring = 0;
+    let springTarget: Selection | null = null;
+    let measure = 0;
+    let leftOffset = 0;
+    let topOffset = 0;
+
+    const place = (node: HTMLElement, x: number, y: number, width: number, height: number) => {
+      node.style.translate = `${x}px ${y}px`;
+      node.style.width = `${width}px`;
+      node.style.height = `${height}px`;
+    };
+    function paint() {
+      if (!plot) return;
+      const range = visual ?? resolvedRange(live.current.categories, live.current.value);
+      const [a, b] = range ?? [0, live.current.categories.length - 1];
+      const { x, y, width, height, first, step } = plot;
+      const clip = (px: number) => Math.max(x, Math.min(x + width, px));
+      const from = first + (a - 0.5) * step;
+      const to = first + (b + 0.5) * step;
+      const lo = clip(from);
+      const hi = clip(to);
+      const top = Math.max(0, y - RAIL_HEIGHT);
+      const selected = range !== null && hi > lo;
+      const target = Math.min(RAIL_HEIGHT, (hi - lo) / 2);
+      place(rail!, x, top, width, y - top);
+      place(before!, x, y, lo - x, height);
+      place(after!, hi, y, x + width - hi, height);
+      place(band!, lo, y, hi - lo, height);
+      place(start!, lo, top, target, y - top);
+      place(end!, hi - target, top, target, y - top);
+      // Keep the hit targets inside the band and center each bar over its one-pixel border.
+      const barOffset = Math.max(0, target - BAND_BORDER_WIDTH) / 2;
+      startBar.style.translate = `${-barOffset}px`;
+      endBar.style.translate = `${barOffset}px`;
+      place(move!, lo + target, top, Math.max(RAIL_HEIGHT, hi - lo - 2 * target), y - top);
+      for (const node of [before!, after!, band!]) node.hidden = !selected;
+      start!.toggleAttribute('data-active', selected && from >= x - 1);
+      end!.toggleAttribute('data-active', selected && to <= x + width + 1);
+      move!.toggleAttribute('data-active', selected && hi - lo >= 3 * RAIL_HEIGHT && anchorClick === null);
+    }
+    function readPlot() {
+      measure = 0;
+      const previous = plot;
+      plot = chart.isDisposed?.() ? null : geometryOf(chart);
+      const bounds = drag ? host!.getBoundingClientRect() : null;
+      if (bounds && (!previous || !plot || previous.first !== plot.first || previous.step !== plot.step
+        || previous.x !== plot.x || previous.y !== plot.y || previous.width !== plot.width || previous.height !== plot.height
+        || leftOffset !== bounds.left || topOffset !== bounds.top)) {
+        cancelGesture();
+      }
+      paint();
+    }
+    function queueMeasure() {
+      if (!measure) measure = requestAnimationFrame(readPlot);
+    }
+    function flushMeasure() {
+      if (!measure) return;
+      cancelAnimationFrame(measure);
+      readPlot();
+    }
+    function emit(next: Selection | null, gesture?: Drag) {
+      if (matchRange(next, gesture ? gesture.last : live.current.value)) return;
+      if (gesture) {
+        gesture.last = next;
+        gesture.emitted.add(rangeKey(next));
+        live.current.onChange(next, 'drag');
+      } else {
+        live.current.onChange(next);
+      }
+    }
+    function emitIndices([a, b]: RangeIndices, gesture?: Drag) {
+      const from = live.current.categories[a];
+      const to = live.current.categories[b];
+      if (from !== undefined && to !== undefined) emit({ from, to }, gesture);
+    }
+    function stopSpring({ preserveVisual = false } = {}) {
+      cancelAnimationFrame(spring);
+      spring = 0;
+      springTarget = null;
+      if (!preserveVisual) visual = null;
+      if (!drag?.moved) host!.removeAttribute('data-direct-range-moving');
+      paint();
+    }
+    function dragPosition(gesture: Drag, initial: RangeIndices, clientX: number, geometry: Geometry) {
+      const delta = (clientX - gesture.startX) / geometry.step;
+      switch (gesture.grip) {
+        case 'start': return initial[0] + delta;
+        case 'end': return initial[1] + delta;
+        case 'band': return gesture.anchor + delta;
+        case 'sweep': return (clientX - leftOffset - geometry.first) / geometry.step;
+      }
+    }
+    function update() {
+      redraw = 0;
+      flushMeasure();
+      if (!drag || !plot) return;
+      const count = live.current.categories.length;
+      const point = dragPosition(drag, drag.initial, drag.lastX, plot);
+      const next = changeRange(drag.grip, drag.initial, drag.anchor, point, count);
+      const rounded: RangeIndices = [Math.round(next[0]), Math.round(next[1])];
+      visual = next;
+      if (prefersReducedMotion()) visual = rounded;
+      else if (drag.visualStart !== drag.initial) {
+        visual = changeRange(drag.grip, drag.visualStart, drag.anchor, dragPosition(drag, drag.visualStart, drag.lastX, plot), count);
+      }
+      emitIndices(rounded, drag);
+      paint();
+    }
+    function down(event: PointerEvent) {
+      suppressClick = false;
+      flushMeasure();
+      if (!plot || drag || event.button !== 0 || !event.isPrimary || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+      const bounds = host!.getBoundingClientRect();
+      leftOffset = bounds.left;
+      topOffset = bounds.top;
+      const x = event.clientX - leftOffset;
+      const y = event.clientY - bounds.top;
+      const grip = (event.target as HTMLElement).closest<HTMLElement>('[data-range-grip]');
+      const inPlot = x >= plot.x && x <= plot.x + plot.width && y >= plot.y && y <= plot.y + plot.height;
+      if (!grip && !inPlot) return;
+      const before = live.current.value;
+      const range = resolvedRange(live.current.categories, before);
+      const initial: RangeIndices = range ?? [0, live.current.categories.length - 1];
+      // An interrupted spring supplies the paint position only. Selection starts at the controlled dates.
+      const visualStart = visual ?? initial;
+      stopSpring({ preserveVisual: true });
+      const point = (x - plot.first) / plot.step;
+      const railPress = grip?.dataset.rangeGrip === 'sweep';
+      const inside = range && point >= initial[0] - 0.5 && point <= initial[1] + 0.5;
+      const kind = (grip?.dataset.rangeGrip as RangeGrip | undefined) ?? (inside ? 'band' : 'sweep');
+      const anchor = kind === 'sweep' ? Math.max(0, Math.min(live.current.categories.length - 1, Math.round(point))) : point;
+      drag = { pointer: event.pointerId, grip: kind, anchor, initial, visualStart, startX: event.clientX, lastX: event.clientX, at: event.timeStamp,
+        velocity: 0, moved: false, rail: railPress, before, last: before, emitted: new Set() };
+    }
+    function pointerMove(event: PointerEvent) {
+      if (!drag || drag.pointer !== event.pointerId || !plot) return;
+      if (!drag.moved && Math.abs(event.clientX - drag.lastX) < DRAG_DISTANCE) return;
+      if (!drag.moved) {
+        host!.setPointerCapture(event.pointerId);
+        host!.setAttribute('data-direct-range-moving', '');
+        anchorClick = null;
+      }
+      drag.moved = true;
+      const speed = (event.clientX - drag.lastX) / Math.max(1, event.timeStamp - drag.at);
+      drag.velocity = Math.max(-RANGE_RELEASE.maxSpeed, Math.min(RANGE_RELEASE.maxSpeed, speed)) / plot.step;
+      drag.lastX = event.clientX;
+      drag.at = event.timeStamp;
+      if (!redraw) redraw = requestAnimationFrame(update);
+    }
+    function detachDrag() {
+      const ended = drag;
+      drag = null;
+      cancelAnimationFrame(redraw);
+      redraw = 0;
+      if (ended) {
+        cancelAnimationFrame(measure);
+        measure = 0;
+        host!.removeAttribute('data-direct-range-moving');
+      }
+      if (ended && host!.hasPointerCapture(ended.pointer)) host!.releasePointerCapture(ended.pointer);
+      if (ended?.moved) suppressClick = true;
+      return ended;
+    }
+    function cancelGesture() {
+      const ended = detachDrag();
+      anchorClick = null;
+      stopSpring();
+      if (ended?.emitted.size) {
+        const before = resolvedRange(live.current.categories, ended.before) ? ended.before : null;
+        live.current.onChange(before);
+      }
+    }
+    function finish(event: PointerEvent) {
+      if (!drag || event.pointerId !== drag.pointer) return;
+      if (event.type !== 'pointerup') {
+        cancelGesture();
+        return;
+      }
+      flushMeasure();
+      if (!drag) return;
+      const bounds = host!.getBoundingClientRect();
+      if (!plot || leftOffset !== bounds.left || topOffset !== bounds.top) {
+        cancelGesture();
+        return;
+      }
+      const ended = detachDrag()!;
+      if (!ended.moved) {
+        if (ended.rail) {
+          const hit = ended.anchor;
+          const other = anchorClick ?? hit;
+          anchorClick = anchorClick === null ? hit : null;
+          emitIndices([Math.min(hit, other), Math.max(hit, other)]);
+        }
+        stopSpring();
+        return;
+      }
+      const point = dragPosition(ended, ended.initial, event.clientX, plot);
+      const count = live.current.categories.length;
+      const speed = event.timeStamp - ended.at > RANGE_RELEASE.rest ? 0 : ended.velocity;
+      const target = settleRange(ended.grip, ended.initial, ended.anchor, point, count);
+      if (prefersReducedMotion()) {
+        stopSpring();
+        emitIndices(target, ended);
+        return;
+      }
+      const last = changeRange(
+        ended.grip, ended.visualStart, ended.anchor, dragPosition(ended, ended.visualStart, event.clientX, plot), count,
+      );
+      springTarget = { from: live.current.categories[target[0]]!, to: live.current.categories[target[1]]! };
+      const started = performance.now();
+      function animate(now: number) {
+        const elapsed = now - started;
+        if (elapsed >= RANGE_RELEASE.duration) { stopSpring(); return; }
+        const speedOf = (from: number, to: number) => from !== to || ended.grip === 'band' ? speed : 0;
+        visual = [
+          springRange(last[0], target[0], speedOf(last[0], target[0]), elapsed),
+          springRange(last[1], target[1], speedOf(last[1], target[1]), elapsed),
+        ];
+        paint();
+        spring = requestAnimationFrame(animate);
+      }
+      visual = last;
+      host!.setAttribute('data-direct-range-moving', '');
+      spring = requestAnimationFrame(animate);
+      paint();
+      emitIndices(target, ended);
+    }
+    function filterClick(event: MouseEvent) {
+      if (!suppressClick) return;
+      suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    function clearBand(event: MouseEvent) {
+      const target = event.target as HTMLElement;
+      const grip = target.closest<HTMLElement>('[data-range-grip]')?.dataset.rangeGrip;
+      const range = resolvedRange(live.current.categories, live.current.value);
+      if (!range || !plot || (grip && grip !== 'band') || event.shiftKey) return;
+      const bounds = host!.getBoundingClientRect();
+      const y = event.clientY - bounds.top;
+      const point = (event.clientX - bounds.left - plot.first) / plot.step;
+      const [start, end] = range;
+      if (grip !== 'band' && (y < plot.y || y > plot.y + plot.height || point < start - 0.5 || point > end + 0.5)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+      emit(null);
+    }
+    function cancel() {
+      detachDrag();
+      anchorClick = null;
+      stopSpring();
+    }
+
+    control.current = { sync: ({ categories: previous, value: previousValue }) => {
+      const { categories, value } = live.current;
+      const axisChanged = previous !== categories && (previous.length !== categories.length || previous.some((key, index) => key !== categories[index]));
+      const external = drag && !matchRange(value, drag.before) && !drag.emitted.has(rangeKey(value));
+      if (external) cancel();
+      else if (axisChanged) {
+        cancelGesture();
+      } else if (spring && !matchRange(value, previousValue) && !matchRange(value, springTarget)) {
+        stopSpring();
+      }
+      if (value === null && previousValue !== null) anchorClick = null;
+      paint();
+    }, cancel };
+    queueMeasure();
+    chart.on('rendered', queueMeasure);
+    chart.on('datazoom', queueMeasure);
+    host.addEventListener('pointerdown', down, true);
+    host.addEventListener('click', filterClick, true);
+    host.addEventListener('dblclick', clearBand, true);
+    host.addEventListener('lostpointercapture', finish);
+    window.addEventListener('pointermove', pointerMove, true);
+    window.addEventListener('pointerup', finish, true);
+    window.addEventListener('pointercancel', finish, true);
+    window.addEventListener('blur', cancelGesture);
+    window.addEventListener('scroll', queueMeasure, true);
+    const unsubscribe = subscribeMotion(() => {
+      if (prefersReducedMotion()) {
+        stopSpring();
+        if (drag?.moved) {
+          cancelAnimationFrame(redraw);
+          update();
+        }
+      }
+    });
+    return () => {
+      control.current = null;
+      cancelGesture();
+      cancelAnimationFrame(measure);
+      if (!chart.isDisposed?.()) {
+        chart.off('rendered', queueMeasure);
+        chart.off('datazoom', queueMeasure);
+      }
+      host.removeEventListener('pointerdown', down, true);
+      host.removeEventListener('click', filterClick, true);
+      host.removeEventListener('dblclick', clearBand, true);
+      host.removeEventListener('lostpointercapture', finish);
+      window.removeEventListener('pointermove', pointerMove, true);
+      window.removeEventListener('pointerup', finish, true);
+      window.removeEventListener('pointercancel', finish, true);
+      window.removeEventListener('blur', cancelGesture);
+      window.removeEventListener('scroll', queueMeasure, true);
+      unsubscribe();
+    };
+  }, [chart, host, brushing]);
+
+  const resolved = resolvedRange(categories, value);
+  const [a, b] = resolved ?? [0, categories.length - 1];
+  function key(grip: RangeGrip, event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      control.current?.cancel();
+      onChange(null);
+      return;
+    }
+    const direction = DIRECTION.get(event.key);
+    if (direction === undefined && event.key !== 'Home' && event.key !== 'End') return;
+    event.preventDefault();
+    event.stopPropagation();
+    control.current?.cancel();
+    const origin = grip === 'end' ? b : a;
+    let target = origin + (direction ?? 0);
+    if (event.key === 'Home') target = 0;
+    if (event.key === 'End') target = categories.length - 1;
+    const [from, to] = changeRange(grip, [a, b], origin, target, categories.length);
+    const first = categories[from];
+    const last = categories[to];
+    if (first !== undefined && last !== undefined) onChange({ from: first, to: last });
+  }
+
+  const area = 'absolute left-0 top-0';
+  const handle = `${area} pointer-events-none flex cursor-ew-resize touch-none items-end justify-center focus-visible:outline focus-visible:outline-accent-primary data-[active]:pointer-events-auto`;
+  const marker = <span aria-hidden="true" hidden={!resolved} className="pointer-events-none h-4 w-1 shrink-0 rounded-sm bg-accent-primary" />;
+  return host && createPortal(<div ref={layer} hidden={brushing} className="pointer-events-none absolute inset-0" onKeyDown={event => {
+    if (event.key === 'Escape' && !event.defaultPrevented) key('band', event);
+  }}>
+    <div hidden className={`${area} bg-surface-card/70`} />
+    <div hidden className={`${area} bg-surface-card/70`} />
+    <div hidden className={`${area} border-x border-accent-primary`} />
+    <div data-chart-direct-range="" data-range-grip="sweep" className={`${area} pointer-events-auto cursor-crosshair touch-none`} />
+    <button type="button" role="slider" data-range-grip="start" className={handle} aria-label={m('chartDirectStart')}
+      aria-valuemin={1} aria-valuemax={b + 1} aria-valuenow={a + 1} aria-valuetext={categories[a]} onKeyDown={event => key('start', event)}>{marker}</button>
+    <button type="button" role="slider" data-range-grip="end" className={handle} aria-label={m('chartDirectEnd')}
+      aria-valuemin={a + 1} aria-valuemax={categories.length} aria-valuenow={b + 1} aria-valuetext={categories[b]} onKeyDown={event => key('end', event)}>{marker}</button>
+    <button type="button" role="slider" data-range-grip="band" tabIndex={resolved ? 0 : -1}
+      className={`${area} pointer-events-none cursor-grab touch-none focus-visible:outline focus-visible:outline-accent-primary data-[active]:pointer-events-auto`}
+      aria-label={m('chartDirectMove')} aria-valuemin={1} aria-valuemax={categories.length - (b - a)}
+      aria-valuenow={a + 1} aria-valuetext={`${categories[a]} – ${categories[b]}`} onKeyDown={event => key('band', event)} />
+  </div>, host);
+}

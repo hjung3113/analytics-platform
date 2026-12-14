@@ -4,7 +4,7 @@ import type { VfMyQueueOrder, VfReviewKind, VfWaitingReason } from './endpoints'
 
 export const messages = {
   /** The screen name; the menu label reads this too, so the two cannot drift (#3690). */
-  title: { ko: '내 로그 검증 대기', en: 'My log validation queue' },
+  title: { ko: '검수 대기', en: 'Review queue' },
   scope: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items you can decide on' },
   deniedTitle: { ko: '로그 검증 항목 결정 권한이 없습니다.', en: 'You do not have permission to decide log validation items.' },
   /** The permission refresh and the menu reopen are the two ways back: a read that was refused stays refused until one of them (no retry button, #3728). */
@@ -20,7 +20,8 @@ export const messages = {
   cursorReset: { ko: '목록 기준이 바뀌어 첫 페이지부터 다시 불러왔습니다.', en: 'List criteria changed; reloaded from the first page.' },
   emptyTitle: { ko: '결정할 로그 검증 항목이 없습니다.', en: 'No log validation items to decide.' },
   emptyBody: { ko: '보류 중인 항목은 결정할 수 없어 여기 나오지 않습니다.', en: 'Items on hold cannot be decided and are not shown here.' },
-  round: { ko: '모델 · Round', en: 'Model · Round' },
+  round: { ko: '모델 · 차수', en: 'Model · Round' },
+  roundNumber: { ko: '{seq}차', en: 'Round {seq}' },
   roundCount: { ko: '{count}건', en: '{count} items' },
   item: { ko: '로그 검증 항목', en: 'Log validation item' },
   openItem: { ko: '로그 검증 항목 {itemId} 열기', en: 'Open log validation item {itemId}' },
@@ -31,6 +32,7 @@ export const messages = {
   waitingReasonUndecided: { ko: '결정 필요', en: 'Decision needed' },
   waitingReasonBindingChanged: { ko: '근거 변경 · 다시 결정', en: 'Evidence changed · Re-decide' },
   waitingSince: { ko: '대기 시작', en: 'Waiting since' },
+  requestDiscriminator: { ko: '요청 {prefix}', en: 'request {prefix}' },
   sort: { ko: '정렬', en: 'Sort' },
   orderOldest: { ko: '대기 시작 오래된 순', en: 'Waiting since (oldest)' },
   orderNewest: { ko: '대기 시작 최신순', en: 'Waiting since (newest)' },

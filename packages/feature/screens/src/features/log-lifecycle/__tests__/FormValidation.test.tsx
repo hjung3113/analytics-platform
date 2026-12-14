@@ -33,7 +33,7 @@ describe('LifecycleForm submit validation', () => {
   it.each([
     ['projectUpdate', '개발 건 수정', { id: ID, ownerActorId: '', softwareId: '', targetDate: '' }, '담당 Actor ID', '담당 Actor ID를 입력해 주세요.'],
     ['projectSetStage', '베타로 이동', { id: ID, toStage: 'beta', reason: '' }, '사유', '사유를 입력해 주세요.'],
-    ['roundOpen', 'Round 열기', { projectId: ID }, '원본 소유자', '원본 소유자를 입력해 주세요.'],
+    ['roundOpen', '차수 열기', { projectId: ID }, '원본 소유자', '원본 소유자를 입력해 주세요.'],
   ] as const)('%s shows the field error on its control and focuses it without writing', async (name, title, initial, label, message) => {
     const user = userEvent.setup();
     renderForm(name, title, initial, '7');
@@ -45,10 +45,10 @@ describe('LifecycleForm submit validation', () => {
   });
   it('Round open marks every blank or malformed sample field and keeps focus on the first one', async () => {
     const user = userEvent.setup();
-    renderForm('roundOpen', 'Round 열기', { projectId: ID });
+    renderForm('roundOpen', '차수 열기', { projectId: ID });
     await user.type(screen.getByRole('textbox', { name: '원본 소유자' }), 'fab-team');
     await user.type(screen.getByRole('textbox', { name: '샘플 1 SHA-256' }), 'xyz');
-    await user.click(screen.getByRole('button', { name: 'Round 열기' }));
+    await user.click(screen.getByRole('button', { name: '차수 열기' }));
     const location = screen.getByRole('textbox', { name: '샘플 1 위치' });
     expectFieldError(location, '샘플 위치를 입력해 주세요.');
     expectFieldError(screen.getByRole('textbox', { name: '샘플 1 SHA-256' }), 'SHA-256은 16진수 64자로 입력해 주세요.');

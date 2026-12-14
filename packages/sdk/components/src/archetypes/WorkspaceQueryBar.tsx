@@ -10,6 +10,7 @@ import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExte
 import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
+import { itemAt } from '../itemAt';
 
 type PublishSummary = (summary: readonly PageFilterSummaryItem[]) => () => void;
 /** Only the page editor publishes its filter summaries; panel-local filters never reach this line. */
@@ -93,7 +94,7 @@ function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number
       for (const [index, node] of nodes.slice(0, count).entries()) {
         used += node.getBoundingClientRect().width + (index > 0 ? gap : 0);
         const remaining = count - index - 1;
-        const more = remaining > 0 ? nodes[count + String(remaining).length - 1]!.getBoundingClientRect().width + gap : 0;
+        const more = remaining > 0 ? itemAt(nodes, count + String(remaining).length - 1).getBoundingClientRect().width + gap : 0;
         if (used + more <= width) visible = index + 1;
       }
       beforeFit(visible, visible !== committedFit.current);

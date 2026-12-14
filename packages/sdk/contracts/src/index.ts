@@ -44,6 +44,7 @@ export { isRecord } from './guards.js';
 export * from './host/host.js';
 export * from './i18n.js';
 export * from './values/instant.js';
+export { MOTION_PREFERENCE_STORAGE_KEY, parseMotionPreference, type MotionPreference } from './values/motion-preference.js';
 export * from './menu/menu.js';
 export * from './menu/menu-query.js';
 export * from './values/measure.js';
@@ -52,7 +53,7 @@ export type { MatrixNode, MatrixColumn, MatrixWindowQuery, MatrixWindow, MatrixE
 export * from './adapter/column-filters.js';
 export * from './adapter/row-groups.js';
 export * from './values/period.js';
-export { formatWallClock } from './values/period.js';
+export { formatWallClock, type CalendarPeriodPreset } from './values/period.js';
 export * from './adapter/response.js';
 export { readQueryRecovery } from './adapter/query-recovery.js';
 export { RETURN_TO_KEY, carriesReturnTo, withoutReturnTo } from './links/return-to.js';

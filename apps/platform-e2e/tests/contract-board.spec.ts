@@ -3,7 +3,7 @@ import { browserPreferenceKey } from './support';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, openSwitcher, chooseSystem, headerMore, periodPreset, startWithQueryBarOpen } from './contract-helpers';
-import { chooseWorkspacePreset, evidence, expandPageHead, expectWorkspacePreset, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, setScenario, signInAs } from './support';
+import { chooseWorkspacePreset, evidence, expandPageHead, expectWorkspacePreset, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, settledBox, setScenario, signInAs } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -125,7 +125,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
         await page.setViewportSize({ width, height: 900 });
         const grid = page.locator('[data-board-grid]');
         await expect(grid).toHaveAttribute('data-columns', populated && width === 1120 ? '1' : '2');
-        if (populated) expect((await page.getByRole('complementary', { name: '상세 패널' }).boundingBox())!.width).toBe(440);
+        if (populated) expect((await settledBox(page.getByRole('complementary', { name: '상세 패널' })))!.width).toBe(440);
         const geometry = await boardGeometry(page); coordinates.push({ width, geometry });
         for (const pane of geometry.panes) { expect(pane.body.height).toBeGreaterThanOrEqual(120); expect(pane.head.height).toBe(40); }
         if (!populated || width !== 1120) for (const pane of geometry.panes) {
@@ -217,9 +217,11 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     await expect(second.getByText('공정 ETCH', { exact: true }).filter({ visible: true })).toBeVisible();
 
     await first.getByRole('button', { name: '칸 1 동작' }).click();
-    await page.getByRole('menuitem', { name: '이 조건을 시트의 모든 칸에 적용' }).click();
-    await expect(first.getByRole('button', { name: /칸 1의 같은 조건/ })).toBeVisible();
-    await expect(second.getByRole('button', { name: /칸 2의 같은 조건/ })).toBeVisible();
+    // The chips come from the saved URL and show before the pane's Scope check answers; the item is enabled only after it.
+    const applyAll = page.getByRole('menuitem', { name: '이 조건을 시트의 모든 칸에 적용' });
+    await expect(applyAll).toBeEnabled();
+    await applyAll.click();
+    await expect(page.getByText('칸 1의 조건을 칸 2에 적용했습니다', { exact: true })).toBeVisible();
     await expect(first.getByText('공정 PHOTO', { exact: true }).filter({ visible: true })).toHaveCount(0);
     await expect(second.getByText('공정 ETCH', { exact: true }).filter({ visible: true })).toHaveCount(0);
 

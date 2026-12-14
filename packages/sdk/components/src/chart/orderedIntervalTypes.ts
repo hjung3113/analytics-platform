@@ -1,3 +1,4 @@
+import type { Assessment } from '@ap/contracts';
 import type { ChartTrust } from '../state/trustFormat';
 import type { ReactNode } from 'react';
 import type { ChartExportActionsPolicy } from './ChartImageCopyButton';
@@ -59,8 +60,10 @@ export type OrderedIntervalTrackProps = {
     retryLabel?: string;
     onRetry?: () => void;
   };
-  /** Trust footer: the response `Trust` (formatted by the SDK, viewer time zone), `null` (no footer), or an already formatted `{ source, updated, coverage }` text triple (shown as given). */
+  /** Trust footer: the response `Trust` (shown via `DataTrustIndicator`, details in popover), `null` (no footer), or an already formatted `{ source, updated, coverage }` text triple (moved into the trust detail popover). */
   trust?: ChartTrust;
+  /** Response `assessments` paired with `trust` so confirmed problems show as a warning label in the chart footer. */
+  assessments?: Assessment[];
   selectedId?: string | null;
   onSelect?: (item: OrderedTrackItem | null) => void;
   onRangeRequest?: (

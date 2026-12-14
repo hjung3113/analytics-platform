@@ -9,12 +9,15 @@ import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { FILTER_OP_LABELS } from './filterOps';
 import { pruneUnmet, type InstantEntry, type ResolvedFilterField } from './filterFields';
+import { instantToLocalField } from './zonedInstant';
 import type { TableViewChange } from './useTableView';
 
 /** Wall-clock `YYYY-MM-DD` ± days (UTC arithmetic on the calendar date only — never an instant, 06 §6.3). */
 export function addDays(ymd: string, days: number): string {
   const [year = NaN, month = NaN, day = NaN] = ymd.split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day + days);
+  return date.toISOString().slice(0, 10);
 }
 
 const WALL_CLOCK_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -26,6 +29,20 @@ function instantText(value: string, lang: Lang, entry?: InstantEntry): string {
     // eslint-disable-next-line ap/no-direct-locale-format -- a second-precision bound shows the seconds it was entered with; formatInstant has no seconds form and precise input keeps its own contract (§6.3).
     return new Date(instantEpochMs(value)).toLocaleString(lang === 'ko' ? 'ko-KR' : 'en-US', { dateStyle: 'short', timeStyle: 'medium', timeZone: entry.timeZone });
   } catch { return value; }
+}
+
+/** The calendar day of a bound that is exactly midnight in the field's zone, else `null`. */
+function midnightDay(value: string, entry?: InstantEntry): string | null {
+  try {
+    const epoch = instantEpochMs(value);
+    if (epoch % 1000 !== 0) return null;
+    const wall = instantToLocalField(value, entry?.timeZone);
+    if (!wall?.endsWith(' 00:00:00')) return null;
+    // A repeated midnight reads 00:00 twice; only the first one starts the day, so the second is not a day boundary.
+    const before = instantToLocalField(new Date(epoch - 1000).toISOString(), entry?.timeZone);
+    const day = wall.slice(0, 10);
+    return before && before.slice(0, 10) < day ? day : null;
+  } catch { return null; }
 }
 
 /** The exclusive wire `to` of a date range as the inclusive day the user typed; anything that is not a plain day (an instant) is not calendar arithmetic. */
@@ -80,7 +97,14 @@ export function describeFilter(filter: ColumnFilter, spec: ColumnFilterSpec | un
     }
     case 'between': {
       if (Array.isArray(filter.value)) return `${filter.value[0]} ~ ${filter.value[1]}`;
-      if (spec?.kind === 'instant') return `${filter.value.from ? instantText(filter.value.from, lang, entry) : ''} ~ ${filter.value.to ? instantText(filter.value.to, lang, entry) : ''}`.trim();
+      if (spec?.kind === 'instant') {
+        const { from, to } = filter.value;
+        const firstDay = from ? midnightDay(from, entry) : null;
+        const endDay = to ? midnightDay(to, entry) : null;
+        // Both ends at midnight is a whole-day range: dates only, the exclusive end shown as the day before.
+        if (firstDay && endDay && firstDay < endDay) return `${firstDay} ~ ${addDays(endDay, -1)}`;
+        return `${from ? instantText(from, lang, entry) : ''} ~ ${to ? instantText(to, lang, entry) : ''}`.trim();
+      }
       const from = filter.value.from ?? '';
       const to = filter.value.to ? inclusiveDay(filter.value.to) : '';
       return `${from} ~ ${to}`.trim();

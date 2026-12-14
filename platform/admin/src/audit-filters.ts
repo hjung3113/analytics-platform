@@ -4,9 +4,9 @@ import { ADMIN_MESSAGES } from './messages';
  * page maps them to the typed `auditTrail` port query (`toAuditQuery`), the port itself is unchanged. The ids are the table's column ids, so the
  * port's `type` is the `targetType` column. Pure and node-runnable.
  */
-import { type AuditSortField, type AuditTrailQuery, type ColumnFilter, type ColumnFilterSpec, type PageSort, type Text } from '@ap/contracts';
+import { type AuditSortField, type AuditTrailQuery, type CalendarPeriodPreset, type ColumnFilter, type ColumnFilterSpec, type PageSort, type Text } from '@ap/contracts';
 import type { InstantEntry } from '@ap/components';
-import { ACTION_LABEL, AUDIT_ACTIONS, AUDIT_SOURCES, AUDIT_TYPE_TOKEN, SOURCE_LABEL } from './audit-query';
+import { ACTION_FILTER_LABEL, AUDIT_ACTIONS, AUDIT_SOURCES, AUDIT_TYPE_TOKEN, SOURCE_LABEL } from './audit-query';
 import { BAD_TOKEN, invalidText } from './token';
 
 type Lang = 'ko' | 'en';
@@ -21,7 +21,7 @@ export function auditFilterSpecs(lang: Lang): Record<(typeof AUDIT_FILTER_IDS)[n
   return {
     at: { kind: 'instant', ops: ['between'] },
     actor: { kind: 'text', ops: ['equals'], caseSensitive: true },
-    action: { kind: 'enum', options: wording(ACTION_LABEL, lang), ops: ['in'], multiple: false },
+    action: { kind: 'enum', options: wording(ACTION_FILTER_LABEL, lang), ops: ['in'], multiple: false },
     source: { kind: 'enum', options: wording(SOURCE_LABEL, lang), ops: ['in'], multiple: false },
     targetType: { kind: 'text', ops: ['equals'], caseSensitive: true },
     targetId: { kind: 'text', ops: ['equals'], caseSensitive: true, requires: ['targetType'] },
@@ -31,8 +31,10 @@ export function auditFilterSpecs(lang: Lang): Record<(typeof AUDIT_FILTER_IDS)[n
 /** Pinned fields of the filter line, in this order (R2: 작업 before 행위자; the column order is the other way round). */
 export const AUDIT_PINNED: Readonly<Record<string, number>> = { action: 1, actor: 2 };
 
+const AUDIT_PERIOD_PRESETS: readonly CalendarPeriodPreset[] = ['today', 'last7Days', 'lastWeek', 'lastMonth'];
+
 /** 시각 is entered to the second in the viewer's explicit zone: a nonexistent or repeated local time (DST) is refused in the editor, never moved (#305). */
-export const auditTimeEntry = (timeZone: string): InstantEntry => ({ timeZone, precision: 'second' });
+export const auditTimeEntry = (timeZone: string): InstantEntry => ({ timeZone, precision: 'second', presets: AUDIT_PERIOD_PRESETS });
 
 const BAD_TYPE: Text = ADMIN_MESSAGES.auditFiltersMustBeATokenOfUpTo;
 const BAD_MEMBER: Text = ADMIN_MESSAGES.auditFiltersThisValueIsNotInTheList;

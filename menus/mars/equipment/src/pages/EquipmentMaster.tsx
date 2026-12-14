@@ -12,6 +12,8 @@ import { columnFilter, equipmentDateText, exportFilterSummary, exportParams, fie
 
 const NO_PARAMS = {} as const;
 const NO_FILTERS: ColumnFilter[] = [];
+const leadingColumn = ({ key }: typeof fields[number]) => key === 'equipmentId' || key === 'status';
+const tableFields = [...fields.filter(leadingColumn), ...fields.filter(field => !leadingColumn(field))];
 
 export default function EquipmentMaster() {
   const m = useMessages(EQUIPMENT_MESSAGES);
@@ -57,8 +59,10 @@ export default function EquipmentMaster() {
   // #173 review P2-4: the full list is no longer the render gate. Maker options come from a small distinct-values
   // endpoint; the table renders its own outcomes.
   const makers = useMenuQuery(equipmentMakersEndpoint, NO_PARAMS, !tableInvalid);
+  const makerData = makers.response?.outcome === 'ok' ? makers.response.data : undefined;
+  if (makerData === null) throw new Error('Successful equipment maker list requires data');
   const makerKey = [...new Set([
-    ...(makers.response?.outcome === 'ok' ? makers.response.data! : []),
+    ...(makerData === undefined ? [] : makerData),
     ...conditions.flatMap(c => c.id === 'maker' && (c.op === 'in' || c.op === 'notIn') ? c.value : []), // the chosen values stay selectable while the options (re)load
   ])].sort().join('\u0000');
   // Same options → same array, so the columns (and the table's filter state) do not rebuild on every render.
@@ -67,9 +71,10 @@ export default function EquipmentMaster() {
   const exports = useMenuFetch(equipmentExportEndpoint);
 
   // A global-Context change clears `page` in the kernel (manifest contextResetKeys); pages write no reset effect.
-  const columns = useMemo<PlatformColumn<Equipment>[]>(() => fields.map(f => ({
+  const columns = useMemo<PlatformColumn<Equipment>[]>(() => tableFields.map(f => ({
     size: ['validFrom', 'validTo', 'updatedAt'].includes(f.key) ? 188 : f.key === 'equipmentId' ? 184 : 128,
     ...(f.key === 'status' && { cellKind: 'badge' }),
+    ...(f.key === 'equipmentId' && { initialPin: 'left' }),
     isCellEmpty: row => row[f.key] == null,
     cell: row => f.key === 'status' ? <EquipmentStatus equipment={row} /> : <span className={f.key === 'equipmentId' ? 't-mono' : f.key.includes('At') || f.key.startsWith('valid') ? 'tabular' : ''}>{row[f.key] == null ? '—' : equipmentDateText(f.key, String(row[f.key]))}</span>,
     // The status cell shows a label badge; the export shows the same text (06 §15).

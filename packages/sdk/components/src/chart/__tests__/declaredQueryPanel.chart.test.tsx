@@ -42,11 +42,18 @@ function Workspace({ value, visible, onPointClick, footerTrust }: { value: Query
     </QueryView>
   </Dock></InWorkspacePanelProvider></DockChartHeadProvider></I18nProvider>;
 }
-/** The panel footer keeps updated and coverage of the drawn result once the chart folds its line into it (#3094 R2 N1). */
+/** The panel trust detail carries source and coverage of the drawn result once the chart folds its indicator into it (#3094, #4036). */
+// A chart given no assessments claims no status, so its button is the bare name.
+const TRUST_NAME = /^데이터 신뢰( · 문제 없음)?$/;
 const COVERAGE = () => chartTrustText(trust, 'ko')!.coverage;
-function expectPanelFooterTriple() {
-  const line = screen.getByText(SOURCE).parentElement;
-  expect(line).toHaveTextContent(COVERAGE());
+function expectSingleTrustDetail(expectedSource = SOURCE) {
+  const buttons = screen.getAllByRole('button', { name: TRUST_NAME });
+  expect(buttons).toHaveLength(1);
+  fireEvent.click(buttons[0]!);
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent(expectedSource);
+  expect(dialog).toHaveTextContent(COVERAGE());
+  fireEvent.keyDown(document, { key: 'Escape' });
 }
 const rangeNames = ['확대', '축소', '왼쪽으로 이동', '오른쪽으로 이동', '초기화'] as const;
 function expectRangeLocked(root: HTMLElement, names: readonly string[] = rangeNames) {
@@ -66,20 +73,17 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it('declares one source line, keeps zoom across an equal refresh, and locks the dock range on a previous result', async () => {
+it('declares one trust indicator, keeps zoom across an equal refresh, and locks the dock range on a previous result', async () => {
   const done = query('done', ok());
   const { rerender } = render(<Workspace value={done} />);
   const toolbar = await screen.findByTestId('dock-toolbar');
   await within(toolbar).findByRole('button', { name: '확대' });
   await screen.findByRole('img', { name: 'plot' });
-  expect(screen.getAllByText(SOURCE)).toHaveLength(1);
-  expect(screen.queryByText(/원천:/)).toBeNull();
+  expectSingleTrustDetail();
   const drawn = plot.sets;
   rerender(<Workspace value={query('refreshing', ok())} />);
   expect(plot.sets).toBe(drawn);
-  expect(screen.getAllByText(SOURCE)).toHaveLength(1);
-  expect(screen.queryByText(/원천:/)).toBeNull();
-  expectPanelFooterTriple();
+  expectSingleTrustDetail();
   expect(within(toolbar).getByRole('button', { name: '확대' })).toBeEnabled();
   fireEvent.click(within(toolbar).getByRole('button', { name: '확대' }));
   expect(within(toolbar).getByRole('button', { name: '축소' })).toBeEnabled();
@@ -88,9 +92,7 @@ it('declares one source line, keeps zoom across an equal refresh, and locks the 
   expect(plot.sets).toBe(zoomed + 1);
   rerender(<Workspace value={query('refreshing', ok(), { showingPrevious: true })} visible={['value']} />);
   expectRangeLocked(toolbar);
-  expect(screen.getAllByText(SOURCE)).toHaveLength(1);
-  expect(screen.queryByText(/원천:/)).toBeNull();
-  expectPanelFooterTriple();
+  expectSingleTrustDetail();
   rerender(<Workspace value={done} />);
   expect(within(toolbar).getByRole('button', { name: '확대' })).toBeEnabled();
   expect(within(toolbar).getByRole('button', { name: '축소' })).toBeEnabled();
@@ -104,19 +106,22 @@ it('disables zoom and reset on a previous result before any zoom, without adding
   for (const name of ['축소', '왼쪽으로 이동', '오른쪽으로 이동']) expect(within(toolbar).queryByRole('button', { name })).toBeNull();
 });
 
-it('keeps one source line on the previous result after an error', async () => {
+it('keeps one trust indicator on the previous result after an error', async () => {
   render(<Workspace value={query('done', failed(), { previousResult: { response: ok(), completedAt: 1 } })} />);
   await screen.findByRole('img', { name: 'plot' });
-  expect(screen.getAllByText(SOURCE)).toHaveLength(1);
-  expect(screen.queryByText(/원천:/)).toBeNull();
-  expectPanelFooterTriple();
+  expectSingleTrustDetail();
 });
 
-it('prints the mapped footer Trust during a refresh and keeps the chart line that differs from it', async () => {
+it('keeps the chart indicator during a refresh when the panel footer Trust differs', async () => {
   render(<Workspace value={query('refreshing', ok())} footerTrust />);
   await screen.findByRole('img', { name: 'plot' });
-  expect(screen.getAllByText('panel-source')).toHaveLength(1);
-  expect(screen.getAllByText(SOURCE)).toHaveLength(1);
+  const buttons = screen.getAllByRole('button', { name: TRUST_NAME });
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[0]!);
+  expect(screen.getByRole('dialog')).toHaveTextContent(SOURCE);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.click(buttons[1]!);
+  expect(screen.getByRole('dialog')).toHaveTextContent('panel-source');
 });
 
 it('applies a new point callback during an equal refresh without redrawing', async () => {
@@ -132,15 +137,19 @@ it('applies a new point callback during an equal refresh without redrawing', asy
   expect(first).not.toHaveBeenCalled();
 });
 
-it('keeps the chart source when the panel footer Trust differs', async () => {
+it('keeps the chart indicator when the panel footer Trust differs', async () => {
   render(<Workspace value={query('done', ok())} footerTrust />);
   await screen.findByTestId('dock-toolbar');
-  expect(screen.getAllByText(SOURCE)).toHaveLength(1);
-  expect(screen.getAllByText('panel-source')).toHaveLength(1);
-  expect(screen.getByText(/원천:/)).toBeInTheDocument();
+  const buttons = screen.getAllByRole('button', { name: TRUST_NAME });
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[0]!);
+  expect(screen.getByRole('dialog')).toHaveTextContent(SOURCE);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.click(buttons[1]!);
+  expect(screen.getByRole('dialog')).toHaveTextContent('panel-source');
 });
 
-it('leaves an undeclared workspace chart redrawing, with its footer and zoom', async () => {
+it('leaves an undeclared workspace chart redrawing, with its trust indicator and zoom', async () => {
   const frame = () => <I18nProvider><DockChartHeadProvider><InWorkspacePanelProvider value><Dock>
     <QueryPanelContentContext.Provider value="prior">
       <Frame trust={trust} />
@@ -149,26 +158,51 @@ it('leaves an undeclared workspace chart redrawing, with its footer and zoom', a
   const { rerender } = render(frame());
   const toolbar = await screen.findByTestId('dock-toolbar');
   await within(toolbar).findByRole('button', { name: '확대' });
-  expect(screen.getByText(/원천:/)).toBeInTheDocument();
+  expectSingleTrustDetail();
   expect(within(toolbar).getByRole('button', { name: '확대' })).toBeEnabled();
   const drawn = plot.sets;
   rerender(frame());
   expect(plot.sets).toBeGreaterThan(drawn);
 });
 
-it('keeps the page flow footer, redraw and zoom, including a previous result', () => {
+it('keeps one trust indicator and page-flow redraw and zoom, including a previous result', () => {
   const page = (value: QueryState<Data>) => <I18nProvider>
     <QueryView query={value} panel={{ title: '추세', kind: 'chart', height: 320 }}>{(_data, response) => <Frame trust={response.trust} />}</QueryView>
   </I18nProvider>;
   const { rerender } = render(page(query('done', ok())));
-  expect(screen.getAllByText(SOURCE)).toHaveLength(2);
-  expect(screen.getByText(/원천:/)).toBeInTheDocument();
+  expectSingleTrustDetail();
   expect(screen.getByRole('button', { name: '확대' })).toBeEnabled();
   const drawn = plot.sets;
   rerender(page(query('refreshing', ok())));
   expect(plot.sets).toBeGreaterThan(drawn);
   expect(screen.getByRole('button', { name: '확대' })).toBeEnabled();
   rerender(page(query('done', failed(), { previousResult: { response: ok(), completedAt: 1 } })));
-  expect(screen.getAllByText(SOURCE)).toHaveLength(2);
+  expectSingleTrustDetail();
   expect(screen.getByRole('button', { name: '확대' })).toBeEnabled();
+});
+
+it('shows one trust indicator per chart+panel sharing a result in both workspace and page-flow (#4036)', async () => {
+  const ws = render(<Workspace value={query('done', ok())} />);
+  await screen.findByRole('img', { name: 'plot' });
+  expect(screen.getAllByRole('button', { name: TRUST_NAME })).toHaveLength(1);
+  expect(ws.container.textContent).not.toContain(SOURCE);
+  ws.unmount();
+
+  const flow = render(<I18nProvider>
+    <QueryView query={query('done', ok())} panel={{ title: '추세', kind: 'chart', height: 320 }}>{(_data, response) => <Frame trust={response.trust} />}</QueryView>
+  </I18nProvider>);
+  expect(screen.getAllByRole('button', { name: TRUST_NAME })).toHaveLength(1);
+  expect(flow.container.textContent).not.toContain(SOURCE);
+  fireEvent.click(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent(SOURCE);
+});
+
+it('keeps a separate trust indicator for a chart with the same footer text and different data trust', () => {
+  render(<I18nProvider>
+    <QueryView query={query('done', ok())} panel={{ title: '추세', kind: 'chart', height: 320 }}>
+      {(_data, response) => <Frame trust={{ ...response.trust!, provisional: true }} />}
+    </QueryView>
+  </I18nProvider>);
+  expect(screen.getByRole('button', { name: '데이터 신뢰 · 잠정' })).toHaveTextContent('잠정');
+  expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' })).toBeInTheDocument();
 });

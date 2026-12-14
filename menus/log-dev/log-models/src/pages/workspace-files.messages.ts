@@ -8,6 +8,11 @@ export const workspaceFilesText = {
   logs: { ko: '차수 로그 파일', en: 'Round log files' },
   logDrop: { ko: '받은 로그 또는 폴더 끌어 놓기', en: 'Drop received logs or folders' },
   nextRound: { ko: '열린 차수를 닫은 뒤 다음 차수의 로그를 올릴 수 있습니다.', en: 'Close the open Round to upload logs for the next Round.' },
+  openRoundBlocksUpload: { ko: '이미 열린 차수가 있어 새 차수를 열 수 없습니다.', en: 'A Round is already open, so a new Round cannot open.' },
+  roundChanged: { ko: '그사이 차수가 바뀌었습니다.', en: 'The Round changed in the meantime.' },
+  chooseRoundAgain: { ko: '로그를 올릴 차수를 다시 선택하세요.', en: 'Choose the destination Round again.' },
+  chooseRound: (n: string) => ({ ko: `${n}차 선택`, en: `Select Round ${n}` }),
+  chooseNextRound: { ko: '다음 차수 선택', en: 'Select the next Round' },
   projectClosed: { ko: '완료되거나 취소된 개발 건입니다.', en: 'This project is completed or cancelled.' },
   noPermission: { ko: '파일을 올릴 권한이 없습니다.', en: 'You do not have permission to upload files.' },
   file: { ko: '파일', en: 'File' },
@@ -33,6 +38,9 @@ export const workspaceFilesText = {
   reason: { ko: '사유', en: 'Reason' },
   remove: { ko: '삭제', en: 'Delete' },
   materialDelete: { ko: '삭제 사유를 입력하세요.', en: 'Enter the reason for deleting the file.' },
+  materialStored: { ko: '파일은 저장되었습니다.', en: 'Uploaded files were stored.' },
+  materialAttachSkippedPermission: { ko: '권한이 없어 개발 건 자료 연결을 건너뛰었습니다.', en: 'Skipped attaching files to the project because you do not have permission.' },
+  materialAttachSkippedAccess: { ko: '개발 건에 접근할 수 없어 자료 연결을 건너뛰었습니다.', en: 'Skipped attaching files to the project because the project is no longer accessible.' },
 } as const;
 
 export type AttachmentKind = 'documents' | 'logs';

@@ -261,6 +261,17 @@ describe('legacy candidates', () => {
     });
   });
 
+  it.each(['follow', 'on', 'reduce', 'invalid'])('carries a browser motion choice %s only when valid', async choice => {
+    const f = fixture();
+    f.store.setItem('platform:motion', choice);
+    const c = make(f);
+    c.start();
+    await flushAll();
+    expect(f.imports).toEqual([choice === 'invalid' ? {} : { motion: choice }]);
+    expect(f.store.getItem('platform:motion')).toBe(choice);
+    c.stop();
+  });
+
   it('first import carries a new four-field table object (with order) and an old three-field one (#556a)', async () => {
     const s = memoryStorage();
     s.setItem('platform:table:new', JSON.stringify({ ...table, order: ['b', 'a'] }));

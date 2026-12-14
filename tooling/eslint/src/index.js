@@ -6,6 +6,8 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import { PACKAGE_PREFIX } from './prefix.js';
 import { FEATURE_PACKAGES } from './feature-packages.js';
 import { featureBridgeEntrySources } from './feature-bridge-entries.js';
+import { isComponentsNonNullException } from './components-non-null-exceptions.js';
+import { isMenuNonNullException } from './menu-non-null-exceptions.js';
 import { EQV_PACKAGES, EQV_UI_PACKAGE } from './eqv-packages.js';
 import noHandBuiltUrl from './hand-built-url.js';
 import noRelativePackageEscape from './relative-escape.js';
@@ -454,14 +456,18 @@ const BUILD_OUTPUT = { ignores: ['dist/**'] };
 const IME_ENTER_GUARD = { files: ['**/*.{ts,tsx}'], ignores: TEST_ENTRY_FILES, rules: { 'ap/ime-enter-guard': 'error' } };
 
 // #2180: asserting existence hides the missing-value case. Enabled preset by preset as their sites are fixed (#2181: the
-// per-preset counts are in issue #2181); on in contracts, ui, kernel, shell, app-host, http-adapter, the app, the feature bridge
-// and the bridge menus so far. Tests may assert fixture invariants, and so may a menu's `src/mock/**`: it is test data too (#2181).
+// per-preset counts are in issue #2181); on in contracts, ui, kernel, shell, app-host, http-adapter, the app, the feature bridge,
+// components and the menu presets. Tests may assert fixture invariants, and so may a menu's `src/mock/**`: it is test data too (#2181).
 const NON_NULL = {
   files: ['**/*.{ts,tsx}'],
   ignores: [...TEST_ENTRY_FILES, 'src/mock/**'],
   plugins: { '@typescript-eslint': tsPlugin },
   rules: { '@typescript-eslint/no-non-null-assertion': 'error' },
 };
+
+// ESLint passes absolute filenames to ignore matchers, including when a menu uses defineConfig({ extends }).
+const COMPONENTS_NON_NULL = { ...NON_NULL, ignores: [...NON_NULL.ignores, isComponentsNonNullException] };
+const MENU_NON_NULL = { ...NON_NULL, ignores: [...NON_NULL.ignores, isMenuNonNullException] };
 
 // #2181: instants and numbers print through the Kernel notation or the contracts formatters, never a direct `toLocale*String`,
 // `Intl.DateTimeFormat` or `'ko-KR'` (rule source: no-direct-locale-format.js). On in every SDK, menu, platform and feature preset;
@@ -529,12 +535,23 @@ const SDK_SYNTAX = [
   { files: TEST_ENTRY_FILES, rules: { 'no-restricted-syntax': ['error', ...REACT_FLOOR_SYNTAX] } },
 ];
 
+const UI_RESTRICTION = { allow: [], denyReact: false, mockAllowed: false, allowRadix: true };
+const UI_MOTION_RESTRICTION = { ...UI_RESTRICTION, allow: ['contracts'] };
+
 /** @type {import('eslint').Linter.Config[]} */
 export const ui = [
   REACT_HOOKS,
   ...SDK_SYNTAX,
   BUILD_OUTPUT,
-  layerConfig({ restriction: { allow: [], denyReact: false, mockAllowed: false, allowRadix: true } }),
+  layerConfig({ restriction: UI_RESTRICTION }),
+  {
+    // Share the DOM-free motion vocabulary with Kernel while keeping the other primitives independent.
+    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts'],
+    rules: {
+      'no-restricted-imports': importRestrictions(UI_MOTION_RESTRICTION),
+      'ap/restricted-import-source': ['error', importSourceOptions(UI_MOTION_RESTRICTION)],
+    },
+  },
   designSystem({ componentSource: true }),
   IME_ENTER_GUARD,
   directLocaleFormat(),  NON_NULL,
@@ -568,6 +585,7 @@ function dockImportBoundary(files, extra) {
 
 /** @type {import('eslint').Linter.Config[]} */
 export const components = [
+  COMPONENTS_NON_NULL,
   REACT_HOOKS,
   ...SDK_SYNTAX,
   BUILD_OUTPUT,
@@ -728,6 +746,7 @@ const menuPreset = (restriction) => [
   designSystem(),
   IME_ENTER_GUARD,
   directLocaleFormat(),
+  MENU_NON_NULL,
 ];
 
 /** @type {import('eslint').Linter.Config[]} */
@@ -750,7 +769,6 @@ export const featureBridgeMenuPreset = [
   testEntryOverride(FEATURE_BRIDGE_RESTRICTION, [...ABOVE_COMPONENTS_TEST_ENTRIES, ...FEATURE_BRIDGE_TEST_SUBPATHS]),
   // Last, so the mock policy (contracts + mock-server only) also wins for tests under src/mock/**.
   menuMockOverride,
-  NON_NULL,
 ];
 
 /**

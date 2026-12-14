@@ -36,7 +36,9 @@ export interface StatusBadgeFrameProps {
 const APPEARANCE_CLASS: Record<StatusBadgeAppearance, string> = {
   reporter: 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold',
   task: 'inline-flex items-center gap-1 rounded-sm px-2.5 py-0.5 text-xs font-semibold',
-  severity: 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold',
+  // The indicator bars hold no text, so a zero-width hidden letter gives the badge its text's baseline; without it the
+  // badge sits above the label beside it.
+  severity: "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold before:invisible before:-mr-1.5 before:w-0 before:self-baseline before:content-['x']",
   compact: 'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-tiny font-medium',
   'compact-identity':
     'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-tiny font-medium leading-none tracking-kind-label shadow-subtle text-text-secondary',

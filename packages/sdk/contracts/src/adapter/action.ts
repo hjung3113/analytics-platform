@@ -17,6 +17,12 @@ export type ActionSpec<I, T> = {
   concurrency: 'none' | 'version';
   /** Queries to read again after the write (the Kernel's job, #502); each belongs to the same menu. */
   invalidates: readonly AnyEndpointSpec[];
+  /** Client-only opt-in to re-read `invalidates` after refusals that show those reads are stale. */
+  invalidatesOnRefusal?: {
+    outcomes?: readonly ('forbidden' | 'not_found')[];
+    /** Field-error codes of an `invalid` answer that signals stale server state. */
+    codes?: readonly string[];
+  };
   /** Phantom types only; no runtime value. */
   readonly _types?: { input: I; data: T };
 };

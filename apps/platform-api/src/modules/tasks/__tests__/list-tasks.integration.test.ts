@@ -4,7 +4,7 @@
 // this outside the sandbox.
 
 import { randomUUID } from 'node:crypto';
-import type { TaskStatus } from '@ap/feature-shared';
+import type { ReporterFacingStatus, TaskStatus } from '@ap/feature-shared';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { createAa } from '../../../test-support/core-fixtures.js';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
@@ -585,7 +585,7 @@ describe.skipIf(!runIntegration)('Task Analytics Area report destinations (#1077
         if (status !== 'received')
           await migrate.pool.query(
             'update voc.vocs set reporter_facing_status = $2 where id = $1',
-            [voc.id, status],
+            [voc.id, status satisfies ReporterFacingStatus],
           );
         await migrate.pool.query(
           `insert into core.entity_links (workspace_id, source_type, source_id, target_type,

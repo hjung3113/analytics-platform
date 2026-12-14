@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyGlobal, type HierarchyNode, type HierarchyPage } from '@ap/contracts';
 import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId, setProjectMockSoftwareCatalog } from './index';
-import { models, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, requests, rounds, rules, stageLifecycleFixture } from './fixtures';
+import { models, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, recordMockRoundEvidenceRefs, requests, rounds, rules, setMockSoftwareReaders, stageLifecycleFixture } from './fixtures';
+import { stageValidationIssue } from './issues';
+import { stageVfSample } from './vf-review/model';
 import type { RequestDetail, RuleResult, RoundDetail } from '../endpoints';
 import type { PageSort } from '@ap/contracts';
 
@@ -14,6 +16,14 @@ beforeEach(() => {
   setProjectMockSoftwareCatalog(modelId => modelId === fixtureId(1) ? [{ id: fixtureId(31), versionLabel: '3.2.1' }] : []);
 });
 describe('synthetic lifecycle screen fixture', () => {
+  it('reports both the missing kickoff reason and an unexpected key', () => {
+    const create = logLifecycleActionsMock.find(action => action.spec.id === 'logLifecycle.projectCreate');
+    expect(create?.validate?.({ kickoff: { toStage: 'alpha' } })).toEqual([
+      { path: ['kickoff', 'reason'], code: 'required' },
+      { path: ['kickoff'], code: 'unexpected_field' },
+    ]);
+  });
+
   it('creates a project at kickoff and opens its first Round at kickoff', () => {
     const { modelId } = stageLifecycleFixture({ withoutProject: true });
     const created = write('projectCreate', { modelId, ownerActorId: 'admin', kind: 'new', kickoff: { reason: '등록 시작' } });
@@ -324,5 +334,299 @@ describe('actor names from the one mock people list (3763i Q38)', () => {
     expect((read('requestDetail', { requestId: request?.data.requestId }) as RequestDetail).requestedBy).toEqual({ id: 'admin', displayName: '오세진' });
     write('projectUpdate', { id: PROJECT_ID, ownerActorId: 'u-kangminseo' });
     expect(read('projectDetail', { projectId: PROJECT_ID })).toMatchObject({ owner: { id: 'u-kangminseo', displayName: '강민서' } });
+  });
+});
+
+describe('models projectActivity sorting (#4133)', () => {
+  const listByActivity = (ids: string[], actor = 'admin', extra: Params = {}) =>
+    readAs(actor, 'models', {
+      page: 0, pageSize: 10, includeClosedProjects: false,
+      filters: [{ id: 'id', op: 'in', value: ids }],
+      sorting: [{ id: 'projectActivity', desc: true }],
+      ...extra,
+    }) as { rows: { id: string; code: string }[]; total: number };
+
+  it('orders open projects by recent write activity, ignoring model updatedAt, and breaks ties by code then id', () => {
+    const mA = stageLifecycleFixture({ withoutProject: true });
+    const mB = stageLifecycleFixture({ withoutProject: true });
+    const mC = stageLifecycleFixture({ withoutProject: true });
+    const mNone = stageLifecycleFixture({ withoutProject: true });
+    models.find(m => m.id === mA.modelId)!.code = 'ACT-A';
+    models.find(m => m.id === mB.modelId)!.code = 'ACT-B';
+    models.find(m => m.id === mC.modelId)!.code = 'ACT-C';
+    models.find(m => m.id === mNone.modelId)!.code = 'ACT-0';
+
+    const pA = (write('projectCreate', { modelId: mA.modelId, ownerActorId: 'admin', kind: 'new' })?.data as { projectId: string }).projectId;
+    const pB = (write('projectCreate', { modelId: mB.modelId, ownerActorId: 'admin', kind: 'new' })?.data as { projectId: string }).projectId;
+    const pC = (write('projectCreate', { modelId: mC.modelId, ownerActorId: 'admin', kind: 'new' })?.data as { projectId: string }).projectId;
+
+    // Make A's model.updatedAt far in the future; projectActivity must not use it.
+    models.find(m => m.id === mA.modelId)!.updatedAt = '2099-01-01T00:00:00.000Z';
+
+    // Open a round on A with a future timestamp, and set a later request on C.
+    const rA = (write('roundOpen', { projectId: pA, sampleSet: { files: [{ fileRef: 'a.log', order: 1, sha256: 'a'.repeat(64) }], sourceOwner: 'fab' } })?.data as { roundId: string }).roundId;
+    const rC = (write('roundOpen', { projectId: pC, sampleSet: { files: [{ fileRef: 'c.log', order: 1, sha256: 'a'.repeat(64) }], sourceOwner: 'fab' } })?.data as { roundId: string }).roundId;
+    rounds.find(r => r.id === rA)!.createdAt = '2027-01-02T00:00:00.000Z';
+    rounds.find(r => r.id === rC)!.createdAt = '2027-01-01T00:00:00.000Z';
+    const qC = (write('requestCreate', { roundId: rC, priority: 1, immediate: false })?.data as { requestId: string }).requestId;
+    requests.find(q => q.id === qC)!.createdAt = '2027-01-03T00:00:00.000Z';
+
+    // Order before paging: C (Jan 3), A (Jan 2), B (creation time), None (no project -> last).
+    const ids = [mA.modelId, mB.modelId, mC.modelId, mNone.modelId];
+    const page0 = listByActivity(ids, 'admin', { page: 0, pageSize: 2 });
+    const page1 = listByActivity(ids, 'admin', { page: 1, pageSize: 2 });
+    expect(page0.total).toBe(4);
+    expect(page0.rows.map(r => r.code)).toEqual(['ACT-C', 'ACT-A']);
+    expect(page1.rows.map(r => r.code)).toEqual(['ACT-B', 'ACT-0']);
+
+    // Force an exact tie between A and C -> tie-breaker orders by model code (ACT-A before ACT-C).
+    requests.find(q => q.id === qC)!.createdAt = '2027-01-02T00:00:00.000Z';
+    expect(listByActivity([mA.modelId, mC.modelId]).rows.map(r => r.code)).toEqual(['ACT-A', 'ACT-C']);
+    expect(pB).toBeTruthy();
+  });
+
+  it('excludes activity on rounds hidden from the viewer when sorting by projectActivity', () => {
+    const hidden = stageLifecycleFixture({ roundOwnerReaders: ['admin'] });
+    const visible = stageLifecycleFixture();
+    models.find(m => m.id === hidden.modelId)!.code = 'VIS-A';
+    models.find(m => m.id === visible.modelId)!.code = 'VIS-B';
+    rounds.find(r => r.id === hidden.roundId)!.createdAt = '2027-02-02T00:00:00.000Z';
+    requests.find(q => q.id === hidden.requestId)!.createdAt = '2027-02-02T00:00:00.000Z';
+    rounds.find(r => r.id === visible.roundId)!.createdAt = '2027-02-01T00:00:00.000Z';
+    requests.find(q => q.id === visible.requestId)!.createdAt = '2027-02-01T00:00:00.000Z';
+
+    const ids = [hidden.modelId, visible.modelId];
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VIS-A', 'VIS-B']);
+    expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['VIS-B', 'VIS-A']);
+  });
+
+  it('C2: excludes rejected Gate on a hidden Round from both mock history and projectActivity for restricted viewers', () => {
+    const hidden = stageLifecycleFixture({ roundOwnerReaders: ['admin'] });
+    const visible = stageLifecycleFixture();
+    models.find(m => m.id === hidden.modelId)!.code = 'GATE-HID';
+    models.find(m => m.id === visible.modelId)!.code = 'GATE-VIS';
+    // Put visible strictly ahead of hidden before the hidden-Round rejected Gate.
+    rounds.find(r => r.id === hidden.roundId)!.createdAt = '2026-12-01T00:00:00.000Z';
+    requests.find(q => q.id === hidden.requestId)!.createdAt = '2026-12-01T00:00:00.000Z';
+    rounds.find(r => r.id === visible.roundId)!.createdAt = '2026-12-02T00:00:00.000Z';
+    requests.find(q => q.id === visible.requestId)!.createdAt = '2026-12-02T00:00:00.000Z';
+
+    const ids = [hidden.modelId, visible.modelId];
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['GATE-VIS', 'GATE-HID']);
+    expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['GATE-VIS', 'GATE-HID']);
+
+    write('gateDecide', { roundId: hidden.roundId, targetStage: 'beta', decision: 'rejected', reason: '숨김 차수 거절' });
+
+    const adminEvents = readAs('admin', 'projectEvents', { projectId: hidden.projectId, page: 0, pageSize: 20 }) as { rows: { kind: string }[] };
+    const viewerEvents = readAs('viewer', 'projectEvents', { projectId: hidden.projectId, page: 0, pageSize: 20 }) as { rows: { kind: string }[] };
+    expect(adminEvents.rows.some(e => e.kind === 'gate_decided')).toBe(true);
+    expect(viewerEvents.rows.some(e => e.kind === 'gate_decided')).toBe(false);
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['GATE-HID', 'GATE-VIS']);
+    expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['GATE-VIS', 'GATE-HID']);
+  });
+
+  it('C2: treats unchanged projectUpdate as a no-op without promoting projectActivity', () => {
+    const target = stageLifecycleFixture();
+    const ahead = stageLifecycleFixture();
+    models.find(m => m.id === target.modelId)!.code = 'NOOP-A';
+    models.find(m => m.id === ahead.modelId)!.code = 'NOOP-B';
+    rounds.find(r => r.id === target.roundId)!.createdAt = '2026-12-01T00:00:00.000Z';
+    requests.find(q => q.id === target.requestId)!.createdAt = '2026-12-01T00:00:00.000Z';
+    rounds.find(r => r.id === ahead.roundId)!.createdAt = '2026-12-02T00:00:00.000Z';
+    requests.find(q => q.id === ahead.requestId)!.createdAt = '2026-12-02T00:00:00.000Z';
+
+    const beforeDetail = read('projectDetail', { projectId: target.projectId }) as { version: string; owner: { id: string }; targetDate: string | null; softwareId: string | null };
+    const beforeEvents = read('projectEvents', { projectId: target.projectId, page: 0, pageSize: 50 }) as { total: number };
+    const ids = [target.modelId, ahead.modelId];
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['NOOP-B', 'NOOP-A']);
+
+    const res = write('projectUpdate', {
+      id: target.projectId,
+      ownerActorId: beforeDetail.owner.id,
+      targetDate: beforeDetail.targetDate,
+      softwareId: beforeDetail.softwareId,
+    });
+    expect(res?.version).toBe(beforeDetail.version);
+    expect((read('projectEvents', { projectId: target.projectId, page: 0, pageSize: 50 }) as { total: number }).total).toBe(beforeEvents.total);
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['NOOP-B', 'NOOP-A']);
+  });
+
+  it('C2: records VF issue-link instants and promotes projectActivity only when the linked issue is visible', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-10T00:00:00.000Z'));
+      const sample = stageVfSample('itemDecide') as { requestId: string; itemId: string };
+      const req = requests.find(q => q.id === sample.requestId)!;
+      const ahead = stageLifecycleFixture();
+      models.find(m => m.id === req.modelId)!.code = 'VFLINK-A';
+      models.find(m => m.id === ahead.modelId)!.code = 'VFLINK-B';
+
+      const visibleIssue = stageValidationIssue({ projectId: req.projectId, roundId: req.roundId });
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2026-12-31' });
+
+      const ids = [req.modelId, ahead.modelId];
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VFLINK-B', 'VFLINK-A']);
+
+      vi.advanceTimersByTime(5_000);
+      write('vfItemLinkIssue', { requestId: sample.requestId, itemId: sample.itemId, issueId: visibleIssue.issueId });
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VFLINK-A', 'VFLINK-B']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['VFLINK-A', 'VFLINK-B']);
+
+      // Now stage a hidden Round (via restricted software) on the same project and a hidden issue on that Round.
+      const secretSwId = fixtureId(413301);
+      setProjectMockSoftwareCatalog(modelId => modelId === req.modelId ? [{ id: secretSwId, versionLabel: 'secret-1.0' }] : []);
+      setMockSoftwareReaders(secretSwId, ['admin']);
+      const hiddenRoundId = crypto.randomUUID();
+      rounds.push({
+        ...structuredClone(rounds.find(r => r.id === req.roundId)!),
+        id: hiddenRoundId,
+        seq: 2,
+        ownerModelId: req.modelId,
+        ownerSoftwareId: secretSwId,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        gateDecisions: [],
+      });
+      const hiddenIssue = stageValidationIssue({ projectId: req.projectId, roundId: hiddenRoundId });
+
+      // Put `ahead` back at #1 before linking VF-005 to the hidden issue.
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2027-01-15' });
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VFLINK-B', 'VFLINK-A']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['VFLINK-B', 'VFLINK-A']);
+
+      vi.advanceTimersByTime(5_000);
+      write('vfItemLinkIssue', { requestId: sample.requestId, itemId: 'VF-005', issueId: hiddenIssue.issueId });
+
+      // Admin sees the hidden issue link and VFLINK-A promoted; viewer sees issueLink='hidden' and VFLINK-B still #1.
+      const adminReview = readAs('admin', 'vfReviewItems', { roundId: req.roundId, requestId: req.id, attemptId: req.attempts[0]!.id }) as { rows: { itemId: string; issueLink: string; validationIssueId: string | null }[] };
+      const viewerReview = readAs('viewer', 'vfReviewItems', { roundId: req.roundId, requestId: req.id, attemptId: req.attempts[0]!.id }) as { rows: { itemId: string; issueLink: string; validationIssueId: string | null }[] };
+      expect(adminReview.rows.find(r => r.itemId === 'VF-005')).toMatchObject({ issueLink: 'visible', validationIssueId: hiddenIssue.issueId });
+      expect(viewerReview.rows.find(r => r.itemId === 'VF-005')).toMatchObject({ issueLink: 'hidden', validationIssueId: null });
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VFLINK-A', 'VFLINK-B']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['VFLINK-B', 'VFLINK-A']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('C2: preserves restricted software provenance on projectUpdate and records Round handoff instants', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-10T00:00:00.000Z'));
+      const target = stageLifecycleFixture({ noOpenRound: true });
+      const ahead = stageLifecycleFixture({ noOpenRound: true });
+      models.find(m => m.id === target.modelId)!.code = 'SWPROV-A';
+      models.find(m => m.id === ahead.modelId)!.code = 'SWPROV-B';
+      const restrictedSw = fixtureId(413302);
+      setProjectMockSoftwareCatalog(modelId => modelId === target.modelId ? [{ id: restrictedSw, versionLabel: 'sec-2.0' }] : []);
+      setMockSoftwareReaders(restrictedSw, ['admin']);
+
+      // Put `ahead` strictly above `target` for both actors.
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2026-12-31' });
+      const ids = [target.modelId, ahead.modelId];
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+
+      // Attach restricted SW then detach it so `viewer` can see the project again, while both software events stay hidden.
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: target.projectId, softwareId: restrictedSw });
+      // While restricted SW is attached, viewer cannot see target's project at all.
+      expect(listByActivity(ids, 'viewer', { filters: [{ id: 'id', op: 'in', value: ids }, { id: 'stage', op: 'isNotEmpty' }] }).total).toBe(1);
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: target.projectId, softwareId: null });
+
+      const adminEvents = readAs('admin', 'projectEvents', { projectId: target.projectId, page: 0, pageSize: 20 }) as { rows: { kind: string }[] };
+      const viewerEvents = readAs('viewer', 'projectEvents', { projectId: target.projectId, page: 0, pageSize: 20 }) as { rows: { kind: string }[] };
+      expect(adminEvents.rows.filter(e => e.kind === 'target_changed')).toHaveLength(2);
+      expect(viewerEvents.rows.filter(e => e.kind === 'target_changed')).toHaveLength(0);
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-A', 'SWPROV-B']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+
+      // Open a visible Round on target, put ahead back on top, then record an Explorer Round handoff ref.
+      vi.advanceTimersByTime(5_000);
+      const opened = write('roundOpen', {
+        projectId: target.projectId,
+        sampleSet: { files: [{ fileRef: 'handoff.log', order: 1, sha256: 'a'.repeat(64) }], sourceOwner: 'fab' },
+      })?.data as { roundId: string };
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2027-01-20' });
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+
+      vi.advanceTimersByTime(5_000);
+      const added = recordMockRoundEvidenceRefs(opened.roundId, [{ fileRef: 'handoff.log', line: 10, fileSha256: 'a'.repeat(64) }], 'admin');
+      expect(added).toBe(1);
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-A', 'SWPROV-B']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['SWPROV-A', 'SWPROV-B']);
+
+      // Duplicate handoff ref records no new timestamp.
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2027-02-01' });
+      vi.advanceTimersByTime(5_000);
+      expect(recordMockRoundEvidenceRefs(opened.roundId, [{ fileRef: 'handoff.log', line: 10, fileSha256: 'a'.repeat(64) }], 'admin')).toBe(0);
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('C5: compares normalized code keys identically to the server for explicit code and combined activity+code sorts', () => {
+    const first = stageLifecycleFixture({ withoutProject: true });
+    const second = stageLifecycleFixture({ withoutProject: true });
+    // Pick IDs so lowercase code has the smaller UUID and uppercase has the larger UUID (or vice versa):
+    // localeCompare('tie-abc', 'TIE-ABC') is non-zero, while normalized code keys are equal -> must settle by id asc.
+    const [smaller, larger] = first.modelId < second.modelId ? [first, second] : [second, first];
+    models.find(m => m.id === smaller.modelId)!.code = 'TIE-ABC';
+    models.find(m => m.id === larger.modelId)!.code = 'tie-abc';
+
+    const ids = [larger.modelId, smaller.modelId];
+    for (const sorting of [
+      [{ id: 'code', desc: false }],
+      [{ id: 'code', desc: true }],
+      [{ id: 'projectActivity', desc: true }, { id: 'code', desc: false }],
+      [{ id: 'projectActivity', desc: true }, { id: 'code', desc: true }],
+      [{ id: 'projectActivity', desc: false }, { id: 'code', desc: true }],
+      [{ id: 'projectActivity', desc: true }],
+      [{ id: 'projectActivity', desc: false }],
+    ]) {
+      const res = read('models', {
+        page: 0,
+        pageSize: 10,
+        filters: [{ id: 'id', op: 'in', value: ids }],
+        sorting,
+      }) as { rows: { id: string }[] };
+      expect(res.rows.map(r => r.id), JSON.stringify(sorting)).toEqual([smaller.modelId, larger.modelId]);
+    }
+  });
+
+  it('N2: validates softwareId before mutating owner or targetDate on projectUpdate', () => {
+    const target = stageLifecycleFixture();
+    const beforeDetail = read('projectDetail', { projectId: target.projectId }) as {
+      version: string;
+      owner: { id: string };
+      targetDate: string | null;
+      softwareId: string | null;
+    };
+    const beforeEvents = read('projectEvents', { projectId: target.projectId, page: 0, pageSize: 50 }) as { total: number };
+    const nextOwner = beforeDetail.owner.id === 'u-kangminseo' ? 'admin' : 'u-kangminseo';
+
+    expect(() => write('projectUpdate', {
+      id: target.projectId,
+      ownerActorId: nextOwner,
+      targetDate: '2099-01-01',
+      softwareId: fixtureId(999999),
+    })).toThrow(expect.objectContaining({
+      fieldErrors: [{ path: ['softwareId'], code: 'not_found' }],
+    }));
+
+    const afterDetail = read('projectDetail', { projectId: target.projectId }) as typeof beforeDetail;
+    const afterEvents = read('projectEvents', { projectId: target.projectId, page: 0, pageSize: 50 }) as { total: number };
+    expect(afterDetail.owner.id).toBe(beforeDetail.owner.id);
+    expect(afterDetail.targetDate).toBe(beforeDetail.targetDate);
+    expect(afterDetail.softwareId).toBe(beforeDetail.softwareId);
+    expect(afterDetail.version).toBe(beforeDetail.version);
+    expect(afterEvents.total).toBe(beforeEvents.total);
   });
 });

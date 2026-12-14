@@ -16,7 +16,7 @@
 
 [06](../../../../docs/contract/platform-ui-contract.md) §9의 생산성 분석 그룹. **Overview (§12.1)**를 선택한다.
 
-- 개요 `/mars/productivity-overview`(그룹의 대표 목적지): 네 지표 요약(KPI 카드), 선택 지표의 추세(기본은 Job 처리량), 점유 구성(차트와 표), 확인할 항목(Attention List), Data Trust 요약
+- 개요 `/mars/productivity-overview`(그룹의 대표 목적지): 네 지표 요약(KPI 카드), 선택 지표의 추세(기본은 Job 처리량), 점유 구성(차트와 표), 확인할 항목(Attention List), Data Trust 버튼
 - 사이클타임 상세 → 느린 실행 → occurrence 상세: [12](cycle-time-drilldown.md) 소유. 여기서는 진입점만 둔다
 
 조건→선택→드릴다운→상세의 Analysis Workspace(§12.2)는 다음 화면 소유다. 여기에는 brush·annotation·실행 breakdown table·detail drawer를 두지 않는다. 차트의 데이터 표는 접근성 대체 표현이며 실행 탐색 테이블이 아니다.
@@ -43,7 +43,7 @@
 
 ## 4. LAYOUT BOUNDARY
 
-배치는 구현(`menus/mars/analytics/src/pages/ProductivityOverview.tsx`)이 기준이다. Overview archetype(`06` §12.1) 순서로 KPI 요약, 추세, 구성, Attention을 두고 Data Trust 요약은 페이지 머리 슬롯에 둔다. 위젯마다 자체 조회를 가져 부분 실패가 그 위젯에 머문다. 셸 구조·치수는 [06 §7](../../../../docs/contract/layout/07-application-shell.md#7-application-shell)/[07](../../../../docs/design/app-shell.md), 공유 색·폰트·primitive는 기능 원본, 플랫폼 시각 확장은 [DESIGN](../../../../DESIGN.md)이 소유한다.
+배치는 구현(`menus/mars/analytics/src/pages/ProductivityOverview.tsx`)이 기준이다. Overview archetype(`06` §12.1) 순서로 KPI 요약, 추세, 구성, Attention을 두고 Data Trust 버튼은 페이지 머리 슬롯에 둔다. 물리 점유율 카드의 «변화 없음»에는 메뉴가 선언한 ±2%p 범위를 함께 표시한다. 위젯마다 자체 조회를 가져 부분 실패가 그 위젯에 머문다. 셸 구조·치수는 [06 §7](../../../../docs/contract/layout/07-application-shell.md#7-application-shell)/[07](../../../../docs/design/app-shell.md), 공유 색·폰트·primitive는 기능 원본, 플랫폼 시각 확장은 [DESIGN](../../../../DESIGN.md)이 소유한다.
 
 ## 5. OWNERSHIP
 
@@ -61,7 +61,7 @@
 - **다중 설비 시간축(Decided/Open)**: 모든 설비의 요청 전체 기간을 동일 timeDomainId assertion이 덮어야 병합 가능. 공급자는 Open. 부재/불일치는 time_domain_unverified/time_domain_mismatch 오류 + Correlation ID이며 경고 후 합산하지 않는다. 단일 설비 또는 분리 조회 경로를 안내한다. 근거: [06](../../../../docs/contract/kernel/06-04-time-contract.md#ctx-time).
 - **계산 세대(Decided)**: 카드·차트·대체 표가 같은 완료 세대/계산 기준시각을 사용해야 한다. Updated(결과 갱신), Data through(원천 데이터 진행 범위), calculation basis time(계산 기준)을 분리하고 각각 시간역·경계 의미를 제공한다. 다른 세대가 섞이면 새 조합을 완료 결과처럼 노출하지 않는다. 세대 ID/원자 교체 방식은 Candidate 구현 계약. 근거: [01](../../../../docs/architecture/architecture-and-data-contract.md) 「mart 재계산 트리거」, [06](../../../../docs/contract/platform-ui-contract.md) §6.1/§18.
 - **재계산/갱신(Decided/Open)**: 지연 완료, 마스터 소급 정정, module_class_map 재분류, 지표 정의 변경이 트리거다. H=1시간, 자동 창 `[R-H,R)` 밖은 식별 가능한 정정/backfill 후보로 보존하며 이 화면에 실행 UI는 만들지 않는다. R 부재는 자동 재집계 보류이고 autoRefreshClosed는 완전성 보장이 아니다. 300s 폴링은 완료된 계산 세대 정보로 캐시 재검증, watermark 이동만으로 결과를 완료 처리하지 않는다. 폴링 중단/워커 주기는 Open. 근거: [01](../../../../docs/architecture/architecture-and-data-contract.md#late-arrival-policy), [01 갱신 정책](../../../../docs/architecture/architecture-and-data-contract.md#refresh-policy).
-- **Data Trust(Decided/Candidate)**: 지표별 Updated/Data through/Coverage/Metric version/Status·source/lineage·계산 기준시각이 필요하다. Coverage는 지표별 분자·분모·대상 모집단이 있어야 하며 한 지표의 Coverage를 전체 건강도로 확대하지 않는다. 확인되지 않은 지표는 Unknown이며 분모의 실제 검증 원천은 Open. 근거: [06](../../../../docs/contract/components.md) §18–19, [02](../../../../docs/product/domain-menus.md) 지표 정의 관리.
+- **Data Trust(Decided/Candidate)**: 지표별 Updated/Data through/Coverage/Metric version/Status·source/lineage·계산 기준시각이 필요하다. 추세 차트의 원천·갱신 시각·버킷 커버리지는 Data Trust 버튼의 상세에서 읽는다. Coverage는 지표별 분자·분모·대상 모집단이 있어야 하며 한 지표의 Coverage를 전체 건강도로 확대하지 않는다. 확인되지 않은 지표는 Unknown이며 분모의 실제 검증 원천은 Open. 근거: [06](../../../../docs/contract/components.md) §18–19, [02](../../../../docs/product/domain-menus.md) 지표 정의 관리.
 - **응답/Attention(Candidate 적용안)**: 위젯별 outcome과 적용 assessments 목록을 선언한다. 미수집/지연/coverage 부족/미확정의 적용 여부와 statusSource는 구현 전 확정 필요. 적용 kind의 근거가 없으면 unknown+이유를 반환하며 누락을 clear로 만들지 않는다. Attention List는 비Process 체류·P95 상위 설비의 랭킹이며 임계값 경보·이상 판정을 만들지 않는다. confirmed/clear는 statusSource·observedAt 필수이고 빈 결과 원인은 explainsEmpty 규칙으로만 설명한다. 근거: [06](../../../../docs/contract/components.md) §18–19.
 - **조회량(Decided/Open)**: 서버 집계·반환량 제한·timeout/취소를 지원하고 원본 로그 전체를 내려보내지 않는다. 실제 상한·bucket 제한·주별 정렬 정의는 Open이다. 근거: [06](../../../../docs/contract/platform-ui-contract.md) §27, [01](../../../../docs/architecture/architecture-and-data-contract.md) 「확장성」, [열린 입력 질문 4](../../../../.planning/inputs.md#q4).
 
@@ -76,6 +76,7 @@
 | 지표별 버전 키가 등록되면: 버전 확인은 지표별 버전 목록·정의를 표시. 변경을 채택할 경우 해당 키를 명시적으로 바꾸고 재조회; 전역 동일 metric 쌍과 충돌하면 오류 | Candidate UI / Decided 검증 — [06](../../../../docs/contract/kernel.md) §6.1 |
 | 사이클타임 상세는 Context Link helper로 이동. Scope/Time/Equipment 및 미적용 전역 Context 보존. cycleTimeVersion을 동일 metricId/version 쌍으로 전달하려면 명시적 목적지 계약 필요; 기존 다른 전역 쌍을 덮어쓰지 않음 | Decided 경계 / Candidate 목적지 매핑 — [06](../../../../docs/contract/platform-ui-contract.md) §6.1/§6.4/§22 |
 | room_name·PPID·Recipe·Equipment Group 두 층은 목적지 지원 여부와 무관하게 보존하고 지원하는 값만 적용. granularity/다른 지표 버전은 자동 복사하지 않음. 분석 복귀 시 진입 전 Context를 그대로 복원 | Decided — [06](../../../../docs/contract/platform-ui-contract.md) §6.4/§22 |
+| 확인할 항목의 설비 행에서 사이클타임 상세를 열면 해당 행의 공정과 설비를 적용하고 설비 기준으로 연다. 적용 기간은 이어받는다. 비Process 체류는 요약과 순위에서 소수 셋째 자리까지 표시한다. | #4036 |
 | Lot/다른 지표 쌍과 지표별 미지원 PPID/Recipe는 URL 보존+미적용 표시; 임의 제거 없음. back/forward는 등록된 URL 상태 재검증 후 복원 | Decided — [06](../../../../docs/contract/kernel.md) §6.1/§6.4 |
 | 표 보기/신뢰 근거 보기는 현재 영역을 펼치는 로컬 상태. KPI 카드 클릭은 page key `kpi`만 바꾸고(전역 Context 불변), 숫자 클릭/hover는 전역 필터를 바꾸지 않는다; 상세 진입 링크만 이동 | Candidate — [06](../../../../docs/contract/platform-ui-contract.md) §12.1/§16/§18/§24/§26 |
 | 오류 영역 재시도+Correlation ID. too_large/timeout은 취소·기간 축소·집계 단위 변경 경로. 0값/결측/권한 없음은 별도 표현 | Decided — [06](../../../../docs/contract/platform-ui-contract.md) §17/§19/§27 |

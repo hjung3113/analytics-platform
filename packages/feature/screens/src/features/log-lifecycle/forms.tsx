@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react';
+import { useState, type ReactNode, type RefObject } from 'react';
 import { Button, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { randomUuidV4 } from '../../lib/api/idempotency';
 import { type Model, type Params, type ScreenProps, type WriteResult } from './contracts';
@@ -30,14 +30,15 @@ function validateLifecycle(name: string, fields: LifecycleFields, sampleIds: rea
 }
 
 /** Form lifetime is keyed by subject/action by the caller; failed and conflicting writes retain the draft. */
-export function LifecycleForm({ api, ui, name, title, initial, version, model, returnFocusRef, onClose, onSuccess }: Pick<ScreenProps, 'api' | 'ui'> & { name: string; title: string; initial: Params; version?: string; model?: Model; returnFocusRef?: RefObject<HTMLElement | null>; onClose(): void; onSuccess?(result: WriteResult): void }) {
+export function LifecycleForm({ api, ui, name, title, initial, version, model, returnFocusRef, onClose, onSuccess, suspended = false, readNotice }: Pick<ScreenProps, 'api' | 'ui'> & { name: string; title: string; initial: Params; version?: string; model?: Model; returnFocusRef?: RefObject<HTMLElement | null>; onClose(): void; onSuccess?(result: WriteResult): void; suspended?: boolean; readNotice?: ReactNode }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const action = api.useAction(name);
   const [values, setValues] = useState(initial);
   const [files, setFiles] = useState(() => [{ id: randomUuidV4(), fileRef: '', sha256: '' }]);
   const [result, setResult] = useState<WriteResult | null>(null);
-  const locked = action.pending || result?.outcome === 'unknown' || result?.outcome === 'error';
+  const inactive = suspended || action.pending;
+  const locked = inactive || result?.outcome === 'unknown' || result?.outcome === 'error';
   const fields: LifecycleFields = Object.fromEntries([
     ...Object.entries(values).map(([key, value]) => [key, String(value ?? '')]),
     ...files.flatMap(f => [[sampleKey('fileRef', f.id), f.fileRef], [sampleKey('sha256', f.id), f.sha256]]),
@@ -58,6 +59,7 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
     if (next.outcome === 'ok') { onSuccess?.(next); onClose(); }
   }
   async function submit() {
+    if (locked) return;
     let payload = values;
     if (name === 'projectUpdate') payload = { ...values, ...(values.softwareId ? {} : { softwareId: null }), targetDate: values.targetDate || null };
     if (name === 'roundOpen') payload = { projectId: values.projectId, sampleSet: { sourceOwner: values.sourceOwner, files: files.map((f, i) => ({ fileRef: f.fileRef, sha256: f.sha256, order: i + 1 })) }, ...(values.note ? { note: values.note } : {}) };
@@ -78,7 +80,8 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
       <fieldset disabled={locked} className="grid gap-3"><legend className="mb-2 text-sm">{tx(formText.sampleOrder)}</legend>{files.map((f, i) => <div key={f.id} className="grid gap-2 border-t border-border-subtle pt-3"><FormField id={`file-ref-${i}`} label={tx(formText.sampleLocation(i + 1))} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={fieldError(errors[sampleKey('fileRef', f.id)])}>{control => <Input {...control} inputSize="toolbar" value={f.fileRef} onChange={e => setSample(i, 'fileRef', e.target.value)} />}</FormField><FormField id={`file-sha-${i}`} label={tx(formText.sampleSha(i + 1))} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={fieldError(errors[sampleKey('sha256', f.id)])}>{control => <Input {...control} inputSize="toolbar" value={f.sha256} onChange={e => setSample(i, 'sha256', e.target.value)} />}</FormField><div className="flex gap-2"><Button type="button" variant="secondary" size="toolbar" disabled={i === 0} onClick={() => setFiles(old => { const next = [...old]; const current = next[i], previous = next[i - 1]; if (current && previous) { next[i - 1] = current; next[i] = previous; } return next; })}>{tx(formText.moveUp)}</Button><Button type="button" variant="secondary" size="toolbar" disabled={files.length === 1} onClick={() => setFiles(old => old.filter((_, n) => n !== i))}>{tx(formText.removeSample)}</Button></div></div>)}<Button type="button" variant="secondary" size="toolbar" onClick={() => setFiles(old => [...old, { id: randomUuidV4(), fileRef: '', sha256: '' }])}>{tx(formText.addSample)}</Button></fieldset>{input('note', tx(formText.note), false)}</> : null}
     {REASON_FORMS.includes(name) ? <FormField id="lifecycle-reason" label={tx(formText.reason)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={fieldError(errors.reason)}>{control => <Textarea {...control} maxLength={2000} value={String(values.reason ?? '')} disabled={locked} onChange={e => change('reason', e.target.value)} />}</FormField> : null}
     {name === 'roundClose' ? <p className="text-sm">{tx(formText.roundCloseNote)}</p> : null}
-    <WriteError result={result} onRetry={() => { void result?.retry?.().then(applyResult).catch(cause => { const failure = writeFailure(cause); if (failure) setResult(failure); }); }} />
+    {readNotice}
+    <WriteError result={result} retryDisabled={inactive} onRetry={() => { if (!inactive) void result?.retry?.().then(applyResult).catch(cause => { const failure = writeFailure(cause); if (failure) setResult(failure); }); }} />
     <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" disabled={action.pending} onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{action.pending ? tx(formText.saving) : title}</Button></div>
   </form>;
   return ui.drawer({ title, body, ...(returnFocusRef ? { returnFocusRef } : {}), requestClose: () => { if (!action.pending) onClose(); } });

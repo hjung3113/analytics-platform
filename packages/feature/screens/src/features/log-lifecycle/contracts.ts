@@ -25,8 +25,8 @@ export const REASON_TEXT: Record<string, HostText> = {
   session_required: { ko: 'Gate 결정은 로그인한 사람만 기록할 수 있습니다.', en: 'Only a signed-in user can record a Gate decision.' },
   permission_denied: { ko: 'Gate 결정 권한이 없습니다. 관리자에게 요청해 주세요.', en: 'You do not have permission to decide Gates. Ask an administrator for access.' },
   project_not_open: { ko: '개발 건이 완료되거나 취소되어 결정할 수 없습니다.', en: 'Cannot decide because the development project is completed or cancelled.' },
-  round_not_current: { ko: '최신 Round가 아니므로 결정할 수 없습니다.', en: 'Cannot decide because this is not the latest Round.' },
-  round_stage_mismatch: { ko: 'Round를 연 단계와 현재 단계가 다릅니다. 현재 단계에서 새 Round를 열어 주세요.', en: 'The Round stage differs from the current stage. Open a new Round in the current stage.' },
+  round_not_current: { ko: '최신 차수가 아니므로 결정할 수 없습니다.', en: 'Cannot decide because this is not the latest Round.' },
+  round_stage_mismatch: { ko: '차수를 연 단계와 현재 단계가 다릅니다. 현재 단계에서 새 차수를 열어 주세요.', en: 'The Round stage differs from the current stage. Open a new Round in the current stage.' },
   verdict_not_pass: { ko: '필수 규칙 미검증 또는 실패로 승인할 수 없습니다. 결과를 확인하거나 예외를 기록해 주세요.', en: 'Cannot approve with unchecked or failing required rules. Check the results or record an exception.' },
   software_required: { ko: '완료 승인을 위해 개발 건에 SW를 지정해 주세요.', en: 'Assign an SW to the development project before approving completion.' },
   exception_not_needed: { ko: '통과 판정이 있어 예외 대신 승인을 기록합니다.', en: 'Approval applies when the verdict is pass, so an exception is not needed.' },
@@ -203,6 +203,8 @@ export type VfItemDetailParts = {
   postSave?: ((detail: ReadState<VfReview>) => ReactNode) | undefined;
   /** `notice` is the host's SDK notice of the refused read, shown where the withdrawn target was. */
   onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
+  /** Closes an absent item while keeping the authorized Round list available. */
+  onMissing(): void;
   /** Localized VF link text by rule result id, from the Round's loaded rule results. */
   ruleLabels: Record<string, string>;
   onOpenRule(ruleResultId: string): void;
@@ -253,5 +255,5 @@ export type ProjectSoftwarePickerProps = {
   disabled: boolean;
   error: string | undefined;
 };
-export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
+export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string, rounds: readonly Pick<RoundWorkspace['rounds'][number], 'id' | 'seq'>[]): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
 export type ScreenProps = { RuleSetLink?(p: { ruleSetKey: string; children: ReactNode }): ReactNode; /** Approved resolver for VF apply report references (`VfReference.locator` is never a UI URL; draw no link when absent or returning null). */ resolveVfReport?(ref: VfReference): string | null; state?: Record<string, string>; /** One address write. A host calls `onWritten` once when that very write lands (also after the unsaved-edit guard's confirm), never for a write kept out («머무르기») or dropped (`@ap/kernel` `setPage` `onWritten`). */ setState?(patch: Record<string, string | undefined>, options?: { onWritten?(): void; focus?: 'page'; replace?: boolean }): void; api: LifecycleApi; ui: Presentation; canProject: boolean; canRound: boolean; canGate?: boolean; /** `lifecycle:issue-contribute`: register and comment (#1808). */ canContribute?: boolean; /** `lifecycle:issue-link`: link a rule result and its evidence to an issue. */ canLink?: boolean; actorId: string; /** Session generation for memory-only drafts (`adapter:revision:userId`, K6). */ sessionGeneration?: string; /** Workspace boundary for memory-only drafts (K6). */ workspaceId?: string; selection?: string; setSelection(id: string | undefined): void };

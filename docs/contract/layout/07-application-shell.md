@@ -39,7 +39,11 @@ Component gap        12~16px
 
 치수 값의 단일 원본은 `packages/sdk/ui/src/styles/tokens.css`의 레이아웃 토큰이다. 셸은 이 토큰과 같은 값을 쓴다(페이지 머리 50px·독립 및 보드 칸 Context 바 48px는 코드 리터럴). DESIGN은 [셸 시각 보완](../../../DESIGN.md#shell-visual-rules)만 소유하며 이 Baseline을 재정의하지 않는다.
 
-50px 페이지 머리와 live 모드 Context Bar는 스크롤되는 main 안에서 하나의 sticky 래퍼로 유지한다. Apply 모드는 페이지 머리만 이 래퍼에 두며 조회 영역이 sticky이면 머리 바로 아래에 둔다. Sticky offset에는 머리와 조회 영역의 높이를 더한다. 분석 작업 영역과 live 화면의 40px 조건 줄 및 고정 편집기 배치는 [§12.2](12-02-analysis-workspace.md#122-analysis-workspace)를 따른다. 본문은 기능 `PageShell`의 여백을 사용하며 분석 페이지에 폭 제한은 추가하지 않는다. 페이지 머리는 한 줄을 유지하고, 머리 자신 폭이 줄면 설명·Data Trust 요약·잠정 배지·제목 말줄임 순으로 양보하며 주 동작은 남긴다. 보조 동작은 ⋯ 팝오버의 이름 있는 동작 그룹에 둔다. 모든 양보 뒤에도 들어가지 않을 때(예: 1024px + 펼친 사이드바 + 상세 패널)만 머리가 가로로 스크롤된다. 주 동작은 Tab 포커스나 스크롤로 닿으며, 포커스한 컨트롤은 머리의 보이는 범위로 스크롤된다. 시각 스크롤바는 감추지 않는다. 정상 폭(1280px 이상 + 상세 패널)에서는 스크롤이 생기지 않는다(시각 순서는 [DESIGN 셸 시각 보완](../../../DESIGN.md#shell-visual-rules), [ADR-0035](../../adr/0035-page-header-yield-order.md)).
+50px 페이지 머리와 live 모드 Context Bar는 스크롤되는 main 안에서 하나의 sticky 래퍼로 유지한다. Apply 모드는 페이지 머리만 이 래퍼에 두며 조회 영역이 sticky이면 머리 바로 아래에 둔다. Sticky offset에는 머리와 조회 영역의 높이를 더한다. 분석 작업 영역과 live 화면의 40px 조건 줄 및 고정 편집기 배치는 [§12.2](12-02-analysis-workspace.md#122-analysis-workspace)를 따른다. 본문은 기능 `PageShell`의 여백을 사용하며 분석 페이지에 폭 제한은 추가하지 않는다.
+
+페이지 머리는 한 줄을 유지한다. 머리 폭이 줄면 설명 → 제목 말줄임(최소 폭 유지) → Data Trust 문제명 → 로직 버전 혼재 배지 → 잠정 배지 순으로 필요한 만큼 접는다. 폭이 다시 늘면 여유를 두고 역순으로 펼쳐 경계에서 접고 펼치기를 반복하지 않게 한다. 자리가 없는 이동 경로는 숨긴다. 주 동작은 그대로 두고 보조 동작은 ⋯ 팝오버의 이름 있는 동작 그룹에 둔다.
+
+1280px 이상에서는 상세 패널을 열어도 가로 스크롤 없이 주 동작에 닿는다. 모든 단계를 접어도 자리가 모자랄 때(예: 1024px + 펼친 사이드바 + 상세 패널)만 머리를 가로로 스크롤한다. 스크롤바를 표시하고 Tab으로 고른 동작은 보이는 범위로 옮긴다. [DESIGN 셸 시각 보완](../../../DESIGN.md#shell-visual-rules) · [ADR-0035](../../adr/0035-page-header-yield-order.md)
 
 분석 페이지에는 임의의 좁은 `max-width`를 적용하지 않는다.
 

@@ -135,6 +135,7 @@ export function step(state: State, event: Event, now: number): [State, Effect[]]
 export function createUploadQueue(options: Options = {}) {
   let state = createUploadState(options);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const reserved = new Map<UploadEntry, Effect>();
 
   async function run(entry: UploadEntry) {
     let result: UploadSettled;
@@ -147,13 +148,32 @@ export function createUploadQueue(options: Options = {}) {
 
   function dispatch(event: Event) {
     const now = performance.now();
+    if (event.type === 'enabled' && !event.enabled && reserved.size) {
+      state = {
+        ...state,
+        waiting: [...reserved.keys(), ...state.waiting],
+        running: state.running.filter(entry => !reserved.has(entry)),
+      };
+      reserved.clear();
+    }
     const [next, effects] = step(state, event, now);
     if (next === state && !effects.length) return;
     state = next;
     clearTimeout(timer);
+    for (const entry of reserved.keys()) {
+      if (!state.running.includes(entry)) reserved.delete(entry);
+    }
+    // Register each reservation before callbacks can re-enter dispatch.
+    for (const effect of effects) {
+      if (effect.type === 'send') reserved.set(effect.entry, effect);
+    }
     for (const effect of effects) {
       switch (effect.type) {
-        case 'send': if (state.running.includes(effect.entry)) void run(effect.entry); break;
+        case 'send':
+          if (reserved.get(effect.entry) !== effect) break;
+          reserved.delete(effect.entry);
+          void run(effect.entry);
+          break;
         case 'fail': effect.entry.fail(effect.reason); break;
         case 'pause':
           options.onPause?.(effect.pause && { ...effect.pause, seconds: Math.ceil((effect.pause.until - now) / 1000) });
