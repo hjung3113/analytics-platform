@@ -229,7 +229,7 @@ it('draws only viewport lanes and scrolls without creating per-item DOM', () => 
     label: lane.label,
   }));
   mount({ lanes: manyLanes, items: manyItems, height: 48 });
-  expect(context.fillRect.mock.calls.filter((call) => call[3] === 24)).toHaveLength(2);
+  expect(context.fillRect.mock.calls.filter((call) => Math.abs(Number(call[3]) - 21.6) < 0.001)).toHaveLength(2);
   expect(context.fillText).toHaveBeenCalledWith('Row 0', 8, 16, 96);
   expect(context.fillText.mock.calls.some((call) => call[0] === 'Row 39')).toBe(false);
   context.fillRect.mockClear();
@@ -237,7 +237,7 @@ it('draws only viewport lanes and scrolls without creating per-item DOM', () => 
   if (!scroll) throw new Error('Missing chart scroll viewport');
   scroll.scrollTop = 888;
   fireEvent.scroll(scroll);
-  expect(context.fillRect.mock.calls.filter((call) => call[3] === 24)).toHaveLength(2);
+  expect(context.fillRect.mock.calls.filter((call) => Math.abs(Number(call[3]) - 21.6) < 0.001)).toHaveLength(2);
   expect(document.querySelectorAll('canvas')).toHaveLength(2);
 });
 it('merges dense points into the axis row and reveals state-coloured points after zoom', () => {
@@ -646,14 +646,14 @@ it.each([1, 9, 10, 30])(
     const x = 112 + (20 / 100) * 488;
     if (width >= 10) {
       expect(halos).toEqual([
-        { color: 'rgb(255,255,255)', width: 2, rect: [x + 3, 3, width - 6, 18] },
+        { color: 'rgb(255,255,255)', width: 2, rect: [x + 3, expect.closeTo(4.2), width - 6, expect.closeTo(15.6)] },
       ]);
-      expect(outline?.rect).toEqual([x + 1, 1, width - 2, 22]);
+      expect(outline?.rect).toEqual([x + 1, expect.closeTo(2.2), width - 2, expect.closeTo(19.6)]);
     } else {
       expect(halos).toHaveLength(0);
       expect(Number(outline?.rect[2])).toBeGreaterThanOrEqual(6);
-      expect(outline?.rect[1]).toBe(1);
-      expect(outline?.rect[3]).toBe(22);
+      expect(outline?.rect[1]).toBeCloseTo(2.2);
+      expect(outline?.rect[3]).toBeCloseTo(19.6);
     }
   },
 );
@@ -865,4 +865,212 @@ it('compares raw marker labels against the kind label while handling blank label
     (span) => span.textContent,
   );
   expect(captionLines).toEqual(expected);
+});
+
+it('paints a fitting unreceived label inside the shaded plot and leaves narrow ranges in the alternative', () => {
+  mount({
+    partialGaps: [{ orderStart: 60, orderEnd: 80 }, { orderStart: 95, orderEnd: 96 }],
+    markers: [{ order: 60, kind: 'inversion', label: 'Axis annotation' }],
+    timeLabels: true,
+  });
+  expect(context.fillText.mock.calls.filter(call => call[0] === '미수신')).toEqual([['미수신', 408.8, 64]]);
+  expect(document.querySelector('output')).toHaveTextContent('미수신: 95–96');
+});
+
+it('insets sequence marks vertically without changing touching order coordinates', () => {
+  mount({ items: [
+    { ...items[0], orderStart: 0, orderEnd: 50 },
+    { ...items[1], orderStart: 50, orderEnd: 100 },
+  ] });
+  expect(context.fillRect).toHaveBeenCalledWith(112, expect.closeTo(1.2), 244, expect.closeTo(21.6));
+  expect(context.fillRect).toHaveBeenCalledWith(356, expect.closeTo(1.2), 244, expect.closeTo(21.6));
+});
+
+it('ignores hover and clicks in both halves of the blank row gutter while keeping interior hits after scroll and point tolerance at DPR 2', () => {
+  vi.stubGlobal('devicePixelRatio', 2);
+  const onSelect = vi.fn();
+  const fourLanes = [
+    { laneKey: 'a', label: 'Lane A' },
+    { laneKey: 'b', label: 'Lane B' },
+    { laneKey: 'c', label: 'Lane C' },
+    { laneKey: 'd', label: 'Lane D' },
+  ];
+  const fourItems: OrderedTrackItem[] = [
+    { id: 'ia', laneKey: 'a', orderStart: 0, orderEnd: 100, state: 'ok', label: 'Row A' },
+    { id: 'pa', kind: 'point', laneKey: 'a', orderStart: 50, state: 'ok', label: 'Point A' },
+    { id: 'ib', laneKey: 'b', orderStart: 0, orderEnd: 100, state: 'ok', label: 'Row B' },
+    { id: 'ic', laneKey: 'c', orderStart: 0, orderEnd: 100, state: 'ok', label: 'Row C' },
+  ];
+  mount({ lanes: fourLanes, items: fourItems, height: 48, onSelect });
+  const canvas = screen.getByRole('img', { name: 'Track' }) as HTMLCanvasElement;
+  expect(canvas.height).toBe(96);
+  expect(context.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0);
+
+  // Gutter between row 0 (band 1.2..22.8) and row 1 (band 25.2..46.8), away from the point at order 50 (x=356).
+  for (const gutterY of [23.6, 24.4]) {
+    fireEvent.pointerMove(canvas, { clientX: 200, clientY: gutterY });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerDown(canvas, { clientX: 200, clientY: gutterY, button: 0 });
+    fireEvent.pointerUp(canvas, { clientX: 200, clientY: gutterY });
+    expect(onSelect).not.toHaveBeenCalled();
+  }
+
+  // Point-marker horizontal tolerance stays independent of the vertical interval band.
+  fireEvent.pointerMove(canvas, { clientX: 356, clientY: 23.6 });
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Point A');
+
+  // Scroll down one row (24px) so row 1 occupies band 1.2..22.8.
+  const scroller = document.querySelector('[data-ordered-scroll]') as HTMLDivElement;
+  scroller.scrollTop = 24;
+  fireEvent.scroll(scroller);
+
+  for (const gutterY of [23.6, 24.4]) {
+    fireEvent.pointerMove(canvas, { clientX: 200, clientY: gutterY });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerDown(canvas, { clientX: 200, clientY: gutterY, button: 0 });
+    fireEvent.pointerUp(canvas, { clientX: 200, clientY: gutterY });
+    expect(onSelect).not.toHaveBeenCalled();
+  }
+
+  fireEvent.pointerMove(canvas, { clientX: 200, clientY: 12 });
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Row B');
+  fireEvent.pointerDown(canvas, { clientX: 200, clientY: 12, button: 0 });
+  fireEvent.pointerUp(canvas, { clientX: 200, clientY: 12 });
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  expect(onSelect).toHaveBeenLastCalledWith(fourItems[2]);
+
+  // Brush drag starting in the gutter still converts order coordinates.
+  fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+  fireEvent.pointerDown(canvas, { clientX: 200, clientY: 23.6, button: 0 });
+  fireEvent.pointerUp(canvas, { clientX: 350, clientY: 23.6 });
+  expect(screen.getByRole('button', { name: '선택 구간 확대' })).toBeVisible();
+});
+
+it('reuses visible-window edge sets across selection-only redraws', () => {
+  const roundRectSpy = vi.fn();
+  const customCtx = { ...context, roundRect: roundRectSpy };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    customCtx as unknown as CanvasRenderingContext2D,
+  );
+  const partialGaps = [{ orderStart: 60, orderEnd: 90 }];
+  let narrowStartReads = 0;
+  const narrowItem: OrderedTrackItem = {
+    id: 'g-narrow',
+    laneKey: 'a',
+    get orderStart() {
+      narrowStartReads += 1;
+      return 56;
+    },
+    orderEnd: 56.1,
+    state: 'ok',
+    label: 'GN',
+  };
+  const gapItems: OrderedTrackItem[] = [
+    { id: 'g1', laneKey: 'a', orderStart: 0, orderEnd: 30, state: 'ok', label: 'G1' },
+    { id: 'g2', laneKey: 'a', orderStart: 30, orderEnd: 55, state: 'ok', label: 'G2' },
+    narrowItem,
+  ];
+  const { rerender } = mount({ items: gapItems, partialGaps, selectedId: null });
+  expect(roundRectSpy).toHaveBeenCalled();
+  roundRectSpy.mockClear();
+  narrowStartReads = 0;
+  rerender(
+    <I18nProvider>
+      <OrderedIntervalTrack {...base} items={gapItems} partialGaps={partialGaps} selectedId="g1" />
+    </I18nProvider>,
+  );
+  // Only intervalShape reads narrowItem.orderStart on selection redraw (1 read); recomputing orderedIntervalEdges would add 2 more reads.
+  expect(narrowStartReads).toBe(1);
+  expect(roundRectSpy).toHaveBeenCalledWith(112, expect.closeTo(1.2), expect.any(Number), expect.closeTo(21.6), [2, 0, 0, 2]);
+});
+
+it('remeasures and paints the unreceived caption when a web font loads across the fit threshold (C4)', () => {
+  const originalFonts = Object.getOwnPropertyDescriptor(document, 'fonts');
+  const face: { status: FontFaceLoadStatus } = { status: 'loading' };
+  const fonts = Object.assign(new EventTarget(), {
+    status: 'loading' as FontFaceSetLoadStatus,
+    forEach: (visit: (f: { status: FontFaceLoadStatus }) => void) => [face].forEach(visit),
+  });
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+  let glyphWidth = 150;
+  const customCtx = {
+    ...context,
+    measureText: vi.fn((text: string) => ({ width: text === '미수신' ? glyphWidth : 30 })),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    customCtx as unknown as CanvasRenderingContext2D,
+  );
+  try {
+    mount({ partialGaps: [{ orderStart: 60, orderEnd: 90 }] });
+    const axisCanvas = document.querySelectorAll('canvas')[0] as HTMLCanvasElement;
+    expect(axisCanvas.style.height).toBe('48px');
+    expect(context.fillText.mock.calls.some((call) => call[0] === '미수신')).toBe(false);
+
+    glyphWidth = 30;
+    face.status = 'loaded';
+    fonts.status = 'loaded';
+    act(() => {
+      fonts.dispatchEvent(new Event('loadingdone'));
+    });
+
+    expect(axisCanvas.style.height).toBe('68px');
+    expect(context.fillText.mock.calls.some((call) => call[0] === '미수신')).toBe(true);
+  } finally {
+    if (originalFonts) Object.defineProperty(document, 'fonts', originalFonts);
+    else Reflect.deleteProperty(document, 'fonts');
+  }
+});
+
+it('updates canvas font and caption measurement when a resize changes the computed font while mounted (C4)', () => {
+  let onResize: ResizeObserverCallback | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(cb: ResizeObserverCallback) {
+        onResize = cb;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let fontSize = '12px';
+  const origGetComputedStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+    const baseStyle = origGetComputedStyle(el);
+    return new Proxy(baseStyle, {
+      get(target, prop) {
+        if (prop === 'fontWeight') return '400';
+        if (prop === 'fontSize') return fontSize;
+        if (prop === 'fontFamily') return 'Inter';
+        const v = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+  });
+  const drawnFonts: { text: string; font: string }[] = [];
+  const customCtx = {
+    ...context,
+    font: '',
+    measureText: vi.fn((text: string) => ({
+      width: text === '미수신' ? (String(customCtx.font).includes('10px') ? 30 : 160) : 30,
+    })),
+    fillText: vi.fn((text: string) => {
+      drawnFonts.push({ text, font: customCtx.font });
+    }),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    customCtx as unknown as CanvasRenderingContext2D,
+  );
+
+  mount({ partialGaps: [{ orderStart: 60, orderEnd: 90 }] });
+  expect(drawnFonts.some((entry) => entry.text === '미수신')).toBe(false);
+
+  const scroller = document.querySelector('[data-ordered-scroll]') as HTMLDivElement;
+  Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 640 });
+  fontSize = '10px';
+  act(() => {
+    onResize?.([], {} as ResizeObserver);
+  });
+
+  expect(drawnFonts).toContainEqual({ text: '미수신', font: '400 10px Inter' });
 });

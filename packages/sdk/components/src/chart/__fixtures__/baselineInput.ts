@@ -28,17 +28,25 @@ export const baselineInput = (extra: BaselineOverrides = {}): ChartOptionInput =
 
 /** Ignore the historical min/max chip room, labels and outline pattern, and the entry animation a rowPitch chart no longer has, when comparing to the baseline. */
 export function legacyBaselineShape(option: unknown): unknown {
-  const shape = JSON.parse(JSON.stringify(option)) as { animationDuration?: number; grid: { right?: number }; series: { type: string; data: unknown[] }[] };
+  const shape = JSON.parse(JSON.stringify(option)) as { animationDuration?: number; grid: { right?: number }; series: { type: string; stack?: string; itemStyle?: { borderRadius?: unknown }; data: unknown[] }[] };
   delete shape.grid.right;
   delete shape.animationDuration;
   for (const series of shape.series) {
     if (series.type !== 'bar') continue;
-    for (const datum of series.data) {
+    if (series.stack === 'total' && series.itemStyle) series.itemStyle.borderRadius = 0;
+    for (const [index, datum] of series.data.entries()) {
       if (!datum || typeof datum !== 'object') continue;
-      type BarDatum = { label?: unknown; itemStyle?: { borderType?: unknown }; emphasis?: { itemStyle?: { borderType?: unknown } } };
+      type BarDatum = { value: number; label?: unknown; itemStyle?: { borderType?: unknown; borderRadius?: unknown }; emphasis?: { itemStyle?: { borderType?: unknown } } };
       const { itemStyle, emphasis } = datum as BarDatum;
       delete (datum as BarDatum).label;
-      if (itemStyle) delete itemStyle.borderType;
+      if (itemStyle) {
+        delete itemStyle.borderType;
+        // The old option represented undecorated points by number, before exposed ends acquired an explicit shape.
+        if (itemStyle.borderRadius !== undefined) {
+          delete itemStyle.borderRadius;
+          if (!Object.keys(itemStyle).length && !emphasis && Object.keys(datum).length === 2) series.data[index] = (datum as BarDatum).value;
+        }
+      }
       if (emphasis?.itemStyle) delete emphasis.itemStyle.borderType;
     }
   }

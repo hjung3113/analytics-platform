@@ -538,7 +538,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
         const row = rows[params.dataIndex];
         return row && [`${row.groupLabel ?? row.label}: ${valueText(row.value)}`, percent(row.share ?? 0)];
       }),
-      series: [{ type: 'pie', radius: ['55%', '80%'], selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: rows.map(row => ({ name: row.label, value: row.value, itemStyle: { color: token(row.color!), borderColor: token(colors.selection), borderWidth: selectionRing(activeSet.has(row.key)) } })) }],
+      series: [{ type: 'pie', radius: ['55%', '80%'], itemStyle: { borderRadius: CHART_MARKS.donutRadius }, selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: rows.map(row => ({ name: row.label, value: row.value, itemStyle: { color: token(row.color!), borderColor: token(colors.selection), borderWidth: selectionRing(activeSet.has(row.key)) } })) }],
     };
     // Each kind builds this single tooltip through kindItemTooltip.
     const tooltip = option.tooltip as { formatter: (params: unknown) => string };
@@ -661,7 +661,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
         {hasStatuses && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={statusLegend} /></div>}
       </div>}
       {extended && <KindLegend compact={compact} items={extended.legend} label={m('chartLegend')} />}
-      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={token(row.color!)} />{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</li>)}</ul>}</>;
+      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={token(row.color!)} rounded />{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</li>)}</ul>}</>;
   const standardLegend = <>
     {spec.kind === 'heatmap' && <>
       {categorical && categoryLegend}
@@ -676,7 +676,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
     </>}
     {extended && <KindLegend compact singleLine items={extended.legend} />}
     {spec.kind === 'donut' && rows.map(row => <span key={row.key} className="inline-flex min-w-0 max-w-full items-center gap-1">
-      <Swatch color={token(row.color!)} fixed /><ChartLegendLabel name={row.label}>{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</ChartLegendLabel>
+      <Swatch color={token(row.color!)} fixed rounded /><ChartLegendLabel name={row.label}>{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</ChartLegendLabel>
     </span>)}
   </>;
   const rankingToolbar = spec.kind === 'topNBar' && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
@@ -855,7 +855,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
         </div>}
       </div>}
       </ChartLegendLayout>
-      {topN && expanded && <ChartGestureHint point={rows.length > 0} additive={!singleSelect} drill={canDrill} />}
+      {topN && expanded && <ChartGestureHint compact={compactChrome} point={rows.length > 0} additive={!singleSelect} drill={canDrill} />}
       {selectionEnabled && !followingEmptyChart && <section onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
         {selectionSummary}
         {hasStatuses && summaryRows.map(row => row.status && <p key={row.key}>{row.label}: <ChartStatusText status={row.status} color={summaryStatusColors.get(row.status.tone)} /></p>)}
@@ -893,9 +893,9 @@ function cancelBrushDrag(chart: ECharts | null, brushType: 'rect' | false, { hea
   chart.getZr?.().flush();
 }
 
-function Swatch({ color, unknown = false, fixed = false }: { color: string | undefined; unknown?: boolean; fixed?: boolean }) {
+function Swatch({ color, unknown = false, fixed = false, rounded = false }: { color: string | undefined; unknown?: boolean; fixed?: boolean; rounded?: boolean }) {
   // eslint-disable-next-line shadcn/no-inline-styles -- swatch reflects runtime chart tokens; unknown matches the canvas dashed border
-  return <span aria-hidden className={cn('inline-block size-3', fixed && 'shrink-0')} style={{ backgroundColor: color, border: unknown ? `1px dashed ${token(colors.pattern)}` : undefined }} />;
+  return <span aria-hidden className={cn('inline-block size-3', fixed && 'shrink-0')} style={{ backgroundColor: color, borderRadius: rounded ? CHART_MARKS.legendSwatchRadius : undefined, border: unknown ? `1px dashed ${token(colors.pattern)}` : undefined }} />;
 }
 
 function ChartCollapseBody({ enabled, bodyRef, id, expanded, children }: { enabled: boolean; bodyRef: RefObject<HTMLDivElement | null>; id: string; expanded: boolean; children: ReactNode }) {
