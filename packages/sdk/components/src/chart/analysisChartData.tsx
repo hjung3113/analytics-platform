@@ -24,6 +24,17 @@ export function heatmapReadingDetail({ reading, status, categoryLabel }: ChartRo
   return label ? statusLabel({ label, reason }) : reason;
 }
 
+/** A displayed category can supply the judgment in the table and selection summary. */
+export function heatmapVisibleReading(row: ChartRow, { categoryShown = true } = {}) {
+  const { categoryLabel, reading, status } = row;
+  if (!categoryShown || categoryLabel === undefined || !reading?.categoryCoversLabel) return { status, detail: heatmapReadingDetail(row, { categoryShown }) };
+  if (status?.label === reading.label) {
+    const detail = [status.reason, reading.reason === status.reason ? undefined : reading.reason].filter(Boolean).join(' · ');
+    return { status: undefined, detail };
+  }
+  return { status, detail: reading.reason === status?.reason ? undefined : reading.reason };
+}
+
 export const chartColors = {
   seq0: 'chart-heat-seq-0', seq1: 'chart-heat-seq-1', seq2: 'chart-heat-seq-2', seq3: 'chart-heat-seq-3', seq4: 'chart-heat-seq-4',
   div0: 'chart-heat-div-0', div1: 'chart-heat-div-1', div2: 'chart-heat-div-2', div3: 'chart-heat-div-3', div4: 'chart-heat-div-4',

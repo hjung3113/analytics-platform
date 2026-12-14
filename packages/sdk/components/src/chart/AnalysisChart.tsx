@@ -17,7 +17,7 @@ import { downloadChartCsv } from './analysisChartCsv';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, useImageActionGate, type ChartExportActionsPolicy } from './ChartImageCopyButton';
 import { echartImageBlob } from './chartImageCopy';
 import { safeFileName } from '../table/download';
-import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, heatmapNullLabel, heatmapReadingDetail, type ChartRow } from './analysisChartData';
+import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, heatmapNullLabel, heatmapReadingDetail, heatmapVisibleReading, type ChartRow } from './analysisChartData';
 import { KindLegend } from './analysisChartKinds';
 import { heatmapMinCanvasHeight, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapSizeByGrid, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
@@ -91,7 +91,10 @@ function sameTablePick(a: TablePick, b: TablePick): boolean {
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
   /** Localized judgment and optional reason for the tooltip, selection summary, accessible name and data table. */
-  reading?: Pick<ChartStatus, 'label' | 'reason'>;
+  reading?: Pick<ChartStatus, 'label' | 'reason'> & {
+    /** The category conveys this judgment in the visible table and selection summary. */
+    categoryCoversLabel?: boolean;
+  };
   /** Set to false to disable Details and cell activation while keeping the cell selectable. */
   actionable?: boolean;
   /** Set to false for a placeholder that has no mark to share through markSelection. */
@@ -710,13 +713,33 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const categorical = spec.kind === 'heatmap' && spec.categories !== undefined;
   const showHeatmapStatusColumn = hasStatuses || cells.some(cell => cell.reading !== undefined);
   const headers = extended?.headers ?? (spec.kind === 'heatmap' ? ['x', 'y', m('chartHeaderValue'), ...(categorical ? [m('chartHeaderCategory')] : []), ...(showHeatmapStatusColumn ? [m('chartHeaderStatus')] : [])] : [m('chartHeaderName'), m('chartHeaderValue'), '%']);
-  const tableValues = extended?.tableValues ?? rows.map(row => spec.kind === 'heatmap' ? [row.x!, row.y!, valueText(row.value), ...(categorical ? [row.categoryLabel!] : []), ...(showHeatmapStatusColumn ? [[statusText(row.status), heatmapReadingDetail(row)].filter(Boolean).join(' · ')] : [])] : [row.groupLabel ?? row.label, valueText(row.value), percent(row.share ?? 0)]);
+  const tableValues = extended?.tableValues ?? rows.map(row => {
+    if (spec.kind !== 'heatmap') return [row.groupLabel ?? row.label, valueText(row.value), percent(row.share ?? 0)];
+    const values = [row.x!, row.y!, valueText(row.value)];
+    if (categorical) values.push(row.categoryLabel!);
+    if (showHeatmapStatusColumn) {
+      const { status, detail } = heatmapVisibleReading(row);
+      values.push([statusText(status), detail].filter(Boolean).join(' · '));
+    }
+    return values;
+  });
   const tableSelectionLabel = (row: ChartRow) => {
     if (!row.reading) return row.label;
     const value = row.value === null ? undefined : valueText(row.value);
     const status = row.status?.label === row.categoryLabel ? row.status?.reason : row.status && statusLabel(row.status);
     return [row.label, value, status, heatmapReadingDetail(row)].filter(Boolean).join(' · ');
   };
+  const summaryDetails = showHeatmapStatusColumn ? summaryRows.flatMap(row => {
+    if (!row.status && !row.reading) return [];
+    const label = row.reading && summaryRows.length === 1 ? undefined : row.label;
+    const value = row.reading && row.value !== null ? valueText(row.value) : undefined;
+    const caption = [label, value].filter(Boolean).join(' · ');
+    const { status, detail } = heatmapVisibleReading(row, { categoryShown: controlledLabel === undefined });
+    if (!caption && !status && !detail) return [];
+    const content = <>{caption}{status && <>{caption && ': '}<ChartStatusText status={status} color={summaryStatusColors.get(status.tone)} /></>}{detail && <>{(caption || status) && ' · '}{detail}</>}</>;
+    return [{ key: row.key, content }];
+  }) : [];
+  const inlineSummaryDetail = summaryRows.length === 1 && summaryRows[0]?.reading ? summaryDetails[0] : undefined;
   const numericColumns = extended?.numericColumns ?? (spec.kind === 'donut' ? [1, 2] : []);
   // #3655: short columns stay on one line; columns of unbounded free text (outlier list, status reason) wrap so they do not widen the table.
   const wrapColumns = extended?.wrapColumns ?? (spec.kind === 'heatmap' && showHeatmapStatusColumn ? [headers.length - 1] : []);
@@ -965,16 +988,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
       </ChartLegendLayout>
       {topN && expanded && <ChartGestureHint compact={compactChrome} point={rows.length > 0} additive={!singleSelect} drill={canDrill} />}
       {selectionEnabled && !followingEmptyChart && <section onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
-        {selectionSummary}
-        {showHeatmapStatusColumn && summaryRows.map(row => {
-          if (!row.status && !row.reading) return null;
-          const label = row.reading && summaryRows.length === 1 ? undefined : row.label;
-          const value = row.reading && row.value !== null ? valueText(row.value) : undefined;
-          const caption = [label, value].filter(Boolean).join(' · ');
-          const detail = heatmapReadingDetail(row, { categoryShown: controlledLabel === undefined });
-          if (!caption && !row.status && !detail) return null;
-          return <p key={row.key}>{caption}{row.status && <>{caption && ': '}<ChartStatusText status={row.status} color={summaryStatusColors.get(row.status.tone)} /></>}{detail && <>{(caption || row.status) && ' · '}{detail}</>}</p>;
-        })}
+        {inlineSummaryDetail ? <span>{selectionSummary} · {inlineSummaryDetail.content}</span>
+          : <>{selectionSummary}{summaryDetails.map(({ key, content }) => <p key={key}>{content}</p>)}</>}
         {spec.kind === 'heatmap' && spec.cellActivation && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartActivatePoint') : undefined} title={compactChrome ? m('chartActivatePoint') : undefined} disabled={brushMode || !selectedCell || selectedCell.actionable === false} onClick={() => { if (!brushMode && selectedCell) spec.cellActivation?.onActivate(selectedCell.x, selectedCell.y); }}>{compactChrome ? <Play className="size-3.5" aria-hidden /> : m('chartActivatePoint')}</Button>}
         {(selectedActionRow?.drill || showDisabledHeatmapDetails) && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartDetails') : undefined} title={compactChrome ? m('chartDetails') : undefined} disabled={!selectedActionRow?.drill} onClick={selectedActionRow?.drill}>{compactChrome ? <ExternalLink className="size-3.5" aria-hidden /> : m('chartDetails')}</Button>}
       </section>}

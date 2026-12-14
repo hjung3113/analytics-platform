@@ -24,9 +24,9 @@ const unsplit: HtmJudgement = { ...missing, value: 30, reason: 'recipe-unsplit' 
 const noReason: HtmJudgement = { value: 0, lower: null, upper: null, status: 'unjudgeable' };
 const language = {
   ko: { table: '표로 보기', summary: '선택 요약', partial: '일부 미측정 — 판정 불가', unregistered: 'HTM 미등록 — 판정 불가',
-    unsplit: 'Recipe 미구분 — 판정 불가', missing: '미측정 — 판정 불가', noReason: '판정 불가', seconds: '초', nullValue: '미측정' },
+    unsplit: 'Recipe 미구분 — 판정 불가', missing: '미측정 — 판정 불가', noReason: '판정 불가', count: '1칸 선택', seconds: '초', nullValue: '미측정' },
   en: { table: 'Show as table', summary: 'Selection summary', partial: 'Partly not measured — not judgeable', unregistered: 'No HTM registered — not judgeable',
-    unsplit: 'Recipe not split — not judgeable', missing: 'Not measured — not judgeable', noReason: 'Unjudgeable', seconds: 's', nullValue: 'Not measured' },
+    unsplit: 'Recipe not split — not judgeable', missing: 'Not measured — not judgeable', noReason: 'Unjudgeable', count: '1 selected', seconds: 's', nullValue: 'Not measured' },
 } as const;
 const judgements = [
   { diagnosis: 'unregistered', judgement: unregistered, reasonCopy: messages.htmReasonNoCriteria },
@@ -40,7 +40,7 @@ const cases = (['heatmap', 'equipmentDays'] as const).flatMap(panel => judgement
   (['ko', 'en'] as const).flatMap(lang => (['blue', 'violet'] as const).flatMap(theme =>
     ['', '&verdict=unjudgeable'].map(filter => ({ ...fixture, panel, lang, theme, filter }))))));
 
-it.each(cases)('reads $panel/$diagnosis in $lang with verdict filter "$filter" / $theme', async ({ panel, diagnosis, judgement, reasonCopy, lang, theme, filter }) => {
+it.each(cases)('projects the HW Time reason without repeating the verdict in $panel/$diagnosis/$lang/$theme with verdict filter "$filter"', async ({ panel, diagnosis, judgement, reasonCopy, lang, theme, filter }) => {
   if (theme === 'violet') document.documentElement.dataset.theme = theme;
   const storage = memoryStorage();
   storage.setItem('platform:lang', lang);
@@ -69,26 +69,28 @@ it.each(cases)('reads $panel/$diagnosis in $lang with verdict filter "$filter" /
   const tooltip = option?.tooltip?.formatter?.({ dataIndex: 0 });
   expect(tooltip).toContain(words[diagnosis]);
   expect(option?.series?.some(series => series.id === '__statusOutline')).toBe(filter !== '');
+  if (filter) expect(target.getAllByText(words[diagnosis], { exact: true }).some(label => label.closest('[data-chart-status-legend]'))).toBe(true);
   fireEvent.click(await target.findByRole('button', { name: words.table }));
   const table = within(target.getByRole('table'));
   const leadingRow = table.getAllByRole('row')[1]!;
   const row = within(leadingRow);
-  const statusText = row.getAllByRole('cell')[diagnosis === 'noReason' && !filter ? 3 : 4]?.textContent;
-  expect(statusText).toContain(words[diagnosis]);
+  const cells = row.getAllByRole('cell');
+  expect(cells[3]?.textContent).toBe(words.noReason);
+  const statusText = cells[4]?.textContent;
   const valueLabel = judgement.value === null ? words.nullValue : new RegExp(`^${judgement.value}(?:[.,]0+)? ?${words.seconds}$`);
-  expect(row.getByRole('cell', { name: valueLabel })).toBeTruthy();
+  const valueCell = row.getByRole('cell', { name: valueLabel });
   const select = row.getByRole('checkbox', { name: new RegExp(words[diagnosis]) });
   fireEvent.click(select);
   expect(select.getAttribute('aria-checked')).toBe('true');
   const summary = target.getByRole('region', { name: words.summary });
-  expect(summary.textContent).toContain(words[diagnosis]);
-  if (diagnosis !== 'noReason') expect(summary.textContent?.match(new RegExp(words[diagnosis], 'g'))).toHaveLength(1);
   const reason = reasonCopy?.[lang];
+  expect.soft(statusText).toBe(reason ?? '');
+  expect.soft(summary.textContent?.split(words.noReason)).toHaveLength(2);
+  if (judgement.value !== null) expect(summary.textContent).toContain(`${words.count} · ${valueCell.textContent}`);
+  if (diagnosis !== 'noReason') expect.soft(summary.textContent).not.toContain(words[diagnosis]);
   if (reason) {
     for (const surface of [tooltip, statusText, select.getAttribute('aria-label'), summary.textContent]) {
       expect(surface?.split(reason), reason).toHaveLength(2);
     }
-  } else {
-    expect(statusText).toBe(filter ? `○ ${words.noReason}` : words.noReason);
   }
 });

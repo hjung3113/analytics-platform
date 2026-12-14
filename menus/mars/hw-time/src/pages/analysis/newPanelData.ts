@@ -75,7 +75,11 @@ export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: Ht
 
 export function heatmapVerdict(judgement: HtmJudgement, verdict: HtmStatus | null, lang: 'ko' | 'en'): Pick<HeatmapCell, 'category' | 'status' | 'reading'> {
   const view = htmStatusView(judgement, lang);
-  return { category: judgement.status, status: verdictEmphasis(judgement, verdict, lang), reading: view && { label: view.label, reason: view.reason } };
+  return {
+    category: judgement.status,
+    status: verdictEmphasis(judgement, verdict, lang),
+    reading: view && { label: view.label, reason: view.reason, categoryCoversLabel: judgement.status === 'unjudgeable' },
+  };
 }
 
 export function heatmapValues(data: HwTimeMatrix, checks: Checks, motion: string | null, verdict: HtmStatus | null, lang: 'ko' | 'en'): HeatmapCell[] {

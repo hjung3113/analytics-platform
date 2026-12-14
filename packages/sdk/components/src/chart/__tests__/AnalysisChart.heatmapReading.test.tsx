@@ -46,6 +46,41 @@ function appearance() {
 const tooltip = (dataIndex: number) => (plot.option.tooltip as { formatter: (p: { dataIndex: number }) => string }).formatter({ dataIndex });
 const click = (dataIndex: number) => act(() => plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex }, {} as never));
 
+it.each([
+  { lang: 'ko', count: '1칸 선택' },
+  { lang: 'en', count: '1 selected' },
+] as const)('separates the selected count and value in $lang', async ({ lang, count }) => {
+  const reading = { label: locales[lang].label, reason: 'Explanation' };
+  mount(specimen('default', [{ x: 'A', y: 'Row', value: 30, reading }]), lang);
+  await screen.findByRole('img');
+  click(0);
+  expect(screen.getByRole('region', { name: locales[lang].summary })).toHaveTextContent(
+    `Row · A · ${count} · 30.0 s · ${reading.label} · ${reading.reason}`,
+  );
+});
+
+it('separates the selected count and value only when both appear', async () => {
+  const reading = { label: 'Review', reason: 'Explanation' };
+  const base = specimen('default', [{ x: 'A', y: 'Row', value: 30, reading }, { x: 'B', y: 'Row', value: 10 }]);
+  const update = mount({ ...base, selectedCell: { x: 'B', y: 'Row', label: 'Controlled B' } }, 'en');
+  await screen.findByRole('img');
+  const summary = screen.getByRole('region', { name: 'Selection summary' });
+  expect(summary).toHaveTextContent(/^Controlled B · 1 selected$/);
+  update({ ...base, selectedCell: { x: 'A', y: 'Row', label: 'Controlled A' } });
+  expect(summary).toHaveTextContent(/^Controlled A · 1 selected · 30\.0 s · Review · Explanation$/);
+  update(base);
+  fireEvent.click(screen.getByRole('button', { name: 'Show as table' }));
+  const first = screen.getByRole('checkbox', { name: /^Select Row · A/ });
+  const second = screen.getByRole('checkbox', { name: /^Select Row · B/ });
+  fireEvent.click(first);
+  fireEvent.click(second);
+  expect(first).toBeChecked();
+  expect(second).toBeChecked();
+  expect(summary).toHaveTextContent('Row · A, Row · B · 2 selected');
+  expect(summary).toHaveTextContent('Row · A · 30.0 s · Review · Explanation');
+  expect(summary).not.toHaveTextContent('2 selected ·');
+});
+
 it.each(cases)('$variant/$lang/$theme reads a judgment without painting a marker, across plot and table selection', async ({ variant, lang, theme }) => {
   const words = locales[lang];
   const reading = { label: words.label, reason: '<script>synthetic</script>' };
@@ -155,4 +190,23 @@ it('reads the judgment when a controlled label replaces an identical category', 
   expect(summary).toHaveTextContent('Controlled A · 1 selected');
   expect(summary).toHaveTextContent('30.0 s · Review');
   expect(tooltip(0).match(/Review/g)).toHaveLength(1);
+});
+
+it('keeps an independent status and reads the judgment when the category is hidden by a controlled title', async () => {
+  const reading = { label: 'Requires review', reason: 'Missing baseline', categoryCoversLabel: true };
+  const independent = { tone: 'warning', label: 'Delayed', reason: 'Late arrival' } as const;
+  const spec = { ...specimen('categorical', [{ x: 'A', y: 'Row', value: 30, category: 'review', status: independent, reading }]),
+    categories: [{ id: 'review', label: { ko: '검토', en: 'Review' }, tone: 'info' }] } satisfies HeatmapSpec;
+  const update = mount(spec, 'en');
+  await screen.findByRole('img');
+  click(0);
+  const summary = screen.getByRole('region', { name: 'Selection summary' });
+  expect(summary).toHaveTextContent('Row · A · Review · 1 selected');
+  expect(summary).toHaveTextContent('Delayed · Late arrival · Missing baseline');
+  expect(summary).not.toHaveTextContent(reading.label);
+  fireEvent.click(screen.getByRole('button', { name: 'Show as table' }));
+  expect(screen.getByRole('cell', { name: '◆ Delayed · Late arrival · Missing baseline' })).toBeVisible();
+  update({ ...spec, selectedCell: { x: 'A', y: 'Row', label: 'Controlled A' } });
+  expect(summary).toHaveTextContent('Controlled A · 1 selected');
+  expect(summary).toHaveTextContent('Delayed · Late arrival · Requires review · Missing baseline');
 });
