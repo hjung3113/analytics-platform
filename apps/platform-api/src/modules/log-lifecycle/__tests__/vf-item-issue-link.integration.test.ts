@@ -15,7 +15,7 @@ import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
 import { seedSecondWorkspace } from '../../../test-support/seed-second-workspace.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
-import { whileVfLockHeld } from './vf-test-locks.js';
+import { afterLockWait, whileVfLockHeld } from './vf-test-locks.js';
 import type { ActionAnswer } from '../../menu-dispatch/types.js';
 import { insertVfDecision } from '../repositories/vf-item-decisions.js';
 import { insertVfReviewSnapshot } from '../repositories/vf-review-snapshots.js';
@@ -531,6 +531,34 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     expect(await issuesOf(f)).toEqual(before);
     expect(await links(f)).toEqual([]);
     expect(await issueAudits(f)).toEqual([]);
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s rechecks project visibility after the Round lock wait', async name => {
+    const f = await fixture();
+    const who = name === 'vfItemCreateIssue' ? writer : linker;
+    const { softwareId } = await hiddenIssue(f, []);
+    // The project now uses this SW, while the request and the link candidate keep the original Round's ownership.
+    await sql('update log_lifecycle.development_project set software_id = $2, row_version = row_version + 1 where id = $1', [f.projectId, softwareId]);
+    const input = { requestId: f.requestId, itemId: 'item-1', ...(name === 'vfItemCreateIssue'
+      ? { title: 'Synthetic issue' } : { issueId: await issue(f, f.roundId) }) };
+    const before = await issuesOf(f);
+    const key = randomUUID();
+    denied.push(who.id);
+    const response = await afterLockWait(migrate.pool,
+      ['select id from log_lifecycle.validation_round where id = $1 for update', [f.roundId]],
+      () => Promise.resolve(post(name, input, who.headers, UNLINKED, key)),
+      () => sql("insert into knowledge.object_access_rule (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by) values ($1,'software',$2,'actor',$3,'deny',$3)", [workspaceId, softwareId, who.id]));
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
+    const review = await read<{ selected: Row | null }>('vfReviewItems', {
+      roundId: f.roundId, requestId: f.requestId, attemptId: f.attemptId, itemId: 'item-1',
+    }, who.headers);
+    expect(review.selected).toMatchObject({ itemId: 'item-1', issueLink: 'none', validationIssueId: null });
+    expect(await issuesOf(f)).toEqual(before);
+    expect(await links(f)).toEqual([]);
+    expect(await issueAudits(f)).toEqual([]);
+    expect((await sql('select 1 from core.idempotency_keys where actor_id = $1 and key = $2', [who.id, key])).rows).toEqual([]);
   });
 
   it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s preserves the missing-item answer for a mismatched key', async name => {

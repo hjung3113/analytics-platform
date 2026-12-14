@@ -2,7 +2,7 @@ import { isUuid } from '@ap/contracts';
 import { useDetailReading } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { Button, FormField, Input, useImeEnterGuard } from '@ap/ui';
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { vfText, type LifecycleApi, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actionNamed, VF_ITEM_UNLINKED, type VfDetail } from '../../endpoints';
 import { stateChangeErrorText, vfItemText } from '../../messages';
@@ -15,6 +15,7 @@ type Command = 'create' | 'link';
 const ACTION = { create: 'vfItemCreateIssue', link: 'vfItemLinkIssue' } as const;
 type Field = 'title' | 'issue';
 type Answer = { message: Text; field?: Field } | null;
+type Prepared = { fields: Record<string, unknown> } | { failure: WriteResult };
 
 const refused = (outcome: string, fieldErrors: WriteResult['fieldErrors'] = []): WriteResult => ({ outcome, data: null, version: null, fieldErrors });
 /** A VI-n that does not resolve answers as the link write would, so one table below says why. */
@@ -82,19 +83,11 @@ export function VfIssueDraftScope({ children }: { children: ReactNode }) {
 /**
  * What the row does once, the next time it draws after an answer. A field answer focuses its field. An answer
  * that re-reads the item: the drawer keeps the row behind the re-read's loading, hidden (`regions.reading`), and after an `ok`
- * the link the new answer draws takes focus. The `reread` mark is set at submit, because the re-read may show the row again
- * before or after the write's answer reaches `send` (see `settled`).
+ * the link the new answer draws takes focus. The `reread` mark is set at submit so either row can handle the landing
+ * when the re-read and the write answer arrive in either order.
  */
 type Landing = { kind: 'field'; field: Field } | { kind: 'reread'; focusLink: boolean };
 type Reread = Extract<Landing, { kind: 'reread' }>;
-
-/** Consumes a `reread` landing for the row the re-read showed. */
-function land(landing: RefObject<Landing | null>): Reread | null {
-  const mark = landing.current;
-  if (mark?.kind !== 'reread') return null;
-  landing.current = null;
-  return mark;
-}
 
 /**
  * Own the write above the drawer's protected regions. The scoped host retains submitted text if a denied re-read closes
@@ -119,12 +112,13 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
   };
   const busy = sending !== null || actions.create.pending || actions.link.pending;
 
-  async function send(which: Command, prepare: () => Promise<{ fields: Record<string, unknown> } | { failure: WriteResult }>) {
+  async function send(which: Command, preparation: Prepared | (() => Promise<Prepared>)) {
     setSending(which);
     update({ answer: null });
     let mark: Reread | undefined;
     try {
-      const prepared = await prepare();
+      // Dispatch ready fields in the submit turn, before opening another item can replace the drawer.
+      const prepared = typeof preparation === 'function' ? await preparation() : preparation;
       if ('failure' in prepared) {
         answer(answerOf(which, prepared.failure));
         return;
@@ -158,16 +152,21 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
     if (busy) return;
     const title = draft.title.trim();
     if (!title) { answer({ message: vfItemText.titleErrors.required, field: 'title' }); return; }
-    void send('create', async () => ({ fields: { requestId: item.requestId, itemId: item.itemId, title } }));
+    void send('create', { fields: { requestId: item.requestId, itemId: item.itemId, title } });
   }
 
   function link(item: VfDetail) {
     if (busy) return;
     const text = draft.issueNo.trim();
+    const target = { requestId: item.requestId, itemId: item.itemId };
+    if (isUuid(text)) {
+      void send('link', { fields: { ...target, issueId: text } });
+      return;
+    }
     void send('link', async () => {
-      const found = isUuid(text) ? { kind: 'found' as const, id: text } : await findIssueNo(item.projectId, text);
+      const found = await findIssueNo(item.projectId, text);
       if (found.kind !== 'found') return { failure: LOOKUP_FAILURE[found.kind] };
-      return { fields: { requestId: item.requestId, itemId: item.itemId, issueId: found.id } };
+      return { fields: { ...target, issueId: found.id } };
     });
   }
 
@@ -175,10 +174,10 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
 }
 export type VfIssueOffer = ReturnType<typeof useVfIssueOffer>;
 
-/** A non-field answer, under the offer or the link that replaced it. */
+/** The answer line shared by the offer and the link that replaced it. */
 function AnswerLine({ answer }: { answer: Answer }) {
   const { tx } = useI18n();
-  return answer && !answer.field ? <p role="alert" className="break-keep text-xs text-text-danger-label">{tx(answer.message)}</p> : null;
+  return answer ? <p role="alert" className="break-keep text-xs text-text-danger-label">{tx(answer.message)}</p> : null;
 }
 
 /** «사람 등록 항목으로 토론»: create a new item with a title in the request's Round, or link an existing one by VI-n. */
@@ -192,7 +191,9 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
   const issueInput = useRef<HTMLInputElement>(null);
   const reading = useDetailReading();
   // The offer shown again after an `unknown` answer's re-read consumes the mark, so a later unrelated re-read does not land on it.
-  useLayoutEffect(() => { if (!reading) land(landing); }, [landing, reading]);
+  useLayoutEffect(() => {
+    if (!reading && landing.current?.kind === 'reread') landing.current = null;
+  }, [landing, reading]);
   useLayoutEffect(() => {
     const mark = landing.current;
     if (reading || busy || mark?.kind !== 'field') return;
@@ -224,7 +225,7 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
         </FormField>
         <Button type="submit" size="sm" variant="secondary" className="justify-self-start" disabled={busy || !issueNo.trim()}>{sending === 'link' ? tx(vfItemText.linking) : tx(vfItemText.link)}</Button>
       </form> : null}
-      <AnswerLine answer={answer} />
+      {!answer?.field ? <AnswerLine answer={answer} /> : null}
     </div> : null}
   </div>;
 }
@@ -232,15 +233,19 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
 /** The linked issue's opener. Drawn by the re-read after the person's own create or link, it takes focus. */
 function LinkedIssue({ issueId, label, offer, onOpenIssue }: { issueId: string; label: string; offer: VfIssueOffer; onOpenIssue(issueId: string): void }) {
   const button = useRef<HTMLButtonElement>(null);
-  const { landing, state } = offer;
+  const { busy, landing, state: { answer } } = offer;
+  const reading = useDetailReading();
   useLayoutEffect(() => {
+    // A reread can draw a link before the action settles. Its result decides whether the link takes focus.
+    if (reading || busy) return;
+    const mark = landing.current;
+    landing.current = null;
     // The drawer has put the reader's place back before this runs, so focus scrolls only as far as the link needs.
-    if (land(landing)?.focusLink) button.current?.focus();
-  }, [landing]);
+    if (mark?.kind === 'reread' && mark.focusLink) button.current?.focus();
+  }, [answer, busy, landing, reading]);
   const opener = <Button ref={button} type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left"
     onClick={() => onOpenIssue(issueId)}>{label}</Button>;
-  // A `conflict` (linked elsewhere first) or `unknown` answer says so under the link the re-read found.
-  return state.answer ? <div className="grid min-w-0 justify-items-start gap-1">{opener}<AnswerLine answer={state.answer} /></div> : opener;
+  return answer ? <div className="grid min-w-0 justify-items-start gap-1">{opener}<AnswerLine answer={answer} /></div> : opener;
 }
 
 /**

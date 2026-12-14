@@ -277,6 +277,56 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     expect(actions).toHaveLength(2);
   });
 
+  it.each(['after', 'before'] as const)('shows the refusal beneath the link when the reread replaces the form %s action delivery', async timing => {
+    const uuid = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const linkName = 'VI-4 합성 연결 후보 항목';
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    let deliver!: (result: ActionResponse<unknown>) => void;
+    const delivery = new Promise<ActionResponse<unknown>>(resolve => { deliver = resolve; });
+    let linkedElsewhere = false;
+    const { actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => linkedElsewhere
+        ? ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', { issueLink: 'visible', validationIssueId: ISSUE }) : null }))
+        : readItem(q),
+      req => {
+        if (req.action === 'logLifecycle.vfItemLinkIssue') {
+          if (timing === 'before') return delivery;
+          linkedElsewhere = true;
+          return answer('not_found');
+        }
+        expect(req.action).toBe('logLifecycle.itemDecide');
+        linkedElsewhere = true;
+        return { outcome: 'ok', data: { decisionVersion: 1 }, version: null, fieldErrors: [], replayed: false, correlationId: 'c2' };
+      },
+      () => ({ rows: [issueRow] }));
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('기존 항목 번호'), uuid);
+    act(() => { button('연결').focus(); button('연결').click(); });
+
+    await waitFor(() => expect(actions[0]?.input).toMatchObject({ issueId: uuid }));
+    if (timing === 'before') {
+      // A decision independently refreshes the item while the link action's answer is still in flight.
+      act(() => radio('확인').click());
+      setInput(field('사유 (한 줄)'), '결정 사유');
+      act(() => button('결정 기록').click());
+      await waitFor(() => expect(button(linkName).closest('[hidden]')).toBeNull());
+      expect(focus.mock.contexts).not.toContain(button(linkName));
+      await act(async () => { deliver(answer('not_found')); });
+    }
+
+    await waitFor(() => {
+      const opener = button(linkName);
+      const alerts = [...document.querySelectorAll('[role="alert"]')].filter(alert => alert.textContent === missingReason);
+      expect(alerts).toHaveLength(1);
+      expect(opener.nextElementSibling).toBe(alerts[0]);
+      expect(opener.closest('[hidden]')).toBeNull();
+      expect(focus.mock.contexts).not.toContain(opener);
+    });
+    expect(() => field('기존 항목 번호')).toThrow();
+    expect(actions.filter(action => action.action === 'logLifecycle.vfItemLinkIssue')).toHaveLength(1);
+  });
+
   it('missing local VI lookup does not refresh a submitted action', async () => {
     const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
       readItem, () => answer('ok'), () => ({ rows: [] }));

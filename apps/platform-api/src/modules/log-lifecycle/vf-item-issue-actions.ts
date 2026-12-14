@@ -137,9 +137,8 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
         if (!found) missing();
         let issueId: string;
         if ('issue' in found) {
-          // Stabilise the issue's project -> Round -> owner access like every issue write, then judge both ends again.
+          // Stabilise the issue's project -> Round -> owner access like every issue write.
           await lockIssueRound(tx, viewer, found.issue.project_id, found.issue.first_round_id);
-          if (await visibleTarget(tx, viewer, v) === PROJECT_HIDDEN) throw new MenuActionForbiddenError();
           issueId = found.issue.id;
         } else if ('title' in v) {
           const { projectId, roundId } = found;
@@ -150,7 +149,10 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
         } else {
           missing();
         }
-        // The right is judged once more by `authorizeAtCommit` as the last statement; no per-lock re-check here (LLC-12).
+        // Waits on the Round or its owner can outlast project access. A refusal here also rolls back the register and its audit.
+        const finalTarget = await visibleTarget(tx, viewer, v);
+        if (finalTarget === PROJECT_HIDDEN) throw new MenuActionForbiddenError();
+        if (!finalTarget) missing();
         if (!await insertVfItemIssueLink(tx, viewer, { requestId: v.requestId, itemId: v.itemId, issueId })) {
           throw new Error('VF item issue link written outside its item lock');
         }
