@@ -117,8 +117,10 @@ async function sizeDetailContainer(sample: Locator, width: number) {
     const style = getComputedStyle(node);
     const insets = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
       .reduce((total, value) => total + parseFloat(value), 0);
-    node.style.width = `${contentWidth + (style.boxSizing === 'border-box' ? insets : 0)}px`;
-    return { name: style.containerName, width: node.getBoundingClientRect().width - insets };
+    const includedInsets = style.boxSizing === 'border-box' ? insets : 0;
+    node.style.width = `${contentWidth + includedInsets}px`;
+    // The container query uses layout width. An entering drawer translates its painted box.
+    return { name: style.containerName, width: parseFloat(getComputedStyle(node).width) - includedInsets };
   }, width);
   expect(measured).toEqual({ name: 'detail-panel', width });
 }
@@ -395,11 +397,11 @@ test('single page detail regions hold, replace and conceal detail content', asyn
     const draft = root.getByRole('textbox', { name: draftName });
     const heading = root.getByRole('heading', { name: answerName });
     const outcomes = [
-      { action: '대상 없음 표시', title: '설비를 찾을 수 없습니다', role: 'status', capture: 'page-single-region-terminal-missing' },
-      { action: '권한 없음 표시', title: '설비 정보를 볼 권한이 없습니다', role: 'alert', capture: 'page-single-region-terminal-denied' },
+      { action: '대상 없음 표시', title: '설비를 찾을 수 없습니다', guidance: undefined, capture: 'page-single-region-terminal-missing' },
+      { action: '권한 없음 표시', title: '설비 정보를 볼 권한이 없습니다', guidance: '권한이 필요하면 관리자에게 요청하세요.', capture: 'page-single-region-terminal-denied' },
     ] as const;
 
-    for (const { action, title, role, capture } of outcomes) {
+    for (const { action, title, guidance, capture } of outcomes) {
       await reopen.click();
       await expect(heading).toBeVisible();
       await expect.poll(() => scrollTop(main)).toBe(0);
@@ -414,7 +416,9 @@ test('single page detail regions hold, replace and conceal detail content', asyn
       expectClose((await geometry(root)).height, before.height);
 
       await sample.getByRole('button', { name: action }).click();
-      await expect(root.getByRole(role)).toHaveText(title);
+      const outcome = root.getByRole('status');
+      await expect(outcome.getByText(title, { exact: true })).toBeVisible();
+      if (guidance) await expect(outcome.getByText(guidance, { exact: true })).toBeVisible();
       await expect(root.locator('[data-detail-held-body]')).toHaveCount(0);
       expect(await draftNode.evaluate(node => node.isConnected)).toBe(false);
       expect(await answerNode.evaluate(node => node.isConnected)).toBe(false);
@@ -462,7 +466,12 @@ test('single page detail regions hold, replace and conceal detail content', asyn
     }
     await expect(drawer.getByRole('status')).toHaveCount(0);
     await expect(page.getByRole('status')).toHaveText('불러오는 중…');
-    await expect(pageMain(sample).getByRole('status')).toHaveCount(1);
+    const pageColumn = pageMain(sample);
+    await expect(pageColumn.getByRole('status')).toHaveCount(1);
+    // The slot owns the layout edge while the drawer itself animates in.
+    const slot = sample.getByRole('complementary', { name: '상세 패널' });
+    const [pageBox, slotBox] = await Promise.all([geometry(pageColumn), geometry(slot)]);
+    expectClose(pageBox.right, slotBox.x);
     await detailEvidence(page, sample, testInfo, 'page-region-docked-drawer-held');
 
     await restore.click();

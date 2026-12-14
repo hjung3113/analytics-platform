@@ -1,5 +1,5 @@
 import { useState, type ComponentProps, type ReactNode } from 'react';
-import { CircleAlert, SearchX } from 'lucide-react';
+import { Ban, CircleAlert, SearchX } from 'lucide-react';
 import { DetailDrawer, DetailRegions, PlatformPage, StateMessage } from '@ap/components';
 import {
   Button, DetailPanelSectionNav, DetailPanelSlotProvider, Input,
@@ -28,7 +28,7 @@ const REACH: Record<DetailReadingState, readonly Answer[]> = {
 function SlotHost() {
   const slot = useDetailPanelSlotHost();
   return <aside ref={slot.ref} aria-label="상세 패널" data-detail-example-slot
-    className={`ml-auto h-full max-w-full border-l border-border-subtle bg-surface-detail ${slot.expanded ? 'w-full' : 'w-detail-panel'}`} />;
+    className={`ml-auto h-full max-w-full shrink-0 border-l border-border-subtle bg-surface-detail ${slot.expanded ? 'w-full' : 'w-detail-panel'}`} />;
 }
 
 function DrawerFrame({ children, wide, withPage }: { children: ReactNode; wide: boolean; withPage?: true }) {
@@ -41,8 +41,9 @@ function DrawerFrame({ children, wide, withPage }: { children: ReactNode; wide: 
   </DetailPanelSlotProvider>;
 }
 
-function PageFrame({ children, wide }: { children: ReactNode; wide: boolean }) {
-  return <div data-detail-example-page-scroll className={`h-[32rem] max-w-full overflow-auto bg-surface-canvas ${wide ? 'w-full' : 'w-detail-panel'}`}>
+function PageFrame({ children, wide, fillAvailable }: { children: ReactNode; wide: boolean; fillAvailable?: boolean }) {
+  const width = wide ? 'w-full' : 'w-detail-panel';
+  return <div data-detail-example-page-scroll className={`h-[32rem] max-w-full overflow-auto bg-surface-canvas ${fillAvailable ? 'min-w-0 flex-1' : width}`}>
     <PlatformPage title={RECORD}>{children}</PlatformPage>
   </div>;
 }
@@ -165,7 +166,8 @@ function SingleRegionExample({ sample }: { sample: SingleRegionSample }) {
       answer = <StateMessage icon={<SearchX className="size-4" aria-hidden />} title="설비를 찾을 수 없습니다" />;
       break;
     case 'denied':
-      answer = <StateMessage tone="danger" icon={<CircleAlert className="size-4" aria-hidden />} title="설비 정보를 볼 권한이 없습니다" />;
+      answer = <StateMessage tone="warning" icon={<Ban className="size-4" aria-hidden />} title="설비 정보를 볼 권한이 없습니다"
+        body="권한이 필요하면 관리자에게 요청하세요." />;
       break;
     case 'reading':
     case 'ready':
@@ -173,7 +175,7 @@ function SingleRegionExample({ sample }: { sample: SingleRegionSample }) {
         ? <><p>설비 가동 중</p><FixtureDrawer chrome tabs={[{ id: 'detail', label: '상세', content: <AnswerBody count={LONG_ROWS} draft /> }]} /></>
         : <AnswerBody count={LONG_ROWS} draft />;
   }
-  const page = <PageFrame wide={!withDrawer}>
+  const page = <PageFrame wide fillAvailable={withDrawer}>
     <DetailRegions identity={ID} reading={reading} terminal={terminal} standIn={<p>설비 정보 읽는 중</p>}>
       {answer}
     </DetailRegions>

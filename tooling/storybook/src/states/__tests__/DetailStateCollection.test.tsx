@@ -118,9 +118,9 @@ it('opens a held single region and reveals the same answer and draft', async () 
 });
 
 it.each([
-  ['대상 없음 표시', '설비를 찾을 수 없습니다', 'status'],
-  ['권한 없음 표시', '설비 정보를 볼 권한이 없습니다', 'alert'],
-])('replaces the single region answer with a terminal outcome (%s)', async (action, outcome, role) => {
+  ['대상 없음 표시', '설비를 찾을 수 없습니다', undefined],
+  ['권한 없음 표시', '설비 정보를 볼 권한이 없습니다', '권한이 필요하면 관리자에게 요청하세요.'],
+])('replaces the single region answer with a terminal outcome (%s)', async (action, outcome, guidance) => {
   const { card, content } = openHeldExample('page-single-region-terminal');
   await content.findByText('설비를 찾을 수 없습니다');
   fireEvent.click(content.getByRole('button', { name: '예시 답 열기' }));
@@ -128,7 +128,13 @@ it.each([
   fireEvent.click(content.getByRole('button', { name: '다시 읽기' }));
   expect(card.querySelector('[data-detail-held-body][hidden][inert]')?.contains(draft)).toBe(true);
   fireEvent.click(content.getByRole('button', { name: action }));
-  expect(content.getByRole(role).textContent).toBe(outcome);
+  const message = content.getByRole('status');
+  expect(within(message).getByText(outcome)).toBeTruthy();
+  if (guidance) {
+    expect(within(message).getByText(guidance)).toBeTruthy();
+    expect(message.querySelector('svg.lucide-ban')).not.toBeNull();
+    expect(message.classList.contains('bg-accent-warn-soft')).toBe(true);
+  }
   expect(draft.isConnected).toBe(false);
   expect(card.querySelector('[data-detail-held-body]')).toBeNull();
   expect(content.queryByText('불러오는 중…')).toBeNull();
