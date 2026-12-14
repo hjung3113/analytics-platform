@@ -437,6 +437,7 @@ test('single page detail regions hold, replace and conceal detail content', asyn
   await test.step('a docked drawer conceals its content while its region reads', async () => {
     const sample = await openSample(page, 'page-region-docked-drawer-held');
     const restore = sample.getByRole('button', { name: '이전 답 표시' });
+    const reread = sample.getByRole('button', { name: '다시 읽기' });
     await restore.click();
     const drawer = sample.getByRole('dialog');
     const id = drawer.getByText('EQ1042', { exact: true });
@@ -450,10 +451,11 @@ test('single page detail regions hold, replace and conceal detail content', asyn
     await draft.fill(draftValue);
     const draftNode = await draft.elementHandle();
 
-    await sample.getByRole('button', { name: '다시 읽기' }).click();
+    await reread.click();
     await expect(drawer).toHaveAccessibleName('불러오는 중…');
     await expect(drawer).not.toHaveAttribute('aria-description', /.+/);
-    await expect(drawer.getByRole('button', { name: '상세 닫기' })).toBeVisible();
+    const close = drawer.getByRole('button', { name: '상세 닫기' });
+    await expect(close).toBeVisible();
     const standIn = drawer.locator('[data-detail-reading-stand-in]');
     await expect(standIn).toBeVisible();
     await expect(standIn).toHaveAttribute('aria-hidden', 'true');
@@ -480,5 +482,17 @@ test('single page detail regions hold, replace and conceal detail content', asyn
     expect(await draft.evaluate((node, previous) => node === previous, draftNode)).toBe(true);
     await expect(standIn).toHaveCount(0);
     await expect(page.getByRole('status')).toHaveCount(0);
+
+    await reread.click();
+    await expect(drawer).toHaveAccessibleName('불러오는 중…');
+    // Start on the last fixture control before the page and slot.
+    await restore.focus();
+    const focusLimit = 8;
+    for (let tab = 0; tab < focusLimit && !(await close.evaluate(node => node === document.activeElement)); tab++) {
+      await page.keyboard.press('Tab');
+    }
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(drawer).toHaveCount(0);
   });
 });
