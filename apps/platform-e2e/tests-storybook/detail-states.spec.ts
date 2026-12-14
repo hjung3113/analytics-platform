@@ -1,0 +1,301 @@
+import type { Locator, Page, TestInfo } from '@playwright/test';
+import { expect, test } from '../tests/origin-guard';
+import { evidence } from '../tests/support';
+
+const STORY = '/iframe.html?id=detail-states--all-states&viewMode=story';
+const GEOMETRY_TOLERANCE = 1;
+const EXPANDED_MIN_REM = 60;
+const PROPERTIES_TRACK_REM = 18;
+const SCROLL = { main: 1000, properties: 600 };
+const SMALL_SCROLL = 100;
+
+async function openSample(page: Page, id: string) {
+  const card = page.locator(`[data-state-card="${id}"]`);
+  await card.getByRole('button', { name: '예시 열기' }).click();
+  const sample = card.locator('[data-state-sample]');
+  await expect(sample.locator('[data-detail-example]')).toBeVisible();
+  return sample;
+}
+
+async function detailEvidence(page: Page, sample: Locator, testInfo: TestInfo, name: string) {
+  await sample.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  // The expanded slot can settle its geometry before Chromium paints the footer.
+  await page.evaluate(() => new Promise<void>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+  await evidence(page, testInfo, name);
+}
+
+function region(sample: Locator, name: 'body' | 'properties' | 'activity') {
+  return sample.locator(`[data-detail-regions]:not([hidden]) > [data-detail-region="${name}"]`);
+}
+
+function drawerMain(sample: Locator) {
+  return sample.locator('[data-detail-main-scroll]');
+}
+
+function pageMain(sample: Locator) {
+  return sample.locator('[data-detail-example-page-scroll]');
+}
+
+function geometry(locator: Locator) {
+  return locator.evaluate(node => {
+    const { x, y, width, height, right, bottom } = node.getBoundingClientRect();
+    return { x, y, width, height, right, bottom };
+  });
+}
+
+function cssRem(page: Page, rem: number) {
+  return page.evaluate(value => value * parseFloat(getComputedStyle(document.documentElement).fontSize), rem);
+}
+
+function scrollTop(locator: Locator) {
+  return locator.evaluate(node => node.scrollTop);
+}
+
+function scrollRoom(locator: Locator) {
+  return locator.evaluate(node => node.scrollHeight - node.clientHeight);
+}
+
+async function scrollTo(locator: Locator, offset: number) {
+  await locator.evaluate(async (node, top) => {
+    node.scrollTop = top;
+    // Wait for the scroll keeper's capture listener and the next layout.
+    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  }, offset);
+}
+
+function expectClose(actual: number, expected: number) {
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(GEOMETRY_TOLERANCE);
+}
+
+async function expectRegionOrder(sample: Locator) {
+  await expect(sample.locator('[data-detail-regions]:not([hidden]) > [data-detail-region]')).toHaveCount(3);
+  const order = await sample.locator('[data-detail-region]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-detail-region')));
+  expect(order).toEqual(['body', 'properties', 'activity']);
+}
+
+async function expectCompact(sample: Locator, main: Locator) {
+  const properties = region(sample, 'properties');
+  await expect(properties).toHaveCSS('position', 'static');
+  const [body, props, activity] = await Promise.all([
+    geometry(region(sample, 'body')), geometry(properties), geometry(region(sample, 'activity')),
+  ]);
+  expectClose(body.x, props.x);
+  expectClose(body.x, activity.x);
+  expect(props.y).toBeGreaterThanOrEqual(body.bottom - GEOMETRY_TOLERANCE);
+  expect(activity.y).toBeGreaterThanOrEqual(props.bottom - GEOMETRY_TOLERANCE);
+  expect(await scrollRoom(main)).toBeGreaterThan(SMALL_SCROLL);
+  await scrollTo(properties, SMALL_SCROLL);
+  expect(await scrollTop(properties)).toBe(0);
+  await scrollTo(main, SMALL_SCROLL);
+  expect(await scrollTop(main)).toBe(SMALL_SCROLL);
+}
+
+async function expectWide(page: Page, sample: Locator, main: Locator) {
+  const properties = region(sample, 'properties');
+  await expect(properties).toHaveCSS('position', 'sticky');
+  await expect(properties).toHaveCSS('overflow-y', 'auto');
+  expectClose((await geometry(properties)).width, await cssRem(page, PROPERTIES_TRACK_REM));
+  expect((await geometry(properties)).x).toBeGreaterThan((await geometry(region(sample, 'body'))).x);
+  expect(await scrollRoom(main)).toBeGreaterThan(SMALL_SCROLL);
+  expect(await scrollRoom(properties)).toBeGreaterThan(SMALL_SCROLL);
+  const mainBefore = await scrollTop(main);
+  await scrollTo(properties, SMALL_SCROLL);
+  expect(await scrollTop(properties)).toBe(SMALL_SCROLL);
+  expect(await scrollTop(main)).toBe(mainBefore);
+  await scrollTo(main, mainBefore + SMALL_SCROLL);
+  expect(await scrollTop(main)).toBe(mainBefore + SMALL_SCROLL);
+  expect(await scrollTop(properties)).toBe(SMALL_SCROLL);
+}
+
+async function expectOmitted(sample: Locator) {
+  await expect(region(sample, 'body')).toBeVisible();
+  await expect(region(sample, 'properties')).toHaveCount(0);
+  await expect(region(sample, 'activity')).toHaveCount(0);
+  const [bodyBox, gridBox] = await Promise.all([
+    geometry(region(sample, 'body')), geometry(sample.locator('[data-detail-regions]')),
+  ]);
+  expectClose(bodyBox.width, gridBox.width);
+}
+
+test('drawer expansion keeps the footer aligned with regions', async ({ page }, testInfo) => {
+  await page.goto(STORY);
+  const sample = await openSample(page, 'drawer-footer');
+  const drawer = sample.getByRole('dialog', { name: '증착 설비' });
+  const main = drawerMain(drawer);
+  const bodyHeading = drawer.getByRole('heading', { name: '설비 정보' });
+  const save = drawer.getByRole('button', { name: '저장' });
+  const cancel = drawer.getByRole('button', { name: '취소' });
+  const toggle = drawer.locator('[data-detail-expand-toggle]');
+  await expect(drawer.getByText('EQ1042')).toBeVisible();
+  await expect(drawer.getByRole('link', { name: '증착 설비' })).toHaveAttribute('href', '/equipment/EQ1042');
+  for (const name of ['링크 복사', '점검 보기', '상세 닫기', '저장', '취소']) {
+    await expect(drawer.getByRole('button', { name, exact: true })).toBeVisible();
+  }
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(main.getByRole('button', { name: '저장' })).toHaveCount(0);
+  const compactWidth = (await geometry(drawer)).width;
+  const footerBeforeScroll = await geometry(save);
+  await scrollTo(main, SMALL_SCROLL);
+  expect(await scrollTop(main)).toBe(SMALL_SCROLL);
+  expectClose((await geometry(save)).y, footerBeforeScroll.y);
+  await detailEvidence(page, sample, testInfo, 'drawer-footer-compact');
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toBeFocused();
+  await expect.poll(async () => (await geometry(drawer)).width).toBeGreaterThan(await cssRem(page, EXPANDED_MIN_REM));
+  expect((await geometry(drawer)).width).toBeGreaterThan(compactWidth);
+  await expect.poll(() => scrollTop(main)).toBe(SMALL_SCROLL);
+  expectClose((await geometry(cancel)).x, (await geometry(bodyHeading)).x);
+  const bodyInset = (await geometry(bodyHeading)).x - (await geometry(main)).x;
+  const scrollClientWidth = await main.evaluate(node => node.clientWidth);
+  // The footer spans the slot; the region grid can give space to a non-overlay scrollbar.
+  expectClose((await geometry(save)).right, (await geometry(main)).right - bodyInset);
+  expectClose((await geometry(region(drawer, 'properties'))).right, (await geometry(main)).x + scrollClientWidth);
+  await detailEvidence(page, sample, testInfo, 'drawer-footer-expanded');
+
+  await toggle.click();
+  await expect.poll(async () => Math.abs((await geometry(drawer)).width - compactWidth)).toBeLessThan(GEOMETRY_TOLERANCE);
+  await expect(toggle).toBeFocused();
+  await expect.poll(() => scrollTop(main)).toBe(SMALL_SCROLL);
+});
+
+test('drawer regions change with their own width', async ({ page }, testInfo) => {
+  await page.goto(STORY);
+  const sample = await openSample(page, 'drawer-navigation-compact');
+  const main = drawerMain(sample);
+  const nav = sample.getByRole('navigation', { name: '섹션 이동' });
+  const properties = region(sample, 'properties');
+  await expectRegionOrder(sample);
+  await expectCompact(sample, main);
+  await expect(nav).toBeVisible();
+  await nav.getByRole('button', { name: '속성' }).click();
+  await expect.poll(async () => {
+    const anchor = await geometry(properties.locator('[data-anchor="properties"]'));
+    return Math.abs(anchor.y - (await geometry(main)).y);
+  }).toBeLessThanOrEqual(GEOMETRY_TOLERANCE);
+  await detailEvidence(page, sample, testInfo, 'drawer-regions-compact');
+  await nav.getByRole('button', { name: /더보기/ }).click();
+  await expect(page.getByRole('menuitem', { name: '대화' })).toBeVisible();
+
+  const propertiesNode = await properties.elementHandle();
+  // Invoke the existing toggle without an outside pointer event, so widening is what dismisses the popup.
+  await sample.locator('[data-detail-expand-toggle]').evaluate((button: HTMLButtonElement) => button.click());
+  await expect(nav).toBeHidden();
+  await expect(page.getByRole('menuitem', { name: '대화' })).toHaveCount(0);
+  await expectRegionOrder(sample);
+  expect(await properties.evaluate((node, previous) => node === previous, propertiesNode)).toBe(true);
+  await scrollTo(main, 0);
+  await expectWide(page, sample, main);
+  const [propertyBox, mainBox] = await Promise.all([geometry(properties), geometry(main)]);
+  expectClose(propertyBox.y, mainBox.y);
+  expectClose(propertyBox.height, mainBox.height);
+  await detailEvidence(page, sample, testInfo, 'drawer-regions-wide');
+
+  const omitted = await openSample(page, 'drawer-regions-omitted');
+  await expectOmitted(omitted);
+  await detailEvidence(page, omitted, testInfo, 'drawer-regions-omitted');
+});
+
+test('page regions constrain the sticky properties column', async ({ page }, testInfo) => {
+  await page.goto(STORY);
+  const compact = await openSample(page, 'page-regions-compact');
+  await expectRegionOrder(compact);
+  await expectCompact(compact, pageMain(compact));
+  await detailEvidence(page, compact, testInfo, 'page-regions-compact');
+
+  const wide = await openSample(page, 'page-regions-wide');
+  const main = pageMain(wide);
+  const header = wide.locator('[data-page-sticky-header]');
+  const properties = region(wide, 'properties');
+  await expectRegionOrder(wide);
+  await expectWide(page, wide, main);
+  await expect(header).toHaveCSS('position', 'sticky');
+  await expect(wide.locator('[data-detail-main-scroll]')).toHaveCount(0);
+  const [headerBox, propertyBox, viewportBox] = await Promise.all([
+    geometry(header), geometry(properties), geometry(main),
+  ]);
+  expectClose(headerBox.y, viewportBox.y);
+  expectClose(propertyBox.y, headerBox.bottom);
+  const available = await main.evaluate(node => node.clientHeight) - headerBox.height;
+  expectClose(propertyBox.height, Math.floor(available));
+  expect(propertyBox.bottom).toBeLessThanOrEqual(viewportBox.bottom + GEOMETRY_TOLERANCE);
+  await detailEvidence(page, wide, testInfo, 'page-regions-wide');
+
+  const omitted = await openSample(page, 'page-regions-omitted');
+  await expectOmitted(omitted);
+  await detailEvidence(page, omitted, testInfo, 'page-regions-omitted');
+});
+
+async function expectReading(page: Page, testInfo: TestInfo, surface: 'drawer' | 'page') {
+  await page.goto(STORY);
+  const sample = await openSample(page, `${surface}-reading-initial`);
+  const main = surface === 'drawer' ? drawerMain(sample) : pageMain(sample);
+  const properties = region(sample, 'properties');
+  const standIn = sample.getByText('설비 정보 읽는 중', { exact: true });
+  const held = sample.locator('[data-detail-regions][hidden][inert]');
+  const reread = sample.getByRole('button', { name: '다시 읽기' });
+  const settle = sample.getByRole('button', { name: '새 답 표시' });
+  const draft = sample.getByRole('textbox', { name: '작성 중인 메모' });
+  const draftNode = sample.locator('input[aria-label="작성 중인 메모"]');
+  const popup = page.getByText('다음 점검에 포함', { exact: true });
+
+  await expect(standIn).toBeVisible();
+  await expect(held).toHaveCount(0);
+  await expect(draftNode).toHaveCount(0);
+  await detailEvidence(page, sample, testInfo, `${surface}-reading-initial`);
+
+  await settle.click();
+  await expect(properties).toHaveCSS('position', 'sticky');
+  await draft.fill('다음 교대에 전달');
+  const popupTrigger = sample.getByRole('button', { name: '검토 선택지' });
+  await popupTrigger.click();
+  await expect(popup).toBeVisible();
+  await scrollTo(properties, SCROLL.properties);
+  await scrollTo(main, SCROLL.main);
+  expect(await scrollTop(main)).toBe(SCROLL.main);
+  expect(await scrollTop(properties)).toBe(SCROLL.properties);
+  await expect(popupTrigger).toHaveAttribute('aria-expanded', 'true');
+  // No outside pointer or focus change should be responsible for closing the old answer's popup.
+  await reread.evaluate((button: HTMLButtonElement) => button.click());
+  await expect(standIn).toBeVisible();
+  await expect(held.locator('input')).toHaveValue('다음 교대에 전달');
+  await expect(held).toBeHidden();
+  await expect(draft).toHaveCount(0);
+  await expect(popup).toHaveCount(0);
+  await expect.poll(() => scrollTop(main)).toBe(0);
+  await detailEvidence(page, sample, testInfo, `${surface}-reading-held`);
+
+  await settle.click();
+  await expect(held).toHaveCount(0);
+  await expect(draft).toHaveValue('다음 교대에 전달');
+  await expect.poll(() => scrollTop(main)).toBe(SCROLL.main);
+  await expect.poll(() => scrollTop(properties)).toBe(SCROLL.properties);
+  await detailEvidence(page, sample, testInfo, `${surface}-reading-restored`);
+
+  await reread.click();
+  await sample.getByRole('button', { name: '짧은 답 표시' }).click();
+  const [mainMaximum, propertiesMaximum] = await Promise.all([scrollRoom(main), scrollRoom(properties)]);
+  expect(mainMaximum).toBeLessThan(SCROLL.main);
+  expect(propertiesMaximum).toBeLessThan(SCROLL.properties);
+  await expect.poll(() => scrollTop(main)).toBe(mainMaximum);
+  await expect.poll(() => scrollTop(properties)).toBe(propertiesMaximum);
+
+  await reread.click();
+  await sample.getByRole('button', { name: '오류 표시' }).click();
+  await expect(region(sample, 'body')).toContainText('설비 정보를 읽지 못했습니다');
+  await expect(held).toHaveCount(0);
+  await expect(draftNode).toHaveCount(0);
+  await expect(properties).toHaveCount(0);
+  await detailEvidence(page, sample, testInfo, `${surface}-reading-replaced`);
+}
+
+test('drawer reading hides and restores the last answer', async ({ page }, testInfo) => {
+  await expectReading(page, testInfo, 'drawer');
+});
+
+test('page reading hides and restores the last answer', async ({ page }, testInfo) => {
+  await expectReading(page, testInfo, 'page');
+});

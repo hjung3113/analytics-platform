@@ -62,9 +62,10 @@ const WATCHED = [
   { path: sdkSource(`${heldTableOwners}/src`), specs: [HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldTableOwners}/package\\.json$`), specs: [HELD_TABLE_SPEC] },
 ];
-// The Storybook suite checks table rendering, including the shared theme and typography CSS.
+// The Storybook suite checks table and detail rendering, including the shared theme and typography CSS.
 const STORYBOOK_INPUTS = [
   sdkSource('components/src/table'),
+  /^packages\/sdk\/components\/src\/drawer\/Detail(?:Drawer|Regions)\.tsx$/,
   // These files directly produce appearance or geometry the suite measures. Main always runs the suite for other changes.
   /^packages\/sdk\/ui\/src\/data\/RowSelectionBar\.tsx$/,
   /^packages\/sdk\/ui\/src\/components\/shadcn\/checkbox\.tsx$/,
@@ -510,6 +511,10 @@ function selfTest() {
       ['apps/platform-e2e/playwright.config.ts', false],
       ['.github/scripts/last-green-main-sha.mjs', false],
       ['packages/sdk/components/src/chart/EChartImpl.tsx', false],
+      ['packages/sdk/components/src/drawer/DetailDrawer.tsx', true],
+      ['packages/sdk/components/src/drawer/DetailRegions.tsx', true],
+      ['packages/sdk/components/src/drawer/__tests__/DetailDrawer.tabs.test.tsx', false],
+      ['packages/sdk/components/src/drawer/RowAction.tsx', false],
     ]) check(`storybook input: ${path}`, storybookInput(path), wanted);
     const estimateFailure = commit('main spec with missing weights', [`${T}hw-time.spec.ts`], [weights]);
     check('storybook: unrelated PR with a failed main estimate keeps Storybook off',
