@@ -14,7 +14,7 @@ const meta = {
   decorators: [Story => <div className="w-80"><Story /></div>, searchPage()],
   parameters: { docs: {
     subtitle: '@ap/components · packages/sdk/components/src/table/TableQuickSearch.tsx',
-    page: guidedPage([['docs/contract/components.md', '초안은 Enter에만 적용되고'], ['DESIGN.md', '빠른 검색은 표 툴바 줄에 둔다']]),
+    page: guidedPage([['docs/contract/components.md', '초안은 Enter에만 적용되고'], ['rule', 'table-toolbar-search']]),
   } },
 } satisfies Meta<typeof TableQuickSearch>;
 export default meta;

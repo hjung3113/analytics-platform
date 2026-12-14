@@ -9,7 +9,7 @@
 | 저장소 구조와 기능 연결 | [저장소 구조](integration/repository-layout.md) |
 | 결정과 그 이유 | [ADR 주제별 색인](adr/by-topic.md), ADR 없는 계약 결정은 [05](overview/roadmap-and-open-questions.md) |
 | 도메인 용어 | [GLOSSARY](../GLOSSARY.md) |
-| 시각 규칙 | [DESIGN](../DESIGN.md) |
+| 시각 규칙 | [공통 규칙과 영역별 가이드](../DESIGN.md), [디자인 결정과 측정 기록](design/design-system-history.md) |
 | 이슈 관리·에이전트 운영 메모 | [이슈 트래커](agents/issue-tracker.md), [운영 메모](agents/operations.md) |
 
 ## 역할별 진입점

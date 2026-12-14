@@ -29,7 +29,7 @@ export type StatCardProps = {
   icon?: LucideIcon; label: ReactNode; value: ReactNode; unit?: ReactNode; caption?: ReactNode;
   /** Full tooltip text for a formatted caption in the compact card. Plain text captions supply their own title. */
   captionTitle?: string;
-  /** Icon chip colour: `blue` or `teal` (DESIGN.md). Deprecated: `purple` renders as `teal`, `amber` as `blue`; both are removed from the type in the next SDK minor (#1945). */
+  /** Icon chip colour: `blue` or `teal` (archetypes/DESIGN.md, KPI tiles). Deprecated: `purple` renders as `teal`, `amber` as `blue`; both are removed from the type in the next SDK minor (#1945). */
   chip?: 'blue' | 'teal' | /** @deprecated Use `teal`; removed next SDK minor. */ 'purple' | /** @deprecated Use `blue`; removed next SDK minor. */ 'amber'; onClick?: () => void; active?: boolean; footnote?: ReactNode;
   /** Paired secondary number in the same tile (e.g. P95 beside P50), shown in the secondary colour. */
   secondary?: ReactNode;

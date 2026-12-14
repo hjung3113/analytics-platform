@@ -14,9 +14,9 @@
 
 [차트 고르기](../../../../../docs/contract/chart/16-04-choosing-a-chart.md#차트-고르기)
 
-[06 §16](../../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)과 [§26](../../../../../docs/contract/platform-ui-contract/26-accessibility-baseline.md#26-accessibility-baseline)의 Chart Frame/interaction 계약을 따른다. 모든 차트에는 **title, unit, textual summary, 동일 데이터 table 접근 경로**가 있다. legend는 이름+선 모양/기호+색을 제공한다. Tooltip은 hover와 keyboard focus에 대응하고 label/value/unit을 포함한다. passive mark에 가짜 pressed 동작을 넣지 않는다.
+[06 §16](../../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)과 [§26](../../../../../docs/contract/platform-ui-contract/26-accessibility-baseline.md#26-accessibility-baseline)의 Chart Frame/interaction 계약을 따른다. 모든 차트에는 **title, unit, textual summary, 동일 데이터 table 접근 경로**가 있다. legend는 이름+선 모양/기호+색을 제공한다. Tooltip은 hover와 keyboard focus에 대응하고 label/value/unit을 포함한다. passive mark에 가짜 pressed 동작을 넣지 않는다.<a name="rule-chart-text-alternative"></a><!-- cite: textual summary, 동일 데이터 table 접근 경로 -->
 
-기본 범주 색 순서는 `chart-series-1` → `chart-series-2` → `chart-series-3` → `chart-series-4` → `chart-series-5`다. 다섯 번째 자동색은 도넛에 적용한다. 기존 `chart-blue` / `chart-teal` / `chart-green`도 계속 유효하다(`chart-purple`은 sdk-v0.48.0에서 제거, `chart-series-3`을 쓴다). series fill 정체성은 `chart-*`, 범주 구분은 `cat-*`, 상태 판정은 별도 label vocabulary로 표현한다. `chart-status-*`는 실제 판정일 때만 쓴다. 얇은 line/outline mark는 `chart-*-stroke` 별칭을 쓰고 legend도 같은 stroke 색을 사용한다. 이전 기간의 `cat-amber` 선·외곽선 마크는 `cat-amber-stroke` 별칭을 쓴다. stroke 별칭은 EChart의 JS 매핑(`EChart.tsx` `strokeAliases`)으로만 쓰며 Tailwind 유틸리티가 아니다. 기준선은 `text-secondary` 점선과 label을 쓰고 null은 빗금으로 구분한다. 막대와 영역, series symbol, 선택/annotation fill은 기존 fill token을 유지한다. P50 solid / P95 dashed처럼 색 이외의 구별을 유지한다. 선택/brush/drill-down이 전역 Context를 바꾸는지는 명시적으로 구분하고 단순 chart click으로 조용히 조건을 바꾸지 않는다.
+기본 범주 색 순서는 `chart-series-1` → `chart-series-2` → `chart-series-3` → `chart-series-4` → `chart-series-5`다. 다섯 번째 자동색은 도넛에 적용한다. 기존 `chart-blue` / `chart-teal` / `chart-green`도 계속 유효하다(`chart-purple`은 sdk-v0.48.0에서 제거, `chart-series-3`을 쓴다). series fill 정체성은 `chart-*`, 범주 구분은 `cat-*`, 상태 판정은 별도 label vocabulary로 표현한다. `chart-status-*`는 실제 판정일 때만 쓴다. 얇은 line/outline mark는 `chart-*-stroke` 별칭을 쓰고 legend도 같은 stroke 색을 사용한다. 이전 기간의 `cat-amber` 선·외곽선 마크는 `cat-amber-stroke` 별칭을 쓴다. stroke 별칭은 EChart의 JS 매핑(`EChart.tsx` `strokeAliases`)으로만 쓰며 Tailwind 유틸리티가 아니다. 기준선은 `text-secondary` 점선과 label을 쓰고 null은 빗금으로 구분한다. 막대와 영역, series symbol, 선택/annotation fill은 기존 fill token을 유지한다. P50 solid / P95 dashed처럼 색 이외의 구별을 유지한다. 선택/brush/drill-down이 전역 Context를 바꾸는지는 명시적으로 구분하고 단순 chart click으로 조용히 조건을 바꾸지 않는다.<a name="rule-chart-context-change"></a><!-- cite: 단순 chart click으로 조용히 조건을 바꾸지 않는다 --><a name="rule-chart-status-verdict"></a><!-- cite: `chart-status-*`는 실제 판정일 때만 쓴다 -->
 
 막대의 값 끝, 도넛 조각, 구간 띠와 범례 견본의 모서리는 각각 `CHART_MARKS.barRadius`, `donutRadius`, `timelineRadius`, `legendSwatchRadius`를 따른다. `timelineRowGapRatio`는 행 사이에만 적용한다. 막대 축 단위의 여백은 `barAxisNameTop`, 구간 미수신 문구의 여백과 행 높이는 `timelineGapLabelPadding`과 `timelineGapLabelRowHeight`를 쓴다. 값과 시각을 읽는 기준, 작은 마크의 반경 및 상태 기호는 [06 §16 마크 기본값](../../../../../docs/contract/chart/16-02-mark-axis-grid-defaults.md)을 따른다.
 
@@ -44,7 +44,7 @@ Top N으로 묶은 기타는 차트 맨 끝에 `chart-remainder`로 표시하고
 | `chart-heat-seq-0..4` | 값이 낮음에서 높음으로 가는 순차 heatmap ramp |
 | `chart-heat-div-0..4` | 목표와 방향이 정의된 경우의 diverging heatmap ramp |
 | `chart-status-good` / `chart-status-warn` / `chart-status-critical` | 승인된 실제 판정의 상태색만; 작은 글자는 의미 label token을 사용 |
-| `chart-no-data` / `chart-no-data-pattern` | 결측값은 0·최저값·기타와 구분해 빗금으로 표시 |
+| `chart-no-data` / `chart-no-data-pattern` | 결측값은 0·최저값·기타와 구분해 빗금으로 표시 <a name="rule-chart-missing-value"></a><!-- cite: 결측값은 0·최저값·기타와 구분해 빗금으로 표시 --> |
 | `chart-selection-outline` | 선택·hover 강조 외곽선; series 색 정체성은 보존 |
 | `chart-median-on-fill` | 진한 box fill 위 불투명 median 선 |
 | `chart-blue` / `chart-teal` / `chart-green` | series 정체성; 의미 있는 얇은 선 대비는 Chart stroke 결정 참고 |

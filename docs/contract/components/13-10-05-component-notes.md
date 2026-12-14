@@ -18,7 +18,7 @@
 - QueryView / OutcomeView / StateMessage (응답 상태, EmptyState 역할), PlatformPage-provided shared outcome scope / banner (§19)
 - `RecoverButton.primary?: boolean`은 공유 조회 복구에서 한 동작을 기본 버튼으로 강조한다. 생략하면 보조 버튼이다. `AccessRequestEntry.emphasis?: 'primary'`는 같은 강조를 신청 동작에 적용한다. `size="field"`는 필드 안의 기존 버튼을 쓴다.
 - `PlatformPageBodyBoundary`는 호스트가 마운트된 `PlatformPage`의 본문을 감싸는 Context다. 본문을 받아 렌더할 노드를 돌려준다. 셸은 여기서 오류를 받아 머리와 조회 조건을 유지한다([Kernel §4](../kernel/04-platform-kernel-responsibilities.md#4-platform-kernel-responsibilities)). 제공하지 않으면 페이지가 본문을 직접 렌더한다.
-- StatCard / Panel (icon chip 팔레트와 deprecated 값의 이전 규칙: [DESIGN — KPI tiles](../../../DESIGN.md#kpi-tiles-and-supporting-copy))
+- StatCard / Panel (icon chip 팔레트와 deprecated 값의 이전 규칙: [DESIGN — KPI tiles](../../../packages/sdk/components/src/archetypes/DESIGN.md#kpi-tiles-and-supporting-copy))
   `StatCard`는 `secondary`를 `value`와 `unit` 사이에 표시하므로 `secondary`에 같은 단위를 넣으면 화면에 두 번 나온다.
   모든 타일에서 `value`·`secondary`·`unit`은 들어가는 폭에서 기본 글자 크기를 유지하며, 폭이 부족하면 항목 사이에서 줄을 바꾼다. 항목 하나가 줄 전체보다 넓으면 그 항목만 한 줄에 들어갈 때까지 글자를 줄인다. 글자 크기는 0.75rem(기본 설정에서 12px)까지 줄이며, 그 크기에서도 들어가지 않는 긴 내용은 줄을 바꿔 전부 표시한다.
   타일 폭이 바뀌면 그 폭으로 화면에 표시되는 첫 프레임부터 글자 크기와 줄바꿈을 적용한다.

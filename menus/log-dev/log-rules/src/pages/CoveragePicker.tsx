@@ -101,7 +101,7 @@ function CoverageOptions({ modelId, softwareId, onChange }: CoveragePickerProps)
   return <div className="flex min-w-0 flex-wrap items-center gap-2">
     <div className="flex min-w-0 items-center gap-2" title={fallbackModelId}>
       <FieldLabel htmlFor="coverage-model">{m.model[lang]}</FieldLabel>
-      {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (DESIGN.md), the conductor chose className over an SDK prop */}
+      {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (packages/sdk/components/src/table/DESIGN.md), the conductor chose className over an SDK prop */}
       <Combobox id="coverage-model" className="h-8 w-80 bg-surface-sunken px-2.5 py-0" options={modelOptions} getLabel={retainedModelLabel} value={modelId} filterOptions={false} onSearchChange={models.setSearch}
         onChange={next => {
           const fetched = models.rows.find(row => row.id === next);
@@ -117,7 +117,7 @@ function CoverageOptions({ modelId, softwareId, onChange }: CoveragePickerProps)
     </div>
     <div className="flex min-w-0 items-center gap-2" title={fallbackSoftwareId}>
       <FieldLabel htmlFor="coverage-software">{m.swVersionOptional[lang]}</FieldLabel>
-      {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (DESIGN.md), the conductor chose className over an SDK prop */}
+      {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (packages/sdk/components/src/table/DESIGN.md), the conductor chose className over an SDK prop */}
       <Combobox id="coverage-software" className="h-8 w-64 bg-surface-sunken px-2.5 py-0" options={softwareOptions} value={softwareId ?? MODEL_BASE} disabled={modelId === null}
         onChange={next => modelId && onChange({ modelId, softwareId: next === MODEL_BASE ? null : next })}
         placeholder={m.modelBasis[lang]} searchPlaceholder={m.searchVersion[lang]} listboxLabel={m.swVersionList[lang]}

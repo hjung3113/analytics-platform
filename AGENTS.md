@@ -27,7 +27,7 @@ This repo builds the **platform**. Sample Consumers verify its contracts. In-hou
 | Find work and pending decisions | [Planning](.planning/README.md) |
 | Find a contract or design decision | [Docs index](docs/INDEX.md), [ADRs](docs/adr/README.md) |
 | Check terminology | `rg -n -i '<term>' GLOSSARY.md` |
-| Change visuals | [DESIGN.md](DESIGN.md) |
+| Change visuals | [Shared visual rules and owning guides](DESIGN.md) |
 | Work on feature domains | [Feature implementation](docs/agents/feature-implementation.md) and its contracts |
 | Worktree, sandbox or capture operations | [Operations](docs/agents/operations.md) |
 | Lane workflow, owner gates, verification | [PROFILE.md](.agents/conductor/PROFILE.md) |

@@ -219,7 +219,7 @@ type TableBaseProps<T> = {
   highlightedRowIds?: readonly string[];
   /**
    * Opt-in: rows for which this returns true read as secondary. Their data cells take `text-text-muted` at rest and
-   * `text-text-secondary` while hovered, selected or active (muted text fails contrast on those surfaces, DESIGN.md §색);
+   * `text-text-secondary` while hovered, selected or active (muted text fails contrast on those surfaces, root DESIGN.md, Allowed foreground/surface pairs);
    * `_select`/`_action` cells and content with its own colour class (badges, links) are untouched, the row gets
    * `data-muted="true"`. Visual only: selection, focus, row action and export are unchanged, so the meaning (e.g. 비활성)
    * must also sit in a visible cell such as a status badge. Default absent = no row is muted.

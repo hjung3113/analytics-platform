@@ -8,7 +8,7 @@ import { Combobox } from '../combobox.js';
 afterEach(cleanup);
 
 // #3142: a highlighted menu row sits on `bg-surface-popover`. `surface-card` resolves to the same white (tokens.css), so a highlight
-// painted with it is invisible. Keyboard and pointer highlight use the shared row hover (DESIGN.md: «hover는 공유 row-hover»).
+// painted with it is invisible. Keyboard and pointer highlight use the shared row hover (packages/sdk/shell/DESIGN.md: «hover는 공유 row-hover»).
 const SAME_AS_POPOVER = /(^|:)bg-surface-(card|popover)$/;
 const highlightClasses = (element: Element) => Array.from(element.classList).filter(name => /(^|:)bg-/.test(name) && name !== 'bg-transparent');
 

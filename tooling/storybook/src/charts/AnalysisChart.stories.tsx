@@ -10,7 +10,7 @@ const meta = {
   component: AnalysisChart,
   decorators: [platformDecorator({ features: { export: true } })],
   parameters: { docs: { page: guidedPage(
-    [['docs/adr/0058-analysis-chart-spec-union.md', '히트맵은 두 범주축의 셀'], ['DESIGN.md', '결측값은 0·최저값·기타와 구분해 빗금으로 표시']],
+    [['docs/adr/0058-analysis-chart-spec-union.md', '히트맵은 두 범주축의 셀'], ['rule', 'chart-missing-value']],
     [['docs/adr/0058-analysis-chart-spec-union.md', 'threshold는 실제 승인된 판정에만 쓰고']],
   ) } },
   argTypes: { spec: { control: false } },

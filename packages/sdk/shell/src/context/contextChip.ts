@@ -1,7 +1,7 @@
 import { cn } from '@ap/ui';
 
 /**
- * The Context bar chip look (platform extension, DESIGN.md "Shell visual rules"). Context editors and the overflow
+ * The Context bar chip look (packages/sdk/shell/DESIGN.md). Context editors and the overflow
  * trigger that stands in for hidden ones share it, so the overflow reads as one more chip (UIUX-56-01, #240) and its
  * measurement copies render at the same width. Not a feature-ui primitive, so ADR-0023's no-restyle rule does not apply.
  */

@@ -13,8 +13,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/StatusBadge.tsx',
       page: guidedPage(
-        [['DESIGN.md', '`StatusBadge` vocabulary는'], ['DESIGN.md', 'text+icon/shape로 의미를 함께 전달한다']],
-        [['DESIGN.md', 'unknown·permission 제한·미수집을 화면 임의로'], ['DESIGN.md', '평범한 label에 새 상태 색을 만들지 않는다']],
+        [['rule', 'status-vocabulary'], ['rule', 'status-text-and-shape']],
+        [['rule', 'status-unknown'], ['rule', 'badge-no-new-color']],
       ),
     },
   },

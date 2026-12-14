@@ -133,7 +133,7 @@ describe('ToggleGroup type="single" (#2552)', () => {
 });
 
 // #3149: the `filter` track is white (`surface-card`); a white item hover changes nothing there, so hover uses the shared
-// row hover (DESIGN.md «hover는 공유 row-hover»).
+// row hover (packages/sdk/shell/DESIGN.md «hover는 공유 row-hover»).
 it.each(['default', 'outline'] as const)('shows %s item hover with the shared row hover, never a white surface (#3149)', variant => {
   render(
     <ToggleGroup type="single" aria-label="보기" variant={variant} appearance="filter">

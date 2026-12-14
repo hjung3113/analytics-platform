@@ -18,7 +18,7 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/forms/SearchInput.tsx',
       page: guidedPage(
-        [['docs/contract/components.md', '`SearchInput size="toolbar"`는 `aria-label`·`clearLabel`을 받고'], ['DESIGN.md', 'checkbox·검색·filter 경계는']],
+        [['docs/contract/components.md', '`SearchInput size="toolbar"`는 `aria-label`·`clearLabel`을 받고'], ['rule', 'table-control-borders']],
       ),
     },
   },

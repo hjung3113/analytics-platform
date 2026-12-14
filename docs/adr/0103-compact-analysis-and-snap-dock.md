@@ -18,7 +18,7 @@ Independent public density/chrome props on every component would allow inconsist
 - [Layout §12](../contract/layout/12-00-page-archetypes.md#12-canonical-page-archetypes): density and embedded chrome.
 - [Chart §16](../contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract): transient emphasis versus selection.
 - [Analysis board](../design/analysis-board.md): native Dock previews.
-- [DESIGN.md](../../DESIGN.md#compact-analysis--decided-1141): visual composition.
+- [DESIGN.md](../../packages/sdk/components/src/archetypes/DESIGN.md#compact-analysis--decided-1141): visual composition.
 
 The operational capture scope is owned by [root AGENTS.md](../../AGENTS.md#verification).
 
@@ -30,7 +30,7 @@ Mechanism: the existing panel context carries `true` (panel) or `'pane'` (board 
 
 ## Amendment (#1166, 2026-10-31): Analysis pages declare compact; page-level rows follow density
 
-Decision (owner): the SDK default stays `comfortable` (no breaking change); every page of a menu with `pageType: 'analysis'` (06 §12.2) declares `density="compact"`, and the `gen-menu` analysis template does too. The analytics Overview that leads into them (MARS 생산성 개요) declares it too, per the owner's approval of that capture; other Overview pages (home, work queues), Management, Catalog and Workflow pages stay comfortable. Detailed page spacing and alignment follow [Layout §12](../contract/layout/12-00-page-archetypes.md#12-canonical-page-archetypes); table header behavior follows [Components §15](../contract/components/15-01-static-table-selection.md#15-platform-data-table-contract), with density values owned by [DESIGN Tables](../../DESIGN.md#tables).
+Decision (owner): the SDK default stays `comfortable` (no breaking change); every page of a menu with `pageType: 'analysis'` (06 §12.2) declares `density="compact"`, and the `gen-menu` analysis template does too. The analytics Overview that leads into them (MARS 생산성 개요) declares it too, per the owner's approval of that capture; other Overview pages (home, work queues), Management, Catalog and Workflow pages stay comfortable. Detailed page spacing and alignment follow [Layout §12](../contract/layout/12-00-page-archetypes.md#12-canonical-page-archetypes); table header behavior follows [Components §15](../contract/components/15-01-static-table-selection.md#15-platform-data-table-contract), with the density source and its historical values documented in [DESIGN Tables](../../packages/sdk/components/src/table/DESIGN.md#tables).
 
 ## Amendment (#1217, 2026-11-01): page density defaults to compact
 

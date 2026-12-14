@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { ChartChooser } from '../../src/charts/rules';
+import { ChartChooser, ChartColors } from '../../src/charts/rules';
 import { DOCS, type Doc } from '../design-sources';
 import { blocks, cite, Guidance, REPO, text, type Quote } from '../../src/guidance';
 
@@ -16,7 +16,7 @@ vi.mock('@storybook/addon-docs/blocks', () => ({ ...Object.fromEntries(['Control
 const CHART = 'docs/contract/chart.md';
 const ADR = 'docs/adr/0064-topn-bar-and-lane-timeline.md';
 const cases: [name: string, q: Quote, file: string][] = [
-  ['DESIGN.md', ['DESIGN.md', '변화·분포는 차트'], 'DESIGN.md'],
+  ['archetype design rule', ['rule', 'composition-chart-use'], 'packages/sdk/components/src/archetypes/DESIGN.md'],
   ['a later § file of a split contract', [CHART, '종류별 상호작용'], 'docs/contract/chart/16-05-interaction-by-chart-type.md'],
   ['the first § file of a split contract', [CHART, '가로 막대'], 'docs/contract/chart/16-00-analysis-chart-contract.md'],
   ['an unsplit contract', ['docs/contract/cross-menu-links.md', 'Cross-menu Context Link'], 'docs/contract/cross-menu-links.md'],
@@ -36,7 +36,7 @@ describe('quote lookup', () => {
     // The phrase crosses a sentence boundary that only the cell keeps together.
     ['docs/contract/layout.md', '없음. 선언한 메뉴가 없고', 'docs/contract/layout/12-06-pagetype-contract-and-layout-slots.md', '없음. 선언한 메뉴가 없고, VOC 메뉴도 `management`다'],
   ] as [doc: string, phrase: string, file: string, sentence: string][])('quotes the whole sentence or cell of %s held by a wrapped, reworded or tabular rule', (doc, phrase, file, sentence) => {
-    expect(cite([doc as Quote[0], phrase])).toEqual({ text: sentence, file });
+    expect(cite([doc as Doc, phrase])).toEqual({ text: sentence, file });
   });
 
   // Rows of a fenced Baseline are separate blocks: a row's quote is that row, without the rows below it or the closing fence (#4014 C8).
@@ -102,12 +102,25 @@ describe('blocks', () => {
 });
 
 describe('rendered quotes', () => {
-  it('links a DESIGN.md quote from the chart chooser and the usage guidance', () => {
-    const href = `${REPO}DESIGN.md`;
+  it('renders the same color roles and live swatches from the chart guide', () => {
+    const page = renderToStaticMarkup(createElement(ChartColors));
+    for (const role of [
+      '기본 범주 색 순서',
+      '승인된 실제 판정의 상태색만; 작은 글자는 의미 label token을 사용',
+      '결측값은 0·최저값·기타와 구분해 빗금으로 표시',
+      '선택·hover 강조 외곽선; series 색 정체성은 보존',
+      '보조 grid; 의미 있는 데이터 선에 쓰지 않음',
+    ]) expect(page).toContain(role);
+    expect(page).toContain('--sample:var(--chart-series-5)');
+    expect(page).toContain('title="surface-hatched"');
+  });
+
+  it('links the moved design rule from the chart chooser and the usage guidance', () => {
+    const href = `${REPO}packages/sdk/components/src/archetypes/DESIGN.md#rule-composition-chart-use`;
     const link = new RegExp(`href="${href.replaceAll('.', '\\.')}"`);
     expect(renderToStaticMarkup(createElement(ChartChooser))).toContain('변화·분포는 차트');
     expect(renderToStaticMarkup(createElement(ChartChooser))).toMatch(link);
-    const page = renderToStaticMarkup(createElement(Guidance, { dos: [['DESIGN.md', '변화·분포는 차트']], donts: [] }));
+    const page = renderToStaticMarkup(createElement(Guidance, { dos: [['rule', 'composition-chart-use']], donts: [] }));
     expect(page).toContain('변화·분포는 차트');
     expect(page).toMatch(link);
   });
@@ -124,7 +137,7 @@ const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 /** Every `Quote` under tooling/storybook/src, read from the TypeScript syntax tree: a two-element array of two strings, each written out or held by a `const` string alias of the same file. */
 function allQuotes(): [story: string, q: Quote][] {
   const walk = (dir: string): string[] => readdirSync(dir).flatMap(name => { const p = path.join(dir, name); return statSync(p).isDirectory() ? walk(p) : /[.]tsx$/.test(p) ? [p] : []; });
-  const docs = DOCS as readonly string[];
+  const docs: readonly string[] = ['rule', ...DOCS];
   return walk(SRC).flatMap(file => {
     const aliases = new Map<string, string>();
     const literal = (node: ts.Node): string | null => ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : ts.isIdentifier(node) ? aliases.get(node.text) ?? null : null;
@@ -134,7 +147,7 @@ function allQuotes(): [story: string, q: Quote][] {
       if (ts.isArrayLiteralExpression(node) && node.elements.length === 2) {
         const doc = literal(node.elements[0]!);
         const phrase = literal(node.elements[1]!);
-        if (doc && phrase && docs.includes(doc)) out.push([path.relative(SRC, file), [doc as Doc, phrase]]);
+        if (doc && phrase && docs.includes(doc)) out.push([path.relative(SRC, file), [doc as Quote[0], phrase]]);
       }
       ts.forEachChild(node, visit);
     };

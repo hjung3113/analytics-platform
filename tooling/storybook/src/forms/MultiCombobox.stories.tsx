@@ -26,7 +26,7 @@ const meta = {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/multi-combobox.tsx',
       page: guidedPage(
         [['docs/contract/components.md', '`MultiCombobox`는 바깥 div의'], ['docs/contract/components.md', '`MultiCombobox`는 `aria-required`를 button에 넘기지 않는다']],
-        [['DESIGN.md', '버튼·input을 독자적으로 재설계하지 않는다']],
+        [['rule', 'primitive-shape']],
       ),
     },
   },

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { cn } from '../utils/cn.js';
 
 /**
- * The 2px `border-selected` bar on the left edge of a selected list row (DESIGN.md: selected surface plus bar, #2482).
+ * The 2px `border-selected` bar on the left edge of a selected list row (packages/sdk/components/src/table/DESIGN.md: selected surface plus bar, #2482).
  * Render it only while the row is selected; the row must be `relative`. Decorative: the row states the selection itself
  * (`aria-selected`, `aria-current`).
  */

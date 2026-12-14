@@ -127,7 +127,7 @@ export function TableBody<T>({
   const cellBase = cn(headerBase, 'overflow-visible whitespace-normal [overflow-wrap:anywhere]',
     sized && 'py-0.5',
     tableSize === 'small' && '[&_button:not([role=checkbox])]:h-6 [&_a.h-8]:h-6');
-  /** The right-pinned action column keeps a visible edge while content scrolls beneath it (a border token; DESIGN.md allows no shadow). */
+  /** The right-pinned action column keeps a visible edge while content scrolls beneath it (a border token; table/DESIGN.md specifies no shadow). */
   const pinEdge = 'border-l border-l-border-strong';
   // Absolute offsets are measured from the padding box. Clear the action cell's 1px border.
   const fadeClass = (side: 'left' | 'right' | false | null, body: boolean, active = false) => !side || !(side === 'right' ? fade.right : fade.left) ? undefined

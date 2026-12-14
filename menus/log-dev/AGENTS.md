@@ -1,5 +1,7 @@
 # menus/log-dev/ — products, not samples
 
+[Round workbench design](../../docs/design/features/log-lifecycle/README.md#121-결과-중심-round-workbench-1809)
+
 - Build features to the product scope their issues and docs set (for example [`log-knowledge/docs/search.md`](log-knowledge/docs/search.md)). "Touch a menu screen only as far as the platform contract it verifies" does not apply here. Reason: the sample rule would cut a product's features short, and its size is not a sign of over-building.
 - Every other menu rule still applies ([`menus/AGENTS.md`](../AGENTS.md)). The Log Dev space opens `log-start-board`. The assembly orders the permission-gated VF review queue (`log-my-queue`), validation requests, and defects under 대기열. Planned menus require a separate screen request.
 - A general-purpose piece found here still goes to the SDK by the root promotion rule; product scope does not make it menu-local.

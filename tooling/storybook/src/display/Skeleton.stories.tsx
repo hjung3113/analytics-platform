@@ -12,8 +12,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/SkeletonRows.tsx',
       page: guidedPage(
-        [['DESIGN.md', '첫 load는 reserved geometry와 region `aria-busy`를 유지하며']],
-        [['DESIGN.md', '공유 Skeleton의 기본 fill은 공유 UI 계약이 소유하며']],
+        [['rule', 'loading-geometry']],
+        [['rule', 'skeleton-fill']],
       ),
     },
   },

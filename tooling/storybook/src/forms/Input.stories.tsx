@@ -12,8 +12,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/input.tsx',
       page: guidedPage(
-        [['DESIGN.md', 'Input과 Select는 공유 기본 표면'], ['DESIGN.md', '구조선'], ['docs/contract/components.md', '오류 테두리는 각 입력이 칠한다']],
-        [['DESIGN.md', 'input 경계를 hairline만으로 식별'], ['DESIGN.md', '버튼·input을 독자적으로 재설계하지 않는다']],
+        [['rule', 'filter-input-primitives'], ['rule', 'control-border'], ['docs/contract/components.md', '오류 테두리는 각 입력이 칠한다']],
+        [['rule', 'control-border-examples'], ['rule', 'primitive-shape']],
       ),
     },
   },

@@ -16,8 +16,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/card.tsx',
       page: guidedPage(
-        [['DESIGN.md', '최상위 카드와 분석 패널은 `elevation-panel`']],
-        [['DESIGN.md', '카드마다 동일한 시각 강도를 주는 card soup를 피하고'], ['DESIGN.md', '카드 그림자를 겹치지 않고']],
+        [['rule', 'panel-elevation']],
+        [['rule', 'composition-hierarchy'], ['rule', 'floating-elevation']],
       ),
     },
   },

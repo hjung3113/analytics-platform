@@ -430,7 +430,7 @@ const designSystem = ({ componentSource = false, eqvComponents = false } = {}) =
   settings: {
     shadcn: {
       componentImports: [`^${pkg('ui')}(/|$)`, `^${pkg('components')}(/|$)`, ...(eqvComponents ? [`^${escapeRegex(EQV_UI_PACKAGE)}(/|$)`] : [])],
-      note: 'Visual rules: DESIGN.md. Shared components: docs/contract/components.md §13. New tokens go in packages/sdk/ui/src/styles (platform extension layer: DESIGN.md).',
+      note: 'Visual rules and the owning guides are indexed in root DESIGN.md. Shared components: docs/contract/components.md §13. Token values live in packages/sdk/ui/src/styles.',
     },
   },
   rules: componentSource ? COMPONENT_SOURCE_RULES : DESIGN_SYSTEM_RULES,

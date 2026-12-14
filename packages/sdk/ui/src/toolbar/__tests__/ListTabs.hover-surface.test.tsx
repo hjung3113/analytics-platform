@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ListTabs } from '../ListTabs.js';
 
 // #3149: the list toolbar is white (`surface-card`); a white hover on its tabs changes nothing, so hover uses the shared
-// row hover (DESIGN.md «hover는 공유 row-hover»).
+// row hover (packages/sdk/shell/DESIGN.md «hover는 공유 row-hover»).
 const WHITE_HOVER = /^hover:bg-surface-(card|card-elevated|detail|popover)$/;
 const hoverOf = (element: Element) => Array.from(element.classList).filter((name) => name.startsWith('hover:bg-'));
 

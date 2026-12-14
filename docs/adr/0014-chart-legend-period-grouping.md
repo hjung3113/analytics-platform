@@ -3,7 +3,7 @@
 상태: **Decided (2026-10-04)**.
 - 결정자: 사용자 — 실제 차트 위 `?variant=` 프로토타입에서 A/B/C 중 B를 선택했다(#207).
 
-세부(범례 표시·선 패턴·stroke 토큰·표면 대비)는 [DESIGN.md](../../DESIGN.md#chart-legend-and-series-encoding--decided-b-2026-10-04)와 구현 이슈 [#207](https://github.com/hjung3113/analytics-platform/issues/207)이 소유한다. 이 ADR은 결정과 이유만 둔다.
+세부(범례 표시·선 패턴·stroke 토큰·표면 대비)는 [DESIGN.md](../../packages/sdk/components/src/chart/DESIGN.md#chart-legend-and-series-encoding--decided-b-2026-10-04)와 구현 이슈 [#207](https://github.com/hjung3113/analytics-platform/issues/207)이 소유한다. 이 ADR은 결정과 이유만 둔다.
 
 공통 Chart Frame은 Compare, 시리즈 표시, 선 렌더링, 범례를 소유한다. Compare가 켜졌을 때 기존 한 줄 범례는 두 기간을 섞어 보여 P50/P95를 색 없이 구별하기 어려웠다. 막대 시리즈도 선 모양 범례 표시를 받았다. 이전 기간의 `cat-amber` 선은 차트 마크 대비 기준에 못 미쳤고, P95 기준 `markLine`은 이전 기간 선과 같은 경고 색을 사용했다. 실제 cycle-time 차트의 `?variant=` 프로토타입에서 세 가지 표현을 비교했고 사용자가 B를 선택했다.
 

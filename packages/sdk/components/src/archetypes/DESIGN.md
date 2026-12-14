@@ -4,9 +4,9 @@
 
 ## Layout and analysis composition
 
-페이지 제목은 화면 제목 역할로 표시해 50px 헤더 안에서 위계를 구분한다. 최상위 카드와 분석 패널은 `elevation-panel`(`shadow-sm`)로 캔버스와 분리하며, 카드·상세 표면(`surface-card`·`surface-detail`)이나 도킹 패널 안에서는 그림자를 겹치지 않는다. 캔버스 띠는 카드 밖에서 캔버스 표면 위에 놓인 가로 컨트롤 줄(조회·Context 막대, 도구줄)이다. 띠 소유자가 자기 요소에 `data-canvas-band`를 단다(셸의 Context·조회 막대, 페이지·보드 머리, 목록 도구줄, 리치 에디터 도구줄, 화면이 직접 그린 도구줄: 설문 빌더·결과 머리, 모델 프로필 섹션 이동). 카드 안 캔버스색 우물, sticky 아래 줄, 페이지 셸처럼 띠가 아닌 캔버스색 영역은 표식이 없어 그 안 컨트롤이 제 면을 유지한다. 캔버스 띠 위의 컨트롤은 `on-canvas-band:` variant로 띠의 표면색을 따른다. 도킹 패널 사이 간격은 캔버스 표면색을 쓴다.
+페이지 제목은 화면 제목 역할로 표시해 50px 헤더 안에서 위계를 구분한다. 최상위 카드와 분석 패널은 `elevation-panel`(`shadow-sm`)로 캔버스와 분리하며, 카드·상세 표면(`surface-card`·`surface-detail`)이나 도킹 패널 안에서는 그림자를 겹치지 않는다. 캔버스 띠는 카드 밖에서 캔버스 표면 위에 놓인 가로 컨트롤 줄(조회·Context 막대, 도구줄)이다. 띠 소유자가 자기 요소에 `data-canvas-band`를 단다(셸의 Context·조회 막대, 페이지·보드 머리, 목록 도구줄, 리치 에디터 도구줄, 화면이 직접 그린 도구줄: 설문 빌더·결과 머리, 모델 프로필 섹션 이동). 카드 안 캔버스색 우물, sticky 아래 줄, 페이지 셸처럼 띠가 아닌 캔버스색 영역은 표식이 없어 그 안 컨트롤이 제 면을 유지한다. 캔버스 띠 위의 컨트롤은 `on-canvas-band:` variant로 띠의 표면색을 따른다. 도킹 패널 사이 간격은 캔버스 표면색을 쓴다.<a name="rule-panel-elevation"></a><!-- cite: 최상위 카드와 분석 패널은 `elevation-panel` -->
 
-정보 밀도는 장식 여백보다 우선한다. 정확한 비교는 표, 변화·분포는 차트, 요약은 KPI로 나눈다. 카드마다 동일한 시각 강도를 주는 card soup를 피하고 공유 surface/border로 계층을 만든다.
+정보 밀도는 장식 여백보다 우선한다. 정확한 비교는 표, 변화·분포는 차트, 요약은 KPI로 나눈다. 카드마다 동일한 시각 강도를 주는 card soup를 피하고 공유 surface/border로 계층을 만든다.<a name="rule-composition-hierarchy"></a><!-- cite: 카드마다 동일한 시각 강도를 주는 card soup를 피하고 --><a name="rule-composition-chart-use"></a><!-- cite: 변화·분포는 차트 -->
 
 [Shared primitive appearance](../../../../../DESIGN.md#shared-primitive-appearance)
 
@@ -15,9 +15,9 @@
 
 ### Page header overflow
 
-- 50px 한 줄 머리는 자기 폭이 좁아지면 설명 → 제목 말줄임 → Data Trust 문제명 → 로직 버전 혼재 배지 → 잠정 배지 순으로 필요한 만큼 접는다. 설명은 정보 아이콘 툴팁에 남긴다. 제목은 최소 폭을 지키고 전체 이름을 툴팁과 `title`에 남긴다. Scope 칩은 설명이 접힐 때까지 전체 이름을 지킨다. 자리가 없는 이동 경로는 화살표까지 숨긴다.
+- 50px 한 줄 머리는 자기 폭이 좁아지면 설명 → 제목 말줄임 → Data Trust 문제명 → 로직 버전 혼재 배지 → 잠정 배지 순으로 필요한 만큼 접는다. 설명은 정보 아이콘 툴팁에 남긴다. 제목은 최소 폭을 지키고 전체 이름을 툴팁과 `title`에 남긴다. Scope 칩은 설명이 접힐 때까지 전체 이름을 지킨다. 자리가 없는 이동 경로는 화살표까지 숨긴다.<a name="rule-page-title-tooltip"></a><!-- cite: 제목은 최소 폭을 지키고 전체 이름을 툴팁과 `title`에 남긴다. -->
 - 문제명이 접히면 주황색 경고 삼각형을 남긴다. 확인된 문제가 없고 배지가 하나라도 접히면 회색 데이터베이스 아이콘에 작은 주황색 점을 붙인다. 접힌 글은 버튼의 접근 가능한 이름과 `title`, 상세 팝오버에서 읽을 수 있다.
-- 주 동작은 같은 크기로 남기고 보조 동작은 있을 때만 ⋯ 메뉴에 둔다. 폭이 다시 늘면 접힌 단계는 역순으로 돌아온다. 경계보다 여유가 생긴 뒤 펼쳐 접고 펼치기를 반복하지 않게 한다. 모든 단계를 접어도 자리가 모자랄 때만 머리가 가로로 스크롤된다. 1280px 이상에서 상세 패널을 열어도 가로 스크롤 없이 주 동작을 쓸 수 있다. 더 좁아져 스크롤이 생기면 Tab 포커스로 머리 안의 동작에 닿을 수 있고 스크롤바도 표시한다. [ADR-0035](../../../../../docs/adr/0035-page-header-yield-order.md)
+- 주 동작은 같은 크기로 남기고 보조 동작은 있을 때만 ⋯ 메뉴에 둔다. 폭이 다시 늘면 접힌 단계는 역순으로 돌아온다. 경계보다 여유가 생긴 뒤 펼쳐 접고 펼치기를 반복하지 않게 한다. 모든 단계를 접어도 자리가 모자랄 때만 머리가 가로로 스크롤된다. 1280px 이상에서 상세 패널을 열어도 가로 스크롤 없이 주 동작을 쓸 수 있다. 더 좁아져 스크롤이 생기면 Tab 포커스로 머리 안의 동작에 닿을 수 있고 스크롤바도 표시한다. [ADR-0035](../../../../../docs/adr/0035-page-header-yield-order.md)<a name="rule-page-header-actions"></a><!-- cite: 주 동작은 같은 크기로 남기고 보조 동작은 있을 때만 ⋯ 메뉴에 둔다. -->
 
 ### Wide layout and dock panels
 
@@ -39,10 +39,10 @@ Opt-in page density and embedded chart/table chrome follow [06 §12](../../../..
 
 ### KPI tiles and supporting copy
 
-- icon·label·값·단위·기준이 있는 delta·보조 caption으로 구성한다. 한 tile에 무관한 두 primary 값을 쌓지 않는다.
+- icon·label·값·단위·기준이 있는 delta·보조 caption으로 구성한다. 한 tile에 무관한 두 primary 값을 쌓지 않는다.<a name="rule-kpi-tile-content"></a><!-- cite: icon·label·값·단위·기준이 있는 delta·보조 caption으로 구성한다 --><a name="rule-kpi-primary-value"></a><!-- cite: 한 tile에 무관한 두 primary 값을 쌓지 않는다 -->
 - `StatCard`의 icon chip은 `blue`(`icon-blue-soft`)·`teal`(`icon-teal-soft`) 두 가지이며 연결된 현재 지표의 차트 색과 맞춘다. `purple`·`amber`는 deprecated 값으로 한 릴리스 동안 각각 `teal`·`blue`와 같은 클래스로 표시한다. 메뉴는 다음 SDK minor 전에 이전한다.
 - primary 값은 `t-stat`, 보조 값은 `t-stat-2`; 숫자는 tabular, 단위는 덜 강조하되 읽을 수 있게 한다. delta는 비교 기간·분모를 함께 설명하고 증가 자체를 성공으로 판단하지 않는다.
-- 값 → 원천 표/상세로 추적할 수 있어야 한다. 갱신 시각·coverage·정의 버전은 DataTrust 계약과 함께 표시한다. unknown을 0 또는 0%로 만들지 않는다.
+- 값 → 원천 표/상세로 추적할 수 있어야 한다. 갱신 시각·coverage·정의 버전은 DataTrust 계약과 함께 표시한다. unknown을 0 또는 0%로 만들지 않는다.<a name="rule-kpi-unknown"></a><!-- cite: unknown을 0 또는 0%로 만들지 않는다 -->
 - 보조 문구는 현재 조건과 다음 행동을 짧게 설명한다. sunken/hover/selected의 필수 문구는 secondary, 의미 문구는 공유 `text-text-*-label` 쌍을 사용한다. screenshot의 Live 표시는 실제 feed의 근거가 있을 때만 쓴다.
 
 | 플랫폼 token | 역할·사용 시점 |

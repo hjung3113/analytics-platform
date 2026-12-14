@@ -1,5 +1,7 @@
 # @ap/components `src/table/` — PlatformDataTable and column filters
 
+[Table design](DESIGN.md)
+
 Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds the table rules only.
 
 ## Table

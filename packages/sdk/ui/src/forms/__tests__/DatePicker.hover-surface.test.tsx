@@ -6,7 +6,7 @@ afterEach(cleanup);
 
 // #3147: the calendar sits on `surface-popover` and the field usually on a card; both are white (tokens.css), and so are
 // `surface-card` and `surface-card-elevated`. A hover painted with one of them changes nothing. Hover uses the shared row
-// hover (DESIGN.md: «hover는 공유 row-hover»), the rule #3142 applied to menus.
+// hover (packages/sdk/shell/DESIGN.md: «hover는 공유 row-hover»), the rule #3142 applied to menus.
 const WHITE_HOVER = /^hover:bg-surface-(card|card-elevated|detail|popover)$/;
 const hoverOf = (element: Element) => Array.from(element.classList).filter(name => name.startsWith('hover:bg-'));
 

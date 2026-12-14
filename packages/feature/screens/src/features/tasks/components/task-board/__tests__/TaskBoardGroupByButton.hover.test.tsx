@@ -5,7 +5,7 @@ import { TaskBoardGroupByButton } from '../TaskBoardGroupByButton';
 afterEach(cleanup);
 
 // #3147: the options sit on `surface-popover`, the same white as `surface-card` (tokens.css); a `surface-card` hover changes
-// nothing, so hover uses the shared row hover (DESIGN.md «hover는 공유 row-hover»).
+// nothing, so hover uses the shared row hover (packages/sdk/shell/DESIGN.md «hover는 공유 row-hover»).
 const WHITE_HOVER = /^hover:bg-surface-(card|card-elevated|detail|popover)$/;
 
 describe('TaskBoardGroupByButton hover (#3147)', () => {

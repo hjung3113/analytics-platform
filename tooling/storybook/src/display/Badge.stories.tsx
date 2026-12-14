@@ -11,8 +11,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/badge.tsx',
       page: guidedPage(
-        [['DESIGN.md', '범주/제품 milestone label은 성공 판정과 다르다']],
-        [['DESIGN.md', '평범한 label에 새 상태 색을 만들지 않는다']],
+        [['rule', 'badge-category-tone']],
+        [['rule', 'badge-no-new-color']],
       ),
     },
   },

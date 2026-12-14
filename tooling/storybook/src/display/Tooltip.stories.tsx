@@ -14,7 +14,7 @@ const meta = {
       story: { inline: false, iframeHeight: 140 },
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/tooltip.tsx',
       page: guidedPage(
-        [['DESIGN.md', 'copy Tooltip과 표 column menu도 공유 floating 표면'], ['DESIGN.md', '제목은 최소 폭을 지키고 전체 이름을 툴팁과 `title`에 남긴다.']],
+        [['rule', 'tooltip-floating'], ['rule', 'page-title-tooltip']],
         [['docs/contract/components.md', '경고·부분 데이터·미완료 상태·권한 안내·상태 배지는 ⓘ로 숨기지 않고']],
       ),
     },

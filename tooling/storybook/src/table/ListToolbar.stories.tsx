@@ -17,8 +17,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/toolbar/ListToolbar.tsx',
       page: guidedPage(
-        [['docs/contract/components.md', '`ListTabs`·`ListToolbar`(`@ap/ui`)의 선택 prop'], ['DESIGN.md', '공유 semantic token/primitive를 `@ap/ui`로 소비']],
-        [['DESIGN.md', '모든 divider를 진하게 하거나']],
+        [['docs/contract/components.md', '`ListTabs`·`ListToolbar`(`@ap/ui`)의 선택 prop'], ['rule', 'shared-primitives']],
+        [['rule', 'control-border-examples']],
       ),
     },
   },

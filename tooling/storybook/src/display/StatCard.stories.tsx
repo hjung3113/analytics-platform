@@ -13,7 +13,7 @@ const meta = {
   decorators: [Story => <div className="w-64"><Story /></div>],
   parameters: { docs: {
     subtitle: '@ap/components · packages/sdk/components/src/state/StatCard.tsx',
-    page: guidedPage([['DESIGN.md', 'icon·label·값·단위·기준이 있는 delta·보조 caption으로 구성한다']], [['DESIGN.md', '한 tile에 무관한 두 primary 값을 쌓지 않는다'], ['DESIGN.md', 'unknown을 0 또는 0%로 만들지 않는다']]),
+    page: guidedPage([['rule', 'kpi-tile-content']], [['rule', 'kpi-primary-value'], ['rule', 'kpi-unknown']]),
   } },
 } satisfies Meta<typeof LegacyStatCard>;
 export default meta;

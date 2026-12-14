@@ -10,7 +10,7 @@ import { ComposerTabs } from '../ComposerTabs';
 import type { ComposerVisibility } from '../../../hooks/useComposerVisibility';
 
 // #3147: white surfaces (`surface-card`, `-card-elevated`, `-detail`, `-popover`) are one white (tokens.css); a hover painted
-// with one of them on a white surface changes nothing, so hover uses the shared row hover (DESIGN.md «hover는 공유 row-hover»).
+// with one of them on a white surface changes nothing, so hover uses the shared row hover (packages/sdk/shell/DESIGN.md «hover는 공유 row-hover»).
 const WHITE_HOVER = /^hover:bg-surface-(card|card-elevated|detail|popover)$/;
 const hoverOf = (element: Element) => Array.from(element.classList).filter((name) => name.startsWith('hover:bg-'));
 

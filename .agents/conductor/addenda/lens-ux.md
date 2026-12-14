@@ -2,7 +2,7 @@
 
 - **Preview:** use mock for ordinary checks and the isolated real server for feature or permission work (see Browser evidence). Set the role in localStorage `platform:role` as a JSON string (`"admin"`). Pick loading, empty and error states in mock DevTools each time a page opens.
 - **Viewport:** the [desktop capture scope](../../../AGENTS.md#verification) and a 1280px check with the detail slot open.
-- **References:** root `AGENTS.md`, `DESIGN.md`; `GLOSSARY.md` only to look up a term; `docs/contract/platform-ui-contract.md` (shell §7, detail slot §13, charts §16, status §19, cross-menu links §22, plus the issue's sections and ADRs); the owner-confirmed `?variant=` prototype — if the implementation differs, raise `owner-question`.
+- **References:** root `AGENTS.md`, [shared visual rules and owning guides](../../../DESIGN.md); `GLOSSARY.md` only to look up a term; `docs/contract/platform-ui-contract.md` (shell §7, detail slot §13, charts §16, status §19, cross-menu links §22, plus the issue's sections and ADRs); the owner-confirmed `?variant=` prototype — if the implementation differs, raise `owner-question`.
 - **Checks:**
   - URL: refresh, back/forward and copied links give the same screen. Context bar changes keep or clear page values per 06 §6.4.
   - Keyboard: 06 §26.

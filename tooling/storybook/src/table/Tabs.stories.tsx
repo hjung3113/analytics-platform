@@ -19,7 +19,7 @@ const meta = {
   parameters: {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/PlatformTabs.tsx',
-      page: guidedPage([['DESIGN.md', '탭 선택은 2px `accent-primary` 아래 막대'], ['docs/contract/components.md', '컨테이너가 확정된 너비를 줘야 한다']]),
+      page: guidedPage([['rule', 'tab-selection'], ['docs/contract/components.md', '컨테이너가 확정된 너비를 줘야 한다']]),
     },
   },
 } satisfies Meta<typeof Tabs>;

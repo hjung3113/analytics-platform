@@ -92,7 +92,7 @@ shell structure and behavior remain owned by the platform UI contract.
 
 ### Shared primitive appearance
 
-공유 반경·primitive 모양은 공유 원본을 따르며 버튼·input을 독자적으로 재설계하지 않는다. 크기도 공유 variant로 고른다 — 작은 동작 버튼 `size="toolbar"`, 아이콘 버튼 `icon-xs`/`icon-sm`, 그 밖 `sm`; 켜고 끄는 도구 버튼(`aria-pressed`)은 `variant="toggle"`로 켜진 상태를 선택 면·선택 테두리로 표시한다(#2720); 팝오버·드롭다운·툴팁은 공유 표면, segmented 선택은 공유 segmented `RadioGroup`([ADR-0023](docs/adr/0023-feedbackops-primitive-shapes-and-sizes.md)). 공유에 없는 모양은 아래 접근성 예외를 제외하면 플랫폼에서 덮어쓰지 않고 공유 variant로 제안한다. 예외는 접근성 하한 넷 — 입력·select·체크박스 경계의 `border-control`, `aria-disabled` 버튼의 비활성 모양, 메뉴 항목 키보드 포커스 링, `@ap/ui`가 정의하는 탭 선택 표식(ADR-0023 개정) — 뿐이다. 소비자는 primitive 모양을 덮어쓰지 않는다. 카드 그림자를 겹치지 않고, floating surface의 공유 처리는 06 §23을 따른다.
+공유 반경·primitive 모양은 공유 원본을 따르며 버튼·input을 독자적으로 재설계하지 않는다. 크기도 공유 variant로 고른다 — 작은 동작 버튼 `size="toolbar"`, 아이콘 버튼 `icon-xs`/`icon-sm`, 그 밖 `sm`; 켜고 끄는 도구 버튼(`aria-pressed`)은 `variant="toggle"`로 켜진 상태를 선택 면·선택 테두리로 표시한다(#2720); 팝오버·드롭다운·툴팁은 공유 표면, segmented 선택은 공유 segmented `RadioGroup`([ADR-0023](docs/adr/0023-feedbackops-primitive-shapes-and-sizes.md)). 공유에 없는 모양은 아래 접근성 예외를 제외하면 플랫폼에서 덮어쓰지 않고 공유 variant로 제안한다. 예외는 접근성 하한 넷 — 입력·select·체크박스 경계의 `border-control`, `aria-disabled` 버튼의 비활성 모양, 메뉴 항목 키보드 포커스 링, `@ap/ui`가 정의하는 탭 선택 표식(ADR-0023 개정) — 뿐이다. 소비자는 primitive 모양을 덮어쓰지 않는다. 카드 그림자를 겹치지 않고, floating surface의 공유 처리는 06 §23을 따른다.<a name="rule-floating-elevation"></a><!-- cite: 카드 그림자를 겹치지 않고 --><a name="rule-primitive-no-override"></a><!-- cite: 소비자는 primitive 모양을 덮어쓰지 않는다 --><a name="rule-primitive-shape"></a><!-- cite: 버튼·input을 독자적으로 재설계하지 않는다 --><a name="rule-shared-variant-sizes"></a><!-- cite: 크기도 공유 variant로 고른다 -->
 
 ## Accessibility pairing rules
 
@@ -106,7 +106,7 @@ shell structure and behavior remain owned by the platform UI contract.
 | --- | --- | --- |
 | `text-primary`, `text-secondary` | canvas/card/sidebar/sunken/hover/selected | 필수 제목·검색 입력·열 머리·popover 설명. |
 | `text-muted` | canvas/card/sidebar | opaque 보조 문구·section label; fade 금지 |
-| `text-muted` | sunken/hover/selected | selected에서 필수 작은 글자에 금지. 상태 변화에도 읽기 여유를 유지하도록 hover/selected 행의 작은 메타 글자는 `text-secondary`로 — 목록 행은 `data-list-row`(선택 중 `data-selected`)를 달고 메타 글자에 `row-meta`를 쓴다 |
+| `text-muted` | sunken/hover/selected | selected에서 필수 작은 글자에 금지. 상태 변화에도 읽기 여유를 유지하도록 hover/selected 행의 작은 메타 글자는 `text-secondary`로 — 목록 행은 `data-list-row`(선택 중 `data-selected`)를 달고 메타 글자에 `row-meta`를 쓴다 <a name="rule-row-meta-contrast"></a><!-- cite: 목록 행은 `data-list-row` --> |
 | 공유 `text-text-success-label` | card/success-soft/canvas/sunken/hover/selected | 작은 성공 의미 글자; vivid success는 dot/icon/tint로 분리 |
 | 공유 `text-text-info-label` | card/primary-soft/canvas/sunken/hover/selected | 작은 정보 의미 글자 |
 | 공유 `text-text-warning-label` | card/warn-soft/canvas/sunken/hover/selected | 작은 경고 의미 글자 |
@@ -138,9 +138,9 @@ v3 표면·선·그림자 역할과 값은 [tokens.css](packages/sdk/ui/src/styl
 
 [SeverityIndicator 사용 규칙](docs/contract/components/13-08-ui-primitive.md#ui-primitive)
 
-`StatusBadge` vocabulary는 **success / warning / danger / neutral / info**다. 실제 데이터 판정은 [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 원천·관측 시각에 근거한다. success는 확인된 긍정, warning은 확인된 주의, danger는 확인된 실패, neutral은 미평가/보조, info는 정보 전달의 시각 역할이다. unknown·permission 제한·미수집을 화면 임의로 success/failure로 바꾸지 않는다. 업무 흐름 상태 배지(`StatusBadgeFrame`, 마일스톤·설문·군집·Finding)는 이 vocabulary에 `internal-*` tone을 더한 같은 tone 표에서 라벨·점 색을 받는다(`muted` = neutral); 배경은 배지마다 다르다(#3923).
+`StatusBadge` vocabulary는 **success / warning / danger / neutral / info**다. 실제 데이터 판정은 [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 원천·관측 시각에 근거한다. success는 확인된 긍정, warning은 확인된 주의, danger는 확인된 실패, neutral은 미평가/보조, info는 정보 전달의 시각 역할이다. unknown·permission 제한·미수집을 화면 임의로 success/failure로 바꾸지 않는다. 업무 흐름 상태 배지(`StatusBadgeFrame`, 마일스톤·설문·군집·Finding)는 이 vocabulary에 `internal-*` tone을 더한 같은 tone 표에서 라벨·점 색을 받는다(`muted` = neutral); 배경은 배지마다 다르다(#3923).<a name="rule-status-vocabulary"></a><!-- cite: `StatusBadge` vocabulary는 --><a name="rule-status-unknown"></a><!-- cite: unknown·permission 제한·미수집을 화면 임의로 -->
 
-작은 badge text는 공유 `text-text-*-label`, neutral은 secondary이며 soft fill/dot은 별도 vivid accent를 쓴다. text+icon/shape로 의미를 함께 전달한다. 평범한 label에 새 상태 색을 만들지 않는다. 범주/제품 milestone label은 성공 판정과 다르다. 새로운 Tone은 플랫폼 디자인 결정으로 다룬다.
+작은 badge text는 공유 `text-text-*-label`, neutral은 secondary이며 soft fill/dot은 별도 vivid accent를 쓴다. text+icon/shape로 의미를 함께 전달한다. 평범한 label에 새 상태 색을 만들지 않는다. 범주/제품 milestone label은 성공 판정과 다르다. 새로운 Tone은 플랫폼 디자인 결정으로 다룬다.<a name="rule-badge-category-tone"></a><!-- cite: 범주/제품 milestone label은 성공 판정과 다르다 --><a name="rule-badge-no-new-color"></a><!-- cite: 평범한 label에 새 상태 색을 만들지 않는다 --><a name="rule-status-text-and-shape"></a><!-- cite: text+icon/shape로 의미를 함께 전달한다 -->
 
 `Badge`의 `secondary`는 `bg-surface-sunken` 바탕과 `border-border-subtle` 테두리를 쓴다. Hover는 `hover:bg-surface-sunken/80`으로 표시한다.
 
@@ -167,9 +167,9 @@ primitive 상태·keyboard 동작의 원본은 `@ap/ui`(ADR-0046)이고, [공유
 | [Table](packages/sdk/components/src/table/DESIGN.md#table-states) | | |
 | [Chart·linked KPI](packages/sdk/components/src/chart/DESIGN.md#chart-and-linked-kpi-states) | | |
 
-첫 load는 reserved geometry와 region `aria-busy`를 유지하며 fabricated 값을 만들지 않는다. 공유 Skeleton의 기본 fill은 공유 UI 계약이 소유하며, 플랫폼 호출부(PlatformDataTable·StateView·EChart lazy)는 크기만 지정하고 fill을 덮어쓰지 않는다(ADR-0023). 동일 Context refresh는 값+Refreshing을 유지할 수 있다. Context/Scope가 바뀌면 이전 결과를 새 결과처럼 표시하지 않고 권한을 재검증한다(06 §11). 부분 실패는 해당 widget에 국한하고 정상 panel을 유지한다.
+첫 load는 reserved geometry와 region `aria-busy`를 유지하며 fabricated 값을 만들지 않는다. 공유 Skeleton의 기본 fill은 공유 UI 계약이 소유하며, 플랫폼 호출부(PlatformDataTable·StateView·EChart lazy)는 크기만 지정하고 fill을 덮어쓰지 않는다(ADR-0023). 동일 Context refresh는 값+Refreshing을 유지할 수 있다. Context/Scope가 바뀌면 이전 결과를 새 결과처럼 표시하지 않고 권한을 재검증한다(06 §11). 부분 실패는 해당 widget에 국한하고 정상 panel을 유지한다.<a name="rule-loading-geometry"></a><!-- cite: 첫 load는 reserved geometry와 --><a name="rule-skeleton-fill"></a><!-- cite: 크기만 지정하고 fill을 덮어쓰지 않는다 -->
 
-Empty/error는 원인 설명·허용된 다음 행동·추적 번호를 읽을 수 있게 표시한다. [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 no-match/not-collected/delayed/coverage/forbidden/too-large/unknown을 하나로 합치지 않는다. 조회 0건에서 수집/파서 지연을 추론하지 않는다. 실제 비활성·busy도 필요한 이유를 opacity로 숨기지 않는다.
+Empty/error는 원인 설명·허용된 다음 행동·추적 번호를 읽을 수 있게 표시한다. [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 no-match/not-collected/delayed/coverage/forbidden/too-large/unknown을 하나로 합치지 않는다. 조회 0건에서 수집/파서 지연을 추론하지 않는다. 실제 비활성·busy도 필요한 이유를 opacity로 숨기지 않는다.<a name="rule-disabled-reason-visibility"></a><!-- cite: 실제 비활성·busy도 -->
 
 [EmptyState 사용 규칙](docs/contract/components/13-08-ui-primitive.md#ui-primitive)
 
@@ -187,12 +187,12 @@ Empty/error는 원인 설명·허용된 다음 행동·추적 번호를 읽을 �
 
 | Do | Don't |
 | --- | --- |
-| 공유 semantic token/primitive를 `@ap/ui`로 소비 | 공유 palette·본문·반경을 이 문서나 메뉴에 다시 정의 |
-| primary 강조를 주요 동작·위치·focus에 집중 | 범주 palette로 두 번째 brand CTA 제작 |
+| 공유 semantic token/primitive를 `@ap/ui`로 소비 | 공유 palette·본문·반경을 이 문서나 메뉴에 다시 정의 <a name="rule-shared-primitives"></a><!-- cite: 공유 semantic token/primitive를 `@ap/ui`로 소비 --> |
+| primary 강조를 주요 동작·위치·focus에 집중 | 범주 palette로 두 번째 brand CTA 제작 <a name="rule-primary-accent"></a><!-- cite: primary 강조를 주요 동작 --> <a name="rule-single-brand-cta"></a><!-- cite: 두 번째 brand CTA --> |
 | 필수 sunken 문구 secondary, 의미 문구 공유 `text-text-*-label` | muted-on-sunken을 4.5:1로 반올림하거나 opacity로 fade |
-| control 경계 border-control, 구조선 border-subtle | 모든 divider를 진하게 하거나 input 경계를 hairline만으로 식별 |
-| 색+shape/weight/text로 선택·상태 표시 | 색만으로 현재 위치·성공·실패 전달 |
-| KPI→차트→동일 데이터 표/근거로 추적 | unknown을 0으로 만들거나 screenshot 숫자·Live를 제품 사실로 사용 |
+| control 경계 border-control, 구조선 border-subtle | 모든 divider를 진하게 하거나 input 경계를 hairline만으로 식별 <a name="rule-control-border-examples"></a><!-- cite: 모든 divider를 진하게 하거나 --> <a name="rule-control-border"></a><!-- cite: 구조선 --> |
+| 색+shape/weight/text로 선택·상태 표시 | 색만으로 현재 위치·성공·실패 전달 <a name="rule-selection-redundancy"></a><!-- cite: 색만으로 현재 위치·성공·실패 전달 --> |
+| KPI→차트→동일 데이터 표/근거로 추적 | unknown을 0으로 만들거나 screenshot 숫자·Live를 제품 사실로 사용 <a name="rule-data-traceability"></a><!-- cite: unknown을 0으로 만들거나 --> |
 | 공유 표면/반경·일관된 numeric alignment | 카드마다 그림자 스택·pill 버튼·hero KPI 추가 |
 | 플랫폼 공통 계약 우선, 반복된 Consumer 패턴만 승격 | 메뉴 화면을 목적으로 연속 제작하거나 도메인 queue/lifecycle을 조기 범용화 |
 | 동작 버튼 하나는 옆 줄 끝에: 편집기 고정·고정 해제 아이콘은 첫 입력 줄 오른쪽 끝, 댓글 전송은 글자 수 줄 끝, 선택기 연결 버튼은 그 줄 끝(Decided, #3753, 소유자 2026-12-07) | 버튼 하나만 든 줄을 따로 만들기 |

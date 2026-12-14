@@ -16,8 +16,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/Button.tsx',
       page: guidedPage(
-        [['DESIGN.md', '크기도 공유 variant로 고른다'], ['DESIGN.md', 'primary 강조를 주요 동작'], ['docs/contract/components.md', '`Button.disabledReason?: ReactNode`는']],
-        [['DESIGN.md', '버튼·input을 독자적으로 재설계하지 않는다'], ['DESIGN.md', '두 번째 brand CTA'], ['DESIGN.md', '실제 비활성·busy도']],
+        [['rule', 'shared-variant-sizes'], ['rule', 'primary-accent'], ['docs/contract/components.md', '`Button.disabledReason?: ReactNode`는']],
+        [['rule', 'primitive-shape'], ['rule', 'single-brand-cta'], ['rule', 'disabled-reason-visibility']],
       ),
     },
   },

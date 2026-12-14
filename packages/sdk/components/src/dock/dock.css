@@ -119,7 +119,7 @@
   box-shadow: inset 2px 0 0 var(--color-accent-primary);
 }
 
-/* The active tab of a group with several tabs: a 2px accent bar under it and semibold (DESIGN.md tabs). One tab has no bar. */
+/* The active tab of a group with several tabs: a 2px accent bar under it and semibold (packages/sdk/shell/DESIGN.md, tab selection). One tab has no bar. */
 .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tab.dv-active-tab {
   font-weight: 600;
   box-shadow: inset 0 -2px 0 var(--color-accent-primary);

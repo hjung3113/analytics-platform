@@ -91,7 +91,7 @@ KPI는 전체 기간 통계, 일별 값은 각 bucket 통계로 서로 단순 �
 
 ## 4. LAYOUT BOUNDARY
 
-배치는 구현(`menus/mars/analytics/src/pages`)이 기준이다. 셸 구조·치수는 [06 §7](../../../../docs/contract/layout/07-application-shell.md#7-application-shell)/[07](../../../../docs/design/app-shell.md), 공유 표면·폰트는 기능 원본, 수치 alignment·표 밀도·pairing은 [DESIGN](../../../../DESIGN.md#tables)이 소유한다. 차트 데이터 표는 접근성 대체 표현이며 Breakdown Table과 다른 표다.
+배치는 구현(`menus/mars/analytics/src/pages`)이 기준이다. 셸 구조·치수는 [06 §7](../../../../docs/contract/layout/07-application-shell.md#7-application-shell)/[07](../../../../docs/design/app-shell.md), 공유 표면·폰트는 기능 원본, 수치 alignment·표 밀도·pairing은 [DESIGN](../../../../packages/sdk/components/src/table/DESIGN.md#tables)이 소유한다. 차트 데이터 표는 접근성 대체 표현이며 Breakdown Table과 다른 표다.
 
 ## 5. CONCEPTUAL COMPONENT MAP
 

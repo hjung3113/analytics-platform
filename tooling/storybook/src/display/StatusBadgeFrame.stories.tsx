@@ -14,8 +14,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/badges/StatusBadgeFrame.tsx',
       page: guidedPage(
-        [['DESIGN.md', 'text+icon/shape로 의미를 함께 전달한다']],
-        [['DESIGN.md', '평범한 label에 새 상태 색을 만들지 않는다']],
+        [['rule', 'status-text-and-shape']],
+        [['rule', 'badge-no-new-color']],
       ),
     },
   },
