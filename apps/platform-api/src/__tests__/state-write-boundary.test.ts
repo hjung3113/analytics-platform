@@ -6,15 +6,28 @@ const SRC = path.resolve(__dirname, '..');
 const SOURCE_SCAN_TIMEOUT_MS = 30_000;
 const SCALE_FIXTURES = 'seed/scale-fixtures.ts';
 
-interface StateWriteBoundary {
+type WriterImports = Record<string, readonly string[]>;
+
+interface WriterFile {
+  file: string;
+  writers: WriterImports;
+}
+
+type StateWriteBoundary = {
   schema: string;
   table: string;
   tableSource: string;
   tableExport: string;
-  writerFile: string;
   includeInserts?: boolean;
-  writers: Record<string, readonly string[]>;
   writeExceptions: readonly string[];
+} & (
+  | { writerFile: string; writers: WriterImports }
+  | { writerFiles: readonly [WriterFile, WriterFile]; splitReason: string }
+);
+
+function configuredWriterFiles(boundary: StateWriteBoundary): readonly WriterFile[] {
+  if ('writerFiles' in boundary) return boundary.writerFiles;
+  return [{ file: boundary.writerFile, writers: boundary.writers }];
 }
 
 const boundaries: readonly StateWriteBoundary[] = [
@@ -343,6 +356,268 @@ const boundaries: readonly StateWriteBoundary[] = [
     },
     writeExceptions: [],
   },
+  {
+    schema: 'log_datasets',
+    table: 'dataset',
+    tableSource: 'db/schema/log-datasets.ts',
+    tableExport: 'datasets',
+    writerFile: 'modules/log-datasets/repositories/dataset-write.ts',
+    includeInserts: true,
+    writers: {
+      insertDataset: ['modules/log-datasets/dataset-actions.ts'],
+      patchDataset: ['modules/log-datasets/dataset-actions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'log_datasets',
+    table: 'dataset_candidate',
+    tableSource: 'db/schema/log-datasets.ts',
+    tableExport: 'datasetCandidates',
+    writerFile: 'modules/log-datasets/repositories/dataset-write.ts',
+    includeInserts: true,
+    writers: {
+      insertCandidate: ['modules/log-datasets/dataset-actions.ts'],
+      decideCandidate: ['modules/log-datasets/dataset-actions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'log_datasets',
+    table: 'expected_baseline',
+    tableSource: 'db/schema/log-datasets.ts',
+    tableExport: 'expectedBaselines',
+    writerFile: 'modules/log-datasets/repositories/baseline-write.ts',
+    includeInserts: true,
+    writers: {
+      insertDraft: ['modules/log-datasets/baseline-actions.ts'],
+      patchDraft: ['modules/log-datasets/baseline-actions.ts'],
+      markSuperseded: ['modules/log-datasets/baseline-actions.ts'],
+      markApproved: ['modules/log-datasets/baseline-actions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'log_explorer',
+    table: 'investigation',
+    tableSource: 'db/schema/log-explorer.ts',
+    tableExport: 'investigations',
+    writerFile: 'modules/log-explorer/repositories/investigation-write.ts',
+    includeInserts: true,
+    writers: {
+      insertInvestigation: ['modules/log-explorer/investigation-actions.ts'],
+      patchInvestigation: [
+        'modules/log-explorer/investigation-actions.ts',
+        'modules/log-explorer/investigation-handoff.ts',
+      ],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'log_rules',
+    table: 'catalog_report',
+    tableSource: 'db/schema/log-rules.ts',
+    tableExport: 'catalogReports',
+    writerFile: 'modules/log-rules/repositories/report-write.ts',
+    includeInserts: true,
+    writers: {
+      insertRejected: ['modules/log-rules/report-service.ts'],
+      insertAccepted: ['modules/log-rules/report-service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'knowledge',
+    table: 'draft',
+    tableSource: 'db/schema/knowledge.ts',
+    tableExport: 'knowledgeDrafts',
+    writerFile: 'modules/log-knowledge/repositories/draft-write.ts',
+    includeInserts: true,
+    writers: {
+      insertDraft: ['modules/log-knowledge/draft-core.ts'],
+      patchDraft: [
+        'modules/log-knowledge/draft-actions.ts',
+        'modules/log-knowledge/draft-core.ts',
+        'modules/log-knowledge/review-actions.ts',
+      ],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'knowledge',
+    table: 'spec_concept_mapping',
+    tableSource: 'db/schema/knowledge.ts',
+    tableExport: 'specConceptMappings',
+    writerFile: 'modules/log-knowledge/repositories/concept.ts',
+    includeInserts: true,
+    writers: {
+      insertMapping: ['modules/log-knowledge/concept-actions.ts'],
+      reviewMapping: ['modules/log-knowledge/concept-actions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'knowledge',
+    table: 'spec_sw_change',
+    tableSource: 'db/schema/knowledge.ts',
+    tableExport: 'specSwChanges',
+    writerFile: 'modules/log-knowledge/repositories/spec-change.ts',
+    includeInserts: true,
+    writers: {
+      insertChange: ['modules/log-knowledge/spec-change-actions.ts'],
+      retireChange: ['modules/log-knowledge/spec-change-actions.ts'],
+      confirmChange: ['modules/log-knowledge/spec-change-actions.ts'],
+      flagTouched: ['modules/log-knowledge/spec-actions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'eqv',
+    table: 'sample_window',
+    tableSource: 'db/schema/eqv.ts',
+    tableExport: 'sampleWindows',
+    writerFile: 'modules/eqv/repositories/window-write.ts',
+    includeInserts: true,
+    writers: {
+      insertWindow: ['modules/eqv/window-actions.ts'],
+      setWindowState: ['modules/eqv/window-actions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'eqv',
+    table: 'binding',
+    tableSource: 'db/schema/eqv.ts',
+    tableExport: 'bindings',
+    writerFile: 'modules/eqv/repositories/onboarding-write.ts',
+    includeInserts: true,
+    writers: {
+      insertBinding: ['modules/eqv/onboarding-actions.ts'],
+      closeBinding: ['modules/eqv/onboarding-actions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'log_lifecycle',
+    table: 'vf_followup_request',
+    tableSource: 'db/schema/log-lifecycle.ts',
+    tableExport: 'vfFollowupRequests',
+    writerFiles: [
+      {
+        file: 'modules/log-lifecycle/repositories/vf-followup-worker.ts',
+        writers: {
+          expireVfFollowup: ['modules/log-lifecycle/vf-followup-worker-service.ts'],
+          setVfFollowupLease: ['modules/log-lifecycle/vf-followup-worker-service.ts'],
+          finishVfFollowup: ['modules/log-lifecycle/vf-followup-admission.ts'],
+        },
+      },
+      {
+        file: 'modules/log-lifecycle/repositories/vf-followups.ts',
+        writers: {
+          insertVfFollowup: ['modules/log-lifecycle/vf-followup-actions.ts'],
+          cancelVfFollowup: [
+            'modules/log-lifecycle/vf-followup-actions.ts',
+            'modules/log-lifecycle/vf-followup-worker-service.ts',
+          ],
+        },
+      },
+    ],
+    splitReason: 'Request creation and cancellation use the requester repository. Lease and completion writes use the worker repository.',
+    includeInserts: true,
+    writeExceptions: [],
+  },
+  {
+    schema: 'permission',
+    table: 'permission_requests',
+    tableSource: 'db/schema/permission.ts',
+    tableExport: 'permissionRequests',
+    writerFiles: [
+      {
+        file: 'modules/permissions/decision-service.ts',
+        writers: {
+          createDecisionService: [
+            'server.ts',
+            'modules/permissions/index.ts',
+            'modules/permissions/services.ts',
+          ],
+        },
+      },
+      {
+        file: 'modules/permissions/request-service.ts',
+        writers: {
+          createRequestService: [
+            'server.ts',
+            'modules/permissions/index.ts',
+            'modules/permissions/services.ts',
+          ],
+        },
+      },
+    ],
+    splitReason: 'Requester transitions and administrator decisions have separate authority checks.',
+    includeInserts: true,
+    writeExceptions: [],
+  },
+  {
+    schema: 'knowledge',
+    table: 'catalog_import_job',
+    tableSource: 'db/schema/knowledge.ts',
+    tableExport: 'catalogImportJobs',
+    writerFiles: [
+      {
+        file: 'modules/log-knowledge/repositories/import-apply-repo.ts',
+        writers: {
+          markJobSealed: ['modules/log-knowledge/import-apply-service.ts'],
+          startRetryPass: ['modules/log-knowledge/import-apply-service.ts'],
+          finishJob: ['modules/log-knowledge/import-apply-service.ts'],
+        },
+      },
+      {
+        file: 'modules/log-knowledge/repositories/import-repo.ts',
+        writers: {
+          insertJob: [
+            'modules/log-knowledge/import-intake-actions.ts',
+            'modules/log-knowledge/import-routes.ts',
+          ],
+          touchPlan: ['modules/log-knowledge/import-actions.ts'],
+          setJobStatus: ['modules/log-knowledge/import-actions.ts'],
+          saveMapping: ['modules/log-knowledge/import-actions.ts'],
+          saveValidation: ['modules/log-knowledge/import-actions.ts'],
+        },
+      },
+    ],
+    splitReason: 'Intake and preparation maintain the import plan. Sealing and applying it have their own lifecycle transitions.',
+    includeInserts: true,
+    writeExceptions: [],
+  },
+  {
+    schema: 'knowledge',
+    table: 'catalog_import_row',
+    tableSource: 'db/schema/knowledge.ts',
+    tableExport: 'catalogImportRows',
+    writerFiles: [
+      {
+        file: 'modules/log-knowledge/repositories/import-apply-repo.ts',
+        writers: {
+          sealRows: ['modules/log-knowledge/import-apply-service.ts'],
+          setRowResult: ['modules/log-knowledge/import-apply-service.ts'],
+        },
+      },
+      {
+        file: 'modules/log-knowledge/repositories/import-repo.ts',
+        writers: {
+          insertRows: [
+            'modules/log-knowledge/import-intake-actions.ts',
+            'modules/log-knowledge/import-routes.ts',
+          ],
+          saveMapping: ['modules/log-knowledge/import-actions.ts'],
+          saveValidation: ['modules/log-knowledge/import-actions.ts'],
+        },
+      },
+    ],
+    splitReason: 'Intake and preparation maintain row data and validation. Sealing and applying the plan update row execution state.',
+    includeInserts: true,
+    writeExceptions: [],
+  },
 ];
 
 const compilerOptions: ts.CompilerOptions = {
@@ -419,19 +694,48 @@ type WriteTarget =
   | { kind: 'table'; symbol: ts.Symbol; insert: boolean }
   | { kind: 'sql'; text: SqlText };
 
-function isSqlRaw(callee: ts.Expression): boolean {
-  return ts.isPropertyAccessExpression(callee) && callee.name.text === 'raw' &&
-    ts.isIdentifier(callee.expression) && callee.expression.text === 'sql';
+function isSqlReference(checker: ts.TypeChecker, expression: ts.Expression): boolean {
+  // Preserve the original local-name check for tags and raw receivers.
+  if (ts.isIdentifier(expression) && expression.text === 'sql') return true;
+
+  const namespaceAccess = ts.isPropertyAccessExpression(expression);
+  if (namespaceAccess && expression.name.text !== 'sql') return false;
+  const identifier = namespaceAccess ? expression.expression : expression;
+  if (!ts.isIdentifier(identifier)) return false;
+
+  // The program uses noResolve, so check the local binding's import declaration.
+  const binding = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (!binding) return false;
+  let importClause: ts.ImportClause;
+  if (namespaceAccess && ts.isNamespaceImport(binding)) {
+    importClause = binding.parent;
+  } else if (!namespaceAccess && ts.isImportSpecifier(binding) &&
+    (binding.propertyName ?? binding.name).text === 'sql'
+  ) {
+    importClause = binding.parent.parent;
+  } else {
+    return false;
+  }
+
+  const declaration = importClause.parent;
+  if (!ts.isImportDeclaration(declaration) || !ts.isStringLiteral(declaration.moduleSpecifier)) return false;
+  const moduleName = declaration.moduleSpecifier.text;
+  return moduleName === 'drizzle-orm' || moduleName === 'drizzle-orm/sql' || moduleName === 'drizzle-orm/sql/sql';
 }
 
-function literalSqlRaw(node: ts.Expression): string | undefined {
-  if (!ts.isCallExpression(node) || !isSqlRaw(node.expression)) return undefined;
+function isSqlRaw(checker: ts.TypeChecker, callee: ts.Expression): boolean {
+  return ts.isPropertyAccessExpression(callee) && callee.name.text === 'raw' &&
+    isSqlReference(checker, callee.expression);
+}
+
+function literalSqlRaw(checker: ts.TypeChecker, node: ts.Expression): string | undefined {
+  if (!ts.isCallExpression(node) || !isSqlRaw(checker, node.expression)) return undefined;
   const arg = node.arguments[0];
   return arg && ts.isStringLiteralLike(arg) ? arg.text : undefined;
 }
 
 function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | undefined {
-  const taggedSql = ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag) && node.tag.text === 'sql';
+  const taggedSql = ts.isTaggedTemplateExpression(node) && isSqlReference(checker, node.tag);
   let sql: ts.Expression | undefined;
   if (taggedSql) {
     sql = node.template;
@@ -444,7 +748,7 @@ function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | unde
       const symbol = tableArgumentSymbol(checker, arg);
       return symbol && { kind: 'table', symbol, insert: method === 'insert' };
     }
-    if (method === 'query' || method === 'execute' || isSqlRaw(callee)) sql = sqlStringArgument(checker, arg);
+    if (method === 'query' || method === 'execute' || isSqlRaw(checker, callee)) sql = sqlStringArgument(checker, arg);
   }
 
   if (!sql) return undefined;
@@ -456,7 +760,7 @@ function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | unde
       head: sql.head.text,
       spans: sql.templateSpans.map((span) => ({
         symbol: taggedSql ? tableArgumentSymbol(checker, span.expression) : undefined,
-        raw: taggedSql ? literalSqlRaw(span.expression) : undefined,
+        raw: taggedSql ? literalSqlRaw(checker, span.expression) : undefined,
         text: span.literal.text,
       })),
     },
@@ -466,7 +770,8 @@ function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | unde
 function writesTable(boundary: StateWriteBoundary, tableSymbol: ts.Symbol) {
   const { schema, table, includeInserts } = boundary;
   const qualifiedName = `(?:"${schema}"|${schema})\\s*\\.\\s*(?:"${table}"|${table})`;
-  const writeVerbs = includeInserts ? 'UPDATE|DELETE\\s+FROM|INSERT\\s+INTO' : 'UPDATE|DELETE\\s+FROM';
+  const updateOrDelete = '(?:UPDATE|DELETE\\s+FROM)(?:\\s+ONLY)?';
+  const writeVerbs = includeInserts ? `${updateOrDelete}|INSERT\\s+INTO` : updateOrDelete;
   const write = new RegExp(
     `\\b(?:${writeVerbs})\\s+${qualifiedName}(?![\\w$"])`,
     'i',
@@ -518,9 +823,17 @@ function importedSymbol(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | und
 // Resolve exports by symbol, so a barrel can rename a writer without concealing it.
 // A namespace import or literal import() receives every writer exported by the
 // namespace, even when the caller never selects a particular member.
-function importedWriters(checker: ts.TypeChecker, writers: ReadonlyMap<ts.Symbol, string>) {
-  const cache = new Map<ts.Symbol, readonly string[]>();
-  function referencedWriters(symbol: ts.Symbol, seen: Set<ts.Symbol>): string[] {
+interface Writer {
+  source: ts.SourceFile;
+  label: string;
+  expected: readonly string[];
+  importers: Set<string>;
+  written: boolean;
+}
+
+function importedWriters(checker: ts.TypeChecker, writers: ReadonlyMap<ts.Symbol, Writer>) {
+  const cache = new Map<ts.Symbol, readonly Writer[]>();
+  function referencedWriters(symbol: ts.Symbol, seen: Set<ts.Symbol>): Writer[] {
     const target = unalias(checker, symbol);
     if (!target) return [];
     const writer = writers.get(target);
@@ -530,7 +843,7 @@ function importedWriters(checker: ts.TypeChecker, writers: ReadonlyMap<ts.Symbol
     return checker.getExportsOfModule(target).flatMap((item) => referencedWriters(item, seen));
   }
 
-  return (symbol: ts.Symbol): readonly string[] => {
+  return (symbol: ts.Symbol): readonly Writer[] => {
     const cached = cache.get(symbol);
     if (cached) return cached;
     const found = referencedWriters(symbol, new Set());
@@ -548,7 +861,8 @@ interface SourceSites {
 
 function scanSources(program: ts.Program, root: string, rows: readonly StateWriteBoundary[]): SourceSites[] {
   const checker = program.getTypeChecker();
-  const writerSources = new Set(rows.map((row) => program.getSourceFile(path.join(root, row.writerFile))));
+  const writerSources = new Set(rows.flatMap(configuredWriterFiles)
+    .map(({ file }) => program.getSourceFile(path.join(root, file))));
   const sites: SourceSites[] = [];
   for (const source of program.getSourceFiles()) {
     const file = path.relative(root, source.fileName).split(path.sep).join('/');
@@ -589,20 +903,27 @@ function verifyBoundary(
   const checker = program.getTypeChecker();
   const table = `${boundary.schema}.${boundary.table}`;
   const tableSource = program.getSourceFile(path.join(root, boundary.tableSource));
-  const writerSource = program.getSourceFile(path.join(root, boundary.writerFile));
   const tableSymbol = tableSource && exportedSymbol(checker, tableSource, boundary.tableExport);
   if (!tableSymbol) return [`${table}: fix the missing table export in ${boundary.tableSource}`];
-  if (!writerSource) return [`${table}: fix the missing writer file ${boundary.writerFile}`];
+
+  const writerFiles = configuredWriterFiles(boundary);
+  const files = writerFiles.map(({ file }) => file);
+  if (new Set(files).size !== files.length) return [`${table}: list distinct writer files`];
 
   const problems: string[] = [];
-  const writers = new Map<ts.Symbol, string>();
-  const importers = new Map<string, Set<string>>();
-  const writtenBy = new Set<string>();
-  for (const name of Object.keys(boundary.writers)) {
-    const symbol = exportedSymbol(checker, writerSource, name);
-    if (symbol) writers.set(symbol, name);
-    else problems.push(`${table}: restore ${name} or remove its stale writer row`);
-    importers.set(name, new Set());
+  const writers = new Map<ts.Symbol, Writer>();
+  const configured: Writer[] = [];
+  for (const { file, writers: imports } of writerFiles) {
+    const source = program.getSourceFile(path.join(root, file));
+    if (!source) return [`${table}: fix the missing writer file ${file}`];
+    for (const [name, expected] of Object.entries(imports)) {
+      const label = writerFiles.length === 1 ? name : `${name} (${file})`;
+      const writer: Writer = { source, label, expected, importers: new Set(), written: false };
+      configured.push(writer);
+      const symbol = exportedSymbol(checker, source, name);
+      if (symbol?.valueDeclaration?.getSourceFile() === source) writers.set(symbol, writer);
+      else problems.push(`${table}: restore ${label} or remove its stale writer row`);
+    }
   }
 
   const matchesTable = writesTable(boundary, tableSymbol);
@@ -610,27 +931,26 @@ function verifyBoundary(
   for (const { source, file, writes, imports } of sites) {
     for (const { node, target, owner } of writes) {
       if (!matchesTable(target)) continue;
-      const writer = source === writerSource && owner && writers.get(owner);
-      if (file === boundary.writerFile && writer) writtenBy.add(writer);
+      const writer = owner && writers.get(owner);
+      if (writer?.source === source) writer.written = true;
       else if (!boundary.writeExceptions.includes(file)) {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-        problems.push(`${file}:${line + 1}: route the ${table} write through a listed writer in ${boundary.writerFile}`);
+        problems.push(`${file}:${line + 1}: route the ${table} write through a listed writer in ${files.join(' or ')}`);
       }
     }
 
     for (const symbol of imports) {
-      for (const writer of matchesWriters(symbol)) importers.get(writer)?.add(file);
+      for (const writer of matchesWriters(symbol)) writer.importers.add(file);
     }
   }
 
-  for (const [name, expected] of Object.entries(boundary.writers)) {
-    if (!writtenBy.has(name)) problems.push(`${table}: restore the write in ${name} or remove its stale writer row`);
-    const actual = importers.get(name) ?? new Set<string>();
+  for (const { label, expected, importers: actual, written } of configured) {
+    if (!written) problems.push(`${table}: restore the write in ${label} or remove its stale writer row`);
     for (const file of actual) {
-      if (!expected.includes(file)) problems.push(`${file}: remove the import or re-export of ${name}; use the owning module's application seam`);
+      if (!expected.includes(file)) problems.push(`${file}: remove the import or re-export of ${label}; use the owning module's application seam`);
     }
     for (const file of expected) {
-      if (!actual.has(file)) problems.push(`${file}: restore the import of ${name} or remove this stale importer row`);
+      if (!actual.has(file)) problems.push(`${file}: restore the import of ${label} or remove this stale importer row`);
     }
   }
   return problems.sort();
@@ -722,6 +1042,19 @@ describe('state write boundary SQL scan', () => {
     ['a diagnostic INSERT string', "logger.error('INSERT INTO finding.findings failed')", false, boundaryWithInserts],
     ['an INSERT in a SQL line comment', 'sql`-- INSERT INTO finding.findings DEFAULT VALUES\nSELECT 1`', false, boundaryWithInserts],
     ['an INSERT for a boundary that only pins updates and deletes', 'sql`INSERT INTO finding.findings DEFAULT VALUES`', false],
+    ['a named Drizzle alias', 'import { sql as statement } from "drizzle-orm"; statement`UPDATE "finding"."findings" SET status = ${status}`', true],
+    ['a Drizzle namespace tag', 'import * as orm from "drizzle-orm"; orm.sql`DELETE FROM "finding"."findings"`', true],
+    ['a direct raw call through a named Drizzle alias', 'import { sql as statement } from "drizzle-orm"; statement.raw(\'DELETE FROM "finding"."findings"\')', true],
+    ['a raw table interpolation through a named Drizzle alias', 'import { sql as statement } from "drizzle-orm"; sql`DELETE FROM ${statement.raw(\'"finding"."findings"\')}`', true],
+    ['a direct raw call through a Drizzle namespace', 'import * as orm from "drizzle-orm"; orm.sql.raw(\'DELETE FROM "finding"."findings"\')', true],
+    ['a raw table interpolation through a Drizzle namespace', 'import * as orm from "drizzle-orm"; orm.sql`DELETE FROM ${orm.sql.raw(\'"finding"."findings"\')}`', true],
+    ['a shadowed Drizzle alias', 'import { sql as statement } from "drizzle-orm"; function log(statement) { statement`DELETE FROM finding.findings`; statement.raw("DELETE FROM finding.findings"); }', false],
+    ['a local namespace lookalike', 'const orm = { sql: logger }; orm.sql`DELETE FROM finding.findings`; orm.sql.raw("DELETE FROM finding.findings");', false],
+    ['UPDATE ONLY with a qualified table', 'sql`UPDATE ONLY "finding"."findings" SET status = ${status}`', true],
+    ['DELETE FROM ONLY with a qualified table', 'sql`DELETE FROM ONLY "finding"."findings"`', true],
+    ['a tag imported from drizzle-orm/sql', 'import { sql as statement } from "drizzle-orm/sql"; statement`UPDATE "finding"."findings" SET status = ${status}`', true],
+    ['a raw call imported from drizzle-orm/sql/sql', 'import { sql as statement } from "drizzle-orm/sql/sql"; statement.raw(\'DELETE FROM "finding"."findings"\')', true],
+    ['a local const sql bound to the Drizzle import', 'import { sql as statement } from "drizzle-orm"; { const sql = statement; sql`DELETE FROM finding.findings`; }', true],
   ] as const)('scans %s', (_label, code, writes, scanBoundary: StateWriteBoundary = boundary) => {
     const sources = new Map([
       [path.join(SRC, boundary.tableSource), 'export const findings = {}; export const other = {};'],
@@ -744,5 +1077,51 @@ describe('state write boundary SQL scan', () => {
     expect(verifyBoundary(program, SRC, scanBoundary)).toEqual(
       writes ? [expect.stringContaining('route the finding.findings write')] : [],
     );
+  });
+});
+
+describe('state write boundary writer identity', () => {
+  const boundary: StateWriteBoundary = {
+    schema: 'finding',
+    table: 'findings',
+    tableSource: 'schema.ts',
+    tableExport: 'findings',
+    writerFiles: [
+      { file: 'request.ts', writers: { write: ['request-action.ts'] } },
+      { file: 'decision.ts', writers: { write: ['decision-action.ts'] } },
+    ],
+    splitReason: 'Request and decision have separate authorities.',
+    writeExceptions: [],
+  };
+
+  it.each([
+    ['keeps same-named writers distinct', 'decision', true, []],
+    ['rejects a same-named import from the wrong file', 'request', true, [
+      'decision-action.ts: remove the import or re-export of write (request.ts); use the owning module\'s application seam',
+      'decision-action.ts: restore the import of write (decision.ts) or remove this stale importer row',
+    ]],
+    ['requires a write by each listed declaration', 'decision', false, [
+      'finding.findings: restore the write in write (decision.ts) or remove its stale writer row',
+    ]],
+  ] as const)('%s', (_label, decisionImport, decisionWrites, problems) => {
+    const writer = "import { findings } from './schema.js'; export function write()";
+    const body = '{ db.update(findings); }';
+    const sources = new Map([
+      [path.join(SRC, 'schema.ts'), 'export const findings = {};'],
+      [path.join(SRC, 'request.ts'), writer + body],
+      [path.join(SRC, 'decision.ts'), writer + (decisionWrites ? body : '{}')],
+      [path.join(SRC, 'request-action.ts'), "import { write } from './request.js';"],
+      [path.join(SRC, 'decision-action.ts'), `import { write } from './${decisionImport}.js';`],
+    ]);
+    const host = ts.createCompilerHost(compilerOptions);
+    const fileExists = host.fileExists;
+    host.fileExists = (file) => sources.has(file) || fileExists(file);
+    host.getSourceFile = (file, languageVersion) => {
+      const source = sources.get(file);
+      return source === undefined ? undefined : ts.createSourceFile(file, source, languageVersion);
+    };
+    const program = ts.createProgram([...sources.keys()], compilerOptions, host);
+
+    expect(verifyBoundary(program, SRC, boundary)).toEqual(problems);
   });
 });
