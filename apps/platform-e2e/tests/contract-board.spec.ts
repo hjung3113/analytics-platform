@@ -549,8 +549,8 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
     await dockReady(page, 2);
-    const metrics = groupBody(page, 1).getByRole('region', { name: '지표 요약', exact: true });
-    const cards = metrics.getByRole('button', { pressed: false }).or(metrics.getByRole('button', { pressed: true }));
+    const metrics = page.getByRole('group', { name: '칸 1', exact: true }).getByRole('region', { name: '지표 요약', exact: true });
+    const cards = metrics.locator('button[aria-pressed]');
     const values = cards.locator('.t-stat, .t-stat-2');
     await expect(values).toHaveCount(5);
     await expect.poll(() => values.allTextContents()).toEqual(Array.from({ length: 5 }, () => expect.stringMatching(/\d/)));
