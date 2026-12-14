@@ -15,14 +15,16 @@ import { CHART_MARKS } from '../chartMarks';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from '../heatmapCategories';
 import { heatmapCellRadius, heatmapMinCanvasHeight, heatmapSymbolSize } from '../analysisChartGeometry';
 import { heatmapSharedMeanings, heatmapStates, type HeatmapRenderedId, type HeatmapReachStep, type HeatmapSample } from '../heatmap.design';
-import { HeatmapGridContext, heatmapHoverByDom, heatmapSizeByGrid, type HeatmapGridSpec } from '../heatmapGridContext';
+import { HeatmapClipHeightContext, HeatmapGridContext, heatmapHoverByDom, heatmapSizeByGrid, type HeatmapGridSpec } from '../heatmapGridContext';
 
 echarts.use([ScatterChart, CustomChart, GridComponent, TooltipComponent, BrushComponent, MarkAreaComponent, MarkLineComponent, SVGRenderer]);
 
 let plot: EChartProps;
 let gridSpec: HeatmapGridSpec | null;
+let clipHeight: number | undefined;
 vi.mock('../EChartImpl', () => ({ default: function Plot(props: EChartProps) {
   gridSpec = useContext(HeatmapGridContext);
+  clipHeight = useContext(HeatmapClipHeightContext);
   plot = props;
   return <div role="img" aria-label={props.ariaLabel} />;
 } }));
@@ -1079,6 +1081,101 @@ it('keeps the legend accessible while hiding labels that would overlap at a narr
   expect(within(legend).getByText('100 s')).toBeVisible();
   expect(within(legend).getByText('12.5 s').parentElement).toHaveClass('invisible');
   expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
+});
+
+it.each([
+  { width: 168, placement: 'hidden', outerVisible: false },
+  { width: 176, placement: 'shifted', outerVisible: false },
+  { width: 224, placement: 'shifted', outerVisible: false },
+  { width: 320, placement: 'centered', outerVisible: true },
+])('keeps only threshold cuts eligible to shift at $width px ($placement)', async ({ width, placement, outerVisible }) => {
+  const textWidth = 28;
+  const endpointWidth = 18;
+  const minimumGap = 8;
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.textContent === '-16 s' || this.textContent === '16 s' ? endpointWidth : textWidth;
+  });
+  mount({
+    kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 0 }],
+    scale: { type: 'diverging', domain: [-16, 16], pivot: 0, pivotLabel: 'Baseline' },
+  });
+  await screen.findByRole('img');
+  const legend = screen.getByRole('group', { name: /-16 s.*-4 s.*4 s.*16 s.*Baseline/ });
+  for (const name of ['-16 s', '16 s', 'Baseline']) expect(within(legend).getByText(name)).toBeVisible();
+  for (const name of ['-12 s', '12 s']) {
+    const label = within(legend).getByText(name).parentElement!;
+    expect(label.style.transform).toBe('');
+    if (outerVisible) expect(label).toBeVisible();
+    else expect(label).toHaveClass('invisible');
+  }
+  const baselineLeft = width / 2 - textWidth / 2;
+  const baselineRight = baselineLeft + textWidth;
+  for (const { name, cut, side } of [
+    { name: '-4 s', cut: width * 3 / 8, side: 'left' },
+    { name: '4 s', cut: width * 5 / 8, side: 'right' },
+  ]) {
+    const label = within(legend).getByText(name).parentElement!;
+    if (placement === 'hidden') {
+      expect(label).toHaveClass('invisible');
+      continue;
+    }
+    expect(label).not.toHaveClass('invisible');
+    const shift = Number(label.style.transform.match(/^translateX\((.+)px\)$/)?.[1] ?? 0);
+    const left = cut + shift - textWidth / 2;
+    const right = left + textWidth;
+    if (placement === 'shifted') expect(Math.abs(shift)).toBeGreaterThan(0);
+    else expect(shift).toBe(0);
+    expect(left).toBeLessThanOrEqual(cut);
+    expect(right).toBeGreaterThanOrEqual(cut);
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(width);
+    const baselineGap = side === 'left' ? baselineLeft - right : left - baselineRight;
+    if (placement === 'shifted') expect(baselineGap).toBe(minimumGap);
+    else expect(baselineGap).toBeGreaterThanOrEqual(minimumGap);
+    const neighborRight = outerVisible ? width / 8 + textWidth / 2 : endpointWidth;
+    expect(side === 'left' ? left - neighborRight : width - neighborRight - right).toBeGreaterThanOrEqual(minimumGap);
+  }
+});
+
+it.each([
+  { viewportHeight: 160, pins: true },
+  { viewportHeight: 280, pins: false },
+])('reserves a pinned column axis only when the rows overflow ($viewportHeight px)', async ({ viewportHeight, pins }) => {
+  const yLabels = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6'];
+  const spec: HeatmapSpec = {
+    kind: 'heatmap', xLabels: ['A', 'B'], yLabels, minRowHeight: 36,
+    cells: yLabels.map(y => ({ x: 'A', y, value: 12 })),
+  };
+  const { container } = mount(spec, { title: 'Heat', unit: 's', height: viewportHeight, spec });
+  const img = await screen.findByRole('img');
+  const viewport = img.closest<HTMLElement>('[tabindex="0"]')!;
+  vi.spyOn(viewport, 'clientHeight', 'get').mockReturnValue(viewportHeight);
+  const source = img.appendChild(document.createElement('canvas'));
+  source.width = 320;
+  source.height = 280;
+  const engine = {
+    getDom: () => img, getHeight: () => 280, getModel: () => ({
+      getComponent: () => ({ coordinateSystem: { getRect: () => ({ x: 40, y: 16, width: 264, height: 228 }) } }),
+    }),
+  } as never;
+  const drawImage = vi.fn();
+  const clearRect = vi.fn();
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({ drawImage, clearRect } as never);
+  act(() => plot.onReady?.(engine));
+  const axis = container.querySelector('[data-heatmap-column-axis]:not([hidden])');
+  if (pins) {
+    expect(axis).toBeVisible();
+    expect(axis).toHaveStyle({ height: '36px' });
+    expect(clipHeight).toBe(244);
+    expect(plot.height).toBe(280);
+    expect(drawImage).toHaveBeenCalledWith(source, 0, 244, 320, 36, 0, 0, 320, 36);
+    expect(axis?.parentElement).toBe(viewport);
+  } else {
+    expect(axis).toBeNull();
+    expect(clipHeight).toBeUndefined();
+    expect(drawImage).not.toHaveBeenCalled();
+  }
 });
 
 it.each([100, 600])('draws selection last over all cell borders in a %spx-wide plot', async width => {

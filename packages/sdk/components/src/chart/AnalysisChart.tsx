@@ -20,7 +20,7 @@ import { safeFileName } from '../table/download';
 import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, type ChartRow } from './analysisChartData';
 import { KindLegend } from './analysisChartKinds';
 import { heatmapMinCanvasHeight, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
-import { HeatmapGridContext, heatmapHoverByDom, heatmapSizeByGrid, isHeatmapSizedByEngine } from './heatmapGridContext';
+import { copyHeatmapColumnAxis, HeatmapClipHeightContext, HeatmapGridContext, heatmapHoverByDom, heatmapSizeByGrid, isHeatmapSizedByEngine } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS, chartFontFamily, selectionRing } from './chartMarks';
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
@@ -307,6 +307,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
   const [plotSize, setPlotSize] = useState({ width: 0, height: 0 });
+  const columnAxis = useRef<HTMLCanvasElement>(null);
+  const [columnAxisHeight, setColumnAxisHeight] = useState(0);
   const heatmapXCount = spec.kind === 'heatmap' ? spec.xLabels.length : 0;
   const heatmapYCount = spec.kind === 'heatmap' ? spec.yLabels.length : 0;
   const heatmapGrid = useMemo(
@@ -346,12 +348,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
     return colors;
   }, [statusLegend, themeRevision]);
   // `fill`: the plot box takes the height its container leaves; a top-N bar keeps its row-count height only until that is measured.
-  const fill = useElementSize(size === 'fill');
+  const rowFloor = spec.kind === 'heatmap' && Number.isFinite(spec.minRowHeight) && spec.minRowHeight! > 0 ? spec.minRowHeight : undefined;
+  const fill = useElementSize(size === 'fill' || rowFloor !== undefined);
   const fittedDonut = spec.kind === 'donut' && size === 'fill' && chrome === 'standard';
   const donutMinimumHeight = 112;
   const measuredFillHeight = chrome === 'standard' ? Math.max(0, fill.height ?? 0) : fillChartHeight(fill.height);
   const height = p.height ?? (size === 'fill' && fill.height !== null ? measuredFillHeight : spec.kind === 'topNBar' ? Math.max(120, rows.length * CHART_HEIGHTS.rowPitch + 24) : analysisChartHeight(size, CHART_HEIGHTS.regular));
-  const rowFloor = spec.kind === 'heatmap' && Number.isFinite(spec.minRowHeight) && spec.minRowHeight! > 0 ? spec.minRowHeight : undefined;
   let canvasHeight = height;
   if (rowFloor && spec.kind === 'heatmap') canvasHeight = Math.max(height, heatmapMinCanvasHeight(spec.yLabels.length, rowFloor));
   if (fittedDonut) canvasHeight = Math.max(donutMinimumHeight, height);
@@ -613,7 +615,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
   /** The grid ECharts laid out (its runtime model, not in the public TS surface): `undefined` before the first draw. */
   const gridRect = useCallback((instance: ECharts | null) => {
-    const grid = (instance as unknown as { getModel?: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { width: number; height: number } } } | undefined } }).getModel?.().getComponent('grid');
+    const grid = (instance as unknown as { getModel?: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { y: number; width: number; height: number } } } | undefined } }).getModel?.().getComponent('grid');
     return grid?.coordinateSystem?.getRect();
   }, []);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
@@ -627,9 +629,10 @@ export function AnalysisChart(p: AnalysisChartProps) {
       setTopNTicks({ width, split: rect ? fittedSplit(rect.width) : null });
       return;
     }
-    if (spec.kind === 'heatmap' && isHeatmapSizedByEngine(instance)) return;
     const rect = spec.kind === 'heatmap' ? gridRect(instance) : undefined;
     if (!rect) return;
+    if (columnAxis.current) setColumnAxisHeight(copyHeatmapColumnAxis(instance, columnAxis.current, rect.y + rect.height));
+    if (isHeatmapSizedByEngine(instance)) return;
     setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
   }, [panelVisible, spec.kind, topN, topNTicks.width, gridRect]);
   // New rows can change the drawn plot at the same width: the next `finished` must be allowed to measure again (the tick setting stays until it does).
@@ -638,7 +641,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   }, [extended, topN]);
   useEffect(() => {
     measureGrid(chart.current);
-  }, [option, instanceReady, measureGrid]);
+  }, [option, instanceReady, fill.height, measureGrid]);
+  const pinnedAxisHeight = rowFloor ? columnAxisHeight : 0;
   const summary = extended?.summary ?? (spec.kind === 'heatmap'
     ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? unknown.toLowerCase(), unit: p.unit })
     : m('chartDonutSummary', { count: rows.length, total: format(total), unit: p.unit }));
@@ -848,7 +852,10 @@ export function AnalysisChart(p: AnalysisChartProps) {
             lastSelected.drill();
           }
         } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', fittedDonut && 'min-h-28')}>
-        <HeatmapGridContext.Provider value={heatmapGrid}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <HeatmapGridContext.Provider value={heatmapGrid}>
+        <HeatmapClipHeightContext.Provider value={pinnedAxisHeight ? canvasHeight - pinnedAxisHeight : undefined}>
+        <ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity}
+          onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           ...(spec.kind === 'heatmap' && {
@@ -904,7 +911,11 @@ export function AnalysisChart(p: AnalysisChartProps) {
             if (spec.kind === 'heatmap') setTablePick(TABLE_PICK_NONE);
             changeSelection(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
           },
-        }} /></HeatmapGridContext.Provider>
+        }} /></HeatmapClipHeightContext.Provider></HeatmapGridContext.Provider>
+        {rowFloor && <canvas ref={columnAxis} data-heatmap-column-axis="" aria-hidden="true" hidden={!pinnedAxisHeight}
+          className="sticky bottom-0 w-full bg-surface-card"
+          // eslint-disable-next-line shadcn/no-inline-styles -- match the CSS height of the measured axis gutter at any pixel ratio
+          style={{ height: pinnedAxisHeight }} />}
         {spec.kind === 'donut' && <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center text-xs text-text-secondary">
           <p>{selectedRows[0]?.label ?? spec.centerLabel ?? m('chartTotal')}</p>
           <p className="t-card-title">{valueText(selectedRows[0]?.value ?? total)}</p>

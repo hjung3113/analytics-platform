@@ -11,10 +11,36 @@ export const heatmapHoverByDom = new WeakMap<HTMLElement, (point?: [string, stri
 /** Internal context letting AnalysisChart heatmaps pass cell counts to EChartImpl without changing public EChartProps. */
 export const HeatmapGridContext = createContext<HeatmapGridSpec | null>(null);
 
+/** The visible stage height when the rendered bottom gutter is shown in the sticky column axis. */
+export const HeatmapClipHeightContext = createContext<number | undefined>(undefined);
+
 /** Tracks engine-fitted heatmap grids per chart DOM element so ECharts sizes cells during the first setOption and on resize. */
 export const heatmapGridByDom = new WeakMap<HTMLElement, HeatmapGridState>();
 
 export function isHeatmapSizedByEngine(instance: ECharts | null): boolean {
   const dom = instance?.getDom?.();
   return Boolean(dom && heatmapGridByDom.get(dom)?.measured);
+}
+
+/** Copy the engine's bottom gutter at its native pixel ratio. The live plot and full-image export keep their original geometry. */
+export function copyHeatmapColumnAxis(instance: ECharts, axis: HTMLCanvasElement, gridBottom: number): number {
+  const viewportHeight = axis.parentElement?.clientHeight;
+  const chartHeight = instance.getHeight();
+  if (!viewportHeight || viewportHeight >= chartHeight) return 0;
+  const layers = Array.from(instance.getDom().querySelectorAll('canvas'));
+  const source = layers[0];
+  const gutter = chartHeight - Math.floor(gridBottom);
+  if (!source?.width || !source.height || gutter <= 0 || gutter >= chartHeight) return 0;
+  const pixels = Math.round(source.height * gutter / chartHeight);
+  const context = axis.getContext('2d');
+  if (!context || pixels <= 0) return 0;
+  if (axis.width !== source.width) axis.width = source.width;
+  if (axis.height !== pixels) axis.height = pixels;
+  context.clearRect(0, 0, axis.width, pixels);
+  for (const layer of layers) {
+    // ZRender stacks full-size canvases. A layer it has not sized yet contributes no pixels.
+    if (layer.width !== source.width || layer.height !== source.height) continue;
+    context.drawImage(layer, 0, layer.height - pixels, layer.width, pixels, 0, 0, layer.width, pixels);
+  }
+  return gutter;
 }

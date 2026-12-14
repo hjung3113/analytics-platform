@@ -446,8 +446,8 @@ export const heatmapStates: HeatmapStateDefinitions = {
     },
   },
   'ramp-narrow': {
-    label: '좁은 범례 눈금 숨김',
-    expected: '오늘 동작: HeatmapRamp가 좁으면 양 끝 눈금을 유지하고 겹치는 중간 눈금은 invisible로 숨기며 aria-label에 전체 구간을 남긴다. 후속 결정: 범례 라벨 겹침 보완은 별도 단계.',
+    label: '좁은 범례 눈금 배치',
+    expected: '범례 양 끝값과 기준 문구의 위치는 고정한다. 표시하는 라벨 사이는 8px 이상 띄운다. 기준 양옆의 경계값은 자기 눈금을 덮고 띠 안에 머무는 가장 가까운 위치로 옮길 수 있다. 나머지 중간 값은 자기 눈금에 가운데를 맞춘다. 자리가 부족한 라벨은 숨기고 aria-label에는 전체 값을 남긴다.',
     marks: [],
     tokens: ['chart-heat-seq-0', 'chart-heat-seq-1', 'chart-heat-seq-2', 'chart-heat-seq-3', 'chart-heat-seq-4'],
     sample: {
@@ -671,7 +671,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
   },
   'scroll-viewport': {
     label: '세로 스크롤 뷰포트 (minRowHeight)',
-    expected: 'heatmapMinCanvasHeight가 minRowHeight와 행 수로 캔버스 높이의 하한을 정한다. minRowHeight가 설정되면 플롯 컨테이너가 tabIndex={0}·overflow-y-auto가 되고, 캔버스 Shift+click의 mousedown에서 preventDefault()를 호출해 스크롤 영역으로 초점이 튀지 않는다.',
+    expected: 'heatmapMinCanvasHeight가 minRowHeight와 행 수로 캔버스 높이의 하한을 정한다. 행이 넘치면 열 라벨은 첫 화면부터 플롯 아래에 고정되고 행만 스크롤된다. 플롯 컨테이너는 tabIndex={0}·overflow-y-auto이며 캔버스 Shift+click에서 스크롤 영역으로 초점이 튀지 않는다.',
     interaction: '캔버스에서 Shift+click하거나 키보드 Tab으로 스크롤 영역에 진입한다.',
     marks: ['heatmapGap', 'heatmapRadius'],
     tokens: ['chart-heat-seq-0', 'chart-heat-seq-4'],

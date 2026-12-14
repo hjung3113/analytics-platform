@@ -13,7 +13,7 @@ import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_MARKS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
-import { HeatmapGridContext, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
+import { HeatmapClipHeightContext, HeatmapGridContext, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
 
@@ -498,6 +498,7 @@ export function applyOption(
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
 export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onInit, onReady, onResize, onMeasureWidth, brushCursor, ariaLabel, className, markContinuity }: EChartInternalProps) {
+  const clipHeight = useContext(HeatmapClipHeightContext);
   const el = useRef<HTMLDivElement>(null);
   const tooltipHost = useRef<HTMLDivElement>(null);
   const chart = useRef<{ instance: ECharts; paint: ReturnType<typeof gatePaint> } | null>(null);
@@ -800,13 +801,15 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     draw({ flush: shown });
   }, [draw, visible]);
 
-  if (unavailable) return <ChartUnavailable height={height} className={className} />;
+  if (unavailable) return <ChartUnavailable height={clipHeight ?? height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and
   // CHART_TOOLTIP_FIT's `max-width: 100%` both use the plot size (#3496, #3498). It is positioned on its own: a caller class such as
   // `static` overrides the outer `relative` and would otherwise let the host span a larger positioned ancestor.
   // eslint-disable-next-line shadcn/no-inline-styles -- chart height comes from the height prop at runtime
-  return <div className={cn('relative', className, 'w-full')} style={{ height }}>
-    <div className="relative h-full w-full [&[data-direct-range-moving]>[data-chart-tooltip]]:invisible">
+  return <div className={cn('relative', className, 'w-full', clipHeight !== undefined && 'overflow-clip')} style={{ height: clipHeight ?? height }}>
+    <div className="relative h-full w-full [&[data-direct-range-moving]>[data-chart-tooltip]]:invisible"
+      // eslint-disable-next-line shadcn/no-inline-styles -- preserve the renderer's full height inside the clipped viewport
+      style={clipHeight === undefined ? undefined : { height }}>
       <div ref={el} role="img" aria-label={ariaLabel} className="h-full w-full" />
       <div ref={tooltipHost} data-chart-tooltip="" className="pointer-events-none absolute inset-0" />
     </div>
