@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { word, memberCountText, shareSummaryText, groupCreatedText } from './text';
-import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
+import { personFallbackLabel, type GroupMember, type Result, type ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { SegmentedRadio } from '../RadioGroup';
 import { GroupEditor } from './GroupEditor';
@@ -78,7 +78,13 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
   const orgTeams = shown.filter(e => e.group.kind === 'org-team');
   const custom = shown.filter(e => e.group.kind === 'custom');
   const selectedGroups = draft.groupIds.map(id => entries.find(e => e.group.id === id)?.group.name ?? id);
-  const known = [...draft.people, ...people.results];
+  const unavailableName = word('personNameUnavailable', lang);
+  const displayMember = (member: GroupMember): GroupMember => ({
+    ...member,
+    displayName: personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: unavailableName }),
+    affiliation: personFallbackLabel({ id: member.userId, displayName: member.affiliation, unavailableText: '' }),
+  });
+  const known = [...draft.people, ...people.results].map(displayMember);
 
   useEffect(() => {
     if (lastMadeId) rows.current.get(lastMadeId)?.scrollIntoView?.({ block: 'nearest' });
@@ -135,10 +141,13 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
 
     {draft.mode === 'people' && <div className="grid gap-2">
       <ul className="flex flex-wrap gap-1" aria-label={word('selectedPeople', lang)}>
-        {draft.people.map(p => <li key={p.userId}><Badge variant="secondary">
-          <span>{personLabel(p, known)}</span>
-          <Button type="button" variant="ghost" size="icon-xs" aria-label={`${personLabel(p, known)} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
-        </Badge></li>)}
+        {draft.people.map(p => {
+          const label = personLabel(displayMember(p), known);
+          return <li key={p.userId}><Badge variant="secondary">
+            <span>{label}</span>
+            <Button type="button" variant="ghost" size="icon-xs" aria-label={`${label} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
+          </Badge></li>;
+        })}
       </ul>
       <label className="text-xs font-semibold" htmlFor="share-people-search">{word('peopleSearch', lang)}</label>
       <Input id="share-people-search" value={peopleQuery} placeholder={word('peoplePlaceholder', lang)} onChange={event => setPeopleQuery(event.target.value)} />
@@ -148,10 +157,13 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
         {people.status === 'ready' && people.results.length === 0 && <p className="text-xs text-text-secondary">{word('searchEmpty', lang)}</p>}
       </div>
       <ul className="grid max-h-40 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
-        {people.results.map(p => <li key={p.userId}><label className="flex items-center gap-2 text-sm">
-          <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))} aria-label={personLabel(p, known)} />
-          <span>{p.displayName}</span><span className="text-xs text-text-secondary">{p.affiliation}</span>
-        </label></li>)}
+        {people.results.map(p => {
+          const shownPerson = displayMember(p);
+          return <li key={p.userId}><label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))} aria-label={personLabel(shownPerson, known)} />
+            <span>{shownPerson.displayName}</span><span className="text-xs text-text-secondary">{shownPerson.affiliation}</span>
+          </label></li>;
+        })}
       </ul>
       <Button type="button" variant="outline" size="sm" disabled={draft.people.length === 0} onClick={() => openEditor({ kind: 'create', members: draft.people })}>{word('savePeopleGroup', lang)}</Button>
     </div>}

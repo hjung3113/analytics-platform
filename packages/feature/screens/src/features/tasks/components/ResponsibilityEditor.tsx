@@ -2,7 +2,6 @@ import { resolveActors } from '../../../lib/api/actors';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError } from '../../../lib/api/types';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
-import { GLOSSARY } from '../../../lib/copy/glossary';
 import { TASK_REQUEST_COPY } from '../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../lib/copy/tasks';
 import { filterEligibleResponsibilityActors } from '../../../lib/cross-system/eligibleResponsibilityActors';
@@ -10,7 +9,7 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
 import { UnassignedBadge } from '../../../ui/index';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, personFallbackLabel } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -38,7 +37,15 @@ export function useResponsibilityIdentityNames(actorId: string | null, teamIds: 
     staleTime: 60_000,
   });
   return {
-    actorName: (id: string) => query.data?.actors.find((actor) => actor.id === id)?.display_name,
+    actorName: (id: string) => {
+      const actor = query.isError ? undefined : query.data?.actors.find((item) => item.id === id);
+      return personFallbackLabel({
+        id,
+        displayName: actor?.display_name,
+        email: actor?.email,
+        pending: query.isPending,
+      });
+    },
     teamName: (id: string) => query.data?.teams.find((team) => team.id === id)?.name,
   };
 }
@@ -157,7 +164,7 @@ export function ResponsibilityEditor({
     return (
       <span className="flex items-center gap-2">
         {actorId ? (
-          <span>{identity.actorName(actorId) ?? GLOSSARY.unknownUser}</span>
+          <span>{identity.actorName(actorId)}</span>
         ) : teamId ? (
           <span>
             {RESPONSIBILITY_COPY.teamMark} · {identity.teamName(teamId) ?? `팀 ${shortId(teamId)}`}
@@ -245,7 +252,7 @@ export function ResponsibilityEditor({
             <SelectValue
               placeholder={
                 <>
-                  {identity.actorName(value) ?? GLOSSARY.unknownUser} · {RESPONSIBILITY_COPY.ineligible}
+                  {identity.actorName(value)} · {RESPONSIBILITY_COPY.ineligible}
                 </>
               }
             />
@@ -254,7 +261,11 @@ export function ResponsibilityEditor({
             <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
             {candidates.actors.map((actor) => (
               <SelectItem key={actor.id} value={actor.id}>
-                {actor.display_name}
+                {personFallbackLabel({
+                  id: actor.id,
+                  displayName: actor.display_name,
+                  email: actor.email,
+                })}
               </SelectItem>
             ))}
           </SelectContent>

@@ -73,6 +73,8 @@ type Options = {
   assignee?: string;
   /** Names the people lookup knows (3763i); omitted, the lookup knows nobody. */
   people?: Record<string, string>;
+  /** Optional custom people lookup (e.g. deferred response). */
+  lookupPeople?: NonNullable<Parameters<typeof testAdapter>[0]>['lookupPeople'];
   /** The platform people search (a host with a saved-view store); omitted, the platform has none. */
   searchPeople?: PeopleSearch;
 };
@@ -99,7 +101,7 @@ function mount(options: Options = {}) {
   const people = options.people ?? {};
   const adapter = testAdapter({
     session: () => session,
-    lookupPeople: async ids => ids.flatMap(id => people[id] ? [{ userId: id, displayName: people[id], affiliation: '' }] : []),
+    lookupPeople: options.lookupPeople ?? (async ids => ids.flatMap(id => people[id] !== undefined ? [{ userId: id, displayName: people[id], affiliation: '' }] : [])),
     menuQuery: async q => {
       server.queries.push(q as MenuQuery<Record<string, unknown>>);
       const scripted = options.readAnswer?.(q);
@@ -754,7 +756,81 @@ describe('people names and the assignee picker (3763i)', () => {
     const cells = (title: string) => [...table().querySelectorAll('[role="row"]')].map(row => [...row.querySelectorAll('[role="cell"], [role="gridcell"]')].map(cell => cell.textContent?.trim()))
       .find(row => row.some(c => c?.includes(title)))!;
     await waitFor(() => expect(cells('이름 있는 담당')).toContain('강민서'));
-    expect(cells('이름 없는 담당')).toContain('사용자 dddddddd');
+    await waitFor(() => expect(cells('이름 없는 담당')).toContain('이름 확인 불가'));
+    expect(cells('이름 없는 담당')).not.toContain('사용자 dddddddd');
+  });
+
+  it.each([
+    ['blank', ''],
+    ['whitespace-only', '   '],
+    ['bare UUID', '99999999-9999-4999-8999-999999999999'],
+  ] as const)('ignores %s self displayName from a late lookup and validates searched people in IssueState', async (_kind, rawName) => {
+    let resolveLookup!: (members: readonly { userId: string; displayName: string; affiliation: string }[]) => void;
+    const lookupPeople = vi.fn(() => new Promise<readonly { userId: string; displayName: string; affiliation: string }[]>(resolve => { resolveLookup = resolve; }));
+    let resolveSearch!: (members: readonly { userId: string; displayName: string; affiliation: string }[]) => void;
+    const searchPeople = vi.fn<PeopleSearch>(() => new Promise(resolve => { resolveSearch = resolve; }));
+    await openAssignee({ assignee: ID, lookupPeople, searchPeople });
+    await waitFor(() => expect(field('담당').getAttribute('role')).toBe('combobox'));
+
+    await act(async () => { resolveLookup([{ userId: ID, displayName: rawName, affiliation: '' }]); });
+    click(field('담당'));
+    const listbox = () => find('[role="listbox"]');
+    await waitFor(() => expect([...listbox().querySelectorAll('[role="option"]')].map(o => o.textContent?.trim())).toEqual(['나 (현재 담당)']));
+
+    type(find<HTMLInputElement>('[aria-autocomplete="list"]'), '검색');
+    await act(async () => { resolveSearch([{ userId: PICKED, displayName: rawName, affiliation: '식각팀' }]); });
+    await waitFor(() => expect(listbox().textContent).toContain('이름 확인 불가 (식각팀)'));
+    expect(listbox().textContent).not.toContain('99999999-9999-4999-8999-999999999999');
+  });
+
+  const SAME_A = '11111111-1111-4111-8111-111111111111';
+  const SAME_B = '22222222-2222-4222-8222-222222222222';
+
+  it('distinguishes two searched people with the same name and affiliation in the assignee combobox and submits the chosen id', async () => {
+    const searchPeople = vi.fn<PeopleSearch>(async query => query === '김'
+      ? [{ userId: SAME_A, displayName: '김민수', affiliation: '식각팀' }, { userId: SAME_B, displayName: '김민수', affiliation: '식각팀' }]
+      : []);
+    const server = await openAssignee({ assignee: OTHER, people: { [OTHER]: '강민서' }, searchPeople });
+    await waitFor(() => expect(field('담당').getAttribute('role')).toBe('combobox'));
+    click(field('담당'));
+    const listbox = () => find('[role="listbox"]');
+    type(find<HTMLInputElement>('[aria-autocomplete="list"]'), '김');
+    await waitFor(() => expect(within(listbox()).getByRole('option', { name: `김민수 (식각팀) · ${SAME_A}` })).toBeTruthy());
+    const optionB = within(listbox()).getByRole('option', { name: `김민수 (식각팀) · ${SAME_B}` });
+    click(optionB);
+    expect(field('담당').textContent).toContain(`김민수 (식각팀) · ${SAME_B}`);
+    type(field('결정 사유'), '동명이인 지정');
+    click(stateChangeSubmit('조사 중'));
+
+    await waitFor(() => expect(server.actions).toHaveLength(1));
+    expect(server.actions[0]).toMatchObject({ action: 'logLifecycle.validationIssueChangeState', input: { toState: 'investigating', assigneeActorId: SAME_B } });
+  });
+
+  it('distinguishes two unnamed searched people in the assignee combobox and submits the chosen id, while one alone shows no id', async () => {
+    const searchPeople = vi.fn<PeopleSearch>(async query => query === '단독'
+      ? [{ userId: SAME_A, displayName: '김민수', affiliation: '식각팀' }]
+      : query === '미확인'
+        ? [{ userId: SAME_A, displayName: '', affiliation: '식각팀' }, { userId: SAME_B, displayName: SAME_B, affiliation: '식각팀' }]
+        : []);
+    const server = await openAssignee({ assignee: OTHER, people: { [OTHER]: '강민서' }, searchPeople });
+    await waitFor(() => expect(field('담당').getAttribute('role')).toBe('combobox'));
+    click(field('담당'));
+    const listbox = () => find('[role="listbox"]');
+    const searchInput = () => find<HTMLInputElement>('[aria-autocomplete="list"]');
+    type(searchInput(), '단독');
+    await waitFor(() => expect(within(listbox()).getByRole('option', { name: '김민수 (식각팀)' })).toBeTruthy());
+    expect(listbox().textContent).not.toContain(SAME_A);
+
+    type(searchInput(), '미확인');
+    await waitFor(() => expect(within(listbox()).getByRole('option', { name: `이름 확인 불가 (식각팀) · ${SAME_A}` })).toBeTruthy());
+    const optionB = within(listbox()).getByRole('option', { name: `이름 확인 불가 (식각팀) · ${SAME_B}` });
+    click(optionB);
+    expect(field('담당').textContent).toContain(`이름 확인 불가 (식각팀) · ${SAME_B}`);
+    type(field('결정 사유'), '미확인 동명이인 지정');
+    click(stateChangeSubmit('조사 중'));
+
+    await waitFor(() => expect(server.actions).toHaveLength(1));
+    expect(server.actions[0]).toMatchObject({ action: 'logLifecycle.validationIssueChangeState', input: { toState: 'investigating', assigneeActorId: SAME_B } });
   });
 });
 

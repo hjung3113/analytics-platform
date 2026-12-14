@@ -12,6 +12,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  personFallbackLabel,
   useImeEnterGuard,
 } from '@ap/ui';
 import * as React from 'react';
@@ -88,7 +89,11 @@ function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionRe
               <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
               {assigneeCandidates.actors.map((actor) => (
                 <SelectItem key={actor.id} value={actor.id}>
-                  {actor.display_name}
+                  {personFallbackLabel({
+                    id: actor.id,
+                    displayName: actor.display_name,
+                    email: actor.email,
+                  })}
                 </SelectItem>
               ))}
               {conversion.assigneeSelectionUnavailable && conversion.assigneeId !== '' && (

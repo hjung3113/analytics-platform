@@ -275,3 +275,65 @@ it('returns focus on cancel without saving', async () => {
   expect(screen.getByRole('button', { name: '배정 수정' })).toHaveFocus();
   expect(save).not.toHaveBeenCalled();
 });
+
+describe('ResponsibilityEditor person label validation', () => {
+  const bareUuid = '99999999-9999-4999-8999-999999999999';
+
+  it.each([
+    ['blank', ''],
+    ['whitespace-only', '   '],
+    ['bare UUID', bareUuid],
+  ] as const)(
+    'validates read-only actor, ineligible placeholder, and picker option for %s display_name',
+    async (_kind, rawName) => {
+      vi.mocked(resolveActors).mockResolvedValue({
+        actors: [{ id: actorId, display_name: rawName, email: 'fallback.login@example.test' }],
+        teams: [],
+      });
+      vi.mocked(listTaskAssigneeCandidates).mockResolvedValue([
+        { ...developer, display_name: rawName, email: '' },
+      ]);
+
+      renderEditor(
+        <ResponsibilityEditor {...target} actorId={actorId} teamId={null} canEdit label="배정된 검토자" onSave={vi.fn(async () => {})} />,
+      );
+
+      expect(await screen.findByText('fallback.login')).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain(bareUuid);
+
+      fireEvent.click(screen.getByRole('button', { name: '배정 수정' }));
+      const picker = await screen.findByRole('combobox', { name: '담당 사용자' });
+      expect(picker).toHaveTextContent('fallback.login · 지정할 수 없음');
+      fireEvent.click(picker);
+      expect(await screen.findByRole('option', { name: '이름 확인 불가' })).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain(bareUuid);
+    },
+  );
+
+  it('shows «…» while /actors/resolve is pending, updates on late response, and drops stale name on error', async () => {
+    let resolveDeferred!: (value: { actors: Array<{ id: string; display_name: string; email: string }>; teams: [] }) => void;
+    vi.mocked(resolveActors).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveDeferred = resolve; }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ResponsibilityEditor {...target} actorId={actorId} teamId={null} canEdit={false} label="배정된 검토자" onSave={vi.fn(async () => {})} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText('…')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+
+    resolveDeferred({
+      actors: [{ id: actorId, display_name: '늦게 온 검토자', email: 'late@example.test' }],
+      teams: [],
+    });
+    expect(await screen.findByText('늦게 온 검토자')).toBeInTheDocument();
+
+    vi.mocked(resolveActors).mockRejectedValueOnce(new Error('500'));
+    await client.refetchQueries({ queryKey: ['actors-resolve'] });
+    expect(await screen.findByText('이름 확인 불가')).toBeInTheDocument();
+    expect(screen.queryByText('늦게 온 검토자')).not.toBeInTheDocument();
+  });
+});

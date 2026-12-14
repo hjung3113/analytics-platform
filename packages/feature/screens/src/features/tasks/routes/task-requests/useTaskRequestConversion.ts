@@ -5,7 +5,6 @@ import { listMilestones } from '../../../../lib/api/milestones';
 import { fetchPermissionCheckViaClient } from '../../../../lib/api/permission-reads';
 import { convertTaskRequest } from '../../../../lib/api/tasks';
 import { isPermissionDenied } from '../../../../lib/api/types';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
@@ -22,6 +21,7 @@ import {
   convertTaskRequestRequestSchema,
   taskPrioritySchema,
 } from '@ap/feature-shared';
+import { personFallbackLabel } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
@@ -317,9 +317,15 @@ export function useTaskRequestConversion({
             staleTime: 60_000,
           })
           .catch(() => null);
+        const resolvedAssignee = task.assignee_actor_id
+          ? identities?.actors.find((actor) => actor.id === task.assignee_actor_id)
+          : undefined;
         assignee = task.assignee_actor_id
-          ? (identities?.actors.find((actor) => actor.id === task.assignee_actor_id)
-              ?.display_name ?? GLOSSARY.unknownUser)
+          ? personFallbackLabel({
+              id: task.assignee_actor_id,
+              displayName: resolvedAssignee?.display_name,
+              email: resolvedAssignee?.email,
+            })
           : `팀 · ${identities?.teams.find((team) => team.id === task.assignee_team_id)?.name ?? TASK_REQUEST_COPY.unknownTeam}`;
       }
       const href = searchHref('/tasks', { view: 'backlog', param: task.id });

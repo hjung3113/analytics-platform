@@ -41,7 +41,7 @@ export function MyMenusSection() {
   const m = useMessages(SHELL_MESSAGES);
   const { tx } = useI18n();
   const views = result?.owner === owner ? result.views : NO_VIEWS;
-  // Owners of shared views are labelled by the Kernel rule, as on every screen (looked-up name, else «사용자 <id>»).
+  // Owners of shared views are labelled by the Kernel rule, as on every screen (looked-up name, else «이름 확인 불가»).
   const ownerLabel = useActorLabels(useMemo(() => [...new Set(views.map(view => view.ownerId).filter(id => id !== user.id))], [views, user.id]));
   const rows = views.flatMap(view => {
     const owner = view.ownerId === user.id ? undefined : ownerLabel(view.ownerId);

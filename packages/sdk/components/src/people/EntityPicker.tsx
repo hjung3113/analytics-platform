@@ -5,7 +5,7 @@ import { Button, cn, Combobox, FormField } from '@ap/ui';
 import { useStateMessageBox } from '../StateView';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useAsyncSearch } from './useAsyncSearch';
-import { readablePersonText } from './readablePersonText';
+import { readableEntityText } from './readablePersonText';
 
 const SEARCH_DEBOUNCE_MS = 200;
 
@@ -60,10 +60,10 @@ export function NamedEntityPicker<T extends EntityOption>({
   const lookup = useAsyncSearch(search, tooLong ? '' : searchQuery, { debounceMs: SEARCH_DEBOUNCE_MS });
   const searchResults = lookup.status === 'ready' ? lookup.results : NO_OPTIONS;
   const selectable = searching ? searchResults : initialOptions;
-  const name = (entity: EntityOption) => readablePersonText(entity.label, entity.id) || message('personNameUnavailable');
+  const name = (entity: EntityOption) => readableEntityText(entity.label, entity.id) || message('personNameUnavailable');
   const format = (entity: EntityOption) => {
     const title = name(entity);
-    const detail = readablePersonText(entity.detail ?? '', entity.id);
+    const detail = readableEntityText(entity.detail ?? '', entity.id);
     return detail ? `${title} (${detail})` : title;
   };
   const options = selectable.map(entity => ({ value: entity.id, label: format(entity) }));

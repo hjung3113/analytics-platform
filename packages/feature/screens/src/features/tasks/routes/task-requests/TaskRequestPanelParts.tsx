@@ -20,6 +20,7 @@ import {
   type PanelSection,
   PanelSectionTitle,
   PanelTitleBlock,
+  personFallbackLabel,
 } from '@ap/ui';
 import * as React from 'react';
 
@@ -110,6 +111,20 @@ export function TaskRequestPanelBody({
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const requester = names.actorsById[item.requester_actor_id];
   const reviewer = item.reviewer_actor_id ? names.actorsById[item.reviewer_actor_id] : undefined;
+  const requesterLabel = personFallbackLabel({
+    id: item.requester_actor_id,
+    displayName: requester?.display_name,
+    email: requester?.email,
+    pending: names.actorsPending,
+  });
+  const reviewerLabel = item.reviewer_actor_id
+    ? personFallbackLabel({
+        id: item.reviewer_actor_id,
+        displayName: reviewer?.display_name,
+        email: reviewer?.email,
+        pending: names.actorsPending,
+      })
+    : undefined;
 
   const decision = useTaskRequestDecision({
     item,
@@ -149,7 +164,7 @@ export function TaskRequestPanelBody({
       <span className="text-xs text-text-muted">
         · {GLOSSARY.requestedBy}{' '}
         <strong className="text-text-secondary">
-          {requester?.display_name ?? GLOSSARY.unknownUser}
+          {requesterLabel}
         </strong>
       </span>
       <span className="text-xs text-text-muted">· <FeatureTimestamp at={item.created_at} notation="summary" /></span>
@@ -173,7 +188,7 @@ export function TaskRequestPanelBody({
           <TaskRequestOutcomeSection
             headingRef={decisionHeadingRef}
             item={item}
-            reviewerName={reviewer?.display_name}
+            reviewerName={reviewerLabel}
             taskForOutcome={taskForOutcome}
           />
         ) : outsideList ? (
@@ -218,7 +233,7 @@ export function TaskRequestPanelBody({
           <div className="flex flex-col gap-2 border-l border-border-subtle pl-3">
             <div className="text-xs text-text-muted">
               <strong className="text-text-secondary">
-                {requester?.display_name ?? GLOSSARY.unknownUser}
+                {requesterLabel}
               </strong>
               {' · 요청 작성 · '}
               <FeatureTimestamp at={item.created_at} notation="summary" />
@@ -226,7 +241,11 @@ export function TaskRequestPanelBody({
             {item.decided_at && (
               <div className="text-xs text-text-muted">
                 <strong className="text-text-secondary">
-                  {reviewer?.display_name ?? GLOSSARY.unknownUser}
+                  {reviewerLabel ??
+                    personFallbackLabel({
+                      id: item.reviewer_actor_id,
+                      pending: names.actorsPending,
+                    })}
                 </strong>
                 {' · '}
                 {TASK_REQUEST_STATUS_LABELS[item.status]}

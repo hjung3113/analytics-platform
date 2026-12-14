@@ -1,5 +1,5 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { SavedViewPreview, useHostPlatform, useToastList } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
@@ -57,6 +57,7 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
   }, [appliedUrl, isCurrentGeneration]);
   const review = active && active.entry === appliedUrl && active.generation === isCurrentGeneration && (!route?.menu.requiresScope || scope.status === 'valid') ? active.review : null;
   if (active && !review) setActive(null);
+  const reviewRequester = useReviewRequester(review?.requester);
   const copy = active?.approved ? review?.approved : review?.proposal;
   const closeReview = () => {
     setActive(current => current?.review === review ? null : current);
@@ -155,7 +156,7 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
       className={expanded && detailShown ? expandedDetailClass : cn('h-full max-w-[520px] shrink-0 overflow-hidden border-border-subtle bg-surface-detail',
         detailShown ? cn(DOCKED_ASIDE_WIDTH, 'relative z-30 min-w-[360px] border-l shadow-xl') : 'w-0 min-w-0 border-l-0')} />
     {review && <aside aria-label={m('savedViewReview')} className={cn(DOCKED_ASIDE_WIDTH, 'shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-detail p-4')}>
-      <ApprovalReviewPanel requester={review.requester} requestedAt={review.request?.requestedAt} audience={{ kind: 'official' }}
+      <ApprovalReviewPanel requester={reviewRequester} requestedAt={review.request?.requestedAt} audience={{ kind: 'official' }}
         changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
         metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
         approverSpaceName={approverSpace && tx(approverSpace.label)}
@@ -171,6 +172,18 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
 
 /** Measure the actual header and content box; the page owns inert below its header. */
 type DetailAreaStyle = Record<'--detail-left' | '--detail-top' | '--detail-width' | '--detail-height', string>;
+
+function useReviewRequester(requester: ApprovalReview['requester'] | undefined): string {
+  const subscribe = useCallback(
+    (listener: () => void) => (typeof requester === 'object' ? requester.subscribe(listener) : () => {}),
+    [requester],
+  );
+  const getSnapshot = useCallback(
+    () => (typeof requester === 'object' ? requester.get() : (requester ?? '')),
+    [requester],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expanded: boolean): DetailAreaStyle {
   const [area, setArea] = useState({ left: 0, top: 0, width: 0, height: 0 });

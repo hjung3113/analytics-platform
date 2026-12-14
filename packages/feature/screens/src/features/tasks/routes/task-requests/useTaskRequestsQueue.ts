@@ -331,8 +331,10 @@ export function useTaskRequestsQueue({
 
   const names = React.useMemo<NameMaps>(() => {
     const actorsById: NameMaps['actorsById'] = {};
-    for (const actor of actorsQuery.data?.actors ?? []) {
-      actorsById[actor.id] = actor;
+    if (!actorsQuery.isError) {
+      for (const actor of actorsQuery.data?.actors ?? []) {
+        actorsById[actor.id] = actor;
+      }
     }
     const managedSystemsById: NameMaps['managedSystemsById'] = {};
     for (const ms of managedSystemsQuery.data?.items ?? []) {
@@ -345,14 +347,25 @@ export function useTaskRequestsQueue({
       };
     }
     const teamsById = Object.fromEntries(
-      (actorsQuery.data?.teams ?? []).map((team) => [team.id, { name: team.name }]),
+      (actorsQuery.data?.teams ?? []).map((team) => [
+        team.id,
+        { name: team.name },
+      ]),
     );
     return {
       actorsById,
+      actorsPending: actorIds.length > 0 && actorsQuery.isPending,
       managedSystemsById,
       ...(Object.keys(teamsById).length > 0 ? { teamsById } : {}),
     };
-  }, [actorsQuery.data?.actors, actorsQuery.data?.teams, managedSystemsQuery.data?.items]);
+  }, [
+    actorIds.length,
+    actorsQuery.data?.actors,
+    actorsQuery.data?.teams,
+    actorsQuery.isError,
+    actorsQuery.isPending,
+    managedSystemsQuery.data?.items,
+  ]);
 
   const badgeQuery = reviewerFiltersActive ? filteredSummaryQuery : summaryQuery;
   const badgePage = badgeQuery.isSuccess ? badgeQuery.data.page : undefined;

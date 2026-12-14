@@ -48,6 +48,8 @@ const clusterState = vi.hoisted(() => ({
     },
   ],
   roleLevel: 'user' as 'user' | 'admin' | 'developer',
+  actorsPending: false,
+  actorsError: false,
 }));
 
 vi.mock('../../../hooks/useVocClusterDetail', () => ({
@@ -64,7 +66,11 @@ vi.mock('../../../hooks/useRequestTaskFromCluster', () => ({
 }));
 vi.mock('../../../../../lib/cross-system/useManagedSystem', () => ({ useManagedSystem: () => null }));
 vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({ actors: clusterState.actors }),
+  useWorkspaceActors: () => ({
+    actors: clusterState.actors,
+    isPending: clusterState.actorsPending,
+    isError: clusterState.actorsError,
+  }),
 }));
 vi.mock('../../../../../lib/api/me', () => ({
   useMeBridge: () => ({ data: { actor: { role_level: clusterState.roleLevel } } }),
@@ -102,6 +108,8 @@ const confidenceLabels: Record<FindingConfidence, string> = {
 describe('VocClusterDetailPanel identity', () => {
   beforeEach(() => {
     clusterState.roleLevel = 'user';
+    clusterState.actorsPending = false;
+    clusterState.actorsError = false;
     clusterState.data.owner_user_id = '20000000-0000-0000-0000-000000000002';
     clusterState.data.confirmed_by = '30000000-0000-0000-0000-000000000003';
     clusterState.data.linked_findings = [];
@@ -188,11 +196,66 @@ describe('VocClusterDetailPanel identity', () => {
 
     render(<VocClusterDetailPanel clusterId={cluster.id} />);
 
-    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('알 수 없는 사용자');
-    expect(screen.getByTestId('cluster-detail-confirmed-by')).toHaveTextContent(
-      '알 수 없는 사용자',
-    );
-    expect(screen.getByText('20000000')).toHaveClass('text-text-muted');
+    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('이름 확인 불가');
+    expect(screen.getByTestId('cluster-detail-confirmed-by')).toHaveTextContent('이름 확인 불가');
+    expect(screen.queryByText('20000000')).not.toBeInTheDocument();
+    expect(screen.queryByText('30000000')).not.toBeInTheDocument();
+  });
+
+  it('falls back to login ID for owner and confirmer when display_name is blank and email is available', () => {
+    clusterState.actors = [
+      {
+        id: '20000000-0000-0000-0000-000000000002',
+        display_name: '',
+        email: 'owner.login@example.test',
+        role_level: 'developer',
+      },
+      {
+        id: '30000000-0000-0000-0000-000000000003',
+        display_name: '',
+        email: 'confirmer.login@example.test',
+        role_level: 'admin',
+      },
+    ];
+
+    render(<VocClusterDetailPanel clusterId={cluster.id} />);
+
+    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('owner.login');
+    expect(screen.getByTestId('cluster-detail-confirmed-by')).toHaveTextContent('confirmer.login');
+    expect(screen.queryByText('20000000')).not.toBeInTheDocument();
+    expect(screen.queryByText('30000000')).not.toBeInTheDocument();
+  });
+
+  it('shows «…» while workspace actors are pending and drops cached login IDs on failed or refused reads', () => {
+    clusterState.actors = [];
+    clusterState.actorsPending = true;
+
+    const view = render(<VocClusterDetailPanel clusterId={cluster.id} />);
+    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('…');
+    expect(screen.getByTestId('cluster-detail-confirmed-by')).toHaveTextContent('…');
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+
+    clusterState.actorsPending = false;
+    clusterState.actorsError = true;
+    clusterState.actors = [
+      {
+        id: '20000000-0000-0000-0000-000000000002',
+        display_name: '',
+        email: 'stale.owner@example.test',
+        role_level: 'developer',
+      },
+      {
+        id: '30000000-0000-0000-0000-000000000003',
+        display_name: '',
+        email: 'stale.confirmer@example.test',
+        role_level: 'admin',
+      },
+    ];
+    view.rerender(<VocClusterDetailPanel clusterId={cluster.id} />);
+    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('이름 확인 불가');
+    expect(screen.getByTestId('cluster-detail-confirmed-by')).toHaveTextContent('이름 확인 불가');
+    expect(screen.queryByText('stale.owner')).not.toBeInTheDocument();
+    expect(screen.queryByText('stale.confirmer')).not.toBeInTheDocument();
   });
 
   it('uses the shared unassigned badge when the cluster has no owner', () => {

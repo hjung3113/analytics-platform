@@ -639,4 +639,89 @@ describe('integration links route', () => {
     expect(screen.getByRole('tab', { name: /^오래됨\s*,\s*0$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^취소됨\s*,\s*0$/ })).toBeInTheDocument();
   });
+
+  test('passes blank-name actor email through the route and shows «…» while pending before settling to login ID, missing or refused fallback', async () => {
+    let releaseActors!: (response: Response) => void;
+    let actorMode: 'deferred-email' | 'missing' | 'refused' = 'deferred-email';
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/entity-links')) {
+        return new Response(JSON.stringify({ items: [ALL_LINKS[0]] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/managed-systems')) {
+        return new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/actors/resolve')) {
+        if (actorMode === 'deferred-email') {
+          return new Promise<Response>((resolve) => {
+            releaseActors = resolve;
+          });
+        }
+        if (actorMode === 'missing') {
+          return new Response(JSON.stringify({ actors: [], teams: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ code: 'permission.denied', message: 'denied' }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not mocked', { status: 500 });
+    }) as typeof globalThis.fetch;
+
+    const first = buildHarness('/integration/links');
+    const view = render(
+      <QueryClientProvider client={first.qc}>
+        <RouterProvider router={first.router} />
+      </QueryClientProvider>,
+    );
+    const row = await screen.findByRole('listitem');
+    expect(row).toHaveTextContent('생성자 …');
+    expect(row).not.toHaveTextContent('이름 확인 불가');
+
+    await act(async () => {
+      releaseActors(
+        new Response(
+          JSON.stringify({
+            actors: [{ id: ACTOR_A, display_name: '', email: 'blank.creator@example.test' }],
+            teams: [],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    });
+    await waitFor(() => expect(row).toHaveTextContent('생성자 blank.creator'));
+    expect(row).not.toHaveTextContent('88888888');
+    view.unmount();
+
+    actorMode = 'missing';
+    const second = buildHarness('/integration/links');
+    const missingView = render(
+      <QueryClientProvider client={second.qc}>
+        <RouterProvider router={second.router} />
+      </QueryClientProvider>,
+    );
+    const missingRow = await screen.findByRole('listitem');
+    await waitFor(() => expect(missingRow).toHaveTextContent('생성자 이름 확인 불가'));
+    missingView.unmount();
+
+    actorMode = 'refused';
+    const third = buildHarness('/integration/links');
+    const refusedView = render(
+      <QueryClientProvider client={third.qc}>
+        <RouterProvider router={third.router} />
+      </QueryClientProvider>,
+    );
+    const refusedRow = await screen.findByRole('listitem');
+    await waitFor(() => expect(refusedRow).toHaveTextContent('생성자 이름 확인 불가'));
+    refusedView.unmount();
+  });
 });

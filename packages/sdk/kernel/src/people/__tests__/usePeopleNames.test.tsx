@@ -215,9 +215,9 @@ describe('useActorLabels', () => {
     return null;
   }
   it.each([
-    ['ko', ['김개발', '나', '사용자 abcdef12']],
-    ['en', ['김개발', 'Me', 'User abcdef12']],
-  ] as const)('names a known person, the viewer as «나» and anyone else by a short id (%s)', async (lang, expected) => {
+    ['ko', ['김개발', '나', '이름 확인 불가']],
+    ['en', ['김개발', 'Me', 'Name unavailable']],
+  ] as const)('names a known person, the viewer as «나» and anyone else as unavailable (%s)', async (lang, expected) => {
     localStorage.setItem('platform:lang', lang);
     try {
       const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.flatMap(id => id === 'known' ? [person(id, '김개발')] : []));
@@ -227,5 +227,136 @@ describe('useActorLabels', () => {
       await flush();
       expect(['known', 'me', 'abcdef12-3456'].map(id => label(id))).toEqual(expected);
     } finally { localStorage.removeItem('platform:lang'); }
+  });
+
+  it('shows «…» while a lookup is pending, keeps known names, and settles empty, failed or refused reads to «이름 확인 불가»', async () => {
+    const first = deferred<readonly GroupMember[]>();
+    const second = deferred<readonly GroupMember[]>();
+    let rejectThird!: (reason: Error) => void;
+    const third = new Promise<readonly GroupMember[]>((_, reject) => { rejectThird = reject; });
+    const lookupPeople = vi.fn((ids: readonly string[]) => {
+      if (ids.includes('missing')) return second.promise;
+      if (ids.includes('failed')) return third;
+      return first.promise;
+    });
+    const session = testSession([], { user: { id: 'me' } });
+    const adapter = testAdapter({ lookupPeople, session: () => session });
+    const renderScoped = (ids: readonly string[]) => (
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={adapter}>
+          <PeopleNamesScope><Labels ids={ids} /></PeopleNamesScope>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+
+    const view = render(renderScoped(['known', 'me']));
+    expect(label('known')).toBe('…');
+    expect(label('me')).toBe('나');
+
+    first.resolve([person('known', '김개발')]);
+    await flush();
+    expect(label('known')).toBe('김개발');
+
+    view.rerender(renderScoped(['known', 'missing']));
+    expect(label('known')).toBe('김개발');
+    expect(label('missing')).toBe('…');
+
+    second.resolve([]);
+    await flush();
+    expect(label('known')).toBe('김개발');
+    expect(label('missing')).toBe('이름 확인 불가');
+
+    view.rerender(renderScoped(['known', 'failed']));
+    expect(label('failed')).toBe('…');
+
+    rejectThird(new Error('403 forbidden'));
+    await flush();
+    expect(label('failed')).toBe('이름 확인 불가');
+  });
+
+  it('settles a rejected standalone lookup from «…» to «이름 확인 불가» and resets to «…» on session change', async () => {
+    let rejectFirst!: (reason: Error) => void;
+    const first = new Promise<readonly GroupMember[]>((_, reject) => { rejectFirst = reject; });
+    const next = deferred<readonly GroupMember[]>();
+    const lookupPeople = vi.fn(() => lookupPeople.mock.calls.length === 1 ? first : next.promise);
+    let notify = () => {};
+    const session = testSession([], { user: { id: 'me' } });
+    const adapter = testAdapter({ lookupPeople, session: () => session, subscribe: listener => { notify = listener; return () => {}; } });
+
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Labels ids={['target']} /></PlatformProvider></I18nProvider>);
+    expect(label('target')).toBe('…');
+
+    rejectFirst(new Error('403 forbidden'));
+    await flush();
+    expect(label('target')).toBe('이름 확인 불가');
+
+    act(() => notify());
+    await flush();
+    expect(label('target')).toBe('…');
+
+    next.resolve([person('target', '복구된 사용자')]);
+    await flush();
+    expect(label('target')).toBe('복구된 사용자');
+  });
+
+  it.each([
+    ['blank', '   '],
+    ['exact id', 'a1b2c3d4-0000-4000-8000-000000000001'],
+    ['uppercase UUID echo', 'A1B2C3D4-0000-4000-8000-000000000001'],
+  ] as const)('keeps «나» for the session user when the directory returns a %s value', async (_case, returned) => {
+    const meId = 'a1b2c3d4-0000-4000-8000-000000000001';
+    const lookupPeople = vi.fn(async () => [person(meId, returned)]);
+    const session = testSession([], { user: { id: meId } });
+    const adapter = testAdapter({ lookupPeople, session: () => session });
+
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Labels ids={[meId]} /></PlatformProvider></I18nProvider>);
+    await flush();
+    expect(label(meId)).toBe('나');
+  });
+
+  it('keeps an overlapping standalone lookup pending until the latest request settles, including when returning to an earlier id set', async () => {
+    const first = deferred<readonly GroupMember[]>();
+    const second = deferred<readonly GroupMember[]>();
+    const third = deferred<readonly GroupMember[]>();
+    const signals: AbortSignal[] = [];
+    const lookupPeople = vi.fn((_ids: readonly string[], signal?: AbortSignal) => {
+      if (signal) signals.push(signal);
+      if (lookupPeople.mock.calls.length === 1) return first.promise;
+      if (lookupPeople.mock.calls.length === 2) return second.promise;
+      return third.promise;
+    });
+    const session = testSession([], { user: { id: 'me' } });
+    const adapter = testAdapter({ lookupPeople, session: () => session });
+    const ui = (ids: readonly string[]) => (
+      <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Labels ids={ids} /></PlatformProvider></I18nProvider>
+    );
+
+    const view = render(ui(['target', 'missing']));
+    first.resolve([person('target', '김개발')]);
+    await flush();
+    expect(label('target')).toBe('김개발');
+    expect(label('missing')).toBe('이름 확인 불가');
+
+    view.rerender(ui(['target', 'missing', 'new']));
+    expect(lookupPeople).toHaveBeenCalledTimes(2);
+    expect(label('target')).toBe('김개발');
+    expect(label('missing')).toBe('…');
+    expect(label('new')).toBe('…');
+
+    view.rerender(ui(['target', 'missing']));
+    expect(signals[1]?.aborted).toBe(true);
+    expect(lookupPeople).toHaveBeenCalledTimes(3);
+    expect(label('target')).toBe('김개발');
+    expect(label('missing')).toBe('…');
+
+    third.resolve([person('target', '김개발')]);
+    await flush();
+    expect(label('target')).toBe('김개발');
+    expect(label('missing')).toBe('이름 확인 불가');
+
+    view.rerender(ui(['missing', 'target']));
+    await flush();
+    expect(lookupPeople).toHaveBeenCalledTimes(3);
+    expect(label('missing')).toBe('이름 확인 불가');
   });
 });

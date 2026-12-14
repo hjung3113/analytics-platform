@@ -965,7 +965,8 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     // Another person with the contribute grant: the session change remounts and the drawer is restored from `issue`.
     t.switchActor(B);
     await waitForEditableComment();
-    expect(dialog().textContent).toContain('사용자 aaaaaaaa');
+    await waitFor(() => expect(dialog().textContent).toContain('이름 확인 불가'));
+    expect(dialog().textContent).not.toContain('aaaaaaaa');
     pasteComment('다른 사람 첫 댓글');
     click(button('댓글 남기기', dialog()));
     const activityHas = (body: string) => text(body, element('[data-detail-region="activity"] ol', dialog()));
@@ -4434,5 +4435,37 @@ describe('Page title across independent reads, retries and cached-negative refre
       await settleQueries();
     });
     await waitFor(() => expect(heading()).toBe('ETCH-300 · 개발 건'));
+  });
+
+  it.each([
+    ['blank', ''],
+    ['whitespace-only', '   '],
+    ['bare UUID', '99999999-9999-4999-8999-999999999999'],
+  ] as const)('validates ProjectTimeline actor displayName on late projectEvents when %s', async (_kind, rawName) => {
+    const hold = deferred<ApiResponse<never>>();
+    mount('', 0, 'project', q => (q.endpoint === 'logLifecycle.projectEvents' ? hold.promise : undefined));
+    const user = userEvent.setup();
+    await waitFor(() => expect(within(container).getByRole('tab', { name: '이력' })).toBeTruthy());
+    const history = within(container).getByRole('tab', { name: '이력' });
+    act(() => history.focus());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(within(container).getByRole('tabpanel', { name: '이력' })).toBeTruthy());
+    const panel = within(container).getByRole('tabpanel', { name: '이력' });
+    expect(within(panel).getByRole('status')).toHaveTextContent('불러오는 중');
+
+    await act(async () => {
+      hold.resolve(ok({
+        rows: [{
+          id: B, kind: 'updated', at: AT, actor: { id: ID, displayName: rawName },
+          before: null, after: { stage: 'registered' }, reason: '이력 검증 메모',
+        }],
+        total: 1,
+      }));
+      await settleQueries();
+    });
+
+    await waitFor(() => expect(within(panel).getByText('이력 검증 메모')).toBeVisible());
+    expect(within(panel).getByText('이름 확인 불가')).toBeVisible();
+    expect(panel.textContent).not.toContain('99999999-9999-4999-8999-999999999999');
   });
 });

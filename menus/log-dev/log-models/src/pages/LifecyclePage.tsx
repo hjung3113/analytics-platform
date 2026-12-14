@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
-import { formatNumber, isRecord, type AuditEvent, type Text } from '@ap/contracts';
+import { formatNumber, isRecord, personFallbackLabel, type AuditEvent, type Text } from '@ap/contracts';
 import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
@@ -128,7 +128,7 @@ function ProjectTimeline({ events, projectId, rounds }: { events: ProjectEvent[]
     return {
       id: e.id,
       at: e.at,
-      actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang),
+      actor: personFallbackLabel({ id: e.actor.id, displayName: e.actor.displayName, unavailableText: formatText(lifecycleMessages.unknownName, lang) }),
       action: e.kind === 'created' ? 'create' : 'update',
       source: 'user',
       target: { type: 'log_project', id: projectId, scopeId: null },
@@ -297,7 +297,8 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       ...(recoverLogs ? { stage: 'validate' } : {}) });
   }
   const searchPeople = platform.searchPeople;
-  const ownerCandidates = user.name.trim() && user.name !== user.id ? [{ userId: user.id, displayName: user.name, affiliation: '' }] : [];
+  const ownerName = personFallbackLabel({ id: user.id, displayName: user.name, unavailableText: '' });
+  const ownerCandidates = ownerName ? [{ userId: user.id, displayName: ownerName, affiliation: '' }] : [];
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
   return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
     {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(recoveringLogsAddress ? { recoverLogsAddress: clearLogsReset } : {})} {...(roundId ? { roundId } : { files: {

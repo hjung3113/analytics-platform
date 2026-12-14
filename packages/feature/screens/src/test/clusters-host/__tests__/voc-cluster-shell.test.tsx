@@ -878,7 +878,8 @@ describe('VOC cluster route shells', () => {
       '같은 결제 실패 패턴입니다.',
     );
     expect(screen.getByTestId('cluster-detail-severity')).toHaveTextContent('높음');
-    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('owner-1');
+    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('이름 확인 불가');
+    expect(screen.getByTestId('cluster-detail-owner')).not.toHaveTextContent('owner-1');
     expect(screen.getAllByTestId('reporter-status-reviewing')).toHaveLength(4);
     expect(
       screen.queryByTestId('cluster-member-row-33333333-3333-3333-3333-333333333334'),

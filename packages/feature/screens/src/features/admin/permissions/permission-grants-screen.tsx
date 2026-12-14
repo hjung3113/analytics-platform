@@ -75,6 +75,7 @@ export function PermissionGrantsScreen({
     selected,
     selectedId,
     actorNames,
+    resolveActorName,
     managedSystemNames,
     cacheReturnedGrant,
     discardReturnedGrant,
@@ -280,7 +281,7 @@ export function PermissionGrantsScreen({
 
   const rows = visiblePermissions.map(permission => {
     const { item } = permission;
-    const actorName = actorNames[item.actor_id] ?? GLOSSARY.unknownUser;
+    const actorName = resolveActorName(item.actor_id);
     const permissionName = permissionDisplayName(item, declared);
     const target = scopeTarget(permission);
     const scopeName = target ?? (item.managed_system_id

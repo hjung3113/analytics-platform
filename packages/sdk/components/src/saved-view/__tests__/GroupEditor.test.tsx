@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -110,4 +110,81 @@ it.each(['conflict', 'forbidden', 'unavailable', 'invalid'] as const)('renders E
   await userEvent.click(screen.getByRole('button', { name: 'Create group' }));
   expect(await screen.findByRole('alert')).not.toHaveTextContent(/[가-힣]/);
   expect(screen.getByRole('dialog')).not.toHaveTextContent(/[가-힣]/);
+});
+
+it.each([
+  ['blank', ''],
+  ['whitespace-only', '   '],
+  ['bare UUID', '11111111-1111-4111-8111-111111111111'],
+] as const)('validates %s displayName in member search results (late response) and member chips without leaking Korean in en mode', async (_kind, rawName) => {
+  const user = userEvent.setup();
+  let resolveSearch!: (list: GroupMember[]) => void;
+  const searchPeople = vi.fn(() => new Promise<GroupMember[]>(resolve => { resolveSearch = resolve; }));
+  const member: GroupMember = { userId: '22222222-2222-4222-8222-222222222222', displayName: rawName, affiliation: 'Photo' };
+  render(<Harness lang="en" searchPeople={searchPeople} />);
+  await user.type(screen.getByLabelText('Search members'), 'a');
+  expect(screen.getByText('Searching…')).toBeTruthy();
+
+  resolveSearch([member]);
+  const checkbox = await screen.findByRole('checkbox', { name: 'Name unavailable (Photo)' });
+  expect(checkbox).toBeTruthy();
+  const rowText = checkbox.closest('label')?.textContent ?? '';
+  expect(rowText).toContain('Name unavailable');
+  expect(rowText).not.toContain('11111111-1111-4111-8111-111111111111');
+  expect(screen.getByRole('dialog')).not.toHaveTextContent(/[가-힣]/);
+
+  await user.click(checkbox);
+  expect(screen.getByRole('button', { name: 'Name unavailable (Photo) Remove' })).toBeTruthy();
+});
+
+const uuidA = '11111111-1111-4111-8111-111111111111';
+const uuidB = '22222222-2222-4222-8222-222222222222';
+
+it('distinguishes two people with the same name and affiliation by userId and saves the chosen member id', async () => {
+  const user = userEvent.setup();
+  const onCreate = vi.fn(async (input: { name: string; memberIds: string[] }) => ({ ok: true as const, value: entryOf(input.name, []) }));
+  const personA: GroupMember = { userId: uuidA, displayName: '김민수', affiliation: '포토 1공정' };
+  const personB: GroupMember = { userId: uuidB, displayName: '김민수', affiliation: '포토 1공정' };
+  render(<Harness searchPeople={async () => [personA, personB]} onCreate={onCreate} />);
+  await user.type(screen.getByLabelText('멤버 검색'), '김');
+
+  expect(await screen.findByRole('checkbox', { name: `김민수 (포토 1공정) · ${uuidA}` })).toBeTruthy();
+  const checkboxB = screen.getByRole('checkbox', { name: `김민수 (포토 1공정) · ${uuidB}` });
+  await user.click(checkboxB);
+
+  const selectedList = screen.getByRole('list', { name: '선택한 멤버' });
+  expect(within(selectedList).getByText(`김민수 (포토 1공정) · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByRole('button', { name: `김민수 (포토 1공정) · ${uuidB} 제거` })).toBeTruthy();
+
+  await user.type(screen.getByLabelText('그룹 이름'), '동명이인조');
+  await user.click(screen.getByRole('button', { name: '그룹 만들기' }));
+  await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: '동명이인조', memberIds: [uuidB] }));
+});
+
+it('distinguishes two unnamed people with the same affiliation and saves the chosen member id, while one alone shows no id', async () => {
+  const user = userEvent.setup();
+  const onCreate = vi.fn(async (input: { name: string; memberIds: string[] }) => ({ ok: true as const, value: entryOf(input.name, []) }));
+  const alone: GroupMember = { userId: uuidA, displayName: '김민수', affiliation: '포토 1공정' };
+  const unnamedA: GroupMember = { userId: uuidA, displayName: '   ', affiliation: '포토 1공정' };
+  const unnamedB: GroupMember = { userId: uuidB, displayName: uuidB, affiliation: '포토 1공정' };
+  render(<Harness searchPeople={async query => (query === '단독' ? [alone] : [unnamedA, unnamedB])} onCreate={onCreate} />);
+
+  const search = screen.getByLabelText('멤버 검색');
+  await user.type(search, '단독');
+  expect(await screen.findByRole('checkbox', { name: '김민수 (포토 1공정)' })).toBeTruthy();
+  expect(screen.queryByRole('checkbox', { name: new RegExp(uuidA) })).toBeNull();
+
+  await user.clear(search);
+  await user.type(search, '둘');
+  expect(await screen.findByRole('checkbox', { name: `이름 확인 불가 (포토 1공정) · ${uuidA}` })).toBeTruthy();
+  const checkboxB = screen.getByRole('checkbox', { name: `이름 확인 불가 (포토 1공정) · ${uuidB}` });
+  await user.click(checkboxB);
+
+  const selectedList = screen.getByRole('list', { name: '선택한 멤버' });
+  expect(within(selectedList).getByText(`이름 확인 불가 (포토 1공정) · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByRole('button', { name: `이름 확인 불가 (포토 1공정) · ${uuidB} 제거` })).toBeTruthy();
+
+  await user.type(screen.getByLabelText('그룹 이름'), '미확인조');
+  await user.click(screen.getByRole('button', { name: '그룹 만들기' }));
+  await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: '미확인조', memberIds: [uuidB] }));
 });

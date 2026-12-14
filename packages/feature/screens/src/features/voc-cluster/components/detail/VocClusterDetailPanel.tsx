@@ -14,6 +14,7 @@ import {
   PanelSectionTitle,
   SkeletonBlocks,
   cn,
+  personFallbackLabel,
 } from '@ap/ui';
 import { Plus } from 'lucide-react';
 import * as React from 'react';
@@ -35,12 +36,12 @@ import {
 } from '../../../../lib/copy/enum-labels';
 import { VOC_CLUSTER_GROUPING_REASON_LABEL } from '../../../../lib/copy/voc-cluster';
 import { useManagedSystem } from '../../../../lib/cross-system/useManagedSystem';
-import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
+import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirectoryState';
+import { type WorkspaceActor, useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { DetailParts } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { HostLink, useHostNavigate, useHostSeam, useHostTitle } from '../../../../lib/host/host-seam';
-import { shortId } from '../../../../lib/identity';
 
 import { ClusterStatusBadge } from '../../lib/presentation';
 import { AddVocModal } from '../modals/AddVocModal';
@@ -94,11 +95,13 @@ export function useClusterDetailParts({
   const managedSystem = useManagedSystem(data?.primary_managed_system_id);
   const { data: me } = useMeBridge();
   const workspaceActors = useWorkspaceActors({ retry: false, staleTime: 0 });
-  const actorNamesById = Object.fromEntries(
-    (workspaceActors.actors ?? []).map((actor) => [actor.id, actor.display_name]),
-  );
-  const ownerName = data?.owner_user_id ? actorNamesById[data.owner_user_id] : undefined;
-  const confirmerName = data?.confirmed_by ? actorNamesById[data.confirmed_by] : undefined;
+  const actorsState = classifyActorDirectory(workspaceActors);
+  const actorsById = React.useMemo<Record<string, WorkspaceActor>>(() => {
+    if (actorsState !== 'ready') return {};
+    return Object.fromEntries((workspaceActors.actors ?? []).map((actor) => [actor.id, actor]));
+  }, [actorsState, workspaceActors.actors]);
+  const ownerActor = data?.owner_user_id ? actorsById[data.owner_user_id] : undefined;
+  const confirmerActor = data?.confirmed_by ? actorsById[data.confirmed_by] : undefined;
   const canMutate = me?.actor.role_level === 'admin' || me?.actor.role_level === 'developer';
 
   const [addVocOpen, setAddVocOpen] = useState(false);
@@ -450,27 +453,29 @@ export function useClusterDetailParts({
                   </span>
                 </FieldRow>
                 <FieldRow label="담당자" inset="none">
-                  <span className="flex flex-col gap-0.5" data-testid="cluster-detail-owner">
-                    <span>
-                      {data.owner_user_id ? (ownerName ?? GLOSSARY.unknownUser) : <UnassignedBadge />}
-                    </span>
-                    {data.owner_user_id && !ownerName && (
-                      <span className="font-mono text-xs text-text-muted">
-                        {shortId(data.owner_user_id)}
-                      </span>
+                  <span data-testid="cluster-detail-owner">
+                    {data.owner_user_id ? (
+                      personFallbackLabel({
+                        id: data.owner_user_id,
+                        displayName: ownerActor?.display_name,
+                        email: ownerActor?.email,
+                        pending: actorsState === 'pending',
+                      })
+                    ) : (
+                      <UnassignedBadge />
                     )}
                   </span>
                 </FieldRow>
                 <FieldRow label="확정자" inset="none">
-                  <span className="flex flex-col gap-0.5" data-testid="cluster-detail-confirmed-by">
-                    <span>
-                      {data.confirmed_by ? (confirmerName ?? GLOSSARY.unknownUser) : '대기 중'}
-                    </span>
-                    {data.confirmed_by && !confirmerName && (
-                      <span className="font-mono text-xs text-text-muted">
-                        {shortId(data.confirmed_by)}
-                      </span>
-                    )}
+                  <span data-testid="cluster-detail-confirmed-by">
+                    {data.confirmed_by
+                      ? personFallbackLabel({
+                          id: data.confirmed_by,
+                          displayName: confirmerActor?.display_name,
+                          email: confirmerActor?.email,
+                          pending: actorsState === 'pending',
+                        })
+                      : '대기 중'}
                   </span>
                 </FieldRow>
                 <FieldRow label="확정일" inset="none">
@@ -596,5 +601,3 @@ export function VocClusterDetailPanel({
     </aside>
   );
 }
-
-import { GLOSSARY } from '../../../../lib/copy/glossary';

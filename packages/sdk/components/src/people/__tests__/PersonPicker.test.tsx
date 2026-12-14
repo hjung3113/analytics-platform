@@ -124,6 +124,7 @@ it('uses a generic name when the directory returned the id as the display name',
 });
 
 const uuid = 'abcdef12-3456-4000-8000-000000000002';
+const otherUuid = '11111111-2222-4333-8444-555555555555';
 
 it.each([
   ['padded name ID', ` ${uuid} `, ' 포토공정1팀 ', '이름 확인 불가', '포토공정1팀'],
@@ -139,6 +140,21 @@ it.each([
   expect(field()).toHaveAccessibleDescription(option);
   expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
   expect(document.body.textContent?.toLowerCase()).not.toContain(uuid);
+});
+
+it.each([
+  ['bare UUID display name', otherUuid, '포토공정1팀', '이름 확인 불가', '포토공정1팀'],
+  ['bare UUID affiliation', '김민준', otherUuid, '김민준', ''],
+  ['bare UUID in both fields', otherUuid, otherUuid.toUpperCase(), '이름 확인 불가', ''],
+] as const)('rejects a distinct %s for a person option', (_case, displayName, affiliation, name, department) => {
+  const member = { userId: uuid, displayName, affiliation };
+  mount({ initialOptions: [member], value: member });
+  fireEvent.click(field());
+  const option = department ? `${name} (${department})` : name;
+  expect(screen.getByRole('option', { name: option }).textContent).toBe(option);
+  expect(field()).toHaveAccessibleDescription(option);
+  expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
+  expect(document.body.textContent?.toLowerCase()).not.toContain(otherUuid);
 });
 
 it('treats an opaque id with trailing space as the person\'s id in the option, selection and clear button', () => {

@@ -3,6 +3,7 @@ import type { GroupMember, PeopleSearch } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { NamedEntityPicker, type EntityPickerProps } from './EntityPicker';
+import { readablePersonText } from './readablePersonText';
 
 export interface PersonPickerProps {
   id?: string;
@@ -22,7 +23,10 @@ export interface PersonPickerProps {
 }
 
 const asEntity = (person: GroupMember) => ({
-  id: person.userId, label: person.displayName, detail: person.affiliation, person,
+  id: person.userId,
+  label: readablePersonText(person.displayName, person.userId),
+  detail: readablePersonText(person.affiliation, person.userId),
+  person,
 });
 
 export function PersonPicker({ value, onChange, search, initialOptions, ...props }: PersonPickerProps) {

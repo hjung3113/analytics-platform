@@ -62,13 +62,52 @@ describe('EntityLinksInventoryTable identity', () => {
     expect(screen.queryByText('연결 관계 10000000')).not.toBeInTheDocument();
     expect(row.querySelectorAll('[data-entity-type]')).toHaveLength(2);
     expect(screen.getByText('시스템')).toBeInTheDocument();
-    expect(screen.getByText('알 수 없는 사용자')).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
+    expect(screen.queryByText('50000000')).not.toBeInTheDocument();
     expect(
       screen.queryByText('40000000', { selector: '.text-text-primary' }),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByText('50000000', { selector: '.text-text-primary' }),
     ).not.toBeInTheDocument();
+  });
+
+  it('shows creator login ID when display_name is blank and email is carried', () => {
+    render(
+      <EntityLinksInventoryTable
+        items={[ALLOWED_LINK]}
+        actorsById={{
+          [ALLOWED_LINK.created_by]: { display_name: '', email: 'creator.ops@example.test' },
+        }}
+      />,
+    );
+
+    expect(screen.getByText('creator.ops')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+    expect(screen.queryByText('50000000')).not.toBeInTheDocument();
+  });
+
+  it('shows «…» while creator lookup is pending and keeps an already-known creator name', () => {
+    const view = render(
+      <EntityLinksInventoryTable
+        items={[ALLOWED_LINK]}
+        actorsPending
+      />,
+    );
+
+    expect(screen.getByText('…')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+
+    view.rerender(
+      <EntityLinksInventoryTable
+        items={[ALLOWED_LINK]}
+        actorsById={{ [ALLOWED_LINK.created_by]: { display_name: '알려진 생성자' } }}
+        actorsPending
+      />,
+    );
+
+    expect(screen.getByText('알려진 생성자')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
   });
 
   it('has no row checkbox: the list offers no selection or bulk action (#1368)', () => {

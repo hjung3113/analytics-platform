@@ -37,6 +37,7 @@ export type {
 } from './adapter/service-ports.js';
 export { clientCorrelationId } from './adapter/correlation.js';
 export { isUuid, randomUuidV4, shortId, shortUuidsIn } from './adapter/uuid.js';
+export { personFallbackLabel, personLoginId } from './adapter/person-label.js';
 export * from './adapter/audit.js';
 export * from './adapter/audit-order.js';
 export * from './links/platform-inbound-link.js';

@@ -1,12 +1,11 @@
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { isPermissionDenied } from '../../../lib/api/types';
-import { GLOSSARY } from '../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { shortId } from '../../../lib/identity';
 import type { EntityLinkDto } from '@ap/feature-shared';
 import { ManagedSystemPill } from '../../../ui/index';
-import { Button, PermissionBlockedPanel, cn } from '@ap/ui';
+import { Button, PermissionBlockedPanel, cn, personFallbackLabel } from '@ap/ui';
 import { EntityRelationRow } from './EntityRelationRow';
 import { LinkStatusBadge } from './LinkStatusBadge';
 
@@ -18,6 +17,7 @@ export interface ManagedSystemPresentation {
 
 export interface ActorPresentation {
   display_name: string;
+  email?: string | undefined;
 }
 
 export interface EntityLinksInventoryTableProps {
@@ -26,6 +26,7 @@ export interface EntityLinksInventoryTableProps {
   error?: Error | null;
   managedSystemsById?: Record<string, ManagedSystemPresentation>;
   actorsById?: Record<string, ActorPresentation>;
+  actorsPending?: boolean | undefined;
   onRetry?: () => void;
   unfilteredItemsCount?: number;
   filterDescription?: string | undefined;
@@ -42,6 +43,7 @@ export function EntityLinksInventoryTable({
   error,
   managedSystemsById = {},
   actorsById = {},
+  actorsPending = false,
   onRetry,
   unfilteredItemsCount = 0,
   filterDescription,
@@ -165,12 +167,15 @@ export function EntityLinksInventoryTable({
                   )}
                   <RowDot />
                   <span>
-                    생성자 <span>{actor?.display_name ?? GLOSSARY.unknownUser}</span>
-                    {!actor && (
-                      <span className="ml-1 font-mono text-text-muted">
-                        {shortId(link.created_by)}
-                      </span>
-                    )}
+                    생성자{' '}
+                    <span>
+                      {personFallbackLabel({
+                        id: link.created_by,
+                        displayName: actor?.display_name,
+                        email: actor?.email,
+                        pending: actorsPending,
+                      })}
+                    </span>
                   </span>
                   <RowDot />
                   <span>업데이트 <FeatureTimestamp at={link.updated_at} notation="list" /></span>

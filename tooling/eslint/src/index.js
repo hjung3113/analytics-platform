@@ -539,7 +539,7 @@ const SDK_SYNTAX = [
 ];
 
 const UI_RESTRICTION = { allow: [], denyReact: false, mockAllowed: false, allowRadix: true };
-const UI_MOTION_RESTRICTION = { ...UI_RESTRICTION, allow: ['contracts'] };
+const UI_CONTRACTS_RESTRICTION = { ...UI_RESTRICTION, allow: ['contracts'] };
 
 /** @type {import('eslint').Linter.Config[]} */
 export const ui = [
@@ -548,11 +548,11 @@ export const ui = [
   BUILD_OUTPUT,
   layerConfig({ restriction: UI_RESTRICTION }),
   {
-    // Share the DOM-free motion vocabulary with Kernel while keeping the other primitives independent.
-    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts'],
+    // Path-specific contracts bridge for DOM-free shared rules (motion vocabulary and person-label fallback) while keeping other primitives independent.
+    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts', 'src/identity/personLabel.ts'],
     rules: {
-      'no-restricted-imports': importRestrictions(UI_MOTION_RESTRICTION),
-      'ap/restricted-import-source': ['error', importSourceOptions(UI_MOTION_RESTRICTION)],
+      'no-restricted-imports': importRestrictions(UI_CONTRACTS_RESTRICTION),
+      'ap/restricted-import-source': ['error', importSourceOptions(UI_CONTRACTS_RESTRICTION)],
     },
   },
   designSystem({ componentSource: true }),

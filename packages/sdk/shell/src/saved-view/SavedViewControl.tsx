@@ -1,6 +1,6 @@
 import { PICK_FAILURE_KEYS, useSavedViewPickWarning, type PickFailure } from './useSavedViewPickWarning';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { randomUuidV4, type ApprovalRequestInfo, type GroupMember, type SavedViewSupport, type Result, type SavedView, type SavedViewListItem, type SavedViewStore, type ViewVisibility } from '@ap/contracts';
+import { personFallbackLabel, randomUuidV4, type ApprovalRequestInfo, type GroupMember, type SavedViewSupport, type Result, type SavedView, type SavedViewListItem, type SavedViewStore, type ViewVisibility } from '@ap/contracts';
 import { CONTEXT_LABELS, diagnoseSavedView, useActorLabels, useEquipmentAxes, useI18n, useMessages, type SavedViewDiagnosis } from '@ap/kernel';
 import { captureApplied, prepareSavedViewPreview, useAnalysisSelectionLabels, useHostPlatform, useMyMenus, useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { DirtyConfirmation } from '@ap/ui';
@@ -165,8 +165,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     return () => { live = false; };
   }, [manageOpen, store, userId, support.menuId, items]);
   // People the surface actually shows (owners, people shared with, requesters of visible entries); a denied entry contributes nothing.
-  // A loaded group member's name comes first (it covers the wait and a failed lookup), else the Kernel rule (`useActorLabels`:
-  // looked-up name, else «사용자 <id>»), so one person reads the same here as on every screen.
+  // A valid loaded group member's name comes first (it covers the wait and a failed lookup), else the Kernel rule (`useActorLabels`:
+  // looked-up name, else «이름 확인 불가»), so one person reads the same here as on every screen.
   const shownPeople = useMemo(() => {
     const ids = new Set<string>();
     for (const { view } of entriesOf(items)) { ids.add(view.ownerId); if (view.visibility.kind === 'people') view.visibility.userIds.forEach(id => ids.add(id)); }
@@ -175,11 +175,32 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     return [...ids];
   }, [items, requests, userId]);
   const actorLabel = useActorLabels(shownPeople);
-  const memberNames = useMemo(() => new Map(groups.entries.flatMap(entry => entry.members.map(member => [member.userId, member.displayName] as const))), [groups.entries]);
+  const memberNames = useMemo(() => {
+    const names = new Map<string, string>();
+    if (groups.status === 'error') return names;
+    for (const entry of groups.entries) {
+      for (const member of entry.members) {
+        const label = personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: '' });
+        if (label) names.set(member.userId, label);
+      }
+    }
+    return names;
+  }, [groups.entries, groups.status]);
   const groupNames = useMemo(() => new Map(groups.entries.map(entry => [entry.group.id, entry.group.name] as const)), [groups.entries]);
 
   const { modified, unsaved, unapplied } = views.state;
-  const ownerName = (id: string) => (id === userId ? host.user.name : memberNames.get(id) ?? actorLabel(id));
+  const ownerName = useCallback(
+    (id: string) => (id === userId
+      ? personFallbackLabel({ id: userId, displayName: host.user.name, unavailableText: t('personSelf') })
+      : memberNames.get(id) ?? actorLabel(id)),
+    [userId, host.user.name, t, memberNames, actorLabel],
+  );
+  const ownerNameRef = useRef(ownerName);
+  const ownerNameListeners = useRef<Set<() => void> | null>(null);
+  useLayoutEffect(() => {
+    ownerNameRef.current = ownerName;
+    ownerNameListeners.current?.forEach(listener => listener());
+  }, [ownerName]);
   const readPending = async (id: string) => {
     const item = await store.get(id);
     if (!item || item.denied || !item.capabilities.canView || item.view.id !== id || item.view.kind !== 'menu-view'
@@ -206,12 +227,20 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       const copy = request?.approvedCopy;
       const previous = copy?.id === id && copy.approval === 'approved' ? prepareSavedViewPreview(copy, support, host) : null;
       const scope = host.session.scopes.find(option => option.id === host.scope.scopeId)?.label ?? host.scope.scopeId ?? t('scopeNone');
+      const requesterId = item.view.ownerId;
       openReview({ proposal: canApprove
         ? { view: item.view, href: proposal.href }
         : { view: item.view, reason: pickFailureText(proposal.reason) },
         ...(copy && previous && 'href' in previous ? { approved: { view: copy, href: previous.href } } : {}),
         ...(request && { request }),
-        requester: ownerName(item.view.ownerId),
+        requester: {
+          get: () => ownerNameRef.current(requesterId),
+          subscribe: listener => {
+            const listeners = (ownerNameListeners.current ??= new Set());
+            listeners.add(listener);
+            return () => { listeners.delete(listener); };
+          },
+        },
         frame: { scope, canDecide: !ownRequest, canApprove, canWithdraw: ownRequest, onAction: async (action, reason) => {
           if (!current()) return unavailable;
           let result: Result<unknown>;

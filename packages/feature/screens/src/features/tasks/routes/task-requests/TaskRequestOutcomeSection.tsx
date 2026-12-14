@@ -1,8 +1,7 @@
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { TaskRequestDto } from '@ap/feature-shared';
-import { PanelSectionTitle } from '@ap/ui';
+import { PanelSectionTitle, personFallbackLabel } from '@ap/ui';
 import type * as React from 'react';
 
 import { TaskRequestLinkedTask } from './TaskRequestLinkedTask';
@@ -29,7 +28,9 @@ export function TaskRequestOutcomeSection({
           <TaskRequestBadge status={item.status} />
           <span className="text-xs text-text-muted">
             {RESPONSIBILITY_COPY.decider}{' '}
-            <strong className="text-text-secondary">{reviewerName ?? GLOSSARY.unknownUser}</strong>
+            <strong className="text-text-secondary">
+              {personFallbackLabel({ id: item.reviewer_actor_id, displayName: reviewerName })}
+            </strong>
             {item.decided_at && <> · <FeatureTimestamp at={item.decided_at} notation="summary" /></>}
           </span>
         </div>

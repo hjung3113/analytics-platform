@@ -1,7 +1,6 @@
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
 import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
-import { GLOSSARY } from '../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { TASK_REQUEST_COPY, TASK_REQUEST_LINK_MISSING_MESSAGE } from '../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../lib/copy/tasks';
@@ -24,6 +23,7 @@ import {
   SelectLabel,
   SelectTrigger,
   SelectValue,
+  personFallbackLabel,
   useListMotion,
 } from '@ap/ui';
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -407,16 +407,23 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                         <SelectLabel>{RESPONSIBILITY_COPY.modes.actor}</SelectLabel>
                         {eligibleActors.map((actor) => (
                           <SelectItem key={actor.id} value={`actor:${actor.id}`}>
-                            {actor.display_name}
+                            {personFallbackLabel({
+                              id: actor.id,
+                              displayName: actor.display_name,
+                              email: actor.email,
+                            })}
                           </SelectItem>
                         ))}
                         {activeReviewer !== undefined &&
                           activeReviewer !== 'me' &&
                           !eligibleActors.some((actor) => actor.id === activeReviewer) && (
                             <SelectItem value={`actor:${activeReviewer}`} disabled>
-                              {(activeReviewer &&
-                                queue.names.actorsById[activeReviewer]?.display_name) ??
-                                GLOSSARY.unknownUser}{' '}
+                              {personFallbackLabel({
+                                id: activeReviewer,
+                                displayName: queue.names.actorsById[activeReviewer]?.display_name,
+                                email: queue.names.actorsById[activeReviewer]?.email,
+                                pending: queue.names.actorsPending,
+                              })}{' '}
                               · {RESPONSIBILITY_COPY.ineligible}
                             </SelectItem>
                           )}

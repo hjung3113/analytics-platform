@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
+import { groupId, spaceId, type GroupMember, type PlatformAdapter, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
 import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
@@ -892,7 +892,7 @@ describe('the selection survives folding the query bar (C5)', () => {
 describe('approval review', () => {
   const frame = () => screen.queryByRole('region', { name: '승인 검토' });
 
-  function setup({ requester = 'u9', schema = 1 } = {}) {
+  function setup({ requester = 'u9', schema = 1, lookupPeople, listGroups, userName }: { requester?: string; schema?: number; lookupPeople?: PlatformAdapter['lookupPeople']; listGroups?: SavedViewStore['listGroups']; userName?: string } = {}) {
     const user = userEvent.setup();
     if (L1.kind !== 'menu-view') throw new Error('Expected menu view fixture');
     const approved = { ...L1, id: 'request', ownerId: requester, approval: 'approved' as const };
@@ -901,11 +901,16 @@ describe('approval review', () => {
     const store = createFakeViewStore([L1, waiting]);
     store.caps.set(waiting.id, { ...ALL, canApprove: requester !== 'u1' });
     store.requests = requester === 'u1' ? [] : [{ viewId: waiting.id, requestedBy: requester, requestedAt: 1, targetVersion: waiting.version, changes: [], approvedCopy: approved }];
+    if (listGroups) store.listGroups = listGroups;
     const reviewRegistry = createRegistry({ spaces: registry.spaces, groups: registry.groups,
       menus: [menu('home', '/', { component: Conditions }), menu('live', '/live', { requiresScope: false })] });
-    let currentSession = session;
+    let currentSession = userName === undefined ? session : testSession(['platform:view'], { user: { id: 'u1', name: userName } });
     let notify = () => {};
-    const adapter = testAdapter({ session: () => currentSession, subscribe: listener => { notify = listener; return () => {}; } });
+    const adapter = testAdapter({
+      session: () => currentSession,
+      subscribe: listener => { notify = listener; return () => {}; },
+      ...(lookupPeople ? { lookupPeople } : {}),
+    });
     mount(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`, <AppShell><Conditions /><GlobalContextBar /></AppShell>, reviewRegistry, adapter);
     const replaceSession = () => {
       currentSession = currentSession === session ? testSession(['platform:view'], { user: { id: 'u2' } }) : session;
@@ -1065,24 +1070,169 @@ describe('approval review', () => {
     expect(decide).toHaveBeenCalledWith(waiting.id, 'approve', undefined, { expectedVersion: waiting.version });
     expect(store.rows.get(waiting.id)).toEqual(newer);
   });
+
+  it.each(['resolved', 'rejected'] as const)(
+    'updates the open review requester from «…» when the existing lookup %s without starting another read',
+    async outcome => {
+      let resolveLookup!: (members: readonly GroupMember[]) => void;
+      let rejectLookup!: (reason: Error) => void;
+      const pending = new Promise<readonly GroupMember[]>((resolve, reject) => {
+        resolveLookup = resolve;
+        rejectLookup = reject;
+      });
+      const lookupPeople = vi.fn(() => pending);
+      const { open } = setup({ requester: 'u9', lookupPeople });
+
+      await open();
+      const panel = screen.getByRole('complementary', { name: '승인 검토' });
+      expect(within(panel).getByText('…')).toBeVisible();
+      expect(lookupPeople).toHaveBeenCalledTimes(1);
+
+      if (outcome === 'resolved') resolveLookup([{ userId: 'u9', displayName: '김신청', affiliation: '' }]);
+      else rejectLookup(new Error('403 forbidden'));
+
+      const expected = outcome === 'resolved' ? '김신청' : '이름 확인 불가';
+      await waitFor(() => expect(within(panel).getByText(expected)).toBeVisible());
+      expect(within(panel).queryByText('…')).toBeNull();
+      expect(frame()).toBeInTheDocument();
+      expect(lookupPeople).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    { kind: 'empty', displayName: '' },
+    { kind: 'whitespace-only', displayName: '   ' },
+    { kind: 'own id', displayName: 'u9' },
+    { kind: 'bare UUID', displayName: '11111111-1111-4111-8111-111111111111' },
+  ] as const)(
+    'ignores a late group member %s in an open approval review and keeps the Kernel label without another lookup',
+    async ({ kind, displayName }) => {
+      let resolveLookup!: (members: readonly GroupMember[]) => void;
+      const lookupPeople = vi.fn(() => new Promise<readonly GroupMember[]>(resolve => { resolveLookup = resolve; }));
+      let resolveGroups!: (entries: Awaited<ReturnType<SavedViewStore['listGroups']>>) => void;
+      const listGroups = vi.fn(() => new Promise<Awaited<ReturnType<SavedViewStore['listGroups']>>>(resolve => { resolveGroups = resolve; }));
+      const { user, waiting, open } = setup({ requester: 'u9', lookupPeople, listGroups });
+
+      const review = await open();
+      const panel = screen.getByRole('complementary', { name: '승인 검토' });
+      expect(within(panel).getByText('…')).toBeVisible();
+      expect(lookupPeople).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        resolveGroups([{
+          group: { id: 'g1', kind: 'custom', name: '야간조', memberCount: 1 },
+          members: [{ userId: 'u9', displayName, affiliation: '' }],
+          capabilities: { canView: true, canEditMembers: false, canRename: false, canDelete: false },
+        }]);
+      });
+
+      expect(within(panel).getByText('…')).toBeVisible();
+      if (displayName.trim()) expect(within(panel).queryByText(displayName)).toBeNull();
+      expect(lookupPeople).toHaveBeenCalledTimes(1);
+
+      await act(async () => { resolveLookup([]); });
+      await waitFor(() => expect(within(panel).getByText('이름 확인 불가')).toBeVisible());
+      expect(within(panel).queryByText('…')).toBeNull();
+      if (displayName.trim()) expect(within(panel).queryByText(displayName)).toBeNull();
+      expect(lookupPeople).toHaveBeenCalledTimes(1);
+
+      if (kind === 'bare UUID') {
+        await user.click(review.getByRole('button', { name: '검토 닫기' }));
+        await waitFor(() => expect(document.getElementById('platform-main')).toHaveFocus());
+        await user.click(selector());
+        const selectorRow = (await screen.findByRole('button', row(waiting.name))).closest('li')!;
+        expect(within(selectorRow).getByText('이름 확인 불가')).toBeVisible();
+        expect(within(selectorRow).queryByText(displayName)).toBeNull();
+
+        await user.click(screen.getByRole('button', { name: '뷰 관리' }));
+        const dialog = within(await screen.findByRole('dialog', { name: '뷰 관리' }));
+        const manageRow = await dialog.findByRole('button', row(waiting.name));
+        expect(manageRow).toHaveTextContent('이름 확인 불가');
+        expect(manageRow).not.toHaveTextContent(displayName);
+      }
+    },
+  );
+
+  it.each([
+    { kind: 'empty', userName: '' },
+    { kind: 'whitespace-only', userName: '   ' },
+    { kind: 'own id', userName: 'u1' },
+    { kind: 'bare UUID', userName: '11111111-1111-4111-8111-111111111111' },
+  ] as const)(
+    'falls back to «나» for the signed-in owner when host.user.name is $kind',
+    async ({ userName }) => {
+      const { open } = setup({ requester: 'u1', userName });
+      await open('전체');
+      const panel = screen.getByRole('complementary', { name: '승인 검토' });
+      expect(within(panel).getByText('나')).toBeVisible();
+      if (userName.trim()) expect(within(panel).queryByText(userName)).toBeNull();
+    },
+  );
+
+  it('drops stale group member names when a subsequent listGroups read fails', async () => {
+    let calls = 0;
+    const listGroups = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return [{
+          group: { id: 'g1', kind: 'custom' as const, name: '야간조', memberCount: 1 },
+          members: [{ userId: 'u9', displayName: '그룹 이전 이름', affiliation: '' }],
+          capabilities: { canView: true, canEditMembers: false, canRename: false, canDelete: false },
+        }];
+      }
+      throw new Error('groups unavailable');
+    });
+    const lookupPeople = vi.fn(async () => []);
+    const { user, waiting } = setup({ requester: 'u9', listGroups, lookupPeople });
+
+    await user.click(selector());
+    const initialRow = (await screen.findByRole('button', row(waiting.name))).closest('li')!;
+    expect(within(initialRow).getByText('그룹 이전 이름')).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name: '새 뷰로 저장' }));
+    await user.type(await screen.findByLabelText('뷰 이름'), '새 공유 뷰');
+    await user.click(screen.getByRole('radio', { name: /공유 대상 지정/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+    await screen.findByRole('dialog', { name: '공유 대상' });
+    await waitFor(() => expect(listGroups).toHaveBeenCalledTimes(2));
+    await user.click(within(screen.getByRole('dialog', { name: '공유 대상' })).getByRole('button', { name: '취소' }));
+
+    await user.click(selector());
+    const refreshedRow = (await screen.findByRole('button', row(waiting.name))).closest('li')!;
+    expect(within(refreshedRow).getByText('이름 확인 불가')).toBeVisible();
+    expect(within(refreshedRow).queryByText('그룹 이전 이름')).toBeNull();
+  });
 });
 
 describe('approval detail comes from the store (C6)', () => {
   it('shows the target version, requester and change lines of a waiting request', async () => {
     const user = userEvent.setup();
-    const waiting = viewOf({ id: 'p1', name: '승인 요청 뷰', kind: 'menu-view', ownerId: 'u9', approval: 'pending', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null, context: { roomNames: ['PHOTO'] } } as never);
+    const waiting = viewOf({ id: 'p1', name: '승인 요청 뷰', kind: 'menu-view', ownerId: 'owner-u8', approval: 'pending', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null, context: { roomNames: ['PHOTO'] } } as never);
     const store = createFakeViewStore([waiting]);
     store.caps.set('p1', { ...ALL, canEdit: false, canShare: false, canApprove: true });
-    store.requests = [{ viewId: 'p1', requestedBy: 'u9', requestedAt: Date.UTC(2026, 9, 21, 1, 0), targetVersion: 3, changes: ['기간 24시간 → 72시간'] }];
-    mount(store, `/?scopeId=MEM&${period}`);
+    store.requests = [{ viewId: 'p1', requestedBy: 'req-u9', requestedAt: Date.UTC(2026, 9, 21, 1, 0), targetVersion: 3, changes: ['기간 24시간 → 72시간'] }];
+    const adapter = testAdapter({
+      session: () => session,
+      lookupPeople: async ids => ids.includes('owner-u8') ? [{ userId: 'owner-u8', displayName: '김소유', affiliation: '' }] : [],
+    });
+    mount(store, `/?scopeId=MEM&${period}`, <GlobalContextBar />, registry, adapter);
     await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
     await user.click(await screen.findByRole('button', { name: '뷰 관리' }));
     const dialog = await screen.findByRole('dialog', { name: '뷰 관리' });
     await user.click(await within(dialog).findByRole('button', { name: /승인 요청 뷰/ }));
     const detail = await within(dialog).findByRole('region', { name: '승인 요청 뷰' });
-    expect(detail).toHaveTextContent('v3');
+    const fieldValue = (label: string) => {
+      const dt = within(detail).getByText(label, { selector: 'dt' });
+      return dt.nextElementSibling;
+    };
+    expect(fieldValue('승인 대상 버전')).toHaveTextContent('v3');
+    expect(fieldValue('소유자')).toHaveTextContent('김소유');
+    await waitFor(() => expect(fieldValue('신청자')).toHaveTextContent('이름 확인 불가'));
     expect(detail).toHaveTextContent('기간 24시간 → 72시간');
-    expect(detail).toHaveTextContent('u9');
+    expect(detail).not.toHaveTextContent('owner-u8');
+    expect(detail).not.toHaveTextContent('req-u9');
   });
 });
 
@@ -1446,19 +1596,27 @@ describe('person names come from exact lookup (#1105)', () => {
     const lookup = vi.fn(async () => []);
     withLookup(lookup, createFakeViewStore([owned('a', 'u-far-away-owner')]));
     const dialog = await openManage(user);
-    await within(dialog).findAllByText(/사용자 u-far-aw/);
+    await within(dialog).findAllByText(/이름 확인 불가/);
     expect(dialog).not.toHaveTextContent('u-far-away-owner');
+    expect(dialog).not.toHaveTextContent('u-far-aw');
   });
 
   it('chunks more than 200 ids and falls back to the Kernel label when a lookup fails', async () => {
     const user = userEvent.setup();
     const many = Array.from({ length: 201 }, (_, i) => owned(`v${i}`, `u-${String(i).padStart(3, '0')}`));
-    const lookup = vi.fn(async (ids: readonly string[]) => { if (ids.length === 200) throw new Error('down'); return []; });
+    const lookup = vi.fn(async (ids: readonly string[]) => {
+      if (ids.length === 200) throw new Error('down');
+      return ids.map(userId => ({ userId, displayName: '정상 조회 소유자', affiliation: '' }));
+    });
     withLookup(lookup, createFakeViewStore(many));
-    await openManage(user);
+    const dialog = await openManage(user);
     await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
     expect(lookup.mock.calls.map(c => c[0].length).sort()).toEqual([1, 200]);
-    expect(await screen.findAllByText(/사용자 u-\d{3}/)).not.toHaveLength(0);
+    const healthyControl = await within(dialog).findByRole('button', { name: /뷰 v200/ });
+    expect(healthyControl).toHaveTextContent('정상 조회 소유자');
+    const failedEntry = within(dialog).getByRole('button', { name: /뷰 v0\b/ });
+    await waitFor(() => expect(failedEntry).toHaveTextContent('이름 확인 불가'));
+    expect(failedEntry).not.toHaveTextContent('u-000');
     expect(screen.queryByText(/Error|down/)).toBeNull();
   }, 15_000); // This 201-row rendering fixture exceeded 5s under CI's concurrent package suites (#1105).
 
@@ -1653,7 +1811,7 @@ describe('My Menus sidebar', () => {
     const link = within(section()).getByRole('link', { name: /포토 뷰.*home/ });
     expect(within(link).getByText('포토 뷰')).toBeVisible();
     expect(within(link).getByText('home')).toBeVisible();
-    expect(within(section()).getByRole('link', { name: /공유 뷰.*peer/ })).toBeVisible();
+    expect(await within(section()).findByRole('link', { name: /공유 뷰.*이름 확인 불가/ })).toBeVisible();
     expect(within(section()).queryByText('없는 메뉴 뷰')).toBeNull();
     owned.focus();
     await user.keyboard('{Enter}');
@@ -1664,7 +1822,7 @@ describe('My Menus sidebar', () => {
   // The sidebar names the owner of a shared view as every screen does (Kernel `useActorLabels`, rq12 Q50).
   it.each([
     { found: [{ userId: 'peer-unnamed-owner', displayName: '공유한 사람', affiliation: '' }], label: '공유한 사람' },
-    { found: [], label: '사용자 peer-unn' },
+    { found: [], label: '이름 확인 불가' },
   ])('labels the owner of a shared view as $label', async ({ found, label }) => {
     const store = createFakeViewStore([viewOf({ ...shared, ownerId: 'peer-unnamed-owner' })]);
     mount(store, '/', <AppSidebar onToggle={() => {}} />, registry, testAdapter({ session: () => session, lookupPeople: async () => found }));
