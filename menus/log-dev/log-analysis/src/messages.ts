@@ -39,6 +39,7 @@ export const EXPLORER_MESSAGES = {
   unappliedChanges: { ko: '미적용 변경', en: 'Unapplied changes' },
   periodRangeUnsupported: { ko: '기간 시작·끝 조건은 Source 조회 계약에서 미지원', en: 'Start/end period filters are not supported by the Source read contract' },
   contextPairRequired: { ko: 'Context 키와 값을 함께 입력하세요.', en: 'Enter both a Context key and value.' },
+  detailSavePaused: { ko: '조사를 다시 불러오면 저장할 수 있습니다.', en: 'Reload the investigation before saving.' },
   saveConditions: { ko: '조건 저장', en: 'Save conditions' },
   conditionsSaved: { ko: '조회 조건을 저장했습니다.', en: 'Saved query conditions.' },
   investigationConflict: { ko: '조사가 변경되었습니다. 새 버전을 확인하고 다시 시도하세요.', en: 'The investigation has changed. Check the new version and try again.' },

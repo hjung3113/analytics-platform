@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Info, PanelRight } from 'lucide-react';
-import { isAnswered, type ApiResponse, type PageResult } from '@ap/contracts';
-import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useScopeValidationId, type Lang, type PageProps } from '@ap/kernel';
+import { isAnswered, readQueryRecovery, type ApiResponse, type PageResult } from '@ap/contracts';
+import { errorGuidance, useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useScopeValidationId, type Lang, type PageProps } from '@ap/kernel';
 import { HeaderOverflowItem, OrderedIntervalTrack, OutcomeView, PageKeyWarning, Panel, PlatformDataTable, PlatformPage, RowAction, StateMessage, useHeaderOverflowDialog, usePageKeyRules, type PlatformColumn } from '@ap/components';
 import { Button, FormField, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, SearchInput, Skeleton, StatusBadge, Tabs, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
 import { investigationsEndpoint, investigationDetailEndpoint, investigationUpdate, isUuid, periodsEndpoint, recordsEndpoint, type Investigation, type InvestigationFilters, type SampleSet, type SourceRow } from '../endpoints';
@@ -10,6 +10,7 @@ import { BasketDrawer, ExportDialog, RecordDrawer, RoundStartButton, SampleDialo
 import { periodSelectionOf, queryFrom, selectionOf, sequenceData, sourceReadable } from './explorerModel';
 import { DEFAULT_PAGE_KEYS, PageKeysContext, type PageKeys } from './pageKeys';
 import { useSourceRead } from './useSourceRead';
+import { InvestigationDetailRetryContext, InvestigationDetailRetryNotice, useInvestigationDetailRetry } from './InvestigationDetailRetry';
 
 const FILTER_KEYS = ['logType', 'module', 'event', 'contextKey', 'contextValue', 'text'] as const;
 type FilterKey = typeof FILTER_KEYS[number];
@@ -43,19 +44,43 @@ function Loading({ onCancel }: { onCancel?: () => void }) {
   return <Panel><div aria-busy="true" className="flex flex-col gap-3"><p role="status" className="text-sm text-text-secondary">{kt('loading')}</p><Skeleton className="h-20" />{onCancel && <Button variant="secondary" size="toolbar" onClick={onCancel}>{t('cancelQuery')}</Button>}</div></Panel>;
 }
 export default function LogExplorer({ params }: PageProps) {
-  const { navigate, linkTo, user, revision, global } = usePlatform();
+  const { navigate, linkTo, user, session, adapter, revision, global } = usePlatform();
+  const scopeValidation = useScopeValidationId();
   const t = useMessages(EXPLORER_MESSAGES);
-  const [sampleOpen, setSampleOpen] = useState(false);
+  const [sampleRequest, setSampleRequest] = useState<{ id: string | undefined; needsDetail: boolean } | null>(null);
   const list = useMenuQuery(investigationsEndpoint, { status: 'open', page: 0, pageSize: 200 });
   const recent = list.response;
   const recentRefusal = recent && !isAnswered(recent.outcome) ? recent : null;
   const id = params.investigationId ?? (recentRefusal ? undefined : recent?.data?.rows[0]?.id);
   const valid = id === undefined || isUuid(id);
-  const detail = useMenuQuery(investigationDetailEndpoint, { investigationId: id ?? '' }, !!id && valid);
-  const { status: detailStatus, refetch: refetchDetail } = detail;
-  const detailIdentity = JSON.stringify([id, user.id, revision, global.scopeId]);
-  const [refreshAfterCurrent, setRefreshAfterCurrent] = useState<string | null>(null);
-  const needsFollowUp = refreshAfterCurrent === detailIdentity;
+  const detail = useMenuQuery(investigationDetailEndpoint, { investigationId: id ?? '' }, { enabled: !!id && valid });
+  const { status: detailStatus, refetch: refetchDetail, response: selected } = detail;
+  const screenIdentity = JSON.stringify([user.id, revision, global.scopeId, scopeValidation]);
+  const current = selected?.outcome === 'ok' && selected.data && selected.data.id === id ? selected : null;
+  const [accepted, setAccepted] = useState({ screenIdentity, id, session, adapter, generation: 0, response: current });
+  const sameScreen = accepted.screenIdentity === screenIdentity && accepted.session === session && accepted.adapter === adapter;
+  const sameIdentity = sameScreen && accepted.id === id;
+  const generation = sameIdentity ? accepted.generation : accepted.generation + 1;
+  // The detail endpoint is Scope-independent. The screen still binds its held result and drafts to the active Scope.
+  // Match the last accepted response so a missing or refused row cannot reappear on a subsequent failure.
+  const prior = detail.previousResult?.response;
+  const transient = selected
+    && (selected.outcome === 'timeout' || (selected.outcome === 'error' && readQueryRecovery(selected.recovery)?.retryable === true))
+    && !errorGuidance(selected.message).blocked;
+  const retained = transient && sameIdentity && prior && prior === accepted.response ? prior : null;
+  const acceptedResponse = current ?? retained;
+  if (!sameIdentity || accepted.response !== acceptedResponse) {
+    setAccepted({ screenIdentity, id, session, adapter, generation, response: acceptedResponse });
+  }
+  const investigation = acceptedResponse?.data;
+  const retry = retained && selected ? {
+    // An explicit timeout is retryable for this detail read even when the adapter omits recovery metadata.
+    response: selected.outcome === 'timeout' ? { ...selected, recovery: { retryable: true } } : selected,
+    refetch: refetchDetail, refreshing: detailStatus === 'refreshing',
+  } : null;
+
+  const [refreshAfterCurrent, setRefreshAfterCurrent] = useState<number | null>(null);
+  const needsFollowUp = refreshAfterCurrent === generation && !!investigation;
   if (refreshAfterCurrent !== null && !needsFollowUp) setRefreshAfterCurrent(null);
   useEffect(() => {
     if (!needsFollowUp || detailStatus !== 'done') return;
@@ -64,11 +89,14 @@ export default function LogExplorer({ params }: PageProps) {
   }, [detailStatus, needsFollowUp, refetchDetail]);
   function refreshDetailOnDraftOpen() {
     // A refresh already underway may have read the basket before the dialog was reopened.
-    if (detailStatus === 'refreshing') setRefreshAfterCurrent(detailIdentity);
+    if (detailStatus === 'refreshing') setRefreshAfterCurrent(generation);
     else refetchDetail();
   }
-  const selected = detail.response;
-  const investigation = selected?.outcome === 'ok' ? selected.data : null;
+
+  const sampleOpen = !!sampleRequest && sameScreen && (sampleRequest.id === undefined || sampleRequest.id === id)
+    && (!sampleRequest.needsDetail || !!investigation);
+  if (sampleRequest && !sampleOpen) setSampleRequest(null);
+  const setSampleOpen = (open: boolean) => setSampleRequest(open ? { id, needsDetail: !!investigation } : null);
   const create = <Button variant="secondary" size="toolbar" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button>;
   // One line with the tags and basket beside it (#2305): the select shrinks, the button never wraps.
   const picker = <div className="flex min-w-0 items-center gap-2 break-keep">
@@ -81,12 +109,12 @@ export default function LogExplorer({ params }: PageProps) {
   else if (selected && !isAnswered(selected.outcome)) detailState = <OutcomeView response={selected} onRetry={detail.refetch}>{() => null}</OutcomeView>;
   else if (!recentRefusal) detailState = <StateMessage icon={<Info className="size-4" aria-hidden />} title={id ? t('investigationNotFound') : t('noSavedInvestigations')} body={t('noInvestigationBody')} action={create} />;
   if (!valid) return <PlatformPage><StateMessage icon={<Info className="size-4" aria-hidden />} title={t('invalidInvestigationUrl')} /></PlatformPage>;
-  return <>
-    {investigation ? <InvestigationScreen key={investigation.id} investigation={investigation} picker={picker} refreshDetail={refreshDetailOnDraftOpen} detailRefreshing={needsFollowUp || detailStatus === 'refreshing'} /> : <PlatformPage layout="fill">
+  return <InvestigationDetailRetryContext.Provider value={retry}>
+    {investigation ? <InvestigationScreen key={generation} investigation={investigation} picker={picker} refreshDetail={refreshDetailOnDraftOpen} detailRefreshing={needsFollowUp || detailStatus === 'refreshing'} /> : <PlatformPage layout="fill">
       <div className="flex flex-col gap-3">{picker}{detailState}</div>
     </PlatformPage>}
     <SampleDialog open={sampleOpen} onOpenChange={setSampleOpen} />
-  </>;
+  </InvestigationDetailRetryContext.Provider>;
 }
 
 type FrameProps = { children: React.ReactNode };
@@ -98,6 +126,7 @@ type FrameProps = { children: React.ReactNode };
 export function InvestigationScreen({ investigation, picker, embedded = false, pageKeys = DEFAULT_PAGE_KEYS, frame, refreshDetail, detailRefreshing }: { investigation: Investigation; picker: React.ReactNode; embedded?: boolean; pageKeys?: PageKeys; frame?: (props: FrameProps) => React.ReactNode; refreshDetail?: () => void; detailRefreshing?: boolean }) {
   const { pageParam, setPage, user, revision, global } = usePlatform();
   const scopeValidation = useScopeValidationId();
+  const detailRetry = useInvestigationDetailRetry();
   const drawerIdentity = JSON.stringify([investigation.id, user.id, revision, global.scopeId, scopeValidation, investigation.canInvestigate, investigation.handoff?.knowledgeDraft]);
   const { lang, t: kt } = useI18n();
   const t = useMessages(EXPLORER_MESSAGES);
@@ -130,8 +159,25 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
     }
     return { draft, applied };
   };
-  const [filters, setFilters] = useState(() => ({ savedKey, ...seedFilters() }));
-  if (filters.savedKey !== savedKey) setFilters({ savedKey, ...seedFilters() });
+  const detailRetained = detailRetry !== null;
+  const [filters, setFilters] = useState(() => ({ savedKey, detailRetained, ...seedFilters() }));
+  if (filters.savedKey !== savedKey) {
+    const next = seedFilters();
+    if (filters.detailRetained) {
+      // Rebase pending edits on the accepted investigation, keeping the two parts of a Context filter together.
+      const edited = (key: FilterKey) => !Object.is(filters.draft[key], filters.applied[key]);
+      const editedContext = edited('contextKey') || edited('contextValue');
+      for (const key of FILTER_KEYS) {
+        if (!(edited(key) || (editedContext && (key === 'contextKey' || key === 'contextValue')))) continue;
+        const value = filters.draft[key];
+        if (value === undefined) delete next.draft[key];
+        else next.draft[key] = value;
+      }
+    }
+    setFilters({ savedKey, detailRetained, ...next });
+  } else if (filters.detailRetained !== detailRetained) {
+    setFilters({ ...filters, detailRetained });
+  }
   const query = queryFrom(filters.applied);
   const filterKey = JSON.stringify(query);
   const [paging, setPaging] = useState<{ key: string; cursors: (string | null)[]; index: number }>({ key: filterKey, cursors: [null], index: 0 });
@@ -221,7 +267,7 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
         <div className="flex flex-wrap justify-end gap-2 border-t border-border-subtle pt-3">
           <Button size="toolbar" disabled={!pending || contextInvalid} onClick={applyFilters}>{t('apply')}</Button>
           <Button variant="ghost" size="toolbar" onClick={clearFilters}>{t('reset')}</Button>
-          {!embedded && <Button variant="secondary" size="toolbar" disabled={update.pending || !investigation.canInvestigate || investigation.status !== 'open' || pending || contextInvalid} onClick={() => { void update.run({ id: investigation.id, filters: filters.applied }, { expectedVersion: currentInvestigation.version }).then(r => { if (r.outcome === 'ok' && r.version) acceptVersion(r.version); setWriteNotice(msg(r.outcome === 'ok' ? 'conditionsSaved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'saveOutcomeUnknown' : 'conditionsSaveFailed')); }).catch(() => undefined); }}>{t('saveConditions')}</Button>}
+          {!embedded && <Button variant="secondary" size="toolbar" disabled={!!detailRetry || update.pending || !investigation.canInvestigate || investigation.status !== 'open' || pending || contextInvalid} onClick={() => { void update.run({ id: investigation.id, filters: filters.applied }, { expectedVersion: currentInvestigation.version }).then(r => { if (r.outcome === 'ok' && r.version) acceptVersion(r.version); setWriteNotice(msg(r.outcome === 'ok' ? 'conditionsSaved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'saveOutcomeUnknown' : 'conditionsSaveFailed')); }).catch(() => undefined); }}>{t('saveConditions')}</Button>}
         </div>
       </div>
     </PopoverContent>
@@ -232,6 +278,7 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   const inner = (
     <div className="flex min-h-0 flex-1 flex-col gap-3 break-keep">
       <div className="flex min-w-0 shrink-0 flex-nowrap items-center gap-2">{picker}{conditions}{synthetic && <StatusBadge tone="info">{t('syntheticData')}</StatusBadge>}{embedded && <RoundStartButton action={roundStart} location="toolbar" />}{!embedded && <Button variant="secondary" size="toolbar" className="shrink-0 whitespace-nowrap" onClick={() => setPage({ [pageKeys.drawer]: 'basket' })}>{t('evidenceBasketCount', { count: investigation.evidence.length })}</Button>}</div>
+      <InvestigationDetailRetryNotice />
       {writeNotice && <p role="status" className="text-xs text-text-secondary">{t(writeNotice.key, writeNotice.params)}</p>}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : !set ? <StateMessage icon={<Info className="size-4" aria-hidden />} title={t('sourceAbsentTitle')} body={t('roundSampleUnavailable')} /> : <>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2"><Tabs value={tab} onValueChange={value => setPage({ [pageKeys.tab]: value })}><TabsList aria-label={t('logViewTabsAria')}><TabsTrigger value="raw">{t('tabSource')}</TabsTrigger><TabsTrigger value="sequence">{t('tabSequence')}</TabsTrigger></TabsList></Tabs>{selection && <span className="text-xs text-text-secondary">{t('selectedLocation', { location: `${selection.fileRef}:${selection.line}` })}</span>}</div>

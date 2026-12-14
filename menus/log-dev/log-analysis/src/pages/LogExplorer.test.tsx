@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter, type Session } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useMenuQuery, usePlatform } from '@ap/kernel';
@@ -25,11 +25,16 @@ let recordsCursor: string | null;
 let lastSignal: AbortSignal | undefined;
 let pendingSource: ((value: ApiResponse<unknown>) => void) | null;
 let investigation: Investigation;
+let nextDetailRead: (() => Promise<ApiResponse<unknown>>) | undefined;
 let restore: () => void;
 const read = vi.fn<PlatformAdapter['menuQuery']>(async (request, signal) => {
   const base = { state: sourceState, synthetic: true, label: '합성', reason: null };
   if (request.endpoint === 'logExplorer.investigations') return ok({ rows: [{ ...investigation, evidenceCount: investigation.evidence.length }], total: 1 });
-  if (request.endpoint === 'logExplorer.investigationDetail') return ok(structuredClone(investigation));
+  if (request.endpoint === 'logExplorer.investigationDetail') {
+    const deferred = nextDetailRead;
+    nextDetailRead = undefined;
+    return deferred ? deferred() : ok(structuredClone(investigation));
+  }
   if (request.endpoint === 'logExplorer.records') { lastSignal = signal; if (pause) return new Promise(resolve => { pendingSource = resolve; }); return ok({ ...base, rows: ['ok', 'partial', 'truncated'].includes(sourceState) ? [row] : [], nextCursor: (request.params as { cursor: string | null }).cursor ? null : recordsCursor, partial: sourceState === 'partial', truncated: sourceState === 'truncated' }); }
   if (request.endpoint === 'logExplorer.window') return ok({ ...base, state: deniedWindow ? 'permission_denied' : sourceState, rows: deniedWindow ? [] : [row], truncated: false });
   if (request.endpoint === 'logExplorer.parsed') return ok({ ...base, extractedFields: { Module: 'private-field' }, parserIn: 'private-parser-in', parserOut: 'private-parser-out', truncated: false });
@@ -85,6 +90,23 @@ function mountWithoutInvestigationPermission(body: React.ReactNode, hostKeys: st
   const adapter = testAdapter({ session: () => session, menuQuery: read, menuAction: write });
   return render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider>{body}<Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
 }
+function DetailRefreshProbe() {
+  const detail = useMenuQuery(investigationDetailEndpoint, { investigationId: id });
+  return <button onClick={detail.refetch}>조사 재조회</button>;
+}
+function deferDetailRead() {
+  let finish: (response: ApiResponse<unknown>) => void = () => { throw new Error('Detail read did not start'); };
+  const response = new Promise<ApiResponse<unknown>>(resolve => { finish = resolve; });
+  nextDetailRead = () => response;
+  return async (reply: ApiResponse<unknown>) => {
+    await waitFor(() => expect(nextDetailRead).toBeUndefined());
+    await act(async () => finish(reply));
+  };
+}
+const detailFailure = { ...ok(null), outcome: 'error', message: 'network_error', recovery: { retryable: true } } as const;
+function detailRetry(container: Pick<typeof screen, 'findByRole'> = screen) {
+  return container.findByRole('button', { name: '다시 시도' });
+}
 beforeEach(() => {
   restore = stubCompactTableGeometry(800);
   const storage = memoryStorage(); storage.setItem('platform:page-head-collapsed:log-explorer', 'false'); vi.stubGlobal('localStorage', storage);
@@ -92,6 +114,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(new Proxy({ measureText: () => ({ width: 30 }) }, { get: (target, key) => key in target ? target[key as keyof typeof target] : () => undefined }) as unknown as CanvasRenderingContext2D);
   window.history.replaceState(null, '', '/log/explorer?v=1');
   read.mockClear(); write.mockClear(); sourceState = 'ok'; deniedWindow = false; pause = false; pendingSource = null; recordsCursor = null;
+  nextDetailRead = undefined;
   investigation = { id, title: '합성 샘플', origin: 'standalone', roundId: null, status: 'open', version: '1', createdAt: '2026-11-08T00:00:00Z', updatedAt: '2026-11-08T00:00:00Z', sampleSet: set, sampleSetState: 'inline', canInvestigate: true, handoff: { round: true, knowledgeDraft: false }, filters: {}, evidence: [] };
 });
 afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); });
@@ -1734,6 +1757,282 @@ describe('first-use investigation drafts (#4038)', () => {
     expect(write.mock.calls[0]?.[0].input).not.toHaveProperty('add');
   });
 
+  it.each(['error', 'timeout'] as const)('keeps line-draft text on detail %s and submits only after the recovered basket is checked (C11)', async outcome => {
+    mount();
+    const action = await lineAction() as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    const complete = deferDetailRead();
+    fireEvent.click(action);
+    const dialog = await draft();
+    await chooseAlternative(dialog);
+    const title = within(dialog).getByLabelText(/제목/);
+    const observation = within(dialog).getByLabelText(/관찰 사실/);
+    fireEvent.change(title, { target: { value: '합성 제목' } });
+    fireEvent.change(observation, { target: { value: '합성 관찰' } });
+    const submit = within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }) as HTMLButtonElement;
+
+    await complete(outcome === 'timeout' ? { ...ok(null), outcome } : detailFailure);
+    const retry = await detailRetry(within(dialog));
+    expect(title).toHaveProperty('value', '합성 제목');
+    expect(observation).toHaveProperty('value', '합성 관찰');
+    expect(submit.disabled).toBe(true);
+    fireEvent.submit(submit.form!);
+    expect(write).not.toHaveBeenCalled();
+
+    let releaseCheck: ((value: ReturnType<typeof checkAnswer>) => void) | undefined;
+    answer = () => new Promise(resolve => { releaseCheck = resolve; });
+    investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+    fireEvent.click(retry);
+    await waitFor(() => expect(releaseCheck).toBeDefined());
+    expect(submit.disabled).toBe(true);
+    await act(async () => releaseCheck!(checkAnswer(line)));
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(write.mock.calls[0]?.[0]).toMatchObject({ expectedVersion: '2', input: { refs: [line], target: { title: '합성 제목', observation: '합성 관찰' } } });
+    expect(write.mock.calls[0]?.[0].input).not.toHaveProperty('add');
+  });
+
+  it.each(['forbidden', 'missing', 'permanent error', 'Scope', 'user', 'session', 'investigation'] as const)(
+    'clears the retained draft immediately on %s (C11)', async boundary => {
+      const otherId = '14730000-0000-4000-8000-000000000002';
+      function SwitchInvestigation() {
+        const [selected, setSelected] = useState(id);
+        return <><LogExplorer params={{ investigationId: selected }} /><button onClick={() => setSelected(otherId)}>다른 조사</button></>;
+      }
+      const mounted = mountWithSession(<><SwitchInvestigation /><DetailRefreshProbe /><ScopeSwitch /></>);
+      const action = await lineAction() as HTMLButtonElement;
+      await waitFor(() => expect(action.disabled).toBe(false));
+      const complete = deferDetailRead();
+      fireEvent.click(action);
+      const dialog = await draft();
+      fireEvent.change(within(dialog).getByLabelText(/관찰 사실/), { target: { value: '비공개 관찰' } });
+      await complete(detailFailure);
+      const retry = await detailRetry(within(dialog));
+
+      if (boundary === 'Scope') fireEvent.click(screen.getByText('다른 Scope'));
+      else if (boundary === 'investigation') fireEvent.click(screen.getByText('다른 조사'));
+      else if (boundary === 'user' || boundary === 'session') {
+        mounted.changeSession(testSession(['platform:view', menuPermission('explorer:investigate'), menuPermission('explorer:handoff')], { user: { id: boundary === 'user' ? 'u2' : 'u1' } }));
+      } else {
+        const finishRetry = deferDetailRead();
+        fireEvent.click(retry);
+        let refusal = ok(null);
+        if (boundary === 'forbidden') refusal = { ...refusal, outcome: 'forbidden' };
+        if (boundary === 'permanent error') refusal = { ...refusal, outcome: 'error' };
+        await finishRetry(refusal);
+      }
+      await waitFor(() => expect(screen.queryByDisplayValue('비공개 관찰')).toBeNull());
+      expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull();
+      expect(screen.queryByText('조사를 다시 불러오면 저장할 수 있습니다.')).toBeNull();
+      expect(write).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps basket handoff text and uses the recovered pointers and version (C11)', async () => {
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    const dialog = await basketDraft();
+    await chooseAlternative(dialog);
+    const title = within(dialog).getByLabelText(/제목/);
+    const observation = within(dialog).getByLabelText(/관찰 사실/);
+    fireEvent.change(title, { target: { value: '바구니 제목' } });
+    fireEvent.change(observation, { target: { value: '바구니 관찰' } });
+    const submit = within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await complete(detailFailure);
+    const retry = await detailRetry(within(dialog));
+    expect(title).toHaveProperty('value', '바구니 제목');
+    expect(observation).toHaveProperty('value', '바구니 관찰');
+    expect(submit.disabled).toBe(true);
+    const replacement = { ...line, line: 2 };
+    investigation = { ...investigation, version: '2', evidence: [entry(replacement)] };
+    fireEvent.click(retry);
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(write.mock.calls[0]?.[0]).toMatchObject({ expectedVersion: '2', input: { refs: [replacement], target: { title: '바구니 제목', observation: '바구니 관찰' } } });
+  });
+
+  it('keeps a held-line draft but blocks save when the recovered investigation was archived (C11)', async () => {
+    investigation.evidence = [entry(line)];
+    const { dialog } = await openLineDraft(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    await chooseAlternative(dialog);
+    fireEvent.change(within(dialog).getByLabelText(/제목/), { target: { value: '합성 제목' } });
+    fireEvent.change(within(dialog).getByLabelText(/관찰 사실/), { target: { value: '합성 관찰' } });
+    const submit = within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await complete(detailFailure);
+    const retry = await detailRetry(within(dialog));
+    investigation = { ...investigation, version: '2', status: 'archived' };
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(dialog).queryByRole('button', { name: '다시 시도' })).toBeNull());
+    expect(within(dialog).getByLabelText(/관찰 사실/)).toHaveProperty('value', '합성 관찰');
+    expect(await within(dialog).findByText('열린 조사만')).toBeTruthy();
+    expect(submit.disabled).toBe(true);
+    fireEvent.submit(submit.form!);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('keeps the pending Round handoff and confirms against the recovered basket (C11)', async () => {
+    round();
+    investigation.evidence = [entry(line)];
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    fireEvent.click(await screen.findByRole('button', { name: /근거 위치 바구니 ·/ }));
+    fireEvent.keyDown(await screen.findByRole('button', { name: '넘기기' }), { key: 'Enter' });
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: '차수' }), { key: 'Enter' });
+    const dialog = await screen.findByRole('alertdialog');
+    const submit = within(dialog).getByRole('button', { name: '참조 전달' }) as HTMLButtonElement;
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await complete(detailFailure);
+    const retry = await detailRetry(within(dialog));
+    expect(submit.disabled).toBe(true);
+    const replacement = { ...line, line: 2 };
+    investigation = { ...investigation, version: '2', evidence: [entry(replacement)] };
+    fireEvent.click(retry);
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(write.mock.calls[0]?.[0]).toMatchObject({ expectedVersion: '2', input: { refs: [replacement] } });
+  });
+
+  it('keeps the create investigation form and pauses create until retry succeeds (C11)', async () => {
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    await screen.findByRole('button', { name: /근거 위치 바구니 ·/ });
+    fireEvent.click(screen.getByRole('button', { name: '조사 만들기' }));
+    const dialog = await screen.findByRole('dialog', { name: '조사 만들기' });
+    const fields = ['조사 이름', 'Source 소유자', /파일 참조/] as const;
+    const values = ['새 조사', 'synthetic-ok', `source-b	${'b'.repeat(64)}`];
+    fields.forEach((label, index) => fireEvent.change(within(dialog).getByLabelText(label), { target: { value: values[index] } }));
+    const submit = within(dialog).getByRole('button', { name: '조사 만들기' }) as HTMLButtonElement;
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await complete(detailFailure);
+    const retry = await detailRetry(within(dialog));
+    fields.forEach((label, index) => expect(within(dialog).getByLabelText(label)).toHaveProperty('value', values[index]));
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(retry);
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(write.mock.calls[0]?.[0]).toMatchObject({ input: { title: '새 조사', sampleSet: set } });
+  });
+
+  it('keeps typed conditions and summary search and saves against the recovered version (C11)', async () => {
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    const search = await screen.findByPlaceholderText('요약 검색');
+    fireEvent.change(search, { target: { value: '검색어' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    await openFilters();
+    const filter = await screen.findByTestId('module');
+    fireEvent.change(filter, { target: { value: 'Parser' } });
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await complete(detailFailure);
+    const retry = await detailRetry();
+    expect(screen.getByPlaceholderText('요약 검색')).toHaveProperty('value', '검색어');
+    await openFilters();
+    expect(screen.getByTestId('module')).toHaveProperty('value', 'Parser');
+    fireEvent.click(screen.getByRole('button', { name: '적용' }));
+    await openFilters();
+    expect(screen.getByRole('button', { name: '조건 저장' })).toHaveProperty('disabled', true);
+    investigation = { ...investigation, version: '2' };
+    fireEvent.click(retry);
+    await openFilters();
+    const submit = screen.getByRole('button', { name: '조건 저장' });
+    await waitFor(() => expect(submit).toHaveProperty('disabled', false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(write.mock.calls[0]?.[0]).toMatchObject({ expectedVersion: '2', input: { filters: { module: 'Parser', text: '검색어' } } });
+  });
+
+  it('keeps unapplied edits when the successful retry returns different saved conditions (C11)', async () => {
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    const search = await screen.findByPlaceholderText('요약 검색');
+    fireEvent.change(search, { target: { value: '아직 적용하지 않은 검색어' } });
+    await openFilters();
+    fireEvent.change(await screen.findByTestId('module'), { target: { value: 'Parser' } });
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await complete(detailFailure);
+
+    investigation = { ...investigation, version: '2', filters: { event: 'start' } };
+    fireEvent.click(await detailRetry());
+    await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
+    expect(screen.getByPlaceholderText('요약 검색')).toHaveProperty('value', '아직 적용하지 않은 검색어');
+    await openFilters();
+    expect(screen.getByTestId('module')).toHaveProperty('value', 'Parser');
+    expect(screen.getByTestId('event')).toHaveProperty('value', 'start');
+  });
+
+  it.each(['add', 'remove'] as const)('blocks evidence %s during failure and uses the recovered investigation (C11)', async operation => {
+    const adding = operation === 'add';
+    if (!adding) investigation.evidence = [entry(line)];
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    const open = adding ? 'source-b:1 상세' : '근거 위치 바구니 · 1';
+    fireEvent.click(await screen.findByRole('button', { name: open }));
+    const name = adding ? '근거 위치 담기' : '빼기';
+    const control = await screen.findByRole('button', { name });
+    await waitFor(() => expect(control).toHaveProperty('disabled', false));
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await complete(detailFailure);
+    const retry = await detailRetry();
+    expect(control).toHaveProperty('disabled', true);
+    fireEvent.click(control);
+    expect(write).not.toHaveBeenCalled();
+    investigation = { ...investigation, version: '2' };
+    fireEvent.click(retry);
+    await waitFor(() => expect(control).toHaveProperty('disabled', false));
+    fireEvent.click(control);
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      action: adding ? 'logExplorer.evidenceAdd' : 'logExplorer.evidenceRemove', expectedVersion: '2',
+    })));
+  });
+
+  it('never restores a missing investigation when the next attempt fails transiently (C11)', async () => {
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    await screen.findByRole('button', { name: '근거 위치 바구니 · 0' });
+    const missing = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await missing(ok(null));
+    await screen.findByText('조사를 찾을 수 없습니다.');
+    const fail = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await fail(detailFailure);
+    await detailRetry();
+    expect(screen.queryByRole('button', { name: '근거 위치 바구니 · 0' })).toBeNull();
+    expect(screen.queryByText('조사를 다시 불러오면 저장할 수 있습니다.')).toBeNull();
+  });
+
+  it('keeps the export range and format during a failed detail re-read (C11)', async () => {
+    const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    onTestFinished(() => {
+      if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    await screen.findByRole('table', { name: '원본 이벤트 목록' });
+    fireEvent.click(screen.getByRole('button', { name: '더보기' }));
+    fireEvent.click(await screen.findByRole('button', { name: '현재 범위 내보내기…' }));
+    const dialog = await screen.findByRole('dialog', { name: '현재 범위 내보내기' });
+    fireEvent.change(within(dialog).getByLabelText('파일 순서 → 줄 번호 기준 첫 N행'), { target: { value: '321' } });
+    fireEvent.click(within(dialog).getByRole('combobox'));
+    fireEvent.click(await screen.findByRole('option', { name: 'JSONL' }));
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await complete(detailFailure);
+    fireEvent.click(await detailRetry(within(dialog)));
+    await waitFor(() => expect(within(dialog).queryByRole('button', { name: '다시 시도' })).toBeNull());
+    expect(within(dialog).getByLabelText('파일 순서 → 줄 번호 기준 첫 N행')).toHaveProperty('value', '321');
+    expect(within(dialog).getByRole('combobox').textContent).toContain('JSONL');
+  });
+
   it('uses the shared evidence capacity for basket counter and full-basket direct action block (C5)', async () => {
     investigation.evidence = Array.from({ length: 100 }, (_, i) => entry({ ...line, line: i + 2 }));
     mount();
@@ -1878,6 +2177,32 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
     expect(write.mock.calls[0]![0].input).toMatchObject({ target: { kind: 'knowledgeDraft', mode: 'append', draftId, draftExpectedVersion: '7' }, refs: refs.slice(0, 2) });
     expect(await screen.findByText('내 초안에 근거 위치 2개를 전달했습니다. 이미 있던 위치는 더해지지 않습니다.')).toBeTruthy();
   });
+  it('keeps the append target selected through a failed detail re-read (C11)', async () => {
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    fireEvent.click(await screen.findByRole('button', { name: /근거 위치 바구니 · / }));
+    fireEvent.keyDown(await screen.findByRole('button', { name: '넘기기' }), { key: 'Enter' });
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: '지식 초안' }), { key: 'Enter' });
+    const dialog = await screen.findByRole('dialog', { name: '지식 초안으로 넘기기' });
+    fireEvent.keyDown(within(dialog).getByRole('tab', { name: '내 초안에 덧붙이기' }), { key: 'Enter' });
+    const target = await within(dialog).findByRole('radio', { name: /내 초안/ });
+    fireEvent.click(target);
+    const submit = primary(dialog, true);
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await complete(detailFailure);
+    const retry = await detailRetry(within(dialog));
+    expect(target.getAttribute('aria-checked')).toBe('true');
+    expect(submit.disabled).toBe(true);
+    investigation = { ...investigation, version: '2' };
+    fireEvent.click(retry);
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      expectedVersion: '2', input: expect.objectContaining({ target: { kind: 'knowledgeDraft', mode: 'append', draftId, draftExpectedVersion: '7' } }),
+    })));
+  });
+
   it('requires owner, title and observation with the confirmed reason', async () => {
     const dialog = await open(); await within(dialog).findByText(/넘길 2/);
     expect(primary(dialog).disabled).toBe(true);

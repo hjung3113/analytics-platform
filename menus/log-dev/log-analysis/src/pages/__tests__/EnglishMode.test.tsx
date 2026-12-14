@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { computeAccessibleName, getRole } from 'dom-accessibility-api';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
@@ -265,6 +265,27 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     expect(await screen.findByText('Enter an investigation title.')).toBeTruthy();
     expect(screen.queryByText('조사 이름을 입력하세요.')).toBeNull();
     assertNoHangulInTextOrAccessibleNames();
+  });
+
+  it('shows the paused-save reason and detail retry in English (C11)', async () => {
+    mountEn();
+    fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 details' }));
+    const action = await screen.findByRole('button', { name: 'Write an observation about this line' }) as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    const base = read.getMockImplementation()!;
+    let finish: ((value: ApiResponse<unknown>) => void) | undefined;
+    read.mockImplementation((request, signal) => request.endpoint === 'logExplorer.investigationDetail'
+      ? new Promise(resolve => { finish = resolve; })
+      : base(request, signal));
+    onTestFinished(() => { read.mockImplementation(base); });
+    fireEvent.click(action);
+    const dialog = await screen.findByRole('dialog', { name: 'Hand off to knowledge draft' });
+    fireEvent.change(within(dialog).getByLabelText(/^Observation/), { target: { value: 'Observed delay' } });
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => finish!({ ...ok(null), outcome: 'error', recovery: { retryable: true } }));
+    expect(await within(dialog).findByText('Reload the investigation before saving.')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(within(dialog).getByLabelText(/^Observation/)).toHaveProperty('value', 'Observed delay');
   });
 
   it('shows the English draft-list guidance when closing after an unknown save (C8)', async () => {
