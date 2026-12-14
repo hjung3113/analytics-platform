@@ -294,7 +294,7 @@ Opt-in page density and embedded chart/table chrome follow [06 §12](docs/contra
 
 막대의 값 끝, 도넛 조각, 구간 띠와 범례 견본의 모서리는 각각 `CHART_MARKS.barRadius`, `donutRadius`, `timelineRadius`, `legendSwatchRadius`를 따른다. `timelineRowGapRatio`는 행 사이에만 적용한다. 막대 축 단위의 여백은 `barAxisNameTop`, 구간 미수신 문구의 여백과 행 높이는 `timelineGapLabelPadding`과 `timelineGapLabelRowHeight`를 쓴다. 값과 시각을 읽는 기준, 작은 마크의 반경 및 상태 기호는 [06 §16 마크 기본값](docs/contract/chart/16-02-mark-axis-grid-defaults.md)을 따른다.
 
-히트맵 칸은 축마다 `CHART_MARKS.heatmapGap`인 8px까지 띄우며 틈은 축 피치의 ¼(`heatmapGapPitchShare`)을 넘지 않는다. 둥근 모서리는 `heatmapRadius`를 따른다. `chart-selection-outline`과 `surface-card`는 칸 안쪽 상태·미확인 테두리 위에 선택선을 그려 구별한다. 수치 단계의 채움은 범례와 칸에 같은 토큰을 쓰고, 미확인 칸은 `chart-no-data-pattern`으로 구별한다. 크기별 선택·글자·끌기 규칙은 [06 §16 마크 기본값](docs/contract/chart/16-02-mark-axis-grid-defaults.md)을 따른다.
+히트맵 칸은 축마다 `CHART_MARKS.heatmapGap`인 8px까지 띄우며 틈은 축 피치의 ¼(`heatmapGapPitchShare`)을 넘지 않는다. 둥근 모서리는 `heatmapRadius`를 따른다. `chart-selection-outline`과 `surface-card`는 칸 안쪽 상태·미측정 테두리 위에 선택선을 그려 구별한다. 수치 단계의 채움은 범례와 칸에 같은 토큰을 쓰고, 미측정 칸은 `chart-no-data-pattern`으로 구별한다. 크기별 선택·글자·끌기 규칙은 [06 §16 마크 기본값](docs/contract/chart/16-02-mark-axis-grid-defaults.md)을 따른다.
 
 Top N으로 묶은 기타는 차트 맨 끝에 `chart-remainder`로 표시하고, 툴팁과 표에 묶인 범주 수를 표시한다.
 직교 축의 기준선과 기준 띠는 공통 `referenceMarks`로 선언한다. 기준 띠는 `text-secondary`를 옅게 채우고 라벨을 붙인다. 점선은 비교와 기준에 쓴다.

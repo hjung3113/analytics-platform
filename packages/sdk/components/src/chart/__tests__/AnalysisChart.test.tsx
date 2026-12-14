@@ -97,14 +97,14 @@ describe('AnalysisChart heatmap', () => {
     await screen.findByRole('img');
     const option = plot.option as { series: { data: { value: unknown[] }[] }[] };
     expect(option.series[0]?.data.map(d => d.value)).toEqual([[0, 0, 0], [1, 0, null]]);
-    expect(screen.getByText(/2칸 비어 있음/)).toHaveTextContent('1칸 미확인');
+    expect(screen.getByText(/2칸 비어 있음/)).toHaveTextContent('1칸 미측정');
     const section = screen.getByRole('region', { name: 'Chart' });
     expect(document.getElementById(section.getAttribute('aria-describedby')!)).toHaveTextContent('ea');
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(3);
     expect(rows[1]).toHaveTextContent('0');
-    expect(rows[2]).toHaveTextContent('미확인');
+    expect(rows[2]).toHaveTextContent('미측정');
   });
 });
 
@@ -164,7 +164,7 @@ it('uses dashed unknown markers and outline selection without changing ramp colo
   expect(itemAt(itemAt(option().series, 0)?.data, 1).itemStyle).toMatchObject({ color: readColorToken('chart-no-data'), borderWidth: 0 });
   expect(option().series.find(series => series.id === '__missingOutline')?.data).toEqual([[1, 0, 0]]);
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('09 · A: 0 ea');
-  expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('10 · A: 미확인');
+  expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('10 · A: 미측정');
   const color = itemAt(itemAt(option().series, 0)?.data, 0).itemStyle.color;
   brushPlot([0, 1]);
   act(() => plot.onEvents?.brushEnd?.({}, {} as never));
@@ -252,7 +252,7 @@ it('clears the ECharts brush areas as well as local selection on Reset and Conte
 });
 
 it.each<{ spec: ChartSpec; expected: string }>([
-  { spec: heat, expected: '# Chart · scopeId=MEM · from= · to= · unit=ea\r\nx,y,값 (ea)\r\n09,A,0\r\n10,A,미확인\r\n' },
+  { spec: heat, expected: '# Chart · scopeId=MEM · from= · to= · unit=ea\r\nx,y,값 (ea)\r\n09,A,0\r\n10,A,미측정\r\n' },
   { spec: { kind: 'donut', slices: [{ id: 'a', label: 'Alpha, One', value: 20 }, { id: 'b', label: 'Beta', value: 80 }], total: 200 }, expected: '# Chart · scopeId=MEM · from= · to= · unit=ea\r\n이름,값 (ea),%\r\n"Alpha, One",20,10\r\nBeta,80,40\r\n미분류,100,50\r\n' },
 ])('exports the table projection for $spec.kind as CSV', async ({ spec, expected }) => {
   const blobs: Blob[] = [];
@@ -291,7 +291,7 @@ it('uses English chart, table, unknown, aggregate and drill copy', async () => {
   mount({ ...heat, onCellClick: vi.fn() }); await screen.findByRole('img');
   fireEvent.click(screen.getByRole('button', { name: 'english' }));
   fireEvent.click(screen.getByRole('button', { name: 'Show as table' }));
-  expect(screen.getAllByText('Unknown')).toHaveLength(2);
+  expect(screen.getAllByText('Not measured')).toHaveLength(2);
   expect(screen.getByRole('button', { name: 'Reset' })).toBeTruthy();
   expect(screen.getByRole('region', { name: 'Selection summary' })).toHaveTextContent('No selection');
   expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(2);

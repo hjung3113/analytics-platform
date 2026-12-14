@@ -6,13 +6,23 @@ import { histogramData } from './histogram';
 import { seriesColors, unknownLabel } from './analysisChartShared';
 import { scatterData, boxPlotData, paretoData, type KindProjection } from './analysisChartKinds';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import type { ChartStatus } from './chartStatus';
-import type { ChartSpec, HeatmapCell } from './AnalysisChart';
+import { statusLabel, type ChartStatus } from './chartStatus';
+import type { ChartSpec, HeatmapCell, HeatmapSpec } from './AnalysisChart';
 import { categoryOtherBlocked, otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 
-export type ChartRow = { groupLabel?: string; status?: ChartStatus; categoryLabel?: string; key: string; label: string; value: number | null; x?: string; y?: string; share?: number; color?: ThemeColorToken; drill?: () => void; markSelectable?: boolean };
+export type ChartRow = { groupLabel?: string; status?: ChartStatus; reading?: HeatmapCell['reading']; categoryLabel?: string; key: string; label: string; value: number | null; x?: string; y?: string; share?: number; color?: ThemeColorToken; drill?: () => void; markSelectable?: boolean };
 export const cellKey = (x: string, y: string) => JSON.stringify([x, y]);
 export function chartDiagnostic(message: string) { if (process.env.NODE_ENV !== 'production') console.error(`AnalysisChart: ${message}`); }
+
+export const heatmapNullLabel = (spec: HeatmapSpec, lang: Lang) => spec.nullLabel ?? formatText(COMPONENTS_MESSAGES.chartHeatmapNotMeasured, lang);
+
+/** The reading adds facts beyond the category and the visible status, which keep their existing wording and glyph. */
+export function heatmapReadingDetail({ reading, status, categoryLabel }: ChartRow, { categoryShown = true } = {}): string | undefined {
+  if (!reading) return undefined;
+  const label = reading.label === status?.label || (categoryShown && reading.label === categoryLabel) ? undefined : reading.label;
+  const reason = reading.reason === status?.reason ? undefined : reading.reason;
+  return label ? statusLabel({ label, reason }) : reason;
+}
 
 export const chartColors = {
   seq0: 'chart-heat-seq-0', seq1: 'chart-heat-seq-1', seq2: 'chart-heat-seq-2', seq3: 'chart-heat-seq-3', seq4: 'chart-heat-seq-4',
@@ -50,10 +60,11 @@ export function chartData(spec: ChartSpec, lang: Lang, unit = ''): { cells: Heat
       seen.add(key); return true;
     });
     const categories = spec.categories === undefined ? undefined : new Map(spec.categories.map(category => [category.id, formatText(category.label, lang)]));
+    const nullLabel = heatmapNullLabel(spec, lang);
     return { cells, total: 0, rows: cells.map(c => {
       const categoryLabel = categories && ((c.category === undefined ? undefined : categories.get(c.category)) ?? unknownLabel(lang));
-      const label = [c.y, c.x, categoryLabel, c.value === null ? spec.nullLabel : undefined].filter(part => part !== undefined).join(' · ');
-      return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status ? { status: c.status } : {}), drill: c.actionable !== false && spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined, ...(c.markSelectable === false && { markSelectable: false }) };
+      const label = [c.y, c.x, categoryLabel, c.value === null ? nullLabel : undefined].filter(part => part !== undefined).join(' · ');
+      return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status && { status: c.status }), ...(c.reading && { reading: c.reading }), drill: c.actionable !== false && spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined, ...(c.markSelectable === false && { markSelectable: false }) };
     }) };
   }
   const seen = new Set<string>();

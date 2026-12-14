@@ -72,6 +72,12 @@ export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: Ht
   if (judgement?.status !== verdict) return undefined;
   return htmStatusView(judgement, lang) ?? { tone: 'neutral' as const, label: `${N.verdict[lang]}: ${htmStatusText(judgement, lang)}` };
 }
+
+export function heatmapVerdict(judgement: HtmJudgement, verdict: HtmStatus | null, lang: 'ko' | 'en'): Pick<HeatmapCell, 'category' | 'status' | 'reading'> {
+  const view = htmStatusView(judgement, lang);
+  return { category: judgement.status, status: verdictEmphasis(judgement, verdict, lang), reading: view && { label: view.label, reason: view.reason } };
+}
+
 export function heatmapValues(data: HwTimeMatrix, checks: Checks, motion: string | null, verdict: HtmStatus | null, lang: 'ko' | 'en'): HeatmapCell[] {
   const modules = new Set<string>();
   for (const [id, checked] of checks.motionsByModule) {
@@ -83,6 +89,6 @@ export function heatmapValues(data: HwTimeMatrix, checks: Checks, motion: string
     const value = motion ? cell.motions[motion]?.value ?? null : checkedSum(cell, checked);
     const judgedSet = motion ? [checkedHtmJudgement(cell.motions, motion)] : checked.map(id => checkedHtmJudgement(cell.motions, id));
     const judgement = rollUpHtm(value, judgedSet);
-    return { x: moduleId, y: equipmentId, value, category: judgement.status, status: verdictEmphasis(judgement, verdict, lang) };
+    return { x: moduleId, y: equipmentId, value, ...heatmapVerdict(judgement, verdict, lang) };
   });
 }

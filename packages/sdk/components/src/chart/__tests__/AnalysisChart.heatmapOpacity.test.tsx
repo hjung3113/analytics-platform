@@ -11,7 +11,7 @@ import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
 import type { EChartProps } from '../EChart';
 import { heatmapOutlineColors } from '../chartStatus';
 import { itemAt } from '../../itemAt';
-import { CHART_MARKS } from '../chartMarks';
+import { CHART_ECHARTS_THEME, CHART_MARKS } from '../chartMarks';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from '../heatmapCategories';
 import { heatmapCellRadius, heatmapMinCanvasHeight, heatmapSymbolSize } from '../analysisChartGeometry';
 import { heatmapSharedMeanings, heatmapStates, type HeatmapRenderedId, type HeatmapReachStep, type HeatmapSample } from '../heatmap.design';
@@ -332,6 +332,115 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
       expect(cellPaths).toHaveLength(values.length);
       for (const path of cellPaths) expect(path).not.toContain('fill-opacity="0.');
       expect(cellPaths.map(path => path.match(/fill="([^"]+)"/)?.[1])).toEqual(tokens.map(t => readColorToken(t)));
+    } finally {
+      chart.dispose();
+    }
+  });
+
+  const stableLabelScales = ['default', 'rest', 'scale-flat', 'scale-diverging', 'scale-diverging-reversed', 'scale-threshold', 'categorical'] as const;
+  const stableLabelCases = (['blue', 'violet'] as const).flatMap(theme => stableLabelScales.flatMap(id =>
+    (['marker', 'border'] as const).map(statusDisplay => ({ theme, id, statusDisplay }))));
+
+  it.each(stableLabelCases)('renders stable SVG value and glyph contrast for $theme/$id/$statusDisplay', async ({ theme, id, statusDisplay }) => {
+    if (theme === 'violet') {
+      document.documentElement.dataset.theme = 'violet';
+      document.documentElement.style.setProperty('--accent-primary-soft', '240 239 251');
+    }
+    const sample = heatmapStates[id === 'default' ? 'rest' : id].sample;
+    const sequentialValues = [-100, -60, -20, 30, 100];
+    const values = { default: sequentialValues, rest: sequentialValues, 'scale-flat': [30], 'scale-diverging': [-20, -10, 0, 10, 20],
+      'scale-diverging-reversed': [-20, -10, 0, 10, 20], 'scale-threshold': [0, 10, 20], categorical: [0, 10, 20, 30, 100, 101] }[id];
+    const scale: HeatmapSpec['scale'] = id === 'rest' ? { type: 'sequential', domain: [-100, 100] } : id === 'default' ? undefined : sample.spec.scale;
+    const verdicts = [{ tone: 'danger', label: 'High' }, { tone: 'warning', label: 'Low' }, { tone: 'neutral', label: 'Unjudgeable' }, undefined] as const;
+    const cells = [...values, null].map((value, index) => ({ x: `X${index}`, y: 'Row', value, category: sample.spec.categories?.[index]?.id, status: verdicts[index % verdicts.length] }));
+    mount({ ...sample.spec, scale, statusDisplay, cells, xLabels: cells.map(cell => cell.x), yLabels: ['Row'], selectedCell: { x: cells.at(-2)!.x, y: 'Row' } });
+    await screen.findByRole('img');
+    const { chart, svg } = renderSvg(plot.option as Record<string, unknown>, { symbolSize: [98, 80] }, 900);
+    try {
+      const rendered = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const text = [...rendered.querySelectorAll('text')];
+      const fills = [...rendered.querySelectorAll('path[ecmeta_series_index="0"]')];
+      expect(fills).toHaveLength(cells.length);
+      for (const [index, cell] of cells.entries()) {
+        const label = text.find(item => item.textContent === (cell.value === null ? '미측정' : `${cell.value} s`));
+        const bg = fills[index]?.getAttribute('fill');
+        expect(label, `visible value ${cell.value}`).toBeDefined();
+        expect(bg).toBeTruthy();
+        expect(label?.hasAttribute('fill-opacity')).toBe(false);
+        const fg = label?.getAttribute('fill');
+        expect(contrastRatio(fg!, bg!), `${cell.value} s: ${fg} vs ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
+      for (const glyph of ['■', '◆', '○']) {
+        const label = text.find(item => item.textContent === glyph);
+        const expected = statusDisplay === 'marker' && cells.some(cell => ({ danger: '■', warning: '◆', neutral: '○' })[cell.status?.tone ?? 'danger'] === glyph && cell.status);
+        if (!expected) expect(label).toBeUndefined();
+        else {
+          expect(label).toBeDefined();
+          const backing = label?.previousElementSibling?.getAttribute('fill');
+          expect(backing).toBeTruthy();
+          expect(contrastRatio(label!.getAttribute('fill')!, backing!)).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      expect(chart.getZr().animation.isFinished()).toBe(true);
+      const frame = (markup: string) => markup.replace(/-cls-\d+/g, '-cls');
+      expect(frame(chart.renderToSVGString())).toBe(frame(svg));
+    } finally {
+      chart.dispose();
+    }
+  });
+
+  it.each(['43 107 203', '119 119 119'])('uses readable value text on a resolved categorical fill of %s', async rgbChannels => {
+    document.documentElement.style.setProperty('--accent-primary-soft', rgbChannels);
+    mount({ kind: 'heatmap', xLabels: ['A'], yLabels: ['Row'],
+      categories: [{ id: 'info', label: { ko: '참고', en: 'Info' }, tone: 'info' }],
+      cells: [{ x: 'A', y: 'Row', value: 30, category: 'info' }] });
+    await screen.findByRole('img');
+    const { chart, svg } = renderSvg(plot.option as Record<string, unknown>, { symbolSize: [98, 80] });
+    try {
+      const rendered = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const label = [...rendered.querySelectorAll('text')].find(item => item.textContent === '30 s');
+      const fill = rendered.querySelector('path[ecmeta_series_index="0"]')?.getAttribute('fill');
+      expect(fill).toBe(`rgb(${rgbChannels.replaceAll(' ', ',')})`);
+      const backing = label?.previousElementSibling?.getAttribute('fill');
+      const effectiveFill = rgbChannels === '119 119 119' ? backing : fill;
+      expect(effectiveFill).toMatch(/^rgb\(/);
+      expect(contrastRatio(label!.getAttribute('fill')!, effectiveFill!)).toBeGreaterThanOrEqual(4.5);
+    } finally {
+      chart.dispose();
+    }
+  });
+
+  it.each(['blue', 'violet'])('keeps the mid-blue 30 s and darkest 100 s readable from rendered to finished in %s', async theme => {
+    if (theme === 'violet') document.documentElement.dataset.theme = 'violet';
+    const spec: HeatmapSpec = { kind: 'heatmap', xLabels: ['A', 'B'], yLabels: ['Row'], scale: { type: 'sequential', domain: [-100, 100] },
+      cells: [{ x: 'A', y: 'Row', value: 30 }, { x: 'B', y: 'Row', value: 100 }] };
+    mount(spec);
+    await screen.findByRole('img');
+    const node = document.createElement('div');
+    const chart = echarts.init(node, CHART_ECHARTS_THEME, { renderer: 'svg', width: 1440, height: 900 });
+    const frame = () => ['30 s', '100 s'].map((value, i) => {
+      const label = [...node.querySelectorAll('text')].find(el => el.textContent === value);
+      const fill = readColorToken(i === 0 ? 'chart-heat-seq-3' : 'chart-heat-seq-4');
+      const background = node.querySelector(`path[fill="${fill}"]`);
+      return { text: label?.getAttribute('fill'), fill: background?.getAttribute('fill'), opacity: label?.getAttribute('fill-opacity') };
+    });
+    try {
+      let first: ReturnType<typeof frame> | undefined;
+      chart.on('rendered', () => { first ??= frame(); });
+      const finished = new Promise<ReturnType<typeof frame>>(resolve => { chart.on('finished', () => resolve(frame())); });
+      const [series, ...helpers] = plot.option.series as Record<string, unknown>[];
+      chart.setOption({ ...plot.option, series: [{ ...series, symbolSize: [140, 80] }, ...helpers] });
+      const settled = await finished;
+      expect(first).toEqual(settled);
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      expect(frame()).toEqual(settled);
+      expect(chart.getZr().animation.isFinished()).toBe(true);
+      for (const pair of settled) {
+        expect(pair.text).toBeTruthy();
+        expect(pair.fill).toBeTruthy();
+        expect(pair.opacity).toBeNull();
+        expect(contrastRatio(pair.text!, pair.fill!)).toBeGreaterThanOrEqual(4.5);
+      }
     } finally {
       chart.dispose();
     }
@@ -729,9 +838,9 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
             outerInset: 0,
             style: { stroke: readColorToken('chart-no-data-pattern'), lineWidth: CHART_MARKS.heatmapUnknownWidth, lineDash: 'dashed' },
           });
-          expect(scatter.data[0]?.label.formatter()).toBe('미확인');
+          expect(scatter.data[0]?.label.formatter()).toBe('미측정');
           const tooltip = plot.option.tooltip as { formatter: (params: { dataIndex: number }) => string };
-          expect(tooltip.formatter({ dataIndex: 0 })).toContain('미확인');
+          expect(tooltip.formatter({ dataIndex: 0 })).toContain('미측정');
           break;
         }
         case 'verdict-marker': {
@@ -879,14 +988,14 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
         case 'cell-label-overflow': {
           expect(baseSpec.cells[0]?.value).toBeNull();
           const item = scatter.data[0]!;
-          expect(item.label.formatter()).toBe('미확인');
+          expect(item.label.formatter()).toBe('미측정');
           heatmapSizeByGrid.set(gridSpec!, [18, 40]);
           expect(item.label.formatter()).toBe('');
           expect(helpers.find(helper => helper.id === '__missingOutline')?.data).toEqual([[0, 0, 0]]);
           const tooltip = plot.option.tooltip as { formatter: (params: { dataIndex: number }) => string };
-          expect(tooltip.formatter({ dataIndex: 0 })).toContain('미확인');
+          expect(tooltip.formatter({ dataIndex: 0 })).toContain('미측정');
           heatmapSizeByGrid.set(gridSpec!, [42, 40]);
-          expect(item.label.formatter()).toBe('미확인');
+          expect(item.label.formatter()).toBe('미측정');
           break;
         }
         case 'ramp-narrow': {
@@ -1031,10 +1140,10 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
             expect(onActivate).toHaveBeenLastCalledWith(selectedX, 'SYN');
           };
           for (const step of steps) {
-            if (step.kind === 'update-value') checkSelection(initiallyUnknown ? '미확인' : '90 s');
+            if (step.kind === 'update-value') checkSelection(initiallyUnknown ? '미측정' : '90 s');
             applyStep(step);
           }
-          checkSelection(initiallyUnknown ? '90 s' : '미확인');
+          checkSelection(initiallyUnknown ? '90 s' : '미측정');
           expect(onActivate).toHaveBeenCalledTimes(2);
           break;
         }

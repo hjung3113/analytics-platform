@@ -356,7 +356,7 @@ export function heatmapSelectionOutlines(
   }];
 }
 export const statusKey = (status: ChartStatus) => JSON.stringify([status.tone, status.label]);
-export const statusLabel = (status: ChartStatus) => `${status.label}${status.reason ? ` · ${status.reason}` : ''}`;
+export const statusLabel = (status: Pick<ChartStatus, 'label' | 'reason'>) => `${status.label}${status.reason ? ` · ${status.reason}` : ''}`;
 export const statusText = (status: ChartStatus | undefined) => status ? `${statusGlyph(status)} ${statusLabel(status)}` : '';
 export function distinctStatuses(statuses: readonly (ChartStatus | undefined)[]): ChartStatus[] {
   const distinct = new Map<string, ChartStatus>();

@@ -17,7 +17,7 @@ import { downloadChartCsv } from './analysisChartCsv';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, useImageActionGate, type ChartExportActionsPolicy } from './ChartImageCopyButton';
 import { echartImageBlob } from './chartImageCopy';
 import { safeFileName } from '../table/download';
-import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, type ChartRow } from './analysisChartData';
+import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, heatmapNullLabel, heatmapReadingDetail, type ChartRow } from './analysisChartData';
 import { KindLegend } from './analysisChartKinds';
 import { heatmapMinCanvasHeight, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapSizeByGrid, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
@@ -29,7 +29,7 @@ import { HeatmapRamp } from './HeatmapRamp';
 import { heatmapRampScale } from './heatmapScale';
 import { ChartStatusLegend } from './ChartStatusLegend';
 import { ChartStatusText } from './ChartStatusText';
-import { chartColorContrast, distinctStatuses, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColor, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
+import { chartColorContrast, distinctStatuses, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColor, statusColorToken, statusLabel, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing } from './chartDrawing';
@@ -55,6 +55,7 @@ type TablePick =
 const TABLE_PICK_NONE: TablePick = { kind: 'none' };
 const TABLE_PICK_PENDING: TablePick = { kind: 'pending' };
 const TABLE_PICK_ONLY: TablePick = { kind: 'tableOnly' };
+const HEATMAP_TEXT_CONTRAST = 4.5;
 
 function isTablePickActive(pick: TablePick, onlySelected: ChartRow | undefined, canPrefer: boolean): boolean {
   if (!canPrefer || !onlySelected) return false;
@@ -89,6 +90,8 @@ function sameTablePick(a: TablePick, b: TablePick): boolean {
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
+  /** Localized judgment and optional reason for the tooltip, selection summary, accessible name and data table. */
+  reading?: Pick<ChartStatus, 'label' | 'reason'>;
   /** Set to false to disable Details and cell activation while keeping the cell selectable. */
   actionable?: boolean;
   /** Set to false for a placeholder that has no mark to share through markSelection. */
@@ -97,9 +100,9 @@ export type HeatmapCell = {
 export type HeatmapCategory = { id: string; label: Text; tone: Tone };
 export type HeatmapSpec = ChartReferenceOptions & {
   kind: 'heatmap';
-  /** Explicit axis order. Missing coordinates remain empty; null is an unknown cell. */
+  /** Explicit axis order. Missing coordinates remain empty; null is an unmeasured cell. */
   xLabels: string[]; yLabels: string[]; cells: HeatmapCell[];
-  /** Label for explicit null values. Defaults to the localized unknown value label. */
+  /** Label for explicit null values. Defaults to the localized Not measured label. */
   nullLabel?: string;
   /** Controlled plot outline and fallback action cell by axis label. Null clears it; `label` can replace the default summary label. */
   selectedCell?: { x: string; y: string; label?: string } | null;
@@ -459,8 +462,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
     }, commit);
   };
   const format = useCallback((v: number) => ('valueFormat' in spec ? spec.valueFormat?.(v) : undefined) ?? String(v), [spec]);
-  const unknown = (spec.kind === 'heatmap' ? spec.nullLabel : undefined) ?? unknownLabel(lang);
-  const valueText = useCallback((v: number | null) => v === null ? unknown : `${format(v)} ${p.unit}`, [unknown, format, p.unit]);
+  const nullLabel = spec.kind === 'heatmap' ? heatmapNullLabel(spec, lang) : unknownLabel(lang);
+  const valueText = useCallback((v: number | null) => v === null ? nullLabel : `${format(v)} ${p.unit}`, [nullLabel, format, p.unit]);
   // A held option can outlive the render that built its tooltip. Hover uses the latest formatter after commit.
   const liveTooltip = useRef<((params: unknown) => string) | null>(null);
   const scale = spec.kind === 'heatmap' && spec.categories === undefined ? spec.scale : undefined;
@@ -503,7 +506,6 @@ export function AnalysisChart(p: AnalysisChartProps) {
       const shade = ramp!.colorFor(value);
       return shade === undefined ? undefined : tone(shade);
     }
-    const fillColor = (cell: HeatmapCell) => categories ? tone(categoryTokens(cell).fill) : cellColor(cell.value);
     const heatmapSeries = () => {
       if (spec.kind !== 'heatmap') return [];
       const size = heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length);
@@ -516,14 +518,29 @@ export function AnalysisChart(p: AnalysisChartProps) {
       const valueLight = tone('text-on-accent');
       const labelFontSize = theme.referenceLine.label.fontSize;
       let labelFontFamily: string | undefined;
-      const textByFill = new Map<string, string>();
-      const labelColor = (fill: string) => {
-        let color = textByFill.get(fill);
-        if (color !== undefined) return color;
-        color = [foreground, valueLight, surface].reduce((best, candidate) =>
-          chartColorContrast(candidate, fill) > chartColorContrast(best, fill) ? candidate : best);
-        textByFill.set(fill, color);
-        return color;
+      const textByFill = new Map<string, { color: string; backgroundColor?: string }>();
+      const categoryText = new Map<ThemeColorToken, { color: string; backgroundColor?: string }>();
+      const labelPaint = (fill: string) => {
+        const cached = textByFill.get(fill);
+        if (cached) return cached;
+        let color = foreground;
+        let contrast = chartColorContrast(foreground, fill);
+        for (const candidate of [valueLight, surface]) {
+          const score = chartColorContrast(candidate, fill);
+          if (score > contrast) { color = candidate; contrast = score; }
+        }
+        const result = contrast >= HEATMAP_TEXT_CONTRAST ? { color } : { color: foreground, backgroundColor: surface };
+        textByFill.set(fill, result);
+        return result;
+      };
+      const categoryLabelPaint = ({ fill, text }: { fill: ThemeColorToken; text: ThemeColorToken }) => {
+        const cached = categoryText.get(fill);
+        if (cached) return cached;
+        const color = tone(text);
+        const background = tone(fill);
+        const result = chartColorContrast(color, background) >= HEATMAP_TEXT_CONTRAST ? { color } : labelPaint(background);
+        categoryText.set(fill, result);
+        return result;
       };
       const missingCells: (number | null)[][] = [];
       const statusCells: Parameters<typeof heatmapStatusOutlines>[0][number][] = [];
@@ -535,7 +552,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
         const x = xIndex.get(cell.x) ?? -1;
         const y = yIndex.get(cell.y) ?? -1;
         const value = [x, y, cell.value];
-        const fill = fillColor(cell);
+        const category = categories && categoryTokens(cell);
+        const fill = category ? tone(category.fill) : cellColor(cell.value);
         const status = cell.status;
         const statusPaint = status && fill !== undefined ? paint.status(status, fill) : undefined;
         if (status && fill !== undefined) statusCells.push({ value, status, fill, opacity: 1 });
@@ -576,7 +594,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
           label: {
             ...marker, show: true, position: 'inside', fontSize: labelFontSize, formatter,
             ...(marker && { rich: { ...marker.rich, statusGap: { height: CHART_MARKS.heatmapStatusLabelGap, lineHeight: CHART_MARKS.heatmapStatusLabelGap } } }),
-            color: categories ? tone(categoryTokens(cell).text) : labelColor(fill ?? surface),
+            ...(category ? categoryLabelPaint(category) : labelPaint(fill ?? surface)),
             textBorderWidth: 0,
           },
         };
@@ -590,8 +608,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
     };
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap' ? {
       tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
-        const c = cells[params.dataIndex];
-        return c && [`${c.x} · ${c.y}: ${valueText(c.value)}`, categories ? itemAt(rows, params.dataIndex).categoryLabel : undefined, c.status ? statusText(c.status) : undefined];
+        const row = rows[params.dataIndex];
+        return row && [`${row.x} · ${row.y}: ${valueText(row.value)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
       }),
       grid: { top: 16, bottom: 16, left: 16, right: 16, containLabel: true },
       xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true }, splitLine: theme.splitLine },
@@ -642,13 +660,15 @@ export function AnalysisChart(p: AnalysisChartProps) {
     measureGrid(chart.current);
   }, [option, instanceReady, measureGrid]);
   const summary = extended?.summary ?? (spec.kind === 'heatmap'
-    ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? unknown.toLowerCase(), unit: p.unit })
+    ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? nullLabel.toLowerCase(), unit: p.unit })
     : m('chartDonutSummary', { count: rows.length, total: format(total), unit: p.unit }));
   const controlledActionRows = controlledActionRow ? [controlledActionRow] : [];
   const actionRows = controlledCellSupplied ? controlledActionRows : selectedRows;
   const summaryRows = actionRows;
   const controlledLabel = controlledActionRow === controlledRow ? controlledCell?.label : undefined;
-  const summaryLabels = controlledLabel ?? summaryRows.map(row => row.label).join(', ');
+  const controlledNullLabel = controlledLabel !== undefined && summaryRows[0]?.value === null ? nullLabel : undefined;
+  const summaryLabels = controlledLabel === undefined ? summaryRows.map(row => row.label).join(', ')
+    : [controlledLabel, controlledNullLabel].filter(Boolean).join(' · ');
   let selectionSummary = summaryRows.length ? m(spec.kind === 'heatmap' ? 'chartHeatmapSelectionSummary' : 'chartSelectionSummary', { labels: summaryLabels, count: summaryRows.length }) : m('chartNoSelection');
   if ((spec.kind === 'scatter' || spec.kind === 'pareto') && active.length > 3) {
     const labels = selectedRows.slice(0, 3).map(row => row.label).join(', ');
@@ -688,14 +708,22 @@ export function AnalysisChart(p: AnalysisChartProps) {
     if (spec.kind === 'heatmap') spec.cellActivation?.onActivate(cell.x, cell.y);
   };
   const categorical = spec.kind === 'heatmap' && spec.categories !== undefined;
-  const headers = extended?.headers ?? (spec.kind === 'heatmap' ? ['x', 'y', m('chartHeaderValue'), ...(categorical ? [m('chartHeaderCategory')] : []), ...(hasStatuses ? [m('chartHeaderStatus')] : [])] : [m('chartHeaderName'), m('chartHeaderValue'), '%']);
-  const tableValues = extended?.tableValues ?? rows.map(row => spec.kind === 'heatmap' ? [row.x!, row.y!, valueText(row.value), ...(categorical ? [row.categoryLabel!] : []), ...(hasStatuses ? [statusText(row.status)] : [])] : [row.groupLabel ?? row.label, valueText(row.value), percent(row.share ?? 0)]);
+  const showHeatmapStatusColumn = hasStatuses || cells.some(cell => cell.reading !== undefined);
+  const headers = extended?.headers ?? (spec.kind === 'heatmap' ? ['x', 'y', m('chartHeaderValue'), ...(categorical ? [m('chartHeaderCategory')] : []), ...(showHeatmapStatusColumn ? [m('chartHeaderStatus')] : [])] : [m('chartHeaderName'), m('chartHeaderValue'), '%']);
+  const tableValues = extended?.tableValues ?? rows.map(row => spec.kind === 'heatmap' ? [row.x!, row.y!, valueText(row.value), ...(categorical ? [row.categoryLabel!] : []), ...(showHeatmapStatusColumn ? [[statusText(row.status), heatmapReadingDetail(row)].filter(Boolean).join(' · ')] : [])] : [row.groupLabel ?? row.label, valueText(row.value), percent(row.share ?? 0)]);
+  const tableSelectionLabel = (row: ChartRow) => {
+    if (!row.reading) return row.label;
+    const value = row.value === null ? undefined : valueText(row.value);
+    const status = row.status?.label === row.categoryLabel ? row.status?.reason : row.status && statusLabel(row.status);
+    return [row.label, value, status, heatmapReadingDetail(row)].filter(Boolean).join(' · ');
+  };
   const numericColumns = extended?.numericColumns ?? (spec.kind === 'donut' ? [1, 2] : []);
   // #3655: short columns stay on one line; columns of unbounded free text (outlier list, status reason) wrap so they do not widen the table.
-  const wrapColumns = extended?.wrapColumns ?? (spec.kind === 'heatmap' && hasStatuses ? [headers.length - 1] : []);
+  const wrapColumns = extended?.wrapColumns ?? (spec.kind === 'heatmap' && showHeatmapStatusColumn ? [headers.length - 1] : []);
   function exportCsv() {
-    const csvHeaders = extended?.csvHeaders ?? [...headers.map((header, i) => i === (spec.kind === 'heatmap' ? 2 : 1) ? `${header} (${p.unit})` : header), ...(hasStatuses ? [m('chartHeaderReason')] : [])];
-    const csvValues = extended?.csvValues ?? rows.map(row => spec.kind === 'heatmap' ? [row.x!, row.y!, row.value ?? unknown, ...(categorical ? [row.categoryLabel!] : []), ...(hasStatuses ? [row.status?.label ?? '', row.status?.reason ?? ''] : [])] : [row.groupLabel ?? row.label, row.value ?? unknown, row.share ?? 0]);
+    const exportHeaders = showHeatmapStatusColumn && !hasStatuses ? headers.slice(0, -1) : headers;
+    const csvHeaders = extended?.csvHeaders ?? [...exportHeaders.map((header, i) => i === (spec.kind === 'heatmap' ? 2 : 1) ? `${header} (${p.unit})` : header), ...(hasStatuses ? [m('chartHeaderReason')] : [])];
+    const csvValues = extended?.csvValues ?? rows.map(row => spec.kind === 'heatmap' ? [row.x!, row.y!, row.value ?? nullLabel, ...(categorical ? [row.categoryLabel!] : []), ...(hasStatuses ? [row.status?.label ?? '', row.status?.reason ?? ''] : [])] : [row.groupLabel ?? row.label, row.value ?? nullLabel, row.share ?? 0]);
     try { downloadChartCsv({ ...p, context: global ?? {} }, csvHeaders, csvValues); } catch {
       exportGate.say(m('chartExportCsvFailed', { chartId: p.chartId }), 'warning');
       return;
@@ -716,7 +744,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
           const shade = thresholdColors[i];
           return <span key={i} className="flex items-center gap-1"><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
         })}</div> : <HeatmapRamp scale={ramp!} unit={p.unit} format={format} pivot={pivotLabel} />)}
-        <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{unknown}</span>
+        <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>
         {hasStatuses && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={statusLegend} /></div>}
       </div>}
       {extended && <KindLegend compact={compact} items={extended.legend} label={m('chartLegend')} />}
@@ -730,7 +758,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
           <Swatch color={shade === undefined ? undefined : token(shade)} fixed /><ChartLegendLabel name={label} />
         </span>;
       }) : <HeatmapRamp scale={ramp!} unit={p.unit} format={format} pivot={pivotLabel} inline />)}
-      <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={unknown} /></span>
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>
       <ChartStatusLegend statuses={statusLegend} singleLine />
     </>}
     {extended && <KindLegend compact singleLine items={extended.legend} />}
@@ -938,7 +966,15 @@ export function AnalysisChart(p: AnalysisChartProps) {
       {topN && expanded && <ChartGestureHint compact={compactChrome} point={rows.length > 0} additive={!singleSelect} drill={canDrill} />}
       {selectionEnabled && !followingEmptyChart && <section onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
         {selectionSummary}
-        {hasStatuses && summaryRows.map(row => row.status && <p key={row.key}>{row.label}: <ChartStatusText status={row.status} color={summaryStatusColors.get(row.status.tone)} /></p>)}
+        {showHeatmapStatusColumn && summaryRows.map(row => {
+          if (!row.status && !row.reading) return null;
+          const label = row.reading && summaryRows.length === 1 ? undefined : row.label;
+          const value = row.reading && row.value !== null ? valueText(row.value) : undefined;
+          const caption = [label, value].filter(Boolean).join(' · ');
+          const detail = heatmapReadingDetail(row, { categoryShown: controlledLabel === undefined });
+          if (!caption && !row.status && !detail) return null;
+          return <p key={row.key}>{caption}{row.status && <>{caption && ': '}<ChartStatusText status={row.status} color={summaryStatusColors.get(row.status.tone)} /></>}{detail && <>{(caption || row.status) && ' · '}{detail}</>}</p>;
+        })}
         {spec.kind === 'heatmap' && spec.cellActivation && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartActivatePoint') : undefined} title={compactChrome ? m('chartActivatePoint') : undefined} disabled={brushMode || !selectedCell || selectedCell.actionable === false} onClick={() => { if (!brushMode && selectedCell) spec.cellActivation?.onActivate(selectedCell.x, selectedCell.y); }}>{compactChrome ? <Play className="size-3.5" aria-hidden /> : m('chartActivatePoint')}</Button>}
         {(selectedActionRow?.drill || showDisabledHeatmapDetails) && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartDetails') : undefined} title={compactChrome ? m('chartDetails') : undefined} disabled={!selectedActionRow?.drill} onClick={selectedActionRow?.drill}>{compactChrome ? <ExternalLink className="size-3.5" aria-hidden /> : m('chartDetails')}</Button>}
       </section>}
@@ -946,7 +982,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       {table && <div className="overflow-auto px-4 py-2"><table tabIndex={spec.kind === 'histogram' ? 0 : undefined} className="t-body w-full"><caption className="t-caption">{p.title} · {p.unit}</caption>
         <thead className="bg-surface-sunken"><tr>{(selectionEnabled ? [...headers, m('chartSelect')] : headers).map((h, i) => <th key={h} scope="col" className={cn('t-table-header', !wrapColumns.includes(i) && 'whitespace-nowrap', 'px-3', numericColumns.includes(i) && 'text-right')}>{h}</th>)}</tr></thead>
         <tbody>{rows.map((row, i) => <tr key={row.key}>{itemAt(tableValues, i).map((value, j) => <td key={j} className={cn(!wrapColumns.includes(j) && 'whitespace-nowrap', 'px-3', numericColumns.includes(j) && 'text-right tabular-nums')}>{value}</td>)}{selectionEnabled && <td className="whitespace-nowrap px-3"><div className="flex items-center gap-1">
-          {keySet.has(row.key) && <Checkbox aria-label={m('chartSelectItem', { label: row.label })} checked={activeSet.has(row.key)}
+          {keySet.has(row.key) && <Checkbox aria-label={m('chartSelectItem', { label: tableSelectionLabel(row) })} checked={activeSet.has(row.key)}
             disabled={!markKeys.has(row.key)} onCheckedChange={() => toggle(row.key, 'table')} />}
           {row.drill && <Button size="toolbar" variant="ghost" onClick={row.drill}>{m('chartDetails')}</Button>}
         </div></td>}</tr>)}</tbody>
