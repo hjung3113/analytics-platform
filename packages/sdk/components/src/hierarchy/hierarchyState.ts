@@ -137,6 +137,7 @@ export class HierarchyNavState {
         if (!source.searchNodes) throw new TypeError('Hierarchy navigation search requires a search source');
         result = await source.searchNodes({ query, cursor, limit: size, signal });
       }
+      signal.throwIfAborted();
       checkHierarchyPageShape(result, { limit: size, cursor });
       return mergeHierarchyChain({ previous: more ? old?.value : undefined, result, cursor, seen: this.cursors.get(key) ?? new Set(), dedupe: true });
     }, value => {
@@ -170,14 +171,16 @@ export class HierarchyNavState {
     // Search can reach a descendant even when its intermediate tree pages have never opened.
     // Collect those edges before dropping any of the evidence that identifies the branch.
     const children = new Map<string, Set<string>>();
+    const roots = new Set(cachedPages[childrenKey(null)]?.value?.nodes.map(node => node.id));
     const connect = (parent: string | null | undefined, id: string) => {
+      if (parent === null) roots.add(id);
       if (parent == null) return;
       const known = children.get(parent);
       if (known) known.add(id);
       else children.set(parent, new Set([id]));
     };
     const connectPath = (nodes: HierarchyNode[], leaf?: string) => {
-      let parent: string | undefined;
+      let parent: string | null = null;
       for (const node of nodes) {
         connect(parent, node.id);
         parent = node.id;
@@ -201,6 +204,20 @@ export class HierarchyNavState {
     }
     descendants.delete(parentId);
 
+    // Keep search hits reachable from the root without entering the refused child list.
+    const outside = new Set<string>();
+    if (searchPages.some(([, load]) => load.value?.nodes.length)) {
+      const confirm = (id: string) => {
+        if (!descendants.has(id)) outside.add(id);
+      };
+      roots.forEach(confirm);
+      for (const id of outside) {
+        if (id === parentId) continue;
+        cachedPages[childrenKey(id)]?.value?.nodes.forEach(node => confirm(node.id));
+        children.get(id)?.forEach(confirm);
+      }
+    }
+
     const discard = (requestKey: string) => {
       this.requests.get(requestKey)?.abort();
       this.requests.delete(requestKey);
@@ -217,9 +234,14 @@ export class HierarchyNavState {
       discard(ancestorKey(id));
     }
     for (const [search, load] of searchPages) {
-      const nodes = load.value?.nodes.filter(node => !descendants.has(node.id));
-      // An in-flight search can still return a descendant that was absent from the old page.
-      if (!this.requests.has(search) && nodes?.length === load.value?.nodes.length) continue;
+      if (!load.value && !this.requests.has(search)) continue;
+      const nodes = load.value?.nodes.filter(node => {
+        if (outside.has(node.id)) return true;
+        delete ancestors[node.id];
+        discard(ancestorKey(node.id));
+        return false;
+      });
+      // Retire the entire search cursor chain, including unseen results.
       discard(search);
       if (nodes?.length) pages[search] = { status: 'loading', stale: true, value: { nodes } };
       else delete pages[search];

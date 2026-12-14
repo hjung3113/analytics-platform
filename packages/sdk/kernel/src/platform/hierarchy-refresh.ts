@@ -12,6 +12,7 @@ export type HierarchyRefresh =
 
 export function createHierarchyRefresh() {
   const listeners = new Set<(event: HierarchyRefresh) => void>();
+  const markers = new WeakMap<object, object>();
   const reported = new WeakSet<object>();
   const publish = (event: HierarchyRefresh) => listeners.forEach(listener => listener(event));
   return {
@@ -20,9 +21,17 @@ export function createHierarchyRefresh() {
       return () => { listeners.delete(listener); };
     },
     publish,
-    refuse(menuId: string, answer: object) {
-      if (reported.has(answer)) return;
-      reported.add(answer);
+    refusalMarker(answer: object) {
+      const existing = markers.get(answer);
+      if (existing) return existing;
+      // The marker stays valid across observers without owning the accepted answer.
+      const marker = Object.freeze({});
+      markers.set(answer, marker);
+      return marker;
+    },
+    refuse(menuId: string, marker: object) {
+      if (reported.has(marker)) return;
+      reported.add(marker);
       publish({ reason: 'screen-refusal', menuId });
     },
   };
@@ -71,21 +80,22 @@ export function useScreenRefusalPending(response: ApiResponse<unknown> | null, a
   // The HTTP read adapter represents a missing resource as an error envelope.
   const refused = response?.outcome === 'forbidden'
     || (response?.outcome === 'error' && (response.message === 'http_404' || response.message === 'not_found'));
-  const pending = !!menuId && !!answer && refused && published !== answer;
+  const marker = menuId && answer && refused ? channel.refusalMarker(answer) : null;
+  const pending = marker !== null && published !== marker;
   useLayoutEffect(() => {
-    if (!pending || !menuId || !answer) return;
+    if (!pending || !menuId || !marker) return;
     let committed = true;
     const publish = () => {
       if (!committed || !isCurrentGeneration()) return false;
       // Release the notice after the sidebar subscriber has withheld its snapshot.
-      channel.refuse(menuId, answer);
-      setPublished(answer);
+      channel.refuse(menuId, marker);
+      setPublished(marker);
       return true;
     };
     // On visibility reactivation, the Provider's layout setup can follow the reader's.
     if (!publish()) queueMicrotask(publish);
     return () => { committed = false; };
-  }, [channel, menuId, isCurrentGeneration, answer, pending]);
+  }, [channel, menuId, isCurrentGeneration, marker, pending]);
   return pending;
 }
 

@@ -442,6 +442,39 @@ describe.each(refusedScreenReads)('accepted screen refusal ($code)', ({ result, 
   });
 });
 
+it('the next accepted refusal gates its first notice after an intervening success', async () => {
+  const host = mount();
+  await ready(host);
+  host.setPage({ stage: 'alpha' });
+  await reply(await readAt(() => host.screenReads(modelRead), 1), response(null, 'forbidden'));
+  expect(within(screen.getByTestId('log-models')).getByText(deniedTitle)).toBeVisible();
+  await reply(await replacedRoot(host, 1), response(page(rootNode(newName))));
+  expect(names(newName)).toBeVisible();
+
+  host.setPage({ stage: 'beta' });
+  await reply(await readAt(() => host.screenReads(modelRead), 2), emptyScreen);
+  expect(within(screen.getByTestId('log-models')).queryByText(deniedTitle)).toBeNull();
+  host.setPage({ stage: 'completed' });
+  const stale = await readAt(() => host.screenReads(modelRead), 3);
+  host.setPage({ stage: 'cancelled' });
+  const current = await readAt(() => host.screenReads(modelRead), 4);
+  await reply(stale, response(null, 'forbidden'));
+  expect(host.hierarchyReads()).toHaveLength(2);
+  expect(names(newName)).toBeVisible();
+
+  const refusalCommits: boolean[] = [];
+  await host.observeCommits(() => {
+    const menu = screen.queryByTestId('log-models');
+    if (menu && within(menu).queryByText(deniedTitle)) {
+      refusalCommits.push(sidebarGroup()?.textContent?.includes(newName) ?? false);
+    }
+  }, () => reply(current, response(null, 'forbidden')));
+  expect(within(screen.getByTestId('log-models')).getByText(deniedTitle)).toBeVisible();
+  expect(refusalCommits[0]).toBe(false);
+  await replacedRoot(host, 2);
+  expect(host.hierarchyReads()).toHaveLength(3);
+});
+
 it('Start Board Retry re-reads its preview without refreshing the hierarchy', async () => {
   const host = mount();
   await ready(host);
@@ -1209,6 +1242,46 @@ it('a branch refusal drops affected cached search names before a fresh search an
   expect(names(branchName)).toBeNull();
   await reply(freshSearch, response(page()));
   expect(await tree().findByText(emptyTitle)).toBeVisible();
+});
+
+it('a current search can restore an unresolved name after branch refusal', async () => {
+  const host = mount();
+  await ready(host);
+  const model = { ...processNode('Fixture unopened model'), id: 'opaque-model', hasChildren: true };
+  const hit = { ...processNode('Fixture nested software'), id: 'opaque-software', parentId: model.id, kind: 'software' };
+  fireEvent.click(tree().getByRole('button', { name: `${oldName} 펼치기` }));
+  await reply(await matching(host, 0, branchKey), response(page(processNode(branchName))));
+  fireEvent.change(search(), { target: { value: 'process' } });
+  await reply(await matching(host, 0, searchKey), response({ ...page(hit, otherNode), nextCursor: 'old-cursor' }));
+  const staleAncestors = await matching(host, 0, { op: 'ancestors', nodeId: hit.id });
+  await reply(await matching(host, 0, { op: 'ancestors', nodeId: otherNode.id }), response([]));
+  expect(names(hit.label)).toBeVisible();
+  fireEvent.click(tree().getByRole('button', { name: '더 불러오기' }));
+  const staleSearch = await matching(host, 0, { ...searchKey, cursor: 'old-cursor' });
+  fireEvent.change(search(), { target: { value: '' } });
+  expect(await tree().findByRole('link', { name: branchName })).toBeVisible();
+  expect(staleAncestors.signal?.aborted).toBe(true);
+  expect(staleSearch.signal?.aborted).toBe(true);
+
+  const from = host.hierarchyReads().length;
+  await deliver(host, 'related write');
+  await reply(await matching(host, from, rootKey), response(page(rootNode(oldName), otherNode)));
+  await reply(await matching(host, from, branchKey), response({ failure: 'deleted' }));
+  expect(await tree().findByText('삭제되었거나 이동된 항목입니다.')).toBeVisible();
+  fireEvent.change(search(), { target: { value: 'process' } });
+  const current = await matching(host, from, searchKey);
+  expect(current.query.params.cursor).toBeUndefined();
+  expect(search()).toHaveValue('process');
+  expect(names(departedName)).toBeVisible();
+  expect.soft(names(hit.label)).toBeNull();
+  await reply(staleAncestors, response([rootNode(oldName), processNode(branchName), model]));
+  await reply(staleSearch, response(page({ ...hit, label: lateName })));
+  expect.soft(names(hit.label)).toBeNull();
+  expect(names(lateName)).toBeNull();
+  expect(tree().queryByRole('button', { name: '더 불러오기' })).toBeNull();
+  await reply(current, response(page({ ...hit, parentId: otherNode.id }, otherNode)));
+  expect(await tree().findByRole('link', { name: hit.label })).toBeVisible();
+  expect(search()).toHaveValue('process');
 });
 
 it.each([
