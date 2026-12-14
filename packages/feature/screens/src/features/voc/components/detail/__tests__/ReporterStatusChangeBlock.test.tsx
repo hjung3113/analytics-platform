@@ -301,4 +301,21 @@ describe('ReporterStatusChangeBlock', () => {
     // 변경 예정 chip appears when staged (nextStatus !== voc.reporter_facing_status) and no gate
     expect(screen.getByText('변경 예정')).toBeInTheDocument();
   });
+
+  it('keeps the status list within the height the viewport offers, so its last reason stays reachable', async () => {
+    render(
+      <ReporterStatusChangeBlock
+        voc={BASE_VOC}
+        nextStatus="reviewing"
+        onChangeStatus={vi.fn()}
+        draftDoc={null}
+        owner={OWNER}
+      />,
+    );
+    fireEvent.click(screen.getByRole('combobox'));
+    // jsdom has no layout: pin the cap on Radix's available height.
+    expect(await screen.findByRole('listbox')).toHaveClass(
+      'max-h-[min(24rem,var(--radix-select-content-available-height))]',
+    );
+  });
 });

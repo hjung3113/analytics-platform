@@ -1350,6 +1350,32 @@ describe('SurveyResultsSummary', () => {
     );
   });
 
+  it('keeps the full note on a Discovery survey that only shows the Finding actions card', () => {
+    render(
+      <SurveyResultsSummary
+        survey={{ ...survey, type: 'discovery' }}
+        results={{
+          ...results,
+          personal_response_access: 'requestable',
+          next_actions: [
+            {
+              id: 'create_finding',
+              intent: 'open_finding_draft',
+              availability: 'blocked_requestable',
+              requestable_permission: { permission: 'finding.manage', managed_system_id: ids.system },
+            },
+          ],
+        }}
+        followUpRead={null}
+      />,
+    );
+
+    expect(screen.queryByTestId('outcome-follow-up-callout')).toBeNull();
+    expect(screen.getByTestId('survey-personal-access-callout')).toHaveTextContent(
+      '개별 응답 열람은 관리자도 별도의 개인 응답 조회 권한이 필요합니다.',
+    );
+  });
+
   it.each([
     ['ko', '개인 응답 조회 권한 요청', 'Finding 관리 권한 요청'],
     ['en', 'Request permission to view individual responses', 'Request permission to manage Findings'],

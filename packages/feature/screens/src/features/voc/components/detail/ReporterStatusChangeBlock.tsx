@@ -192,9 +192,10 @@ export function ReporterStatusChangeBlock({
             </SelectValue>
           </SelectTrigger>
           <SelectContent
-            collisionBoundary={statusBlock}
-            sticky="always"
-            className="min-w-0 max-w-(--radix-select-content-available-width) whitespace-normal wrap-anywhere"
+            // Width follows the status block. Height follows the viewport: a collision boundary on
+            // the block would also bound the height and push the last options off screen.
+            style={{ '--status-block-width': `${statusBlock?.clientWidth ?? 0}px` } as React.CSSProperties}
+            className="max-h-[min(24rem,var(--radix-select-content-available-height))] max-w-(--status-block-width) min-w-0 whitespace-normal wrap-anywhere"
           >
             {selectableStatuses.map((status) => (
               <SelectItem key={status} value={status}>
