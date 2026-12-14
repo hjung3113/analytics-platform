@@ -29,6 +29,8 @@ describe('action Scope before transaction/replay', () => {
     const transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({ execute: async () => undefined }));
     const engine = createMenuActionEngine({ db: { transaction } as never,
       registry: createMenuDispatchRegistry([{ actions: [declaration] }], { scopeResolver: resolver }),
+      currentActor: async (_tx, a) => a,
+      tokenIsActive: async () => true,
     });
     const signal = new AbortController().signal;
     expect(await engine.run(actor, body(scopeId), 'cid', signal)).toMatchObject({ outcome: 'forbidden', data: null });
@@ -49,6 +51,8 @@ describe('action Scope before transaction/replay', () => {
     const db = { transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(tx) };
     const engine = createMenuActionEngine({ db: db as never,
       registry: createMenuDispatchRegistry([{ actions: [declaration] }], { scopeResolver: { resolve: async () => scopes } }),
+      currentActor: async (_tx, a) => a,
+      tokenIsActive: async () => true,
     });
     for (const scopeId of ['MEM', 'FDRY']) {
       expect(await engine.run(actor, { ...body(scopeId), expectedVersion: '1' }, 'cid')).toMatchObject({ outcome: 'ok' });
@@ -66,6 +70,8 @@ describe('action Scope before transaction/replay', () => {
     const db = { transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(tx) };
     const engine = createMenuActionEngine({ db: db as never,
       registry: createMenuDispatchRegistry([{ actions: [declaration] }], { scopeResolver: resolver }),
+      currentActor: async (_tx, a) => a,
+      tokenIsActive: async () => true,
     });
     expect(await engine.run(actor, body('MEM'), 'cid')).toMatchObject({ outcome: 'ok' });
     expect(handle).toHaveBeenCalledWith(tx, actor, {}, { correlationId: 'cid', idempotencyKey: expect.any(String), scopeId: 'MEM', scopes: grants });

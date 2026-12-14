@@ -78,7 +78,6 @@ export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>):
       invalidates: [ITEM_ACTIVITY_ID],
     },
     authorize,
-    authorizeAtCommit: authorize,
     validate,
     async handle(tx, actor, input) {
       const { id, references, ...comment } = parseComment(input);

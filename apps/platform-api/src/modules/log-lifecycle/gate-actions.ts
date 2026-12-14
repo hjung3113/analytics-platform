@@ -90,7 +90,6 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
       invalidates: [...INVALIDATES, 'logLifecycle.roundWorkspace'],
     },
     authorize,
-    authorizeAtCommit: authorize,
     validate: (input) => validateGateInput(input),
     /** The project's row version, read under the project row lock (the Round names the project). `null` = the Round is unknown here. */
     async currentVersion(tx, actor, input) {

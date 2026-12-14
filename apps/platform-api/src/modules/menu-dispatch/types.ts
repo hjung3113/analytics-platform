@@ -177,8 +177,11 @@ export interface MenuActionDeclaration<T = unknown> {
   /** Pure declaration of objects named by the request and receipt data, in judgment order. */
   replayTargets(input: Record<string, unknown>, receipt: unknown): readonly ReplayTarget[];
   /**
-   * Judged before replay, and again on the transaction after the idempotency lock. `input` is the raw request input (not yet
-   * validated: read it defensively) for a right that depends on it, e.g. the receiver of a handoff, so a cached replay is judged too.
+   * Judged before replay, again on the transaction after the idempotency lock, after step 7's version read with the re-read
+   * actor, and as the final pre-commit and matched-replay authority check when `authorizeAtCommit` is absent (#4174).
+   * `input` is the raw request input (not yet validated: read it defensively) for a right that depends on it, e.g. the receiver
+   * of a handoff, so a cached replay is judged too. Because the engine also calls `authorize` after `handle`, `authorize` must
+   * not read state that the action itself changes; otherwise declare `authorizeAtCommit`.
    * After shape and key checks, an action may opt in to concealing a viewer-bound target by throwing
    * `MenuActionNotFoundError` before checking permission. This returns `not_found` before Scope resolution.
    * The same refusal applies after the lock wait. Other actions follow permission then Scope then replay.
@@ -198,10 +201,12 @@ export interface MenuActionDeclaration<T = unknown> {
     ctx: ActionHandlerContext,
   ): Promise<TypedActionHandlerResult<T>>;
   /**
-   * Pre-commit judgment (#3431). When declared, the engine calls it as the LAST statement of the write transaction: after `handle`,
-   * its audit rows and the idempotency record. `actor` is re-read from the database on `tx`. `false` answers `forbidden`; a throw of
+   * Optional override for the final pre-commit and matched-replay judgment (#3431, #4174). Declare only when the right after the
+   * write differs from `authorize` (for example when `authorize` reads state the action itself changes, performs target visibility
+   * checks already judged under locks, or returns a distinct refusal). Every action gets the pre-commit judgment as the LAST
+   * statement of its write transaction (after `handle`, its audit rows and the idempotency record) and on matched replay: token
+   * active → actor re-read on `tx` → `authorizeAtCommit ?? authorize`. `false` answers `forbidden`; a throw of
    * `MenuActionInvalidError` / `MenuActionForbiddenError` answers as it does from `handle`. Either way the transaction rolls back.
-   * A matched replay uses this hook (or `authorize` when absent) with refreshed token and actor state, after judging targets.
    * It states the action's full right as it must hold AFTER the write, so it must not read state the action itself changes.
    */
   authorizeAtCommit?(actor: PlatformActor, tx: Tx, input: Record<string, unknown>): Promise<boolean>;

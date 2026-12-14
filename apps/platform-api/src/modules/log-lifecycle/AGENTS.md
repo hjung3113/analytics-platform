@@ -15,7 +15,7 @@ Quoted sections are in the API contract.
 - **LLC-06** · `apps/platform-api/src/modules/log-lifecycle` · Commit row changes, project events and body-free audit together using the shared audit schema. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/log-lifecycle.integration.test.ts`
 - **LLC-07** · `apps/platform-api/src/modules/log-lifecycle/round-actions.ts` · For manual Round evidence, see “Manual validation attachment”. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/round-evidence.integration.test.ts`
 - **LLC-08** · `apps/platform-api/src/modules/log-lifecycle/round-actions.ts` · For evidence Entity Links, see “Manual validation attachment”. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/round-evidence.integration.test.ts`
-- **LLC-12** · `apps/platform-api/src/modules/log-lifecycle` · Set `authorizeAtCommit` on lifecycle actions, dataset suite run and explorer handoff; keep dispatcher hook order. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/final-judgment.test.ts`
+- **LLC-12** · `apps/platform-api/src/modules/log-lifecycle` · Keep `authorizeAtCommit` only where post-write differs from `authorize`; dispatcher runs `authorizeAtCommit ?? authorize`. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/final-judgment.test.ts`
 - **LLC-14** · `apps/platform-api/src/modules/log-lifecycle` · Apply “Request visibility and validation” to Lifecycle access and inputs. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/log-lifecycle.integration.test.ts`
 - **LLC-15** · `apps/platform-api/src/modules/log-lifecycle/domain/validation-issue-input.ts` · For issue comment secret checks, see “Comment field errors”. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/validation-issue-rich-comment.integration.test.ts`
 - **LLC-16** · `apps/platform-api/src/modules/log-lifecycle/lifecycle-endpoints.ts` · For Round evidence projection, see “Manual validation attachment”. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/round-evidence.integration.test.ts`
@@ -27,7 +27,7 @@ Quoted sections are in the API contract.
 - Attempt Revision reads: [LRL-07/14](../log-rules/AGENTS.md#invariants).
 
 - Use log-knowledge's barrel for write-side Model/SW lookups; keep Round attachment and Entity Link readers bound to the same owner visibility.
-- Recheck authority last after locks at READ COMMITTED. Limit `authorizeAtCommit` to capability, role and human checks (LLC-12). The dispatcher judges after idempotency under its savepoint. Use a `workerWrite` savepoint before mapping DB errors. Lock and recheck evidence handoff on the explorer transaction.
+- Recheck authority last after locks at READ COMMITTED. Dispatcher runs `authorizeAtCommit ?? authorize` after idempotency under its savepoint; keep `authorizeAtCommit` only when post-write differs (LLC-12). Use a `workerWrite` savepoint before mapping DB errors. Lock and recheck handoff on explorer tx.
 - Map missing/moved/foreign hierarchy targets to the menu Source's `HierarchyFailure('deleted')`.
 
 - Match SQL checks to `VALIDATION_ISSUE_LIMITS` and the issue-transition table.

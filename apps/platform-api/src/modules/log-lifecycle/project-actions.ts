@@ -158,7 +158,6 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
     ),
     spec: base('projectCreate', 'none'),
     authorize,
-    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('projectCreate', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
@@ -219,7 +218,6 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
     replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id]),
     spec: base('projectSetStage', 'version'),
     authorize,
-    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('projectSetStage', input),
     currentVersion,
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
@@ -247,7 +245,6 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
     replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id]),
     spec: base('projectReopen', 'version'),
     authorize,
-    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('projectReopen', input),
     currentVersion,
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
@@ -284,7 +281,6 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
     replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id], ['knowledge.software', input.softwareId]),
     spec: base('projectUpdate', 'version'),
     authorize,
-    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('projectUpdate', input),
     currentVersion,
     async handle(tx, actor, input): Promise<ActionHandlerResult> {

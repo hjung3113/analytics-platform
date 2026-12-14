@@ -28,7 +28,7 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
     permission: string,
     receiptPaths: MenuActionDeclaration['receiptPaths'],
     schema: z.ZodObject<z.ZodRawShape, 'strip', z.ZodTypeAny, T>,
-    allowed: NonNullable<MenuActionDeclaration['authorizeAtCommit']>,
+    allowed: MenuActionDeclaration['authorize'],
     write: (tx: Tx, actor: PlatformActor, input: T) => Promise<Record<string, unknown>>,
     replayTargets: MenuActionDeclaration['replayTargets'] = input => replayTargetsOf(['lifecycle.project', input.projectId]),
   ): MenuActionDeclaration {
@@ -40,7 +40,6 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
         permission, requiresScope: false, concurrency: 'none', invalidates: ['logLifecycle.projectMaterials', 'logLifecycle.roundWorkspace', 'logLifecycle.models'],
       },
       authorize: allowed,
-      authorizeAtCommit: allowed,
       validate(input) {
         const result = schema.safeParse(input);
         return result.success ? [] : result.error.issues.map(issue => ({ path: issue.path.map(String), code: issue.message }));

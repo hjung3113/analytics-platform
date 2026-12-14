@@ -34,7 +34,7 @@ export async function lockArchiveOwner(tx: Tx, actor: PlatformActor, attachmentI
 }
 
 export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDeclaration {
-  const allowed: NonNullable<MenuActionDeclaration['authorizeAtCommit']> = async (actor, tx) =>
+  const allowed: MenuActionDeclaration['authorize'] = async (actor, tx) =>
     currentAuthContext().kind === 'session' && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx });
   return {
     spec: {
@@ -51,7 +51,6 @@ export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDecl
       ['lifecycle.roundLogArchive', replayField(receipt, 'attachmentId')],
     ),
     authorize: allowed,
-    authorizeAtCommit: allowed,
     validate(input) {
       const result = inputSchema.safeParse(input);
       return result.success ? [] : result.error.issues.map(issue => ({ path: issue.path.map(String), code: issue.message }));

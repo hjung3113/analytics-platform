@@ -44,6 +44,8 @@ async function action(caller: Caller, resolver: ScopeResolver) {
   const transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({ execute: async () => undefined }));
   const engine = createMenuActionEngine({ db: { transaction } as never,
     registry: createMenuDispatchRegistry([{ actions: [declaration] }], { scopeResolver: resolver }),
+    currentActor: async (_tx, a) => a,
+    tokenIsActive: async () => true,
   });
   const body = { action: 'test.save', context: { scopeId: 'SITE-X' }, input: {}, idempotencyKey: randomUUID() };
   const result = await caller(() => engine.run(actor, body, 'cid'));

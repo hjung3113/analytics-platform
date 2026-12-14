@@ -209,7 +209,6 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
     ),
     spec: base('suiteRun', 'none', true),
     authorize: (actor, tx) => allowed(actor, tx, SUITE_RUN_PERMISSION),
-    authorizeAtCommit: (actor, tx) => allowed(actor, tx, SUITE_RUN_PERMISSION),
     validate: (input) => validateSuiteInput('suiteRun', input),
     async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const ws = actor.workspace_id;
