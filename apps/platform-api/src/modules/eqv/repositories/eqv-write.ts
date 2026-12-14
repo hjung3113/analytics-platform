@@ -1,5 +1,6 @@
 // Writes of the eqv schema. All run in the caller's transaction (`Tx`). Revisions and Templates are insert-only: the runtime role holds
 // no UPDATE or DELETE on them (migration 0121), and no function here updates one.
+import type { EquipmentLayoutDocument, TemplateDocument } from '@eqv/core';
 import { and, eq, sql } from 'drizzle-orm';
 
 import type { Tx } from '../../../db/tx.js';
@@ -20,7 +21,7 @@ export async function lockedDraft(tx: Tx, workspaceId: string, layoutId: string)
   return row ?? null;
 }
 
-export async function insertDraft(tx: Tx, v: { workspaceId: string; layoutId: string; document: unknown; actorId: string }) {
+export async function insertDraft(tx: Tx, v: { workspaceId: string; layoutId: string; document: EquipmentLayoutDocument; actorId: string }) {
   const [row] = await tx
     .insert(layoutDrafts)
     .values({ workspaceId: v.workspaceId, layoutId: v.layoutId, document: v.document, createdBy: v.actorId, updatedBy: v.actorId })
@@ -29,7 +30,7 @@ export async function insertDraft(tx: Tx, v: { workspaceId: string; layoutId: st
   return row;
 }
 
-export async function updateDraft(tx: Tx, v: { id: string; workspaceId: string; document: unknown; actorId: string }) {
+export async function updateDraft(tx: Tx, v: { id: string; workspaceId: string; document: EquipmentLayoutDocument; actorId: string }) {
   const [row] = await tx
     .update(layoutDrafts)
     .set({ document: v.document, version: sql`${layoutDrafts.version} + 1`, updatedAt: sql`now()`, updatedBy: v.actorId })
@@ -47,7 +48,7 @@ export async function findRevision(tx: Tx, workspaceId: string, layoutId: string
   return row ?? null;
 }
 
-export async function insertRevision(tx: Tx, v: { workspaceId: string; layoutId: string; revision: string; document: unknown; actorId: string }) {
+export async function insertRevision(tx: Tx, v: { workspaceId: string; layoutId: string; revision: string; document: EquipmentLayoutDocument; actorId: string }) {
   const [row] = await tx
     .insert(layoutRevisions)
     .values({ workspaceId: v.workspaceId, layoutId: v.layoutId, revision: v.revision, document: v.document, publishedBy: v.actorId })
@@ -66,7 +67,7 @@ export async function templateExists(tx: Tx, workspaceId: string, templateId: st
 
 export async function insertTemplate(
   tx: Tx,
-  v: { workspaceId: string; templateId: string; name: string; document: unknown; layoutId: string; revision: string; actorId: string },
+  v: { workspaceId: string; templateId: string; name: string; document: TemplateDocument; layoutId: string; revision: string; actorId: string },
 ) {
   const [row] = await tx
     .insert(templates)

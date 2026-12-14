@@ -69,9 +69,13 @@ export class HierarchyNavState {
     this.page(key, { status: 'loading', value: old?.value });
     const size = hierarchyLimit(limit);
     this.request(key, async signal => {
-      const result = await (query === null
-        ? source.listChildren({ parentId, cursor, limit: size, signal })
-        : source.searchNodes!({ query, cursor, limit: size, signal }));
+      let result: HierarchyPage;
+      if (query === null) {
+        result = await source.listChildren({ parentId, cursor, limit: size, signal });
+      } else {
+        if (!source.searchNodes) throw new TypeError('Hierarchy navigation search requires a search source');
+        result = await source.searchNodes({ query, cursor, limit: size, signal });
+      }
       checkHierarchyPageShape(result, { limit: size, cursor });
       return mergeHierarchyChain({ previous: more ? old?.value : undefined, result, cursor, seen: this.cursors.get(key) ?? new Set(), dedupe: true });
     }, value => this.page(key, { status: 'ready', value }), (kind, response) => this.page(key, { status: kind, response, value: response?.outcome === 'forbidden' ? undefined : old?.value }));

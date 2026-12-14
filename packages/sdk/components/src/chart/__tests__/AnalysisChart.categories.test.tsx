@@ -19,7 +19,7 @@ function mount(spec: HeatmapSpec, chrome?: 'standard') {
   const view = render(wrap(spec));
   return { ...view, update: (next: HeatmapSpec) => view.rerender(wrap(next)) };
 }
-type Datum = { itemStyle: { color: string }; label?: { show: boolean; color: string; formatter: string; rich?: unknown } };
+type Datum = { itemStyle: { color: string }; label?: { show: boolean; color: string; formatter: () => string; rich?: unknown } };
 const option = () => plot.option as { series: { id?: string; z?: number; data: Datum[] }[]; tooltip: { formatter: (params: { dataIndex: number }) => string } };
 
 it('names held values in the legend, tooltip, accessible description and table', async () => {
@@ -36,16 +36,16 @@ it('names held values in the legend, tooltip, accessible description and table',
 it('follows the controlled cell coordinates across updates and clears the border on null', async () => {
   const view = mount({ ...heat, selectedCell: { x: 'A', y: 'Row' } });
   await screen.findByRole('img');
-  const borders = () => option().series[0]?.data.map(d => d.itemStyle);
+  const missing = () => option().series.find(series => series.id === '__missingOutline')?.data;
   const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
   expect(selection()).toEqual([[0, 0, 0]]);
-  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
+  expect(missing()).toEqual([[1, 0, 0]]);
   view.update({ ...heat, selectedCell: { x: 'B', y: 'Row' } });
   expect(selection()).toEqual([[1, 0, 0]]);
-  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 0 }]);
+  expect(missing()).toEqual([[1, 0, 0]]);
   view.update({ ...heat, selectedCell: null });
   expect(selection()).toBeUndefined();
-  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
+  expect(missing()).toEqual([[1, 0, 0]]);
 });
 
 it('uses the highlighted cell in the selection summary on initial render, update and clear', async () => {
@@ -191,7 +191,7 @@ it('activates a clicked canvas cell once while the heatmap table is open', async
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('선택 없음');
 });
 
-it('default heatmap keeps numeric rendering, events, tooltip, table and CSV unchanged', async () => {
+it('default heatmap preserves numeric values across rendering, events, tooltip, table and CSV', async () => {
   const view = mount(heat); await screen.findByRole('img');
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('A · Row: 15 s');
   expect(option().series[0]?.data.map(d => d.itemStyle.color)).toEqual([readColorToken('chart-status-warn'), readColorToken('chart-no-data')]);
@@ -218,8 +218,8 @@ it.each([undefined, 'standard'] as const)('uses category fills and legend with %
   expect(screen.getByText('정상')).toBeVisible(); expect(screen.getByText('초과')).toBeVisible();
   expect(screen.queryByText('Medium')).toBeNull(); expect(screen.queryByText('Low')).toBeNull();
   expect(option().series.some(s => s.z === 4)).toBe(true);
-  expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter).toContain('15 s');
-  expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter).toContain('◆');
+  expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter()).toContain('15 s');
+  expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter()).toContain('◆');
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('A · Row: 15 s · 정상 · ◆ Check · Review');
   expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('B · Row: 미확인 · 초과');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
@@ -256,7 +256,8 @@ it.each([
   await screen.findByRole('img');
   const cell = itemAt(itemAt(option().series, 0)?.data, 0);
   expect(cell?.itemStyle.color).toBe(readColorToken(fill));
-  expect(cell?.label).toMatchObject({ show: true, color: readColorToken(text.slice('text-'.length) as Parameters<typeof readColorToken>[0]), formatter: '15 s' });
+  expect(cell?.label).toMatchObject({ show: true, color: readColorToken(text.slice('text-'.length) as Parameters<typeof readColorToken>[0]) });
+  expect(cell?.label?.formatter()).toBe('15 s');
   render(<StatusBadge tone={tone}>Badge pair</StatusBadge>);
   expect(screen.getByText('Badge pair')).toHaveClass(`bg-${fill}`, text);
   const luminance = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * itemAt([0.2126, 0.7152, 0.0722], i), 0);

@@ -624,6 +624,31 @@ describe.skipIf(!runIntegration)('improvement item writes (#1328 b)', () => {
       await move(item.id, reopened, 'verified', { effect: { result: 'ineffective' } });
       expect(await itemRow(item.id)).toMatchObject({ status: 'verified', effect_result: 'ineffective', effect_note: null, effect_compare_link: null });
     });
+
+    it('requires a new reason to drop a reopened item again', async () => {
+      const item = await make();
+      const reason = 'obsolete';
+      const dropped = await move(item.id, item.version, 'dropped', { reason });
+      const reopened = await act('itemReopen', { itemId: item.id, reason: 'came back' }, { expectedVersion: dropped });
+      const open = await itemRow(item.id);
+      const version = String(open.row_version);
+      expect(open).toMatchObject({ status: 'open', drop_reason: reason });
+      expect(reopened).toMatchObject({ outcome: 'ok', version });
+      const beforeEvents = await events(item.id);
+      const beforeAudit = await audit(item.id);
+
+      const refused = await act('itemSetStatus', { itemId: item.id, status: 'dropped' }, { expectedVersion: version });
+
+      expect(refused.outcome).toBe('invalid');
+      expect(fe(refused)).toEqual(['reason:required']);
+      expect(await itemRow(item.id)).toMatchObject({
+        status: 'open',
+        row_version: open.row_version,
+        drop_reason: reason,
+      });
+      expect(await events(item.id)).toEqual(beforeEvents);
+      expect(await audit(item.id)).toEqual(beforeAudit);
+    });
   });
 
   describe('itemAssign and itemLinkQuest', () => {

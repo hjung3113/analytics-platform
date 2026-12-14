@@ -56,6 +56,7 @@ import {
   countPublicUpdatesForVoc,
   updateVocReporterStatus,
 } from './repo.js';
+import { canSkipPublicUpdate, judgeReporterStatusTransition } from './domain/reporter-status.js';
 import { type ReporterFacingStatus, nextReporterStates } from './transitions.js';
 
 // ── Public types ──────────────────────────────────────────────────────────────
@@ -146,7 +147,7 @@ export function createConversationService(deps: {
 
     // 3. Skip-path guard: skip=true && next === current → 422 (codex cycle-1 fix).
     //    Skip is by definition a status change; same-status skip is nonsensical.
-    if (input.skip_public_update && nextStatus === currentStatus) {
+    if (input.skip_public_update && !canSkipPublicUpdate(currentStatus, nextStatus)) {
       throw new HttpError(
         'validation.failed',
         'skip_public_update=true requires a status change (next_reporter_facing_status must differ from current)',
@@ -163,17 +164,10 @@ export function createConversationService(deps: {
     // 5. Transition validation.
     const transitions = await nextReporterStates(currentStatus, tx);
 
-    let statusWillChange = false;
-    if (nextStatus === currentStatus) {
-      // Body-only path (shape B): next === current, skip=false.
-      // No status write needed.
-      statusWillChange = false;
-    } else if (transitions.allowed.includes(nextStatus)) {
-      // Shape A: valid status change.
-      statusWillChange = true;
-    } else if (nextStatus in transitions.forbidden) {
-      // Forbidden transition — 422 with reason from seed.
-      const reason = transitions.forbidden[nextStatus];
+    const transition = judgeReporterStatusTransition(currentStatus, nextStatus, transitions);
+    const statusWillChange = transition.kind === 'change';
+    if (transition.kind === 'forbidden') {
+      const { reason } = transition;
       throw new HttpError(
         'reporter_facing_status.invalid_transition',
         `transition from ${currentStatus} to ${nextStatus} is forbidden: ${reason ?? 'see transition table'}`,
@@ -182,8 +176,7 @@ export function createConversationService(deps: {
           detail: { reason: reason ?? null },
         },
       );
-    } else {
-      // nextStatus not in allowed OR forbidden — unknown transition.
+    } else if (transition.kind === 'unknown') {
       throw new HttpError(
         'validation.failed',
         `next_reporter_facing_status '${nextStatus}' is not a known transition from '${currentStatus}'`,

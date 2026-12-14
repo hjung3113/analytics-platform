@@ -11,7 +11,7 @@ import { mergeRows, pagePlan } from './merge.js';
 import { allowedRooms, effectiveValueMap, mapValue, selectRoutes } from './routing.js';
 import { enforceRowScope, pointerValue, rowInScope } from './scope-check.js';
 import { MenuUpstreamError, type MenuForwarder } from './forwarder.js';
-import type { EndpointHandlerArgs, EndpointResult } from './types.js';
+import type { EndpointHandlerArgs, UntypedEndpointResult } from './types.js';
 
 export interface RoutedDependencies {
   forwarder?: MenuForwarder;
@@ -20,7 +20,7 @@ export interface RoutedDependencies {
   timeoutMs: number;
   log?: (entry: RoutingLog) => void;
 }
-const noData = (outcome: 'error' | 'empty' | 'forbidden' | 'timeout'): EndpointResult => ({ outcome, data: null, assessments: [], trust: null });
+const noData = (outcome: 'error' | 'empty' | 'forbidden' | 'timeout'): UntypedEndpointResult => ({ outcome, data: null, assessments: [], trust: null });
 
 /** Final contract projection. Driver-specific precision/time handling belongs in the connector. */
 export function projectRow(row: unknown, call: Call): unknown {
@@ -93,7 +93,7 @@ async function readRows(connector: Connector, leg: ConnectorLeg, signal: AbortSi
   }
 }
 
-export async function handleRouted(endpoint: DeclaredEndpoint, owner: Routing, bundle: DeclarationBundle, deps: RoutedDependencies, args: EndpointHandlerArgs): Promise<EndpointResult> {
+export async function handleRouted(endpoint: DeclaredEndpoint, owner: Routing, bundle: DeclarationBundle, deps: RoutedDependencies, args: EndpointHandlerArgs): Promise<UntypedEndpointResult> {
   const site = endpoint.requiresScope ? args.context.scopeId as string : null;
   const rooms = allowedRooms(endpoint.context.roomNames === 'apply', args);
   const selected = selectRoutes(owner, site, rooms);
@@ -166,7 +166,7 @@ export async function handleRouted(endpoint: DeclaredEndpoint, owner: Routing, b
   }
 }
 
-async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: DeclarationBundle, deps: RoutedDependencies, args: EndpointHandlerArgs, chosen: SelectedLeg, onOverflow?: () => void): Promise<EndpointResult> {
+async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: DeclarationBundle, deps: RoutedDependencies, args: EndpointHandlerArgs, chosen: SelectedLeg, onOverflow?: () => void): Promise<UntypedEndpointResult> {
   const site = endpoint.requiresScope ? args.context.scopeId as string : null;
   const target = bundle.targets?.[chosen.targetId];
   const call = routeCall(owner, chosen.route);

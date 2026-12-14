@@ -5,13 +5,21 @@ import type { RequestReads } from '../platform-port/permissions.js';
 // (check-boundaries rule 11, ADR-0073). A module contributes declarations; the dispatch engine
 // owns the judgment order (docs/integration/real-server-checklist.md §3) and never any business write.
 
-import type { apiResponseSchema } from '@ap/contract-schemas';
 import type { CapabilityName } from '@ap/feature-shared';
-import type { z } from 'zod/v4';
+import type { ActionHandlerResult as TypedActionHandlerResult, EndpointResult as TypedEndpointResult } from './handler-results.js';
+
 import type { CapabilityRegistry } from '../permissions/check-service.js';
 import type { ScopeGrant } from './scope-resolver.js';
 import type { Tx } from '../../db/tx.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+
+// Compatibility exports for the held log-knowledge and log-lifecycle modules.
+export type {
+  UntypedActionHandlerResult as ActionHandlerResult,
+  UntypedEndpointResult as EndpointResult,
+} from './handler-results.js';
+export type { EndpointOutcome, UntypedActionHandlerResult, UntypedEndpointResult } from './handler-results.js';
+export type { ClosedWire, WithWireInput } from './wire-shape.js';
 
 /** `ContextKey` of the contract: the capability names a manifest/endpoint declares. */
 export const CONTEXT_KEYS = [
@@ -52,22 +60,6 @@ export interface EndpointDeclarationSpec {
   mergeTimeDomain: boolean;
 }
 
-export type EndpointOutcome = 'ok' | 'empty' | 'error' | 'forbidden' | 'too_large' | 'timeout';
-type QueryRecovery = NonNullable<z.output<ReturnType<typeof apiResponseSchema>>['recovery']>;
-
-export interface EndpointResult {
-  /** Internal read count, including rows discarded by Scope enforcement; never serialized. */
-  rowsRead?: number;
-  outcome: EndpointOutcome;
-  data: unknown;
-  /** One per kind the endpoint declares (06 §19); the module owns them. Default `[]`. */
-  assessments?: readonly unknown[];
-  /** Mart trust, or `null` for a non-mart source. Default `null`. */
-  trust?: unknown;
-  message?: string;
-  recovery?: QueryRecovery;
-}
-
 export type ParamsJudgment = { ok: true } | { ok: false; message: string };
 
 export interface EndpointHandlerArgs {
@@ -90,7 +82,7 @@ export interface EndpointHandlerArgs {
   signal?: AbortSignal;
 }
 
-export interface MenuEndpointDeclaration {
+export interface MenuEndpointDeclaration<T = unknown> {
   /** Routed core budget; absent for legacy string forwarding and module-owned handlers. */
   upstreamTimeoutMs?: number;
   spec: EndpointDeclarationSpec;
@@ -98,7 +90,7 @@ export interface MenuEndpointDeclaration {
   authorize(actor: PlatformActor, tx?: Tx, reads?: RequestReads): Promise<boolean>;
   /** Value check of `params` (keys are already judged). A refusal is an `error`, not an empty result. */
   validate(params: Record<string, unknown>): ParamsJudgment;
-  handle(args: EndpointHandlerArgs): Promise<EndpointResult>;
+  handle(args: EndpointHandlerArgs): Promise<TypedEndpointResult<T>>;
 }
 
 export interface FieldError {
@@ -155,12 +147,6 @@ export class MenuActionForbiddenError extends Error {
   }
 }
 
-export interface ActionHandlerResult {
-  data: unknown;
-  /** Version after the write; required for `concurrency: 'version'`. */
-  version: string | null;
-}
-
 export interface ActionHandlerContext {
   correlationId: string;
   /** Validated lowercase dispatcher key; correlationId is tracing metadata, not command identity. */
@@ -185,7 +171,7 @@ export interface ReceiptPaths {
   fixed?: readonly string[];
 }
 
-export interface MenuActionDeclaration {
+export interface MenuActionDeclaration<T = unknown> {
   spec: ActionDeclarationSpec;
   receiptPaths: ReceiptPaths;
   /** Pure declaration of objects named by the request and receipt data, in judgment order. */
@@ -210,7 +196,7 @@ export interface MenuActionDeclaration {
     actor: PlatformActor,
     input: Record<string, unknown>,
     ctx: ActionHandlerContext,
-  ): Promise<ActionHandlerResult>;
+  ): Promise<TypedActionHandlerResult<T>>;
   /**
    * Pre-commit judgment (#3431). When declared, the engine calls it as the LAST statement of the write transaction: after `handle`,
    * its audit rows and the idempotency record. `actor` is re-read from the database on `tx`. `false` answers `forbidden`; a throw of
@@ -264,4 +250,27 @@ export interface ActionAnswer {
   replayed: boolean;
   correlationId: string;
   message?: string;
+}
+
+type HandlerDeclaration = {
+  spec: { id: string };
+  handle: (...args: never[]) => Promise<{ data: unknown }>;
+};
+
+type HandlerData<D extends HandlerDeclaration> = Awaited<ReturnType<D['handle']>>['data'];
+
+const typedHandlers = new WeakMap<HandlerDeclaration['handle'], Set<string>>();
+
+/** Mark the actual handler for its registered ID, after TypeScript has resolved its return type. */
+export function markTypedHandler<D extends HandlerDeclaration>(
+  declaration: D & (unknown extends HandlerData<D> ? never : unknown),
+): D {
+  const ids = typedHandlers.get(declaration.handle) ?? new Set<string>();
+  ids.add(declaration.spec.id);
+  typedHandlers.set(declaration.handle, ids);
+  return declaration;
+}
+
+export function hasTypedHandler(declaration: HandlerDeclaration): boolean {
+  return typedHandlers.get(declaration.handle)?.has(declaration.spec.id) ?? false;
 }

@@ -8,19 +8,15 @@ import { getEquipmentRow } from './repositories/onboarding-read.js';
 
 export type ModelLookup = Pick<KnowledgeLookup, 'getModel' | 'getVendor'>;
 
-export interface EquipmentScope {
-  equipmentId: string;
-  vendorId: string;
-  modelId: string;
-}
-
 /** The equipment with its Hub vendor and model; null when the equipment is missing or its model is hidden from the actor. */
-export async function equipmentScope(tx: Tx, lookup: ModelLookup, actor: PlatformActor, equipmentId: string): Promise<EquipmentScope | null> {
+export async function equipmentScope(tx: Tx, lookup: ModelLookup, actor: PlatformActor, equipmentId: string) {
   const row = await getEquipmentRow(tx, actor.workspace_id, equipmentId);
   if (!row) return null;
   const model = await lookup.getModel(tx, actor.workspace_id, row.modelId, actor.actor_id);
   return model ? { equipmentId: row.equipmentId, vendorId: model.vendorId, modelId: model.id } : null;
 }
+
+export type EquipmentScope = NonNullable<Awaited<ReturnType<typeof equipmentScope>>>;
 
 /** Whether the scope names something that exists and that the actor may see (global always does). */
 export async function scopeAddressable(tx: Tx, lookup: ModelLookup, actor: PlatformActor, scope: MappingScopeRef): Promise<boolean> {

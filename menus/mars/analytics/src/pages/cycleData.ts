@@ -41,7 +41,9 @@ export function parseSortParam(raw: string | null): { ok: true; id: SortColumn; 
 }
 
 export function encodeSort(id: string, desc: boolean): string {
-  return encodeTableSort([{ id, desc }])!;
+  const encoded = encodeTableSort([{ id, desc }]);
+  if (encoded === null) throw new Error('Encoding one cycle-time sort must produce a sort key');
+  return encoded;
 }
 
 /** §6.1 bucket: a naive datetime aligned to the grain boundary (bucketStart(bucket, grain) === bucket). No snapping; out-of-period but aligned stays valid. */

@@ -25,7 +25,7 @@ export const onboardingReadsMock: readonly AnyMockEndpoint[] = [
   }),
   defineMockEndpoint(typeDictionaryEndpoint, {
     mart: false,
-    validate: ({ params }) => (params.level === 'equipment' ? 'a Type Dictionary has no equipment level' : scopeMessage(params)),
+    validate: ({ params }) => ((params.level as ScopeLevel) === 'equipment' ? 'a Type Dictionary has no equipment level' : scopeMessage(params)),
     isEmpty: (data) => data === null,
     handle: ({ params }) => versioned(onboarding().dictionaries.get(scopeKey(params)!)),
   }),

@@ -26,7 +26,8 @@ function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compa
     if (r.outcome === 'ok') { toast(c.changed); onClose(); return; }
     if (r.outcome === 'conflict') { setConflict(true); setMessage(c.conflict); return; }
     setMessage(r.outcome === 'unknown' ? c.unknown : r.outcome === 'forbidden' ? c.denied : r.outcome === 'not_found' ? c.notFound : c.failed);
-    setRetry(r.retry ? () => () => { void r.retry!().then(settle).catch(() => setMessage(c.failed)); } : null);
+    const retry = r.retry;
+    setRetry(retry ? () => () => { void retry().then(settle).catch(() => setMessage(c.failed)); } : null);
   }
   function confirm() {
     setRetry(null);

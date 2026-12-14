@@ -1,12 +1,7 @@
 // Read side of the improvement items (#1328 a): `improvement.*` tables only (plus the actor display name), every
 // statement scoped to the session's workspace. Nothing here writes.
 
-import type {
-  ImprovementEffectResult,
-  ImprovementItemEventType,
-  ImprovementItemStatus,
-  ImprovementTargetKind,
-} from '@ap/feature-shared/enums';
+import type { ImprovementItemStatus } from '@ap/feature-shared/enums';
 import { type GetColumnData, type SQL, and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 
@@ -15,46 +10,8 @@ import { improvementItemEvents, improvementItemTargets, improvementItems } from 
 import type { Tx } from '../../../db/tx.js';
 import { UUID_REGEX } from '../../../lib/http-headers.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
-import type { Page } from '../../../lib/list-params/types.js';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 import type { DetailKey, EventQuery, ItemListQuery } from '../domain/item-params.js';
-
-export interface ItemTargetRow {
-  kind: ImprovementTargetKind;
-  externalKey: string;
-  displayName: string;
-}
-export interface ItemRow {
-  id: string;
-  itemNo: number;
-  problem: string;
-  action: string | null;
-  /** `YYYY-MM-DD`, a calendar day without a time zone. */
-  actionDate: string | null;
-  status: ImprovementItemStatus;
-  assignee: { id: string; displayName: string } | null;
-  quest: { id: string; titleSnapshot: string } | null;
-  origin: { menuId: string; context: unknown } | null;
-  effectResult: ImprovementEffectResult | null;
-  effectNote: string | null;
-  effectCompareLink: string | null;
-  dropReason: string | null;
-  targets: ItemTargetRow[];
-  version: string;
-  createdBy: string;
-  createdAt: string;
-  updatedBy: string;
-  updatedAt: string;
-}
-export interface ItemEventRow {
-  id: string;
-  seq: number;
-  eventType: ImprovementItemEventType;
-  actor: { id: string; displayName: string };
-  occurredAt: string;
-  changes: unknown;
-  reason: string | null;
-}
 
 const iso = (value: Date | string): string => (value instanceof Date ? value : new Date(value)).toISOString();
 
@@ -71,7 +28,28 @@ function itemSelect(tx: Tx) {
 }
 type Joined = Awaited<ReturnType<typeof itemSelect>>[number];
 
-function toRow(row: Joined, targets: ItemTargetRow[]): ItemRow {
+function toTarget(row: typeof t.$inferSelect) {
+  return { kind: row.kind, externalKey: row.externalKey, displayName: row.displayNameSnapshot };
+}
+
+/** Group rows while inferring the target element type from the projection itself. */
+function groupBy<Row, Key, Value>(
+  rows: readonly Row[],
+  keyOf: (row: Row) => Key,
+  valueOf: (row: Row) => Value,
+) {
+  const byKey = new Map<Key, Value[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const list = byKey.get(key) ?? [];
+    list.push(valueOf(row));
+    byKey.set(key, list);
+  }
+  return byKey;
+}
+
+// The origin CHECKs pair the menu ID with a non-null JSON object.
+function toRow<Target>(row: Joined, targets: Target[]) {
   const x = row.item;
   return {
     id: x.id,
@@ -82,7 +60,7 @@ function toRow(row: Joined, targets: ItemTargetRow[]): ItemRow {
     status: x.status,
     assignee: x.assigneeId === null ? null : { id: x.assigneeId, displayName: row.assigneeName ?? '' },
     quest: x.questId === null ? null : { id: x.questId, titleSnapshot: x.questTitleSnapshot ?? '' },
-    origin: x.originMenuId === null ? null : { menuId: x.originMenuId, context: x.originContext },
+    origin: x.originMenuId === null ? null : { menuId: x.originMenuId, context: x.originContext as Record<string, unknown> },
     effectResult: x.effectResult,
     effectNote: x.effectNote,
     effectCompareLink: x.effectCompareLink,
@@ -96,20 +74,17 @@ function toRow(row: Joined, targets: ItemTargetRow[]): ItemRow {
   };
 }
 
-async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]): Promise<Map<string, ItemTargetRow[]>> {
-  const byItem = new Map<string, ItemTargetRow[]>();
-  if (itemIds.length === 0) return byItem;
-  const rows = await tx
-    .select()
-    .from(t)
-    .where(and(eq(t.workspaceId, workspaceId), inArray(t.itemId, itemIds)))
-    .orderBy(asc(t.kind), asc(t.externalKey));
-  for (const r of rows) {
-    const list = byItem.get(r.itemId) ?? [];
-    list.push({ kind: r.kind, externalKey: r.externalKey, displayName: r.displayNameSnapshot });
-    byItem.set(r.itemId, list);
-  }
-  return byItem;
+export type ItemRow = NonNullable<Awaited<ReturnType<typeof getItemDetail>>>;
+
+async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]) {
+  const rows = itemIds.length === 0
+    ? []
+    : await tx
+        .select()
+        .from(t)
+        .where(and(eq(t.workspaceId, workspaceId), inArray(t.itemId, itemIds)))
+        .orderBy(asc(t.kind), asc(t.externalKey));
+  return groupBy(rows, (r) => r.itemId, toTarget);
 }
 
 /** `in` / `notIn` over a nullable column: `notIn` drops rows without a value too. `isEmpty` / `isNotEmpty` test the null. */
@@ -136,7 +111,7 @@ function textFilter(q: string | null): SQL | undefined {
   return or(ilike(i.problem, pattern), ilike(i.action, pattern));
 }
 
-export async function listItems(tx: Tx, q: ItemListQuery): Promise<Page<ItemRow>> {
+export async function listItems(tx: Tx, q: ItemListQuery) {
   const c = q.conditions;
   const where = and(
     eq(i.workspaceId, q.workspaceId),
@@ -180,7 +155,7 @@ export async function listItems(tx: Tx, q: ItemListQuery): Promise<Page<ItemRow>
 }
 
 /** One item with its targets; null when it does not exist in the workspace. */
-export async function getItemDetail(tx: Tx, workspaceId: string, key: DetailKey): Promise<ItemRow | null> {
+export async function getItemDetail(tx: Tx, workspaceId: string, key: DetailKey) {
   const [found] = await itemSelect(tx)
     .where(and(eq(i.workspaceId, workspaceId), 'itemId' in key ? eq(i.id, key.itemId) : eq(i.itemNo, key.itemNo)))
     .limit(1);
@@ -206,7 +181,7 @@ export async function getItemReference(
 }
 
 /** The history of one item, `occurred_at` then `seq` in the asked direction. */
-export async function listItemEvents(tx: Tx, workspaceId: string, q: EventQuery): Promise<Page<ItemEventRow>> {
+export async function listItemEvents(tx: Tx, workspaceId: string, q: EventQuery) {
   const e = improvementItemEvents;
   const actor = alias(actors, 'event_actor');
   const where = and(eq(e.workspaceId, workspaceId), eq(e.itemId, q.itemId));
@@ -222,14 +197,17 @@ export async function listItemEvents(tx: Tx, workspaceId: string, q: EventQuery)
   const [totalRow] = await tx.select({ n: count() }).from(e).where(where);
   return {
     total: Number(totalRow?.n ?? 0),
-    rows: rows.map(({ event, actorName }) => ({
-      id: event.id,
-      seq: Number(event.seq),
-      eventType: event.eventType,
-      actor: { id: event.actorId, displayName: actorName ?? '' },
-      occurredAt: iso(event.occurredAt),
-      changes: event.changes,
-      reason: event.reason,
-    })),
+    rows: rows.map(({ event, actorName }) => {
+      return {
+        id: event.id,
+        seq: Number(event.seq),
+        eventType: event.eventType,
+        actor: { id: event.actorId, displayName: actorName ?? '' },
+        occurredAt: iso(event.occurredAt),
+        // The item_event CHECK requires a JSON object.
+        changes: event.changes as Record<string, unknown>,
+        reason: event.reason,
+      };
+    }),
   };
 }

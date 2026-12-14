@@ -38,17 +38,21 @@ export function historyColors(history: ConfigHistory, reference?: string) {
   for (const key of keys.values()) counts.set(key, (counts.get(key) ?? 0) + 1);
   const majority = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
   const differences = new Map<string, TrendColor>();
-  return new Map(ordered.map(({ equipment }): [string, TrendColor] => {
-    const key = keys.get(equipment)!;
+  return new Map([...keys].map(([equipment, key]): [string, TrendColor] => {
     if (equipment === reference) return [equipment, REFERENCE];
     if (key === majority) return [equipment, NEUTRAL];
-    if (!differences.has(key)) differences.set(key, PALETTE[differences.size % PALETTE.length]);
-    return [equipment, differences.get(key)!];
+    const existing = differences.get(key);
+    if (existing !== undefined) return [equipment, existing];
+    const color = PALETTE[differences.size % PALETTE.length];
+    if (color === undefined) throw new Error('Missing configuration trend palette color');
+    differences.set(key, color);
+    return [equipment, color];
   }));
 }
 
 export function timelineModel(history: ConfigHistory, to: string, reference?: string, referenceLabel?: string) {
-  const end = wallClockEpochMs(to)!;
+  const end = wallClockEpochMs(to);
+  if (end === null) throw new Error(`Invalid configuration trend end time: ${to}`);
   const held = new Map<string, number>();
   const labels = new Map<string, string>();
   const lanes: TimelineLane[] = history.series.map(series => ({

@@ -121,7 +121,7 @@ function useOptions(category: PageConditionCategory, loadOptions?: PageCondition
   const dynamic = kind.type === 'groupedChecks' || ((kind.type === 'select' || kind.type === 'multi') && 'endpoint' in kind.options);
   // Loader callbacks often close over fresh params. inputsKey, not function identity, owns reloads.
   // The latest render's loader, read when the effect runs (React 19.0-safe, not `useEffectEvent` #2955).
-  const loadLatest = useRef<(signal: AbortSignal) => Promise<PageConditionOptions>>(null!);
+  const loadLatest = useRef<((signal: AbortSignal) => Promise<PageConditionOptions>) | null>(null);
   useInsertionEffect(() => {
     loadLatest.current = async signal => {
       if (!loadOptions) throw new Error('No page condition options loader supplied');
@@ -130,8 +130,10 @@ function useOptions(category: PageConditionCategory, loadOptions?: PageCondition
   });
   useEffect(() => {
     if (!dynamic) return;
+    const load = loadLatest.current;
+    if (!load) throw new TypeError('Page condition options loader was not installed before the effect');
     const controller = new AbortController();
-    void loadLatest.current(controller.signal).then(data => {
+    void load(controller.signal).then(data => {
       if (!controller.signal.aborted) setState({ status: 'ready', data });
     }, error => {
       // Only our own abort means superseded; a loader timeout/AbortError is a visible failure.

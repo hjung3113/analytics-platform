@@ -21,3 +21,10 @@ export function nextStepDecision(admission: Admission, active = true): NextStepD
   if (!active || admission === 'lost') return 'discard';
   return admission === 'held' ? 'send' : 'wait';
 }
+
+/** True while a read is still in flight (initial load or refresh, even over a cached empty, mismatched or refused answer). */
+export function isReadPending(
+  read: Pick<ReadState<unknown>, 'status' | 'refreshing'>,
+): boolean {
+  return read.status === 'loading' || read.refreshing === true;
+}

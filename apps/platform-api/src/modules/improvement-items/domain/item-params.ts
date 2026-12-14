@@ -3,17 +3,14 @@
 
 import { IMPROVEMENT_TARGET_KINDS, type ImprovementTargetKind } from '@ap/feature-shared/enums';
 import { unsafeText } from '../../../lib/text-safety.js';
-import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
+import type { CatalogFilterOp, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { PAGE_SIZE_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
-import type { ListQuery } from '../../../lib/list-params/types.js';
+import type { ListQuery, PageSort } from '../../../lib/list-params/types.js';
+import type { WithWireInput } from '../../menu-dispatch/types.js';
 import { ITEM_FILTER_SPECS, TEXT_FIELD_MAX } from './item-filters.js';
 
 export const ITEM_SORT_IDS = ['itemNo', 'createdAt', 'updatedAt', 'status'] as const;
 export const ITEM_DEFAULT_SORT = { id: 'createdAt', desc: true } as const;
-export const LIST_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters', 'targetKind', 'targetKey'] as const;
-export const DETAIL_PARAM_KEYS = ['itemId', 'itemNo'] as const;
-export const EVENT_PARAM_KEYS = ['itemId', 'page', 'pageSize', 'order'] as const;
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ITEM_NO_MAX = 2_147_483_647;
 
@@ -27,6 +24,20 @@ export interface ItemListQuery extends ListQuery {
   target: { kind: ImprovementTargetKind; externalKey: string } | null;
 }
 export type ItemListParse = { ok: true; value: ItemListQuery } | Fail;
+
+type CatalogFilter =
+  | { id: string; op: Extract<CatalogFilterOp, 'in' | 'notIn'>; value: string[] }
+  | { id: string; op: Extract<CatalogFilterOp, 'isEmpty' | 'isNotEmpty'> };
+
+type ListWire = {
+  q?: string | null;
+  page?: number;
+  pageSize?: number;
+  sorting?: PageSort[];
+  filters?: CatalogFilter[];
+  targetKind?: ImprovementTargetKind;
+  targetKey?: string;
+};
 
 /** `targetKind` + `targetKey` are the per-equipment history filter: both or neither. */
 export function parseItemListParams(params: Record<string, unknown>): ItemListParse {
@@ -52,8 +63,15 @@ export function parseItemListParams(params: Record<string, unknown>): ItemListPa
   return { ok: true, value: { ...parsed.value, conditions, target: { kind, externalKey: targetKey } } };
 }
 
+export const listParams = readParams<ListWire>()({
+  keys: ['q', 'page', 'pageSize', 'sorting', 'filters', 'targetKind', 'targetKey'],
+  parse: parseItemListParams,
+});
+
 export type DetailKey = { itemId: string } | { itemNo: number };
 export type DetailParse = { ok: true; value: DetailKey } | Fail;
+
+type DetailWire = { itemId?: string; itemNo?: number | string };
 
 /** Exactly one of `itemId` (uuid) or `itemNo` (positive integer, or `IM-12` / `12` text). */
 export function parseDetailParams(params: Record<string, unknown>): DetailParse {
@@ -72,6 +90,11 @@ export function parseDetailParams(params: Record<string, unknown>): DetailParse 
   return { ok: true, value: { itemNo: no } };
 }
 
+export const detailParams = readParams<DetailWire>()({
+  keys: ['itemId', 'itemNo'],
+  parse: parseDetailParams,
+});
+
 export interface EventQuery {
   itemId: string;
   page: number;
@@ -79,6 +102,8 @@ export interface EventQuery {
   order: 'asc' | 'desc';
 }
 export type EventParse = { ok: true; value: EventQuery } | Fail;
+
+type EventWire = { itemId: string; page?: number; pageSize?: number; order?: 'asc' | 'desc' };
 
 export function parseEventParams(params: Record<string, unknown>): EventParse {
   const { itemId } = params;
@@ -94,4 +119,21 @@ export function parseEventParams(params: Record<string, unknown>): EventParse {
   const order = params.order === undefined ? 'desc' : params.order;
   if (order !== 'asc' && order !== 'desc') return fail("order must be 'asc' or 'desc'");
   return { ok: true, value: { itemId, page, pageSize, order } };
+}
+
+export const eventParams = readParams<EventWire>()({
+  keys: ['itemId', 'page', 'pageSize', 'order'],
+  parse: parseEventParams,
+});
+
+type ReadParams<Key extends string, Value> = {
+  keys: readonly Key[];
+  parse: (params: Record<string, unknown>) => { ok: true; value: Value } | Fail;
+};
+
+/** Check the key list against the phantom wire type and return the original parser unchanged. */
+function readParams<Input>() {
+  return <Key extends keyof Input & string, Value>(
+    contract: ReadParams<Key, Value> & (Exclude<keyof Input, Key> extends never ? unknown : never),
+  ): WithWireInput<ReadParams<Key, Value>, Input> => contract;
 }

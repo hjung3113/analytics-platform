@@ -4,7 +4,7 @@
 // shape so callers can be reviewed against the same template.
 
 import type { VocSeverity, VocSourceContext, VocTriageState } from '@ap/feature-shared/enums';
-import { and, count, eq, sql } from 'drizzle-orm';
+import { type SQL, and, count, eq, sql } from 'drizzle-orm';
 
 import {
   vocInternalComments,
@@ -125,6 +125,11 @@ export interface InsertVocInput {
   traceId?: string | null;
 }
 
+/** Set-based insert for the throwaway preview scale seed. */
+export async function insertVocScaleFixture(tx: Tx, insertBody: SQL): Promise<void> {
+  await tx.execute(sql`insert into voc.vocs ${insertBody}`);
+}
+
 // ── insertPublicUpdate ─────────────────────────────────────────────────────
 // Appends one row to voc.voc_public_updates. DB CHECK (C1 migration 0012)
 // enforces the skip-invariants so callers do not need to duplicate them.
@@ -214,6 +219,29 @@ export async function insertInternalComment(
   const row = rows[0];
   if (!row) throw new Error('insertInternalComment returned no row');
   return { id: row.id, created_at: row.createdAt };
+}
+
+export type VocTriagePatch = {
+  severity?: VocSeverity | null;
+  ownerUserId?: string | null;
+  ownerTeamId?: string | null;
+  analyticsAreaId?: string | null;
+  triageState?: VocTriageState;
+  triageStateReviewPostponedAt?: ReturnType<typeof sql> | null;
+};
+
+export async function updateVocTriage(
+  tx: Tx,
+  workspaceId: string,
+  vocId: string,
+  patch: VocTriagePatch,
+) {
+  const updatedRows = await tx
+    .update(vocs)
+    .set({ ...patch, updatedAt: sql`NOW()` })
+    .where(and(eq(vocs.id, vocId), eq(vocs.workspaceId, workspaceId)))
+    .returning();
+  return updatedRows[0];
 }
 
 // ── updateVocReporterStatus ────────────────────────────────────────────────

@@ -28,19 +28,6 @@ export const FLEET_ROWS_MAX = 500;
 export const FLEET_STATUSES = ['no-observations', 'unstarted', 'draft', 'published', 'drift', 'drift-unknown'] as const;
 export type FleetStatus = (typeof FLEET_STATUSES)[number];
 
-export interface FleetRow {
-  equipmentId: string;
-  label: string;
-  vendorId: string;
-  vendorName: string;
-  modelId: string;
-  modelName: string;
-  status: FleetStatus;
-  latestWindow: { hash: string; from: string; to: string } | null;
-  coverage: { referenceRatio: number | null; aliasRatio: number | null; assumedRatio: number | null } | null;
-  unmappedReferences: number | null;
-}
-
 type RuleScope = Awaited<ReturnType<typeof windows.listRuleScopes>>[number];
 
 const sum = (rows: readonly { references: number }[]) => rows.reduce((total, r) => total + r.references, 0);
@@ -56,7 +43,7 @@ async function readMapping(stored: { hash: string; document: unknown } | undefin
 export async function buildFleetRows(
   deps: { db: Db; knowledgeLookup: ModelLookup; log: (message: string) => void },
   actor: PlatformActor,
-): Promise<FleetRow[]> {
+) {
   const { db, knowledgeLookup } = deps;
   const ws = actor.workspace_id;
   const all = await windows.listEquipmentRows(db, viewerOf(actor), FLEET_ROWS_MAX);
@@ -105,7 +92,7 @@ export async function buildFleetRows(
       (s.level === 'model' && s.vendorId === vendorId && s.modelId === modelId) ||
       (s.level === 'equipment' && s.equipmentId === e.equipmentId));
 
-  const rows: FleetRow[] = [];
+  const rows = [];
   for (const { model, ...e } of visible) {
     const window = latestBy.get(e.equipmentId);
     let inventory: ObservedInventory | null = null;
@@ -117,19 +104,24 @@ export async function buildFleetRows(
     const binding = bindingBy.get(e.equipmentId);
     const mapping = binding ? await readMapping(docs.mappings.get(`${e.equipmentId}/${binding.mappingHash}`)) : null;
 
-    let coverage: FleetRow['coverage'] = null;
-    let unmappedReferences: number | null = null;
-    if (inventory && !binding) unmappedReferences = sum(inventory.aliases);
-    if (inventory && mapping) {
-      try {
-        const c = computeCoverage(inventory, mapping);
-        coverage = { referenceRatio: c.references.ratio, aliasRatio: c.aliases.ratio, assumedRatio: c.assumed.ratio };
-        unmappedReferences = sum(c.unmapped);
-      } catch (error) {
-        if (!(error instanceof RangeError)) throw error;
-        deps.log(`eqv fleet: coverage of ${e.equipmentId} could not be computed in workspace ${ws}`);
+    const { coverage, unmappedReferences } = (() => {
+      if (inventory && mapping) {
+        try {
+          const c = computeCoverage(inventory, mapping);
+          return {
+            coverage: { referenceRatio: c.references.ratio, aliasRatio: c.aliases.ratio, assumedRatio: c.assumed.ratio },
+            unmappedReferences: sum(c.unmapped),
+          };
+        } catch (error) {
+          if (!(error instanceof RangeError)) throw error;
+          deps.log(`eqv fleet: coverage of ${e.equipmentId} could not be computed in workspace ${ws}`);
+        }
       }
-    }
+      return {
+        coverage: null,
+        unmappedReferences: inventory && !binding ? sum(inventory.aliases) : null,
+      };
+    })();
 
     let status: FleetStatus;
     if (!withWindows.has(e.equipmentId)) status = 'no-observations';
@@ -166,3 +158,5 @@ export async function buildFleetRows(
   }
   return rows;
 }
+
+export type FleetRow = Awaited<ReturnType<typeof buildFleetRows>>[number];

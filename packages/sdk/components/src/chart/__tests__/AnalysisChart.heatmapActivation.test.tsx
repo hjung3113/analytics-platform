@@ -25,8 +25,7 @@ it('draws the selected heatmap outline as a pixel rectangle above the status rin
   expect(ring!.renderItem({ coordSys: { type: 'cartesian2d', x: 0, y: 0, width: 204, height: 102 } }, {
     value: () => 0, coord: () => [51, 51], size: () => [102, 102],
   })).toMatchObject({
-    type: 'group',
-    children: [expect.objectContaining({ type: 'rect' }), { type: 'rect', style: { fill: 'none', lineWidth: 2 } }],
+    type: 'rect', style: { fill: 'none', lineWidth: 1.5 },
   });
 });
 

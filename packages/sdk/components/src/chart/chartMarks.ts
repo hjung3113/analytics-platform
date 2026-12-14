@@ -55,6 +55,19 @@ export function chartMarkFontSize(element?: Element) {
  * tokens into the instance theme, `EChartImpl` rewrites it in place on a theme change, and an option value still wins per key (#3590).
  */
 export const CHART_MARKS = {
+  heatmapGap: 8,
+  heatmapGapPitchShare: 0.25,
+  heatmapRadius: 2,
+  heatmapSelectionOffset: 1,
+  heatmapCompactSelectionWidth: 2,
+  heatmapCompactSelectionHalo: 1,
+  heatmapCompactSelectionMinSide: 8,
+  heatmapHoverWidth: 1,
+  heatmapHoverOpacity: 0.35,
+  heatmapBrushWidth: 1,
+  heatmapLabelPadding: 1,
+  heatmapStatusLabelGap: 2,
+  heatmapUnknownWidth: 1,
   barMaxWidth: 40,
   barCategoryGap: '35%',
   barGap: '12%',

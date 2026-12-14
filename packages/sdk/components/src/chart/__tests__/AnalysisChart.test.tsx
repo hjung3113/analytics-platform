@@ -161,7 +161,8 @@ it.each<{ scale: import('../AnalysisChart').HeatmapSpec['scale']; values: number
 
 it('uses dashed unknown markers and outline selection without changing ramp colours', async () => {
   mount(heat); await screen.findByRole('img');
-  expect(itemAt(itemAt(option().series, 0)?.data, 1).itemStyle).toMatchObject({ color: readColorToken('chart-no-data'), borderColor: readColorToken('chart-no-data-pattern'), borderType: 'dashed' });
+  expect(itemAt(itemAt(option().series, 0)?.data, 1).itemStyle).toMatchObject({ color: readColorToken('chart-no-data'), borderWidth: 0 });
+  expect(option().series.find(series => series.id === '__missingOutline')?.data).toEqual([[1, 0, 0]]);
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('09 · A: 0 ea');
   expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('10 · A: 미확인');
   const color = itemAt(itemAt(option().series, 0)?.data, 0).itemStyle.color;
@@ -173,7 +174,7 @@ it('uses dashed unknown markers and outline selection without changing ramp colo
   expect(itemAt(itemAt(option().series, 0)?.data, 0).itemStyle).toMatchObject({ color, borderWidth: 0 });
   expect(option().series.find(series => series.id === '__selectionOutline')?.data).toEqual([[0, 0, 0], [1, 0, 1]]);
   expect(option().series[0]?.emphasis.focus).toBe('none');
-  expect(option().brush.inBrush).toEqual({}); expect(option().brush.outOfBrush).toEqual({});
+  expect(option().brush.inBrush).toEqual({ liftZ: 0 }); expect(option().brush.outOfBrush).toEqual({});
 });
 
 it('shares canvas/table selection, drills only via Details, resets, clears on Context and prunes removed keys', async () => {

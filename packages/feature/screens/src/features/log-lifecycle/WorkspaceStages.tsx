@@ -34,7 +34,8 @@ export function WorkspaceStages({ workspace, progress, selected, upload, onStage
   if (pending) reviewStatus = text.reviewPending(pending);
   else if (pending === 0) reviewStatus = sharedText.stageDone;
   const gateAvailability = gate && (gate.allowed ? text.gateReady : text.gateBlocked);
-  const gateStatus = decisionLabel ?? gateAvailability;
+  const closedGateStatus = round?.status === 'closed' && !decision ? GATE_TEXT.none : undefined;
+  const gateStatus = decisionLabel ?? gateAvailability ?? closedGateStatus;
   const current = round?.status === 'closed' ? null : next;
   const statuses = !upload && round ? {
     logs: tx(fileCount ? text.files(fileCount) : text.noFiles),
