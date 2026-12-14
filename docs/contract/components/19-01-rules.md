@@ -30,6 +30,7 @@ Unknown
 - `refetch()`와 `usePlatformQuery`의 `refreshEpoch` 변경은 비활성화·idle 게이트에서 요청을 보내지 않는다. 사용자가 조회를 취소한 상태에서는 둘 다 조회를 재개한다.
 - `usePlatformQuery`의 `refreshEpoch`는 조회 신원에 포함되지 않는다. 값이 바뀔 때 진행 중인 요청이 있으면 끝까지 기다린 뒤 새 요청을 한 번 시작한다. 같은 요청이 진행되는 동안 값이 여러 번 바뀌어도 후속 요청은 하나다.
   같은 신원에 표시할 응답이 있으면, 마지막 값 변경 이후 시작한 요청의 응답이 올 때까지 `refreshing`으로 보인다.
+  선택 옵션 `freshOnActivation: true`([§17 보호된 단일 조회](../kernel/17-permission-aware-ux.md#17-permission-aware-ux-contract))를 켠 보호 조회는 예외로, 활성화·입력 복귀·`refreshEpoch` 변경·`refetch`마다 직전/캐시 응답을 즉시 가리고 현재 활성화 이후 시작한 요청이 종결될 때까지(오프라인 일시 정지 포함) `loading`을 반환한다.
 - 첫 조회 로딩 표면: 페이지 바탕(캔버스·목록 바탕) 위의 `QueryView`는 로딩 뼈대를 카드 표면에 그리고, 이미 칠한 표면(`Card`, `Panel`, 대화상자, 시트, 팝오버 등) 안에서는 그 표면을 그대로 써 카드를 겹치지 않는다. 표면의 배경이 반투명이어도 같다. Dock 엔진을 불러오는 동안의 대기도 카드 표면에 뼈대로 표시한다.
   **예외(opt-in, ADR-0114):** `useMenuQuery(spec, params, { keepPrevious: true })`는 같은 훅이 받아들인 마지막 `ok`·`empty` 결과를, *그 엔드포인트의 페이지 입력 `params`만* 바뀌고 세션 세대·투영 Context(Scope·기간 포함)·엔드포인트·게이트(열림, idle 아님)가 같은 동안, 새 응답이 올 때까지 `refreshing`으로 남긴다.
   `params`가 또 바뀌면 그 사이 요청의 응답은 보이지 않고 마지막 요청만 받아들인다.

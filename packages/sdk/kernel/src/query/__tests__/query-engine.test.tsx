@@ -1,5 +1,5 @@
 import { act, cleanup, render } from '@testing-library/react';
-import { useEffect, useLayoutEffect, type ReactNode } from 'react';
+import { StrictMode, useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { onlineManager, QueryClient } from '@tanstack/react-query';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -646,5 +646,147 @@ describe('Kernel query engine (ADR-0086)', () => {
     act(() => request.retry());
     await flush();
     expect(request).toMatchObject({ status: 'done', data: 2 });
+  });
+
+  it('coalesces protected refreshes behind a running read and evicts its activation', async () => {
+    const { adapter, calls } = harness();
+    const committed: (number | null)[] = [];
+    let client!: QueryClient;
+    let refetch!: () => void;
+    let mounted = 0;
+    function Probe({ epoch, enabled }: { epoch: number; enabled: boolean }) {
+      const engine = useQueryEngine();
+      const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+        enabled, refreshEpoch: epoch, freshOnActivation: true,
+      });
+      useLayoutEffect(() => {
+        client = engine.client;
+        refetch = query.refetch;
+        committed.push(query.response?.data?.n ?? null);
+      });
+      useEffect(() => { mounted += 1; }, []);
+      return null;
+    }
+    const ui = (epoch: number, enabled = true) => <StrictMode>{tree(adapter, <Probe epoch={epoch} enabled={enabled} />)}</StrictMode>;
+    const view = render(ui(0));
+    await flush();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(mounted).toBe(2);
+    const initialCalls = calls.length;
+    const previous = client.getQueryCache().findAll({ queryKey: ['platform'] })[0]!;
+    for (const epoch of [1, 2, 3]) {
+      view.rerender(ui(epoch));
+      await flush();
+    }
+    act(() => { refetch(); refetch(); });
+    await flush();
+    expect(calls).toHaveLength(initialCalls);
+    for (const call of calls) call.resolve(1);
+    await flush();
+    expect(committed).not.toContain(1);
+    expect(calls).toHaveLength(initialCalls + 1);
+    expect(client.getQueryCache().get(previous.queryHash)).toBeUndefined();
+    calls.at(-1)!.resolve(2);
+    await flush();
+    expect(committed.at(-1)).toBe(2);
+
+    view.rerender(ui(3, false));
+    expect(committed.at(-1)).toBeNull();
+    view.rerender(ui(3));
+    await flush();
+    expect(committed.at(-1)).toBeNull();
+    expect(calls).toHaveLength(initialCalls + 2);
+    calls.at(-1)!.resolve(3);
+    await flush();
+    expect(committed.at(-1)).toBe(3);
+  });
+
+  it('freshOnActivation (#4164 M2): returning to earlier pageInputs, bumping refreshEpoch, or refetching offline never replays a cached answer and settles on reconnect', async () => {
+    const setOnline = (online: boolean) => {
+      Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => online });
+      window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+    };
+    const { adapter } = harness();
+    let seq = 0;
+    let nextOutcome: 'ok' | 'forbidden' = 'ok';
+    const run = vi.fn(async (_signal: AbortSignal, filter: string): Promise<ApiResponse<string>> => {
+      seq += 1;
+      return nextOutcome === 'forbidden'
+        ? { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: `c-${seq}` }
+        : { outcome: 'ok', data: `${filter}#${seq}`, assessments: [], trust: null, correlationId: `c-${seq}` };
+    });
+    let current!: QueryState<string>;
+    function Probe({ filter, epoch = 0, enabled = true }: { filter: string; epoch?: number; enabled?: boolean }) {
+      current = usePlatformQuery<string>(signal => run(signal, filter), {
+        pageInputs: filter,
+        identity: 'session',
+        enabled,
+        refreshEpoch: epoch,
+        freshOnActivation: true,
+      });
+      return null;
+    }
+
+    try {
+      setOnline(true);
+      const view = render(tree(adapter, <Probe filter="A" />));
+      await flush();
+      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'A#1' } });
+
+      // Move to B online
+      view.rerender(tree(adapter, <Probe filter="B" />));
+      await flush();
+      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'B#2' } });
+
+      // Go offline and return to earlier input A: must NOT replay cached A#1 while paused
+      setOnline(false);
+      view.rerender(tree(adapter, <Probe filter="A" />));
+      await flush();
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(current).toMatchObject({ status: 'loading', response: null, completedAt: null });
+
+      // Reconnect: fresh fetch runs and answers A#3
+      setOnline(true);
+      await flush();
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'A#3' } });
+
+      // Unrelated re-render keeps the settled answer without refetching
+      view.rerender(tree(adapter, <Probe filter="A" />));
+      await flush();
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'A#3' } });
+
+      // Offline refreshEpoch bump hides A#3 immediately and resolves to forbidden on reconnect
+      setOnline(false);
+      nextOutcome = 'forbidden';
+      view.rerender(tree(adapter, <Probe filter="A" epoch={1} />));
+      await flush();
+      expect(current).toMatchObject({ status: 'loading', response: null, completedAt: null });
+
+      setOnline(true);
+      await flush();
+      expect(run).toHaveBeenCalledTimes(4);
+      expect(current).toMatchObject({ status: 'done', response: { outcome: 'forbidden', data: null } });
+
+      // Offline refetch() hides prior response immediately and settles fresh on reconnect
+      nextOutcome = 'ok';
+      setOnline(false);
+      act(() => current.refetch());
+      await flush();
+      expect(current).toMatchObject({ status: 'loading', response: null, completedAt: null });
+
+      setOnline(true);
+      await flush();
+      expect(run).toHaveBeenCalledTimes(5);
+      expect(current).toMatchObject({ status: 'done', response: { outcome: 'ok', data: 'A#5' } });
+
+      // Disabling hides immediately without keeping prior protected response
+      view.rerender(tree(adapter, <Probe filter="A" epoch={1} enabled={false} />));
+      await flush();
+      expect(current).toMatchObject({ status: 'loading', response: null, completedAt: null });
+    } finally {
+      setOnline(true);
+    }
   });
 });
