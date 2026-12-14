@@ -6,7 +6,11 @@
 
 **도넛 높이 맞춤:** standard chrome의 fill 도넛은 사용 가능한 그림 높이에 맞춘다. ECharts의 백분율 반지름은 폭·높이 중 작은 변을 기준으로 한다. 중앙 라벨을 위해 그림 최소 높이는 112px, 전체 차트 최소 높이는 256px이며 이보다 낮은 패널에서는 기존 패널 스크롤 경로로 전체 고리를 확인한다. 이 최소 높이는 다른 차트 종류나 full/compact chrome을 바꾸지 않는다.
 
-출력 미선언 선택은 Chart Local State다. 선언한 분석 선택 출력은 메뉴 URL에 기록한다. Global Context 변경 시 선택을 지우고 spec 변경 시 사라진 키를 버린다. 기본 캔버스 클릭은 드릴하지 않는다. 히트맵은 선택 `cellActivation: { on: 'click' | 'dblclick', onActivate(x, y) }`로 셀 실행을 선언한다. 키보드는 표 체크박스로 셀 하나를 선택한 뒤 선택 요약의 `선택 지점 실행`을 Enter로 실행하며, 기존 `onCellClick` 상세 버튼은 독립적으로 유지한다. `actionable: false`인 셀은 캔버스 클릭·더블 클릭으로 실행되지 않으며 요약의 `선택 지점 실행` 버튼을 비활성화한다. 해당 셀의 표 행과 선택 요약에는 상세 버튼을 표시하지 않는다. `selectedCell`을 제어하고 `onCellClick`을 선언한 경우에는 요약의 상세 버튼을 비활성화해 표시한다. 표의 체크박스와 상세 버튼이 키보드 경로이며, 선택은 체크 상태와 요약 글로도 표시한다. 합성 항목(기타·미분류)은 소비자 ID가 없으므로 상세 버튼이 없다. 눈에 보이는 데이터 요약을 차트 section의 `aria-describedby`로 연결하며, 표와 CSV는 같은 데이터 투영을 쓴다. 히트맵의 누락 좌표는 빈 자리로, null은 미측정 표식으로, 0은 값으로 구분한다. threshold 색은 승인된 실제 판정에만 쓰고 범례에 세 판정명을 함께 적는다.
+출력 미선언 선택은 Chart Local State다. 선언한 분석 선택 출력은 메뉴 URL에 기록한다. Global Context 변경 시 선택을 지우고 spec 변경 시 사라진 키를 버린다. 기본 캔버스 클릭은 드릴하지 않는다. 히트맵은 선택 `cellActivation: { on: 'click' | 'dblclick', onActivate(x, y) }`로 셀 실행을 선언한다. 키보드는 표 체크박스로 셀 하나를 선택한 뒤 선택 요약의 `선택 지점 실행`을 Enter로 실행하며, 기존 `onCellClick` 상세 버튼은 독립적으로 유지한다. `actionable: false`인 셀은 캔버스 클릭·더블 클릭으로 실행되지 않으며 요약의 `선택 지점 실행` 버튼을 비활성화한다. 해당 셀의 표 행과 선택 요약에는 상세 버튼을 표시하지 않는다. `selectedCell`을 제어하고 `onCellClick`을 선언한 경우에는 요약의 상세 버튼을 비활성화해 표시한다. 표의 체크박스와 상세 버튼이 키보드 경로이며, 선택은 체크 상태와 요약 글로도 표시한다. 합성 항목(기타·미분류)은 소비자 ID가 없으므로 상세 버튼이 없다. 눈에 보이는 데이터 요약을 차트 section의 `aria-describedby`로 연결한다.
+
+표와 CSV는 같은 데이터 행과 수치 값을 사용한다. 히트맵 표와 선택 요약에는 [§16-01의 읽기 정보](16-01-tooltip-and-row-pieces.md#지점-툴팁)에 따라 범주명과 `HeatmapCell.reading`의 사유를 함께 표시할 수 있다. CSV의 상태·사유 열은 `HeatmapCell.status`의 `label`·`reason`을 사용한다.
+
+히트맵의 누락 좌표는 빈 자리로, null은 기본 «미측정» 표식으로, 0은 값으로 구분한다. 소비자는 `nullLabel`로 «비교 보류»처럼 명시적 null의 문구를 지정할 수 있다. threshold 색은 승인된 실제 판정에만 쓰고 범례에 세 판정명을 함께 적는다.
 
 `DonutSpec.selectedId?: string | null`은 주어진 조각을 선택하고 중앙에 이름·값·비율을 보이며(null·알 수 없는 ID는 선택 없음), 클릭·표 선택·초기화 뒤에는 `selectedId`나 전역 Context가 바뀔 때까지 로컬 선택을 유지하고 `onSelectedChange(id | null)`로 선택만 알리며(합성 항목·해제는 null), `onSliceClick`은 기존 상세 버튼에서만 실행한다.
 
