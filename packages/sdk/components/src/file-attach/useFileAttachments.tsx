@@ -1,5 +1,5 @@
 import {
-  PREVIEW_ERROR_CODES, ROW_REFERENCE_LIMITS, type ActionResult, type ApiResponse, type FieldError,
+  PREVIEW_ERROR_CODES, ROW_REFERENCE_LIMITS, type ActionOutcome, type ActionResult, type ApiResponse, type FieldError,
   type FilePreviewRequest, type FilePreviewWindow, type RowReference, type RowReferenceRead, type Text, type UploadedFile,
 } from '@ap/contracts';
 import { useI18n } from '@ap/kernel';
@@ -135,7 +135,49 @@ export function useFileAttachments({
   return { openFile, openReference, readChip, references, composer, submitBlockedReason, dialog, link };
 }
 
-type LinkFailure = { file: UploadedFile; retry: () => void };
+type DefiniteLinkRefusal = 'forbidden' | 'not_found' | 'invalid' | 'conflict';
+
+/** Exhaustive over `ActionOutcome`: refusals that a retry cannot overturn. */
+function isDefiniteLinkRefusal(outcome: ActionOutcome): outcome is DefiniteLinkRefusal {
+  switch (outcome) {
+    case 'forbidden':
+    case 'not_found':
+    case 'invalid':
+    case 'conflict':
+      return true;
+    case 'ok':
+    case 'error':
+    case 'unknown':
+      return false;
+  }
+}
+
+function linkRefusalReason(outcome: DefiniteLinkRefusal, fieldErrors: readonly FieldError[]): Text {
+  switch (outcome) {
+    case 'forbidden':
+      return attachmentMessages.linkForbidden;
+    case 'not_found':
+      return attachmentMessages.linkTargetMissing;
+    case 'invalid': {
+      if (fieldErrors.some(field => field.path[0] === 'id' && field.code === 'not_found')) {
+        return attachmentMessages.linkTargetMissing;
+      }
+      if (fieldErrors.some(field => field.path[0] === 'id' && field.code === 'archived')) {
+        return attachmentMessages.linkTargetArchived;
+      }
+      if (fieldErrors.some(field => field.path[0] === 'attachmentIds')) {
+        return attachmentMessages.linkFileRejected;
+      }
+      return attachmentMessages.linkRefused;
+    }
+    case 'conflict':
+      return attachmentMessages.linkRefused;
+  }
+}
+
+type LinkFailure =
+  | { kind: 'retryable'; file: UploadedFile; retry: () => void }
+  | { kind: 'refused'; file: UploadedFile; reason: Text };
 type LinkReplay = NonNullable<ActionResult<unknown>['retry']>;
 
 function useFileLinkQueue(linkFile: FileAttachmentsOptions['linkFile'], pending: boolean, onLinked?: () => void) {
@@ -160,11 +202,17 @@ function useFileLinkQueue(linkFile: FileAttachmentsOptions['linkFile'], pending:
           onLinked?.();
           return;
         }
+        const { outcome } = result;
+        if (isDefiniteLinkRefusal(outcome)) {
+          const reason = linkRefusalReason(outcome, result.fieldErrors);
+          setFailures(current => [...current, { kind: 'refused', file, reason }]);
+          return;
+        }
         retry = result.retry ?? replay;
       } catch {
         // A live caller gets a retry row when the transport rejects without an action result.
       }
-      if (mounted.current) setFailures(current => [...current, { file, retry: () => enqueue(file, retry) }]);
+      if (mounted.current) setFailures(current => [...current, { kind: 'retryable', file, retry: () => enqueue(file, retry) }]);
     });
   }
   return { attach: (file: UploadedFile) => enqueue(file), failures, pending };

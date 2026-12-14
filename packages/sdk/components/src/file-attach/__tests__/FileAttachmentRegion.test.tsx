@@ -91,8 +91,103 @@ describe('FileAttachmentRegion in Strict Mode', () => {
     fireEvent.change(reason, { target: { value: refused } });
     fireEvent.click(dialog.getByRole('button', { name: '삭제' }));
     await waitFor(() => expect(reason).toHaveAccessibleDescription('사유에서 이메일 주소를 빼 주세요.'));
-    expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, refused);
+    await waitFor(() => expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, refused));
     expect(reason).toHaveValue(refused);
+  });
+
+  it.each([
+    ['forbidden', { ...ok, outcome: 'forbidden' }, '첨부할 권한이 없습니다.'],
+    ['not_found', { ...ok, outcome: 'not_found' }, '첨부할 대상을 찾을 수 없습니다.'],
+    ['invalid id: not_found', { ...ok, outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'not_found' }] }, '첨부할 대상을 찾을 수 없습니다.'],
+    ['invalid id: archived', { ...ok, outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'archived' }] }, '보관된 항목에는 첨부할 수 없습니다.'],
+    ['invalid attachmentIds entry', { ...ok, outcome: 'invalid', fieldErrors: [{ path: ['attachmentIds', '0'], code: 'invalid' }] }, '이 파일은 첨부할 수 없습니다. 파일을 다시 올려 주세요.'],
+    ['invalid attachmentIds list', { ...ok, outcome: 'invalid', fieldErrors: [{ path: ['attachmentIds'], code: 'too_many' }] }, '이 파일은 첨부할 수 없습니다. 파일을 다시 올려 주세요.'],
+    ['invalid other field', { ...ok, outcome: 'invalid', fieldErrors: [{ path: ['issueId'], code: 'malformed' }] }, '서버가 첨부를 거절했습니다.'],
+    ['conflict', { ...ok, outcome: 'conflict' }, '서버가 첨부를 거절했습니다.'],
+  ] as [string, ActionResult<unknown>, string][])('shows the reason and no retry button when link fails with %s', async (_label, answer, reason) => {
+    const uploadFile: NonNullable<PlatformAdapter['uploadFile']> = async () => ({ ...ok, data: file('one') });
+    const linkFile = vi.fn<FileAttachmentsOptions['linkFile']>().mockResolvedValueOnce(answer);
+    const { container } = mount({ uploadFile, linkFile });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['col\nx\n'], 'one.csv')] } });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(`one.csv · 첨부하지 못했습니다. ${reason}`);
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
+
+  it.each(['unknown', 'error'] as const)('offers retry and resends the same request when link answers %s with retry', async outcome => {
+    const uploadFile: NonNullable<PlatformAdapter['uploadFile']> = async () => ({ ...ok, data: file('one') });
+    const replay = vi.fn<() => Promise<ActionResult<unknown>>>().mockResolvedValueOnce(ok);
+    const linkFile = vi.fn<FileAttachmentsOptions['linkFile']>().mockResolvedValueOnce({ ...ok, outcome, retry: replay });
+    const { container } = mount({ uploadFile, linkFile });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['col\nx\n'], 'one.csv')] } });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('one.csv · 첨부하지 못했습니다.');
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(replay).toHaveBeenCalledTimes(1));
+    expect(linkFile).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
+
+  it('offers retry and calls linkFile again when link rejects or returns not_ready', async () => {
+    const uploadFile: NonNullable<PlatformAdapter['uploadFile']> = async () => ({ ...ok, data: file('one') });
+    const linkFile = vi.fn<FileAttachmentsOptions['linkFile']>()
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({ ...ok, outcome: 'error', message: 'not_ready: fixture.attach waits for a validated Scope' })
+      .mockResolvedValueOnce(ok);
+    const { container } = mount({ uploadFile, linkFile });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['col\nx\n'], 'one.csv')] } });
+
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(linkFile).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(linkFile).toHaveBeenCalledTimes(3));
+    expect(linkFile.mock.calls).toEqual([['one'], ['one'], ['one']]);
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('removes the retry button and shows the reason when a replay is definitely refused', async () => {
+    const uploadFile: NonNullable<PlatformAdapter['uploadFile']> = async () => ({ ...ok, data: file('one') });
+    const replay = vi.fn<() => Promise<ActionResult<unknown>>>().mockResolvedValueOnce({ ...ok, outcome: 'forbidden' });
+    const linkFile = vi.fn<FileAttachmentsOptions['linkFile']>().mockResolvedValueOnce({ ...ok, outcome: 'unknown', retry: replay });
+    const { container } = mount({ uploadFile, linkFile });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['col\nx\n'], 'one.csv')] } });
+
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(replay).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
+    expect(screen.getByRole('alert')).toHaveTextContent('one.csv · 첨부하지 못했습니다. 첨부할 권한이 없습니다.');
+  });
+
+  it('keeps the attachment region visible with the refusal when canAttach turns false on empty files', async () => {
+    const uploadFile: NonNullable<PlatformAdapter['uploadFile']> = async () => ({ ...ok, data: file('one') });
+    function Harness() {
+      const [canAttach, setCanAttach] = useState(true);
+      const [draft, updateDraft] = useState<FileCitationDraft | null>(null);
+      const attachments = useFileAttachments({
+        files: [], canCite: false, draft, updateDraft, linkPending: false,
+        linkFile: async () => {
+          setCanAttach(false);
+          return { ...ok, outcome: 'forbidden' };
+        },
+        fetchPreview: async () => ({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' }),
+      });
+      return <FileAttachmentRegion generation="fixture" files={[]} canAttach={canAttach} canDelete={false} onPreview={attachments.openFile}
+        link={attachments.link} deleteFile={async () => ok} deletePending={false} deleteHint={hint} linkFailed={linkFailed} />;
+    }
+    const { container } = render(<StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ uploadFile })}>
+      <Harness />
+    </PlatformProvider></I18nProvider></StrictMode>);
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['col\nx\n'], 'one.csv')] } });
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: '파일 첨부' })).toBeNull());
+    const region = screen.getByRole('region', { name: '첨부' });
+    expect(within(region).getByRole('alert')).toHaveTextContent('one.csv · 첨부하지 못했습니다. 첨부할 권한이 없습니다.');
+    expect(within(region).queryByRole('button', { name: '다시 시도' })).toBeNull();
   });
 });
 

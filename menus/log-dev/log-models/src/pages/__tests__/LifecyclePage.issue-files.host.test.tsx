@@ -493,4 +493,33 @@ describe('Validation issue attachment files in Strict Mode', () => {
     expect(tombstone.closest('button, a')).toBeNull();
     expect(tombstone.parentElement?.querySelector('button, a, [tabindex="0"]')).toBeNull();
   });
+
+  it('drops the body and attachments and shows the missing message when a link answers not_found and the re-read finds no issue', async () => {
+    const { actions, queries, execute, query } = mount('admin');
+    const region = await attachmentRegion();
+    await within(region).findByRole('link', { name: SEED_NAME }, wait);
+    expect(screen.getByText('Details')).toBeVisible();
+
+    let missing = false;
+    actions.mockImplementationOnce(async request => {
+      if (request.action === 'logLifecycle.validationIssueAttachFiles') {
+        missing = true;
+        return { ...answer(null), outcome: 'not_found' };
+      }
+      return execute(request);
+    });
+    queries.mockImplementation(async (request, signal) => {
+      if (missing && request.endpoint === 'logLifecycle.validationIssueDetail') {
+        return { ...ok(null), outcome: 'empty' };
+      }
+      return query(request, signal);
+    });
+
+    upload(region);
+    expect(await screen.findByText('선택한 사람 등록 항목을 찾을 수 없거나 읽을 수 없습니다.', {}, wait)).toBeVisible();
+    expect(actions).toHaveBeenCalledWith(expect.objectContaining({ action: 'logLifecycle.validationIssueAttachFiles' }));
+    expect(screen.queryByText('Details')).toBeNull();
+    expect(screen.queryByRole('region', { name: '첨부' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
 });
