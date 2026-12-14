@@ -14,6 +14,10 @@ import { errorEnvelope, type PlatformQueryOptions, type QueryState } from './que
  * `previousResult` are withheld while loading, waiting offline, or disabled. `cancel` aborts only the
  * pending activation that issued it, and late completions from retired activations are disregarded.
  *
+ * `cancel` and `refetch` apply when called against the committed activation, including during a held
+ * transition. A refetch uses the inputs committed at the call. A subsequent input or epoch commit
+ * aborts that read if still pending and starts the current read. Transport stays in the passive effect.
+ *
  * A `run` already in flight keeps the function it started with; a read waiting offline starts with the
  * latest committed `run` when its effect resumes after reconnect. If a Suspense fallback hides the
  * waiting reader, its effect starts one read on reveal. Starting during the fallback would bypass

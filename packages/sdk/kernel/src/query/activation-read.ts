@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useInsertionEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 
 export type UseActivationReadOptions<T> = {
@@ -31,15 +31,53 @@ export type ActivationReadState<T> = {
   cancel: (() => void) | undefined;
 };
 
-/** Identity of one activation. Compared by reference only, so nothing can count, reuse or rebase it. */
-type Activation = { readonly demand: number };
+/** One read and how it stands. `read` names it by reference; a new object means the effect runs again. */
+type ReadState<T> =
+  | { readonly read: object; readonly phase: 'pending' | 'cancelled' }
+  | { readonly read: object; readonly phase: 'answered'; readonly answer: T; readonly completedAt: number };
+
+/** The rendered inputs and the state a reader starts from when they are committed. */
+type Activation<T> = { readonly enabled: boolean; readonly start: ReadState<T> };
+
+/**
+ * The single owner of one reader's state, outside React's update queue. Every event is judged and applied
+ * when it happens, against the committed activation, so it cannot be held, replayed or applied to a later one.
+ */
+function createReader<T>() {
+  let committed: Activation<T> | null = null;
+  let state: ReadState<T> | null = null;
+  const listeners = new Set<() => void>();
+  const publish = (next: ReadState<T>) => {
+    state = next;
+    listeners.forEach(listener => listener());
+  };
+  const isPending = (read: object) => state?.phase === 'pending' && state.read === read;
+
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    /** An activation that is not committed yet (or no longer) shows its start state, never another one's answer. */
+    view: (activation: Activation<T>): ReadState<T> =>
+      (committed === activation && state !== null ? state : activation.start),
+    /** Replaces the previous activation and drops its answer. Nothing to publish: it was rendered from `start`. */
+    commit: (activation: Activation<T>) => {
+      committed = activation;
+      state = activation.start;
+    },
+    restart: () => { if (committed?.enabled) publish({ read: {}, phase: 'pending' }); },
+    wake: (read: object) => { if (isPending(read)) publish({ read, phase: 'pending' }); },
+    cancel: (read: object) => { if (isPending(read)) publish({ read, phase: 'cancelled' }); },
+    settle: (read: object, answer: T) => {
+      if (isPending(read)) publish({ read, phase: 'answered', answer, completedAt: Date.now() });
+    },
+  };
+}
 
 /**
  * Internal effect-based read lifecycle for private, non-shared protected reads.
  *
- * Everything shown is derived: an answer, a cancellation and a reconnect each name the activation they
- * belong to, and count only while that activation is the rendered one. No state is adjusted while
- * rendering, so a held transition cannot revive, reuse or overwrite one.
  * Transport starts only inside the passive effect of a committed tree: a reconnect asks React to run that
  * effect again instead of starting a read itself, so a retired or unmounted reader never sends.
  * No TanStack Query cache entry is created.
@@ -47,33 +85,28 @@ type Activation = { readonly demand: number };
 export function useActivationRead<T>(options: UseActivationReadOptions<T>): ActivationReadState<T> {
   const { identityHash, enabled, refreshEpoch = 0, run, onError } = options;
 
-  const [demand, setDemand] = useState(0);
-  const activation = useMemo<Activation>(
-    () => ({ demand }),
-    // A new activation per identity, gate, epoch or restart change, also when an earlier value returns.
+  const [reader] = useState(() => createReader<T>());
+  const activation = useMemo<Activation<T>>(
+    () => ({ enabled, start: { read: {}, phase: 'pending' } }),
+    // A new activation per identity, gate or epoch change, also when an earlier value returns.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys are the identity, not inputs of the value
-    [identityHash, enabled, refreshEpoch, demand],
+    [identityHash, enabled, refreshEpoch],
   );
-
-  const [settled, setSettled] = useState<{ activation: Activation; answer: T; completedAt: number } | null>(null);
-  // Marks are only added: a late cancel of an earlier activation must not take back the current one.
-  const [cancels, setCancels] = useState<readonly Activation[]>([]);
-  const [reconnect, setReconnect] = useState<{ activation: Activation; count: number } | null>(null);
-
-  const accepted = enabled && settled?.activation === activation ? settled : null;
-  const cancelled = enabled && !accepted && cancels.includes(activation);
-  const pending = enabled && !accepted && !cancelled;
-  const reconnects = reconnect?.activation === activation ? reconnect.count : 0;
+  const view = () => reader.view(activation);
+  const state = useSyncExternalStore(reader.subscribe, view, view);
+  const pending = enabled && state.phase === 'pending';
 
   const latestRef = useRef({ run, onError });
   useInsertionEffect(() => {
     latestRef.current = { run, onError };
   });
+  useInsertionEffect(() => { reader.commit(activation); }, [reader, activation]);
 
   useEffect(() => {
     if (!pending) return;
+    const { read } = state;
     if (!onlineManager.isOnline()) {
-      const wake = () => setReconnect({ activation, count: reconnects + 1 });
+      const wake = () => reader.wake(read);
       const unsubscribe = onlineManager.subscribe(isOnline => { if (isOnline) wake(); });
       // Subscribing may itself bring the manager online.
       if (onlineManager.isOnline()) wake();
@@ -84,7 +117,7 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
     const latest = latestRef.current;
     let live = true;
     let done = false;
-    const read = async () => {
+    const start = async () => {
       let answer: T;
       try {
         // The executor turns a synchronous throw into a rejection, so every outcome settles asynchronously.
@@ -97,25 +130,25 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
       }
       if (!live) return;
       done = true;
-      setSettled({ activation, answer, completedAt: Date.now() });
+      reader.settle(read, answer);
     };
-    void read();
+    void start();
     return () => {
       live = false;
       if (!done) controller.abort();
     };
-  }, [activation, pending, reconnects]);
+  }, [reader, state, pending]);
 
-  const restart = useCallback(() => setDemand(count => count + 1), []);
-  const cancel = useCallback(() => setCancels(marks => [...marks, activation]), [activation]);
+  const { read } = state;
+  const cancel = useMemo(() => () => reader.cancel(read), [reader, read]);
 
   return {
-    activation,
-    answer: accepted?.answer ?? null,
-    completedAt: accepted?.completedAt ?? null,
+    activation: read,
+    answer: enabled && state.phase === 'answered' ? state.answer : null,
+    completedAt: enabled && state.phase === 'answered' ? state.completedAt : null,
     pending,
-    cancelled,
-    restart,
+    cancelled: enabled && state.phase === 'cancelled',
+    restart: reader.restart,
     cancel: pending ? cancel : undefined,
   };
 }
