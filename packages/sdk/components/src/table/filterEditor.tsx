@@ -193,8 +193,9 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   const choices = draft.op === 'equals' ? field.choices : undefined;
   const single = !!choices || (spec.kind === 'enum' && spec.multiple === false);
   const choiceOptions = choices?.options ?? (spec.kind === 'enum' ? spec.options : []);
-  const unlisted = choices?.fallbackLabel && draft.a && !choiceOptions.some(option => option.value === draft.a);
-  const available = unlisted ? [...choiceOptions, { value: draft.a, label: choices.fallbackLabel! }] : choiceOptions;
+  const fallbackLabel = choices?.fallbackLabel;
+  const unlisted = fallbackLabel && draft.a && !choiceOptions.some(option => option.value === draft.a);
+  const available = unlisted ? [...choiceOptions, { value: draft.a, label: fallbackLabel }] : choiceOptions;
   const word = (op: ColumnFilterOp) => FILTER_OP_LABELS[op][lang];
 
   let value: ReactNode = null;

@@ -29,8 +29,11 @@ export { inspectLogArchive, intakeLogArchive, type LogArchiveIntakeResult } from
 export type { DataFileIntakeResult } from './data-file-intake.js';
 export {
   LinkAttachmentsRejected,
+  claimUnlinkedAttachment,
+  deleteClaimedUnlinkedAttachment,
   linkAttachments,
   linkRejectedFields,
+  markAttachmentBytesErased,
   toAttachmentRefForAudit,
 } from './repo.js';
 export {
@@ -40,7 +43,7 @@ export {
   type AttachmentParentKind,
   type AttachmentParentReader,
 } from './parent-kinds.js';
-export { attachmentArchivedSql, listAttachmentsByParent, type ParentAttachmentRow } from './repo-read.js';
+export { attachmentArchivedSql, latestParentAttachmentActivitySql, listAttachmentsByParent, type ParentAttachmentRow } from './repo-read.js';
 export { readRoundLogUploads } from './round-log-uploads.js';
 export { recordAttachmentRead } from './read-audit.js';
 export { deleteParentFile } from './delete-parent-file.js';

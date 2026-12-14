@@ -6,6 +6,7 @@ import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter
 import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, type HandoffResult, type Investigation } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 import { HandoffOwnerFields, type HandoffOwner } from './HandoffOwnerFields';
+import { usePageKeys } from './pageKeys';
 import { useSourceRead } from './useSourceRead';
 
 export function knowledgeHandoffBlock(investigation: Investigation): ExplorerMessageKey | null {
@@ -49,13 +50,13 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const uid = useId();
   const t = useMessages(EXPLORER_MESSAGES);
   const { t: kt } = useI18n();
+  const { drawer } = usePageKeys();
   const send = useMenuAction(evidenceHandoff);
   const check = useSourceRead(handoffCheckEndpoint, { investigationId: investigation.id });
   const drafts = useSourceRead(handoffDraftsEndpoint, {});
   const [mode, setMode] = useState<'create' | 'append'>('create');
   const [form, setForm] = useState<HandoffOwner & { title: string; observation: string }>({ ownerKind: 'model', modelId: '', softwareId: '', title: '', observation: '' });
   const [draftId, setDraftId] = useState('');
-  const [dirty, setDirty] = useState(false);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorRefs, setErrorRefs] = useState<MessageRef[]>([]);
@@ -69,7 +70,8 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const [retryMode, setRetryMode] = useState(mode);
   const pending = busy || send.pending;
   const locked = pending || again !== null;
-  useUnsavedGuard(dirty, { message: t('dirtyCloseMessage') });
+  const dirty = Boolean(form.title || form.observation || form.modelId || form.softwareId || draftId);
+  useUnsavedGuard(dirty || locked, { leaves: { pageKeys: [drawer] }, message: t('dirtyCloseMessage') });
   const error = errorRefs.length ? [...new Set(errorRefs.map(ref => t(ref.key, ref.params)))].join(' · ') : '';
   useEffect(() => {
     if (pending || (errorRefs.length === 0 && !conflict)) return;
@@ -98,7 +100,7 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const reasonDescription = reason && !sourceError ? `${uid}-reason` : undefined;
   const submitDescription = checkNotice ? `${uid}-check-outcome` : reasonDescription;
   const close = () => { if (pending) return; if (dirty) setAsking(true); else onClose(); };
-  function edit(patch: Partial<typeof form>) { setForm(previous => ({ ...previous, ...patch })); setDirty(true); setErrorRefs([]); setFieldErrors({}); }
+  function edit(patch: Partial<typeof form>) { setForm(previous => ({ ...previous, ...patch })); setErrorRefs([]); setFieldErrors({}); }
   function settle(r: Answer, submittedMode: 'create' | 'append') {
     setBusy(false);
     if (r.outcome === 'ok' && r.data?.targetKind === 'knowledgeDraft') {
@@ -163,7 +165,7 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
           {drafts.loading && <Skeleton className="h-16" />}
           {draftNotice && <OutcomeView compact response={draftAnswer} onRetry={drafts.retry} emptyText={t('knowledgeNoDrafts')}>{() => null}</OutcomeView>}
           {!drafts.loading && !draftNotice && !rows.length && <p>{t('knowledgeNoDrafts')}</p>}
-          <RadioGroup aria-label={t('knowledgeSelectDraftAria')} disabled={locked} value={draftId} onValueChange={value => { setDraftId(value); setDirty(true); setErrorRefs([]); setFieldErrors({}); }}>{rows.map(row => <div key={row.draftId} className="flex items-start gap-2 border-b border-border-subtle py-2"><RadioGroupItem id={`${uid}-${row.draftId}`} value={row.draftId} aria-invalid={!!fieldErrors.draft} aria-describedby={`${uid}-${row.draftId}-meta${fieldErrors.draft ? ` ${uid}-draft-error` : ''}`} /><Label htmlFor={`${uid}-${row.draftId}`} className="min-w-0 flex-1"><span className="block text-sm">{row.title}</span><span id={`${uid}-${row.draftId}-meta`} className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-secondary"><span>{row.ownerLabel}</span><StatusBadge tone={row.status === 'changes_requested' ? 'warning' : 'neutral'}>{STATUS_KEYS[row.status] ? t(STATUS_KEYS[row.status]) : row.status}</StatusBadge><span>{t('knowledgeDraftEvidenceCount', { count: row.evidenceCount })}</span><span>{t('knowledgeDraftLastUpdated', { time: formatListTime(row.updatedAt) })}</span></span></Label></div>)}</RadioGroup>
+          <RadioGroup aria-label={t('knowledgeSelectDraftAria')} disabled={locked} value={draftId} onValueChange={value => { setDraftId(value); setErrorRefs([]); setFieldErrors({}); }}>{rows.map(row => <div key={row.draftId} className="flex items-start gap-2 border-b border-border-subtle py-2"><RadioGroupItem id={`${uid}-${row.draftId}`} value={row.draftId} aria-invalid={!!fieldErrors.draft} aria-describedby={`${uid}-${row.draftId}-meta${fieldErrors.draft ? ` ${uid}-draft-error` : ''}`} /><Label htmlFor={`${uid}-${row.draftId}`} className="min-w-0 flex-1"><span className="block text-sm">{row.title}</span><span id={`${uid}-${row.draftId}-meta`} className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-secondary"><span>{row.ownerLabel}</span><StatusBadge tone={row.status === 'changes_requested' ? 'warning' : 'neutral'}>{STATUS_KEYS[row.status] ? t(STATUS_KEYS[row.status]) : row.status}</StatusBadge><span>{t('knowledgeDraftEvidenceCount', { count: row.evidenceCount })}</span><span>{t('knowledgeDraftLastUpdated', { time: formatListTime(row.updatedAt) })}</span></span></Label></div>)}</RadioGroup>
           {fieldErrors.draft && <p id={`${uid}-draft-error`} className="text-xs text-text-danger-label">{t(fieldErrors.draft.key, fieldErrors.draft.params)}</p>}
         </section></TabsContent>
       </Tabs>

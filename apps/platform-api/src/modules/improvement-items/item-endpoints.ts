@@ -6,25 +6,24 @@ import { getItemReference } from './repositories/item-read.js';
 // The dispatch outcome set has no `not_found`, so an unknown or other-workspace id answers `ok` with `data: null`.
 // The reads write nothing; the item writes are item-actions.ts (#1328 b). The Quest port is a later node.
 
-import type { EndpointResult, MenuDispatchContribution, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import type { EndpointResult } from '../menu-dispatch/index.js';
+import {
+  markTypedHandler,
+  type MenuDispatchContribution,
+  type MenuEndpointDeclaration,
+  type WithWireInput,
+} from '../menu-dispatch/types.js';
 import { tokenDenial } from '../permissions/check-service.js';
 import { maskItem, maskChanges } from './scope-mask.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { ImprovementItemsDeps } from './deps.js';
 import { IMPROVEMENT_MENU_PERMISSION, IMPROVEMENT_PERMISSION, itemActions } from './item-actions.js';
 import { ASSIGNEE_ME } from './domain/item-filters.js';
-import {
-  DETAIL_PARAM_KEYS,
-  EVENT_PARAM_KEYS,
-  LIST_PARAM_KEYS,
-  parseDetailParams,
-  parseEventParams,
-  parseItemListParams,
-} from './domain/item-params.js';
+import { detailParams, eventParams, listParams } from './domain/item-params.js';
 import { IMPROVEMENT_ITEMS_MENU_ID } from './menu.js';
 import { getItemDetail, listItemEvents, listItems } from './repositories/item-read.js';
 
-function spec(id: string, paramKeys: readonly string[]) {
+function spec<const Id extends string, Key extends string>(id: Id, paramKeys: readonly Key[]) {
   return {
     id,
     menuId: IMPROVEMENT_ITEMS_MENU_ID,
@@ -36,42 +35,34 @@ function spec(id: string, paramKeys: readonly string[]) {
   } as const;
 }
 
-type Judge = (params: Record<string, unknown>) => ParamsJudgment;
+type Actor = { actor_id: string; workspace_id: string };
 
-function declareRead(
+function declareRead<const Id extends string, Key extends string, Input, Params, Data>(
   deps: ImprovementItemsDeps,
-  id: string,
-  paramKeys: readonly string[],
-  judge: Judge,
-  run: (actor: { actor_id: string; workspace_id: string }, params: Record<string, unknown>) => Promise<EndpointResult>,
-): MenuEndpointDeclaration {
+  id: Id,
+  contract: WithWireInput<{
+    keys: readonly Key[];
+    parse: (params: Record<string, unknown>) => { ok: true; value: Params } | { ok: false; message: string };
+  }, Input>,
+  run: (actor: Actor, params: Params) => Promise<EndpointResult<Data, 'ok'>>,
+) {
+  const declarationSpec = spec(id, contract.keys);
   return {
-    spec: spec(id, paramKeys),
+    spec: declarationSpec as WithWireInput<typeof declarationSpec, Input>,
     authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
-    validate: (params) => judge(params),
-    async handle(args) {
-      const judged = judge(args.params);
-      if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
-      return run(args.actor, args.params);
+    validate(params) {
+      const parsed = contract.parse(params);
+      return parsed.ok ? { ok: true } : parsed;
     },
-  };
+    async handle({ actor, params }) {
+      const parsed = contract.parse(params);
+      if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
+      return run(actor, parsed.value);
+    },
+  } satisfies MenuEndpointDeclaration<Data | null>;
 }
 
-const ok = { ok: true } as const;
-const listJudge: Judge = (params) => {
-  const parsed = parseItemListParams(params);
-  return parsed.ok ? ok : parsed;
-};
-const detailJudge: Judge = (params) => {
-  const parsed = parseDetailParams(params);
-  return parsed.ok ? ok : parsed;
-};
-const eventsJudge: Judge = (params) => {
-  const parsed = parseEventParams(params);
-  return parsed.ok ? ok : parsed;
-};
-
-export function itemEndpoints(deps: ImprovementItemsDeps): MenuEndpointDeclaration[] {
+export function itemEndpoints(deps: ImprovementItemsDeps) {
   const grantsFor = async (actor: { actor_id: string; workspace_id: string }) => {
     // Same owner-grants intersection as Site-scoped dispatch; token credentials cannot bypass scope.read.
     if (tokenDenial('scope.read')) return [];
@@ -79,39 +70,36 @@ export function itemEndpoints(deps: ImprovementItemsDeps): MenuEndpointDeclarati
     catch { return []; } // Resolver failure hides values while keeping the scope-free rows readable.
   };
   return [
-    declareRead(deps, 'improvement.items', LIST_PARAM_KEYS, listJudge, async (actor, params) => {
-      const parsed = parseItemListParams(params);
-      if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      const assignee = parsed.value.conditions.assignee;
+    markTypedHandler(declareRead(deps, 'improvement.items', listParams, async (actor, query) => {
+      const assignee = query.conditions.assignee;
       // `me` is the signed-in actor: resolved here so the query only ever sees ids.
       const conditions = assignee
         ? {
-            ...parsed.value.conditions,
+            ...query.conditions,
             assignee: { ...assignee, values: assignee.values.map((v) => (v === ASSIGNEE_ME ? actor.actor_id : v)) },
           }
-        : parsed.value.conditions;
-      const page = await listItems(deps.db, { ...parsed.value, conditions, workspaceId: actor.workspace_id });
+        : query.conditions;
+      const page = await listItems(deps.db, { ...query, conditions, workspaceId: actor.workspace_id });
       const grants = await grantsFor(actor);
-      return { outcome: 'ok', data: { ...page, rows: page.rows.map(row => maskItem(row, grants)) } };
-    }),
-    declareRead(deps, 'improvement.itemDetail', DETAIL_PARAM_KEYS, detailJudge, async (actor, params) => {
-      const parsed = parseDetailParams(params);
-      if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      const row = await getItemDetail(deps.db, actor.workspace_id, parsed.value);
+      const data = { ...page, rows: page.rows.map(row => maskItem(row, grants)) };
+      return { outcome: 'ok', data };
+    })),
+    markTypedHandler(declareRead(deps, 'improvement.itemDetail', detailParams, async (actor, key) => {
+      const row = await getItemDetail(deps.db, actor.workspace_id, key);
       const grants = await grantsFor(actor);
-      return { outcome: 'ok', data: row ? maskItem(row, grants) : null };
-    }),
-    declareRead(deps, 'improvement.itemEvents', EVENT_PARAM_KEYS, eventsJudge, async (actor, params) => {
-      const parsed = parseEventParams(params);
-      if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      const page = await listItemEvents(deps.db, actor.workspace_id, parsed.value);
+      const data = row ? maskItem(row, grants) : null;
+      return { outcome: 'ok', data };
+    })),
+    markTypedHandler(declareRead(deps, 'improvement.itemEvents', eventParams, async (actor, query) => {
+      const page = await listItemEvents(deps.db, actor.workspace_id, query);
       const grants = await grantsFor(actor);
-      return { outcome: 'ok', data: { ...page, rows: page.rows.map(row => ({ ...row, changes: maskChanges(row.changes, grants) })) } };
-    }),
-  ];
+      const data = { ...page, rows: page.rows.map(row => ({ ...row, changes: maskChanges(row.changes, grants) })) };
+      return { outcome: 'ok', data };
+    })),
+  ] as const;
 }
 
-export function improvementItemsContribution(deps: ImprovementItemsDeps): MenuDispatchContribution {
+export function improvementItemsContribution(deps: ImprovementItemsDeps) {
   return {
     endpoints: itemEndpoints(deps),
     actions: itemActions(deps),
@@ -119,5 +107,5 @@ export function improvementItemsContribution(deps: ImprovementItemsDeps): MenuDi
       'improvement.item': async (tx, actor, id) => replayVisibility(!!await getItemReference(tx, actor.workspace_id, id)),
     },
     permissions: [{ permission: IMPROVEMENT_MENU_PERMISSION, capability: IMPROVEMENT_PERMISSION }],
-  };
+  } satisfies MenuDispatchContribution;
 }

@@ -39,7 +39,8 @@ function ConditionSession({ declaration, options, extension: legacy, children }:
   const m = useMessages(PAGE_CONDITION_MESSAGES);
   const issueMessage = useMessages(PAGE_CONDITION_ISSUE_MESSAGES);
   const [writeRefusal, setWriteRefusal] = useState<string | null>(null);
-  const menu = host.route!.menu;
+  if (!host.route) throw new TypeError('DeclaredPageConditions requires an active menu route');
+  const { menu } = host.route;
   const id = useId();
   const missingCategory = declaration.categories.find(category => category.required && pageConditionKeys(category).some(key => !query.draft.page.some(([name, value]) => name === key && value !== '')));
   const decoded = decodePageConditions(menu, query.draft.page);
@@ -88,7 +89,8 @@ function ConditionSession({ declaration, options, extension: legacy, children }:
     write(Object.fromEntries(keys.map(key => [key, null])));
   }
   function change(categoryId: string, next: PageConditionValues | null) {
-    const category = declaration.categories.find(item => item.id === categoryId)!;
+    const category = declaration.categories.find(item => item.id === categoryId);
+    if (!category) throw new TypeError(`Unknown page condition category: ${categoryId}`);
     const keys = pageConditionKeys(category);
     // Encode only the edited category: other malformed raw categories remain intact until explicitly corrected.
     let pairs: Pair[];

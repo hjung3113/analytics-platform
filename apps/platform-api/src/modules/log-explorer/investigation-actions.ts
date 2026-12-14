@@ -13,7 +13,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 import type { Tx } from '../../db/tx.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import {
-  type ActionHandlerResult,
+  type UntypedActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   MenuActionInvalidError,
@@ -90,7 +90,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
     spec: base('investigationCreate', 'none'),
     authorize,
     validate: (input) => validateExplorerInput('investigationCreate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const ws = actor.workspace_id;
       const parsed = parseCreate(input);
       if (!parsed.ok) throw new Error('action investigationCreate: validate passed but parse failed');
@@ -131,7 +131,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
     authorize,
     validate: (input) => validateExplorerInput('investigationUpdate', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const parsed = parseUpdate(input);
       if (!parsed.ok) throw new Error('action investigationUpdate: validate passed but parse failed');
       const { id, title, filters } = parsed.value;
@@ -163,7 +163,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
     authorize,
     validate: (input) => validateExplorerInput('evidenceAdd', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const parsed = parseEvidenceAdd(input);
       if (!parsed.ok) throw new Error('action evidenceAdd: validate passed but parse failed');
       const row = await open(tx, actor, parsed.value.id);
@@ -190,7 +190,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
     authorize,
     validate: (input) => validateExplorerInput('evidenceRemove', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const parsed = parseEvidenceRemove(input);
       if (!parsed.ok) throw new Error('action evidenceRemove: validate passed but parse failed');
       const row = await open(tx, actor, parsed.value.id);
@@ -217,7 +217,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
     authorize,
     validate: (input) => validateExplorerInput('investigationArchive', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const parsed = parseArchive(input);
       if (!parsed.ok) throw new Error('action investigationArchive: validate passed but parse failed');
       const row = await open(tx, actor, parsed.value.id);
@@ -245,7 +245,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
             permission,
             requiresScope: false,
             concurrency: 'version',
-            invalidates: INVALIDATES,
+            invalidates: [...INVALIDATES, 'logExplorer.handoffCheck'],
           }),
           currentVersion,
           open,

@@ -369,19 +369,22 @@ export default function ProductivityOverview(_: PageProps) {
                     {shownAxis === 'room' && <TableHead scope="col"><span className="sr-only">{m('productivityTableEnter')}</span></TableHead>}
                   </TableRow></TableHeader>
                   <TableBody>
-                    {sorted.map(r => <TableRow key={r.key}>
-                      <TableCell><span className="t-mono whitespace-nowrap">{r.key}</span></TableCell>
-                      <TableCell align="end">{n1(r.occupiedHours)} h</TableCell>
-                      <TableCell align="end">{n1(r.observableHours)} h</TableCell>
-                      <TableCell align="end">{pct(r) === null ? m('productivityTableUnknown') : `${n1(pct(r)!)}%`}</TableCell>
-                      <TableCell align="end">{ni(r.jobs)}</TableCell>
-                      {shownAxis === 'room' && <TableCell align="end">
-                        <button type="button" aria-label={m('productivityTableEnterRow', { key: r.key })} disabled={stale} onClick={() => drill.enter('drillRoom', r.key)}
-                          className="inline-flex size-6 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-sunken hover:text-text-primary">
-                          <ChevronRight className="size-3.5" aria-hidden />
-                        </button>
-                      </TableCell>}
-                    </TableRow>)}
+                    {sorted.map(r => {
+                      const percentage = pct(r);
+                      return <TableRow key={r.key}>
+                        <TableCell><span className="t-mono whitespace-nowrap">{r.key}</span></TableCell>
+                        <TableCell align="end">{n1(r.occupiedHours)} h</TableCell>
+                        <TableCell align="end">{n1(r.observableHours)} h</TableCell>
+                        <TableCell align="end">{percentage === null ? m('productivityTableUnknown') : `${n1(percentage)}%`}</TableCell>
+                        <TableCell align="end">{ni(r.jobs)}</TableCell>
+                        {shownAxis === 'room' && <TableCell align="end">
+                          <button type="button" aria-label={m('productivityTableEnterRow', { key: r.key })} disabled={stale} onClick={() => drill.enter('drillRoom', r.key)}
+                            className="inline-flex size-6 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-sunken hover:text-text-primary">
+                            <ChevronRight className="size-3.5" aria-hidden />
+                          </button>
+                        </TableCell>}
+                      </TableRow>;
+                    })}
                   </TableBody>
                 </Table>
               </div>

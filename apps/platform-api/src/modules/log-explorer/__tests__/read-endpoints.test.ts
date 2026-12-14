@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createAuditService } from '../../core/audit/audit-service.js';
-import type { EndpointHandlerArgs, EndpointResult, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
+import type { EndpointHandlerArgs, UntypedEndpointResult, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
 import type { LogExplorerReadDeps, SourceOwnerAccess } from '../deps.js';
 import { createSyntheticScenario, SYNTHETIC_LEAK_MARKER, type SyntheticScenario } from '../adapters/synthetic/index.js';
 import type { SourceReadPort } from '../ports/source-read.js';
@@ -16,7 +16,7 @@ const ACTOR = { actor_id: '00000000-0000-4000-8000-0000000000a1', workspace_id: 
 const KEY = Buffer.alloc(32, 7);
 
 interface Harness {
-  call(endpoint: string, params: Record<string, unknown>, over?: Partial<EndpointHandlerArgs>): Promise<EndpointResult>;
+  call(endpoint: string, params: Record<string, unknown>, over?: Partial<EndpointHandlerArgs>): Promise<UntypedEndpointResult>;
   audits: Array<{ eventType: string; detail: Record<string, unknown>; subjectType: string; summary: string }>;
   state: { capability: boolean; owners: Set<string> | 'all'; now: number };
   checks: number;
@@ -59,7 +59,7 @@ function harness(scenario: SyntheticScenario | null, over: { port?: SourceReadPo
   return { call, audits, state, counter, usage, sampleSet: synthetic.sampleSet, owner: synthetic.sampleSet.sourceOwner, endpoints };
 }
 
-const data = (r: EndpointResult) => r.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- wire data of a test assertion
+const data = (r: UntypedEndpointResult) => r.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- wire data of a test assertion
 const records = (h: ReturnType<typeof harness>, extra: Record<string, unknown> = {}) => h.call('records', { sampleSet: h.sampleSet, query: {}, limit: 10, ...extra });
 
 describe('registration', () => {
@@ -292,7 +292,7 @@ describe('page cursor is bound to its request', () => {
   async function firstPage(h: ReturnType<typeof harness>, extra: Record<string, unknown> = {}) {
     return data(await records(h, { limit: 5, ...extra })).nextCursor as string;
   }
-  const invalid = (r: EndpointResult) => expect(r).toMatchObject({ outcome: 'error', data: null, message: 'cursor_invalid' });
+  const invalid = (r: UntypedEndpointResult) => expect(r).toMatchObject({ outcome: 'error', data: null, message: 'cursor_invalid' });
 
   it('replays the same request', async () => {
     const h = harness('typical');

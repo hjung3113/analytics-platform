@@ -1,13 +1,13 @@
 import { isRecord, isWellFormedText, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
 import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundLogInspectEndpoint, roundWorkspaceEndpoint, ROUND_MANAGE, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
-import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, projects, requests, roundOwner, rounds, rules, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
+import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, isMockProjectEventVisible, projects, requests, roundOwner, rounds, rules, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
 import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
 import { catalogSoftwareLabel, findCatalogSoftware, roundSoftwareLabel } from './software';
-import { isOpenMockProject, readCatalogModels, readModels } from './model-catalog';
+import { compareMockModelCode, isOpenMockProject, mockProjectActivityAt, readCatalogModels, readModels } from './model-catalog';
 import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 import {
@@ -17,7 +17,7 @@ import {
 import { mockRoundResultSendTargetVisible, sendMockRoundResult, validateMockRoundResultSend } from './round-result-send';
 import { mockRoundState, nextMockRoundSeq, readMockRoundWorkspace } from './round-workspace';
 import { previewWorkspaceFixture, seedWorkspaceFixtures, workspaceFixtureRules } from './workspace-fixtures';
-export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
+export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, recordMockRoundEvidenceRefs, setMockSoftwareReaders, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
 export { setLifecycleMockModelCatalog } from './model-catalog';
 export { mockVfWaitingRows } from './vf-review/model';
@@ -39,13 +39,30 @@ export const mockProjectTransitions: Readonly<Record<string, { next: readonly st
   completed: { next: [], gate: null },
   cancelled: { next: [], gate: null },
 };
-function refreshProject(p: Project, actor = 'synthetic', event?: Pick<typeof events[number], 'kind' | 'before' | 'reason'>) {
+function syncProjectState(p: Project) {
   p.version = String(Number(p.version) + 1);
   const transition = Object.hasOwn(mockProjectTransitions, p.stage) ? mockProjectTransitions[p.stage] : undefined;
   p.nextStages = [...(transition?.next ?? [])];
   p.gateTarget = transition?.gate ?? null;
   p.reopenTo = p.stage === 'cancelled' ? p.reopenTo : p.stage === 'completed' ? 'beta' : null;
-  events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'stage_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), before: null, after: { stage: p.stage }, reason: null, ...event });
+}
+function refreshProject(
+  p: Project,
+  actor = 'synthetic',
+  event?: Partial<Pick<typeof events[number], 'kind' | 'at' | 'before' | 'after' | 'reason'>>,
+) {
+  syncProjectState(p);
+  events.push({
+    id: crypto.randomUUID(),
+    projectId: p.id,
+    kind: 'stage_changed',
+    actor: personRef(LIFECYCLE_PEOPLE, actor),
+    at: new Date().toISOString(),
+    before: null,
+    after: { stage: p.stage },
+    reason: null,
+    ...event,
+  });
 }
 const publicRound = ({ ownerModelId: _modelId, ownerSoftwareId: _softwareId, hasReceivedLogs: _hasReceivedLogs, receivedEntries: _receivedEntries, ...round }: StoredRound): RoundDetail => round;
 const field = (path: string, code: string): FieldError => ({ path: path.split('.'), code });
@@ -114,14 +131,38 @@ function read(name: string, p: Params, actor: RoleId): unknown {
       if (f.id === 'processes' && f.op === 'in') rows = rows.filter(m => m.processes.some(x => f.value.includes(x.id)));
     }
     const sorting = (p.sorting ?? []) as PageSort[];
+    const effectiveSorting: readonly PageSort[] = sorting.length > 0 ? sorting : [{ id: 'code', desc: false }];
+    const sortByActivity = effectiveSorting.some(sort => sort.id === 'projectActivity');
+    const activityByModel = sortByActivity
+      ? new Map(rows.map(row => [row.id, mockProjectActivityAt(row.project?.projectId, actor)]))
+      : null;
     rows.sort((a, b) => {
-      for (const sort of sorting) {
+      for (const sort of effectiveSorting) {
+        if (sort.id === 'projectActivity') {
+          const left = activityByModel?.get(a.id) ?? null;
+          const right = activityByModel?.get(b.id) ?? null;
+          if (left === null && right === null) continue;
+          if (left === null) return 1;
+          if (right === null) return -1;
+          const diff = left - right;
+          if (diff) return diff * (sort.desc ? -1 : 1);
+          continue;
+        }
+        if (sort.id === 'code') {
+          const order = compareMockModelCode(a.code, b.code);
+          if (order) return order * (sort.desc ? -1 : 1);
+          continue;
+        }
         const left = sort.id === 'stage' ? a.project?.stage ?? '' : a[sort.id as keyof typeof a];
         const right = sort.id === 'stage' ? b.project?.stage ?? '' : b[sort.id as keyof typeof b];
         const order = typeof left === 'number' && typeof right === 'number' ? left - right : String(left ?? '').localeCompare(String(right ?? ''));
         if (order) return order * (sort.desc ? -1 : 1);
       }
-      return a.id.localeCompare(b.id);
+      if (sortByActivity && !effectiveSorting.some(sort => sort.id === 'code')) {
+        const order = compareMockModelCode(a.code, b.code);
+        if (order) return order;
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
     return page(rows, p);
   }
@@ -140,9 +181,7 @@ function read(name: string, p: Params, actor: RoleId): unknown {
   if (name === 'projectEvents') {
     const project = findMaterialProject(String(p.projectId).toLowerCase(), actor);
     if (!project) return page([], p);
-    const visibleEvents = events.filter(e => e.projectId === project.id
-      && (!['round_logs_opened', 'round_log_file_deleted', 'result_sent'].includes(e.kind)
-        || (isRecord(e.after) && visibleMockLogRound(e.after.roundId, actor)?.projectId === project.id)));
+    const visibleEvents = events.filter(e => isMockProjectEventVisible(e, project.id, actor));
     return page(visibleEvents.map((event, index) => ({ ...event, seq: index + 1 })).reverse(), p);
   }
   if (name === 'roundDetail') { const r = roundOf(p.roundId); return r ? { ...publicRound(r), gateAvailability: availability(r, actor) } : null; }
@@ -358,7 +397,8 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       if (engineProfileRef !== null && (typeof engineProfileRef !== 'string' || !engineProfiles.includes(engineProfileRef))) {
         throw new MockActionInvalid([field('engineProfileRef', 'unknown_engine_profile')]);
       }
-      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), engineProfileRef, roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: r.ownerModelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', cancelledFrom: undefined, cancelReason: null, leaseExpiresAt: null, attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: new Date().toISOString(), endedAt: null };
+      const nowIso = new Date().toISOString();
+      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), engineProfileRef, roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: r.ownerModelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', cancelledFrom: undefined, cancelReason: null, leaseExpiresAt: null, attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: nowIso, updatedAt: nowIso, endedAt: null };
       requests.unshift(q);
       return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
@@ -370,7 +410,9 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       q.cancelledFrom = q.state;
       q.state = 'cancelled';
       q.cancelReason = reason;
-      q.endedAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      q.endedAt = nowIso;
+      q.updatedAt = nowIso;
       q.leaseExpiresAt = null;
       q.version = String(Number(q.version) + 1);
       return { data: { requestId: q.id, version: q.version }, version: q.version };
@@ -383,26 +425,69 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       q.cancelledFrom = undefined;
       q.cancelReason = null;
       q.endedAt = null;
+      q.updatedAt = new Date().toISOString();
       q.version = String(Number(q.version) + 1);
       return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
-    if (name === 'roundClose') { const r = roundOf(input.id); if (!r) throw new MockActionInvalid([field('id', 'not_found')]); r.status = 'closed'; r.version = String(Number(r.version) + 1); const p = findProject(r.projectId); if (p) p.openRound = null; return { data: { roundId: r.id }, version: r.version }; }
+    if (name === 'roundClose') { const r = roundOf(input.id); if (!r) throw new MockActionInvalid([field('id', 'not_found')]); r.status = 'closed'; r.closedAt = new Date().toISOString(); r.version = String(Number(r.version) + 1); const p = findProject(r.projectId); if (p) p.openRound = null; return { data: { roundId: r.id }, version: r.version }; }
     if (name === 'gateDecide') {
       const r = roundOf(input.roundId), p = findProject(r?.projectId); if (!r || !p) throw new MockActionInvalid([field('roundId', 'not_found')]);
       const d = String(input.decision) as 'approved' | 'rejected' | 'exception'; const available = availability(r, actor); if (!available.decisions[d]?.allowed) throw new MockActionInvalid([field('decision', available.decisions[d]?.reasons[0] ?? 'malformed')]);
       if (d === 'exception' && (!input.exception || !String((input.exception as { scope?: string }).scope ?? '').trim())) throw new MockActionInvalid([field('exception.scope', 'required')]);
+      const previousStage = p.stage;
       const entry = { id: crypto.randomUUID(), decision: d, targetStage: String(input.targetStage), reason: String(input.reason), selfApproved: true, decidedBy: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), exception: (input.exception ?? null) as RoundDetail['gateDecisions'][number]['exception'], basis: available.basis, basisSummary: { attemptCount: 1, decisiveVerdict: 'incomplete', evidenceLinkCount: 0 } };
-      r.gateDecisions.push(entry); p.gate.latest = entry; if (d !== 'rejected') p.stage = String(input.targetStage); refreshProject(p, actor); return { data: { gateDecisionId: entry.id, stage: p.stage }, version: p.version };
+      r.gateDecisions.push(entry); p.gate.latest = entry; if (d !== 'rejected') p.stage = String(input.targetStage);
+      refreshProject(p, actor, {
+        kind: 'gate_decided',
+        at: entry.at,
+        before: { stage: previousStage },
+        after: { stage: p.stage, decision: d, targetStage: entry.targetStage, gateDecisionId: entry.id, selfApproved: entry.selfApproved },
+        reason: entry.reason,
+      });
+      return { data: { gateDecisionId: entry.id, stage: p.stage }, version: p.version };
     }
     const p = findProject(input.id); if (!p) throw new MockActionInvalid([field('id', 'not_found')]);
     if (name === 'projectUpdate') {
-      const inputSoftwareId = typeof input.softwareId === 'string' ? input.softwareId.toLowerCase() : input.softwareId;
+      const inputSoftwareId = typeof input.softwareId === 'string' ? input.softwareId.toLowerCase() : (input.softwareId ?? null);
       const currentSoftwareId = p.softwareId?.toLowerCase() ?? null;
-      if ('softwareId' in input && inputSoftwareId !== currentSoftwareId) {
-        p.softwareId = validatedProjectSoftwareId(p.modelId, input.softwareId);
+      const softwareChanging = 'softwareId' in input && inputSoftwareId !== currentSoftwareId;
+      const nextSoftwareId = softwareChanging ? validatedProjectSoftwareId(p.modelId, input.softwareId) : p.softwareId;
+      const ownerBefore: Record<string, unknown> = {};
+      const ownerAfter: Record<string, unknown> = {};
+      const targetBefore: Record<string, unknown> = {};
+      const targetAfter: Record<string, unknown> = {};
+      let ownerChanged = false;
+      let targetChanged = false;
+      if (input.ownerActorId !== undefined && String(input.ownerActorId) !== p.owner.id) {
+        ownerBefore.ownerActorId = p.owner.id;
+        p.owner = personRef(LIFECYCLE_PEOPLE, String(input.ownerActorId));
+        ownerAfter.ownerActorId = p.owner.id;
+        ownerChanged = true;
       }
-      if (input.ownerActorId) p.owner = personRef(LIFECYCLE_PEOPLE, String(input.ownerActorId));
-      if ('targetDate' in input) p.targetDate = input.targetDate as string | null;
+      if ('targetDate' in input && (input.targetDate as string | null) !== p.targetDate) {
+        targetBefore.targetDate = p.targetDate;
+        p.targetDate = input.targetDate as string | null;
+        targetAfter.targetDate = p.targetDate;
+        targetChanged = true;
+      }
+      if (softwareChanging) {
+        targetBefore.softwareId = p.softwareId;
+        p.softwareId = nextSoftwareId;
+        targetAfter.softwareId = p.softwareId;
+        targetChanged = true;
+      }
+      if (!ownerChanged && !targetChanged) {
+        return { data: { projectId: p.id, version: p.version }, version: p.version };
+      }
+      syncProjectState(p);
+      const nowIso = new Date().toISOString();
+      if (ownerChanged) {
+        events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'owner_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: nowIso, before: ownerBefore, after: ownerAfter, reason: null });
+      }
+      if (targetChanged) {
+        events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'target_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: nowIso, before: targetBefore, after: targetAfter, reason: null });
+      }
+      return { data: { projectId: p.id, version: p.version }, version: p.version };
     }
     if (name === 'projectSetStage') {
       if (!p.nextStages.includes(String(input.toStage))) throw new MockActionInvalid([field('toStage', 'illegal_transition')]);

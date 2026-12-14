@@ -15,7 +15,7 @@ import type { Tx } from '../../db/tx.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import {
-  type ActionHandlerResult,
+  type UntypedActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   MenuActionInvalidError,
@@ -112,7 +112,7 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
       return parsed.ok ? [] : parsed.errors;
     },
     currentVersion: shared.currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const parsed = parseHandoff(input);
       if (!parsed.ok) throw new Error('action evidenceHandoff: validate passed but parse failed');
       const request: HandoffInput = parsed.value;

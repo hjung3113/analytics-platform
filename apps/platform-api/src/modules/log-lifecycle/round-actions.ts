@@ -214,7 +214,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.round', input.roundId], ['lifecycle.round', replayField(receipt, 'roundId')],
     ),
-    spec: { ...base('roundResultSend', 'none'), id: ROUND_RESULT_SEND_ID, invalidates: ['logLifecycle.roundWorkspace', 'logLifecycle.projectEvents'] },
+    spec: { ...base('roundResultSend', 'none'), id: ROUND_RESULT_SEND_ID, invalidates: ['logLifecycle.roundWorkspace', 'logLifecycle.projectEvents', 'logLifecycle.models'] },
     async authorize(actor, tx, input) {
       if (currentAuthContext().kind !== 'session') return false;
       const roundId = input?.roundId;

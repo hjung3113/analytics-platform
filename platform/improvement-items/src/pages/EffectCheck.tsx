@@ -20,7 +20,7 @@ export function EffectCheck({ item, days, onDaysChange, comparison, selected, on
 }) {
   const c = useCopy(), uid = useId(), { registry, canOpen, location } = usePlatform();
   const stored = item.effectCompareLink;
-  const storedRoute = stored && safeComparisonHref(stored) ? registry.matchRoute(stored.split('?')[0]!) : null;
+  const storedRoute = stored && safeComparisonHref(stored) ? registry.matchRoute(stored.replace(/\?.*$/s, '')) : null;
   const storedAllowed = storedRoute && canOpen(storedRoute.menu.id);
   const reason = comparison.reason === 'noDate' ? c.comparisonNoDate : comparison.reason === 'noOrigin' ? c.comparisonNoOrigin : c.comparisonUnavailable;
   return <Section title={c.effect}>

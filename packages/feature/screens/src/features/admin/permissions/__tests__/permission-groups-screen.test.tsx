@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { fieldRows, pairRow, wideRow } from '../../../../test/field-rows';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -49,6 +50,13 @@ it('reads detail before edit, reloads a stale write, and filters operator/person
   fireEvent.click(screen.getByText('운영 조회'));
   expect(await screen.findByText('상세 설명 1')).toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: '이름' })).not.toBeInTheDocument();
+  // The operator-group branch: its grant count, not personal shares.
+  expect(fieldRows(document.body)).toEqual([
+    wideRow('설명'),
+    pairRow('만든 사람'),
+    pairRow('부여'),
+    pairRow('고친 날'),
+  ]);
   fireEvent.click(screen.getByRole('button', { name: '고치기' }));
   expect(screen.getByRole('textbox', { name: '설명' })).toHaveValue('상세 설명 1');
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
@@ -56,4 +64,24 @@ it('reads detail before edit, reloads a stale write, and filters operator/person
   expect(await screen.findByText('상세 설명 2')).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('요청이 바뀌었습니다');
   expect(JSON.parse(String(fetch.mock.calls.find(call => call[1]?.method === 'PATCH')?.[1]?.body))).toMatchObject({ expected_updated_at: '2026-11-17T00:00:01.000Z' });
+});
+
+it('lists the shares of a personal group as a row beside its full-width description (#4085)', async () => {
+  const personal = { ...group, kind: 'personal', shared_with: [{ actor_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', display_name: '받는 사람 A' }], grant_count: null };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('declared-capabilities')) return json({ items: [] });
+    if (url === '/permission-groups?scope=all') return json({ items: [personal] });
+    if (url === `/permission-groups/${group.id}`) return json(personal);
+    throw new Error(url);
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PermissionGroupsScreen /></QueryClientProvider>);
+  fireEvent.click(await screen.findByText('운영 조회'));
+  await screen.findByText('받는 사람 A');
+  expect(fieldRows(document.body)).toEqual([
+    wideRow('설명'),
+    pairRow('만든 사람'),
+    pairRow('공유 대상'),
+    pairRow('고친 날'),
+  ]);
 });

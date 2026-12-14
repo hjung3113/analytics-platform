@@ -102,7 +102,8 @@ export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, column
       const width = groupWidth(unit.id);
       if (width === undefined) return undefined;
       const firstColumn = columnOf(itemAt(unit.leaves, 0)); const leaves = firstColumn.getLeafColumns(); const first = leaves.length > 0 ? itemAt(leaves, 0) : firstColumn;
-      const group = pan.groups.get(unit.id)!;
+      const group = pan.groups.get(unit.id);
+      if (!group) throw new TypeError(`Missing pan geometry for width group ${unit.id}`);
       const edge = pan.edges[unit.id] ?? { left: false, right: group.max > 0 };
       const background = row.body ? cn('bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected', row.active && 'bg-surface-row-selected') : 'bg-surface-sunken';
       const beforeBackground = row.body ? cn(row.active ? 'before:to-surface-row-selected' : 'before:to-surface-card', 'group-hover:before:to-surface-row-hover group-aria-selected:before:to-surface-row-selected') : 'before:to-surface-sunken';

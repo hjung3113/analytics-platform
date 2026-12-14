@@ -26,8 +26,10 @@
     "src/modules/log-knowledge/__tests__/item-comment-references-menu-drift.test.ts",
     "src/modules/eqv/__tests__/studio-menu-drift.test.ts",
     "src/modules/eqv/__tests__/onboarding-menu-drift.test.ts",
+    "src/modules/eqv/__tests__/eqv-read-menu-drift.test.ts",
     "src/modules/eqv/__tests__/equipment-id-drift.test.ts",
     "src/modules/log-explorer/__tests__/menu-source-row-drift.test.ts",
+    "src/modules/improvement-items/__tests__/item-menu-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/issue-state-menu-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/validation-issue-references-menu-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/validation-issue-file-menu-drift.test.ts",
@@ -36,6 +38,7 @@
     "src/modules/log-lifecycle/__tests__/project-materials.integration.test.ts",
     "src/modules/log-lifecycle/__tests__/round-logs.integration.test.ts",
     "src/modules/log-lifecycle/__tests__/vf-followup-worker.integration.test.ts",
+    "src/modules/log-lifecycle/__tests__/project-activity-sort.integration.test.ts",
     "src/test-support/__tests__/synthetic-datasets-pg.test.ts",
     "src/__tests__/synthetic-datasets.pg.test.ts"
   ]

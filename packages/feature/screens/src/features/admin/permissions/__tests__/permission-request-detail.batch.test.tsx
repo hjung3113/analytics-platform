@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import { fieldRows, pairRow } from '../../../../test/field-rows';
 import { expect, it, vi } from 'vitest';
 import { adminDetailFixture } from '../../../../test/permission-details';
 
@@ -57,6 +58,18 @@ it('a pending batch shows the review notes once, every requested permission, and
   expect(screen.queryByText('aaaaaaaa')).not.toBeInTheDocument();
   expect(screen.queryByText('승인 0 · 거절 0')).not.toBeInTheDocument();
   expect(screen.getByText('전체 읽기, Finding 조회, Finding 관리')).toBeInTheDocument();
+  expect(fieldRows(document.body)).toEqual([
+    pairRow('요청자'),
+    pairRow('요청 권한'),
+    pairRow('요청 범위'),
+    pairRow('요청 만료일'),
+    pairRow('요청 일시'),
+    pairRow('요청 범위의 현재 권한'),
+    pairRow('요청 범위의 현재 권한'),
+    pairRow('요청 범위의 현재 권한'),
+    pairRow('요청자 역할'),
+    pairRow('검토 권한'),
+  ]);
 });
 
 it('a decided batch lists each row with its outcome', () => {

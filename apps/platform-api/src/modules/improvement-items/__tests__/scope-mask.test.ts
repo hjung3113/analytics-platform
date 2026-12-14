@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { maskChanges } from '../scope-mask.js';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import { maskChanges, maskItem } from '../scope-mask.js';
 
 const grants = [{ site: 'A', rooms: ['ROOM'] }];
 const target = { kind: 'equipment', externalKey: 'PRIVATE-EQ', displayName: 'PRIVATE-NAME' };
@@ -34,5 +34,45 @@ describe('historical Scope projection', () => {
       before: { restricted: true, targets: [{ externalKey: '', displayName: '' }] },
       after: { restricted: true, effect: { compareLink: null, result: 'effective' } },
     });
+  });
+});
+
+describe('item Scope projection', () => {
+  it('preserves caller-only row fields on both visible and restricted mask branches', () => {
+    const row = (site: string) => ({
+      id: '33333333-3333-4333-8333-333333333333',
+      itemNo: 1,
+      problem: 'p',
+      action: null,
+      actionDate: null,
+      status: 'open' as const,
+      assignee: null,
+      quest: null,
+      origin: origin(site),
+      effectResult: null,
+      effectNote: null,
+      effectCompareLink: null,
+      dropReason: null,
+      targets: [{ ...target, kind: 'equipment' as const }],
+      version: '1',
+      createdBy: '11111111-1111-4111-8111-111111111111',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedBy: '11111111-1111-4111-8111-111111111111',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      extraListOnly: 1,
+    });
+
+    const visible = maskItem(row('A'), grants);
+    const restricted = maskItem(row('B'), grants);
+
+    type VisibleBranch = Exclude<typeof visible, { restricted: true }>;
+    type RestrictedBranch = Extract<typeof restricted, { restricted: true }>;
+    expectTypeOf<VisibleBranch['extraListOnly']>().toEqualTypeOf<number>();
+    expectTypeOf<RestrictedBranch['extraListOnly']>().toEqualTypeOf<number>();
+
+    expect(visible.extraListOnly).toBe(1);
+    expect('restricted' in visible).toBe(false);
+    expect(restricted.extraListOnly).toBe(1);
+    expect(restricted).toMatchObject({ restricted: true, targets: [{ externalKey: '', displayName: '' }] });
   });
 });

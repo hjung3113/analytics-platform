@@ -22,6 +22,7 @@ import {
   eligiblePending,
   lockSuggestions,
   sqlUuidArray,
+  upsertPendingSuggestion,
   writeCounter,
 } from '../cluster-suggestions/repo.js';
 import type { EmbeddingProvider } from '../embedding/port.js';
@@ -230,26 +231,13 @@ async function generate(deps: Deps, payload: Payload, ws: string, ms: string) {
       // An ineligible existing row regaining occupancy must still respect 20.
       if (!original && occupancy >= SUGGESTION_PENDING_CAP) continue;
       if (!refresh && admissions >= SUGGESTION_HOURLY_CAP) continue;
-      const changed =
-        await tx.execute(sql`INSERT INTO voc.voc_cluster_suggestions(workspace_id,primary_managed_system_id,
-        voc_a_id,voc_b_id,provider,model,dimensions,embedding_version,source_hash_a,source_hash_b,
-        embedding_watermark_a,embedding_watermark_b,score,cut,run_correlation_id)
-        VALUES(${ws},${ms},${p.a},${p.b},${p.provider},${p.model},${p.dimensions},${deps.embeddingVersion},
-          ${p.hash_a},${p.hash_b},${p.watermark_a}::timestamptz,${p.watermark_b}::timestamptz,${p.score},${VOC_CLUSTER_SUGGESTION_CUT},${payload.correlation_id})
-        ON CONFLICT(workspace_id,primary_managed_system_id,voc_a_id,voc_b_id) DO UPDATE SET
-          provider=EXCLUDED.provider,model=EXCLUDED.model,dimensions=EXCLUDED.dimensions,embedding_version=EXCLUDED.embedding_version,
-          source_hash_a=EXCLUDED.source_hash_a,source_hash_b=EXCLUDED.source_hash_b,
-          embedding_watermark_a=EXCLUDED.embedding_watermark_a,embedding_watermark_b=EXCLUDED.embedding_watermark_b,
-          score=EXCLUDED.score,cut=EXCLUDED.cut,run_correlation_id=EXCLUDED.run_correlation_id,refreshed_at=now(),
-          revision=voc.voc_cluster_suggestions.revision+1
-        WHERE voc.voc_cluster_suggestions.state=${stateLiteral<VocClusterSuggestionState>('pending')} AND
-          (voc.voc_cluster_suggestions.provider,voc.voc_cluster_suggestions.model,voc.voc_cluster_suggestions.dimensions,
-           voc.voc_cluster_suggestions.embedding_version,voc.voc_cluster_suggestions.source_hash_a,voc.voc_cluster_suggestions.source_hash_b,
-           voc.voc_cluster_suggestions.embedding_watermark_a,voc.voc_cluster_suggestions.embedding_watermark_b,
-           voc.voc_cluster_suggestions.score,voc.voc_cluster_suggestions.cut)
-          IS DISTINCT FROM (EXCLUDED.provider,EXCLUDED.model,EXCLUDED.dimensions,EXCLUDED.embedding_version,
-            EXCLUDED.source_hash_a,EXCLUDED.source_hash_b,EXCLUDED.embedding_watermark_a,EXCLUDED.embedding_watermark_b,EXCLUDED.score,EXCLUDED.cut)
-        RETURNING id`);
+      const changed = await upsertPendingSuggestion(tx, {
+        ws,
+        ms,
+        p,
+        embeddingVersion: deps.embeddingVersion,
+        correlationId: payload.correlation_id,
+      });
       if (!changed.rows.length) continue;
       if (refresh) refreshed++;
       else {

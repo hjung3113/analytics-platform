@@ -11,7 +11,7 @@ import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
+  type UntypedActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   MenuActionInvalidError,
@@ -99,7 +99,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
     invalidates: INVALIDATES,
   });
 
-  const done = (version: number): ActionHandlerResult => ({ data: { version: String(version) }, version: String(version) });
+  const done = (version: number): UntypedActionHandlerResult => ({ data: { version: String(version) }, version: String(version) });
 
   /** Locks the dataset the actor may see; its row version is the concurrency token. `null` = missing, another workspace's or another owner's private one. */
   const datasetVersion = async (tx: Tx, actor: PlatformActor, input: Record<string, unknown>) => {
@@ -114,7 +114,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
     spec: base('datasetCreate', 'none'),
     authorize,
     validate: (input) => validateDatasetInput('datasetCreate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const value = parsed('datasetCreate', input);
       const row = await insertDataset(tx, {
         workspaceId: actor.workspace_id,
@@ -145,7 +145,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
     authorize,
     validate: (input) => validateDatasetInput('datasetUpdate', input),
     currentVersion: datasetVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const value = parsed('datasetUpdate', input);
       const row = await lockDataset(tx, actor.workspace_id, actor.actor_id, value.id);
       if (!row) throw new Error('action datasetUpdate: currentVersion judged not_found first');
@@ -189,7 +189,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
     authorize,
     validate: (input) => validateDatasetInput('datasetArchive', input),
     currentVersion: datasetVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const value = parsed('datasetArchive', input);
       const row = await lockDataset(tx, actor.workspace_id, actor.actor_id, value.id);
       if (!row) throw new Error('action datasetArchive: currentVersion judged not_found first');
@@ -213,7 +213,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
     spec: base('revisionCreate', 'none'),
     authorize,
     validate: (input) => validateDatasetInput('revisionCreate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const ws = actor.workspace_id;
       const result = parseDatasetInput('revisionCreate', input);
       if (!result.ok) throw new Error('action revisionCreate: validate passed but parse failed');
@@ -271,7 +271,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
     spec: base('candidateCreate', 'none'),
     authorize,
     validate: (input) => validateDatasetInput('candidateCreate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const result = parseDatasetInput('candidateCreate', input);
       if (!result.ok) throw new Error('action candidateCreate: validate passed but parse failed');
       const value = result.value;
@@ -315,7 +315,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
       const row = await lockCandidate(tx, actor.workspace_id, input.id as string);
       return row ? String(row.rowVersion) : null;
     },
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const ws = actor.workspace_id;
       const value = parsed('candidateDecide', input);
       const candidate = await lockCandidate(tx, ws, value.id);

@@ -1,5 +1,5 @@
 /** Synthetic request-local Source answers, never imported by a production assembly. */
-import { defineMockEndpoint, defineMockAction, MockActionInvalid, MockRequestError, type AnyMockEndpoint, type AnyMockAction } from '@ap/mock-server';
+import { defineMockEndpoint, defineMockAction, MockActionInvalid, MockRequestError, type AnyMockEndpoint, type AnyMockAction, type RoleId } from '@ap/mock-server';
 import { investigationDetailEndpoint, investigationsEndpoint, recordsEndpoint, windowEndpoint, parsedEndpoint, periodsEndpoint, investigationCreate, investigationUpdate, evidenceAdd, evidenceRemove, investigationArchive, evidenceHandoff, type Investigation, type SampleSet, type SourceRow, type SourceAnswer, type PagedRead, type EvidenceRef, handoffCheckEndpoint, handoffDraftsEndpoint, handoffModelsEndpoint, handoffSoftwareEndpoint, type HandoffDraft, type HandoffRef } from '../endpoints';
 
 type Owned = { actor: string; row: Investigation };
@@ -14,10 +14,16 @@ type MockDraft = HandoffDraft & { actor: string; pointers: Set<string> };
 let drafts: MockDraft[] = [];
 const MODEL_ID = '14740000-0000-4000-8000-000000000010';
 const SOFTWARE_ID = '14740000-0000-4000-8000-000000000011';
-const models = [{ id: MODEL_ID, code: 'MX-100', name: '식각 설비', vendorName: '합성 설비사', active: true }];
+const MODEL_CODE = 'MX-100';
+const models = [{ id: MODEL_ID, code: MODEL_CODE, name: '식각 설비', vendorName: '합성 설비사', active: true }];
 const software = [{ id: SOFTWARE_ID, versionLabel: '3.2', name: '제어 SW', active: true }];
 const pointerKey = (ref: HandoffRef) => `${ref.fileRef}:${ref.line}:${ref.fileSha256}`;
-let handed = new Map<string, Set<string>>();
+let handed = new Map<string, Map<string, string>>();
+type RoundHandoffSink = (roundId: string, refs: readonly HandoffRef[], actor: RoleId, at: string) => void;
+let roundHandoffSink: RoundHandoffSink | null = null;
+export function setExplorerMockRoundHandoff(sink: RoundHandoffSink | null) {
+  roundHandoffSink = sink;
+}
 const stamp = '2026-11-08T00:45:00.000Z';
 const files = ['source-b', 'source-a', 'source-d', 'source-c'].map((fileRef, i) => ({ fileRef, order: i + 1, sha256: 'badc'[i].repeat(64) }));
 const modes = ['ok', 'partial', 'absent', 'revoked', 'truncated', 'unsupported'];
@@ -92,7 +98,7 @@ export const logAnalysisMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(handoffSoftwareEndpoint, { mart: false, handle: ({ params }) => params.modelId === MODEL_ID ? software : [] }),
   defineMockEndpoint(recordsEndpoint, { mart: false, validate: pagedValidate, handle: ({ params, actor }) => records(params, actor) }),
   defineMockEndpoint(windowEndpoint, { mart: false, handle: ({ params }) => { const answer = modeOf(params.sourceOwner); const known = files.find(f => f.fileRef === params.fileRef); const file = known ?? { fileRef: params.fileRef, order: 1, sha256: '' }; const set = { sourceOwner: params.sourceOwner, files: known ? files : [file] }; return { ...answer, rows: readable(answer) ? Array.from({ length: Math.min(1250, params.line + params.after) - Math.max(1, params.line - params.before) + 1 }, (_, i) => rowAt(set, (file.order - 1) * 1250 + Math.max(1, params.line - params.before) - 1 + i)) : [], truncated: answer.state === 'truncated' }; } }),
-  defineMockEndpoint(parsedEndpoint, { mart: false, handle: ({ params }) => { const answer = modeOf(params.sourceOwner); return { ...answer, extractedFields: readable(answer) ? { Module: `Module ${params.line % 2 + 1}`, Event: params.line % 2 ? 'Start' : 'End', 'Context 키': `Job-${params.line % 3 + 1}`, EquipmentId: 'EQSYNTH (confirmed)' } : null, parserIn: readable(answer) ? `${params.fileRef}:${params.line} · 합성 Parser` : null, parserOut: readable(answer) ? JSON.stringify({ module: `Module ${params.line % 2 + 1}`, event: params.line % 2 ? 'Start' : 'End' }) : null, truncated: answer.state === 'truncated' }; } }),
+  defineMockEndpoint(parsedEndpoint, { mart: false, handle: ({ params }) => { const answer = modeOf(params.sourceOwner); return { ...answer, extractedFields: readable(answer) ? { Module: `Module ${params.line % 2 + 1}`, Event: params.line % 2 ? 'Start' : 'End', 'Context 키': `Job-${params.line % 3 + 1}`, EquipmentId: `EQSYNTH (${MODEL_CODE})` } : null, parserIn: readable(answer) ? `${params.fileRef}:${params.line} · 합성 Parser` : null, parserOut: readable(answer) ? JSON.stringify({ module: `Module ${params.line % 2 + 1}`, event: params.line % 2 ? 'Start' : 'End' }) : null, truncated: answer.state === 'truncated' }; } }),
   defineMockEndpoint(periodsEndpoint, { mart: false, validate: pagedValidate, handle: ({ params }) => { const answer = modeOf(params.sampleSet.sourceOwner); return { ...answer, rows: readable(answer) ? params.sampleSet.files.flatMap(file => Array.from({ length: 8 }, (_, i) => ({ fileRef: file.fileRef, startLine: i * 150 + 1, endLine: i === 7 ? null : (i + 1) * 150, state: i === 0 || i === 7 ? 'incomplete' : 'period', incomplete: i === 0 || i === 7, synthetic: true }))).slice(0, params.limit) : [], nextCursor: null }; } }),
 ];
 const invalid = (code: string, path = ['ref']) => { throw new MockActionInvalid([{ path, code }]); };
@@ -137,10 +143,13 @@ export const logAnalysisActionsMock: readonly AnyMockAction[] = [
     if (row.origin !== 'round' || row.roundId !== input.target.roundId) return invalid('forbidden', ['target']);
     const keys = input.refs.map(r => `${r.fileRef}:${r.line}`);
     if (keys.some(k => !row.evidence.some(e => `${e.ref.fileRef}:${e.ref.line}` === k))) return invalid('not_in_investigation', ['refs']);
-    const seen = handed.get(row.id) ?? new Set<string>();
-    const fresh = keys.filter(k => !seen.has(k));
-    fresh.forEach(k => seen.add(k)); handed.set(row.id, seen);
-    return { data: { targetKind: 'round' as const, targetId: input.target.roundId, handedOff: fresh.length, alreadyAttached: keys.length - fresh.length, byStatus: { match: fresh.length, hash_mismatch: 0, unresolved: 0 } }, version: row.version };
+    const seen = handed.get(row.id) ?? new Map<string, string>();
+    const freshRefs = input.refs.filter((r, i) => !seen.has(keys[i]!));
+    const handedAt = new Date().toISOString();
+    for (const ref of freshRefs) seen.set(`${ref.fileRef}:${ref.line}`, handedAt);
+    handed.set(row.id, seen);
+    if (freshRefs.length > 0) roundHandoffSink?.(input.target.roundId, freshRefs, actor, handedAt);
+    return { data: { targetKind: 'round' as const, targetId: input.target.roundId, handedOff: freshRefs.length, alreadyAttached: keys.length - freshRefs.length, byStatus: { match: freshRefs.length, hash_mismatch: 0, unresolved: 0 } }, version: row.version };
   } }),
   defineMockAction(investigationArchive, { version, handle: ({ input, actor }) => { const row = open(input.id, actor); row.status = 'archived'; return touch(row); } }),
 ];

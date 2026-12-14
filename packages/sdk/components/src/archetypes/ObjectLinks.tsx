@@ -13,7 +13,7 @@ export function ObjectLinks({ kind, id, compact = false, ...options }: ObjectLin
   const reasonId = useId();
   const links = objectLinks({ kind, id }, options);
   if (!links.length) return null;
-  const only = links.length === 1 ? links[0]! : null;
+  const only = links.length === 1 ? links[0] : null;
   if (only) return <span className="inline-grid gap-0.5 break-keep">
     <RowAction compact={compact} icon={ArrowUpRight} label={tx(only.label)} text={tx(only.label)} disabled={!only.allowed}
       aria-describedby={only.allowed ? undefined : reasonId} link={only.allowed ? <PlatformLink href={only.href} /> : undefined} />

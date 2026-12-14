@@ -1,8 +1,8 @@
 // Value checks and normalisation of the improvement item write actions (#1328 b, design
 // docs/design/features/improvement-items.md §1/§3). Pure and DB-free: one zod schema per action, shared by the
-// engine's `validate`, the handler (which parses again for the typed value) and the tests. What needs the row or the
-// database (status pairs, cumulative rules against the stored item, the assignee, the Q2 last-target rule) is the
-// handler's. Codes: `required` (a missing value or a wrong type, #1411), `too_long`, `malformed`, `too_many`,
+// engine's `validate`, the handler (which parses again for the typed value) and the tests. Item-state rules
+// live in `item-state.ts`; handlers supply any stored values those rules need.
+// Codes: `required` (a missing value or a wrong type, #1411), `too_long`, `malformed`, `too_many`,
 // `duplicate`, `not_applicable`. An optional key that is ABSENT leaves the field alone; `null` (or a blank text) clears it.
 
 import { isAppRelativePath } from '@ap/contract-schemas/app-relative-path';
@@ -158,15 +158,16 @@ export const ITEM_INPUT_SCHEMAS = {
 } as const;
 
 export type ItemOp = keyof typeof ITEM_INPUT_SCHEMAS;
+export type ItemWireInput<Op extends ItemOp> = z.input<(typeof ITEM_INPUT_SCHEMAS)[Op]>;
 export type ItemInput<Op extends ItemOp> = z.infer<(typeof ITEM_INPUT_SCHEMAS)[Op]>;
 
 export const ITEM_INPUT_KEYS = {
-  itemCreate: ['problem', 'action', 'actionDate', 'assigneeId', 'questId', 'questTitle', 'origin', 'targets'],
-  itemUpdate: ['itemId', 'problem', 'action', 'actionDate', 'origin', 'targets'],
-  itemSetStatus: ['itemId', 'status', 'action', 'actionDate', 'effect', 'reason'],
-  itemReopen: ['itemId', 'reason'],
-  itemAssign: ['itemId', 'assigneeId'],
-  itemLinkQuest: ['itemId', 'questId', 'questTitle'],
+  itemCreate: ITEM_INPUT_SCHEMAS.itemCreate.innerType().keyof().options,
+  itemUpdate: ITEM_INPUT_SCHEMAS.itemUpdate.innerType().keyof().options,
+  itemSetStatus: ITEM_INPUT_SCHEMAS.itemSetStatus.keyof().options,
+  itemReopen: ITEM_INPUT_SCHEMAS.itemReopen.keyof().options,
+  itemAssign: ITEM_INPUT_SCHEMAS.itemAssign.keyof().options,
+  itemLinkQuest: ITEM_INPUT_SCHEMAS.itemLinkQuest.innerType().keyof().options,
 } as const satisfies Record<ItemOp, readonly string[]>;
 
 const KNOWN = ['required', 'too_long', 'malformed', 'too_many', 'duplicate'];

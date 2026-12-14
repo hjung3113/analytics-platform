@@ -226,6 +226,37 @@ test.describe('HW Time narrow docked chart header', () => {
   });
 });
 
+test.describe('HW Time charts behind a tab (#4124)', () => {
+  // A hidden chart is not painted until its tab opens, so opening it has to draw it. The depth test waits for shown charts only.
+  test('draws the chart of each step tab when the tab opens', async ({ page }, testInfo) => {
+    await signInAs(page, 'engineer');
+    await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`);
+    // Docked content is not a DOM child of its tabpanel, so each chart is found by its own name, shown or not.
+    const chartNamed = (name: string) => workspace(page).getByRole('img', { name, exact: true, includeHidden: true });
+    const previous = chartNamed('PM · Chuck · 설비–Module별 · 앞 단계: Chuck');
+    const current = chartNamed('PM1 · Chuck · 설비별: Chuck');
+    // «앞 단계» mounts behind the tree. Wait for it there, still unpainted, so that opening its tab is its first draw.
+    // The screen and its chart each get their own wait: a cold server can spend one on the route alone.
+    await expect(workspace(page).getByRole('tab', { name: '앞 단계', exact: true })).toHaveAttribute('aria-selected', 'false');
+    await expect(previous).toBeAttached();
+    await expect(previous).toBeHidden();
+    await expect(previous.locator('canvas')).toHaveCount(0);
+    for (const [name, chart, shot] of [['앞 단계', previous, 'previous-step-tab'], ['현재 단계', current, 'current-step-tab']] as const) {
+      const tab = workspace(page).getByRole('tab', { name, exact: true });
+      await expect(tab).toHaveAttribute('aria-selected', 'false');
+      await tab.click();
+      await expect(chart).toBeVisible();
+      await expect.poll(() => chart.locator('canvas').evaluateAll(canvases => canvases.some(canvas => {
+        const { width, height } = canvas as HTMLCanvasElement;
+        if (!width || !height) return false;
+        const pixels = (canvas as HTMLCanvasElement).getContext('2d')?.getImageData(0, 0, width, height).data;
+        return pixels?.some((value, index) => index % 4 === 3 && value > 0) ?? false;
+      })), { message: `«${name}» chart painted after its tab opened` }).toBe(true);
+      await evidence(page, testInfo, shot);
+    }
+  });
+});
+
 test.describe('HW Time analysis selection', () => {
   test('edits motionEquipment through the analysis selection chip', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');

@@ -1,0 +1,20 @@
+{
+  "total": 15,
+  "pairs": [
+    "apps/platform-api/src/modules/analytics-areas/analytics-area-service.ts -> import core.managed_systems",
+    "apps/platform-api/src/modules/core/jobs/sessions-purge.ts -> write core.sessions",
+    "apps/platform-api/src/modules/entity-links/repo.ts -> import voc.vocs",
+    "apps/platform-api/src/modules/log-explorer/usage-store.ts -> write core.rate_limits",
+    "apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts -> import knowledge.equipment_model",
+    "apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts -> import knowledge.model_process",
+    "apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts -> import knowledge.process_category",
+    "apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts -> import knowledge.software_version",
+    "apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts -> import knowledge.vendor",
+    "apps/platform-api/src/modules/log-lifecycle/repositories/queue-read.ts -> import knowledge.equipment_model",
+    "apps/platform-api/src/modules/log-lifecycle/repositories/queue-read.ts -> import knowledge.software_version",
+    "apps/platform-api/src/modules/log-lifecycle/repositories/vf-review-read.ts -> import knowledge.equipment_model",
+    "apps/platform-api/src/modules/log-lifecycle/repositories/vf-review-read.ts -> import knowledge.software_version",
+    "apps/platform-api/src/modules/voc/public-update-review-candidates/service.ts -> import task.tasks",
+    "apps/platform-api/src/modules/voc/read-projections.ts -> import voc_cluster.voc_cluster_members"
+  ]
+}

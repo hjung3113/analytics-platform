@@ -17,6 +17,7 @@ import {
   resolveSurveyAttachmentSelection,
 } from '../surveys/evidence-access.js';
 import { canReadVocAsSource, selectVocForUpdate } from '../voc/index.js';
+import { canAttachSurveyEvidence } from './domain/transitions.js';
 import { createEvidenceInventory } from './evidence-inventory.js';
 import { findFindingById } from './repo-read.js';
 import {
@@ -214,7 +215,7 @@ export function createFindingEvidence(deps: FindingsServiceDeps) {
         async () => {
           const finding = await lockFindingById(tx, { workspaceId: actor.workspace_id, findingId });
           if (!finding) throw new HttpError('not_found.record', 'finding not found');
-          if (finding.status === 'archived')
+          if (!canAttachSurveyEvidence(finding.status))
             throw new HttpError('conflict.parent_archived', 'finding archived');
           if (!(await canManageFinding(deps, actor, finding.primary_managed_system_id, { tx })))
             throw new HttpError('permission.denied', 'finding.manage capability required');

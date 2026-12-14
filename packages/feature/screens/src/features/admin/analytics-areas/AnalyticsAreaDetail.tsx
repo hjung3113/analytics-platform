@@ -9,6 +9,7 @@ import { ManagedSystemMark, ManagedSystemPill, OutlineBadge } from '../../../ui/
 import {
   Button,
   DetailPanelSectionNav,
+  FieldList,
   FieldRow,
   type PanelSection,
   PanelSectionTitle,
@@ -212,31 +213,33 @@ function AnalyticsAreaDetailContent({
 
         <div data-anchor="definition" className="px-4 py-3">
           <PanelSectionTitle>정의</PanelSectionTitle>
-          <FieldRow label="시스템" inset="none">
-            <span className="flex items-center gap-1.5">
-              {mark && <ManagedSystemMark label={mark.label} color={mark.color} size={18} />}
-              <span>{ms?.name ?? area.managed_system_id}</span>
-            </span>
-          </FieldRow>
-          <FieldRow label="슬러그" inset="none">
-            <span className="font-mono text-xs">{area.slug}</span>
-          </FieldRow>
-          <FieldRow label="리드" inset="none">
-            {lead ? (
-              <UserChip user={{ display_name: lead }} size="sm" />
-            ) : (
-              <span className="text-text-muted">—</span>
-            )}
-          </FieldRow>
-          <FieldRow label="생성일" inset="none">
-            <FeatureTimestamp at={area.created_at} notation="summary" />
-          </FieldRow>
-          <FieldRow label="기본 공개 범위" inset="none">
-            <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-xs text-text-secondary">
-              <Shield className="h-2.5 w-2.5" />
-              내부 · 시스템 범위
-            </span>
-          </FieldRow>
+          <FieldList columns>
+            <FieldRow label="시스템" inset="none">
+              <span className="flex items-center gap-1.5">
+                {mark && <ManagedSystemMark label={mark.label} color={mark.color} size={18} />}
+                <span>{ms?.name ?? area.managed_system_id}</span>
+              </span>
+            </FieldRow>
+            <FieldRow label="슬러그" inset="none">
+              <span className="font-mono text-xs">{area.slug}</span>
+            </FieldRow>
+            <FieldRow label="리드" inset="none">
+              {lead ? (
+                <UserChip user={{ display_name: lead }} size="sm" />
+              ) : (
+                <span className="text-text-muted">—</span>
+              )}
+            </FieldRow>
+            <FieldRow label="생성일" inset="none">
+              <FeatureTimestamp at={area.created_at} notation="summary" />
+            </FieldRow>
+            <FieldRow label="기본 공개 범위" inset="none">
+              <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-xs text-text-secondary">
+                <Shield className="h-2.5 w-2.5" />
+                내부 · 시스템 범위
+              </span>
+            </FieldRow>
+          </FieldList>
         </div>
 
         <div data-anchor="workload" className="px-4 py-3">

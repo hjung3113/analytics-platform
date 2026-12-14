@@ -59,8 +59,10 @@ export default function EquipmentMaster() {
   // #173 review P2-4: the full list is no longer the render gate. Maker options come from a small distinct-values
   // endpoint; the table renders its own outcomes.
   const makers = useMenuQuery(equipmentMakersEndpoint, NO_PARAMS, !tableInvalid);
+  const makerData = makers.response?.outcome === 'ok' ? makers.response.data : undefined;
+  if (makerData === null) throw new Error('Successful equipment maker list requires data');
   const makerKey = [...new Set([
-    ...(makers.response?.outcome === 'ok' ? makers.response.data! : []),
+    ...(makerData === undefined ? [] : makerData),
     ...conditions.flatMap(c => c.id === 'maker' && (c.op === 'in' || c.op === 'notIn') ? c.value : []), // the chosen values stay selectable while the options (re)load
   ])].sort().join('\u0000');
   // Same options → same array, so the columns (and the table's filter state) do not rebuild on every render.
