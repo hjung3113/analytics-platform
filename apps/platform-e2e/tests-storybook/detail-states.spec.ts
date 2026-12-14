@@ -4,7 +4,8 @@ import { evidence } from '../tests/support';
 
 const STORY = '/iframe.html?id=detail-states--all-states&viewMode=story';
 const GEOMETRY_TOLERANCE = 1;
-const EXPANDED_MIN_REM = 60;
+const TWO_COLUMN_REM = 60;
+const BELOW_BREAKPOINT_PX = 1;
 const PROPERTIES_TRACK_REM = 18;
 const SCROLL = { main: 1000, properties: 600 };
 const SMALL_SCROLL = 100;
@@ -85,11 +86,12 @@ async function expectCompact(sample: Locator, main: Locator) {
   expectClose(body.x, activity.x);
   expect(props.y).toBeGreaterThanOrEqual(body.bottom - GEOMETRY_TOLERANCE);
   expect(activity.y).toBeGreaterThanOrEqual(props.bottom - GEOMETRY_TOLERANCE);
-  expect(await scrollRoom(main)).toBeGreaterThan(SMALL_SCROLL);
+  const mainBefore = await scrollTop(main);
+  expect(await scrollRoom(main)).toBeGreaterThan(mainBefore + SMALL_SCROLL);
   await scrollTo(properties, SMALL_SCROLL);
   expect(await scrollTop(properties)).toBe(0);
-  await scrollTo(main, SMALL_SCROLL);
-  expect(await scrollTop(main)).toBe(SMALL_SCROLL);
+  await scrollTo(main, mainBefore + SMALL_SCROLL);
+  expect(await scrollTop(main)).toBe(mainBefore + SMALL_SCROLL);
 }
 
 async function expectWide(page: Page, sample: Locator, main: Locator) {
@@ -107,6 +109,30 @@ async function expectWide(page: Page, sample: Locator, main: Locator) {
   await scrollTo(main, mainBefore + SMALL_SCROLL);
   expect(await scrollTop(main)).toBe(mainBefore + SMALL_SCROLL);
   expect(await scrollTop(properties)).toBe(SMALL_SCROLL);
+}
+
+async function sizeDetailContainer(sample: Locator, width: number) {
+  const container = sample.locator('[class~="@container/detail-panel"]');
+  const measured = await container.evaluate((node: HTMLElement, contentWidth) => {
+    const style = getComputedStyle(node);
+    const insets = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+      .reduce((total, value) => total + parseFloat(value), 0);
+    node.style.width = `${contentWidth + (style.boxSizing === 'border-box' ? insets : 0)}px`;
+    return { name: style.containerName, width: node.getBoundingClientRect().width - insets };
+  }, width);
+  expect(measured).toEqual({ name: 'detail-panel', width });
+}
+
+async function expectLayoutBoundary(page: Page, sample: Locator, main: Locator) {
+  const breakpoint = await cssRem(page, TWO_COLUMN_REM);
+  await test.step('one pixel below 60rem uses one scrollport', async () => {
+    await sizeDetailContainer(sample, breakpoint - BELOW_BREAKPOINT_PX);
+    await expectCompact(sample, main);
+  });
+  await test.step('exactly 60rem enables the sticky properties scrollport', async () => {
+    await sizeDetailContainer(sample, breakpoint);
+    await expectWide(page, sample, main);
+  });
 }
 
 async function expectOmitted(sample: Locator) {
@@ -145,7 +171,7 @@ test('drawer expansion keeps the footer aligned with regions', async ({ page }, 
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(toggle).toBeFocused();
-  await expect.poll(async () => (await geometry(drawer)).width).toBeGreaterThan(await cssRem(page, EXPANDED_MIN_REM));
+  await expect.poll(async () => (await geometry(drawer)).width).toBeGreaterThan(await cssRem(page, TWO_COLUMN_REM));
   expect((await geometry(drawer)).width).toBeGreaterThan(compactWidth);
   await expect.poll(() => scrollTop(main)).toBe(SMALL_SCROLL);
   expectClose((await geometry(cancel)).x, (await geometry(bodyHeading)).x);
@@ -176,7 +202,6 @@ test('drawer regions change with their own width', async ({ page }, testInfo) =>
     const anchor = await geometry(properties.locator('[data-anchor="properties"]'));
     return Math.abs(anchor.y - (await geometry(main)).y);
   }).toBeLessThanOrEqual(GEOMETRY_TOLERANCE);
-  await detailEvidence(page, sample, testInfo, 'drawer-regions-compact');
   await nav.getByRole('button', { name: /더보기/ }).click();
   await expect(page.getByRole('menuitem', { name: '대화' })).toBeVisible();
 
@@ -192,7 +217,28 @@ test('drawer regions change with their own width', async ({ page }, testInfo) =>
   const [propertyBox, mainBox] = await Promise.all([geometry(properties), geometry(main)]);
   expectClose(propertyBox.y, mainBox.y);
   expectClose(propertyBox.height, mainBox.height);
-  await detailEvidence(page, sample, testInfo, 'drawer-regions-wide');
+
+  await test.step('drawer-navigation-wide', async () => {
+    const wide = await openSample(page, 'drawer-navigation-wide');
+    const navigation = wide.locator('[data-detail-navigation]');
+    await expect(navigation.locator('nav[aria-label="섹션 이동"]')).toHaveCount(1);
+    await expect(navigation).toHaveCSS('display', 'none');
+    await expect(region(wide, 'properties')).toHaveCSS('position', 'sticky');
+  });
+  await test.step('drawer-regions-compact', async () => {
+    const compact = await openSample(page, 'drawer-regions-compact');
+    await expectRegionOrder(compact);
+    await expectCompact(compact, drawerMain(compact));
+    await detailEvidence(page, compact, testInfo, 'drawer-regions-compact');
+  });
+  await test.step('drawer-regions-wide', async () => {
+    const wide = await openSample(page, 'drawer-regions-wide');
+    const wideMain = drawerMain(wide);
+    await expectRegionOrder(wide);
+    await expectWide(page, wide, wideMain);
+    await detailEvidence(page, wide, testInfo, 'drawer-regions-wide');
+    await expectLayoutBoundary(page, wide, wideMain);
+  });
 
   const omitted = await openSample(page, 'drawer-regions-omitted');
   await expectOmitted(omitted);
@@ -223,6 +269,7 @@ test('page regions constrain the sticky properties column', async ({ page }, tes
   expectClose(propertyBox.height, Math.floor(available));
   expect(propertyBox.bottom).toBeLessThanOrEqual(viewportBox.bottom + GEOMETRY_TOLERANCE);
   await detailEvidence(page, wide, testInfo, 'page-regions-wide');
+  await expectLayoutBoundary(page, wide, main);
 
   const omitted = await openSample(page, 'page-regions-omitted');
   await expectOmitted(omitted);

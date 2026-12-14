@@ -36,6 +36,21 @@ afterEach(cleanup);
 
 const { AllStates, DrawerContent, DetailReading } = composeStories(stories, { decorators: [withPlatform] });
 
+function expectDrawerChrome(drawer: HTMLElement, id: 'drawer-header-actions' | 'drawer-expanded') {
+  const expanded = id === 'drawer-expanded';
+  const element = drawer.querySelector('header');
+  if (!element) throw new Error(`${id}: missing drawer header`);
+  const header = within(element);
+  expect(header.queryByText('EQ1042'), `${id}: record ID`).not.toBeNull();
+  expect(header.queryByRole('link', { name: '증착 설비' })?.getAttribute('href'), `${id}: linked title`).toBe('/equipment/EQ1042');
+  for (const name of ['링크 복사', '점검 보기', '상세 닫기']) {
+    expect(header.queryByRole('button', { name }), `${id}: ${name}`).not.toBeNull();
+  }
+  const toggle = header.queryByRole('button', { name: /^(크게 보기|원래 크기로)$/ });
+  expect(toggle?.getAttribute('aria-pressed'), `${id}: preset expansion`).toBe(String(expanded));
+  expect(toggle?.getAttribute('aria-label'), `${id}: expansion action`).toBe(expanded ? '원래 크기로' : '크게 보기');
+}
+
 it('launches a mounted detail example for every approved runnable state', async () => {
   const { container } = render(<AllStates />);
   for (const id of EXAMPLES) {
@@ -48,6 +63,7 @@ it('launches a mounted detail example for every approved runnable state', async 
       name: id === 'drawer-missing' ? 'EQ0999' : '증착 설비',
     });
     expect(example.closest('[data-detail-example]'), `${id}: DetailStateCollection opened no example`).not.toBeNull();
+    if (id === 'drawer-header-actions' || id === 'drawer-expanded') expectDrawerChrome(example, id);
     if (id.includes('-reading-')) {
       // Let fixture-owned transitions finish before the next card unmounts the sample.
       const controls = card.querySelector('[data-detail-reading-controls]')!;
@@ -55,8 +71,18 @@ it('launches a mounted detail example for every approved runnable state', async 
       const held = card.querySelector('[data-detail-regions][hidden][inert]');
       expect(Boolean(held), `${id}: mounted hidden answer`).toBe(id.endsWith('-held'));
       const content = within(card);
-      if (id.endsWith('-restored')) expect(content.getByText('갱신된 설비 정보')).toBeTruthy();
-      if (id.endsWith('-replaced')) expect(content.getByText('설비 정보를 읽지 못했습니다')).toBeTruthy();
+      const loading = content.queryByText('설비 정보 읽는 중');
+      expect(Boolean(loading), `${id}: reading stand-in`).toBe(id.endsWith('-initial') || id.endsWith('-held'));
+      const draft = card.querySelector<HTMLInputElement>('input[aria-label="작성 중인 메모"]');
+      if (id.endsWith('-held')) expect(held?.contains(draft), `${id}: mounted draft`).toBe(true);
+      if (id.endsWith('-restored')) {
+        expect(content.queryByText('갱신된 설비 정보'), `${id}: fresh answer`).not.toBeNull();
+        expect(draft?.value, `${id}: preserved draft`).toBe('점검 메모');
+      }
+      if (id.endsWith('-replaced')) {
+        expect(content.queryByText('설비 정보를 읽지 못했습니다'), `${id}: failure result`).not.toBeNull();
+      }
+      if (id.endsWith('-initial') || id.endsWith('-replaced')) expect(draft, `${id}: absent draft`).toBeNull();
     }
   }
   const ids = [...container.querySelectorAll('[data-state-card]')].map(card => card.getAttribute('data-state-card'));
@@ -67,20 +93,56 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../
 const states: Record<string, DetailStateDesign> = detailStates;
 const titlesByFile = new Map<string, ReadonlySet<string>>();
 
+const isTest = (node: ts.Expression) => ts.isIdentifier(node) && (node.text === 'it' || node.text === 'test');
+
+function isSuite(node: ts.Expression): boolean {
+  if (ts.isIdentifier(node)) return node.text === 'describe' || node.text === 'suite';
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  if (node.name.text === 'describe') return isTest(node.expression);
+  return ['serial', 'parallel', 'concurrent', 'sequential'].includes(node.name.text) && isSuite(node.expression);
+}
+
+function unwrapExpression(node: ts.Expression): ts.Expression {
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isTypeAssertionExpression(node)) {
+    return unwrapExpression(node.expression);
+  }
+  return node;
+}
+
+function isDisabledSuite(callee: ts.Expression) {
+  if (ts.isPropertyAccessExpression(callee)) return callee.name.text === 'skip' && isSuite(callee.expression);
+  if (!ts.isCallExpression(callee) || !ts.isPropertyAccessExpression(callee.expression)) return false;
+  const { name, expression } = callee.expression;
+  const [argument] = callee.arguments;
+  if (!argument || !isSuite(expression)) return false;
+  const value = unwrapExpression(argument);
+  if (name.text === 'skipIf') return value.kind === ts.SyntaxKind.TrueKeyword;
+  if (name.text === 'runIf') return value.kind === ts.SyntaxKind.FalseKeyword;
+  return isEmptyEach(callee);
+}
+
+function isEmptyEach(node: ts.CallExpression) {
+  if (!ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== 'each') return false;
+  const [argument] = node.arguments;
+  if (!argument) return false;
+  const cases = unwrapExpression(argument);
+  return ts.isArrayLiteralExpression(cases) && cases.elements.length === 0;
+}
+
 function testTitles(file: string) {
   const cached = titlesByFile.get(file);
   if (cached) return cached;
   const source = ts.createSourceFile(file, readFileSync(resolve(REPO_ROOT, file), 'utf8'), ts.ScriptTarget.Latest, true);
   const titles = new Set<string>();
-  const registration = (node: ts.Expression) => ts.isIdentifier(node) && (node.text === 'it' || node.text === 'test');
   function visit(node: ts.Node) {
     if (ts.isCallExpression(node) && node.arguments.length >= 2) {
       const callee = node.expression;
+      if (isDisabledSuite(callee)) return;
       const each = ts.isCallExpression(callee) && ts.isPropertyAccessExpression(callee.expression)
-        && callee.expression.name.text === 'each' && registration(callee.expression.expression);
+        && callee.expression.name.text === 'each' && isTest(callee.expression.expression) && !isEmptyEach(callee);
       const title = node.arguments[0];
       const body = node.arguments[1];
-      if ((registration(callee) || each) && title && ts.isStringLiteralLike(title) && body && (ts.isArrowFunction(body) || ts.isFunctionExpression(body))) {
+      if ((isTest(callee) || each) && title && ts.isStringLiteralLike(title) && body && (ts.isArrowFunction(body) || ts.isFunctionExpression(body))) {
         titles.add(title.text);
       }
     }
@@ -94,7 +156,6 @@ function testTitles(file: string) {
 it('links evidence for every approved state to real test declarations', () => {
   expect(Object.keys(states).sort(), 'approved detail state IDs').toEqual([...EXAMPLES, ...BEHAVIORS].sort());
   for (const id of [...BEHAVIORS, ...BROWSER_EXAMPLES]) {
-    if (id === 'drawer-list-left') continue;
     expect(states[id]?.tests.length, `${id}: missing behavior test reference`).toBeGreaterThan(0);
   }
   const missing: string[] = [];

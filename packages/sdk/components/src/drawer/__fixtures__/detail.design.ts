@@ -114,8 +114,10 @@ export const detailStates = {
   'drawer-identity-changed': linked('대상 변경', '서랍은 남고 비제어 탭과 본문 스크롤을 처음부터 시작한다.',
     unit('identity', 'restarts the uncontrolled tab and the scroll when the identity changes, without remounting the drawer (#1890 item 1)'),
     unit('identity', 'gives a new scroll node at the top when the identity changes (%s), and keeps it when the identity is the same')),
-  'drawer-list-left': { label: '항목이 목록에서 제외됨', expected: '목록 멤버십이 false로 확정되면 서랍이 닫히고 목록에 초점을 돌린다.',
-    tokens: [], reason: '실제 상세가 닫히고 목록에 초점이 돌아오는지 확인하는 기존 사례를 찾지 못했다.', tests: [] },
+  'drawer-list-left': linked('Finding 목록 조회 권한 없음', 'Finding 목록 조회가 거부되면 펼친 서랍이 닫히고 목록의 권한 안내로 초점이 이동한다.', {
+    file: 'platform/findings/src/pages/__tests__/FeatureFindings.denial-focus.test.tsx',
+    name: 'moves focus to the list denial card after an expanded Finding closes',
+  }),
   'reading-restore-interrupted': linked('읽던 위치 복귀 중단', '사용자가 휠을 조작하면 위치 찾기를 중단하고 알림을 띄우지 않는다.',
     unit('readingGiveUp', 'says nothing when the reader takes over (a wheel) in the window after the wait')),
   'reading-restore-expired': { ...linked('읽던 위치 복귀 만료', '늦은 답을 기다리는 시간이 끝나면 알림을 한 번 보낸다.',
