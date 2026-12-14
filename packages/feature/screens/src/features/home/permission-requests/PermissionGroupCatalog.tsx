@@ -11,7 +11,7 @@ import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { useHostLang } from '../../../lib/host/host-seam';
 import { GroupEditorDialog, SharePermissionGroupDialog } from '../../admin/permissions/permission-group-parts';
 
-async function checkGroup(group: PermissionGroupItem, requestable: readonly string[], managedSystemId?: string, signal?: AbortSignal, lang: 'ko' | 'en' = 'ko') {
+async function checkGroup(group: PermissionGroupItem, requestable: readonly string[], managedSystemId?: string, signal?: AbortSignal) {
   const allowed = new Set(requestable);
   const checks = await Promise.all(group.capabilities.filter(capability => allowed.has(capability)).map(async capability => {
     const check = await fetchPermissionCheckViaClient(capability, {
@@ -20,7 +20,7 @@ async function checkGroup(group: PermissionGroupItem, requestable: readonly stri
     });
     return check.decision.allow ? capability : null;
   }));
-  return pickGroupCapabilities(group.capabilities, allowed, new Set(checks.filter((item): item is string => item !== null)), lang);
+  return pickGroupCapabilities(group.capabilities, allowed, new Set(checks.filter((item): item is string => item !== null)));
 }
 
 export function PermissionGroupCatalog({ selected, followLink = true, requestable, managedSystemId, openerSystemId, linkId, groupLink, onPick, onLinkedPick = onPick, disabled, selectionVersion = 0 }: {
@@ -35,7 +35,7 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
   const COPY = PERMISSION_GROUP_TEXT[lang];
   const list = usePermissionGroups();
   const [dialog, setDialog] = useState<{ kind: 'create' } | { kind: 'edit' | 'share'; group: PermissionGroupItem } | null>(null);
-  const [missing, setMissing] = useState<{ capability: string; reason: string }[]>([]);
+  const [missing, setMissing] = useState<ReturnType<typeof pickGroupCapabilities>['missing']>([]);
   const generation = useRef(0);
   useEffect(() => { generation.current += 1; }, [selectionVersion]);
   const scopeKey = `${managedSystemId ?? ''}:${requestable.join(',')}`;
@@ -43,9 +43,9 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
   const linked = useQuery({ queryKey: ['permission-groups', 'link', linkId], queryFn: ({ signal }) => fetchPermissionGroup(linkId ?? '', signal), enabled: isApiPathId(linkId), retry: false });
   const linkedGroup = linked.data;
   const linkedPick = useQuery({
-    queryKey: ['permission-groups', 'link-check', linkedGroup?.id, linkedGroup?.capabilities, openerSystemId, requestable, lang],
+    queryKey: ['permission-groups', 'link-check', linkedGroup?.id, linkedGroup?.capabilities, openerSystemId, requestable],
     queryFn: linkedGroup === undefined ? skipToken : async ({ signal }) =>
-      ({ group: linkedGroup, ...await checkGroup(linkedGroup, requestable, openerSystemId, signal, lang) }),
+      ({ group: linkedGroup, ...await checkGroup(linkedGroup, requestable, openerSystemId, signal) }),
     enabled: !disabled,
     retry: false,
   });
@@ -57,7 +57,7 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
 
   const pick = useMutation({
     mutationFn: async ({ group, version }: { group: PermissionGroupItem; version: number }) =>
-      ({ group, version, ...await checkGroup(group, requestable, managedSystemId, undefined, lang) }),
+      ({ group, version, ...await checkGroup(group, requestable, managedSystemId) }),
     onSuccess: result => {
       if (generation.current !== result.version) return;
       setMissing(result.missing);
@@ -87,7 +87,7 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
     </RadioGroup>
     {pick.isError ? <p role="alert">{mapUnknownError(pick.error, { lang }).message}</p> : null}
     {linkedPick.isError ? <p role="alert">{mapUnknownError(linkedPick.error, { lang }).message}</p> : null}
-    {selected && exclusions.length ? <p className="text-xs text-text-secondary">{COPY.missing}: {exclusions.map(item => `${getCapabilityDisplayLabel(item.capability, [], lang)}(${item.reason})`).join(', ')}</p> : null}
+    {selected && exclusions.length ? <p className="text-xs text-text-secondary">{COPY.missing}: {exclusions.map(item => `${getCapabilityDisplayLabel(item.capability, [], lang)}(${COPY[item.reason]})`).join(', ')}</p> : null}
     {dialog?.kind === 'create' ? <GroupEditorDialog kind="personal" onClose={() => setDialog(null)} /> : null}
     {dialog?.kind === 'edit' ? <GroupEditorDialog kind="personal" group={dialog.group} onClose={() => setDialog(null)} /> : null}
     {dialog?.kind === 'share' ? <SharePermissionGroupDialog group={dialog.group} link={groupLink?.(dialog.group.id) ?? ''} onClose={() => setDialog(null)} /> : null}

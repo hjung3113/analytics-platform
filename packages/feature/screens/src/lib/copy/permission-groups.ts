@@ -2,7 +2,7 @@ export const PERMISSION_GROUP_COPY = {
   title: '권한 그룹', create: '권한 그룹 생성', personalCreate: '내 권한 그룹 생성',
   catalog: '권한 그룹으로 신청', catalogLabel: '신청할 권한 그룹', edit: '고치기', share: '공유',
   name: '이름', description: '설명', capabilities: '권한', save: '저장', make: '만들기', cancel: '취소', archive: '보관',
-  personalNotice: '개인 권한 그룹은 신청할 때 쓰는 묶음입니다. 민감 권한과 관리자 권한은 넣을 수 없습니다. Site·공정 범위는 요청 대상에서 따로 고르세요.',
+  personalNotice: '개인 권한 그룹은 신청할 때 쓰는 묶음입니다. 민감 권한과 관리자 권한은 넣을 수 없습니다.',
   nonRetroactive: '권한 그룹을 고치거나 보관해도 기존 권한과 요청은 바뀌지 않습니다. 다음 신청·부여부터 적용됩니다.',
   loading: '권한 그룹을 불러오는 중입니다.', error: '권한 그룹을 불러오지 못했습니다.', empty: '표시할 권한 그룹이 없습니다.',
   retry: '다시 시도', unavailable: '이 권한 그룹을 열 수 없습니다. 공유 대상인지 확인하세요.',
@@ -57,7 +57,7 @@ export const PERMISSION_GROUP_TEXT = {
     make: 'Create',
     cancel: 'Cancel',
     archive: 'Archive',
-    personalNotice: 'Personal permission groups are bundles for submitting requests. Sensitive and administrator permissions cannot be included. Choose Site and process scope in the request target.',
+    personalNotice: 'Personal permission groups are bundles for submitting requests. Sensitive and administrator permissions cannot be included.',
     nonRetroactive: 'Editing or archiving a permission group does not change existing grants or requests. Changes apply from the next request or grant.',
     loading: 'Loading permission groups.',
     error: 'Could not load permission groups.',
@@ -123,18 +123,18 @@ export const PERMISSION_GROUP_TEXT = {
   },
 } as const;
 
+type GroupCapabilityExclusion = { capability: string; reason: 'held' | 'unrequestable' };
+
 export function pickGroupCapabilities(
   capabilities: readonly string[],
   requestable: ReadonlySet<string>,
   held: ReadonlySet<string>,
-  lang: keyof typeof PERMISSION_GROUP_TEXT = 'ko',
-) {
-  const copy = PERMISSION_GROUP_TEXT[lang];
+): { selected: string[]; missing: GroupCapabilityExclusion[] } {
   const selected: string[] = [];
-  const missing: { capability: string; reason: string }[] = [];
+  const missing: GroupCapabilityExclusion[] = [];
   for (const capability of capabilities) {
-    if (held.has(capability)) missing.push({ capability, reason: copy.held });
-    else if (!requestable.has(capability)) missing.push({ capability, reason: copy.unrequestable });
+    if (held.has(capability)) missing.push({ capability, reason: 'held' });
+    else if (!requestable.has(capability)) missing.push({ capability, reason: 'unrequestable' });
     else selected.push(capability);
   }
   return { selected, missing };

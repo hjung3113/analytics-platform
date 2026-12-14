@@ -115,6 +115,44 @@ describe.skipIf(!runIntegration)('Permission groups (#2408)', () => {
     expect(response.json().detail.fields).toContainEqual({ path: ['capabilities', 1], code: 'custom' });
   });
 
+  it.each([
+    { edit: 'renames', replacement: 'voc.read', expected: 200 },
+    { edit: 'replaces a member of', replacement: 'finding.read', expected: 200 },
+    { edit: 'refuses a new ineligible member in', replacement: 'validation.catalog.report', expected: 422 },
+  ])('$edit a legacy personal group holding scope.read', async ({ replacement, expected }) => {
+    const group = await create('personal');
+    await migrate.pool.query(
+      "insert into permission.permission_group_capabilities (group_id, capability) values ($1, 'scope.read')",
+      [group.id],
+    );
+    const url = `/permission-groups/${group.id}`;
+    const name = `Changed ${group.name}`;
+    const capabilities = ['scope.read', replacement];
+    const response = await call('PATCH', url, owner, { expected_updated_at: group.updated_at, name, capabilities });
+    expect(response.statusCode).toBe(expected);
+    const persisted = permissionGroupItemSchema.parse((await call('GET', url, owner)).json());
+    const audit = await migrate.pool.query(
+      "select detail from core.audit_log where subject_id = $1 and event_type = 'permission_group_updated'",
+      [group.id],
+    );
+    if (expected === 422) {
+      expect(response.json().detail.fields).toEqual([{ path: ['capabilities', 1], code: 'custom' }]);
+      expect(persisted).toMatchObject({ name: group.name, updated_at: group.updated_at });
+      expect(persisted.capabilities).toEqual(expect.arrayContaining(['scope.read', 'voc.read']));
+      expect(persisted.capabilities).toHaveLength(2);
+      expect(audit.rows).toEqual([]);
+    } else {
+      expect(response.json()).toEqual(persisted);
+      expect(persisted.name).toBe(name);
+      expect(persisted.capabilities).toEqual(expect.arrayContaining(capabilities));
+      expect(persisted.capabilities).toHaveLength(2);
+      expect(audit.rows).toEqual([{ detail: expect.objectContaining({
+        before_capabilities: expect.arrayContaining(['scope.read', 'voc.read']),
+        after_capabilities: expect.arrayContaining(capabilities),
+      }) }]);
+    }
+  });
+
   it('enforces uniqueness, stale writes, write replay, archive and editor gates', async () => {
     const g = await create('personal');
     expect((await call('POST', '/permission-groups', owner, { kind: 'personal', name: g.name, capabilities: ['voc.read'] })).json().code).toBe('conflict.permission_group_name_taken');

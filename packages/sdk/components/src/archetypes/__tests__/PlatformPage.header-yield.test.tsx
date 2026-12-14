@@ -63,6 +63,21 @@ function page(onSecondary: () => void, pageTrust: Trust = trust) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('page header yield order (#303)', () => {
+  it('folds Trust when the title scrollport overflows and the complete header fits', async () => {
+    const widths = headerWidths();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(page(vi.fn()));
+    await screen.findByText('page body');
+    const header = view.container.querySelector('header')!;
+    const titlePort = header.firstElementChild!;
+    const trustButton = screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' });
+    Object.defineProperties(header, { clientWidth: { value: 292 }, scrollWidth: { value: 292 } });
+    Object.defineProperties(titlePort, { clientWidth: { value: 140 }, scrollWidth: { value: 180 } });
+
+    widths.set(292);
+    expect(within(trustButton).queryByText('잠정')).not.toBeInTheDocument();
+  });
+
   it('reopens a Trust badge only when a shorter primary action frees enough space at the same header width (#4036)', async () => {
     const width = 650;
     const widths = headerWidths();
@@ -485,7 +500,7 @@ describe('page header yield order (#303)', () => {
     const view = render(page(vi.fn()));
     await screen.findByText('page body');
     widths.set(width);
-    const left = view.container.querySelector('header')!.firstElementChild as HTMLElement;
+    const left = screen.getByRole('heading', { level: 1 }).parentElement!;
     expect(left).toHaveClass('flex-1');
     expect(left).toHaveClass('min-w-[var(--header-left-min)]');
     expect(left.style.getPropertyValue('--header-left-min')).toBe(minWidth);
@@ -509,10 +524,10 @@ describe('page header yield order (#303)', () => {
       getBoundingClientRect: () => ({ width: textWidth }) as DOMRect,
     }));
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
-    const view = render(page(vi.fn()));
+    render(page(vi.fn()));
     await screen.findByText('page body');
     expect(screen.getByRole('heading', { level: 1 }).style.minWidth).toBe(floor);
-    expect((view.container.querySelector('header')!.firstElementChild as HTMLElement).style.minWidth).toBe(leftMin);
+    expect(screen.getByRole('heading', { level: 1 }).parentElement!.style.minWidth).toBe(leftMin);
   });
 
   it('remeasures the title floor when a web font finishes loading (#4036)', async () => {

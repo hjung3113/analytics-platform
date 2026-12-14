@@ -244,11 +244,19 @@ test.describe('Grant action with sidebar and docked detail (#4037)', () => {
         const detailBox = await box(detail);
         return actionBox.x >= sidebarBox.x + sidebarBox.width && actionBox.x + actionBox.width <= detailBox.x;
       }).toBe(true);
-      await expect.poll(() => action.evaluate(button => {
-        const { left, right, top, bottom } = button.getBoundingClientRect();
-        const y = (top + bottom) / 2;
-        return [left + 1, right - 1].every(x => button.contains(document.elementFromPoint(x, y)));
-      })).toBe(true);
+      const header = page.locator('[data-page-sticky-header] header').filter({ has: page.getByRole('heading', { level: 1 }) });
+      const title = header.getByRole('heading', { level: 1 });
+      const favorite = header.getByRole('button', { name: copy.lang === 'ko' ? /즐겨찾기/ : /favorites?/i });
+      await title.focus();
+      await page.keyboard.press('Tab');
+      await expect(favorite).toBeFocused();
+      for (const control of [favorite, action]) {
+        await expect.poll(() => control.evaluate(el => {
+          const { left, right, top, bottom } = el.getBoundingClientRect();
+          const y = (top + bottom) / 2;
+          return [left + 1, right - 1].every(x => el.contains(document.elementFromPoint(x, y)));
+        })).toBe(true);
+      }
       await evidence(page, testInfo, `${copy.lang}-1024-grant-action`);
       await action.click();
       await expect(page.getByRole('dialog', { name: actionName })).toBeVisible();

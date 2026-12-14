@@ -21,7 +21,7 @@ function mount(url: string, crumbs?: { label: string; href?: string }[]) {
   window.history.replaceState(null, '', url);
   return render(<I18nProvider><PlatformProvider adapter={adapter()} registry={registry}><PlatformPage crumbs={crumbs}><p>body</p></PlatformPage></PlatformProvider></I18nProvider>);
 }
-const leftMin = (container: HTMLElement) => (container.querySelector('header')!.firstElementChild as HTMLElement).style.getPropertyValue('--header-left-min');
+const leftMin = (container: HTMLElement) => container.querySelector('header h1')!.parentElement!.style.getPropertyValue('--header-left-min');
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 

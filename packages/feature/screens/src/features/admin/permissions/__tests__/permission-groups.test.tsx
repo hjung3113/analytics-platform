@@ -22,7 +22,7 @@ it.each([
 
 it('catalog excludes held and unrequestable capabilities and preserves the missing explanation', () => {
   expect(pickGroupCapabilities(['voc.read', 'workspace.admin', 'task.manage'], new Set(['voc.read', 'task.manage']), new Set(['voc.read'])))
-    .toEqual({ selected: ['task.manage'], missing: [{ capability: 'voc.read', reason: '이미 가짐' }, { capability: 'workspace.admin', reason: '신청할 수 없음' }] });
+    .toEqual({ selected: ['task.manage'], missing: [{ capability: 'voc.read', reason: 'held' }, { capability: 'workspace.admin', reason: 'unrequestable' }] });
 });
 
 it('groups batches once and keeps the four status words, with approved winning mixed terminal outcomes', () => {

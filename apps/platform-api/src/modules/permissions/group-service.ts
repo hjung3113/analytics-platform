@@ -74,11 +74,12 @@ export async function permissionGroupMembers(tx: Tx, id: string) {
 
 export function createGroupService(deps: { db: Db; checkService: CheckService; auditService: AuditService; idempotencyService: IdempotencyService }) {
   const registry = capabilitiesOf(deps.checkService);
-  function validateCapabilities(kind: PermissionGroupKind, capabilities: string[]) {
+  function validateCapabilities(kind: PermissionGroupKind, capabilities: string[], stored: readonly string[]) {
+    const existing = new Set(stored);
     const seen = new Set<string>();
     capabilities.forEach((capability, index) => {
       if (!registry.has(capability) || seen.has(capability) ||
-        (kind === 'personal' && !canIncludeInPersonalPermissionGroup({ id: capability, sensitive: registry.meta(capability).sensitive }))) {
+        (kind === 'personal' && !existing.has(capability) && !canIncludeInPersonalPermissionGroup({ id: capability, sensitive: registry.meta(capability).sensitive }))) {
         throw new HttpError('validation.failed', 'invalid permission group capability', { fields: [{ path: ['capabilities', index], code: 'custom' }] });
       }
       seen.add(capability);
@@ -151,7 +152,7 @@ export function createGroupService(deps: { db: Db; checkService: CheckService; a
             throw new HttpError('conflict.stale_write', 'permission group changed', { current_updated_at: group.updatedAt.toISOString() });
           }
           const before = group ? await permissionGroupMembers(tx, group.id) : [];
-          if ('capabilities' in body && body.capabilities) validateCapabilities(group?.kind ?? (body as CreatePermissionGroup).kind, body.capabilities);
+          if ('capabilities' in body && body.capabilities) validateCapabilities(group?.kind ?? (body as CreatePermissionGroup).kind, body.capabilities, before);
           if (group?.kind === 'operator' && (action === 'update' || action === 'archive')) {
             await assertLinkedGroupChange(tx, {
               workspaceId: actor.workspace_id, groupId: group.id, action,

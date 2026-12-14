@@ -84,13 +84,13 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
       const band = el.closest('header')!.getBoundingClientRect();
       return link.left >= band.left && link.right <= band.right && link.top >= band.top && link.bottom <= band.bottom;
     })).toBe(true);
-    await expect.poll(() => header.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+    await expect.poll(() => header.evaluate(el => el.scrollLeft)).toBe(0);
+    await expect.poll(() => header.locator('[data-page-header-title-scroll]').evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
     await evidence(page, testInfo, 'page-header-primary-focus-1024');
   });
 
-  // AA2-1 (#398): at 1024 with the expanded sidebar and the drill detail panel every ADR-0035 yield is
-  // spent, and the measured header (clientWidth 292, scrollWidth 404) let the left group's shrink-0
-  // controls spill under Data Trust — a click on the star opened Data Trust instead of the favorite.
+  // At 1024px the expanded sidebar and detail leave too little room even after the ADR-0035 yields.
+  // Title controls must remain reachable while the action group stays in view (#398, #4037).
   test('1024px 펼친 사이드바·설비 상세에서 별과 Data Trust 상자는 겹치지 않고 별은 눌린다 (#398)', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1024, height: 900 });
     await page.addInitScript(keys => localStorage.setItem(keys[0], 'false'), [browserPreferenceKey('sidebar-collapsed', '')]);
@@ -106,6 +106,23 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     const noOverlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
       a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
     await waitForFiniteAnimations(page.getByRole('dialog', { name: /설비 요약/ }));
+    const primary = header.getByRole('link', { name: '사이클타임 상세 보기', exact: true });
+    await star.focus();
+    await page.keyboard.press('Tab');
+    await expect(description).toBeFocused();
+    for (const control of [star, description, trust, primary]) {
+      await expect.poll(() => control.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const y = (rect.top + rect.bottom) / 2;
+        return [rect.left + 1, rect.right - 1].every(x => el.contains(document.elementFromPoint(x, y)));
+      })).toBe(true);
+    }
+    await page.keyboard.press('Tab');
+    await expect(trust).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(description).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(star).toBeFocused();
     const starBox = await star.boundingBox();
     const trustBox = await trust.boundingBox();
     const descriptionBox = await description.boundingBox();
@@ -114,11 +131,6 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     expect(descriptionBox).not.toBeNull();
     expect(noOverlap(starBox!, trustBox!)).toBe(true);
     expect(noOverlap(descriptionBox!, trustBox!)).toBe(true);
-    await expect.poll(() => star.evaluate(el => {
-      const rect = el.getBoundingClientRect();
-      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      return hit !== null && el.contains(hit);
-    })).toBe(true);
     const pressed = await star.getAttribute('aria-pressed');
     await star.click();
     await expect(star).toHaveAttribute('aria-pressed', pressed === 'true' ? 'false' : 'true');
@@ -143,7 +155,9 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
       await expect(trust.getByText('잠정')).toBeVisible();
       // The overview's KPI range spans the mock logic cutover (#1008); the drilled equipment summary has no logic-version case.
       if (!drill) await expect(trust.getByText('로직 버전 혼재')).toBeVisible();
-      await expect.poll(() => header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      for (const scrollport of [header, header.locator('[data-page-header-title-scroll]')]) {
+        await expect.poll(() => scrollport.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      }
       await evidence(page, testInfo, `page-header-collapsed-no-scroll-${width}`);
     });
   }
@@ -165,11 +179,13 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
         const h1 = el.querySelector('h1')!.getBoundingClientRect();
         // The right-hand group ends with the primary action.
         const primary = el.lastElementChild!.lastElementChild!.getBoundingClientRect();
-        return { titleWidth: h1.width, lastRight: primary.right, viewport: window.innerWidth, scroll: el.scrollWidth, client: el.clientWidth };
+        const titlePort = el.querySelector('[data-page-header-title-scroll]')!;
+        const overflow = el.scrollWidth - el.clientWidth + titlePort.scrollWidth - titlePort.clientWidth;
+        return { titleWidth: h1.width, lastRight: primary.right, viewport: window.innerWidth, overflow };
       });
       expect(metrics.titleWidth).toBeGreaterThan(0);
       expect(metrics.lastRight).toBeLessThanOrEqual(metrics.viewport);
-      expect(metrics.scroll).toBeLessThanOrEqual(metrics.client);
+      expect(metrics.overflow).toBe(0);
       await evidence(page, testInfo, `page-header-yield-${width}`);
     });
   }
@@ -244,10 +260,9 @@ test.describe('페이지 머리 신뢰 표시 양보 (#4036)', () => {
         const crumbs = Array.from(nav.querySelectorAll('[data-breadcrumb-label], svg'), metrics);
         const first = visible ? crumbs.find(crumb => crumb.visibility === 'visible' && crumb.width > 0) : undefined;
         const emptyWidth = (first?.left ?? heading.getBoundingClientRect().left) - lead.getBoundingClientRect().right;
-        return {
-          emptyWidth, crumbs, nav: metrics(nav), title: metrics(heading),
-          visible, overflow: el.scrollWidth - el.clientWidth,
-        };
+        const titlePort = el.querySelector('[data-page-header-title-scroll]')!;
+        const overflow = el.scrollWidth - el.clientWidth + titlePort.scrollWidth - titlePort.clientWidth;
+        return { emptyWidth, crumbs, nav: metrics(nav), title: metrics(heading), visible, overflow };
       });
       await testInfo.attach('breadcrumb and title boxes', { body: JSON.stringify(await measure()), contentType: 'application/json' });
       await expect.poll(async () => (await measure()).emptyWidth).toBeLessThanOrEqual(9);
@@ -305,8 +320,12 @@ test.describe('페이지 머리 신뢰 표시 양보 (#4036)', () => {
       await expect(primary).toHaveAttribute('href', /\/cycle-time\?/);
       await page.evaluate(async () => { await document.fonts.ready; });
 
-      const measure = () => header.evaluate(el => ({ client: el.clientWidth, scroll: el.scrollWidth,
-        overflow: el.scrollWidth - el.clientWidth, title: el.querySelector('h1')!.clientWidth }));
+      const measure = () => header.evaluate(el => {
+        const titlePort = el.querySelector('[data-page-header-title-scroll]')!;
+        const overflow = el.scrollWidth - el.clientWidth + titlePort.scrollWidth - titlePort.clientWidth;
+        return { client: el.clientWidth, scroll: el.scrollWidth, titleClient: titlePort.clientWidth,
+          titleScroll: titlePort.scrollWidth, overflow, title: el.querySelector('h1')!.clientWidth };
+      });
       await expect.poll(measure).toMatchObject({ overflow: 0 });
       await expect(header.getByRole('heading', { level: 1 })).toBeVisible();
       await expect(primary).toBeInViewport({ ratio: 1 });

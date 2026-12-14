@@ -66,6 +66,7 @@ import {
   GRANT_SCOPE_TEXT,
   type PermissionScopeTargetKind,
   formatPermissionScopeTarget,
+  scopeTargetLabelOf,
 } from '../lib/copy/permission-scope';
 import { HostLink, useFollowHostHref, useHostPermissionLinks, useHostSeam, type HostSeam } from '../lib/host/host-seam';
 import { HostHrefLink } from './HostHrefLink';
@@ -115,7 +116,6 @@ const SCOPE_CAPABILITY = 'scope.read';
 interface PermissionRequestSubmission {
   body: CreatePermissionRequestBody;
   idempotencyKey: string;
-  scopeTargetLabel: string | null;
 }
 
 /** The user's own requests (내 활동 › 권한 요청); the duplicate message points there. */
@@ -284,8 +284,9 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
     createdAt: string;
     reason: string;
     expiration?: string;
-    scopeTargetLabel: string | null;
+    scope: Parameters<typeof scopeTargetLabelOf>[0];
   } | null>(null);
+  const submittedScopeLabel = submitted ? scopeTargetLabelOf(submitted.scope, lang) : null;
   // Bumping `attempt` rotates the memoized Idempotency-Key, which we do
   // only after a successful submit (a new logical intent). Concurrent
   // clicks / TanStack Query retries within one intent share the same key.
@@ -368,8 +369,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
           }),
         });
 
-  // The submitted body and its labels travel as mutation variables: a field edited while the POST is in flight
-  // must change neither the request nor the completion step that names it.
+  // The submitted body travels as a mutation variable so edits during the POST cannot change the receipt.
   const mutation = useMutation<CreatePermissionRequestSuccess, unknown, PermissionRequestSubmission>({
     // Disable React Query's silent retries on this mutation — server-side
     // idempotency reconciliation is the only retry path we honor, and the
@@ -391,7 +391,11 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
           ...(submission.body.requested_expiration
             ? { expiration: submission.body.requested_expiration }
             : {}),
-          scopeTargetLabel: submission.scopeTargetLabel,
+          scope: {
+            scope_kind: submission.body.requested_scope_kind,
+            scope_site: submission.body.requested_scope_site,
+            scope_room: submission.body.requested_scope_room,
+          },
         });
       };
       if (!card || tracksEligibility) showReceipt();
@@ -524,10 +528,10 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                 <dd className="font-mono text-text-primary" data-testid="permission-request-id">
                   {submitted.id}
                 </dd>
-                {submitted.scopeTargetLabel !== null ? (
+                {submittedScopeLabel !== null ? (
                   <>
                     <dt className="text-text-muted">{scopeCopy.target}</dt>
-                    <dd className="text-text-primary">{submitted.scopeTargetLabel}</dd>
+                    <dd className="text-text-primary">{submittedScopeLabel}</dd>
                   </>
                 ) : (
                   <>
@@ -644,7 +648,6 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                       return_route_intent: props.returnRouteIntent,
                     },
                     idempotencyKey,
-                    scopeTargetLabel,
                   });
                 }}
               >

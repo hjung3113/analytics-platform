@@ -7,7 +7,7 @@ import {
 } from '@ap/feature-shared';
 import { DetailPanelFullscreenContext, FormSurfaceHost } from '@ap/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -418,59 +418,64 @@ describe('Permission screens English localization', () => {
     assertNoHangulUi();
   });
 
-  it('PermissionGate and RequestAccessButton render all blocked states and dialog in English without Hangul', async () => {
-    const states = [
-      'request_access',
-      'pending_request',
-      'blocked_non_requestable',
-      'hidden_existence',
-      'rejected',
-      'expired',
-      'revoked',
-      'summary_visible',
-    ] as const;
-
-    for (const state of states) {
-      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-        const { pathname } = new URL(String(input), 'http://localhost');
-        if (pathname.endsWith('/me/permissions/check')) {
-          return Response.json({
-            state,
-            decision: {
-              allow: false,
-              reason: state === 'expired' ? 'grant_expired' : 'no_grant',
-              requestable: ['request_access', 'expired', 'revoked'].includes(state) ? [{ workspace_id: 'ws' }] : null,
-            },
-          });
-        }
-        if (pathname.endsWith('/actors')) {
-          return Response.json({ actors: [{ id: ACTOR_A, display_name: 'Admin Alice', email: 'alice@example.com', role_level: 'admin' }] });
-        }
-        if (pathname.endsWith('/permission-requests/mine')) return Response.json({ requests: [] });
-        return Response.json({ items: [] });
-      }));
-
-      const { unmount } = mountEn(
-        <PermissionGate capability="voc.read">
-          <div>Protected</div>
-        </PermissionGate>,
-      );
-      expect(screen.getByText('Checking access…')).toBeInTheDocument();
-      assertNoHangulUi();
-      await waitFor(() => expect(screen.queryByText('Checking access…')).not.toBeInTheDocument());
-      assertNoHangulUi();
-      if (state === 'request_access') {
-        fireEvent.click(screen.getByRole('button', { name: 'Request access' }));
-        expect(await screen.findByRole('dialog', { name: 'Request access' })).toBeInTheDocument();
-        assertNoHangulUi();
+  it.each([
+    { state: 'request_access', title: 'Request access', control: 'request' },
+    { state: 'pending_request', title: 'Request access', control: 'status' },
+    { state: 'blocked_non_requestable', title: 'Access unavailable', control: null },
+    { state: 'hidden_existence', title: 'Not found', control: null },
+    { state: 'rejected', title: 'Permission request rejected', control: null },
+    { state: 'expired', title: 'Permission expired', control: 'request' },
+    { state: 'revoked', title: 'Permission revoked', control: 'request' },
+    { state: 'summary_visible', title: 'Limited summary', control: null },
+  ] as const)('PermissionGate displays the English $state state without protected content', async ({ state, title, control }) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (pathname.endsWith('/me/permissions/check')) {
+        return Response.json({
+          state,
+          decision: {
+            allow: false,
+            reason: state === 'expired' ? 'grant_expired' : 'no_grant',
+            requestable: ['request_access', 'expired', 'revoked'].includes(state) ? [{ workspace_id: 'ws' }] : null,
+          },
+        });
       }
-      unmount();
-    }
+      if (pathname.endsWith('/actors')) {
+        return Response.json({ actors: [{ id: ACTOR_A, display_name: 'Admin Alice', email: 'alice@example.com', role_level: 'admin' }] });
+      }
+      if (pathname.endsWith('/permission-requests/mine')) return Response.json({ requests: [] });
+      return Response.json({ items: [] });
+    }));
 
-    const standaloneButton = mountEn(<RequestAccessButton capability="voc.read" returnRouteIntent="/home" />);
+    mountEn(
+      <PermissionGate capability="voc.read">
+        <div>Protected</div>
+      </PermissionGate>,
+    );
+    expect(screen.getByText('Checking access…')).toBeInTheDocument();
+    assertNoHangulUi();
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+    expect(screen.queryByText('Protected', { exact: true })).not.toBeInTheDocument();
+    const request = screen.queryByRole('button', { name: 'Request access' });
+    const status = screen.queryByRole('link', { name: 'View my access requests' });
+    if (control === 'request') expect(request).toBeEnabled();
+    else expect(request).not.toBeInTheDocument();
+    if (control === 'status') {
+      expect(status).toHaveAttribute('href', '/permission-requests');
+      expect(screen.getByText('Your access request is under review.')).toBeInTheDocument();
+    } else expect(status).not.toBeInTheDocument();
+    assertNoHangulUi();
+    if (state === 'request_access') {
+      fireEvent.click(screen.getByRole('button', { name: 'Request access' }));
+      expect(await screen.findByRole('dialog', { name: 'Request access' })).toBeInTheDocument();
+      assertNoHangulUi();
+    }
+  });
+
+  it('renders the standalone request trigger in English', () => {
+    mountEn(<RequestAccessButton capability="voc.read" returnRouteIntent="/home" />);
     expect(screen.getByRole('button', { name: 'Request access' })).toBeInTheDocument();
     assertNoHangulUi();
-    standaloneButton.unmount();
   });
 
   it('Admin PermissionRequestsScreen, standalone detail, risk review, decision form, and batch detail render in English without Hangul', async () => {
