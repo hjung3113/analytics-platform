@@ -37,6 +37,7 @@ import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermiss
 export interface UseTaskRequestConversionArgs {
   item: TaskRequestDto;
   currentRole: string | null;
+  automaticOwnerActorId?: string | undefined;
   defaultAnalyticsAreaId?: string | null;
   defaultAnalyticsAreaResolved?: boolean;
 }
@@ -95,6 +96,7 @@ export interface UseTaskRequestConversionResult {
   analyticsAreaUnresolvedReason: 'source-unavailable' | 'selection-unavailable' | null;
   setAnalyticsAreaId: (value: string) => void;
   analyticsAreas: Array<{ id: string; name: string; owner_team_id?: string | null }> | undefined;
+  analyticsAreasReady: boolean;
   isPending: boolean;
   /** Last conversion mutation's settled result, independent of toast state. */
   result: TaskDto | null;
@@ -109,6 +111,7 @@ export interface UseTaskRequestConversionResult {
 export function useTaskRequestConversion({
   item,
   currentRole,
+  automaticOwnerActorId,
   defaultAnalyticsAreaId = null,
   defaultAnalyticsAreaResolved = true,
 }: UseTaskRequestConversionArgs): UseTaskRequestConversionResult {
@@ -176,7 +179,9 @@ export function useTaskRequestConversion({
   const { candidates: assigneeCandidates, captureRefresh } = useTaskAssigneeCandidates({
     workspaceId: item.workspace_id,
     managedSystemId: item.primary_managed_system_id,
-    enabled: convertOpen && canManage && responsibilityMode === 'actor',
+    enabled: convertOpen && canManage && (
+      responsibilityMode === 'actor' || (responsibilityMode === 'automatic' && Boolean(automaticOwnerActorId))
+    ),
   });
 
   const analyticsAreasQuery = useQuery({
@@ -466,6 +471,7 @@ export function useTaskRequestConversion({
           name,
           owner_team_id,
         })),
+    analyticsAreasReady: analyticsAreasQuery.isSuccess && analyticsAreasQuery.fetchStatus === 'idle',
     isPending: convertMutation.isPending,
     result: convertMutation.data ?? null,
     error: convertMutation.error ?? null,

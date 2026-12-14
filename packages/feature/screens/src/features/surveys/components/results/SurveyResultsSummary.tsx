@@ -298,7 +298,7 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
     hasOutcomeFollowUp &&
     followUpRead !== undefined &&
     followUpRead?.personal_access !== true &&
-    results.personal_response_access !== 'blocked';
+    results.personal_response_access === 'requestable';
   const showPersonalAccessCallout =
     results.personal_response_access === 'requestable' ||
     results.personal_response_access === 'blocked';

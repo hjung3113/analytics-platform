@@ -11,7 +11,7 @@ import {
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { useOutcomeFollowUp } from '../hooks/useOutcomeFollowUp';
 import { useSurvey, useSurveyResults } from '../hooks/useSurveys';
-import { hasCurrentSurveyReadDenial, retrySurveyReads, useSurveyReadDenial } from '../policy/resultsReadDenial';
+import { hasCurrentSurveyReadDenial, projectSurveyFollowUp, retrySurveyReads, useSurveyReadDenial } from '../policy/resultsReadDenial';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
@@ -44,9 +44,11 @@ export function SurveyFollowUpScreen({
   const results = useSurveyResults(surveyId, canReadResults);
   const denial = useSurveyReadDenial(
     surveyId,
-    canReadResults ? results : undefined,
+    canReadFollowUp ? results : undefined,
     canReadFollowUp ? followUp : undefined,
+    { includeResultsErrors: canReadResults },
   );
+  const projectedFollowUp = projectSurveyFollowUp(followUp, denial);
   const followUpBlocked = hasCurrentSurveyReadDenial(denial, followUp.readStartedAt);
   const resultsBlocked = hasCurrentSurveyReadDenial(denial, results.readStartedAt);
   useHostTitle(
@@ -99,7 +101,7 @@ export function SurveyFollowUpScreen({
       </div>
     );
   }
-  if (followUp.isError || followUpBlocked || !followUp.data) {
+  if (followUp.isError || followUpBlocked || !projectedFollowUp) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <SurveyResultHeader activeTab="follow-up" followUpRead={null} survey={surveyQuery.data} />
@@ -114,7 +116,7 @@ export function SurveyFollowUpScreen({
 
   return (
     <OutcomeFollowUpReview
-      followUpRead={followUp.data}
+      followUpRead={projectedFollowUp}
       results={resultsBlocked ? undefined : results.data}
       resultsError={results.isError || resultsBlocked}
       resultsLoading={results.isLoading}

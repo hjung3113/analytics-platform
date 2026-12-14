@@ -1378,4 +1378,26 @@ describe('SurveyResultsSummary', () => {
     ).toHaveAttribute('data-managed-system-id', ids.system);
     expect(screen.getAllByTestId('request-access-survey.read_personal_responses')).toHaveLength(1);
   });
+
+  it.each([undefined, 'allowed', 'blocked'] as const)(
+    'omits the outcome request button when results report %s',
+    (access) => {
+      render(
+        <SurveyResultsSummary
+          survey={{ ...survey, type: 'outcome' }}
+          results={{ ...results, ...(access === undefined ? {} : { personal_response_access: access }) }}
+          followUpRead={{
+            survey_id: ids.survey,
+            classifiable: true,
+            follow_up_needed: true,
+            personal_access: false,
+            items: null,
+          }}
+        />,
+      );
+
+      expect(screen.getByTestId('outcome-follow-up-callout')).toBeInTheDocument();
+      expect(screen.queryByTestId('request-access-survey.read_personal_responses')).not.toBeInTheDocument();
+    },
+  );
 });

@@ -408,7 +408,9 @@ projection contains no counts or excerpt data and writes no personal-read audit.
 
 This read-only endpoint requires a session and matching workspace context. It first looks up the Survey by `(workspace_id, survey_id)`, then checks `survey.read` on the Survey's primary Managed System. A missing, cross-workspace, or denied Survey returns `404 not_found.record`; an explicit deny also returns 404 so the route does not disclose existence. Admin role may satisfy `survey.read` under the normal Survey authorization rule, but does not bypass the anonymity policy.
 
-`survey.read_personal_responses` is a separate explicit capability. Its holder receives exact aggregate counts and approved result excerpts; result-excerpt items additionally carry `response_id` only behind this gate. Admin role alone never grants this capability. The result also reports `personal_response_access: "allowed" | "requestable" | "blocked"` (derived from the same `survey.read_personal_responses` check) so the results screen can explain the approved-excerpts-only boundary and offer a permission-request path when requestable. Open and closed Surveys return results; a draft Survey returns `409 conflict.survey_results_unavailable`.
+`survey.read_personal_responses` is a separate explicit capability. Its holder receives exact aggregate counts and approved result excerpts. Result-excerpt items carry `response_id` only behind this gate. Admin role alone never grants this capability.
+
+The result reports `personal_response_access: "allowed" | "requestable" | "blocked"`. The screen offers a new request only when the permission check reports that the caller can request the capability for the Survey's primary Managed System. Open and closed Surveys return results. A draft Survey returns `409 conflict.survey_results_unavailable`.
 
 The query schema is a strict empty object. Result filters are deferred because responses do not retain immutable cohort dimensions and overlapping filtered cohorts would permit subtraction attacks. Future filters require stored cohort snapshots plus an explicit privacy policy.
 

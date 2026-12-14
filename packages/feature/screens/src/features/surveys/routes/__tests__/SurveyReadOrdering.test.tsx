@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { SurveyFollowUpScreen } from '../SurveyFollowUpScreen';
 import { SurveyResultsScreen } from '../SurveyResultsScreen';
+import { registerSurveyQueryDefaults } from '../../policy/resultsReadDenial';
 
 const seam: HostSeam = {
   canLink: () => true,
@@ -59,6 +60,113 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 beforeEach(installSurveysFetch);
+
+it.each([
+  ['results', 'earlier first'],
+  ['results', 'newer first'],
+  ['outcome-follow-up', 'earlier first'],
+  ['outcome-follow-up', 'newer first'],
+] as const)('shows only the aggregate results after a newer %s read (%s)', async (limited, order) => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  registerSurveyQueryDefaults(queryClient);
+  const responseId = '00000000-0000-4000-8000-000000000021';
+  const questionId = '00000000-0000-4000-8000-000000000022';
+  const excerpt = { id: '00000000-0000-4000-8000-000000000023', text: 'Approved excerpt' };
+  const smallQuestionId = '00000000-0000-4000-8000-000000000024';
+  const resultBody = (allowed: boolean) => ({
+    ...reads.results.body,
+    personal_response_access: allowed ? 'allowed' : 'requestable',
+    next_actions: [{ id: 'create_finding', availability: 'allowed', intent: 'open_finding_draft' }],
+    questions: [{
+      question_id: questionId,
+      visibility: 'visible',
+      kind: 'text',
+      answer_count: 5,
+      distribution: null,
+      excerpts: [allowed ? { ...excerpt, response_id: responseId } : excerpt],
+    }, allowed ? {
+      question_id: smallQuestionId,
+      visibility: 'visible',
+      kind: 'text',
+      answer_count: 1,
+      distribution: null,
+      excerpts: [],
+    } : {
+      question_id: smallQuestionId,
+      visibility: 'suppressed',
+      response_count: null,
+      suppression: { code: 'anonymity_threshold' },
+    }],
+  });
+  const followUpBody = (allowed: boolean) => ({
+    ...reads['outcome-follow-up'].body,
+    personal_access: allowed,
+    items: allowed ? [{
+      response_id: responseId,
+      response_number: 8,
+      submitted_at: '2026-07-10T00:00:00.000Z',
+      low_answers: [],
+      resolution: 'open',
+      finding: null,
+      decision: null,
+      next_actions: [],
+    }] : null,
+  });
+  const earlier = limited === 'results' ? 'outcome-follow-up' : 'results';
+  const bodies = { results: resultBody, 'outcome-follow-up': followUpBody };
+  let finishEarlier!: (response: Response) => void;
+  const earlierResponse = new Promise<Response>((resolve) => { finishEarlier = resolve; });
+  let finishNewer!: (response: Response) => void;
+  const newerResponse = new Promise<Response>((resolve) => { finishNewer = resolve; });
+  const earlierFetch = vi.fn(async () => json(bodies[earlier](true)))
+    .mockImplementationOnce(() => earlierResponse);
+  const newerFetch = vi.fn(async () => json(bodies[limited](false)))
+    .mockResolvedValueOnce(json(bodies[limited](true)))
+    .mockImplementationOnce(() => newerResponse);
+  const fetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input, init) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path === `/surveys/${S1_ID}`) return json({
+      ...S1,
+      type: 'outcome',
+      status: 'closed',
+    });
+    if (path === `/surveys/${S1_ID}/${earlier}`) return earlierFetch();
+    if (path === `/surveys/${S1_ID}/${limited}`) return newerFetch();
+    return fetch(input, init);
+  });
+  const show = (child: ReactNode) => render(
+    <QueryClientProvider client={queryClient}>
+      <HostSeamProvider value={{ ...seam, notify: () => '', dismiss: () => {}, useHere: () => '/' }}>
+        {child}
+      </HostSeamProvider>
+    </QueryClientProvider>,
+  );
+  show(<SurveyResultsScreen surveyId={S1_ID} />);
+  await waitFor(() => expect(earlierFetch).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(queryClient.getQueryState(reads[limited].key)?.status).toBe('success'));
+  void queryClient.refetchQueries({ queryKey: reads[limited].key, exact: true });
+  await waitFor(() => expect(newerFetch).toHaveBeenCalledTimes(2));
+  const resolveEarlier = () => act(async () => { finishEarlier(json(bodies[earlier](true))); });
+  const resolveNewer = () => act(async () => { finishNewer(json(bodies[limited](false))); });
+  if (order === 'earlier first') {
+    await resolveEarlier();
+    expect(await screen.findByRole('link', { name: '후속 조치 · 1' })).toBeInTheDocument();
+    await resolveNewer();
+  } else {
+    await resolveNewer();
+    await resolveEarlier();
+  }
+
+  expect(await screen.findByText('Approved excerpt')).toBeInTheDocument();
+  expect(screen.getByText('응답 5건')).toBeInTheDocument();
+  expect(screen.getByTestId(`survey-result-suppressed-${smallQuestionId}`)).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: '후속 조치 · 1' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Finding 생성' })).toBeDisabled();
+  show(<SurveyFollowUpScreen surveyId={S1_ID} />);
+  expect(await screen.findByText('개인 응답 열람 권한이 필요합니다.')).toBeInTheDocument();
+  expect(screen.queryByTestId('follow-up-row-8')).not.toBeInTheDocument();
+});
 
 it.each(['reopen', 'retry'] as const)('recovers Outcome Results on %s', async (recovery) => {
   const queryClient = new QueryClient();

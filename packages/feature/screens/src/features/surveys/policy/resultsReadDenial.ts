@@ -1,4 +1,5 @@
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
+import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared';
 import {
   matchQuery,
   useQuery,
@@ -59,16 +60,24 @@ export function unwrapSurveyRead<T>(query: UseQueryResult<SurveyRead<T>>) {
   return { ...query, data: undefined, readStartedAt: undefined };
 }
 
-export interface SurveyReadDenial {
-  at: number;
-  blocked: boolean;
-}
+type SurveyWideDenial = { at: number; blocked: boolean };
+type SurveyReadDenial = (SurveyWideDenial | { at?: never; blocked?: never }) & {
+  personalAt?: number;
+};
 
 export function hasCurrentSurveyReadDenial(
   denial: SurveyReadDenial | null | undefined,
   readStartedAt: number | undefined,
 ): boolean {
-  return denial != null && (readStartedAt === undefined || readStartedAt <= denial.at);
+  return denial?.at !== undefined && (readStartedAt === undefined || readStartedAt <= denial.at);
+}
+
+function predatesPersonalDenial(
+  denial: SurveyReadDenial | null | undefined,
+  readStartedAt: number | undefined,
+): boolean {
+  return denial?.personalAt !== undefined &&
+    (readStartedAt === undefined || readStartedAt < denial.personalAt);
 }
 
 /** Per-Survey marker keys; the marker carries no response data. */
@@ -83,9 +92,12 @@ export function registerSurveyQueryDefaults(queryClient: QueryClient): void {
   });
 }
 
-type ReadError = Pick<SurveyReadQuery<unknown>, 'error' | 'errorUpdatedAt'>;
-
-export function useSurveyReadDenial(id: string, results?: ReadError, followUp?: ReadError) {
+export function useSurveyReadDenial(
+  id: string,
+  results?: SurveyReadQuery<SurveyResultDto>,
+  followUp?: SurveyReadQuery<OutcomeFollowUpReadDto>,
+  { includeResultsErrors = true } = {},
+) {
   const queryClient = useQueryClient();
   const key = surveyResultsReadDenialKeys.bySurvey(id);
   const subscribe = useCallback((onChange: () => void) => {
@@ -101,24 +113,28 @@ export function useSurveyReadDenial(id: string, results?: ReadError, followUp?: 
   const readDenial = () => queryClient.getQueryData<SurveyReadDenial>(key) ?? null;
   const stored = useSyncExternalStore(subscribe, readDenial, readDenial);
   // Project synchronously for the first denial frame. Persist only after render.
-  const observed = [results, followUp].flatMap((read) => {
+  const observed = [includeResultsErrors ? results : undefined, followUp].flatMap((read) => {
     const denial = projectSurveyReadDenial(read?.error, read?.errorUpdatedAt ?? 0);
     return denial ? [denial] : [];
   });
+  const personalAccess = results?.data?.personal_response_access;
+  const personalAt = Math.max(
+    personalAccess === 'requestable' || personalAccess === 'blocked' ? results?.readStartedAt ?? 0 : 0,
+    followUp?.data?.personal_access === false ? followUp.readStartedAt ?? 0 : 0,
+  );
   useEffect(() => {
-    if (observed.length === 0) return;
     const latest = readDenial();
-    const merged = mergeSurveyReadDenials(latest, observed);
+    const merged = mergeSurveyReadDenials(latest, observed, personalAt);
     if (merged !== latest) queryClient.setQueryData(key, merged);
   });
-  return mergeSurveyReadDenials(stored, observed);
+  return mergeSurveyReadDenials(stored, observed, personalAt);
 }
 
 /** Only authoritative denials enter the sticky barrier; ordinary errors do not. */
 export function projectSurveyReadDenial(
   error: unknown,
   errorUpdatedAt: number,
-): SurveyReadDenial | undefined {
+): SurveyWideDenial | undefined {
   // The query timestamp is a fallback for observers without transport provenance.
   if (isPermissionDenied(error)) {
     return { at: denialOrder.get(error) ?? errorUpdatedAt, blocked: true };
@@ -130,20 +146,80 @@ export function projectSurveyReadDenial(
 }
 
 /** Keeps denial order monotonic and preserves stronger 403 copy over a later 404. */
-export function mergeSurveyReadDenials(
+function mergeSurveyReadDenials(
   stored: SurveyReadDenial | null,
-  observed: SurveyReadDenial[],
+  observed: SurveyWideDenial[],
+  personalAt: number,
 ): SurveyReadDenial | null {
   let denial = stored;
   for (const next of observed) {
-    if (denial === null || next.at > denial.at || (next.blocked && !denial.blocked)) {
+    if (denial?.at === undefined || next.at > denial.at || (next.blocked && !denial.blocked)) {
       denial = {
+        ...denial,
         at: Math.max(denial?.at ?? next.at, next.at),
         blocked: (denial?.blocked ?? false) || next.blocked,
       };
     }
   }
+  if (personalAt > (denial?.personalAt ?? 0)) return { ...denial, personalAt };
   return denial;
+}
+
+export function projectSurveyFollowUp(
+  read: SurveyReadQuery<OutcomeFollowUpReadDto>,
+  denial: SurveyReadDenial | null,
+): OutcomeFollowUpReadDto | undefined {
+  const data = read.data;
+  if (data?.personal_access && predatesPersonalDenial(denial, read.readStartedAt)) {
+    return { ...data, personal_access: false, items: null };
+  }
+  return data;
+}
+
+function projectResultPersonalAccess(
+  data: SurveyResultDto,
+  readStartedAt: number | undefined,
+  denial: SurveyReadDenial | null,
+  followUp: OutcomeFollowUpReadDto | null,
+): SurveyResultDto {
+  if (!denial?.personalAt ||
+      data.personal_response_access === 'blocked' ||
+      data.personal_response_access === 'requestable' ||
+      (data.personal_response_access === 'allowed' && !predatesPersonalDenial(denial, readStartedAt))) {
+    return data;
+  }
+
+  const { personal_response_access: _access, anonymity_threshold: threshold, ...result } = data;
+  const cohortMeetsThreshold = followUp?.classifiable === true ||
+    (data.response_count ?? 0) >= threshold ||
+    data.questions.some((question) => question.visibility === 'visible' && question.answer_count >= threshold);
+  const isSmallCount = (count: number) => count > 0 && count < threshold;
+  return {
+    ...result,
+    anonymity_threshold: threshold,
+    questions: data.questions.map((question) => {
+      if (question.visibility === 'suppressed') return question;
+      const counts = question.kind === 'text'
+        ? [question.answer_count]
+        : question.kind === 'rating'
+          ? Object.values(question.distribution)
+          : question.option_buckets.map(({ count }) => count);
+      if (data.identity_protected &&
+          ((!cohortMeetsThreshold && data.response_state !== 'none') || counts.some(isSmallCount))) {
+        return {
+          question_id: question.question_id,
+          visibility: 'suppressed',
+          response_count: null,
+          suppression: { code: 'anonymity_threshold' },
+        };
+      }
+      if (question.kind !== 'text') return question;
+      if (!cohortMeetsThreshold || isSmallCount(question.answer_count)) {
+        return { ...question, excerpts: [], excerpts_suppressed: true };
+      }
+      return { ...question, excerpts: question.excerpts.map(({ id, text }) => ({ id, text })) };
+    }),
+  };
 }
 
 export interface SurveyReadQuery<T> {
@@ -175,7 +251,7 @@ export type SurveyResultsReadContent<T> =
   | { kind: 'ready'; results: T };
 
 /** Hides retained results until both newer required reads recover after a denial. */
-export function projectSurveyResultsRead<TResults, TFollowUp>({
+export function projectSurveyResultsRead({
   surveyType,
   denial,
   results,
@@ -183,9 +259,9 @@ export function projectSurveyResultsRead<TResults, TFollowUp>({
 }: {
   surveyType: string | undefined;
   denial: SurveyReadDenial | null;
-  results: SurveyReadQuery<TResults>;
-  followUpRead: SurveyReadQuery<TFollowUp>;
-}): { content: SurveyResultsReadContent<TResults>; followUp: TFollowUp | null } {
+  results: SurveyReadQuery<SurveyResultDto>;
+  followUpRead: SurveyReadQuery<OutcomeFollowUpReadDto>;
+}): { content: SurveyResultsReadContent<SurveyResultDto>; followUp: OutcomeFollowUpReadDto | null } {
   const activeDenial =
     hasCurrentSurveyReadDenial(denial, results.readStartedAt) ||
     (surveyType === 'outcome' && hasCurrentSurveyReadDenial(denial, followUpRead.readStartedAt))
@@ -211,7 +287,7 @@ export function projectSurveyResultsRead<TResults, TFollowUp>({
   const resultsReadUnavailable = resultsPermissionDenied || resultsNotFound;
   const followUp =
     surveyType === 'outcome' && followUpRead.isSuccess && !resultsReadUnavailable
-      ? (followUpRead.data ?? null)
+      ? (projectSurveyFollowUp(followUpRead, denial) ?? null)
       : null;
 
   if (resultsPermissionDenied) return { content: { kind: 'permission-denied' }, followUp };
@@ -220,5 +296,6 @@ export function projectSurveyResultsRead<TResults, TFollowUp>({
   if (results.isError || !results.data) {
     return { content: { kind: 'error', error: results.error }, followUp };
   }
-  return { content: { kind: 'ready', results: results.data }, followUp };
+  const projectedResults = projectResultPersonalAccess(results.data, results.readStartedAt, denial, followUp);
+  return { content: { kind: 'ready', results: projectedResults }, followUp };
 }

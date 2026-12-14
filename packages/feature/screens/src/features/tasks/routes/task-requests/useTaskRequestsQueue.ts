@@ -293,6 +293,7 @@ export function useTaskRequestsQueue({
   }, [selectedParam, selectedId, restoredDetail, managedSystem, activeTab]);
 
   const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
+  const managedSystemDefaultsReady = managedSystemsQuery.isSuccess && managedSystemsQuery.fetchStatus === 'idle';
 
   const actorIds = React.useMemo(() => {
     const ids = new Set<string>();
@@ -365,6 +366,7 @@ export function useTaskRequestsQueue({
     return {
       actorsById,
       actorsPending: actorIds.length > 0 && actorsQuery.isPending,
+      managedSystemDefaultsReady,
       managedSystemsById,
       ...(Object.keys(teamsById).length > 0 ? { teamsById } : {}),
     };
@@ -374,6 +376,7 @@ export function useTaskRequestsQueue({
     actorsQuery.data?.teams,
     actorsQuery.isError,
     actorsQuery.isPending,
+    managedSystemDefaultsReady,
     managedSystemsQuery.data?.items,
   ]);
 

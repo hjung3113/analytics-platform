@@ -1439,6 +1439,7 @@ describe('TaskRequestConversionForm automatic assignee preview (#4037 6-03)', ()
   const MS_TEAM_ID = '70000000-0000-4000-8000-000000000072';
   const AREA_TEAM_ID = '70000000-0000-4000-8000-000000000073';
   const AREA_ID = '70000000-0000-4000-8000-000000000074';
+  const atConversion = '담당자는 Task로 전환할 때 결정됩니다.';
 
   it.each([
     {
@@ -1451,21 +1452,53 @@ describe('TaskRequestConversionForm automatic assignee preview (#4037 6-03)', ()
       label: 'Managed System default owner team',
       system: { default_owner_actor_id: null, default_owner_team_id: MS_TEAM_ID },
       selectArea: false,
-      expected: '예상 배정: 팀 · 시스템 담당 팀 (시스템 기본 담당 팀)',
+      expected: atConversion,
     },
     {
       label: 'Analytics Area owner team fallback when system has no default owner',
       system: { default_owner_actor_id: null, default_owner_team_id: null },
       selectArea: true,
-      expected: '예상 배정: 팀 · 영역 담당 팀 (분석 영역 기본 담당 팀)',
+      expected: atConversion,
     },
     {
       label: 'unassigned fallback when neither system nor area sets a default owner',
       system: { default_owner_actor_id: null, default_owner_team_id: null },
       selectArea: false,
-      expected: '기본 담당자가 설정되지 않아 담당자 없음으로 전환됩니다.',
+      expected: '배정할 수 있는 기본 담당자가 없어 담당자 없음으로 전환됩니다.',
     },
-  ])('previews $label under automatic assignment', async ({ system, selectArea, expected }) => {
+    {
+      label: 'area team after a default owner outside the candidate list',
+      system: { default_owner_actor_id: DEFAULT_ACTOR_ID, default_owner_team_id: null },
+      selectArea: true,
+      eligibleActor: false,
+      expected: atConversion,
+    },
+    {
+      label: 'team without current eligibility',
+      system: { default_owner_actor_id: null, default_owner_team_id: MS_TEAM_ID },
+      selectArea: false,
+      expected: atConversion,
+    },
+    {
+      label: 'unavailable assignee candidates',
+      system: { default_owner_actor_id: DEFAULT_ACTOR_ID, default_owner_team_id: null },
+      selectArea: false,
+      readFails: true,
+      expected: atConversion,
+    },
+  ])('previews $label under automatic assignment', async ({
+    system, selectArea, expected, eligibleActor = true, readFails = false,
+  }) => {
+    if (readFails) candidateRead.mockRejectedValue(new Error('Candidate list unavailable'));
+    else if (eligibleActor) candidateRead.mockResolvedValue({
+      data: { actors: [{
+        id: DEFAULT_ACTOR_ID,
+        display_name: '기본 담당자',
+        email: 'owner@example.com',
+        role_level: 'developer',
+        actor_type: 'internal_member',
+      }] },
+    });
     vi.mocked(fetchManagedSystems).mockResolvedValue({
       items: [
         {
@@ -1516,8 +1549,11 @@ describe('TaskRequestConversionForm automatic assignee preview (#4037 6-03)', ()
       await chooseOption('분석 영역', '정산 분석');
     }
 
-    expect(
-      await screen.findByTestId('task-request-convert-automatic-target'),
-    ).toHaveTextContent(expected);
+    if (system.default_owner_actor_id) {
+      await waitFor(() => expect(candidateRead).toHaveBeenCalled());
+    }
+    await waitFor(() => {
+      expect(screen.getByTestId('task-request-convert-automatic-target')).toHaveTextContent(expected);
+    });
   });
 });

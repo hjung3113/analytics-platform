@@ -39,7 +39,7 @@ export function useSurveyResultsController(surveyId: string) {
     content: projection.content,
     followUp: projection.followUp,
     resultsAreSuccessful: results.isSuccess,
-    canRetryDeniedReads: denial !== null,
+    canRetryDeniedReads: denial?.at !== undefined,
     refetchResults: () => {
       if (gate.canRead) retrySurveyReads(denial, results, canReadFollowUp ? followUpRead : undefined);
     },

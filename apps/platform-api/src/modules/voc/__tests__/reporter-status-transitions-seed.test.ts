@@ -59,6 +59,14 @@ function readTransitionSeedsFromJournal(): SeedRow[] {
 }
 
 describe('voc.reporter_facing_status_transitions migration seeds (#4037 5-06)', () => {
+  it.each([
+    ['reviewing', '다시 처리 중인 건은 검토 중으로 되돌릴 수 없습니다.'],
+    ['assigned', '다시 처리 중인 건은 담당자 배정 단계로 되돌릴 수 없습니다.'],
+  ])('uses the reopened transition message for %s', (to, reason) => {
+    const row = readTransitionSeedsFromJournal().find((row) => row.from === 'reopened' && row.to === to);
+    expect(row?.reason).toBe(reason);
+  });
+
   it('seeds every non-self status pair with a concrete forbidden_reason when disallowed and preserves allowed transitions', () => {
     const rows = readTransitionSeedsFromJournal();
     const seen = new Map<string, SeedRow>();

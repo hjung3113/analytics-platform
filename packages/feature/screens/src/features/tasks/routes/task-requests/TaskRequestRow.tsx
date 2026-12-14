@@ -32,6 +32,7 @@ export interface NameMaps {
   teamsById?: Record<string, { name: string }>;
   actorsById: Record<string, { id: string; display_name: string; email?: string }>;
   actorsPending?: boolean | undefined;
+  managedSystemDefaultsReady?: boolean;
   managedSystemsById: Record<
     string,
     {

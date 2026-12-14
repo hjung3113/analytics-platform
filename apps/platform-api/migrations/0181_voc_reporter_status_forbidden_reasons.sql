@@ -31,8 +31,8 @@ INSERT INTO "voc"."reporter_facing_status_transitions" ("from_status","to_status
   ('resolved','prep',     false,'이미 해결된 건입니다. 다시 작업하려면 먼저 다시 처리 중으로 전환하세요.'),
   -- reopened (allowed: progress, resolved, closed)
   ('reopened','received', false,'다시 접수 상태로 돌릴 수 없습니다.'),
-  ('reopened','reviewing',false,'다시 처리 중에서는 검토 중으로 되돌릴 수 없습니다.'),
-  ('reopened','assigned', false,'다시 처리 중에서는 담당자 배정 단계로 되돌릴 수 없습니다.'),
+  ('reopened','reviewing',false,'다시 처리 중인 건은 검토 중으로 되돌릴 수 없습니다.'),
+  ('reopened','assigned', false,'다시 처리 중인 건은 담당자 배정 단계로 되돌릴 수 없습니다.'),
   ('reopened','prep',     false,'처리를 시작한 뒤에 해결 준비 중으로 바꿀 수 있습니다.'),
   -- closed (allowed: reopened; seeded forbidden: resolved)
   ('closed','received',   false,'다시 접수 상태로 돌릴 수 없습니다.'),
