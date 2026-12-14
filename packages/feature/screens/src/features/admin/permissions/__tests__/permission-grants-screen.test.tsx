@@ -2326,7 +2326,7 @@ describe('/admin/permissions/grants screen', () => {
     expect(within(dialog).queryByRole('link', { name: /판정에서 빠진 규칙 부여/ })).not.toBeInTheDocument();
   });
 
-  test('filters the system actor from recipients and shows emails for same names', async () => {
+  test('filters the system actor from recipients and shows login IDs for same names', async () => {
     workspaceActorsMock.actors = [
       {
         id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',

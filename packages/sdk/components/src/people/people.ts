@@ -1,22 +1,10 @@
-import { personFallbackLabel, type GroupMember, type PeopleSearch } from '@ap/contracts';
+import { personLabel, type GroupMember, type PeopleSearch } from '@ap/contracts';
 import { useAsyncSearch } from './useAsyncSearch';
 
 /** Async people lookup injected by the host; the one definition lives in `@ap/contracts`. */
 export type { PeopleSearch };
-
-/**
- * Name with the affiliation that tells same-named people apart. When name and affiliation are both shared with
- * someone else in `among`, the user id is the last resort.
- */
-export function personLabel(member: GroupMember, among: readonly GroupMember[] = []): string {
-  const name = personFallbackLabel({ id: member.userId, displayName: member.displayName });
-  const affiliation = personFallbackLabel({ id: member.userId, displayName: member.affiliation, unavailableText: '' });
-  const same = among.filter(other => other.userId !== member.userId
-    && personFallbackLabel({ id: other.userId, displayName: other.displayName }) === name
-    && personFallbackLabel({ id: other.userId, displayName: other.affiliation, unavailableText: '' }) === affiliation);
-  const base = affiliation ? `${name} (${affiliation})` : name;
-  return same.length > 0 ? `${base} · ${member.userId}` : base;
-}
+/** Same-name disambiguation rule; the one definition lives in `@ap/contracts`. */
+export { personLabel };
 
 export type PeopleSearchState = { status: 'idle' | 'loading' | 'error' | 'ready'; results: readonly GroupMember[]; retry: () => void };
 

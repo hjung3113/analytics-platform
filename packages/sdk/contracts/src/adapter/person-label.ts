@@ -1,3 +1,4 @@
+import type { GroupMember } from '../links/saved-view.js';
 import { isUuid } from './uuid-shape.js';
 
 const PERSON_NAME_UNAVAILABLE = '이름 확인 불가';
@@ -41,4 +42,18 @@ export function personFallbackLabel({
   unavailableText?: string | undefined;
 }): string {
   return readableDisplayName(displayName, id) ?? personLoginId(email) ?? (pending ? PERSON_NAME_PENDING : unavailableText);
+}
+
+/**
+ * Name with the affiliation that tells same-named people apart. When name and affiliation are both shared with
+ * someone else in `among`, the user id is the last resort.
+ */
+export function personLabel(member: GroupMember, among: readonly GroupMember[] = []): string {
+  const name = personFallbackLabel({ id: member.userId, displayName: member.displayName });
+  const affiliation = personFallbackLabel({ id: member.userId, displayName: member.affiliation, unavailableText: '' });
+  const same = among.filter(other => other.userId !== member.userId
+    && personFallbackLabel({ id: other.userId, displayName: other.displayName }) === name
+    && personFallbackLabel({ id: other.userId, displayName: other.affiliation, unavailableText: '' }) === affiliation);
+  const base = affiliation ? `${name} (${affiliation})` : name;
+  return same.length > 0 ? `${base} · ${member.userId}` : base;
 }

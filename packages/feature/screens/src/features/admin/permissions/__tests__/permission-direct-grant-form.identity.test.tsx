@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     refetch: vi.fn(),
   },
   fetchPermissionGrantOptions: vi.fn<(actorId: string) => Promise<PermissionGrantOptions>>(),
+  createDirectPermissionGrant: vi.fn(),
 }));
 
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
@@ -25,6 +26,8 @@ vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
 vi.mock('../../../../lib/api/permission-admin', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/permission-admin')>()),
   fetchPermissionGrantOptions: (actorId: string) => mocks.fetchPermissionGrantOptions(actorId),
+  createDirectPermissionGrant: (body: unknown, idempotencyKey: string) =>
+    mocks.createDirectPermissionGrant(body, idempotencyKey),
 }));
 vi.mock('../../../../lib/api/me', () => ({
   useMeBridge: () => ({
@@ -93,6 +96,21 @@ describe('PermissionDirectGrantForm identity & full-email rule (#4085 row 5)', (
     mocks.actorsState.isError = false;
     mocks.actorsState.actors = [];
     mocks.fetchPermissionGrantOptions.mockReset();
+    mocks.createDirectPermissionGrant.mockReset();
+    mocks.createDirectPermissionGrant.mockImplementation(
+      async (body: { actor_id: string; capability: string; reason: string }) => ({
+        id: '55555555-5555-4555-8555-555555555555',
+        actor_id: body.actor_id,
+        actor_display_name: '',
+        capability: body.capability,
+        managed_system_id: null,
+        managed_system_name: null,
+        granted_by: 'admin-self',
+        granted_at: '2026-12-14T00:00:00.000Z',
+        expires_at: null,
+        reason: body.reason,
+      }),
+    );
   });
 
   it('shows «name · login ID» without full email by default, and full email only when name AND login ID both collide', async () => {
@@ -218,4 +236,110 @@ describe('PermissionDirectGrantForm identity & full-email rule (#4085 row 5)', (
     );
     expect(document.body.textContent).not.toContain(BARE_UUID);
   });
+
+  it.each([
+    [
+      'same name and same login ID',
+      [
+        { id: ACTOR_A, display_name: '김민수', email: 'minsu.kim@corp-a.test', role_level: 'developer' as const, actor_type: 'internal_member' as const },
+        { id: ACTOR_B, display_name: '김민수', email: 'minsu.kim@corp-b.test', role_level: 'developer' as const, actor_type: 'internal_member' as const },
+        { id: ACTOR_C, display_name: '박지은', email: 'jieun.park@corp-c.test', role_level: 'user' as const, actor_type: 'internal_member' as const },
+      ],
+      [
+        '김민수 · minsu.kim@corp-a.test',
+        '김민수 · minsu.kim@corp-b.test',
+        '박지은 · jieun.park',
+      ],
+      'jieun.park@corp-c.test',
+    ],
+    [
+      'same name with UUID-shaped email local parts',
+      [
+        { id: ACTOR_A, display_name: '김민수', email: `${ACTOR_A}@corp-a.test`, role_level: 'developer' as const, actor_type: 'internal_member' as const },
+        { id: ACTOR_B, display_name: '김민수', email: `${ACTOR_B}@corp-b.test`, role_level: 'developer' as const, actor_type: 'internal_member' as const },
+        { id: ACTOR_C, display_name: '박지은', email: `${ACTOR_C}@corp-c.test`, role_level: 'user' as const, actor_type: 'internal_member' as const },
+      ],
+      [
+        `김민수 · ${ACTOR_A}@corp-a.test`,
+        `김민수 · ${ACTOR_B}@corp-b.test`,
+        '박지은',
+      ],
+      `${ACTOR_C}@corp-c.test`,
+    ],
+    [
+      'literal «name · login» colliding with formatted «name · login»',
+      [
+        { id: ACTOR_A, display_name: 'Kim', email: 'kim@corp-a.test', role_level: 'developer' as const, actor_type: 'internal_member' as const },
+        { id: ACTOR_B, display_name: 'Kim · kim', email: `${ACTOR_B}@corp-b.test`, role_level: 'developer' as const, actor_type: 'internal_member' as const },
+        { id: ACTOR_C, display_name: 'Lee', email: 'lee@corp-c.test', role_level: 'user' as const, actor_type: 'internal_member' as const },
+      ],
+      [
+        'Kim · kim@corp-a.test',
+        `Kim · kim · ${ACTOR_B}@corp-b.test`,
+        'Lee · lee',
+      ],
+      'lee@corp-c.test',
+    ],
+    [
+      'colliding candidate whose display name equals its full email',
+      [
+        { id: ACTOR_A, display_name: 'dup@corp-a.test', email: 'dup@corp-a.test', role_level: 'developer' as const, actor_type: 'internal_member' as const },
+        { id: ACTOR_B, display_name: 'dup@corp-a.test · dup', email: `${ACTOR_B}@corp-b.test`, role_level: 'developer' as const, actor_type: 'internal_member' as const },
+        { id: ACTOR_C, display_name: 'Park', email: 'park@corp-c.test', role_level: 'user' as const, actor_type: 'internal_member' as const },
+      ],
+      [
+        'dup@corp-a.test',
+        `dup@corp-a.test · dup · ${ACTOR_B}@corp-b.test`,
+        'Park · park',
+      ],
+      'park@corp-c.test',
+    ],
+  ] as const)(
+    'disambiguates %s in options and trigger without leaking non-colliding email, and POSTs the chosen actor_id for both members',
+    async (_case, actors, expectedOptions, forbiddenEmail) => {
+      mocks.actorsState.actors = [...actors];
+      mocks.fetchPermissionGrantOptions.mockImplementation(async (actorId) => {
+        const actor = actors.find((item) => item.id === actorId);
+        return optionsFor(actorId, actor?.display_name ?? '');
+      });
+
+      const pairs: ReadonlyArray<readonly [string, string]> = [
+        [expectedOptions[0], ACTOR_A],
+        [expectedOptions[1], ACTOR_B],
+      ];
+
+      for (const [chosenLabel, expectedActorId] of pairs) {
+        mocks.createDirectPermissionGrant.mockClear();
+        const { unmount } = renderForm();
+        const dialog = screen.getByRole('dialog');
+        const combobox = within(dialog).getByRole('combobox', { name: '대상자' });
+        fireEvent.click(combobox);
+
+        const options = await screen.findAllByRole('option');
+        expect(options.map((opt) => opt.textContent)).toEqual([...expectedOptions]);
+        expect(document.body.textContent).not.toContain(forbiddenEmail);
+
+        fireEvent.click(screen.getByRole('option', { name: chosenLabel }));
+        expect(combobox.textContent).toContain(chosenLabel);
+
+        const capability = await within(dialog).findByRole('checkbox', { name: /Finding 관리/ });
+        fireEvent.click(capability);
+        fireEvent.change(within(dialog).getByLabelText(/사유/), {
+          target: { value: '동명이인 대상 권한 부여' },
+        });
+        fireEvent.click(within(dialog).getByTestId('direct-grant-submit'));
+
+        await waitFor(() => expect(mocks.createDirectPermissionGrant).toHaveBeenCalledTimes(1));
+        expect(mocks.createDirectPermissionGrant).toHaveBeenCalledWith(
+          expect.objectContaining({
+            actor_id: expectedActorId,
+            capability: 'finding.manage',
+            reason: '동명이인 대상 권한 부여',
+          }),
+          expect.any(String),
+        );
+        unmount();
+      }
+    },
+  );
 });

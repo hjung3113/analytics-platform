@@ -105,34 +105,81 @@ type ActorOption = {
   actor_type: string;
 };
 
-function actorOptionLabel(actor: ActorOption, personCandidates: readonly ActorOption[]): string {
+function emailDisambiguatedLabel(
+  name: string,
+  loginId: string | undefined,
+  email: string,
+): string | null {
+  const trimmedEmail = email.trim();
+  if (!trimmedEmail) return null;
+  return trimmedEmail === name || name === loginId ? trimmedEmail : `${name} · ${trimmedEmail}`;
+}
+
+function buildPersonOptionLabels(
+  personCandidates: readonly ActorOption[],
+): ReadonlyMap<string, string> {
+  const entries = personCandidates.map((actor) => {
+    const name = personFallbackLabel({
+      id: actor.id,
+      displayName: actor.display_name,
+      email: actor.email,
+    });
+    const loginId = personLoginId(actor.email);
+    const baseLabel = loginId === undefined || loginId === name ? name : `${name} · ${loginId}`;
+    return { actor, name, loginId, label: baseLabel, usedEmail: false };
+  });
+
+  // Full email is kept only between candidates whose final label would otherwise be equal,
+  // so an administrator can distinguish colliding accounts before granting permissions.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const counts = new Map<string, number>();
+    for (const entry of entries) {
+      counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1);
+    }
+    let changed = false;
+    for (const entry of entries) {
+      if (entry.usedEmail || (counts.get(entry.label) ?? 0) <= 1) continue;
+      const expanded = emailDisambiguatedLabel(entry.name, entry.loginId, entry.actor.email);
+      if (expanded !== null) {
+        entry.label = expanded;
+        entry.usedEmail = true;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  // Last resort when two candidates still share the same label (for example both missing an email).
+  const finalCounts = new Map<string, number>();
+  for (const entry of entries) {
+    finalCounts.set(entry.label, (finalCounts.get(entry.label) ?? 0) + 1);
+  }
+  const labels = new Map<string, string>();
+  for (const entry of entries) {
+    const resolved =
+      (finalCounts.get(entry.label) ?? 0) > 1
+        ? `${entry.label} · ${entry.actor.id}`
+        : entry.label;
+    labels.set(entry.actor.id, resolved);
+  }
+  return labels;
+}
+
+function actorOptionLabel(
+  actor: ActorOption,
+  personLabels: ReadonlyMap<string, string>,
+): string {
   if (actor.actor_type === 'system') {
     return `${actor.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}`;
   }
-  const name = personFallbackLabel({
-    id: actor.id,
-    displayName: actor.display_name,
-    email: actor.email,
-  });
-  const loginId = personLoginId(actor.email);
-  if (loginId === undefined) return name;
-  // Full email is kept only between candidates whose display name AND login ID are both equal,
-  // so an administrator can distinguish cross-domain accounts before granting permissions.
-  const hasNameAndLoginCollision = personCandidates.some(
-    (other) =>
-      other.id !== actor.id &&
-      personLoginId(other.email) === loginId &&
-      personFallbackLabel({
-        id: other.id,
-        displayName: other.display_name,
-        email: other.email,
-      }) === name,
+  return (
+    personLabels.get(actor.id) ??
+    personFallbackLabel({
+      id: actor.id,
+      displayName: actor.display_name,
+      email: actor.email,
+    })
   );
-  if (hasNameAndLoginCollision) {
-    const trimmedEmail = actor.email.trim();
-    return name === loginId ? trimmedEmail : `${name} · ${trimmedEmail}`;
-  }
-  return loginId === name ? name : `${name} · ${loginId}`;
 }
 
 function formatRecipientSummary({
@@ -288,7 +335,14 @@ export function PermissionDirectGrantForm({
       ? grantOptionsQuery.data
       : undefined;
   const optionsUnconfirmed = grantOptionsQuery.isFetching || grantOptionsQuery.isError;
-  const personActors = (actors.actors ?? []).filter((actor) => actor.actor_type !== 'system');
+  const personActors = React.useMemo(
+    () => (actors.actors ?? []).filter((actor) => actor.actor_type !== 'system'),
+    [actors.actors],
+  );
+  const personOptionLabels = React.useMemo(
+    () => buildPersonOptionLabels(personActors),
+    [personActors],
+  );
   const recipientActors =
     recipientKind === 'system'
       ? (actors.actors ?? []).filter((actor) => actor.actor_type === 'system')
@@ -381,14 +435,14 @@ export function PermissionDirectGrantForm({
               <Select value={actorId} onValueChange={handleActorChange} disabled={busy}>
                 <SelectTrigger id={actorSelectId} aria-label={DIRECT_GRANT_COPY.actorLabel}>
                   <SelectValue placeholder={DIRECT_GRANT_COPY.actorPlaceholder}>
-                    {selectedActor ? actorOptionLabel(selectedActor, personActors) : undefined}
+                    {selectedActor ? actorOptionLabel(selectedActor, personOptionLabels) : undefined}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
                     {recipientActors.map((actor) => (
                       <SelectItem key={actor.id} value={actor.id}>
-                        {actorOptionLabel(actor, personActors)}
+                        {actorOptionLabel(actor, personOptionLabels)}
                       </SelectItem>
                     ))}
                   </SelectGroup>

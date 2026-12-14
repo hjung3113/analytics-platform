@@ -15,6 +15,7 @@ import { fakeUi } from './presentation';
 
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
+const DECIDER_ID = '22222222-2222-4222-8222-222222222222';
 const BARE_UUID = '99999999-9999-4999-8999-999999999999';
 const AT = '2026-11-08T12:00:00Z';
 
@@ -71,20 +72,20 @@ describe('log-lifecycle people labels (#4085 rows 27 & 28)', () => {
 
     it('shows «…» while pending and updates on late response, blocking unusable names', () => {
       const view = renderHost(
-        <ActorName api={makeProps({}, { useActorLabels: () => () => '…' }).api} id={ACTOR_ID} />,
+        <ActorName api={makeProps({}, { useActorLabels: () => (id) => (id === ACTOR_ID ? '…' : 'UNEXPECTED_ID') }).api} id={ACTOR_ID} />,
       );
       expect(view.container.textContent).toBe('…');
 
       view.rerender(
         <MenuQueryHost navigate={vi.fn()} lang="ko">
-          <ActorName api={makeProps({}, { useActorLabels: () => () => '김토론' }).api} id={ACTOR_ID} />
+          <ActorName api={makeProps({}, { useActorLabels: () => (id) => (id === ACTOR_ID ? '김토론' : 'UNEXPECTED_ID') }).api} id={ACTOR_ID} />
         </MenuQueryHost>,
       );
       expect(view.container.textContent).toBe('김토론');
 
       view.rerender(
         <MenuQueryHost navigate={vi.fn()} lang="ko">
-          <ActorName api={makeProps({}, { useActorLabels: () => () => BARE_UUID }).api} id={ACTOR_ID} />
+          <ActorName api={makeProps({}, { useActorLabels: () => (id) => (id === ACTOR_ID ? BARE_UUID : 'UNEXPECTED_ID') }).api} id={ACTOR_ID} />
         </MenuQueryHost>,
       );
       expect(view.container.textContent).toBe('이름 확인 불가');
@@ -141,7 +142,7 @@ describe('log-lifecycle people labels (#4085 rows 27 & 28)', () => {
           targetStage: 'beta',
           reason: '예외 승인 사유',
           selfApproved: false,
-          decidedBy: { id: ACTOR_ID, displayName: decidedByName },
+          decidedBy: { id: DECIDER_ID, displayName: decidedByName },
           at: AT,
           exception: { scope: '이 차수 한정', riskAcceptedBy: ACTOR_ID },
           basis: {},
@@ -161,25 +162,36 @@ describe('log-lifecycle people labels (#4085 rows 27 & 28)', () => {
       },
     });
 
-    it.each(INVALID_NAMES)('replaces %s decidedBy and unresolved riskAcceptedBy with «이름 확인 불가» while keeping title', (_kind, rawName) => {
-      const round = makeRound(rawName);
+    it.each([
+      ['blank', '', ''],
+      ['whitespace-only', '   ', '   '],
+      ['own ID', DECIDER_ID, ACTOR_ID],
+      ['bare UUID', BARE_UUID, BARE_UUID],
+    ] as const)('replaces %s decidedBy and unresolved riskAcceptedBy with «이름 확인 불가» while keeping title', (_kind, deciderRawName, riskRawName) => {
+      const round = makeRound(deciderRawName);
       const { container } = renderHost(
         <GatePanel
-          {...makeProps({}, { useActorNames: () => new Map([[ACTOR_ID, rawName]]) })}
+          {...makeProps({}, { useActorNames: () => new Map([[ACTOR_ID, riskRawName]]) })}
           round={round}
         />,
       );
+      expect(
+        screen.getByText((_, el) => el?.tagName === 'P' && /^이름 확인 불가 · /.test(el.textContent ?? '')),
+      ).toBeInTheDocument();
       expect(screen.getByText(/위험 수용자 이름 확인 불가/)).toHaveAttribute('title', ACTOR_ID);
+      expect(container.textContent).not.toContain(DECIDER_ID);
       expect(container.textContent).not.toContain(ACTOR_ID);
       expect(container.textContent).not.toContain(BARE_UUID);
     });
 
-    it('shows «…» for riskAcceptedBy while host useActorLabels is pending and updates on late response', async () => {
+    it('shows «…» for riskAcceptedBy while host useActorLabels is pending and updates on late response by ID', async () => {
       const round = makeRound('김결정');
       const user = userEvent.setup();
+      const pendingById: Record<string, string> = { [ACTOR_ID]: '…', [ID]: '…' };
+      const resolvedById: Record<string, string> = { [ACTOR_ID]: '박수용', [ID]: '최확인' };
       const view = renderHost(
         <GatePanel
-          {...makeProps({}, { useActorLabels: () => () => '…' })}
+          {...makeProps({}, { useActorLabels: () => (id) => pendingById[id] ?? 'UNEXPECTED_ID' })}
           round={round}
         />,
       );
@@ -188,19 +200,19 @@ describe('log-lifecycle people labels (#4085 rows 27 & 28)', () => {
       view.rerender(
         <MenuQueryHost navigate={vi.fn()} lang="ko">
           <GatePanel
-            {...makeProps({}, { useActorLabels: () => () => '박수용' })}
+            {...makeProps({}, { useActorLabels: () => (id) => resolvedById[id] ?? 'UNEXPECTED_ID' })}
             round={round}
           />
         </MenuQueryHost>,
       );
       expect(screen.getByText(/위험 수용자 박수용/)).toHaveAttribute('title', ACTOR_ID);
 
-      // Confirmation dialog also resolves riskActor without printing raw UUID.
+      // Confirmation dialog also resolves riskActor by its own ID without printing raw UUID.
       await user.click(screen.getByRole('radio', { name: '예외' }));
       await user.type(screen.getByRole('textbox', { name: '결정 사유 (한 줄)' }), '일정상 예외');
       await user.type(screen.getByRole('textbox', { name: '예외 범위' }), '이 차수 한정');
       await user.click(screen.getByRole('button', { name: 'Gate 결정 기록' }));
-      expect(within(screen.getByRole('alertdialog')).getByText(/위험 수용자 박수용/)).toHaveAttribute('title', ID);
+      expect(within(screen.getByRole('alertdialog')).getByText(/위험 수용자 최확인/)).toHaveAttribute('title', ID);
     });
   });
 

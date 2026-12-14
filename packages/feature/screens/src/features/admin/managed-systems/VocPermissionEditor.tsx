@@ -1,4 +1,4 @@
-import { Button, Callout, Input, RadioGroup, RadioGroupItem, personFallbackLabel } from '@ap/ui';
+import { Button, Callout, Input, RadioGroup, RadioGroupItem, personFallbackLabel, personLabel } from '@ap/ui';
 import { LockKeyhole, Plus, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
@@ -15,34 +15,50 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
   const dirty = !sameVocSetting(draft, saved);
   const locked = row.platform || row.archived || state.busy || !state.ready || !state.known(row.id);
   const actors = state.actors.actors ?? [];
+  const actorById = new Map(actors.map(actor => [actor.id, actor]));
   const directoryState = classifyActorDirectory(state.actors);
-  const name = (actorId: string) => {
-    switch (directoryState) {
-      case 'failed':
-        return personFallbackLabel({ id: actorId });
-      case 'pending':
-        return personFallbackLabel({ id: actorId, pending: true });
-      case 'ready': {
-        const actor = actors.find(a => a.id === actorId);
-        return personFallbackLabel({
-          id: actorId,
-          displayName: actor?.display_name,
-          email: actor?.email,
-        });
-      }
-    }
-  };
-  const trimmedQuery = query.trim();
-  const candidates = actors
-    .filter(a => a.actor_type !== 'system' && a.role_level !== 'admin' && !draft.people.includes(a.id))
-    .map(actor => ({
-      actor,
-      label: personFallbackLabel({
+  const directoryPending = directoryState === 'pending';
+  const peopleActionDisabled = locked || directoryPending;
+  const candidateActors = directoryState === 'ready'
+    ? actors.filter(a => a.actor_type !== 'system' && a.role_level !== 'admin' && !draft.people.includes(a.id))
+    : [];
+  const assignedMembers = draft.people.map(actorId => {
+    const actor = directoryState === 'ready' ? actorById.get(actorId) : undefined;
+    return {
+      userId: actorId,
+      displayName: personFallbackLabel({
+        id: actorId,
+        displayName: actor?.display_name,
+        email: actor?.email,
+      }),
+      affiliation: '',
+    };
+  });
+  const candidateEntries = candidateActors.map(actor => ({
+    actor,
+    member: {
+      userId: actor.id,
+      displayName: personFallbackLabel({
         id: actor.id,
         displayName: actor.display_name,
         email: actor.email,
       }),
-    }))
+      affiliation: '',
+    },
+  }));
+  // Disambiguate assigned people and candidates together with the shared SDK rule so colliding labels stay distinct.
+  const allMembers = [...assignedMembers, ...candidateEntries.map(({ member }) => member)];
+  const assignedLabelById = new Map(
+    assignedMembers.map(member => [
+      member.userId,
+      directoryPending
+        ? personFallbackLabel({ id: member.userId, pending: true })
+        : personLabel(member, allMembers),
+    ]),
+  );
+  const trimmedQuery = query.trim();
+  const candidates = candidateEntries
+    .map(({ actor, member }) => ({ actor, label: personLabel(member, allMembers) }))
     .filter(({ label }) => label.includes(trimmedQuery));
   const error = state.errors[row.id];
   return <section aria-label={`${row.name} VOC 등록 권한`} className="flex h-full min-h-0 flex-col gap-3">
@@ -69,23 +85,24 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
           <caption className="sr-only">지정한 사람 목록</caption>
           <thead className="text-text-secondary"><tr><th scope="col" className="py-1">이름</th><th scope="col">역할</th><th scope="col">부여일</th><th scope="col"><span className="sr-only">제거</span></th></tr></thead>
           <tbody>{draft.people.map(actorId => {
-            const actor = actors.find(a => a.id === actorId);
+            const actor = actorById.get(actorId);
             const grant = state.scopedGrants(row.id).find(g => g.actor_id === actorId);
+            const label = assignedLabelById.get(actorId) ?? personFallbackLabel({ id: actorId, pending: directoryPending });
             return <tr key={actorId} className="border-t border-border-subtle">
-              <td className="max-w-40 break-words py-1 pr-2">{name(actorId)}</td>
+              <td className="max-w-40 break-words py-1 pr-2">{label}</td>
               <td>{actor ? actor.role_level === 'admin' ? 'Admin' : actor.role_level === 'developer' ? 'Developer' : 'User' : '확인 필요'}</td>
               <td>{grant ? <FeatureTimestamp at={grant.granted_at} notation="list" /> : '미저장'}</td>
-              <td className="text-right"><Button size="icon-sm" variant="subtle" aria-label={`${name(actorId)} 제거`} disabled={locked} onClick={() => state.change(row.id, { ...draft, people: draft.people.filter(p => p !== actorId) })}><X aria-hidden /></Button></td>
+              <td className="text-right"><Button size="icon-sm" variant="subtle" aria-label={`${label} 제거`} disabled={peopleActionDisabled} onClick={() => state.change(row.id, { ...draft, people: draft.people.filter(p => p !== actorId) })}><X aria-hidden /></Button></td>
             </tr>;
           })}</tbody>
         </table>}
         {!row.platform && !row.archived && <div className="flex flex-col gap-2">
           <label htmlFor={`${id}-search`} className="text-xs font-medium">이름으로 사람 추가</label>
           <Input id={`${id}-search`} aria-label="추가할 사람 이름 검색" placeholder="이름 검색" value={query} disabled={locked} onChange={event => setQuery(event.target.value)} />
-          {state.actors.isPending ? <p role="status" className="text-xs text-text-muted">사람을 불러오는 중…</p> : state.actors.isError ? <div role="alert"><p>사람을 불러오지 못했습니다.</p><Button size="sm" variant="secondary" onClick={() => void state.actors.refetch()}>사람 다시 불러오기</Button></div> : <div>
+          {directoryState === 'pending' ? <p role="status" className="text-xs text-text-muted">사람을 불러오는 중…</p> : directoryState === 'failed' ? <div role="alert"><p>사람을 불러오지 못했습니다.</p><Button size="sm" variant="secondary" onClick={() => void state.actors.refetch()}>사람 다시 불러오기</Button></div> : <div>
             {candidates.map(({ actor, label }) => <div key={actor.id} className="flex items-center justify-between gap-2 border-b border-border-subtle py-1 text-xs">
               <span className="min-w-0 break-words">{label} · {actor.role_level === 'developer' ? 'Developer' : 'User'}</span>
-              <Button size="sm" variant="subtle" aria-label={`${label} 추가`} disabled={locked} onClick={() => { state.change(row.id, { ...draft, people: [...draft.people, actor.id] }); setQuery(''); }}><Plus aria-hidden />추가</Button>
+              <Button size="sm" variant="subtle" aria-label={`${label} 추가`} disabled={peopleActionDisabled} onClick={() => { state.change(row.id, { ...draft, people: [...draft.people, actor.id] }); setQuery(''); }}><Plus aria-hidden />추가</Button>
             </div>)}
             {candidates.length === 0 && <p className="py-2 text-xs text-text-muted">{query.trim() ? `‘${query.trim()}’와 일치하는 사람이 없습니다` : '추가 가능한 사람을 모두 지정했습니다'}</p>}
           </div>}
