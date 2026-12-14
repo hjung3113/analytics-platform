@@ -62,9 +62,11 @@ const WATCHED = [
   { path: sdkSource(`${heldTableOwners}/src`), specs: [HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldTableOwners}/package\\.json$`), specs: [HELD_TABLE_SPEC] },
 ];
-// The Storybook suite checks table rendering, including the shared theme and typography CSS.
+// The Storybook suite checks table and detail rendering, including the shared theme and typography CSS.
 const STORYBOOK_INPUTS = [
   sdkSource('components/src/table'),
+  /^packages\/sdk\/components\/src\/drawer\/Detail(?:Drawer|Regions)\.tsx$/,
+  /^packages\/sdk\/components\/src\/drawer\/__fixtures__\/detail\.design\.ts$/,
   // These files directly produce appearance or geometry the suite measures. Main always runs the suite for other changes.
   /^packages\/sdk\/ui\/src\/data\/RowSelectionBar\.tsx$/,
   /^packages\/sdk\/ui\/src\/components\/shadcn\/checkbox\.tsx$/,
@@ -490,13 +492,19 @@ function selfTest() {
     const tableCommit = commit('SDK table body', [`${C}table/TableBody.tsx`]);
     check('storybook: table PR retains held-table spec selection', cli({ EVENT: 'pull_request', BASE: storyCommit, HEAD: tableCommit }).out
       .match(/^e2e(?:_storybook)?=.*$/gm), [`e2e=${HELD_TABLE_SPEC}`, 'e2e_storybook=true']);
+    const detailDefinition = `${C}drawer/__fixtures__/detail.design.ts`;
+    const detailCommit = commit('Detail state definition only', [detailDefinition]);
+    check('storybook: detail definition-only PR selects one shard and no main/base-path specs',
+      cli({ EVENT: 'pull_request', BASE: tableCommit, HEAD: detailCommit }).out
+        .match(/^e2e(?:_base_path|_shards|_total|_storybook)?=.*$/gm)?.sort(),
+      ['e2e=none', 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
     check('storybook: unrelated PR', readStorySelection({ EVENT: 'pull_request', BASE: spec, HEAD: code }), 'false');
     check('storybook: main push', readStorySelection({ EVENT: 'push' }), 'true');
     check('storybook: manual full', readStorySelection({ EVENT: 'workflow_dispatch', FULL_INPUT: 'true' }), 'true');
     check('storybook: unknown PR diff', readStorySelection({ EVENT: 'pull_request' }), 'true');
     const basePathCommit = commit('base-path spec and Storybook fixture', [`${T}${BASE_PATH_SPEC}`, story]);
     check('storybook: base-path and Storybook use the same shard',
-      cli({ EVENT: 'pull_request', BASE: tableCommit, HEAD: basePathCommit }).out
+      cli({ EVENT: 'pull_request', BASE: detailCommit, HEAD: basePathCommit }).out
         .match(/^e2e(?:_base_path|_shards|_total|_storybook)?=.*$/gm)?.sort(),
       ['e2e=base-path-only', 'e2e_base_path=true', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
     for (const [path, wanted] of [
@@ -510,6 +518,11 @@ function selfTest() {
       ['apps/platform-e2e/playwright.config.ts', false],
       ['.github/scripts/last-green-main-sha.mjs', false],
       ['packages/sdk/components/src/chart/EChartImpl.tsx', false],
+      ['packages/sdk/components/src/drawer/DetailDrawer.tsx', true],
+      ['packages/sdk/components/src/drawer/DetailRegions.tsx', true],
+      [`${C}drawer/__fixtures__/other.design.ts`, false],
+      ['packages/sdk/components/src/drawer/__tests__/DetailDrawer.tabs.test.tsx', false],
+      ['packages/sdk/components/src/drawer/RowAction.tsx', false],
     ]) check(`storybook input: ${path}`, storybookInput(path), wanted);
     const estimateFailure = commit('main spec with missing weights', [`${T}hw-time.spec.ts`], [weights]);
     check('storybook: unrelated PR with a failed main estimate keeps Storybook off',
