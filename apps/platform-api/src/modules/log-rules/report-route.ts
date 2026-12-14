@@ -2,7 +2,8 @@
 // Token-callable only. Order of judgment: rate limit → token gate (401 `auth.token_invalid`; the cookie is ignored when
 // a Bearer value is present) → session/workspace → capability `validation.catalog.report` (403 `permission.denied`: a
 // cookie session is refused `token_required`, a token without the scope `token_scope`, a token whose owner lost the
-// grant `no_grant` — owner's grant ∩ scopes) → body size/shape/limits/text checks → one transaction. A refused body is
+// grant `no_grant` — owner's grant ∩ scopes) → body size/shape/limits/text checks → one transaction ending with the
+// shared pre-commit authority judgment before COMMIT (accepted, rejected, and replayed, #4174). A refused body is
 // 422 `validation.failed` with `detail.fields[].code` and is recorded without its content.
 
 import type { FastifyPluginAsync } from 'fastify';
@@ -15,9 +16,9 @@ import { requireWorkspace } from '../../middleware/require-workspace.js';
 import { refuseLostTokenContext } from '../api-tokens/gate.js';
 import type { SessionService } from '../auth/session-service.js';
 import type { LogRulesDeps } from './deps.js';
-import { createReportService } from './report-service.js';
+import { CATALOG_REPORT_CAPABILITY, createReportService } from './report-service.js';
 
-export const CATALOG_REPORT_CAPABILITY = 'validation.catalog.report';
+export { CATALOG_REPORT_CAPABILITY };
 
 /** Bodies up to here reach the handler so an oversize report is judged and recorded (`too_large`); beyond it Fastify answers 413. */
 export const REPORT_TRANSPORT_LIMIT_BYTES = 8 * 1024 * 1024;
@@ -29,7 +30,12 @@ export interface ReportRouteOptions extends LogRulesDeps {
 }
 
 export const catalogReportRoutes: FastifyPluginAsync<ReportRouteOptions> = async (app, opts) => {
-  const service = createReportService({ db: opts.db, auditService: opts.auditService });
+  const service = createReportService({
+    db: opts.db,
+    auditService: opts.auditService,
+    checkService: opts.checkService,
+    tokenIsActive: opts.tokenIsActive,
+  });
 
   // The body stays raw bytes: the size is judged before any parse, and a malformed one is a recorded refusal.
   app.addContentTypeParser('application/json', { parseAs: 'buffer', bodyLimit: REPORT_TRANSPORT_LIMIT_BYTES }, (_req, body, done) => {

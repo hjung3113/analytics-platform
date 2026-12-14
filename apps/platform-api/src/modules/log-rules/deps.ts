@@ -2,11 +2,13 @@ import type { Db } from '../../db/client.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import type { KnowledgeLookup } from '../log-knowledge/index.js';
 import type { CheckService } from '../permissions/check-service.js';
+import type { TokenActiveCheck } from '../platform-port/permissions.js';
 
 export interface LogRulesDeps {
   db: Db;
   checkService: CheckService;
   auditService: AuditService;
+  tokenIsActive: TokenActiveCheck;
 }
 
 /** What the catalog reads need: no audit (reads write nothing). */

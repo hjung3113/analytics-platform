@@ -38,6 +38,12 @@ export interface IdempotentCommandArgs<TBody> {
    * judge current permission on a replay as well as on a first run. Throwing aborts with no replay body.
    */
   beforeReplay?: (tx: Tx) => Promise<void>;
+  /**
+   * Optional: runs inside the transaction as the last statement before COMMIT — on a first run (after the
+   * idempotency record) and on a matched replay (before returning the stored body). Throwing rolls the
+   * transaction back with nothing recorded and no body returned.
+   */
+  beforeCommit?: (tx: Tx) => Promise<void>;
   work: (tx: Tx) => Promise<TBody>;
   /** Cancellation is observed before and during the transaction body, up to the point COMMIT can start. */
   signal?: AbortSignal;
@@ -64,6 +70,8 @@ export async function runIdempotentCommand<TBody>(
     const hit = await idempotencyService.lookup(tx, actorId, idempotencyKey, requestHash);
     args.signal?.throwIfAborted();
     if (hit.kind === 'match') {
+      if (args.beforeCommit) await args.beforeCommit(tx);
+      args.signal?.throwIfAborted();
       if (args.commitPhase) args.commitPhase.reached = true;
       return { status: hit.status, body: hit.body as TBody };
     }
@@ -75,6 +83,7 @@ export async function runIdempotentCommand<TBody>(
     }
     const envelope = await work(tx);
     await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, envelope);
+    if (args.beforeCommit) await args.beforeCommit(tx);
     args.signal?.throwIfAborted();
     if (args.commitPhase) args.commitPhase.reached = true;
     return { status, body: envelope };

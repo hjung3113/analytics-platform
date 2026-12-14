@@ -9,21 +9,27 @@
 // never on the command pool the engine's transaction was taken from: command connections can all be held by this
 // action and its same-key followers parked on the (actor, key) lock, and a runner waiting on that pool would then
 // wait on connections only the lock holder frees (or, with a command pool of one, on its own). One pinned runner
-// connection holds the session advisory lock (workspace + job) and runs the seal, every row transaction and the
-// contention progress read, so a run needs exactly one connection of its own pool, acquired within a bounded
-// time (a third of the apply budget); no connection in time answers `busy`. It never touches the idempotency
-// table, so it cannot wait on the record. Admission is by in-process slot (two runs per process, shared with the
-// apply route): no free slot answers `busy` at once and nothing waits while the outer transaction is open. Rows commit outside the action record; if the record never commits, the same key re-runs
-// the apply, and the seal plus per-row idempotency (node b) create nothing twice.
+// connection holds the session advisory lock (workspace + job) and runs the seal, every row transaction, failure
+// recording, finish and the contention progress read, so a run needs exactly one connection of its own pool,
+// acquired within a bounded time (a third of the apply budget); no connection in time answers `busy`. Every write
+// transaction of `runApply` ends with the shared pre-commit authority judgment on that same pinned connection:
+// a refusal rolls back that transaction, stops the run without returning progress, and answers `forbidden` (or 401
+// for an inactive token); rows committed earlier stay and a resumed call completes the rest. It never touches the
+// idempotency table, so it cannot wait on the record. Admission is by in-process slot (two runs per process, shared
+// with the apply route): no free slot answers `busy` at once and nothing waits while the outer transaction is open.
+// Rows commit outside the action record; if the record never commits, the same key re-runs the apply, and the seal
+// plus per-row idempotency (node b) create nothing twice.
 
 import { createHash } from 'node:crypto';
 
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
+import { HttpError } from '../../lib/errors.js';
 import {
   type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
+  MenuActionForbiddenError,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { CATALOG_MENU_PERMISSION } from './catalog-actions.js';
@@ -133,21 +139,31 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
     validate: applyShapeErrors,
     async handle(_tx: Tx, actor, input): Promise<ActionHandlerResult> {
       if (!deps.runnerPool) throw new Error('action importApply: the log-knowledge deps carry no runner pool');
+      if (!deps.tokenIsActive) throw new Error('action importApply: the log-knowledge deps carry no token active check');
       const release = applySlots.tryTake();
       if (!release) return { data: { outcome: 'busy' }, version: null };
       try {
-        const result = await runApply(
-          {
-            db: deps.db,
-            pool: deps.runnerPool,
-            actor,
-            authorize,
-            config: { budgetMs: deps.applyBudgetMs ?? IMPORT_APPLY_BUDGET_MS, busyOnNoConnection: true, ...(deps.applyHooks ? { hooks: deps.applyHooks } : {}) },
-            ...(deps.log ? { log: deps.log } : {}),
-          },
-          (input.jobId as string).toLowerCase(),
-          input.expectedPlanVersion as number,
-        );
+        let result: Awaited<ReturnType<typeof runApply>>;
+        try {
+          result = await runApply(
+            {
+              db: deps.db,
+              pool: deps.runnerPool,
+              actor,
+              authorize,
+              tokenIsActive: deps.tokenIsActive,
+              config: { budgetMs: deps.applyBudgetMs ?? IMPORT_APPLY_BUDGET_MS, busyOnNoConnection: true, ...(deps.applyHooks ? { hooks: deps.applyHooks } : {}) },
+              ...(deps.log ? { log: deps.log } : {}),
+            },
+            (input.jobId as string).toLowerCase(),
+            input.expectedPlanVersion as number,
+          );
+        } catch (error) {
+          if (error instanceof HttpError && error.code === 'permission.denied') {
+            throw new MenuActionForbiddenError();
+          }
+          throw error;
+        }
         await deps.applyHooks?.afterApply?.();
         if (result.kind === 'not_found') return { data: { outcome: 'not_found' }, version: null };
         if (result.kind === 'busy') return { data: { outcome: 'busy' }, version: null };

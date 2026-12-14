@@ -15,7 +15,7 @@ import { type Db, dbOnClient } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { dbTimeoutKind } from '../../lib/db-timeout.js';
 import { HttpError } from '../../lib/errors.js';
-import type { PlatformActor } from '../platform-port/permissions.js';
+import { type PlatformActor, type TokenActiveCheck, judgePreCommitAuthority } from '../platform-port/permissions.js';
 import { recordCatalogAudit, recordIdentityMapped } from './catalog-audit.js';
 import {
   type ApplyCounts,
@@ -87,6 +87,7 @@ export interface ApplyContext {
   pool: pg.Pool;
   actor: PlatformActor;
   authorize: (actor: PlatformActor, tx: Tx) => Promise<boolean>;
+  tokenIsActive: TokenActiveCheck;
   config: ImportApplyConfig;
   log?: AnalyzeLog;
 }
@@ -106,6 +107,24 @@ export type ApplyResult =
   | { kind: 'conflict'; code: 'plan_version' | 'state' };
 
 const denied = () => new HttpError('permission.denied', 'No permission knowledge.catalog.import');
+
+/**
+ * Single transaction wrapper for every write of `runApply` (#4174): runs the shared pre-commit
+ * authority judgment on the pinned connection as the last statement before COMMIT on every return path.
+ */
+function applyTx<T>(ctx: ApplyContext, work: (tx: Tx) => Promise<T>): Promise<T> {
+  return ctx.db.transaction(async (tx) => {
+    const result = await work(tx);
+    await judgePreCommitAuthority({
+      tx,
+      actor: ctx.actor,
+      tokenIsActive: ctx.tokenIsActive,
+      authorize: ctx.authorize,
+      onDenied: denied,
+    });
+    return result;
+  });
+}
 
 async function progressOf(db: Db, viewer: Viewer, jobId: string): Promise<Progress | null> {
   const ws = viewer.workspaceId;
@@ -182,10 +201,10 @@ export async function runApply(
 
       if (job.status === 'validated' || job.status === 'review_required') {
         if (job.planVersion !== expectedPlanVersion) return { kind: 'conflict', code: 'plan_version' };
-        const sealed = await ctx.db.transaction((tx) => seal(tx, ctx, jobId, expectedPlanVersion));
+        const sealed = await applyTx(ctx, (tx) => seal(tx, ctx, jobId, expectedPlanVersion));
         if (sealed !== 'ok') return { kind: 'conflict', code: sealed };
       } else if (job.status === 'partial_failure') {
-        const started = await ctx.db.transaction((tx) => startRetry(tx, ctx, jobId));
+        const started = await applyTx(ctx, (tx) => startRetry(tx, ctx, jobId));
         if (!started) return progressResult(ctx.db, viewerOf(ctx.actor), jobId);
       } else if (job.status !== 'applying') {
         if (job.status === 'completed') return progressResult(ctx.db, viewerOf(ctx.actor), jobId);
@@ -196,7 +215,7 @@ export async function runApply(
       if (!job?.sealedPlanHash) return { kind: 'conflict', code: 'state' };
       const drained = await runPass(ctx, job);
       if (drained) {
-        const applied = await ctx.db.transaction((tx) => finish(tx, ctx, jobId));
+        const applied = await applyTx(ctx, (tx) => finish(tx, ctx, jobId));
         if (applied) await analyzeSearchTables(ctx.db, { source: 'import_apply', log: ctx.log });
       }
       return progressResult(ctx.db, viewerOf(ctx.actor), jobId);
@@ -214,7 +233,6 @@ async function progressResult(db: Db, viewer: Viewer, jobId: string): Promise<Ap
 /** Seals the plan; `plan_version` is the one the caller saw. */
 async function seal(tx: Tx, ctx: ApplyContext, jobId: string, expected: number): Promise<'ok' | 'plan_version' | 'state'> {
   const ws = ctx.actor.workspace_id;
-  if (!(await ctx.authorize(ctx.actor, tx))) throw denied();
   const job = await lockJob(tx, ws, jobId, 'update');
   if (!job || (job.status !== 'validated' && job.status !== 'review_required')) return 'state';
   if (job.planVersion !== expected) return 'plan_version';
@@ -236,7 +254,6 @@ async function seal(tx: Tx, ctx: ApplyContext, jobId: string, expected: number):
 /** A new pass over the `failed` rows; false when there is none (the job stays `partial_failure`). */
 async function startRetry(tx: Tx, ctx: ApplyContext, jobId: string): Promise<boolean> {
   const ws = ctx.actor.workspace_id;
-  if (!(await ctx.authorize(ctx.actor, tx))) throw denied();
   const job = await lockJob(tx, ws, jobId, 'update');
   if (!job || job.status !== 'partial_failure') return false;
   const counts = await applyCounts(tx, ws, jobId, job.applyPass + 1);
@@ -247,7 +264,6 @@ async function startRetry(tx: Tx, ctx: ApplyContext, jobId: string): Promise<boo
 
 async function finish(tx: Tx, ctx: ApplyContext, jobId: string): Promise<boolean> {
   const ws = ctx.actor.workspace_id;
-  if (!(await ctx.authorize(ctx.actor, tx))) throw denied();
   const job = await lockJob(tx, ws, jobId, 'update');
   if (!job || job.status !== 'applying') return false;
   const counts = await applyCounts(tx, ws, jobId, job.applyPass);
@@ -274,12 +290,11 @@ async function runPass(ctx: ApplyContext, job: ImportJob): Promise<boolean> {
 
 async function applyOne(ctx: ApplyContext, job: ImportJob, rowNo: number): Promise<void> {
   try {
-    await ctx.db.transaction((tx) => applyRowTx(tx, ctx, job, rowNo));
+    await applyTx(ctx, (tx) => applyRowTx(tx, ctx, job, rowNo));
   } catch (error) {
     if (error instanceof HttpError) throw error;
     // The row's transaction rolled back whole; record the failure on its own so the pass can go on.
-    await ctx.db.transaction(async (tx) => {
-      if (!(await ctx.authorize(ctx.actor, tx))) throw denied(); // the row stays non-final; the pass stops with 403
+    await applyTx(ctx, async (tx) => {
       const row = await lockApplyRow(tx, ctx.actor.workspace_id, job.id, rowNo);
       if (!row || isFinalApplyStatus(row.applyStatus)) return;
       const outcome: Outcome = error instanceof RowRefusal ? conflict(error.reason) : failed('unexpected');
@@ -304,7 +319,6 @@ const conflict = (error: string): Outcome => ({ status: 'conflict', error });
 
 async function applyRowTx(tx: Tx, ctx: ApplyContext, job: ImportJob, rowNo: number): Promise<void> {
   const ws = ctx.actor.workspace_id;
-  if (!(await ctx.authorize(ctx.actor, tx))) throw denied();
   const live = await lockJob(tx, ws, job.id, 'share');
   const row = await lockApplyRow(tx, ws, job.id, rowNo);
   if (!live || !row) throw new Error('catalog import row vanished');

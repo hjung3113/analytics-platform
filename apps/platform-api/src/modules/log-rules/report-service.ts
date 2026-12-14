@@ -1,12 +1,17 @@
 // The catalog report command (#1491, design §5.1, ADR-0122). One transaction per report, behind a per-workspace
-// advisory lock: the idempotent replay lookup, the supersession of the previous report, the snapshot rows and the
-// audit row all commit together or not at all. A replay (same digest) writes nothing, not even an audit row.
+// advisory lock: the idempotent replay lookup, the supersession of the previous report, the snapshot rows, the
+// audit row and the pre-commit authority judgment (last statement before COMMIT, #4174) run together on the same
+// transaction. A replay (same digest) writes nothing, not even an audit row, and ends with the same judgment.
 //   accepted: digest = SHA-256 of the canonical, order-independent form (domain/report.ts)
 //   rejected: digest = SHA-256 of the raw body bytes; the row keeps only the reason, never the content.
 
 import type { CatalogReportOutcome } from '@ap/feature-shared/enums';
 import type { Db } from '../../db/client.js';
+import type { Tx } from '../../db/tx.js';
+import { HttpError } from '../../lib/errors.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { CheckService } from '../permissions/check-service.js';
+import { type PlatformActor, type TokenActiveCheck, judgePreCommitAuthority } from '../platform-port/permissions.js';
 import { type FieldError, judgeReport, normalizeReport, rejectedDigest, reportDigest } from './domain/report.js';
 import type { FieldCode } from './domain/report.js';
 import {
@@ -16,12 +21,10 @@ import {
   lockReports,
 } from './repositories/report-write.js';
 
+export const CATALOG_REPORT_CAPABILITY = 'validation.catalog.report';
 export const CATALOG_REPORT_SUBJECT_TYPE = 'catalog_report';
 
-export interface ReportActor {
-  actor_id: string;
-  workspace_id: string;
-}
+export type ReportActor = PlatformActor;
 
 export type ReportResult =
   | { kind: 'accepted'; reportId: string; replayed: boolean; current: boolean }
@@ -30,11 +33,30 @@ export type ReportResult =
 export interface ReportServiceDeps {
   db: Db;
   auditService: AuditService;
+  checkService: CheckService;
+  tokenIsActive: TokenActiveCheck;
   now?: () => Date;
 }
 
 export function createReportService(deps: ReportServiceDeps) {
   const now = deps.now ?? (() => new Date());
+
+  /** Single transaction wrapper for accepted, rejected and replayed reports (#4174): judges authority last before COMMIT. */
+  function reportTx<T>(actor: ReportActor, work: (tx: Tx) => Promise<T>): Promise<T> {
+    return deps.db.transaction(async (tx) => {
+      const result = await work(tx);
+      await judgePreCommitAuthority({
+        tx,
+        actor,
+        tokenIsActive: deps.tokenIsActive,
+        authorize: async (fresh, handle) =>
+          (await deps.checkService.checkCapability(fresh, CATALOG_REPORT_CAPABILITY, { workspace_id: fresh.workspace_id }, { tx: handle })).allow,
+        onDenied: () =>
+          new HttpError('permission.denied', `No permission ${CATALOG_REPORT_CAPABILITY}`, { capability: CATALOG_REPORT_CAPABILITY }),
+      });
+      return result;
+    });
+  }
 
   async function submit(actor: ReportActor, body: Buffer): Promise<ReportResult> {
     const judgment = judgeReport(body);
@@ -42,7 +64,7 @@ export function createReportService(deps: ReportServiceDeps) {
 
     if (!judgment.ok) {
       const digest = rejectedDigest(body);
-      return deps.db.transaction(async (tx) => {
+      return reportTx(actor, async (tx) => {
         await lockReports(tx, workspaceId);
         const existing = await findByDigest(tx, workspaceId, digest);
         if (existing) return replayOf(existing);
@@ -74,7 +96,7 @@ export function createReportService(deps: ReportServiceDeps) {
 
     const normalized = normalizeReport(judgment.report);
     const digest = reportDigest(normalized);
-    return deps.db.transaction(async (tx) => {
+    return reportTx(actor, async (tx) => {
       await lockReports(tx, workspaceId);
       const existing = await findByDigest(tx, workspaceId, digest);
       if (existing) return replayOf(existing);
