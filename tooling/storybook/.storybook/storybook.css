@@ -1,5 +1,6 @@
-/* The app's stylesheet order (apps/platform-web/src/style.css) without the shell and menus. */
+/* The app's stylesheet order (apps/platform-web/src/style.css) without the menus. */
 @import "tailwindcss";
 @import "@ap/ui/styles.css";
 @import "@ap/components/styles.css";
 @source "../src";
+@source "../../../packages/sdk/shell/src";

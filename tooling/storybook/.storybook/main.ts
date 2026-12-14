@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import type { Rolldown } from 'vite';
 import { designSources } from './design-sources';
 import { docgenOptions } from './docgen';
+import { stateDesigns } from './state-designs';
 
 /** Radix, TanStack Query, sonner and lucide ship a module-level "use client" directive for React Server Components; a client-only
  * bundle ignores it, and Rolldown (Vite 8) warns once per module (#3030). Only that warning is dropped; every other log passes. */
@@ -35,7 +36,7 @@ const config: StorybookConfig = {
   },
   viteFinal: vite => ({
     ...vite,
-    plugins: [...(vite.plugins ?? []), tailwindcss(), designSources()],
+    plugins: [...(vite.plugins ?? []), tailwindcss(), designSources(), stateDesigns()],
     build: { ...vite.build, rolldownOptions: { ...vite.build?.rolldownOptions, onLog: dropUseClientDirective } },
   }),
 };
