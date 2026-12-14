@@ -193,8 +193,10 @@ test('starts short and clamped Select values at the content left edge', async ({
 
 const PERSON_NAME_CASES = [
   { kind: 'short Korean', names: ['김민수', '정미나', '박하늘', '강민서', '윤도현', '이수현'] },
-  { kind: 'long Korean', names: ['김', '정', '박', '강', '윤', '이'].map(prefix => prefix + '나래다솜하늘가람한울보람한결다온') },
+  { kind: 'long unbroken Korean', names: ['김', '정', '박', '강', '윤', '이'].map(prefix => prefix + '나래다솜하늘가람한울보람한결다온') },
   { kind: 'long unbroken Latin', names: ['A', 'B', 'C', 'D', 'E', 'F'].map(prefix => prefix + 'SampleMember'.repeat(7)) },
+  { kind: 'long multi-word Korean', names: ['김', '정', '박', '강', '윤', '이'].map(prefix => `${prefix}하늘 가람나래 다솜한울 보람한결 다온라온 서우윤슬 슬기여울 노을별하 아라바다`) },
+  { kind: 'long multi-word Latin', names: ['A', 'B', 'C', 'D', 'E', 'F'].map(initial => `${initial}lexander Christopher Montgomery Sebastian Livingston Wellington Theodore`) },
 ];
 const PERSON_AFFILIATIONS = [
   { kind: 'none', text: '' },
@@ -277,19 +279,19 @@ async function expectPersonChoicesFit(
         const labels = choices.map(({ affiliation, userId }) => {
           const base = affiliation ? `${displayName} ${affiliation}` : displayName;
           const suffix = choices.length > 1 ? ` · ${userId}` : '';
-          return { text: base + suffix, suffix };
+          return base + suffix;
         });
-        for (const { text, suffix } of labels) {
+        for (const text of labels) {
           const row = results.getByRole('checkbox', { name: text, exact: true });
-          await expectPersonNotation(row, displayName, text, suffix, `${description} / search row`);
+          await expectPersonNotation(row, displayName, text, `${description} / search row`);
           await row.press('Space');
           const remove = selected.getByRole('button', { name: `${text} 제거`, exact: true });
-          await expectPersonNotation(remove, displayName, text, suffix, `${description} / selected chip`);
+          await expectPersonNotation(remove, displayName, text, `${description} / selected chip`);
         }
-        if (width.kind === 'normal' && person === PERSON_CASES.at(-1)) {
+        if (width.kind === 'normal' && caseName === 'long multi-word Latin / none affiliation / distinct choice text') {
           await evidence(page, testInfo, `${panel}-wrapped-people`);
         }
-        for (const { text } of labels) {
+        for (const text of labels) {
           await selected.getByRole('button', { name: `${text} 제거`, exact: true }).press('Enter');
         }
       });
@@ -298,91 +300,101 @@ async function expectPersonChoicesFit(
   await page.setViewportSize({ width: PERSON_DIALOG_WIDTHS[0].viewport, height: 900 });
 }
 
-async function expectPersonNotation(
-  control: Locator,
-  name: string,
-  text: string,
-  suffix: string,
-  description: string,
-) {
-  const geometry = await control.evaluate((button, { name, text, suffix, tolerance }) => {
+async function expectPersonNotation(control: Locator, name: string, text: string, description: string) {
+  const geometry = await control.evaluate((button, { name, text, tolerance }) => {
     const line = button.parentElement!;
-    const item = line.closest('li')!;
-    const list = item.parentElement!;
+    line.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    const notation = [...line.children].find(child => child !== button)!;
+    const list = line.closest('li')!.parentElement!;
+    const scrolls = ['auto', 'scroll'].includes(getComputedStyle(list).overflowY);
+    const listTop = list.getBoundingClientRect().top + list.clientTop;
+    const listBottom = listTop + list.clientHeight;
     const lineBounds = line.getBoundingClientRect();
-    const itemBounds = item.getBoundingClientRect();
-    const listBounds = list.getBoundingClientRect();
-    const dialogBounds = list.closest('[role=dialog]')!.getBoundingClientRect();
+    const notationBounds = notation.getBoundingClientRect();
     const buttonBounds = button.getBoundingClientRect();
-    const buttonFirst = button === line.firstElementChild;
     const gap = parseFloat(getComputedStyle(line).columnGap);
-    const textLeft = buttonFirst ? buttonBounds.right + gap : lineBounds.left;
-    const textRight = buttonFirst ? lineBounds.right : buttonBounds.left - gap;
-    const inside = (inner: DOMRect, outer: DOMRect) =>
-      inner.left >= outer.left - tolerance && inner.right <= outer.right + tolerance &&
-      inner.top >= outer.top - tolerance && inner.bottom <= outer.bottom + tolerance;
+    const buttonFirst = button === line.firstElementChild;
+    const left = Math.max(notationBounds.left, buttonFirst ? buttonBounds.right + gap : lineBounds.left);
+    const right = Math.min(notationBounds.right, buttonFirst ? lineBounds.right : buttonBounds.left - gap);
+    const inside = (rect: DOMRect, bounds: { left: number; right: number; top: number; bottom: number }) =>
+      rect.left >= bounds.left - tolerance && rect.right <= bounds.right + tolerance &&
+      rect.top >= bounds.top - tolerance && rect.bottom <= bounds.bottom + tolerance;
 
-    const fragments: { node: Text; start: number; end: number }[] = [];
-    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    let value = '';
-    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-      if (button.contains(node) || !node.length) continue;
-      const start = value.length;
-      value += node.data;
-      fragments.push({ node, start, end: value.length });
-    }
-
-    const nameStyle = getComputedStyle(fragments[0]!.node.parentElement!);
+    const initialScrollTop = list.scrollTop;
+    const rowExceedsScrollport = scrolls && lineBounds.height > list.clientHeight;
+    const nameStyle = getComputedStyle(notation.firstElementChild!);
     const probe = document.createElement('span');
     probe.style.cssText = 'position:absolute; visibility:hidden; white-space:nowrap';
     probe.style.font = nameStyle.font;
     probe.style.letterSpacing = nameStyle.letterSpacing;
     probe.textContent = name;
     line.append(probe);
-    const available = list.clientWidth - (itemBounds.width - lineBounds.width) - buttonBounds.width - gap;
+    const available = lineBounds.width - buttonBounds.width - gap;
     const fitsByItself = probe.getBoundingClientRect().width <= available + tolerance;
     probe.remove();
 
-    const slice = (from: number, to: number) => fragments.flatMap(({ node, start, end }) => {
-      if (from >= end || to <= start) return [];
-      const range = document.createRange();
-      range.setStart(node, Math.max(0, from - start));
-      range.setEnd(node, Math.min(end, to) - start);
-      return [...range.getClientRects()].filter(rect => rect.width > 0).map(rect => ({ rect, node }));
-    });
-
-    const fitsTextBox = ({ rect, node }: ReturnType<typeof slice>[number]) => {
-      for (let parent = node.parentElement!; parent !== line; parent = parent.parentElement!) {
-        if (getComputedStyle(parent).overflowX !== 'visible' && !inside(rect, parent.getBoundingClientRect())) return false;
+    const walker = document.createTreeWalker(notation, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    const nameLines = new Set<number>();
+    const hidden: string[] = [];
+    const segmenter = new Intl.Segmenter();
+    let offset = 0;
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      const owner = node.parentElement!;
+      const clips: { element: HTMLElement; x: boolean; y: boolean }[] = [];
+      let visible = getComputedStyle(owner).visibility === 'visible';
+      for (let parent: HTMLElement | null = owner; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        visible &&= style.opacity !== '0';
+        const x = style.overflowX !== 'visible';
+        const y = style.overflowY !== 'visible';
+        if (x || y) clips.push({ element: parent, x, y });
       }
-      return rect.left >= textLeft - tolerance && rect.right <= textRight + tolerance &&
-        rect.top >= lineBounds.top - tolerance && rect.bottom <= lineBounds.bottom + tolerance;
-    };
 
-    const nameRects = slice(0, name.length);
-    const distinguishingRects = slice(text.length - suffix.length, text.length);
-    return {
-      text: value,
-      fitsByItself,
-      nameLines: new Set(nameRects.map(({ rect }) => rect.top)).size,
-      nameVisible: nameRects.length > 0 && nameRects.every(fitsTextBox),
-      suffixVisible: !suffix || (distinguishingRects.length > 0 && distinguishingRects.every(fitsTextBox)),
-      restContained: slice(name.length, text.length).every(fitsTextBox),
-      contained: inside(buttonBounds, lineBounds) && inside(lineBounds, itemBounds) &&
-        itemBounds.left >= listBounds.left - tolerance && itemBounds.right <= listBounds.right + tolerance &&
-        listBounds.left >= dialogBounds.left - tolerance && listBounds.right <= dialogBounds.right + tolerance &&
-        line.scrollWidth <= line.clientWidth + tolerance &&
-        list.scrollWidth <= list.clientWidth + tolerance,
-    };
-  }, { name, text, suffix, tolerance: PX_TOLERANCE });
+      for (const { segment, index } of segmenter.segment(node.data)) {
+        // Collapsible spaces have no glyph at the start or end of a wrapped line.
+        if (!segment.trim()) continue;
+        range.setStart(node, index);
+        range.setEnd(node, index + segment.length);
+        if (rowExceedsScrollport) {
+          const glyph = range.getBoundingClientRect();
+          if (glyph.top < listTop - tolerance || glyph.bottom > listBottom + tolerance) {
+            list.scrollTop += glyph.top - listTop;
+          }
+        }
+        const scrollOffset = list.scrollTop - initialScrollTop;
+        const rects = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+        if (offset + index < name.length) {
+          rects.forEach(rect => nameLines.add(rect.top + scrollOffset));
+        }
+        const painted = visible && rects.length > 0 && rects.every(rect => {
+          const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+          if (!owner.contains(hit) || !inside(rect, { left, right, top: lineBounds.top - scrollOffset, bottom: lineBounds.bottom - scrollOffset })) return false;
+          return clips.every(({ element, x, y }) => {
+            const bounds = element.getBoundingClientRect();
+            const clipLeft = bounds.left + element.clientLeft;
+            const clipTop = bounds.top + element.clientTop;
+            return inside(rect, {
+              left: x ? clipLeft : -Infinity,
+              right: x ? clipLeft + element.clientWidth : Infinity,
+              top: y ? clipTop : -Infinity,
+              bottom: y ? clipTop + element.clientHeight : Infinity,
+            });
+          });
+        });
+        if (!painted) hidden.push(segment);
+      }
+      offset += node.length;
+    }
 
-  expect.soft(geometry.text, `${description}: uses the complete notation`).toBe(text);
+    if (notation.textContent !== text) hidden.push(`expected "${text}", found "${notation.textContent}"`);
+    return { fitsByItself, nameLines: nameLines.size, hidden: hidden.join('') };
+  }, { name, text, tolerance: PX_TOLERANCE });
+
+  expect.soft(geometry.hidden, `${description}: every notation character is visible`).toBe('');
   if (geometry.fitsByItself) {
-    expect.soft(geometry.nameLines, `${description}: name fits by itself and stays on one line`).toBe(1);
-    expect.soft(geometry.nameVisible, `${description}: name fits by itself and is fully visible`).toBe(true);
+    expect.soft(geometry.nameLines, `${description}: name fits and stays on one line`).toBe(1);
   }
-  expect.soft(geometry.suffixVisible, `${description}: distinguishing text stays visible`).toBe(true);
-  expect.soft(geometry.restContained && geometry.contained, `${description}: stays inside its box`).toBe(true);
 }
 
 test('keeps the small fallback chip centered in the VOC timeline', async ({ page }, testInfo) => {

@@ -19,8 +19,8 @@ it('visibly distinguishes choices whose text becomes equal and preserves the oth
   const results = within(screen.getByRole('list', { name: '검색 결과' }));
   expect(await results.findByText('Riley')).toBeVisible();
   expect(results.getByText('Lab')).toHaveClass('text-text-secondary');
-  expect(results.getByText((_, item) => item?.textContent === 'Alex Studio · sample-a', { selector: 'li' })).toBeVisible();
-  expect(results.getByText((_, item) => item?.textContent === 'Alex Studio · sample-b', { selector: 'li' })).toBeVisible();
+  expect(results.getByText((_, notation) => notation?.textContent === 'Alex Studio · sample-a', { selector: 'span' })).toBeVisible();
+  expect(results.getByText((_, notation) => notation?.textContent === 'Alex Studio · sample-b', { selector: 'span' })).toBeVisible();
 });
 
 const kim1: GroupMember = { userId: 'u1', displayName: '김민수', affiliation: '포토 1공정' };
@@ -42,8 +42,8 @@ it('shows distinct row text for choices whose text becomes equal', async () => {
   await userEvent.type(screen.getByLabelText('멤버 검색'), 'a');
 
   const results = within(screen.getByRole('list', { name: '검색 결과' }));
-  expect(await results.findByText((_, item) => item?.textContent === 'Alex Studio · sample-a', { selector: 'li' })).toBeVisible();
-  expect(results.getByText((_, item) => item?.textContent === 'Alex Studio · sample-b', { selector: 'li' })).toBeVisible();
+  expect(await results.findByText((_, notation) => notation?.textContent === 'Alex Studio · sample-a', { selector: 'span' })).toBeVisible();
+  expect(results.getByText((_, notation) => notation?.textContent === 'Alex Studio · sample-b', { selector: 'span' })).toBeVisible();
   expect(results.getByRole('checkbox', { name: 'Alex Studio · sample-a' })).toBeChecked();
   expect(screen.getByRole('button', { name: 'Alex Studio · sample-a 제거' })).toBeVisible();
 });
