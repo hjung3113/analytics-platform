@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -51,6 +51,30 @@ test('screen assertions count: Testing Library queries and colored jest-dom matc
   assert.equal(judge(report('failed', '', ['Error: expected by the product']), selection, 'fault').status, 'runtime-error');
 });
 
+test('red requires assertion failures throughout and a matching assertion message', () => {
+  for (const failures of [
+    ['TypeError: expected +0 to be 1'],
+    [assertion, 'TypeError: cleanup failed'],
+  ]) assert.equal(judge(report('failed', '', failures), selection, 'red').status, 'runtime-error');
+});
+
+test('jest-dom requires a matcher expression', () => {
+  const ordinaryError = 'Error: expect(options) requires an id';
+  assert.equal(judge(report('failed', '', [ordinaryError]), selection, 'fault').status, 'runtime-error');
+  const matcher = 'Error: expect(element).not.toHaveAttribute("aria-description")';
+  assert.equal(judge(report('failed', '', [matcher]), selection, 'fault').status, 'killed');
+});
+
+test('the advertised command disables pnpm dependency verification', () => {
+  const invocation = 'pnpm --config.verify-deps-before-run=false test:proof';
+  const usage = spawnSync(process.execPath, [cli, '--json'], { encoding: 'utf8' });
+  assert.equal(usage.status, 2);
+  for (const text of [usage.stdout, ...['tooling/AGENTS.md', '.github/pull_request_template.md']
+    .map((path) => readFileSync(join(repo, path), 'utf8'))]) {
+    assert.ok(text.includes(invocation), text.slice(0, 120));
+  }
+});
+
 test('full names identify one test and errors include the available names', () => {
   const input = report('passed');
   input.testResults[0].assertionResults.push({ fullName: 'suite second', status: 'passed' });
@@ -76,7 +100,7 @@ test('finds hoisted, dynamic and partial mocks, lists spies and follows support 
   });
 });
 
-function fixture(t) {
+function fixture(t, extraSnapshot = {}) {
   const scratch = mkdtempSync(join(tmpdir(), 'test-proof-fixture-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
   const root = join(scratch, 'caller');
@@ -93,6 +117,7 @@ function fixture(t) {
     'pnpm-lock.yaml': 'fixture',
     'modules/fixture/package.json': '{"name":"@ap/fixture","type":"module","exports":"./value.js"}',
     'modules/fixture/value.js': 'export const value = 0;\n',
+    ...extraSnapshot,
   };
   for (const [path, text] of Object.entries(snapshot)) {
     const oid = git(['hash-object', '-w', '--stdin'], text);
@@ -121,7 +146,7 @@ function fixture(t) {
   const spec = { before, tests: [selection], faults: [mutation] };
   const temporary = join(scratch, 'runs');
   mkdirSync(temporary);
-  function run(options = spec, flags = [], signal) {
+  function run(options = spec, flags = [], signal, env = {}) {
     put('proof.json', JSON.stringify(options));
     const contents = () => readdirSync(root, { recursive: true, withFileTypes: true })
       .filter((entry) => !entry.isDirectory() && !entry.parentPath.startsWith(join(root, 'node_modules/.pnpm')))
@@ -132,7 +157,7 @@ function fixture(t) {
     const original = contents();
     return new Promise((accept, reject) => {
       const child = spawn(process.execPath, [cli, 'proof.json', '--json', ...flags], {
-        cwd: root, env: { ...process.env, TMPDIR: temporary },
+        cwd: root, env: { ...process.env, ...env, TMPDIR: temporary },
       });
       let stdout = '';
       let stderr = '';
@@ -257,4 +282,116 @@ test('rejects invalid specs, lockfile mismatches and database tests before Vites
   const db = await run();
   assert.equal(db.status, 2);
   assert.match(db.output.error, /DB가 필요한 통합 시험/);
+});
+
+for (const [target, source] of [
+  [file, "import './test-support.js';"],
+  ['test-support.js', 'export const expected = 1;'],
+  ['vitest.config.js', "export default { test: { setupFiles: ['./bootstrap.js'] } };"],
+  ['bootstrap.js', 'export const ready = true;'],
+]) {
+  test(`refuses a fault on ${target} before setup`, async (t) => {
+    const { put, run, spec } = fixture(t);
+    put(file, "import './test-support.js';");
+    put('vitest.config.js', "export default { test: { setupFiles: ['./bootstrap.js'] } };");
+    put(target, source);
+    const result = await run({ tests: spec.tests, faults: [{ file: target, find: source, replace: '', breaks: 'oracle' }] });
+    assert.equal(result.status, 2, result.stdout || result.stderr);
+    assert.deepEqual(result.output.steps, []);
+    assert.match(result.output.error, /제품 코드/);
+  });
+}
+
+for (const [file, credential] of [
+  ['identity-cutover.rehearsal.test.js', 'CUTOVER_REHEARSAL_ADMIN_URL'],
+  ['synthetic-datasets.pg.test.js', 'SYNTHETIC_DATASETS_PG_URL'],
+]) {
+  test(`refuses ${file} even when its credential is absent`, async (t) => {
+    const { put, run, spec } = fixture(t);
+    put(file, `const db = process.env['${credential}'];`);
+    const result = await run({ ...spec, tests: [{ ...selection, file }] });
+    assert.equal(result.status, 2);
+    assert.deepEqual(result.output.steps, []);
+    assert.match(result.output.error, /DB가 필요한 통합 시험/);
+  });
+}
+
+function reportFrom(passing, put) {
+  put('node_modules/vitest/package.json', '{"type":"module","exports":{"./node":"./node.js"}}');
+  put('node_modules/vitest/node.js', `
+    import { readFileSync, writeFileSync } from 'node:fs';
+    import { resolve } from 'node:path';
+    export async function startVitest(_, __, options) {
+      const passed = (${passing});
+      const tests = [{fullName: ${JSON.stringify(name)}, status: passed ? 'passed' : 'failed',
+        failureMessages: passed ? [] : [${JSON.stringify(assertion)}]}];
+      writeFileSync(options.outputFile.json, JSON.stringify({ testResults: [{
+        name: resolve('case.test.js'), assertionResults: tests,
+      }] }));
+    }
+  `);
+}
+
+test('strips database credentials from the child environment', async (t) => {
+  const { put, run, spec } = fixture(t);
+  reportFrom('!Object.keys(process.env).includes("CUTOVER_REHEARSAL_ADMIN_URL")', put);
+  const result = await run({ tests: spec.tests, before: spec.before }, [], undefined,
+    { CUTOVER_REHEARSAL_ADMIN_URL: 'fixture' });
+  assert.equal(result.output.steps.find(({ check }) => check === 'green').rows[0].status, 'passed');
+});
+
+for (const [importer, entry] of [
+  ['src/test-support/partial.js', "import './src/test-support/partial.js';"],
+  ['src/bootstrap.js', "export default { test: { setupFiles: ['./src/bootstrap.js'] } };"],
+]) {
+  test(`finds a partial mock declared by ${importer}`, async (t) => {
+    const { put, run, spec } = fixture(t);
+    const target = 'modules/fixture/value.js';
+    put(importer, `vi.mock(import('${relative(dirname(importer), target)}'), async original => ({ ...await original() }));`);
+    if (entry.startsWith('import')) put(file, entry);
+    else put('vitest.config.js', entry);
+    reportFrom("readFileSync('modules/fixture/value.js', 'utf8').includes('value = 1')", put);
+    const result = await run(spec);
+    assert.equal(result.status, 1, result.stdout || result.stderr);
+    assert.ok(result.output.steps.find(({ check }) => check === 'real').rows
+      .some((row) => row.file === importer && row.target === target && row.status === 'mocked'));
+  });
+}
+
+test('red overlays a new src/test helper while keeping the historical product source', async (t) => {
+  const { root, put, run } = fixture(t);
+  put('src/test/boundary.js', 'export const expected = 1;');
+  put(file, `
+    import { describe, expect, it } from 'vitest';
+    import { value } from '@ap/fixture';
+    import { expected } from './src/test/boundary.js';
+    describe('suite', () => it('boundary', () => expect(value).toBe(expected)));
+  `);
+  seedVitest(root);
+  const result = await run();
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  assert.equal(result.output.steps.find(({ check }) => check === 'red').rows[0].status, 'red');
+});
+
+test('runs declared prerequisites in current, historical and fault snapshots', async (t) => {
+  const { put, run } = fixture(t, {
+    'package.json': '{"type":"module","scripts":{"test":"node build.mjs && vitest run"}}',
+    'build.mjs': `
+      import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+      if (existsSync('fail-build')) throw Error('fixture build failure');
+      mkdirSync('dist', { recursive: true });
+      copyFileSync('modules/fixture/value.js', 'dist/value.js');
+    `,
+  });
+  put('.gitignore', 'node_modules/\ndist/\n');
+  put('dist/value.js', 'caller build must never be used');
+  reportFrom("readFileSync('dist/value.js', 'utf8').includes('value = 1')", put);
+  const result = await run();
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  assert.equal(result.output.steps.find(({ check }) => check === 'red').rows[0].status, 'red');
+  assert.equal(result.output.steps.find(({ check }) => check === 'faults').rows[0].status, 'killed');
+  put('fail-build', '');
+  const broken = await run();
+  assert.equal(broken.status, 2, broken.stdout || broken.stderr);
+  assert.match(broken.output.error, /fixture build failure/);
 });

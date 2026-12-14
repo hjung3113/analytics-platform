@@ -2,11 +2,14 @@
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
+import { databaseVariable, discover, packageDir, resolveModule, scan, testScript } from './test-proof-sources.mjs';
 import { git, inside, moveDependencies, prepareTrees, read, requireThat } from './test-proof-tree.mjs';
+
+export { scan } from './test-proof-sources.mjs';
 
 const json = (file) => JSON.parse(read(file));
 
@@ -53,77 +56,8 @@ function validate(root, spec) {
   return { before, tests: rows(spec.tests, ['file', 'name', 'expect']), faults: edits };
 }
 
-// Tokenize literal module references without executing the test. Keep templates opaque except static import arguments.
-export function scan(source) {
-  const token = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`|[\w$]+|[^\s]/g;
-  const tokens = [...source.matchAll(token)].map(([part]) => part).filter((part) => !/^\/[/\*]/.test(part));
-  const literal = (part) => /^['"`]/.test(part ?? '') && !part.includes('${');
-  const imports = [];
-  const mocks = [];
-  const spies = [];
-  for (const [index, part] of tokens.entries()) {
-    const [next, method, open, argument, paren, dynamic] = tokens.slice(index + 1, index + 7);
-    if (['from', 'import'].includes(part) && literal(next)) imports.push(next.slice(1, -1));
-    const mockArgument = ['mock', 'doMock'].includes(tokens[index - 2]);
-    if (!mockArgument && ['import', 'require'].includes(part) && next === '(' && literal(method)) imports.push(method.slice(1, -1));
-    if (part !== 'vi' || next !== '.' || open !== '(') continue;
-    if (['mock', 'doMock'].includes(method)) {
-      const target = argument === 'import' && paren === '(' ? dynamic : argument;
-      mocks.push(literal(target) ? target.slice(1, -1) : '<동적 경로>');
-    }
-    if (method === 'spyOn') {
-      const comma = tokens.indexOf(',', index + 4);
-      if (comma >= 0) spies.push(`${tokens.slice(index + 4, comma).join('')}, ${tokens[comma + 1]}`);
-    }
-  }
-  return { imports, mocks, spies };
-}
-
-const support = /(?:^|\/)(?:__tests__|__fixtures__|__mocks__|test-support|testing|tests-kit|fixtures)(?:\/|\.)|(?:^|[./-])test-(?:setup|support)\./;
-const database = /\bprocess\s*\.\s*env\s*(?:\.\s*|\[\s*['"])(?:DATABASE_URL(?:_MIGRATE)?|TEST_DATABASE_URL)\b/;
-const extensions = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.mjs', '.cts', '.cjs', '.json'];
-function resolveModule(root, importer, specifier) {
-  const directory = dirname(join(root, importer));
-  let target;
-  if (specifier.startsWith('.')) target = resolve(directory, specifier);
-  if (specifier.startsWith('@ap/')) {
-    const [scope, name, ...subpath] = specifier.split('/');
-    for (let dir = directory; inside(root, dir); dir = dirname(dir)) {
-      const pkg = join(dir, 'node_modules', scope, name);
-      if (!existsSync(join(pkg, 'package.json'))) continue;
-      const { exports, module, main } = json(join(pkg, 'package.json'));
-      const key = subpath.length ? `./${subpath.join('/')}` : '.';
-      let entry = exports?.[key] ?? (key === '.' ? exports : undefined);
-      while (entry && typeof entry === 'object') entry = entry.import ?? entry.default ?? entry.node;
-      target = resolve(pkg, entry ?? (subpath.length ? subpath.join('/') : module ?? main ?? 'index'));
-      break;
-    }
-  }
-  if (!target) return;
-  const stem = target.replace(/\.[cm]?jsx?$/, '');
-  const candidates = [target, ...extensions.flatMap((ext) => [stem + ext, join(target, 'index' + ext)])];
-  for (const candidate of candidates) {
-    if (existsSync(candidate) && lstatSync(realpathSync(candidate)).isFile() && inside(root, realpathSync(candidate))) {
-      return relative(root, realpathSync(candidate));
-    }
-  }
-}
-
-function sources(root, file, visited = new Set()) {
-  if (visited.has(file)) return visited;
-  visited.add(file);
-  const source = read(join(root, file));
-  requireThat(!database.test(source) && !/^apps\/platform-api\/.*\.integration\.test\./.test(file),
-    `DB가 필요한 통합 시험은 지원하지 않습니다: ${file}`);
-  for (const specifier of scan(source).imports) {
-    const imported = resolveModule(root, file, specifier);
-    if (imported && support.test(imported)) sources(root, imported, visited);
-  }
-  return visited;
-}
-
-// Chai, Testing Library queries and jest-dom matchers (a plain Error whose message starts with `expect(`).
-const assertionError = /^(?:AssertionError\b|TestingLibraryElementError\b|Error: expect\()/;
+// Chai, Testing Library queries, and the matcher expression in jest-dom's plain Error.
+const assertionError = /^(?:AssertionError\b|TestingLibraryElementError\b|Error: expect\([^\r\n]*\)\.(?:not\.)?to[A-Z]\w*\()/;
 
 export function judge(report, test, mode) {
   const file = report.testResults.find((result) => result.name === test.file);
@@ -141,26 +75,24 @@ export function judge(report, test, mode) {
   const detail = failureMessages?.join('\n') ?? '';
   const loadError = /^(?:SyntaxError\b|(?:Type)?Error(?: \[[^\]]+\])?: (?:Cannot find (?:module|package)|Failed to (?:load|resolve) (?:url|import)))|\bERR_(?:MODULE_NOT_FOUND|UNSUPPORTED_TYPESCRIPT_SYNTAX)\b/;
   if (failureMessages?.some((message) => loadError.test(message))) return row('suite-error', { detail });
-  if (mode === 'red' && failureMessages?.some((message) => message.split(/\n\s+at /, 1)[0].includes(test.expect))) return row('red');
-  if (mode === 'fault' && failureMessages?.length && failureMessages.every((message) => assertionError.test(message))) return row('killed');
-  return row({ red: 'wrong-message', fault: 'runtime-error', green: 'failed' }[mode], { detail });
-}
-
-function packageDir(root, file) {
-  let dir = dirname(file);
-  while (dir !== '.' && !existsSync(join(root, dir, 'package.json'))) dir = dirname(dir);
-  return dir;
+  if (mode === 'green') return row('failed', { detail });
+  if (!failureMessages?.length || !failureMessages.every((message) => assertionError.test(message))) {
+    return row('runtime-error', { detail });
+  }
+  if (mode === 'fault') return row('killed');
+  if (failureMessages.some((message) => message.split(/\n\s+at /, 1)[0].includes(test.expect))) return row('red');
+  return row('wrong-message', { detail });
 }
 
 const runner = `
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-const [file, pattern, out] = JSON.parse(process.argv[1]);
+const [file, pattern, out, config] = JSON.parse(process.argv[1]);
 const require = createRequire(pathToFileURL(process.cwd() + '/package.json'));
 const { startVitest } = await import(pathToFileURL(require.resolve('vitest/node')));
 await startVitest('test', [], {
-  run: true, watch: false, include: [file],
+  run: true, watch: false, include: [file], ...(config ? { config } : {}),
   testNamePattern: pattern, update: 'none', coverage: { enabled: false },
   reporters: ['json', { onTestRunEnd(modules, errors) {
     const suiteErrors = modules.flatMap((module) => [...module.errors(),
@@ -175,7 +107,7 @@ const regexLiteral = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const globLiteral = (text) => text.replace(/[()[\]{}*?!]/g, '\\$&');
 
 async function proof(root, spec, context) {
-  const { scratch, command, result } = context;
+  const { scratch, command, result, testFiles, runnerFiles } = context;
   const current = join(scratch, 'current');
   const old = join(scratch, 'before');
   const groups = Map.groupBy(spec.tests, ({ file }) => file);
@@ -186,18 +118,16 @@ async function proof(root, spec, context) {
       result.steps.push({ check, ms: Math.round(performance.now() - start), rows });
     }
   };
-  const testFiles = new Set();
   let trees;
   await time('setup', async () => {
-    for (const file of groups.keys()) sources(root, file, testFiles);
-    trees = await prepareTrees({ root, current, old, scratch, spec, command, testFiles, namedFiles: groups });
+    trees = await prepareTrees({ root, current, old, scratch, spec, command, testFiles, runnerFiles, namedFiles: groups });
     return [];
   });
 
   const envFor = (tree) => {
     const env = { ...process.env, PWD: tree, INIT_CWD: tree, TMPDIR: scratch, VITEST_SKIP_INSTALL_CHECKS: '1' };
     for (const [key, value] of Object.entries(env)) {
-      if (/^(?:GIT_|NODE_PATH$|NODE_OPTIONS$|DATABASE_URL|TEST_DATABASE_URL|WORKSPACE_ID$)/.test(key)) delete env[key];
+      if (/^(?:GIT_|NODE_PATH$|NODE_OPTIONS$)/.test(key) || databaseVariable(key)) delete env[key];
       else if (inside(root, value)) env[key] = join(tree, relative(root, value));
     }
     env.PATH = (env.PATH ?? '').split(':').map((dir) => inside(root, dir) ? join(tree, relative(root, dir)) : dir).join(':');
@@ -205,14 +135,29 @@ async function proof(root, spec, context) {
   };
   const run = async (tree, mode) => {
     const rows = [];
+    const env = envFor(tree);
+    const directories = new Map([...groups.keys()].map((file) => [file, packageDir(tree, file)]));
+    const configs = new Map();
+    // Re-run declared build steps after applying each fault, so builds also see faults in their inputs.
+    for (const directory of new Set(directories.values())) {
+      const { prerequisite, config } = testScript(tree, directory);
+      configs.set(directory, config);
+      if (!prerequisite) continue;
+      const cwd = join(tree, directory);
+      const PATH = [join(cwd, 'node_modules/.bin'), join(tree, 'node_modules/.bin'), env.PATH].join(':');
+      const execution = await command('sh', ['-c', prerequisite], {
+        cwd, env: { ...env, PATH, pnpm_config_verify_deps_before_run: 'false', pnpm_config_offline: 'true' }, allowFailure: true,
+      });
+      requireThat(execution.code === 0, `${directory}: 시험 준비 명령 실패: ${prerequisite}\n${execution.stderr}`);
+    }
     for (const [file, tests] of groups) {
-      const packagePath = packageDir(tree, file);
+      const packagePath = directories.get(file);
       const cwd = join(tree, packagePath);
       const out = join(scratch, 'vitest.json');
       for (const path of [out, out + '.error']) rmSync(path, { force: true });
       const names = tests.map(({ name }) => regexLiteral(name)).join('|');
-      const args = JSON.stringify([globLiteral(relative(cwd, join(tree, file))), `^(?:${names})$`, out]);
-      const execution = await command(process.execPath, ['--input-type=module', '-e', runner, args], { cwd, env: envFor(tree), allowFailure: true });
+      const args = JSON.stringify([globLiteral(relative(cwd, join(tree, file))), `^(?:${names})$`, out, configs.get(packagePath)]);
+      const execution = await command(process.execPath, ['--input-type=module', '-e', runner, args], { cwd, env, allowFailure: true });
       requireThat(existsSync(out), `Vitest 결과가 없습니다: ${file}\n${execution.stderr}`);
       const report = json(out);
       requireThat(Array.isArray(report.testResults), 'Vitest JSON 결과 형식이 다릅니다.');
@@ -232,7 +177,7 @@ async function proof(root, spec, context) {
     moveDependencies(trees.dependencyDirs, current, old);
     try { return await run(old, 'red'); } finally { moveDependencies(trees.dependencyDirs, old, current); }
   }) : [];
-  const real = await time('real', () => [...groups.keys()].flatMap((file) => {
+  const real = await time('real', () => [...new Set([...testFiles, ...runnerFiles])].flatMap((file) => {
     const { mocks, spies } = scan(read(join(current, file)));
     const rows = [...new Set(mocks)].map((module) => {
       const target = resolveModule(current, file, module);
@@ -243,7 +188,7 @@ async function proof(root, spec, context) {
       return { file, module, target, status: unresolved ? 'unresolved' : (mocked ? 'mocked' : 'listed') };
     });
     const listed = [...rows, ...spies.map((module) => ({ file, module, status: 'spy' }))];
-    return listed.length ? listed : [{ file, status: 'no-mocks' }];
+    return listed.length || !groups.has(file) ? listed : [{ file, status: 'no-mocks' }];
   }));
   const faults = await time('faults', async () => {
     const rows = [];
@@ -328,15 +273,16 @@ async function main() {
     const { positionals, values } = parseArgs({ allowPositionals: true, options: {
       json: { type: 'boolean' }, keep: { type: 'boolean' },
     } });
-    requireThat(positionals.length === 1, '사용법: pnpm test:proof <명세.json> [--json] [--keep]');
+    requireThat(positionals.length === 1, '사용법: pnpm --config.verify-deps-before-run=false test:proof <명세.json> [--json] [--keep]');
     keep = values.keep;
     const root = git(process.cwd(), 'rev-parse', '--show-toplevel');
     const spec = validate(root, json(resolve(positionals[0])));
+    const sources = discover(root, spec);
     const base = realpathSync(tmpdir());
     const external = inside(root, base) ? realpathSync('/tmp') : base;
     requireThat(!inside(root, external), '저장소 밖에 임시 폴더가 필요합니다.');
     scratch = mkdtempSync(join(external, 'test-proof-'));
-    result.exit = await proof(root, spec, { scratch, command, result });
+    result.exit = await proof(root, spec, { scratch, command, result, ...sources });
   } catch (error) {
     result.exit = 2;
     result.error = error.message;
@@ -358,4 +304,4 @@ async function main() {
   else print(result);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await main();

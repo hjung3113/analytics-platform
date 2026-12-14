@@ -39,9 +39,11 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 - Lists every site of nine patterns as `path:line` rows (jscpd clones, string-literal unions declared more than once, catches that return a default or swallow, Web Storage keys, `toLocale*` calls, files over 500 lines, ternaries nested three levels or deeper with a per-package count, functions with more than four parameters, functions over 300 lines) for the slice-close `review-quality` to cite (#2181). `--only <ids>`, `--json`, `--out <file>`.
 - The report runs by hand only, never in PR CI (#2181). Its unit test (`node --test tooling/scripts/quality-report.test.mjs`, no jscpd run, under a second) runs in the `ci.yml` static step, because every tracked node test must run in CI (`check-ci-lists.test.mjs`). A new pattern is one finder plus one `SECTIONS` row and its test.
 
-## scripts/test-proof.mjs (`pnpm test:proof <spec.json>`)
+## scripts/test-proof.mjs (`pnpm --config.verify-deps-before-run=false test:proof <spec.json>`)
 
 Run this report before committing a Vitest regression test. It checks the named tests on current files, against the optional `before` commit, and with each deliberate fault. Use ` > ` between suite and test names, as in Vitest's terminal output. Copy the `변이 증명:` line into the PR body when the report passes. Use `--json` for automation and `--keep` to inspect the temporary files. The command uses the existing pnpm installation and requires the same lockfile in `before`. Database tests are out of scope.
+
+Faults target product source. Prerequisites run inside each snapshot.
 
 ```json
 {

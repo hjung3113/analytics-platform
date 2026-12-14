@@ -47,12 +47,12 @@ function checkLinks(tree, directory) {
   }
 }
 
-export async function prepareTrees({ root, current, old, scratch, spec, command, testFiles, namedFiles }) {
+export async function prepareTrees({ root, current, old, scratch, spec, command, testFiles, runnerFiles, namedFiles }) {
   const dependencyDirs = [];
   const changedTests = new Set();
   mkdirSync(current);
   const workFiles = git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean);
-  const files = new Set([...workFiles, ...testFiles, ...spec.faults.map(({ file }) => file)]);
+  const files = new Set([...workFiles, ...testFiles, ...runnerFiles, ...spec.faults.map(({ file }) => file)]);
   for (const file of files) copySource(root, current, file);
   if (spec.before) {
     mkdirSync(old);

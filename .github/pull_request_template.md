@@ -33,6 +33,6 @@ Closes #
 
 <!-- Review: <역할> <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<리뷰한 커밋 sha> (full tier PR, 라운드마다 한 줄, PASS 한 줄 필요) -->
 <!-- 바꾼 시험: <기존 시험 파일 — 바뀐 결정> -->
-<!-- 변이 증명: <무엇을 깨뜨림 → 어느 시험이 실패>. Vitest는 `pnpm test:proof <명세.json>`의 결과 줄을 붙일 수 있다. -->
+<!-- 변이 증명: <무엇을 깨뜨림 → 어느 시험이 실패>. Vitest는 `pnpm --config.verify-deps-before-run=false test:proof <명세.json>`의 결과 줄을 붙일 수 있다. -->
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
