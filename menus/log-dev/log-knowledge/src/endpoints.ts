@@ -373,10 +373,11 @@ export type ConceptRejectInput = { mappingId: string; reason: string };
 export type ConceptProposeResult = { conceptId: string; mappingId: string; pairMappingId?: string };
 export type ConceptReviewResult = { mappingId: string };
 const conceptReads = [conceptMappingsEndpoint, conceptSuggestionsEndpoint];
+export const conceptRefusalRefresh = { outcomes: ['forbidden', 'not_found'], codes: ['not_found'] } as const;
 const conceptWrite = <I, O>(name: string, inputKeys: Record<keyof I & string, true>, concurrency: 'none' | 'version') =>
   defineAction<I, O>({
     id: `logKnowledge.${name}`, menuId: LOG_KNOWLEDGE_MODELS_MENU_ID, inputKeys, permission: SPEC_PUBLISH_PERMISSION,
-    requiresScope: false, concurrency, invalidates: conceptReads,
+    requiresScope: false, concurrency, invalidates: conceptReads, invalidatesOnRefusal: conceptRefusalRefresh,
   });
 export const conceptPropose = conceptWrite<ConceptProposeInput, ConceptProposeResult>('conceptPropose', { modelId: true, targetKind: true, target: true, conceptId: true, canonicalLabel: true, description: true, relationKind: true, pairWith: true }, 'none');
 export const conceptConfirm = conceptWrite<ConceptConfirmInput, ConceptReviewResult>('conceptConfirm', { mappingId: true }, 'version');

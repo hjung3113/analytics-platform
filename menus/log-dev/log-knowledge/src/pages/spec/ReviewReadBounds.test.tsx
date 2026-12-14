@@ -63,7 +63,8 @@ it('refuses a computed decision whose target membership exceeds the read ceiling
   const { reads, writes } = mount('&tab=concept', { suggestions: [suggestion], rows: many });
   const card = await screen.findByRole('article', { name: cardName }); const before = reads.length;
   fireEvent.click(within(card).getByRole('button', { name: '같은 개념으로 확정' }));
-  expect(await within(card).findByText(/결과를 확인하지 못했습니다/)).toBeTruthy();
+  expect(await within(card).findByText('최신 상태를 불러오지 못했습니다.')).toBeTruthy();
+  expect(within(card).queryByText(/다른 사람이 먼저 바꿨습니다/)).toBeNull();
   expect(writes).toHaveLength(0);
   expect(targetReads(reads.slice(before)).length).toBeLessThanOrEqual(2 * 2 * 2);
   expect(targetReads(reads.slice(before)).every(r => (r.params as { page: number }).page < 2)).toBe(true);

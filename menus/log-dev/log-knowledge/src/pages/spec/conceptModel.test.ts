@@ -77,8 +77,10 @@ describe('write answers and conflict recovery', () => {
   it('maps each outcome; a conflict keeps the typed reason', () => {
     expect(reviewOutcome({ outcome: 'ok', fieldErrors: [] })).toEqual({ kind: 'done' });
     expect(reviewOutcome({ outcome: 'conflict', fieldErrors: [] })).toMatchObject({ kind: 'conflict', keepReason: true });
-    expect(reviewOutcome({ outcome: 'forbidden', fieldErrors: [] }).kind).toBe('forbidden');
-    expect(reviewOutcome({ outcome: 'unknown', fieldErrors: [] }).kind).toBe('failed');
+    expect(reviewOutcome({ outcome: 'forbidden', fieldErrors: [] })).toMatchObject({ kind: 'refresh', message: { ko: expect.stringContaining('관리자') } });
+    expect(reviewOutcome({ outcome: 'unknown', fieldErrors: [] })).toMatchObject({ kind: 'refresh', message: { ko: expect.stringContaining('결과를 확인하지 못했습니다') } });
+    expect(reviewOutcome({ outcome: 'not_found', fieldErrors: [] })).toMatchObject({ kind: 'refresh', message: { ko: '검토 대상을 찾을 수 없습니다.' } });
+    expect(reviewOutcome({ outcome: 'invalid', fieldErrors: [{ path: ['targetKey'], code: 'not_found' }] })).toMatchObject({ kind: 'refresh', message: { ko: '검토 대상을 찾을 수 없습니다.' } });
     expect(reviewOutcome({ outcome: 'invalid', fieldErrors: [{ path: ['mapping'], code: 'already_rejected' }] })).toMatchObject({ kind: 'invalid', fieldErrors: { mapping: { ko: expect.stringContaining('기각') } } });
   });
   it('after a re-read: retry with the new version, show a decision made meanwhile, or report the row gone', () => {

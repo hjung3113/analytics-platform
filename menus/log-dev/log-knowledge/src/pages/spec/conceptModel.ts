@@ -4,7 +4,7 @@
  * conflict recovery and the field-error texts. No JSX, no hooks.
  */
 import type { ActionResult, FieldError } from '@ap/contracts';
-import { CONCEPT_LIMITS, type ConceptKind, type ConceptMappingRow, type ConceptRelation, type ConceptReviewState, type ConceptSuggestion } from '../../endpoints';
+import { CONCEPT_LIMITS, conceptRefusalRefresh, type ConceptKind, type ConceptMappingRow, type ConceptRelation, type ConceptReviewState, type ConceptSuggestion } from '../../endpoints';
 import { commonMessages, specMessages } from '../../messages';
 
 export type Words = { ko: string; en: string };
@@ -71,16 +71,20 @@ export type ReviewOutcome =
   | { kind: 'done' }
   | { kind: 'conflict'; keepReason: true; message: Words }
   | { kind: 'invalid'; fieldErrors: Record<string, Words> }
-  | { kind: 'forbidden'; message: Words }
+  | { kind: 'refresh'; message: Words }
   | { kind: 'failed'; message: Words };
 /** What the drawer does with a write answer. A conflict keeps the typed reason and asks for a re-read before retrying. */
 export function reviewOutcome(result: Pick<ActionResult<unknown>, 'outcome' | 'fieldErrors'>): ReviewOutcome {
   switch (result.outcome) {
     case 'ok': return { kind: 'done' };
     case 'conflict': return { kind: 'conflict', keepReason: true, message: specMessages.reviewWriteConflict };
-    case 'invalid': return { kind: 'invalid', fieldErrors: conceptFieldErrors(result.fieldErrors) };
-    case 'forbidden': return { kind: 'forbidden', message: specMessages.specWriteDenied };
-    default: return { kind: 'failed', message: specMessages.conceptResultUnknown };
+    case 'invalid': return result.fieldErrors.some(error => conceptRefusalRefresh.codes.some(code => code === error.code))
+      ? { kind: 'refresh', message: specMessages.reviewTargetNotFound }
+      : { kind: 'invalid', fieldErrors: conceptFieldErrors(result.fieldErrors) };
+    case 'forbidden': return { kind: 'refresh', message: specMessages.specWriteDenied };
+    case 'not_found': return { kind: 'refresh', message: specMessages.reviewTargetNotFound };
+    case 'unknown': return { kind: 'refresh', message: specMessages.conceptResultUnknown };
+    case 'error': return { kind: 'failed', message: specMessages.conceptResultUnknown };
   }
 }
 
