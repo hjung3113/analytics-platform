@@ -250,3 +250,71 @@ it.each([
   if (refocus) expect(document.activeElement).toBe(toggle);
   else expect(document.activeElement).toBe(document.body);
 });
+
+it('follows a new Top N selectedId when the previously table-checked row disappears in the same render', async () => {
+  const view = mount({
+    kind: 'topNBar', expanded: true, selectedId: 'a',
+    items: [
+      { id: 'a', label: 'Alpha', value: 30, colorToken: 'chart-series-1' },
+      { id: 'b', label: 'Beta', value: 20, colorToken: 'chart-series-1' },
+    ],
+  });
+  await screen.findByRole('img');
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '선택 Beta' }));
+  expect(summary()).toHaveTextContent('Alpha, Beta · 2개 선택');
+  expect([markWidth(0), markWidth(1)]).toEqual([1.5, 1.5]);
+
+  view.update({
+    kind: 'topNBar', expanded: true, selectedId: 'c',
+    items: [
+      { id: 'a', label: 'Alpha', value: 30, colorToken: 'chart-series-1' },
+      { id: 'c', label: 'Gamma', value: 10, colorToken: 'chart-series-1' },
+    ],
+  });
+  expect(summary()).toHaveTextContent('Gamma · 1개 선택');
+  expect(screen.getByRole('checkbox', { name: '선택 Gamma' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '선택 Alpha' })).not.toBeChecked();
+  expect([markWidth(0), markWidth(1)]).toEqual([0, 1.5]);
+});
+
+it('updates controlled-cell bookkeeping independently when followedKey and controlled selectedCell change together', async () => {
+  const heatCells = [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: 22 }];
+  const view = mount({
+    kind: 'topNBar', expanded: true, selectedId: 'a',
+    items: [
+      { id: 'a', label: 'Alpha', value: 30, colorToken: 'chart-series-1' },
+      { id: 'b', label: 'Beta', value: 20, colorToken: 'chart-series-1' },
+    ],
+  });
+  await screen.findByRole('img');
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '선택 Beta' }));
+  expect(summary()).toHaveTextContent('Alpha, Beta · 2개 선택');
+
+  // Switch from followed Top N to controlled heatmap: both followedKey and controlledToken change together.
+  const heatSpec: ChartSpec = {
+    kind: 'heatmap', xLabels: ['A', 'B'], yLabels: ['Row'], cells: heatCells,
+    selectedCell: { x: 'A', y: 'Row' }, cellActivation: { on: 'click', onActivate: vi.fn() },
+  };
+  view.update(heatSpec);
+  expect(summary()).toHaveTextContent('Row · A · 1칸 선택');
+
+  // Pick B in the heatmap table, then verify same-coordinate selectedCell re-renders keep B (bookkeeping settled).
+  fireEvent.click(screen.getByRole('checkbox', { name: '선택 Row · B' }));
+  expect(summary()).toHaveTextContent('Row · B · 1칸 선택');
+  view.update({ ...heatSpec, selectedCell: { x: 'A', y: 'Row', label: 'Controlled A2' } });
+  expect(summary()).toHaveTextContent('Row · B · 1칸 선택');
+
+  // Switch back to followed Top N: both followedKey and controlledToken change together again.
+  view.update({
+    kind: 'topNBar', expanded: true, selectedId: 'c',
+    items: [
+      { id: 'a', label: 'Alpha', value: 30, colorToken: 'chart-series-1' },
+      { id: 'c', label: 'Gamma', value: 10, colorToken: 'chart-series-1' },
+    ],
+  });
+  expect(summary()).toHaveTextContent('Gamma · 1개 선택');
+  expect(screen.getByRole('checkbox', { name: '선택 Gamma' })).toBeChecked();
+  expect([markWidth(0), markWidth(1)]).toEqual([0, 1.5]);
+});

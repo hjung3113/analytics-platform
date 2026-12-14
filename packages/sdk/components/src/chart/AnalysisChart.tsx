@@ -17,7 +17,7 @@ import { downloadChartCsv } from './analysisChartCsv';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, useImageActionGate, type ChartExportActionsPolicy } from './ChartImageCopyButton';
 import { echartImageBlob } from './chartImageCopy';
 import { safeFileName } from '../table/download';
-import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic } from './analysisChartData';
+import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, type ChartRow } from './analysisChartData';
 import { KindLegend } from './analysisChartKinds';
 import { heatmapMinCanvasHeight, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { HeatmapGridContext, heatmapHoverByDom, heatmapSizeByGrid, isHeatmapSizedByEngine } from './heatmapGridContext';
@@ -45,6 +45,46 @@ import { addsToSelection, useCtrlPrimaryPress, type PointerGesture } from '../se
 /** ECharts series mouse event; `event.event` is the native event. */
 type PlotEvent = { componentType?: string; seriesIndex: number; dataIndex: number; event?: { event?: PointerGesture & { preventDefault?: () => void } } };
 type PendingBrush = { kind: 'idle' | 'invalidated' } | { kind: 'pending'; keys: string[] };
+type TablePick =
+  | { kind: 'none' }
+  | { kind: 'pending' }
+  | { kind: 'tableOnly' }
+  | { kind: 'picked'; key: string };
+
+const TABLE_PICK_NONE: TablePick = { kind: 'none' };
+const TABLE_PICK_PENDING: TablePick = { kind: 'pending' };
+const TABLE_PICK_ONLY: TablePick = { kind: 'tableOnly' };
+
+function isTablePickActive(pick: TablePick, onlySelected: ChartRow | undefined, canPrefer: boolean): boolean {
+  if (!canPrefer || !onlySelected) return false;
+  switch (pick.kind) {
+    case 'none':
+    case 'tableOnly':
+      return false;
+    case 'pending':
+      return onlySelected.value !== null;
+    case 'picked':
+      return onlySelected.key === pick.key;
+  }
+}
+
+function nextTablePick(pick: TablePick, onlySelected: ChartRow | undefined, canPrefer: boolean, hasSelection: boolean): TablePick {
+  if (!canPrefer) return TABLE_PICK_NONE;
+  switch (pick.kind) {
+    case 'none':
+    case 'tableOnly':
+      return pick;
+    case 'pending':
+      if (onlySelected && onlySelected.value !== null) return { kind: 'picked', key: onlySelected.key };
+      return hasSelection ? TABLE_PICK_ONLY : TABLE_PICK_NONE;
+    case 'picked':
+      return onlySelected?.key === pick.key ? pick : TABLE_PICK_NONE;
+  }
+}
+
+function sameTablePick(a: TablePick, b: TablePick): boolean {
+  return a.kind === b.kind && (a.kind !== 'picked' || b.kind !== 'picked' || a.key === b.key);
+}
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
@@ -251,7 +291,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const selectionEnabled = spec.kind !== 'histogram' || followedKey !== undefined;
   const unfollowed: string[] | null = followedKey === undefined ? [] : null;
   const [selected, setSelected] = useState<string[] | null>(unfollowed);
-  const [selectionFromTable, setSelectionFromTable] = useState(false);
+  const [tablePick, setTablePick] = useState<TablePick>(TABLE_PICK_NONE);
   const [previousFollowed, setPreviousFollowed] = useState(followedKey);
   const controlledCell = spec.kind === 'heatmap' && p.markSelection?.keys === undefined ? spec.selectedCell : undefined;
   const controlledCellSupplied = controlledCell !== undefined;
@@ -357,29 +397,27 @@ export function AnalysisChart(p: AnalysisChartProps) {
     return drawn ? [followedKey] : [];
   }, [previousContext, contextKey, bound, boundKeys, singleSelect, selected, followedKey, keySet, markKeys, extended, empty, spec.kind]);
   const activeSet = useMemo(() => new Set(active), [active]);
-  if (previousContext !== contextKey) {
-    setPreviousContext(contextKey);
-    setPreviousControlled(controlledToken);
-    setSelected(unfollowed);
-    setSelectionFromTable(false);
-  } else {
-    if (previousFollowed !== followedKey) setSelected(unfollowed);
-    const controlledChanged = previousControlled !== controlledToken;
-    const releaseTableSelection = controlledChanged && selectionFromTable;
-    if (controlledChanged) setPreviousControlled(controlledToken);
-    if (releaseTableSelection) {
-      setSelected(unfollowed);
-      setSelectionFromTable(false);
-    } else if (!bound && selected !== null && active.length !== selected.length) {
-      setSelected(active);
-      setSelectionFromTable(false);
-    }
-  }
-  if (previousFollowed !== followedKey) setPreviousFollowed(followedKey);
   const selectedRows = useMemo(() => rows.filter(row => activeSet.has(row.key)), [rows, activeSet]);
-  const controlledRow = controlledKey === null ? undefined : rows.find(row => row.key === controlledKey);
   const onlySelected = selectedRows.length === 1 ? selectedRows[0] : undefined;
-  const useTableSelection = canPreferTableSelection && selectionFromTable && onlySelected !== undefined && onlySelected.value !== null;
+  const contextChanged = previousContext !== contextKey;
+  const followedChanged = previousFollowed !== followedKey;
+  const controlledChanged = previousControlled !== controlledToken;
+  if (contextChanged) setPreviousContext(contextKey);
+  if (followedChanged) setPreviousFollowed(followedKey);
+  if (controlledChanged) setPreviousControlled(controlledToken);
+  const releaseTableSelection = controlledChanged && tablePick.kind !== 'none';
+  if (contextChanged || followedChanged || releaseTableSelection) {
+    setSelected(unfollowed);
+    setTablePick(TABLE_PICK_NONE);
+  } else if (!bound && selected !== null && active.length !== selected.length) {
+    setSelected(active);
+    setTablePick(TABLE_PICK_NONE);
+  } else {
+    const nextPick = nextTablePick(tablePick, onlySelected, canPreferTableSelection, active.length > 0);
+    if (!sameTablePick(tablePick, nextPick)) setTablePick(nextPick);
+  }
+  const controlledRow = controlledKey === null ? undefined : rows.find(row => row.key === controlledKey);
+  const useTableSelection = isTablePickActive(tablePick, onlySelected, canPreferTableSelection);
   const controlledActionRow = useTableSelection ? onlySelected : controlledRow;
   const effectiveControlledKey = controlledActionRow?.key ?? null;
   const isOutlinedKey = useCallback(
@@ -402,12 +440,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const reset = () => {
     invalidateBrush();
     changeSelection(() => []);
-    setSelectionFromTable(false);
+    setTablePick(TABLE_PICK_NONE);
     if (brushable) clearBrush(chart.current, { silent: bound });
     if (spec.kind === 'donut') spec.onSelectedChange?.(null);
   };
   const toggle = (key: string, source: 'plot' | 'table', commit?: NonNullable<AnalysisChartProps['markSelection']>['onChange']) => {
-    if (spec.kind === 'heatmap') setSelectionFromTable(source === 'table' && canPreferTableSelection);
+    if (spec.kind === 'heatmap') setTablePick(source === 'table' && canPreferTableSelection ? TABLE_PICK_PENDING : TABLE_PICK_NONE);
     if (spec.kind === 'donut') {
       const next = activeSet.has(key) ? [] : [key];
       changeSelection(() => next);
@@ -863,7 +901,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
             }
             const next = pending.kind === 'pending' ? pending.keys.filter(key => markKeys.has(key)) : [];
             const nextSet = new Set(next);
-            if (spec.kind === 'heatmap') setSelectionFromTable(false);
+            if (spec.kind === 'heatmap') setTablePick(TABLE_PICK_NONE);
             changeSelection(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
           },
         }} /></HeatmapGridContext.Provider>

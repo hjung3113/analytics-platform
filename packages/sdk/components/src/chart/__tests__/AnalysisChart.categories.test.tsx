@@ -484,3 +484,83 @@ it('keeps a canvas-clicked cell checked in the table view when selectedCell upda
   await user.click(screen.getByRole('button', { name: '표로 보기' }));
   expect(screen.getByRole('checkbox', { name: '선택 Row · C' })).toBeChecked();
 });
+
+it('keeps a table-picked cell through numeric-to-null-to-numeric refreshes and derives execute availability from the current cell', async () => {
+  const user = userEvent.setup();
+  const onActivate = vi.fn();
+  const onCellClick = vi.fn();
+  const makeSpec = (bCell: HeatmapSpec['cells'][number]): HeatmapSpec => ({
+    ...heat,
+    nullLabel: '보류',
+    cells: [{ x: 'A', y: 'Row', value: 15 }, bCell],
+    selectedCell: { x: 'A', y: 'Row' },
+    cellActivation: { on: 'click', onActivate },
+    onCellClick,
+  });
+  const view = mount(makeSpec({ x: 'B', y: 'Row', value: 22 }));
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+  const activate = within(summary).getByRole('button', { name: '선택 지점 실행' });
+  const details = within(summary).getByRole('button', { name: '상세' });
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · B' }));
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+  expect(activate).toBeEnabled();
+  await user.click(activate);
+  expect(onActivate).toHaveBeenLastCalledWith('B', 'Row');
+
+  // Numeric -> null: B stays checked, outlined, summarized and targeted; execute follows current cell (enabled when actionable).
+  view.update(makeSpec({ x: 'B', y: 'Row', value: null }));
+  expect(screen.getByRole('checkbox', { name: '선택 Row · B · 보류' })).toBeChecked();
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 보류 · 1칸 선택');
+  expect(activate).toBeEnabled();
+  expect(details).toBeEnabled();
+  await user.click(activate);
+  expect(onActivate).toHaveBeenLastCalledWith('B', 'Row');
+  await user.click(details);
+  expect(onCellClick).toHaveBeenLastCalledWith('B', 'Row');
+
+  // Null with actionable: false disables execute and Details while keeping outline and summary on B.
+  view.update(makeSpec({ x: 'B', y: 'Row', value: null, actionable: false }));
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 보류 · 1칸 선택');
+  expect(activate).toBeDisabled();
+  expect(details).toBeDisabled();
+
+  // Null -> numeric: nothing moves; B stays active and execute returns.
+  view.update(makeSpec({ x: 'B', y: 'Row', value: 30 }));
+  expect(screen.getByRole('checkbox', { name: '선택 Row · B' })).toBeChecked();
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+  expect(activate).toBeEnabled();
+  await user.click(activate);
+  expect(onActivate).toHaveBeenLastCalledWith('B', 'Row');
+});
+
+it('keeps the controlled cell when an initially checked unknown cell later receives a numeric value', async () => {
+  const user = userEvent.setup();
+  const makeSpec = (bValue: number | null): HeatmapSpec => ({
+    ...heat,
+    nullLabel: '보류',
+    cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: bValue }],
+    selectedCell: { x: 'A', y: 'Row' },
+    cellActivation: { on: 'click', onActivate: vi.fn() },
+  });
+  const view = mount(makeSpec(null));
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · B · 보류' }));
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · A · 1칸 선택');
+
+  view.update(makeSpec(22));
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · A · 1칸 선택');
+});
