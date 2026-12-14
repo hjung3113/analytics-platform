@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { AlertTriangle, Inbox, Lock } from 'lucide-react';
+import { AlertTriangle, Ban, Inbox } from 'lucide-react';
 import { StateMessage } from '@ap/components';
 import { Button } from '@ap/ui';
 import { guidedPage } from '../guidance';
@@ -27,7 +27,7 @@ type Story = StoryObj<typeof meta>;
 export const NoResult: Story = {};
 
 /** 권한 없음(warning). */
-export const Forbidden: Story = { args: { tone: 'warning', icon: <Lock className="size-4" aria-hidden />, title: '이 공정을 볼 권한이 없습니다', body: '관리자에게 식각 공정 조회 권한을 요청하세요.' } };
+export const Forbidden: Story = { args: { tone: 'warning', icon: <Ban className="size-4" aria-hidden />, title: '이 공정을 볼 권한이 없습니다', body: '권한이 필요하면 관리자에게 요청하세요.' } };
 
 /** 서버 오류(danger): 재시도 동작과 접힌 기술 정보. */
 export const ServerError: Story = {

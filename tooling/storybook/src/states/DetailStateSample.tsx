@@ -1,5 +1,5 @@
 import { useState, type ComponentProps, type ReactNode } from 'react';
-import { CircleAlert } from 'lucide-react';
+import { Ban, CircleAlert, SearchX } from 'lucide-react';
 import { DetailDrawer, DetailRegions, PlatformPage, StateMessage } from '@ap/components';
 import {
   Button, DetailPanelSectionNav, DetailPanelSlotProvider, Input,
@@ -12,7 +12,9 @@ type Tabs = NonNullable<ComponentProps<typeof DetailDrawer>['tabs']>;
 type Regions = NonNullable<ComponentProps<typeof DetailRegions>['regions']>;
 type RegionSample = Extract<DetailSample, { kind: 'regions' }>;
 type ReadingSample = Extract<DetailSample, { kind: 'reading' }>;
+type SingleRegionSample = Extract<DetailSample, { kind: 'single-region' }>;
 type Answer = 'initial' | 'ready' | 'held' | 'fresh' | 'short' | 'failed';
+type SingleRegionResult = 'ready' | 'reading' | 'missing' | 'denied';
 
 const RECORD = '증착 설비';
 const ID = 'EQ1042';
@@ -26,17 +28,24 @@ const REACH: Record<DetailReadingState, readonly Answer[]> = {
 function SlotHost() {
   const slot = useDetailPanelSlotHost();
   return <aside ref={slot.ref} aria-label="상세 패널" data-detail-example-slot
-    className={`ml-auto h-full max-w-full border-l border-border-subtle bg-surface-detail ${slot.expanded ? 'w-full' : 'w-detail-panel'}`} />;
+    className={`ml-auto h-full max-w-full shrink-0 border-l border-border-subtle bg-surface-detail ${slot.expanded ? 'w-full' : 'w-detail-panel'}`} />;
 }
 
-function DrawerFrame({ children, wide }: { children: ReactNode; wide: boolean }) {
+function DrawerFrame({ children, wide, withPage }: { children: ReactNode; wide: boolean; withPage?: true }) {
   const [expanded, setExpanded] = useState(wide);
   return <DetailPanelSlotProvider expanded={expanded} onExpandedChange={setExpanded}>
-    <div className="h-[32rem] bg-surface-canvas">
+    <div className={`h-[32rem] bg-surface-canvas${withPage ? ' flex' : ''}`}>
       {children}
       <SlotHost />
     </div>
   </DetailPanelSlotProvider>;
+}
+
+function PageFrame({ children, wide, fillAvailable }: { children: ReactNode; wide: boolean; fillAvailable?: boolean }) {
+  const width = wide ? 'w-full' : 'w-detail-panel';
+  return <div data-detail-example-page-scroll className={`h-[32rem] max-w-full overflow-auto bg-surface-canvas ${fillAvailable ? 'min-w-0 flex-1' : width}`}>
+    <PlatformPage title={RECORD}>{children}</PlatformPage>
+  </div>;
 }
 
 function DrawerTabs({ mode }: { mode: Extract<DetailSample, { kind: 'tabs' }>['mode'] }) {
@@ -62,32 +71,41 @@ function LongList({ label, count }: { label: string; count: number }) {
   ))}</ol>;
 }
 
+function AnswerBody({ count, draft, fresh }: { count: number; draft?: boolean; fresh?: boolean }) {
+  return <div data-anchor="body">
+    <h3 className="t-section-title">{fresh ? '갱신된 설비 정보' : '설비 정보'}</h3>
+    {draft && <div className="space-y-2">
+      <Input aria-label="작성 중인 메모" defaultValue="점검 메모" />
+      <Popover><PopoverTrigger asChild><Button variant="secondary">검토 선택지</Button></PopoverTrigger>
+        <PopoverContent>다음 점검에 포함</PopoverContent>
+      </Popover>
+    </div>}
+    <LongList label="운전 기록" count={count} />
+  </div>;
+}
+
 function regionContents({ short, draft, fresh }: { short: boolean; draft: boolean; fresh: boolean }): Regions {
   const count = short ? SHORT_ROWS : LONG_ROWS;
   return {
-    body: <div data-anchor="body">
-      <h3 className="t-section-title">{fresh ? '갱신된 설비 정보' : '설비 정보'}</h3>
-      {draft && <div className="space-y-2">
-        <Input aria-label="작성 중인 메모" defaultValue="점검 메모" />
-        <Popover><PopoverTrigger asChild><Button variant="secondary">검토 선택지</Button></PopoverTrigger>
-          <PopoverContent>다음 점검에 포함</PopoverContent>
-        </Popover>
-      </div>}
-      <LongList label="운전 기록" count={count} />
-    </div>,
+    body: <AnswerBody count={count} draft={draft} fresh={fresh} />,
     properties: <div data-anchor="properties"><h3 className="t-section-title">설비 속성</h3><LongList label="속성" count={count} /></div>,
     activity: <div data-anchor="activity"><h3 className="t-section-title">점검 이력</h3><LongList label="점검" count={count} /></div>,
   };
 }
 
+function FixtureDrawer({ tabs, chrome }: { tabs: Tabs; chrome?: boolean }) {
+  const [open, setOpen] = useState(true);
+  return open && <DetailDrawer id={ID} title={RECORD} tabs={tabs} onClose={() => setOpen(false)} focusOnOpen={false}
+    fullPageHref={chrome ? '/equipment/EQ1042' : undefined} copyPage={chrome ? {} : null}
+    headerActions={chrome && <Button size="sm" variant="ghost">점검 보기</Button>}
+    footer={chrome ? <div className="flex justify-between"><Button variant="secondary">취소</Button><Button>저장</Button></div> : undefined} />;
+}
+
 function DetailSurface({ surface, wide, regions, navigation, chrome }: {
   surface: 'page' | 'drawer'; wide: boolean; regions: Regions; navigation?: boolean; chrome?: boolean;
 }) {
-  const [open, setOpen] = useState(true);
   if (surface === 'page') {
-    return <div data-detail-example-page-scroll className={`h-[32rem] max-w-full overflow-auto bg-surface-canvas ${wide ? 'w-full' : 'w-detail-panel'}`}>
-      <PlatformPage title={RECORD}><DetailRegions regions={regions} /></PlatformPage>
-    </div>;
+    return <PageFrame wide={wide}><DetailRegions regions={regions} /></PageFrame>;
   }
 
   const tabs: Tabs = [{ id: 'detail', label: '상세', regions: {
@@ -95,10 +113,7 @@ function DetailSurface({ surface, wide, regions, navigation, chrome }: {
     navigation: navigation ? scrollRef => <DetailPanelSectionNav scrollRef={scrollRef} sections={NAVIGATION} /> : undefined,
   } }];
   return <DrawerFrame wide={wide}>
-    {open && <DetailDrawer id={ID} title={RECORD} tabs={tabs} onClose={() => setOpen(false)} focusOnOpen={false}
-      fullPageHref={chrome ? '/equipment/EQ1042' : undefined} copyPage={chrome ? {} : null}
-      headerActions={chrome && <Button size="sm" variant="ghost">점검 보기</Button>}
-      footer={chrome ? <div className="flex justify-between"><Button variant="secondary">취소</Button><Button>저장</Button></div> : undefined} />}
+    <FixtureDrawer tabs={tabs} chrome={chrome} />
   </DrawerFrame>;
 }
 
@@ -137,10 +152,52 @@ function ReadingExample({ sample }: { sample: ReadingSample }) {
   </>;
 }
 
+function SingleRegionExample({ sample }: { sample: SingleRegionSample }) {
+  const [result, setResult] = useState<SingleRegionResult>('ready');
+  const terminalExample = sample.mode === 'terminal';
+  const withDrawer = sample.mode === 'docked-drawer';
+  const steps: readonly SingleRegionResult[] = terminalExample ? ['reading', 'missing'] : ['reading'];
+  const reach = useSampleReach(steps, async next => setResult(next));
+  const reading = result === 'reading';
+  const terminal = result === 'missing' || result === 'denied';
+  let answer: ReactNode;
+  switch (result) {
+    case 'missing':
+      answer = <StateMessage icon={<SearchX className="size-4" aria-hidden />} title="설비를 찾을 수 없습니다" />;
+      break;
+    case 'denied':
+      answer = <StateMessage tone="warning" icon={<Ban className="size-4" aria-hidden />} title="설비 정보를 볼 권한이 없습니다"
+        body="권한이 필요하면 관리자에게 요청하세요." />;
+      break;
+    case 'reading':
+    case 'ready':
+      answer = withDrawer
+        ? <><p>설비 가동 중</p><FixtureDrawer chrome tabs={[{ id: 'detail', label: '상세', content: <AnswerBody count={LONG_ROWS} draft /> }]} /></>
+        : <AnswerBody count={LONG_ROWS} draft />;
+  }
+  const page = <PageFrame wide fillAvailable={withDrawer}>
+    <DetailRegions identity={ID} reading={reading} terminal={terminal} standIn={<p>설비 정보 읽는 중</p>}>
+      {answer}
+    </DetailRegions>
+  </PageFrame>;
+  return <>
+    <div className="mb-2 flex flex-wrap gap-2" data-detail-reading-controls data-reach={reach.status}>
+      <Button variant="secondary" disabled={result !== 'ready'} onClick={() => setResult('reading')}>다시 읽기</Button>
+      {terminalExample ? <>
+        <Button variant="secondary" disabled={!reading} onClick={() => setResult('missing')}>대상 없음 표시</Button>
+        <Button variant="secondary" disabled={!reading} onClick={() => setResult('denied')}>권한 없음 표시</Button>
+        <Button variant="secondary" disabled={!terminal} onClick={() => setResult('ready')}>예시 답 열기</Button>
+      </> : <Button variant="secondary" disabled={!reading} onClick={() => setResult('ready')}>이전 답 표시</Button>}
+    </div>
+    {withDrawer ? <DrawerFrame wide={false} withPage>{page}</DrawerFrame> : page}
+  </>;
+}
+
 export function DetailStateSample({ sample }: { sample: DetailSample }) {
   return <div data-detail-example>
     {sample.kind === 'tabs' && <DrawerTabs mode={sample.mode} />}
     {sample.kind === 'regions' && <RegionExample sample={sample} />}
     {sample.kind === 'reading' && <ReadingExample sample={sample} />}
+    {sample.kind === 'single-region' && <SingleRegionExample sample={sample} />}
   </div>;
 }
