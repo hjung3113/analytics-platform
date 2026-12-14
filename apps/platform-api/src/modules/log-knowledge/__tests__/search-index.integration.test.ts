@@ -15,6 +15,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { pauseAutovacuum } from '../../../test-support/pause-autovacuum.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { MAX_ATTEMPTS } from '../domain/search-normalize.js';
 import { SEARCH_ANALYZED_TABLES, analyzeSearchTables } from '../repositories/search-analyze.js';
@@ -111,10 +112,13 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     }
   }
 
+  let resumeAutovacuum: () => Promise<void>;
+
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     dbHandle = createDb(APP_URL);
     migrate = createDb(MIGRATE_URL);
+    resumeAutovacuum = await pauseAutovacuum(migrate.pool, SEARCH_ANALYZED_TABLES);
     app = await buildServer({ config: loadConfig(), dbHandle });
     await app.ready();
     for (const id of workspaces) await sql('insert into core.workspaces (id, name) values ($1, $2)', [id, `${TAG}-${id.slice(0, 4)}`]);
@@ -142,6 +146,7 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
   });
 
   afterAll(async () => {
+    await resumeAutovacuum();
     for (const w of [...workspaces, WORKSPACE_ID]) {
       await sql('delete from knowledge.search_outbox where item_id = any($1) or workspace_id = $2', [mainItems, w]).catch(() => undefined);
     }

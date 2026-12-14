@@ -14,6 +14,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { pauseAutovacuum } from '../../../test-support/pause-autovacuum.js';
 import { toCodeKey } from '../domain/code-key.js';
 import type { ImportApplyHooks } from '../import-apply-service.js';
 import { SEARCH_ANALYZED_TABLES } from '../repositories/search-analyze.js';
@@ -935,6 +936,12 @@ describe.skipIf(!runIntegration)('catalog import resolve and apply (#1195 b)', (
   });
 
   describe('post-bulk ANALYZE (#3441)', () => {
+    let resumeAutovacuum: () => Promise<void>;
+    beforeAll(async () => {
+      resumeAutovacuum = await pauseAutovacuum(migrate.pool, SEARCH_ANALYZED_TABLES);
+    });
+    afterAll(() => resumeAutovacuum());
+
     it('refreshes last_analyze on the knowledge search tables after an import apply commits', async () => {
       await seedVendor('AN-V', 'Analyze Vendor');
       const count = 6;
