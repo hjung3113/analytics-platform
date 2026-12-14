@@ -25,12 +25,13 @@ export const recordsEndpoint = read<PagedRead, RecordsPage>('records', { sampleS
 export const windowEndpoint = read<{ sourceOwner: string; fileRef: string; line: number; before: number; after: number; roundId?: string }, WindowPage>('window', { sourceOwner: true, fileRef: true, line: true, before: true, after: true, roundId: true });
 export const parsedEndpoint = read<{ sourceOwner: string; fileRef: string; line: number }, ParsedLine>('parsed', { sourceOwner: true, fileRef: true, line: true });
 export const periodsEndpoint = read<PagedRead, PeriodsPage>('periods', { sampleSet: true, query: true, cursor: true, limit: true });
-export type HandoffCheck = { state: 'ok' | 'source_forbidden' | 'source_unavailable'; refs: { fileRef: string; line: number; status: 'ok' | 'hash_mismatch' | 'unresolved' }[] };
+export type HandoffCheck = { state: 'ok' | 'source_forbidden' | 'source_unavailable'; refs: { fileRef: string; line: number; status: 'ok' | 'hash_mismatch' | 'unresolved' }[]; roundModel?: RoundDraftModel | null };
 export type HandoffDraft = { draftId: string; title: string; ownerLabel: string; status: string; evidenceCount: number; version: string; updatedAt: string };
 export type HandoffModel = { id: string; code: string; name: string; vendorName: string; active: boolean };
+export type RoundDraftModel = Pick<HandoffModel, 'id' | 'code' | 'name'>;
 export type HandoffSoftware = { id: string; versionLabel: string; name: string; active: boolean };
 const handoffRead = <P, T>(name: string, paramKeys: Record<keyof P & string, true>) => defineEndpoint<P, T>({ id: `logExplorer.${name}`, menuId: 'log-explorer', paramKeys, permission: HANDOFF_PERMISSION, requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false });
-export const handoffCheckEndpoint = handoffRead<{ investigationId: string }, HandoffCheck | null>('handoffCheck', { investigationId: true });
+export const handoffCheckEndpoint = handoffRead<{ investigationId: string; ref?: Pick<EvidenceRef, 'fileRef' | 'line'> }, HandoffCheck | null>('handoffCheck', { investigationId: true, ref: true });
 export const handoffDraftsEndpoint = handoffRead<Record<string, never>, { rows: HandoffDraft[] }>('handoffDrafts', {});
 export const handoffModelsEndpoint = handoffRead<{ q: string | null; page: number; pageSize: number }, { rows: HandoffModel[]; total: number }>('handoffModels', { q: true, page: true, pageSize: true });
 export const handoffSoftwareEndpoint = handoffRead<{ modelId: string }, HandoffSoftware[]>('handoffSoftware', { modelId: true });

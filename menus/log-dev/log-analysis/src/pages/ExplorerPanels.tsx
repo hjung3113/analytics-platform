@@ -5,7 +5,7 @@ import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useUnsa
 import { DetailDrawer, OutcomeView, StateMessage } from '@ap/components';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Skeleton, Textarea } from '@ap/ui';
 import { usePageKeys } from './pageKeys';
-import { evidenceAdd, evidenceHandoff, evidenceRemove, investigationCreate, investigationDetailEndpoint, investigationsEndpoint, parsedEndpoint, windowEndpoint, type HandoffResult, type Investigation, type InvestigationSummary, type SampleSet, type SourceAnswer, type SourceState } from '../endpoints';
+import { evidenceAdd, evidenceHandoff, evidenceRemove, investigationCreate, investigationDetailEndpoint, investigationsEndpoint, parsedEndpoint, windowEndpoint, type EvidenceRef, type HandoffResult, type Investigation, type InvestigationSummary, type SampleSet, type SourceAnswer, type SourceState } from '../endpoints';
 import { evidenceFor, exportRange, sourceReadable } from './explorerModel';
 import { KnowledgeHandoffDialog, knowledgeHandoffBlock } from './KnowledgeHandoffDialog';
 import { useSourceRead } from './useSourceRead';
@@ -18,6 +18,7 @@ const SAMPLE_FILE_REF_MAX_LENGTH = 1024;
 const SAMPLE_LINE_OFFSET = 1;
 const INVESTIGATION_LIST_PAGE_SIZE = 200;
 const RECENT_SOURCE_LIMIT = 5;
+const EVIDENCE_BASKET_LIMIT = 100;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SOURCE_REASON_KEYS: Record<string, ExplorerMessageKey> = {
   source_not_connected: 'sourceReasonNotConnected',
@@ -90,7 +91,7 @@ function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFo
   </AlertDialogContent></AlertDialog>;
 }
 export function BasketDrawer({ investigation, onClose, onVersion }: { investigation: Investigation; onClose: () => void; onVersion: (version: string) => void }) {
-  const { setPage } = usePlatform();
+  const { can, setPage } = usePlatform();
   const t = useMessages(EXPLORER_MESSAGES);
   const keys = usePageKeys();
   const remove = useMenuAction(evidenceRemove);
@@ -99,14 +100,14 @@ export function BasketDrawer({ investigation, onClose, onVersion }: { investigat
   const [knowledge, setKnowledge] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const block = roundHandoffBlock(investigation);
-  const knowledgeBlock = knowledgeHandoffBlock(investigation);
+  const knowledgeBlock = can(evidenceHandoff.permission) ? knowledgeHandoffBlock(investigation) : 'handoffNoPermission';
   return <DetailDrawer title={t('basketTitle')} subtitle={t('basketSubtitle', { count: investigation.evidence.length })} onClose={onClose} tabs={[{ id: 'basket', label: t('evidenceLocation'), content: <div className="flex flex-col gap-4 break-keep text-sm">
     <p className="text-xs text-text-secondary">{t('handoffConfirmNotice')}</p>
     <DropdownMenu><DropdownMenuTrigger asChild><Button ref={trigger} variant="secondary" size="toolbar">{t('handoffButton')}</Button></DropdownMenuTrigger><DropdownMenuContent align="start" side="bottom" className="min-w-64"><DropdownMenuGroup>
       <DropdownMenuItem disabled={block !== null} onSelect={() => setRound(true)}>{block ? t('handoffRoundBlocked', { reason: t(block) }) : t('handoffRound')}</DropdownMenuItem><DropdownMenuItem disabled={knowledgeBlock !== null} onSelect={() => setKnowledge(true)}>{knowledgeBlock ? t('handoffKnowledgeBlocked', { reason: t(knowledgeBlock) }) : t('handoffKnowledge')}</DropdownMenuItem><DropdownMenuItem disabled>{t('handoffDefectUnavailable')}</DropdownMenuItem>
     </DropdownMenuGroup></DropdownMenuContent></DropdownMenu>
     {round && <RoundHandoffDialog investigation={investigation} onOpenChange={open => { if (!open) setRound(false); }} onDone={message => { setRound(false); setNotice(message); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />}
-    {knowledge && <KnowledgeHandoffDialog investigation={investigation} onClose={() => setKnowledge(false)} onDone={message => { setKnowledge(false); setNotice(message); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />}
+    {knowledge && knowledgeBlock === null && <KnowledgeHandoffDialog investigation={investigation} onClose={() => setKnowledge(false)} onDone={message => { setKnowledge(false); setNotice(message); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />}
     {investigation.evidence.length === 0 && <p className="text-text-secondary">{t('basketEmpty')}</p>}
     {investigation.evidence.map(({ ref, state }) => <div key={`${ref.fileRef}:${ref.line}`} className="flex items-start gap-2">
       <div className="min-w-0 flex-1"><Button variant="link" size="sm" disabled={state.code === 'no_access'} onClick={() => { const file = investigation.sampleSet?.files.find(f => f.fileRef === ref.fileRef); if (file) setPage({ [keys.focus]: `${file.order}:${ref.line}`, [keys.drawer]: 'record' }); }}>{ref.fileRef}:{ref.line}</Button>
@@ -215,13 +216,19 @@ export function RoundStartButton({ action, location, focus }: { action: RoundSta
   </div>;
 }
 
+type LineDraft = { kind: 'held' | 'added'; version: string; evidence: Investigation['evidence'][number] };
+
 export function RecordDrawer({ investigation, set, selection, blocked, embedded = false, roundStart, onDenied, onClose, onVersion }: { onVersion?: (version: string) => void; blocked: boolean; embedded?: boolean; roundStart?: RoundStartController; onDenied: () => void; investigation: Investigation; set: SampleSet; selection: { fileRef: string; line: number }; onClose: () => void }) {
   const t = useMessages(EXPLORER_MESSAGES);
+  const { can } = usePlatform();
+  const uid = useId();
   const location = { fileRef: selection.fileRef, line: selection.line }; // the read contracts reject unknown keys such as fileOrder
   const windowRead = useSourceRead(windowEndpoint, { sourceOwner: set.sourceOwner, ...location, before: 3, after: 3, ...(investigation.roundId ? { roundId: investigation.roundId } : {}) });
   const parsedRead = useSourceRead(parsedEndpoint, { sourceOwner: set.sourceOwner, ...location });
   const add = useMenuAction(evidenceAdd);
+  const remove = useMenuAction(evidenceRemove);
   const [notice, setNotice] = useState<MessageRef | null>(null);
+  const [draft, setDraft] = useState<LineDraft | null>(null);
   const windowOutcome = windowRead.cancelled ? null : windowRead.response;
   const parsedOutcome = parsedRead.cancelled ? null : parsedRead.response;
   const windowData = windowOutcome?.outcome === 'ok' ? windowOutcome.data : null;
@@ -232,14 +239,61 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   useEffect(() => { if (denied) onDenied(); }, [denied, onDenied]);
   const row = !denied && windowData && sourceReadable(windowData.state) ? windowData.rows.find(r => r.fileRef === selection.fileRef && r.line === selection.line) : null;
   const ref = evidenceFor(set, selection);
-  const already = investigation.evidence.some(e => e.ref.fileRef === selection.fileRef && e.ref.line === selection.line);
-  const writable = investigation.canInvestigate && investigation.status === 'open' && !!row && !!ref && !already && investigation.evidence.length < 100;
+  const held = investigation.evidence.find(e => e.ref.fileRef === selection.fileRef && e.ref.line === selection.line);
+  const full = investigation.evidence.length >= EVIDENCE_BASKET_LIMIT;
+  const writable = investigation.canInvestigate && investigation.status === 'open' && !!row && !!ref && !held && !full;
+  let writeBlock: ExplorerMessageKey | null = null;
+  if (investigation.status !== 'open') writeBlock = 'handoffOnlyOpen';
+  else if (!can(evidenceHandoff.permission) || !investigation.handoff?.knowledgeDraft || (!held && (!can(evidenceAdd.permission) || !investigation.canInvestigate))) writeBlock = 'writeLineUnavailable';
+  else if (denied || held?.state.code === 'no_access') writeBlock = 'writeLineSourceUnavailable';
+  else if (windowRead.loading || parsedRead.loading) writeBlock = 'loadingSource';
+  else if (!row || !ref) writeBlock = 'writeLineSourceUnavailable';
+  else if (!held && full) writeBlock = 'writeLineBasketFull';
+
+  async function addLine(evidence: EvidenceRef, options: { openDraft: boolean }) {
+    setNotice(null);
+    try {
+      const result = await add.run({ id: investigation.id, ref: evidence }, { expectedVersion: investigation.version });
+      if (result.outcome === 'ok' && result.version) {
+        onVersion?.(result.version);
+        if (options.openDraft) setDraft({ kind: 'added', version: result.version, evidence: { ref: evidence, state: { code: 'available' }, sourceAccess: 'unchecked' } });
+        else setNotice(msg('evidenceAddedNotice'));
+        return;
+      }
+      let key: ExplorerMessageKey = 'evidenceAddFailed';
+      if (result.outcome === 'conflict') key = 'investigationConflict';
+      if (result.outcome === 'unknown') key = 'evidenceAddUnknown';
+      setNotice(msg(key));
+    } catch {
+      setNotice(msg('evidenceAddFailed'));
+    }
+  }
+  function startDraft() {
+    if (writeBlock || !ref || add.pending || draft) return;
+    setNotice(null);
+    if (held) setDraft({ kind: 'held', version: investigation.version, evidence: held });
+    else void addLine(ref, { openDraft: true });
+  }
+  function cancelDraft() {
+    if (!draft || remove.pending) return;
+    if (draft.kind === 'held') { setDraft(null); return; }
+    const { fileRef, line } = draft.evidence.ref;
+    // Keep the add receipt's version: a newer location at the same file and line may belong to another action.
+    void remove.run({ id: investigation.id, ref: { fileRef, line } }, { expectedVersion: draft.version }).then(result => {
+      if (result.outcome === 'ok' && result.version) onVersion?.(result.version);
+      setNotice(msg(result.outcome === 'ok' ? 'evidenceRemoved' : 'writeLineCancelRetained'));
+      setDraft(null);
+    }).catch(() => { setNotice(msg('writeLineCancelRetained')); setDraft(null); });
+  }
   const selectedFile = set.files.find(item => item.fileRef === selection.fileRef);
   const startFocus = selectedFile ? String(selectedFile.order) + ':' + selection.line : undefined;
   return <DetailDrawer id={`${selection.fileRef}:${selection.line}`} title={t('recordDetailTitle')} onClose={onClose} tabs={[{ id: 'record', label: t('recordDetailTitle'), content: <div className="flex flex-col gap-5 break-keep text-xs">
     <section className="flex flex-col gap-2"><h3 className="text-xs font-semibold text-text-secondary">{t('evidenceLocation')}</h3><p className="t-mono break-all">{selection.fileRef}:{selection.line}</p><p className="text-text-secondary">{t('fileHash')}</p><p className="t-mono break-all">{ref?.fileSha256}</p>
       {embedded && roundStart && <RoundStartButton action={roundStart} location="drawer" focus={startFocus} />}
-      {!embedded && <><Button variant="secondary" size="toolbar" disabled={!writable || add.pending} onClick={() => { if (!ref) return; void add.run({ id: investigation.id, ref }, { expectedVersion: investigation.version }).then(r => { if (r.outcome === 'ok' && r.version) onVersion?.(r.version); setNotice(msg(r.outcome === 'ok' ? 'evidenceAddedNotice' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'evidenceAddUnknown' : 'evidenceAddFailed')); }).catch(() => undefined); }}>{already ? t('evidenceAddedLabel') : t('addEvidenceButton')}</Button>
+      {!embedded && <><Button variant="secondary" size="toolbar" disabled={!writable || add.pending || !!draft} onClick={() => { if (ref) void addLine(ref, { openDraft: false }); }}>{held ? t('evidenceAddedLabel') : t('addEvidenceButton')}</Button>
+      <Button variant="secondary" size="toolbar" disabled={writeBlock !== null || add.pending || !!draft} aria-describedby={writeBlock ? `${uid}-line-draft` : undefined} onClick={startDraft}>{t('writeLineObservation')}</Button>
+      {writeBlock && <p id={`${uid}-line-draft`} className="text-text-secondary">{t(writeBlock)}</p>}
+      {draft && !denied && investigation.handoff.knowledgeDraft && can(evidenceHandoff.permission) && <KnowledgeHandoffDialog entry={draft.kind} cancelling={remove.pending} investigation={{ ...investigation, version: draft.version, evidence: [draft.evidence] }} onClose={cancelDraft} onDone={message => { setDraft(null); setNotice(message); }} />}
       {!investigation.canInvestigate && <p>{t('roundInvestigationPermission')}</p>}<p role="status">{notice ? t(notice.key, notice.params) : ''}</p></>}
     </section>
     {windowRead.loading || parsedRead.loading ? <div aria-busy="true"><Skeleton className="h-16" /><p>{t('loadingSource')}</p></div> : null}

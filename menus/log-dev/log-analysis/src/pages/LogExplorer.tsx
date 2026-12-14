@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Info, PanelRight } from 'lucide-react';
 import { isAnswered, type ApiResponse, type PageResult } from '@ap/contracts';
-import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, type Lang, type PageProps } from '@ap/kernel';
+import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useScopeValidationId, type Lang, type PageProps } from '@ap/kernel';
 import { HeaderOverflowItem, OrderedIntervalTrack, OutcomeView, PageKeyWarning, Panel, PlatformDataTable, PlatformPage, RowAction, StateMessage, useHeaderOverflowDialog, usePageKeyRules, type PlatformColumn } from '@ap/components';
 import { Button, FormField, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, SearchInput, Skeleton, StatusBadge, Tabs, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
 import { investigationsEndpoint, investigationDetailEndpoint, investigationUpdate, isUuid, periodsEndpoint, recordsEndpoint, type Investigation, type InvestigationFilters, type SampleSet, type SourceRow } from '../endpoints';
@@ -81,7 +81,9 @@ type FrameProps = { children: React.ReactNode };
  * already owns one.
  */
 export function InvestigationScreen({ investigation, picker, embedded = false, pageKeys = DEFAULT_PAGE_KEYS, frame }: { investigation: Investigation; picker: React.ReactNode; embedded?: boolean; pageKeys?: PageKeys; frame?: (props: FrameProps) => React.ReactNode }) {
-  const { pageParam, setPage } = usePlatform();
+  const { pageParam, setPage, user, revision, global } = usePlatform();
+  const scopeValidation = useScopeValidationId();
+  const drawerIdentity = JSON.stringify([investigation.id, user.id, revision, global.scopeId, scopeValidation, investigation.canInvestigate, investigation.handoff?.knowledgeDraft]);
   const { lang, t: kt } = useI18n();
   const t = useMessages(EXPLORER_MESSAGES);
   const set = investigation.sampleSet;
@@ -91,9 +93,10 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   const focus = pageParam(pageKeys.focus);
   const drawer = pageParam(pageKeys.drawer);
   const urlFilterValues = Object.fromEntries(FILTER_KEYS.map(key => [key, pageParam(pageKeys[key])])) as Record<FilterKey, string | null>;
-  const [writeVersion, setWriteVersion] = useState({ source: investigation.version, current: investigation.version });
-  if (writeVersion.source !== investigation.version) setWriteVersion({ source: investigation.version, current: investigation.version });
-  const currentInvestigation = { ...investigation, version: writeVersion.source === investigation.version ? writeVersion.current : investigation.version };
+  const writeIdentity = JSON.stringify([drawerIdentity, investigation.version]);
+  const [writeVersion, setWriteVersion] = useState({ source: writeIdentity, current: investigation.version });
+  if (writeVersion.source !== writeIdentity) setWriteVersion({ source: writeIdentity, current: investigation.version });
+  const currentInvestigation = { ...investigation, version: writeVersion.source === writeIdentity ? writeVersion.current : investigation.version };
   const acceptVersion = (version: string) => setWriteVersion(v => ({ ...v, current: version }));
   const savedKey = JSON.stringify(investigation.filters);
   const seedFilters = () => {
@@ -224,8 +227,8 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
           {tab === 'sequence' && !accessDenied && track && periodData && <><div className="flex shrink-0 items-center justify-between gap-2 text-xs text-text-secondary"><span>{t(periodCount === 1 ? 'periodRangeSummaryOne' : 'periodRangeSummary', { count: periodCount })}</span><div className="flex gap-2"><Button variant="ghost" size="toolbar" disabled={periodPaging.index === 0} onClick={() => setPeriodPaging(p => ({ ...p, index: p.index - 1 }))}>{t('previousPeriodRange')}</Button><Button variant="ghost" size="toolbar" disabled={!periodData.nextCursor} onClick={() => { if (periodData.nextCursor) setPeriodPaging(p => ({ ...p, cursors: [...p.cursors.slice(0, p.index + 1), periodData.nextCursor], index: p.index + 1 })); }}>{t('nextPeriodRange')}</Button></div></div><OrderedIntervalTrack ariaLabel={t('tabSequence')} description={t('sequenceDescription')} {...track} height={Math.min(288, track.lanes.length * 28 + 56)} states={sequenceStates} axisLabel={t('sequenceAxisLabel')} selectedId={set ? periodSelectionOf(set, periodData.rows, focus) : null} onSelect={item => setPage({ [pageKeys.focus]: item?.id ?? null, [pageKeys.drawer]: item ? 'record' : null })} state={!sourceReadable(periodData.state) ? { kind: periodData.state === 'permission_denied' ? 'forbidden' : 'unsupported', title: t('sequenceUnsupportedTitle'), body: t('sequenceUnsupportedBody') } : periodData.nextCursor || periodData.state === 'partial' ? { kind: 'partial', title: t('sequencePartialTitle') } : undefined} /></>}
         </>}
       </>}
-      {!keys.invalid && !embedded && drawer === 'basket' && <BasketDrawer onVersion={acceptVersion} investigation={currentInvestigation} onClose={closeDrawer} />}
-      {!keys.invalid && (embedded || drawer !== 'basket') && selection && set && <RecordDrawer onVersion={acceptVersion} embedded={embedded} roundStart={roundStart} key={`${selection.fileRef}:${selection.line}`} investigation={currentInvestigation} blocked={accessDenied} onDenied={() => setAccessDenied(true)} set={set} selection={selection} onClose={closeDrawer} />}
+      {!keys.invalid && !embedded && drawer === 'basket' && <BasketDrawer key={drawerIdentity} onVersion={acceptVersion} investigation={currentInvestigation} onClose={closeDrawer} />}
+      {!keys.invalid && (embedded || drawer !== 'basket') && selection && set && <RecordDrawer onVersion={acceptVersion} embedded={embedded} roundStart={roundStart} key={JSON.stringify([drawerIdentity, selection.fileRef, selection.line])} investigation={currentInvestigation} blocked={accessDenied} onDenied={() => setAccessDenied(true)} set={set} selection={selection} onClose={closeDrawer} />}
     </div>
   );
   const framed = frame ? frame({ children: inner }) : <PlatformPage layout="fill" description={set ? t(fileCount === 1 ? 'pageDescriptionOne' : 'pageDescription', { count: fileCount }) : undefined} secondaryActions={set && <ExportEntry set={set} summary={summary} />}>{inner}</PlatformPage>;

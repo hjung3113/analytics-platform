@@ -16,6 +16,7 @@ const MODEL_ID = '14740000-0000-4000-8000-000000000010';
 const SOFTWARE_ID = '14740000-0000-4000-8000-000000000011';
 const MODEL_CODE = 'MX-100';
 const models = [{ id: MODEL_ID, code: MODEL_CODE, name: '식각 설비', vendorName: '합성 설비사', active: true }];
+const seededRound = { id: ROUND_ID, ownerModelId: MODEL_ID };
 const software = [{ id: SOFTWARE_ID, versionLabel: '3.2', name: '제어 SW', active: true }];
 const pointerKey = (ref: HandoffRef) => `${ref.fileRef}:${ref.line}:${ref.fileSha256}`;
 let handed = new Map<string, Map<string, string>>();
@@ -31,7 +32,7 @@ export function resetExplorer() {
   serial = 0; cursors = new Map();
   investigations = modes.map((mode, i) => ({ actor: 'engineer', row: { id: `14730000-0000-4000-8000-00000000000${i + 1}`, title: i === 0 ? '합성 샘플 · 파일 4개' : `합성 상태 · ${mode}`, origin: 'standalone', roundId: null, status: 'open', version: '1', createdAt: stamp, updatedAt: stamp, filters: {}, sampleSet: { sourceOwner: `synthetic-${mode}`, files }, sampleSetState: 'inline', canInvestigate: true, handoff: HANDOFF_RIGHTS, evidence: [] } }));
   handed = new Map();
-  investigations.push({ actor: 'engineer', row: { id: ROUND_INVESTIGATION, title: '합성 차수 조사', origin: 'round', roundId: ROUND_ID, status: 'open', version: '1', createdAt: stamp, updatedAt: stamp, filters: {}, sampleSet: { sourceOwner: 'synthetic-ok', files }, sampleSetState: 'round', canInvestigate: true, handoff: HANDOFF_RIGHTS, evidence: [] } });
+  investigations.push({ actor: 'engineer', row: { id: ROUND_INVESTIGATION, title: '합성 차수 조사', origin: 'round', roundId: seededRound.id, status: 'open', version: '1', createdAt: stamp, updatedAt: stamp, filters: {}, sampleSet: { sourceOwner: 'synthetic-ok', files }, sampleSetState: 'round', canInvestigate: true, handoff: HANDOFF_RIGHTS, evidence: [] } });
   drafts = [
     { draftId: '14740000-0000-4000-8000-000000000020', title: '초기화 이후 응답 지연 확인', ownerLabel: 'MX-100', status: 'draft', evidenceCount: 4, version: '1', updatedAt: stamp, actor: 'engineer', pointers: new Set(Array.from({ length: 4 }, (_, i) => `seed:${i}`)) },
     { draftId: '14740000-0000-4000-8000-000000000021', title: '제어 SW 재시도 위치 확인', ownerLabel: 'MX-100 · 제어 SW 3.2', status: 'changes_requested', evidenceCount: 19, version: '1', updatedAt: stamp, actor: 'engineer', pointers: new Set(Array.from({ length: 19 }, (_, i) => `seed:${i}`)) },
@@ -89,9 +90,22 @@ export const logAnalysisMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(investigationDetailEndpoint, { mart: false, handle: ({ params, actor }) => detailOf(params.investigationId, actor), isEmpty: data => data === null, probeSample: ({ params }) => detailOf(params.investigationId, SEED_ACTOR) }),
   defineMockEndpoint(handoffCheckEndpoint, { mart: false, handle: ({ params, actor }) => {
     const row = owned(params.investigationId, actor); if (!row) return null;
-    if (row.sampleSet?.sourceOwner === 'synthetic-revoked') return { state: 'source_forbidden', refs: [] };
-    if (!row.sampleSet || !['synthetic-ok', 'synthetic-absent'].includes(row.sampleSet.sourceOwner)) return { state: 'source_unavailable', refs: [] };
-    return { state: 'ok', refs: row.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, status: row.sampleSet?.sourceOwner === 'synthetic-absent' || ref.line > 1250 || !files.some(f => f.fileRef === ref.fileRef) ? 'unresolved' : row.sampleSet?.files.find(f => f.fileRef === ref.fileRef)?.sha256 !== ref.fileSha256 ? 'hash_mismatch' : 'ok' })) };
+    const model = row.handoff.knowledgeDraft && row.roundId === seededRound.id ? models.find(candidate => candidate.id === seededRound.ownerModelId && candidate.active) : undefined;
+    const roundModel = model ? { id: model.id, code: model.code, name: model.name } : null;
+    const noRoundModel = row.origin === 'round' ? { roundModel: null } : {};
+    if (row.sampleSet?.sourceOwner === 'synthetic-revoked') return { state: 'source_forbidden', refs: [], ...noRoundModel };
+    if (!row.sampleSet || !['synthetic-ok', 'synthetic-absent'].includes(row.sampleSet.sourceOwner)) return { state: 'source_unavailable', refs: [], ...noRoundModel };
+    const selected = params.ref;
+    const evidence = selected ? row.evidence.filter(({ ref }) => ref.fileRef === selected.fileRef && ref.line === selected.line) : row.evidence;
+    const refs = evidence.map(({ ref }) => {
+      const location = { fileRef: ref.fileRef, line: ref.line };
+      const missing = row.sampleSet?.sourceOwner === 'synthetic-absent' || ref.line > 1250 || !files.some(file => file.fileRef === ref.fileRef);
+      if (missing) return { ...location, status: 'unresolved' as const };
+      const file = row.sampleSet?.files.find(file => file.fileRef === ref.fileRef);
+      const status = file?.sha256 === ref.fileSha256 ? 'ok' as const : 'hash_mismatch' as const;
+      return { ...location, status };
+    });
+    return { state: 'ok', ...(row.origin === 'round' ? { roundModel } : {}), refs };
   } }),
   defineMockEndpoint(handoffDraftsEndpoint, { mart: false, handle: ({ actor }) => ({ rows: drafts.filter(row => row.actor === actor).slice(0, 50).map(({ actor: _actor, pointers: _pointers, ...row }) => row) }) }),
   defineMockEndpoint(handoffModelsEndpoint, { mart: false, handle: ({ params }) => { const rows = models.filter(row => !params.q || `${row.code} ${row.name}`.toLocaleLowerCase().includes(params.q.toLocaleLowerCase())); return { rows: rows.slice(params.page * params.pageSize, (params.page + 1) * params.pageSize), total: rows.length }; } }),

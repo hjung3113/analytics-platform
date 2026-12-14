@@ -1583,7 +1583,8 @@
     "id": "logExplorer.handoffCheck",
     "menuId": "log-explorer",
     "paramKeys": [
-      "investigationId"
+      "investigationId",
+      "ref"
     ],
     "permission": "explorer:handoff",
     "requiresScope": false,

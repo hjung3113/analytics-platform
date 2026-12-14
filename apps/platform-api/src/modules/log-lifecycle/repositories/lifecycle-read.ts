@@ -576,14 +576,14 @@ export async function getRoundDetail(tx: Tx, workspaceId: string, roundId: strin
   return { ...baseRound(row), ownerModelId: row.ownerModelId, ownerSoftwareId: row.ownerSoftwareId, sampleSet: filesOf(row), evidenceRefs };
 }
 
-/** The sample set of a round in the workspace, or null (the cross-module read port: no evidence locations are read). */
-export async function getRoundSampleSet(tx: Tx, workspaceId: string, roundId: string, viewer: Viewer) {
+/** The pinned Source and model binding for a visible Round, without its evidence locations. */
+export async function getRoundSourceBinding(tx: Tx, workspaceId: string, roundId: string, viewer: Viewer) {
   const [row] = await tx
     .select()
     .from(r)
     .where(and(eq(r.workspaceId, workspaceId), eq(r.id, roundId), roundVisibleSql(viewer, ref(r.id))))
     .limit(1);
-  return row ? filesOf(row) : null;
+  return row ? { sampleSet: filesOf(row), ownerModelId: row.ownerModelId } : null;
 }
 
 /** Whether the round exists in the workspace (the attachment parent reader and the evidence list share it). */

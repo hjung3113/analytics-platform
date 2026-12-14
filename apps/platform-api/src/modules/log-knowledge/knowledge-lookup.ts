@@ -74,7 +74,7 @@ export interface KnowledgeLookup {
    * Models of the workspace for a picker, searchable (`q`: code key prefix or name contains) and paged, ordered by code then id.
    * Like `getModel`, hidden models are excluded before paging and counting (#1504).
    */
-  listModels(tx: Tx, workspaceId: string, query: { q: string | null; page: number; pageSize: number }, viewerActorId: string): Promise<{ rows: KnowledgeModelOption[]; total: number }>;
+  listModels(tx: Tx, workspaceId: string, query: { q: string | null; page: number; pageSize: number; modelId?: string }, viewerActorId: string): Promise<{ rows: KnowledgeModelOption[]; total: number }>;
   /** Software versions of one model in release order; empty for an unknown model. */
   listSoftware(tx: Tx, workspaceId: string, modelId: string, viewerActorId: string): Promise<KnowledgeSoftwareOption[]>;
   /**
@@ -108,9 +108,9 @@ export const knowledgeLookup: KnowledgeLookup = {
       .where(and(eq(s.workspaceId, workspaceId), eq(s.modelId, modelId), eq(s.id, softwareId)));
     return row ?? null;
   },
-  async listModels(tx, workspaceId, { q, page, pageSize }, viewerActorId) {
+  async listModels(tx, workspaceId, { q, page, pageSize, modelId }, viewerActorId) {
     const t = equipmentModels;
-    const where = and(eq(t.workspaceId, workspaceId), textFilter(t.codeKey, t.name, q), visibleModelSql({ workspaceId, actorId: viewerActorId }, ref(t.id)));
+    const where = and(eq(t.workspaceId, workspaceId), modelId === undefined ? undefined : eq(t.id, modelId), textFilter(t.codeKey, t.name, q), visibleModelSql({ workspaceId, actorId: viewerActorId }, ref(t.id)));
     const rows = await tx
       .select({ id: t.id, code: t.code, name: t.name, active: t.active, vendorName: vendors.name })
       .from(t)

@@ -3,7 +3,7 @@ import { OutcomeView } from '@ap/components';
 import type { ActionResult } from '@ap/contracts';
 import { formatListTime, useI18n, useMenuAction, useMessages, useUnsavedGuard } from '@ap/kernel';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DirtyConfirmation, FieldLabel, Input, Label, RadioGroup, RadioGroupItem, Skeleton, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea } from '@ap/ui';
-import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, type HandoffResult, type Investigation } from '../endpoints';
+import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, isUuid, type HandoffResult, type Investigation } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 import { HandoffOwnerFields, type HandoffOwner } from './HandoffOwnerFields';
 import { usePageKeys } from './pageKeys';
@@ -46,16 +46,19 @@ function fieldGuidance(field: Answer['fieldErrors'][number], mode: 'create' | 'a
   }
   return { message: msg(field.path[0] === 'refs' ? REFS_ERROR_KEYS[field.code] ?? 'knowledgeCorrectInput' : 'knowledgeCorrectInput') };
 }
-export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onCloseAutoFocus }: { investigation: Investigation; onClose: () => void; onDone: (message: MessageRef) => void; onCloseAutoFocus: (event: Event) => void }) {
+export function KnowledgeHandoffDialog({ investigation, entry, cancelling = false, onClose, onDone, onCloseAutoFocus }: { investigation: Investigation; entry?: 'held' | 'added'; cancelling?: boolean; onClose: () => void; onDone: (message: MessageRef) => void; onCloseAutoFocus?: (event: Event) => void }) {
+  const lineDraft = entry !== undefined;
   const uid = useId();
   const t = useMessages(EXPLORER_MESSAGES);
   const { t: kt } = useI18n();
   const { drawer } = usePageKeys();
   const send = useMenuAction(evidenceHandoff);
-  const check = useSourceRead(handoffCheckEndpoint, { investigationId: investigation.id });
-  const drafts = useSourceRead(handoffDraftsEndpoint, {});
+  const selectedRef = lineDraft ? investigation.evidence[0]?.ref : undefined;
+  const check = useSourceRead(handoffCheckEndpoint, { investigationId: investigation.id, ...(selectedRef ? { ref: { fileRef: selectedRef.fileRef, line: selectedRef.line } } : {}) });
+  const drafts = useSourceRead(handoffDraftsEndpoint, {}, !lineDraft);
   const [mode, setMode] = useState<'create' | 'append'>('create');
-  const [form, setForm] = useState<HandoffOwner & { title: string; observation: string }>({ ownerKind: 'model', modelId: '', softwareId: '', title: '', observation: '' });
+  const [edited, setForm] = useState<HandoffOwner & { title: string; observation: string }>({ ownerKind: 'model', modelId: '', softwareId: '', title: '', observation: '' });
+  const [modelPicked, setModelPicked] = useState(false);
   const [draftId, setDraftId] = useState('');
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -63,15 +66,17 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const [errorOnFields, setErrorOnFields] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<InvalidField, MessageRef>>>({});
   const formRef = useRef<HTMLFormElement>(null);
+  const observationRef = useRef<HTMLTextAreaElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
   const conflictRef = useRef<HTMLDivElement>(null);
   const [conflict, setConflict] = useState(false);
   const [again, setAgain] = useState<null | (() => Promise<Answer>)>(null);
   const [retryMode, setRetryMode] = useState(mode);
-  const pending = busy || send.pending;
+  const pending = busy || send.pending || cancelling;
   const locked = pending || again !== null;
-  const dirty = Boolean(form.title || form.observation || form.modelId || form.softwareId || draftId);
-  useUnsavedGuard(dirty || locked, { leaves: { pageKeys: [drawer] }, message: t('dirtyCloseMessage') });
+  const closeBlocked = pending || (lineDraft && again !== null);
+  const dirty = Boolean(edited.title || edited.observation || edited.modelId || edited.softwareId || draftId);
+  useUnsavedGuard(dirty || locked || entry === 'added', { leaves: { pageKeys: [drawer] }, message: t('dirtyCloseMessage'), onDiscard: entry === 'added' && !closeBlocked ? onClose : undefined });
   const error = errorRefs.length ? [...new Set(errorRefs.map(ref => t(ref.key, ref.params)))].join(' · ') : '';
   useEffect(() => {
     if (pending || (errorRefs.length === 0 && !conflict)) return;
@@ -83,6 +88,15 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const draftAnswer = drafts.cancelled ? null : drafts.response;
   const draftNotice = draftAnswer && draftAnswer.outcome !== 'ok';
   const data = checkAnswer?.outcome === 'ok' ? checkAnswer.data : null;
+  const fromRound = investigation.origin === 'round';
+  const suggested = data?.state === 'ok' ? data.roundModel : undefined;
+  const roundDefault = fromRound && !modelPicked && suggested && isUuid(suggested.id) && typeof suggested.code === 'string' && typeof suggested.name === 'string' ? suggested : undefined;
+  const form = { ...edited, modelId: roundDefault?.id ?? edited.modelId };
+  let roundHint: ExplorerMessageKey | undefined;
+  if (fromRound && !modelPicked) {
+    if (check.loading) roundHint = 'roundModelChecking';
+    else roundHint = roundDefault ? 'roundModelSelected' : 'roundModelUnavailable';
+  }
   const rows = drafts.response?.outcome === 'ok' ? drafts.response.data?.rows ?? [] : [];
   const selected = rows.find(row => row.draftId === draftId);
   const statuses = new Map(data?.refs.map(ref => [`${ref.fileRef}:${ref.line}`, ref.status]));
@@ -99,8 +113,11 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const reason: MessageRef | null = check.loading ? msg('knowledgeChecking') : sourceError ?? (eligible.length === 0 ? msg('knowledgeNoEligible') : certainCount > 20 ? msg('knowledgeTooManyCount', { count: certainCount }) : mode === 'create' && !required ? msg('knowledgeCreateRequired') : mode === 'append' && !selected ? msg('knowledgeAppendRequired') : null);
   const reasonDescription = reason && !sourceError ? `${uid}-reason` : undefined;
   const submitDescription = checkNotice ? `${uid}-check-outcome` : reasonDescription;
-  const close = () => { if (pending) return; if (dirty) setAsking(true); else onClose(); };
-  function edit(patch: Partial<typeof form>) { setForm(previous => ({ ...previous, ...patch })); setErrorRefs([]); setFieldErrors({}); }
+  const close = () => { if (closeBlocked) return; if (dirty) setAsking(true); else onClose(); };
+  function edit(patch: Partial<typeof form>) {
+    if (patch.modelId !== undefined) setModelPicked(true);
+    setForm(previous => ({ ...previous, ...patch })); setErrorRefs([]); setFieldErrors({});
+  }
   function settle(r: Answer, submittedMode: 'create' | 'append') {
     setBusy(false);
     if (r.outcome === 'ok' && r.data?.targetKind === 'knowledgeDraft') {
@@ -135,7 +152,7 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
       : { kind: 'knowledgeDraft', mode: 'append', draftId, draftExpectedVersion: selected?.version ?? '' } }, { expectedVersion: investigation.version });
     void work.then(r => settle(r, again ? retryMode : mode)).catch(() => { setBusy(false); setErrorRefs([msg('handoffFailed')]); });
   }
-  return <><Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent closeLabel={kt('close')} className="flex max-h-11/12 max-w-xl flex-col break-keep" onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }} onInteractOutside={event => { if (pending) event.preventDefault(); }}>
+  return <><Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent closeLabel={kt('close')} className="flex max-h-11/12 max-w-xl flex-col break-keep" onOpenAutoFocus={lineDraft ? event => { event.preventDefault(); observationRef.current?.focus(); } : undefined} onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (closeBlocked) event.preventDefault(); }} onInteractOutside={event => { if (closeBlocked) event.preventDefault(); }}>
     <DialogHeader><DialogTitle>{t('knowledgeDialogTitle')}</DialogTitle><DialogDescription>{t('handoffConfirmNotice')}</DialogDescription></DialogHeader>
     <form ref={formRef} className="contents" onSubmit={event => { event.preventDefault(); confirm(); }}>
     <div className="-m-1 grid min-h-0 gap-4 overflow-y-auto p-1">
@@ -153,11 +170,11 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
         </>}
       </section>
       <Tabs value={mode} onValueChange={next => { if (!locked) { setMode(next === 'append' ? 'append' : 'create'); setErrorRefs([]); setFieldErrors({}); } }}>
-        <TabsList aria-label={t('knowledgeTargetTabsAria')}><TabsTrigger value="create" disabled={locked}>{t('knowledgeTabCreate')}</TabsTrigger><TabsTrigger value="append" disabled={locked}>{t('knowledgeTabAppend')}</TabsTrigger></TabsList>
+        <TabsList aria-label={t('knowledgeTargetTabsAria')}><TabsTrigger value="create" disabled={locked}>{t('knowledgeTabCreate')}</TabsTrigger>{!lineDraft && <TabsTrigger value="append" disabled={locked}>{t('knowledgeTabAppend')}</TabsTrigger>}</TabsList>
         <TabsContent value="create" forceMount hidden={mode !== 'create'}><div className="grid gap-4 text-sm">
-          <HandoffOwnerFields uid={uid} value={form} disabled={locked || mode !== 'create'} errors={{ model: fieldErrors.model ? t(fieldErrors.model.key, fieldErrors.model.params) : undefined, software: fieldErrors.software ? t(fieldErrors.software.key, fieldErrors.software.params) : undefined }} onChange={edit} />
+          <HandoffOwnerFields uid={uid} value={form} roundDefault={roundDefault} roundHint={roundHint} disabled={locked || mode !== 'create'} errors={{ model: fieldErrors.model ? t(fieldErrors.model.key, fieldErrors.model.params) : undefined, software: fieldErrors.software ? t(fieldErrors.software.key, fieldErrors.software.params) : undefined }} onChange={edit} />
           <div className="grid content-start gap-1.5"><FieldLabel htmlFor={`${uid}-title`} required>{t('knowledgeTitleLabel')}</FieldLabel><Input id={`${uid}-title`} required aria-required="true" aria-invalid={!!fieldErrors.title} aria-describedby={`${uid}-title-hint${fieldErrors.title ? ` ${uid}-title-error` : ''}`} maxLength={200} disabled={locked || mode !== 'create'} value={form.title} onChange={e => edit({ title: e.target.value })} placeholder={t('knowledgeTitlePlaceholder')} /><p id={`${uid}-title-hint`} className="sr-only">{t('knowledgeTitleHint')}</p>{fieldErrors.title && <p id={`${uid}-title-error`} className="text-xs text-text-danger-label">{t(fieldErrors.title.key, fieldErrors.title.params)}</p>}</div>
-          <div className="grid content-start gap-1.5"><FieldLabel htmlFor={`${uid}-observation`} required>{t('knowledgeObservationLabel')}</FieldLabel><Textarea id={`${uid}-observation`} required aria-required="true" aria-invalid={!!fieldErrors.observation} aria-describedby={`${uid}-observation-hint${fieldErrors.observation ? ` ${uid}-observation-error` : ''}`} rows={3} maxLength={20000} disabled={locked || mode !== 'create'} value={form.observation} onChange={e => edit({ observation: e.target.value })} placeholder={t('knowledgeObservationPlaceholder')} /><p id={`${uid}-observation-hint`} className="sr-only">{t('knowledgeObservationHint')}</p>{fieldErrors.observation && <p id={`${uid}-observation-error`} className="text-xs text-text-danger-label">{t(fieldErrors.observation.key, fieldErrors.observation.params)}</p>}</div>
+          <div className="grid content-start gap-1.5"><FieldLabel htmlFor={`${uid}-observation`} required>{t('knowledgeObservationLabel')}</FieldLabel><Textarea ref={observationRef} id={`${uid}-observation`} required aria-required="true" aria-invalid={!!fieldErrors.observation} aria-describedby={`${uid}-observation-hint${fieldErrors.observation ? ` ${uid}-observation-error` : ''}`} rows={3} maxLength={20000} disabled={locked || mode !== 'create'} value={form.observation} onChange={e => edit({ observation: e.target.value })} placeholder={t('knowledgeObservationPlaceholder')} /><p id={`${uid}-observation-hint`} className="sr-only">{t('knowledgeObservationHint')}</p>{fieldErrors.observation && <p id={`${uid}-observation-error`} className="text-xs text-text-danger-label">{t(fieldErrors.observation.key, fieldErrors.observation.params)}</p>}</div>
           <p className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">{t('knowledgeTypeLabel')} <StatusBadge tone="neutral">{t('knowledgeTypeNeedsCheck')}</StatusBadge><span>{t('knowledgeVisibilityNote')}</span></p>
         </div></TabsContent>
         <TabsContent value="append"><section className="grid gap-3 text-sm" aria-label={t('knowledgeMyDraftsAria')}>
@@ -177,7 +194,7 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
       {conflict && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => { drafts.retry(); setDraftId(''); setConflict(false); }}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}
       </div>
     </div>
-    <DialogFooter><Button type="button" variant="ghost" disabled={pending} onClick={close}>{kt('cancel')}</Button><Button type="submit" disabled={pending || (!again && (!!checkNotice || !!reason || conflict))} aria-describedby={submitDescription}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
+    <DialogFooter><Button type="button" variant="ghost" disabled={closeBlocked} onClick={close}>{kt('cancel')}</Button><Button type="submit" disabled={pending || (!again && (!!checkNotice || !!reason || conflict))} aria-describedby={submitDescription}>{pending ? t('handoffSending') : again ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
     </form>
   </DialogContent></Dialog>
     <DirtyConfirmation open={asking} title={t('dirtyCloseTitle')} message={t('dirtyCloseMessage')} confirmLabel={kt('close')} cancelLabel={t('dirtyKeepEditing')} onCancel={() => setAsking(false)} onConfirm={() => { if (!pending) onClose(); }} />
