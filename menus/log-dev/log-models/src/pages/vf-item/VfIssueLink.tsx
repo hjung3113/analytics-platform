@@ -2,17 +2,20 @@ import { isUuid } from '@ap/contracts';
 import { useDetailReading } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { Button, FormField, Input, useImeEnterGuard } from '@ap/ui';
-import { useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { vfText, type LifecycleApi, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { VF_ITEM_UNLINKED, type VfDetail } from '../../endpoints';
+import { actionNamed, VF_ITEM_UNLINKED, type VfDetail } from '../../endpoints';
 import { stateChangeErrorText, vfItemText } from '../../messages';
 import { useIssueNoLookup } from '../issue/issueNoLookup';
 
 type Text = { readonly ko: string; readonly en: string };
 /** Which of the two writes a permission holder is offered; each needs its own right (`lifecycle:issue-contribute`, `-link`). */
 export type VfIssueRights = { create: boolean; link: boolean };
+type Command = 'create' | 'link';
+const ACTION = { create: 'vfItemCreateIssue', link: 'vfItemLinkIssue' } as const;
 type Field = 'title' | 'issue';
 type Answer = { message: Text; field?: Field } | null;
+type Prepared = { fields: Record<string, unknown> } | { failure: WriteResult };
 
 const refused = (outcome: string, fieldErrors: WriteResult['fieldErrors'] = []): WriteResult => ({ outcome, data: null, version: null, fieldErrors });
 /** A VI-n that does not resolve answers as the link write would, so one table below says why. */
@@ -24,17 +27,12 @@ const LOOKUP_FAILURE = {
 
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
 
-/**
- * What one create or link answer leaves on screen. `ok`, `conflict` and `unknown` re-read the item (the Kernel invalidates
- * `vfReviewItems`), whose link state then speaks for itself; `conflict` and `unknown` also say why. Every other answer keeps
- * the input and says why.
- */
-function answerOf(result: WriteResult): Answer {
+function answerOf(which: Command, result: WriteResult): Answer {
   switch (result.outcome) {
     case 'ok': return null;
     case 'conflict': return { message: vfItemText.linkConflict };
     case 'forbidden': return { message: vfItemText.linkForbidden };
-    case 'not_found': return { message: vfItemText.linkNotFound, field: 'issue' };
+    case 'not_found': return { message: vfItemText.linkNotFound, ...(which === 'link' ? { field: 'issue' } : {}) };
     case 'unknown': return { message: vfItemText.linkUnknown };
     case 'invalid': {
       const [first] = result.fieldErrors;
@@ -48,114 +46,138 @@ function answerOf(result: WriteResult): Answer {
   }
 }
 
-/** The answers on which the Kernel re-reads `vfReviewItems` (`actionRequest`): the write may have linked the item. */
-const rereads = (outcome: string) => outcome === 'ok' || outcome === 'conflict' || outcome === 'unknown';
+function rereads(which: Command, result: WriteResult): boolean {
+  const { outcome, fieldErrors } = result;
+  const refusals = actionNamed(ACTION[which]).invalidatesOnRefusal;
+  if (outcome === 'ok' || outcome === 'conflict' || outcome === 'unknown') return true;
+  if (outcome === 'not_found' || outcome === 'forbidden') return refusals?.outcomes?.includes(outcome) ?? false;
+  return outcome === 'invalid' && fieldErrors.some(error => refusals?.codes?.includes(error.code));
+}
 
-/** The offer's own state: open, the typed inputs, the last answer and the write in flight. Owned by the session user who typed it. */
-type OfferState = { owner: string; open: boolean; title: string; issueNo: string; answer: Answer; sending: 'create' | 'link' | null };
-const freshOffer = (owner: string): OfferState => ({ owner, open: false, title: '', issueNo: '', answer: null, sending: null });
+type Draft = { open: boolean; title: string; issueNo: string; answer: Answer };
+const emptyDraft: Draft = { open: false, title: '', issueNo: '', answer: null };
+type Submission = { binding: string; draft: Draft };
+const DraftHost = createContext<{
+  held: Submission | null;
+  remember(binding: string, draft: Draft): Submission;
+  settle(submission: Submission, draft: Draft | null): void;
+} | null>(null);
+
+/** A denied read can close the drawer. Keep the last submitted draft above it, within its session and Scope. */
+export function VfIssueDraftScope({ children }: { children: ReactNode }) {
+  const [held, setHeld] = useState<Submission | null>(null);
+  function remember(binding: string, draft: Draft) {
+    const submission = { binding, draft };
+    setHeld(submission);
+    return submission;
+  }
+  function settle(submission: Submission, draft: Draft | null) {
+    setHeld(current => {
+      if (current !== submission) return current;
+      return draft ? { ...submission, draft } : null;
+    });
+  }
+  return <DraftHost.Provider value={{ held, remember, settle }}>{children}</DraftHost.Provider>;
+}
 
 /**
  * What the row does once, the next time it draws after an answer. A field answer focuses its field. An answer
  * that re-reads the item: the drawer keeps the row behind the re-read's loading, hidden (`regions.reading`), and after an `ok`
- * the link the new answer draws takes focus. The `reread` mark is set at submit, because the re-read may show the row again
- * before or after the write's answer reaches `send` (see `settled`).
+ * the link the new answer draws takes focus. The `reread` mark is set at submit so either row can handle the landing
+ * when the re-read and the write answer arrive in either order.
  */
 type Landing = { kind: 'field'; field: Field } | { kind: 'reread'; focusLink: boolean };
 type Reread = Extract<Landing, { kind: 'reread' }>;
 
 /**
- * What the submit's `reread` mark becomes once the answer is known, if the row the re-read drew has not consumed it yet: an
- * `ok` keeps it, so the new link takes focus; `conflict` and `unknown` still re-read but focus nothing; any other answer
- * re-reads nothing, so the mark goes, or a later, unrelated re-read would land on it.
+ * Own the write above the drawer's protected regions. The scoped host retains submitted text if a denied re-read closes
+ * the drawer, and the success landing passes from the offer to the linked issue.
  */
-function settled(mark: Reread, outcome: string): Reread | null {
-  if (outcome === 'ok') return mark;
-  if (rereads(outcome)) return { ...mark, focusLink: false };
-  return null;
-}
-
-/** Consumes a `reread` landing for the row the re-read showed. */
-function land(landing: RefObject<Landing | null>): Reread | null {
-  const mark = landing.current;
-  if (mark?.kind !== 'reread') return null;
-  landing.current = null;
-  return mark;
-}
-
-/**
- * The create and link writes and the offer's state, for the detail to hold above its protected regions (#3809). The drawer
- * keeps the row through a re-read's loading, but a re-read that ends without the item (a failure or not found) replaces the
- * regions: a write owned inside the row would be dropped there (the Kernel never delivers to an unmounted owner), and so would
- * the answer and the typed input that a read retry brings back. The `ok` landing also passes from the offer to the link.
- */
-export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged?: () => void) {
+export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: string, onChanged?: () => void) {
   const { user } = usePlatform();
-  const actions = { create: api.useAction('vfItemCreateIssue'), link: api.useAction('vfItemLinkIssue') };
+  const actions = { create: api.useAction(ACTION.create), link: api.useAction(ACTION.link) };
   const findIssueNo = useIssueNoLookup();
-  const [held, setHeld] = useState(() => freshOffer(user.id));
-  // Typed input and answers belong to the person who typed them: another session user starts from a closed, empty offer.
-  if (held.owner !== user.id) setHeld(freshOffer(user.id));
-  const state = held.owner === user.id ? held : freshOffer(user.id);
+  const host = useContext(DraftHost);
+  const owner = JSON.stringify([user.id, binding]);
+  const initial = host?.held?.binding === owner ? host.held.draft : emptyDraft;
+  const [held, setHeld] = useState(() => ({ owner, draft: initial }));
+  if (held.owner !== owner) setHeld({ owner, draft: initial });
+  const draft = held.owner === owner ? held.draft : initial;
+  const [sending, setSending] = useState<Command | null>(null);
   const landing = useRef<Landing | null>(null);
-  const owner = user.id;
-  const update = (change: Partial<Omit<OfferState, 'owner'>>) => setHeld(old => (old.owner === owner ? { ...old, ...change } : old));
+  const update = (change: Partial<Draft>) => setHeld(old => old.owner === owner ? { owner, draft: { ...old.draft, ...change } } : old);
   const answer = (next: Answer) => {
     if (next?.field) landing.current = { kind: 'field', field: next.field };
     update({ answer: next });
   };
-  const busy = state.sending !== null || actions.create.pending || actions.link.pending;
+  const busy = sending !== null || actions.create.pending || actions.link.pending;
 
-  async function send(which: 'create' | 'link', run: () => Promise<WriteResult>) {
-    // Set before the write: a re-read can draw the row before this call resumes after its `await`, and must find the mark.
-    const mark: Reread = { kind: 'reread', focusLink: true };
-    landing.current = mark;
-    update({ sending: which, answer: null });
+  async function send(which: Command, preparation: Prepared | (() => Promise<Prepared>)) {
+    setSending(which);
+    update({ answer: null });
+    let mark: Reread | undefined;
     try {
-      const result = await run();
-      if (landing.current === mark) landing.current = settled(mark, result.outcome);
-      if (rereads(result.outcome)) onChanged?.();
-      // A link (`ok`, `conflict`) ends the offer; `unknown` keeps it open with the input, in case the item is still unlinked.
-      if (result.outcome === 'ok' || result.outcome === 'conflict') update({ open: false, title: '', issueNo: '' });
-      answer(answerOf(result));
+      // Dispatch ready fields in the submit turn, before opening another item can replace the drawer.
+      const prepared = typeof preparation === 'function' ? await preparation() : preparation;
+      if ('failure' in prepared) {
+        answer(answerOf(which, prepared.failure));
+        return;
+      }
+      const submission = host?.remember(owner, { ...draft, answer: null });
+      // The re-read may complete before run delivers its answer, so mark the landing before dispatch.
+      mark = { kind: 'reread', focusLink: true };
+      landing.current = mark;
+      const result = await actions[which].run(prepared.fields, { expectedVersion: VF_ITEM_UNLINKED });
+      const refresh = rereads(which, result);
+      if (landing.current === mark && result.outcome !== 'ok') landing.current = refresh ? { ...mark, focusLink: false } : null;
+      if (refresh) onChanged?.();
+      const next = answerOf(which, result);
+      if (result.outcome === 'ok' || result.outcome === 'conflict') {
+        update(emptyDraft);
+        if (submission) host?.settle(submission, null);
+      } else if (submission) {
+        host?.settle(submission, { ...draft, answer: next });
+      }
+      answer(next);
     } catch {
       // A rejected delivery clears the landing. An already-sent write may still finish and invalidate reads.
       if (landing.current === mark) landing.current = null;
       answer({ message: vfItemText.linkError });
     } finally {
-      update({ sending: null });
+      setSending(null);
     }
   }
 
   function create(item: VfDetail) {
     if (busy) return;
-    const text = state.title.trim();
-    if (!text) { answer({ message: vfItemText.titleErrors.required, field: 'title' }); return; }
-    void send('create', () => actions.create.run({ requestId: item.requestId, itemId: item.itemId, title: text }, { expectedVersion: VF_ITEM_UNLINKED }));
+    const title = draft.title.trim();
+    if (!title) { answer({ message: vfItemText.titleErrors.required, field: 'title' }); return; }
+    void send('create', { fields: { requestId: item.requestId, itemId: item.itemId, title } });
   }
 
   function link(item: VfDetail) {
     if (busy) return;
-    const text = state.issueNo.trim();
+    const text = draft.issueNo.trim();
+    const target = { requestId: item.requestId, itemId: item.itemId };
+    if (isUuid(text)) {
+      void send('link', { fields: { ...target, issueId: text } });
+      return;
+    }
     void send('link', async () => {
-      let issueId = text;
-      if (!isUuid(text)) {
-        const found = await findIssueNo(item.projectId, text);
-        if (found.kind !== 'found') return LOOKUP_FAILURE[found.kind];
-        issueId = found.id;
-      }
-      return actions.link.run({ requestId: item.requestId, itemId: item.itemId, issueId }, { expectedVersion: VF_ITEM_UNLINKED });
+      const found = await findIssueNo(item.projectId, text);
+      if (found.kind !== 'found') return { failure: LOOKUP_FAILURE[found.kind] };
+      return { fields: { ...target, issueId: found.id } };
     });
   }
 
-  return { state, busy, landing, update, create, link };
+  return { state: { ...draft, sending }, busy, landing, update, create, link };
 }
 export type VfIssueOffer = ReturnType<typeof useVfIssueOffer>;
 
-/** A non-field answer, under the offer or the link that replaced it. */
+/** The answer line shared by the offer and the link that replaced it. */
 function AnswerLine({ answer }: { answer: Answer }) {
   const { tx } = useI18n();
-  return answer && !answer.field ? <p role="alert" className="break-keep text-xs text-text-danger-label">{tx(answer.message)}</p> : null;
+  return answer ? <p role="alert" className="break-keep text-xs text-text-danger-label">{tx(answer.message)}</p> : null;
 }
 
 /** «사람 등록 항목으로 토론»: create a new item with a title in the request's Round, or link an existing one by VI-n. */
@@ -169,13 +191,17 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
   const issueInput = useRef<HTMLInputElement>(null);
   const reading = useDetailReading();
   // The offer shown again after an `unknown` answer's re-read consumes the mark, so a later unrelated re-read does not land on it.
-  useLayoutEffect(() => { if (!reading) land(landing); }, [landing, reading]);
+  useLayoutEffect(() => {
+    if (!reading && landing.current?.kind === 'reread') landing.current = null;
+  }, [landing, reading]);
   useLayoutEffect(() => {
     const mark = landing.current;
-    if (mark?.kind !== 'field') return;
-    landing.current = null;
-    (mark.field === 'title' ? titleInput : issueInput).current?.focus();
-  }, [landing, answer]);
+    if (reading || busy || mark?.kind !== 'field') return;
+    const input = (mark.field === 'title' ? titleInput : issueInput).current;
+    if (!input || input.closest('[hidden]')) return;
+    input.focus();
+    if (input.ownerDocument.activeElement === input) landing.current = null;
+  }, [landing, answer, busy, reading]);
 
   function submit(event: FormEvent<HTMLFormElement>, run: (item: VfDetail) => void) {
     event.preventDefault();
@@ -199,7 +225,7 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
         </FormField>
         <Button type="submit" size="sm" variant="secondary" className="justify-self-start" disabled={busy || !issueNo.trim()}>{sending === 'link' ? tx(vfItemText.linking) : tx(vfItemText.link)}</Button>
       </form> : null}
-      <AnswerLine answer={answer} />
+      {!answer?.field ? <AnswerLine answer={answer} /> : null}
     </div> : null}
   </div>;
 }
@@ -207,15 +233,19 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
 /** The linked issue's opener. Drawn by the re-read after the person's own create or link, it takes focus. */
 function LinkedIssue({ issueId, label, offer, onOpenIssue }: { issueId: string; label: string; offer: VfIssueOffer; onOpenIssue(issueId: string): void }) {
   const button = useRef<HTMLButtonElement>(null);
-  const { landing, state } = offer;
+  const { busy, landing, state: { answer } } = offer;
+  const reading = useDetailReading();
   useLayoutEffect(() => {
+    // A reread can draw a link before the action settles. Its result decides whether the link takes focus.
+    if (reading || busy) return;
+    const mark = landing.current;
+    landing.current = null;
     // The drawer has put the reader's place back before this runs, so focus scrolls only as far as the link needs.
-    if (land(landing)?.focusLink) button.current?.focus();
-  }, [landing]);
+    if (mark?.kind === 'reread' && mark.focusLink) button.current?.focus();
+  }, [answer, busy, landing, reading]);
   const opener = <Button ref={button} type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left"
     onClick={() => onOpenIssue(issueId)}>{label}</Button>;
-  // A `conflict` (linked elsewhere first) or `unknown` answer says so under the link the re-read found.
-  return state.answer ? <div className="grid min-w-0 justify-items-start gap-1">{opener}<AnswerLine answer={state.answer} /></div> : opener;
+  return answer ? <div className="grid min-w-0 justify-items-start gap-1">{opener}<AnswerLine answer={answer} /></div> : opener;
 }
 
 /**

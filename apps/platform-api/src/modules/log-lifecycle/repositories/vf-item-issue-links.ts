@@ -90,11 +90,7 @@ export async function vfItemIssueRequestTarget(tx: Tx, viewer: Viewer, requestId
 
 /** Judge both ends on one snapshot after taking the first lock of the issue write path. */
 export async function vfItemIssueReplayVisibility(tx: Tx, viewer: Viewer, requestId: string, issueIds: readonly string[]) {
-  const project = await tx.execute(sql`select p.id from log_lifecycle.development_project p
-    where p.workspace_id = ${viewer.workspaceId}::uuid and exists (
-      select 1 ${visibleIssueRequest(viewer, requestId)} and r.project_id = p.id)
-    for update`);
-  if (!project.rows.length) return 'missing';
+  if (!await lockVfItemIssueProject(tx, viewer, requestId)) return 'missing';
   // The current project SW, request Round owner and issue Round owner can differ. A single read judges them
   // together after the wait, without holding one owner's ACL row while queuing behind another.
   const { rows } = await tx.execute<{ project_visible: boolean; issues_visible: boolean }>(sql`select
@@ -109,4 +105,13 @@ export async function vfItemIssueReplayVisibility(tx: Tx, viewer: Viewer, reques
   if (!row) return 'missing';
   if (!row.project_visible) return 'forbidden';
   return row.issues_visible ? 'visible' : 'missing';
+}
+
+/** Locks the parent named by the visible Round before the separate project-visibility judgment. */
+export async function lockVfItemIssueProject(tx: Tx, viewer: Viewer, requestId: string): Promise<boolean> {
+  const project = await tx.execute(sql`select p.id from log_lifecycle.development_project p
+    where p.workspace_id = ${viewer.workspaceId}::uuid and exists (
+      select 1 ${visibleIssueRequest(viewer, requestId)} and r.project_id = p.id)
+    for update`);
+  return project.rows.length > 0;
 }

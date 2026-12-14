@@ -15,13 +15,17 @@ import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
 import { seedSecondWorkspace } from '../../../test-support/seed-second-workspace.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
-import { whileVfLockHeld } from './vf-test-locks.js';
+import { afterLockWait, whileVfLockHeld } from './vf-test-locks.js';
 import type { ActionAnswer } from '../../menu-dispatch/types.js';
 import { insertVfDecision } from '../repositories/vf-item-decisions.js';
 import { insertVfReviewSnapshot } from '../repositories/vf-review-snapshots.js';
 
 // Keep the actual lookup and HTTP registration. Change fixture visibility at the boundary after authorization.
-const afterMatchedLookup = vi.hoisted(() => new Map<string, () => Promise<void>>());
+const { afterMatchedLookup, afterMismatchedLookup, afterMissedLookup } = vi.hoisted(() => ({
+  afterMatchedLookup: new Map<string, () => Promise<void>>(),
+  afterMismatchedLookup: new Map<string, () => Promise<void>>(),
+  afterMissedLookup: new Map<string, () => Promise<void>>(),
+}));
 vi.mock('../../core/idempotency/idempotency-service.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../../core/idempotency/idempotency-service.js')>();
   return {
@@ -33,6 +37,8 @@ vi.mock('../../core/idempotency/idempotency-service.js', async importOriginal =>
         async lookup(...args: Parameters<typeof service.lookup>) {
           const result = await service.lookup(...args);
           if (result.kind === 'match') await afterMatchedLookup.get(args[2])?.();
+          if (result.kind === 'mismatch') await afterMismatchedLookup.get(args[2])?.();
+          if (result.kind === 'miss') await afterMissedLookup.get(args[2])?.();
           return result;
         },
       };
@@ -148,6 +154,11 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     return { issueId, softwareId, roundId };
   }
 
+  async function denyRequestRound(f: Fixture, who: Person) {
+    await sql("insert into knowledge.object_access_rule (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by) values ($1,'model',$2,'actor',$3,'deny',$3)", [workspaceId, f.modelId, who.id]);
+    denied.push(who.id);
+  }
+
   const linkRow = (f: Fixture, itemId: string, issueId: string, actorId = admin.id) =>
     sql('insert into log_lifecycle.vf_item_issue_link (workspace_id, request_id, item_id, issue_id, linker_actor_id) values ($1,$2,$3,$4,$5)', [f.workspaceId, f.requestId, itemId, issueId, actorId]);
   const links = async (f: Fixture) => (await sql('select item_id, issue_id, linker_actor_id from log_lifecycle.vf_item_issue_link where request_id = $1 order by item_id', [f.requestId])).rows;
@@ -159,6 +170,11 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     const res = await post(name, input, headers, expectedVersion);
     expect(res.statusCode, res.body).toBe(200);
     return res.json<ActionAnswer>();
+  }
+  const missingAnswer = { outcome: 'not_found', data: null, version: null, fieldErrors: [], replayed: false, correlationId: expect.any(String) };
+  function expectMissing(res: Awaited<ReturnType<typeof post>>) {
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual(missingAnswer);
   }
   async function read<T>(endpoint: string, params: Record<string, unknown>, headers: Headers = writer.headers) {
     const res = await app.inject({ method: 'POST', url: '/api/v1/menu-query', headers, payload: { endpoint: `logLifecycle.${endpoint}`, context: {}, params } });
@@ -220,7 +236,7 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
       } finally {
         client.release();
       }
-      await sql('delete from knowledge.object_access_rule where grantee_id = any($1) and target_id = any($2)', [denied, software]);
+      await sql('delete from knowledge.object_access_rule where grantee_id = any($1) and target_id = any($2)', [denied, [...software, ...models]]);
       await sql('delete from log_lifecycle.execution_attempt where request_id = any($1)', [requests]);
       await sql('delete from log_lifecycle.execution_request where id = any($1)', [requests]);
       await sql('delete from log_lifecycle.validation_round where project_id = any($1)', [projects]);
@@ -312,21 +328,17 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     const foreign = await fixture(['item-1'], second.workspaceId, second.adminActorId);
     const foreignWorkspace = await issue(foreign, foreign.roundId, second.adminActorId);
     const { issueId: hidden } = await hiddenIssue(f, [linker, writer]);
-    const missing = async (name: string, input: Record<string, unknown>, headers: Headers) => {
-      const res = await post(name, input, headers);
-      expect(res.statusCode, res.body).toBe(404);
-      return res.json<{ code: string; message: string }>();
-    };
-    const unknown = await missing('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId: randomUUID() }, linker.headers);
-    expect(unknown.code).toBe('not_found.record');
-    for (const issueId of [foreignProject, foreignWorkspace, hidden]) {
-      expect(await missing('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId }, linker.headers)).toEqual(unknown);
+    for (const issueId of [randomUUID(), foreignProject, foreignWorkspace, hidden]) {
+      expectMissing(await post('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId }, linker.headers));
     }
-    expect(await missing('vfItemLinkIssue', { requestId: f.requestId, itemId: 'no-such-item', issueId: hidden }, linker.headers)).toEqual(unknown);
-    // Without the link right, a hidden issue is still missing, not forbidden: the target is judged before the capability.
-    expect(await missing('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId: hidden }, writer.headers)).toEqual(unknown);
-    expect(await missing('vfItemCreateIssue', { requestId: f.requestId, itemId: 'no-such-item', title: 'x' }, writer.headers)).toEqual(unknown);
-    expect(await missing('vfItemCreateIssue', { requestId: foreign.requestId, itemId: 'item-1', title: 'x' }, writer.headers)).toEqual(unknown);
+    expectMissing(await post('vfItemLinkIssue', { requestId: f.requestId, itemId: 'no-such-item', issueId: hidden }, linker.headers));
+    // A hidden issue is concealed even without the link right.
+    expectMissing(await post('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId: hidden }, writer.headers));
+    expectMissing(await post('vfItemCreateIssue', { requestId: f.requestId, itemId: 'no-such-item', title: 'x' }, writer.headers));
+    expectMissing(await post('vfItemCreateIssue', { requestId: foreign.requestId, itemId: 'item-1', title: 'x' }, writer.headers));
+    expect(await links(f)).toEqual([]);
+    expect(await issuesOf(f)).toHaveLength(1);
+    expect(await issueAudits(f)).toEqual([]);
     // Positive pair: a linker who may see that issue links it, so the refusal above is the visibility, not the id.
     const seeing = await person(['lifecycle.issue.link']);
     expect((await act('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-2', issueId: hidden }, seeing.headers)).outcome).toBe('ok');
@@ -348,8 +360,36 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     expect((await act('vfItemCreateIssue', create, { authorization: `Bearer ${token}` })).outcome).toBe('forbidden');
     // A token is refused before any statement, so it never learns whether a target exists.
     expect((await act('vfItemCreateIssue', { ...create, itemId: 'no-such-item' }, { authorization: `Bearer ${token}` })).outcome).toBe('forbidden');
+    expect((await act('vfItemLinkIssue', link, { authorization: `Bearer ${token}` })).outcome).toBe('forbidden');
     expect(await issuesOf(f)).toHaveLength(1);
     expect(await links(f)).toEqual([]);
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s rolls back when its capability is lost at final judgment', async name => {
+    const f = await fixture();
+    const capability = name === 'vfItemCreateIssue' ? 'lifecycle.issue.contribute' : 'lifecycle.issue.link';
+    const who = await person([capability]);
+    const fields = name === 'vfItemCreateIssue' ? { title: 'Synthetic issue' } : { issueId: await issue(f, f.roundId) };
+    const before = await issuesOf(f);
+    const key = randomUUID();
+
+    // The actor FK on the issue or link row makes the write wait after the version check.
+    await whileVfLockHeld(migrate.pool, ['select id from core.actors where id = $1 for update', [who.id]], async lock => {
+      const pending = Promise.resolve(post(name, { requestId: f.requestId, itemId: 'item-1', ...fields }, who.headers, UNLINKED, key));
+      try {
+        await lock.waitForBlocked(1);
+        await sql('delete from permission.permission_grants where actor_id = $1 and capability = $2', [who.id, capability]);
+      } finally {
+        await lock.release();
+      }
+      const res = await pending;
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
+    });
+    expect(await issuesOf(f)).toEqual(before);
+    expect(await links(f)).toEqual([]);
+    expect(await issueAudits(f)).toEqual([]);
+    expect((await sql('select 1 from core.idempotency_keys where actor_id = $1', [who.id])).rows).toEqual([]);
   });
 
   it('reports the link state and fills validationIssueId in vfReviewItems, vfDefects and vfMyQueue only while the viewer can see the issue', async () => {
@@ -410,9 +450,10 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
 
     expect(await act('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-1', title: 'Blind' }, blind.headers)).toMatchObject({ outcome: 'forbidden', data: null });
     expect(await act('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId: target }, blind.headers)).toMatchObject({ outcome: 'forbidden', data: null });
+    expect(await act('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId: randomUUID() }, blind.headers)).toMatchObject({ outcome: 'forbidden', data: null });
     // A missing item is still missing for the same actor.
     const missingItem = await post('vfItemCreateIssue', { requestId: f.requestId, itemId: 'no-such-item', title: 'Blind' }, blind.headers);
-    expect(missingItem.statusCode, missingItem.body).toBe(404);
+    expectMissing(missingItem);
     expect(await issuesOf(f)).toHaveLength(1);
     expect(await links(f)).toEqual([]);
     // Positive pair: an actor who may see the project creates on the other item of the same request.
@@ -441,7 +482,7 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     }
   });
 
-  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s rechecks project visibility after the project lock wait', async name => {
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s rechecks project replay visibility after the project lock wait', async name => {
     const f = await fixture();
     const who = name === 'vfItemCreateIssue' ? writer : linker;
     const { softwareId } = await hiddenIssue(f, []);
@@ -465,6 +506,61 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     });
   });
 
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s rechecks project visibility after the project lock wait', async name => {
+    const f = await fixture();
+    const who = name === 'vfItemCreateIssue' ? writer : linker;
+    const { softwareId } = await hiddenIssue(f, []);
+    await sql('update log_lifecycle.development_project set software_id = $2, row_version = row_version + 1 where id = $1', [f.projectId, softwareId]);
+    const input = { requestId: f.requestId, itemId: 'item-1', ...(name === 'vfItemCreateIssue'
+      ? { title: 'Synthetic issue' } : { issueId: await issue(f, f.roundId) }) };
+    const before = await issuesOf(f);
+
+    denied.push(who.id);
+    await whileVfLockHeld(migrate.pool, ['select id from log_lifecycle.development_project where id = $1 for update', [f.projectId]], async lock => {
+      const pending = Promise.resolve(post(name, input, who.headers));
+      try {
+        await lock.waitForBlocked(1);
+        await sql("insert into knowledge.object_access_rule (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by) values ($1,'software',$2,'actor',$3,'deny',$3)", [workspaceId, softwareId, who.id]);
+      } finally {
+        await lock.release();
+      }
+      const answer = await pending;
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(answer.json()).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
+    });
+    expect(await issuesOf(f)).toEqual(before);
+    expect(await links(f)).toEqual([]);
+    expect(await issueAudits(f)).toEqual([]);
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s rechecks project visibility after the Round lock wait', async name => {
+    const f = await fixture();
+    const who = name === 'vfItemCreateIssue' ? writer : linker;
+    const { softwareId } = await hiddenIssue(f, []);
+    // The project now uses this SW, while the request and the link candidate keep the original Round's ownership.
+    await sql('update log_lifecycle.development_project set software_id = $2, row_version = row_version + 1 where id = $1', [f.projectId, softwareId]);
+    const input = { requestId: f.requestId, itemId: 'item-1', ...(name === 'vfItemCreateIssue'
+      ? { title: 'Synthetic issue' } : { issueId: await issue(f, f.roundId) }) };
+    const before = await issuesOf(f);
+    const key = randomUUID();
+    denied.push(who.id);
+    const response = await afterLockWait(migrate.pool,
+      ['select id from log_lifecycle.validation_round where id = $1 for update', [f.roundId]],
+      () => Promise.resolve(post(name, input, who.headers, UNLINKED, key)),
+      () => sql("insert into knowledge.object_access_rule (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by) values ($1,'software',$2,'actor',$3,'deny',$3)", [workspaceId, softwareId, who.id]));
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
+    const review = await read<{ selected: Row | null }>('vfReviewItems', {
+      roundId: f.roundId, requestId: f.requestId, attemptId: f.attemptId, itemId: 'item-1',
+    }, who.headers);
+    expect(review.selected).toMatchObject({ itemId: 'item-1', issueLink: 'none', validationIssueId: null });
+    expect(await issuesOf(f)).toEqual(before);
+    expect(await links(f)).toEqual([]);
+    expect(await issueAudits(f)).toEqual([]);
+    expect((await sql('select 1 from core.idempotency_keys where actor_id = $1 and key = $2', [who.id, key])).rows).toEqual([]);
+  });
+
   it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s preserves the missing-item answer for a mismatched key', async name => {
     const f = await fixture();
     const who = name === 'vfItemCreateIssue' ? writer : linker;
@@ -482,8 +578,93 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     });
     expect((await retry(original)).json()).toMatchObject({ outcome: 'ok', data: saved.data, replayed: true });
     const mismatch = await retry(changed);
-    expect(mismatch.statusCode, mismatch.body).toBe(404);
-    expect(mismatch.json()).toMatchObject({ code: 'not_found.record' });
+    expectMissing(mismatch);
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('VF changed-key input preserves target and visibility judgment (%s)', async name => {
+    const f = await fixture();
+    const who = name === 'vfItemCreateIssue' ? writer : linker;
+    const { softwareId } = await hiddenIssue(f, [who]);
+    const original = name === 'vfItemCreateIssue' ? { title: 'First' } : { issueId: await issue(f, f.roundId) };
+    const changed = name === 'vfItemCreateIssue' ? { title: 'Second' } : { issueId: await issue(f, f.roundId) };
+    const key = randomUUID();
+    const retry = (fields: Record<string, unknown>) => post(name, { requestId: f.requestId, itemId: 'item-1', ...fields }, who.headers, UNLINKED, key);
+    expect((await retry(original)).json()).toMatchObject({ outcome: 'ok' });
+    const before = { links: await links(f), issues: await issuesOf(f), audit: await issueAudits(f) };
+    const visible = await retry(changed);
+    expect(visible.statusCode, visible.body).toBe(200);
+    expect(visible.json()).toMatchObject({ outcome: 'error', data: null, version: null, message: 'idempotency_key_reuse' });
+    expectMissing(await retry({ ...changed, itemId: 'absent' }));
+    afterMismatchedLookup.set(key, async () => {
+      await sql('update log_lifecycle.development_project set software_id = $2, row_version = row_version + 1 where id = $1', [f.projectId, softwareId]);
+    });
+    try {
+      const hidden = await retry(changed);
+      expect(hidden.statusCode, hidden.body).toBe(200);
+      expect(hidden.json()).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
+    } finally {
+      afterMismatchedLookup.delete(key);
+    }
+    expect(await links(f)).toEqual(before.links);
+    expect(await issuesOf(f)).toEqual(before.issues);
+    expect(await issueAudits(f)).toEqual(before.audit);
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('both VF writes refuse a missing request or current item (%s)', async name => {
+    const f = await fixture();
+    const who = name === 'vfItemCreateIssue' ? writer : linker;
+    const fields = name === 'vfItemCreateIssue' ? { title: 'Synthetic issue' } : { issueId: await issue(f, f.roundId) };
+    const before = await issuesOf(f);
+    expectMissing(await post(name, { requestId: randomUUID(), itemId: 'item-1', ...fields }, who.headers));
+    expectMissing(await post(name, { requestId: f.requestId, itemId: 'absent', ...fields }, who.headers));
+    await denyRequestRound(f, who);
+    expectMissing(await post(name, { requestId: f.requestId, itemId: 'item-1', ...fields }, who.headers));
+    expect(await issuesOf(f)).toEqual(before);
+    expect(await links(f)).toEqual([]);
+    expect(await issueAudits(f)).toEqual([]);
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('VF currentVersion miss still rechecks actor authority (%s)', async name => {
+    const f = await fixture();
+    const capability = name === 'vfItemCreateIssue' ? 'lifecycle.issue.contribute' : 'lifecycle.issue.link';
+    const who = await person([capability]);
+    const fields = name === 'vfItemCreateIssue' ? { title: 'Synthetic issue' } : { issueId: await issue(f, f.roundId) };
+    const input = { requestId: f.requestId, itemId: 'absent', ...fields };
+    const before = await issuesOf(f);
+    expectMissing(await post(name, input, who.headers));
+    const key = randomUUID();
+    afterMissedLookup.set(key, async () => {
+      await migrate.db.transaction(async tx => {
+        await tx.execute(statement`delete from core.sessions where actor_id = ${who.id}`);
+        await tx.execute(statement`delete from permission.permission_grants where actor_id = ${who.id}`);
+        await tx.execute(statement`delete from core.actors where id = ${who.id}`);
+      });
+    });
+    try {
+      const res = await post(name, input, who.headers, UNLINKED, key);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ outcome: 'forbidden', data: null, version: null, replayed: false });
+    } finally {
+      afterMissedLookup.delete(key);
+    }
+    expect(await issuesOf(f)).toEqual(before);
+    expect(await links(f)).toEqual([]);
+    expect(await issueAudits(f)).toEqual([]);
+  });
+
+  it.each(['vfItemCreateIssue', 'vfItemLinkIssue'] as const)('%s refuses a replay when the request Round becomes hidden after authorization', async name => {
+    const f = await fixture();
+    const who = name === 'vfItemCreateIssue' ? writer : linker;
+    const fields = name === 'vfItemCreateIssue' ? { title: 'Synthetic issue' } : { issueId: await issue(f, f.roundId) };
+    const key = randomUUID();
+    const retry = () => post(name, { requestId: f.requestId, itemId: 'item-1', ...fields }, who.headers, UNLINKED, key);
+    expect((await retry()).json()).toMatchObject({ outcome: 'ok' });
+    afterMatchedLookup.set(key, () => denyRequestRound(f, who));
+    try {
+      expectMissing(await retry());
+    } finally {
+      afterMatchedLookup.delete(key);
+    }
   });
 
   it('refuses a replay when the linked issue becomes hidden after authorization', async () => {
@@ -563,6 +744,20 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
         outcome: 'invalid', fieldErrors: [{ path: ['title'], code }], data: null,
       });
     }
+    expect(await issuesOf(f)).toEqual([]);
+    expect(await links(f)).toEqual([]);
+    expect(await issueAudits(f)).toEqual([]);
+  });
+
+  it('refuses malformed declared VF issue fields without writing', async () => {
+    const f = await fixture();
+    const target = { requestId: f.requestId, itemId: 'item-1' };
+    expect(await act('vfItemCreateIssue', { ...target, title: 'Synthetic issue', body: null })).toMatchObject({
+      outcome: 'invalid', fieldErrors: [{ path: ['body'], code: 'malformed' }], data: null,
+    });
+    expect(await act('vfItemLinkIssue', { ...target, issueId: null }, linker.headers)).toMatchObject({
+      outcome: 'invalid', fieldErrors: [{ path: ['issueId'], code: 'malformed' }], data: null,
+    });
     expect(await issuesOf(f)).toEqual([]);
     expect(await links(f)).toEqual([]);
     expect(await issueAudits(f)).toEqual([]);

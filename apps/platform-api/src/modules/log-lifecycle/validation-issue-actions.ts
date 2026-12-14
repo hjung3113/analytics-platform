@@ -86,7 +86,7 @@ async function translateNotFound<T>(fn: () => Promise<T>): Promise<T> {
     throw e;
   }
 }
-function withNotFoundTranslation(declaration: MenuActionDeclaration): MenuActionDeclaration {
+export function withNotFoundTranslation(declaration: MenuActionDeclaration): MenuActionDeclaration {
   const { authorizeKeyMismatch } = declaration;
   return {
     ...declaration,

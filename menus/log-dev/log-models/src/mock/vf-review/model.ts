@@ -1,11 +1,11 @@
-import type { FieldError } from '@ap/contracts';
-import { MockActionInvalid, mockDigest as mockDigestOf, MockRequestError, personRef, type RoleId } from '@ap/mock-server';
+import type { AnyActionSpec, FieldError } from '@ap/contracts';
+import { MockActionForbidden, MockActionInvalid, mockDigest as mockDigestOf, MockRequestError, personRef, type RoleId } from '@ap/mock-server';
 import {
   isUuid, isVfItemId, VF_BINDING_KEYS, VF_CHOICE_BY_CLASS, VF_CHOICES, VF_DECISION_CLASSES, VF_EXCEPTIONS, VF_ITEM_UNLINKED,
   VF_LEGACY_CLASS_BY_CHOICE, VF_RECOMMENDATION_AGREEMENT_REASON, type VfDecisionClass, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
   type VfFollowup, type VfFrozenDecision, type VfIssueLink, type VfReview, type VfRow,
 } from '../../endpoints';
-import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, LIFECYCLE_PEOPLE, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture, visibleMockLogRound } from '../fixtures';
+import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, LIFECYCLE_PEOPLE, REQUEST_ID, findMaterialProject, fixtureId, requests, rounds, stageLifecycleFixture, visibleMockLogRound } from '../fixtures';
 import { roundSoftwareLabel } from '../software';
 import { createMockValidationIssue, isMockIssueVisible, issueProject, mockIssueFirstRoundId, stageValidationIssue, validateIssueAction } from '../issues';
 
@@ -469,16 +469,42 @@ function issueTarget(input: Params) {
   const item = request && snapshots.get(request.id)?.items.find(row => row.id === input.itemId && row.state !== 'missing');
   return request && item ? { requestId: request.id, itemId: item.id, roundId: request.roundId, projectId: request.projectId } : null;
 }
-/**
- * The server's version of a link command (#3809 d): `null` (not found) for an unknown request or item, or a link to an issue
- * of another project; otherwise the linked issue id (`'linked'` for a hidden one), or `VF_ITEM_UNLINKED`.
- */
-export function vfIssueVersion(name: VfIssueCommand, input: Params): string | null {
+function visibleIssueRequest(input: Params, actor: RoleId) {
+  const request = validId(input.requestId) ? requestOf(input.requestId.toLowerCase()) : undefined;
+  return request && visibleMockLogRound(request.roundId, actor) ? request : undefined;
+}
+
+function visibleDiscussionIssue(issueId: string, projectId: string, actor: RoleId): boolean {
+  const id = issueId.toLowerCase();
+  return issueProject(id) === projectId && Boolean(visibleMockLogRound(mockIssueFirstRoundId(id), actor));
+}
+
+export function isVfIssueTargetVisible(name: VfIssueCommand, input: Params, actor: RoleId, inputKeys: AnyActionSpec['inputKeys']): boolean {
+  // Malformed inputs follow the adapter's existing permission and validation path.
+  if (Object.keys(input).some(key => !Object.hasOwn(inputKeys, key)) || validateVfIssueCommand(name, input).length) return true;
+  const request = visibleIssueRequest(input, actor);
+  if (!request) return false;
+  // A saved link remains eligible for replay independently of the current item.
+  if (!issueTarget(input) && !issueLinks.has(linkKey(request.id, String(input.itemId)))) return false;
+  // The adapter's version hook returns the fresh hidden-project refusal before looking up the link target.
+  if (!findMaterialProject(request.projectId, actor)) return true;
+  return name === 'vfItemCreateIssue' || visibleDiscussionIssue(String(input.issueId), request.projectId, actor);
+}
+
+export function isVfIssueReplayVisible(input: Params, actor: RoleId): boolean {
+  const request = visibleIssueRequest(input, actor);
+  if (!request || !findMaterialProject(request.projectId, actor)) return false;
+  const link = issueLinks.get(linkKey(request.id, String(input.itemId)));
+  return link !== undefined && !link.hidden && visibleDiscussionIssue(link.issueId, request.projectId, actor);
+}
+
+export function vfIssueVersion(input: Params, actor: RoleId): string | null {
   const target = issueTarget(input);
-  if (!target) return null;
-  if (name === 'vfItemLinkIssue' && (!validId(input.issueId) || issueProject(input.issueId.toLowerCase()) !== target.projectId)) return null;
-  const link = issueLinks.get(linkKey(target.requestId, target.itemId));
-  return link ? (link.hidden ? 'linked' : link.issueId) : VF_ITEM_UNLINKED;
+  if (!target || !visibleMockLogRound(target.roundId, actor)) return null;
+  if (!findMaterialProject(target.projectId, actor)) throw new MockActionForbidden();
+  const { issueLink, validationIssueId } = itemIssueLink(target.requestId, target.itemId, actor);
+  if (issueLink === 'none') return VF_ITEM_UNLINKED;
+  return validationIssueId ?? 'linked';
 }
 export function validateVfIssueCommand(name: VfIssueCommand, input: Params): FieldError[] {
   const ids: FieldError[] = [
