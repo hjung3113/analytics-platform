@@ -48,7 +48,7 @@ function completeAnimations({ storage, animation }: ZRender) {
   }
 }
 
-export function gatePaint(instance: ECharts, canPaint: () => boolean) {
+export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint?: () => void) {
   const zr = instance.getZr?.();
   const painter = zr?.painter;
   const refresh = painter?.refresh;
@@ -71,7 +71,8 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean) {
             supported = false;
           }
         }
-        return refresh.apply(this, args);
+        refresh.apply(this, args);
+        afterPaint?.();
       };
     } catch {
       // A painter that cannot be wrapped still draws with the engine's own animation policy.
