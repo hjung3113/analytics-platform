@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { personFallbackLabel } from './personLabel.js';
 import { UserAvatar } from './UserAvatar.js';
 import type { AvatarUser } from './UserAvatar.js';
 import { cn } from '../utils/cn.js';
@@ -8,18 +9,32 @@ export interface UserChipProps {
   size?: 'sm' | 'md';
   sub?: string;
   className?: string;
+  /** True while the person's name lookup is still in flight (shows «…» with the empty dashed circle). */
+  pending?: boolean;
+  /** Localized label when the person's name is unavailable (defaults to «이름 확인 불가»). */
+  unavailableLabel?: string;
 }
+
+const DEFAULT_UNAVAILABLE_LABEL = personFallbackLabel({});
+const PENDING_LABEL = personFallbackLabel({ pending: true });
 
 /**
  * Composes UserAvatar + display_name + optional sub-label.
- * When user is null/undefined, renders a muted "알 수 없는 사용자" placeholder
- * with a dashed-border avatar circle.
+ * When user is null/undefined or has an unusable name, renders the muted unavailable label
+ * (or «…» while pending) next to the empty dashed-border avatar circle.
  */
-export function UserChip({ user, size = 'md', sub, className }: UserChipProps): React.ReactElement {
+export function UserChip({
+  user,
+  size = 'md',
+  sub,
+  className,
+  pending = false,
+  unavailableLabel = DEFAULT_UNAVAILABLE_LABEL,
+}: UserChipProps): React.ReactElement {
   const nameClass = size === 'sm' ? 'text-xs' : 'text-sm';
   const avatarSize = size === 'sm' ? 'sm' : 'md';
   const subRef = React.useRef<HTMLSpanElement>(null);
-  const displayName = user?.display_name;
+  const usableName = personFallbackLabel({ displayName: user?.display_name, unavailableText: '' });
 
   React.useLayoutEffect(() => {
     const line = subRef.current;
@@ -40,30 +55,24 @@ export function UserChip({ user, size = 'md', sub, className }: UserChipProps): 
       observer?.disconnect();
       stack.removeAttribute('data-sub-wraps');
     };
-  }, [displayName, sub]);
+  }, [usableName, sub]);
 
-  if (user == null) {
+  if (usableName === '' || usableName === PENDING_LABEL) {
+    const fallbackText = pending || usableName === PENDING_LABEL ? PENDING_LABEL : unavailableLabel;
     return (
       <span className={cn('inline-flex items-center gap-1.5', className)}>
-        <span
-          className={cn(
-            'inline-flex shrink-0 items-center justify-center rounded-full border border-dashed border-border-default',
-            avatarSize === 'sm' ? 'h-6 w-6 text-xs' : 'h-8 w-8 text-sm',
-            'text-text-muted',
-          )}
-          aria-hidden="true"
-        />
-        <span className={cn(nameClass, 'text-text-muted')}>알 수 없는 사용자</span>
+        <UserAvatar user={null} size={avatarSize} decorative />
+        <span className={cn(nameClass, 'text-text-muted')}>{fallbackText}</span>
       </span>
     );
   }
 
   return (
     <span className={cn('inline-flex items-center gap-1.5', className)}>
-      <UserAvatar user={user} size={avatarSize} />
+      <UserAvatar user={{ display_name: usableName }} size={avatarSize} />
       {/* The default FieldRow value aligns the lines of a marked stack. */}
       <span data-field-stack="" className="flex flex-col data-[sub-wraps]:[--field-stack-margin:0px]">
-        <span className={cn(nameClass, 'text-text-primary')}>{displayName}</span>
+        <span className={cn(nameClass, 'text-text-primary')}>{usableName}</span>
         {sub !== undefined && (
           <span ref={subRef} className="mt-0.5 text-xs text-text-muted">{sub}</span>
         )}

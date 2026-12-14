@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
-import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
+import { PeopleNamesScope, PlatformLink, formatText, useActorLabels, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { formatNumber, isRecord, personFallbackLabel, type AuditEvent, type Text } from '@ap/contracts';
 import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
@@ -37,7 +37,34 @@ const INTERNAL_FIELDS = new Set(['eventId']);
 const SUMMARY_OMIT_FIELDS = new Set(['attemptId', 'gateDecisionId']);
 const OMIT_ROUND_ID = new Set(['roundId']);
 
-function formatSnapshotScalar(key: string | null, entry: unknown, lang: 'ko' | 'en'): string {
+function collectOwnerActorIds(value: unknown, ids: string[]): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectOwnerActorIds(item, ids);
+    return;
+  }
+  if (!isRecord(value)) return;
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === 'ownerActorId' && typeof entry === 'string' && entry.trim() !== '') {
+      ids.push(entry);
+    } else if (entry !== null && typeof entry === 'object') {
+      collectOwnerActorIds(entry, ids);
+    }
+  }
+}
+
+function ownerActorTitle(value: unknown): string | undefined {
+  const ids: string[] = [];
+  collectOwnerActorIds(value, ids);
+  const unique = [...new Set(ids)];
+  return unique.length > 0 ? unique.join(', ') : undefined;
+}
+
+function formatSnapshotScalar(
+  key: string | null,
+  entry: unknown,
+  lang: 'ko' | 'en',
+  actorLabel?: (id: string) => string | undefined,
+): string {
   let text: Text | undefined;
   if (typeof entry === 'boolean') text = entry ? lifecycleMessages.booleanYes : lifecycleMessages.booleanNo;
   else if (entry === null) text = lifecycleMessages.unassigned;
@@ -52,16 +79,28 @@ function formatSnapshotScalar(key: string | null, entry: unknown, lang: 'ko' | '
   }
   if (text) return formatText(text, lang);
   const raw = String(entry);
+  if (key === 'ownerActorId') {
+    return personFallbackLabel({
+      id: raw,
+      displayName: actorLabel?.(raw),
+      unavailableText: formatText(lifecycleMessages.unknownName, lang),
+    });
+  }
   return key === null || TYPED_TEXT_FIELDS.has(key) ? raw : lifecycleIds.shortUuidsIn(raw);
 }
 
-function formatSnapshotArray(key: string | null, items: readonly unknown[], lang: 'ko' | 'en'): string {
+function formatSnapshotArray(
+  key: string | null,
+  items: readonly unknown[],
+  lang: 'ko' | 'en',
+  actorLabel?: (id: string) => string | undefined,
+): string {
   if (items.length === 0) return formatText(lifecycleMessages.none, lang);
   return items.map(item => {
     if (item === null || item === undefined) return formatText(lifecycleMessages.unassigned, lang);
-    if (Array.isArray(item)) return formatSnapshotArray(key, item, lang);
-    if (isRecord(item)) return formatSnapshotRecord(item, lang, { separator: ', ', emptyAsNone: true }) ?? formatText(lifecycleMessages.none, lang);
-    return formatSnapshotScalar(key, item, lang);
+    if (Array.isArray(item)) return formatSnapshotArray(key, item, lang, actorLabel);
+    if (isRecord(item)) return formatSnapshotRecord(item, lang, { separator: ', ', emptyAsNone: true, actorLabel }) ?? formatText(lifecycleMessages.none, lang);
+    return formatSnapshotScalar(key, item, lang, actorLabel);
   }).join(', ');
 }
 
@@ -70,10 +109,11 @@ type SnapshotRecordOptions = {
   omitNulls?: boolean;
   separator?: string;
   emptyAsNone?: boolean;
+  actorLabel?: (id: string) => string | undefined;
 };
 
 function formatSnapshotRecord(record: Record<string, unknown>, lang: 'ko' | 'en', options: SnapshotRecordOptions = {}): string | null {
-  const { omit, omitNulls = false, separator = ' · ', emptyAsNone = false } = options;
+  const { omit, omitNulls = false, separator = ' · ', emptyAsNone = false, actorLabel } = options;
   const hasRoundSeq = Object.hasOwn(record, 'roundSeq');
   const parts: string[] = [];
   for (const [key, entry] of Object.entries(record)) {
@@ -84,30 +124,44 @@ function formatSnapshotRecord(record: Record<string, unknown>, lang: 'ko' | 'en'
     const field = own(lifecycleMessages.timelineFields, key);
     const label = field ? formatText(field, lang) : key;
     if (key === 'summaryRef' && isRecord(entry)) {
-      const summary = formatSnapshotRecord(entry, lang, { omit: SUMMARY_OMIT_FIELDS, omitNulls: true, separator: ', ' });
+      const summary = formatSnapshotRecord(entry, lang, { omit: SUMMARY_OMIT_FIELDS, omitNulls: true, separator: ', ', actorLabel });
       if (summary) parts.push(`${label}: ${summary}`);
       continue;
     }
     let display: string;
-    if (Array.isArray(entry)) display = formatSnapshotArray(key, entry, lang);
-    else if (isRecord(entry)) display = formatSnapshotRecord(entry, lang, { separator: ', ', emptyAsNone: true }) ?? formatText(lifecycleMessages.none, lang);
-    else display = formatSnapshotScalar(key, entry, lang);
+    if (Array.isArray(entry)) display = formatSnapshotArray(key, entry, lang, actorLabel);
+    else if (isRecord(entry)) display = formatSnapshotRecord(entry, lang, { separator: ', ', emptyAsNone: true, actorLabel }) ?? formatText(lifecycleMessages.none, lang);
+    else display = formatSnapshotScalar(key, entry, lang, actorLabel);
     parts.push(`${label}: ${display}`);
   }
   if (parts.length === 0) return emptyAsNone ? formatText(lifecycleMessages.none, lang) : null;
   return parts.join(separator);
 }
 
-export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en', options?: { omit?: ReadonlySet<string> }): string | null {
+export function formatProjectEventSnapshot(
+  value: unknown,
+  lang: 'ko' | 'en',
+  options?: { omit?: ReadonlySet<string>; actorLabel?: (id: string) => string | undefined },
+): string | null {
   if (value === null || value === undefined) return null;
-  if (Array.isArray(value)) return formatSnapshotArray(null, value, lang);
-  if (!isRecord(value)) return formatSnapshotScalar(null, value, lang);
+  if (Array.isArray(value)) return formatSnapshotArray(null, value, lang, options?.actorLabel);
+  if (!isRecord(value)) return formatSnapshotScalar(null, value, lang, options?.actorLabel);
   return formatSnapshotRecord(value, lang, options);
 }
 
 function ProjectTimeline({ events, projectId, rounds }: { events: ProjectEvent[]; projectId: string; rounds: Parameters<Presentation['timeline']>[2] }) {
   const { lang } = useI18n();
+  const ownerActorIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const event of events) {
+      collectOwnerActorIds(event.before, ids);
+      collectOwnerActorIds(event.after, ids);
+    }
+    return ids;
+  }, [events]);
+  const actorLabel = useActorLabels(ownerActorIds);
   const roundSeq = new Map(rounds.map(round => [round.id.toLowerCase(), round.seq]));
+  const changeTitles = new Map<string, { before?: string | undefined; after?: string | undefined }>();
   const mapped: AuditEvent[] = events.map(e => {
     let event = own(lifecycleMessages.timelineEvents, e.kind);
     let omitAfter: ReadonlySet<string> | undefined;
@@ -125,6 +179,11 @@ function ProjectTimeline({ events, projectId, rounds }: { events: ProjectEvent[]
       }
     }
     const label = event ? formatText(event, lang) : e.kind;
+    const beforeTitle = ownerActorTitle(e.before);
+    const afterTitle = ownerActorTitle(e.after);
+    if (beforeTitle !== undefined || afterTitle !== undefined) {
+      changeTitles.set(`${e.id}:${label}`, { before: beforeTitle, after: afterTitle });
+    }
     return {
       id: e.id,
       at: e.at,
@@ -133,10 +192,22 @@ function ProjectTimeline({ events, projectId, rounds }: { events: ProjectEvent[]
       source: 'user',
       target: { type: 'log_project', id: projectId, scopeId: null },
       reason: e.reason ?? undefined,
-      changes: { [label]: [formatProjectEventSnapshot(e.before, lang), formatProjectEventSnapshot(e.after, lang, omitAfter ? { omit: omitAfter } : undefined)] },
+      changes: {
+        [label]: [
+          formatProjectEventSnapshot(e.before, lang, { actorLabel }),
+          formatProjectEventSnapshot(e.after, lang, { ...(omitAfter ? { omit: omitAfter } : {}), actorLabel }),
+        ],
+      },
     };
   });
-  return <div className="min-w-0 [overflow-wrap:anywhere]"><AuditTimeline events={mapped} /></div>;
+  return (
+    <div className="min-w-0 [overflow-wrap:anywhere]">
+      <AuditTimeline
+        events={mapped}
+        changeTitle={(auditEvent, field, side) => changeTitles.get(`${auditEvent.id}:${field}`)?.[side]}
+      />
+    </div>
+  );
 }
 
 const roundSourceMessages = { roundSourceReadonly: lifecycleMessages.roundSourceReadonly };

@@ -10,6 +10,7 @@ import { apiHref } from '../../../../lib/api/client';
 
 import { useMeBridge } from '../../../../lib/api/me';
 import { ATTACHMENT_FALLBACK_LABEL } from '../../../../lib/copy/attachments';
+import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirectoryState';
 import { useSignedInActor } from '../../../../lib/cross-system/useSignedInActor';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
@@ -55,9 +56,15 @@ export function ReporterVocDetail({
   const me = useSignedInActor();
   // The composer and ownership guard use two projections of the same session read.
   const session = useMeBridge();
-  const { actors } = useWorkspaceActors();
+  const workspaceActors = useWorkspaceActors();
+  const actors = workspaceActors.actors;
+  const actorDirectoryState = classifyActorDirectory(workspaceActors);
   const actorNamesById = React.useMemo(
     () => new Map((actors ?? []).map((actor) => [actor.id, actor.display_name])),
+    [actors],
+  );
+  const actorsById = React.useMemo(
+    () => new Map((actors ?? []).map((actor) => [actor.id, actor])),
     [actors],
   );
 
@@ -140,7 +147,9 @@ export function ReporterVocDetail({
           voc={voc}
           canTriage={false}
           actorNamesById={actorNamesById}
-          meActor={me.data}
+          actorsById={actorsById}
+          actorDirectoryState={actorDirectoryState}
+          meActor={session.data?.actor ?? me.data}
         />
       </div>
       {session.data !== undefined && session.data.actor.id === voc.reporter_id ? (

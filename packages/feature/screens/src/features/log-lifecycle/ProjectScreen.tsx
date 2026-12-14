@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel } from '@ap/ui';
 import { ChevronDown } from 'lucide-react';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { isClosedProjectStage, STAGE_TEXT, type Project, type Page, type ProjectEvent, type ReadState, type RoundDetail, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
@@ -331,7 +331,7 @@ function WorkspaceBody({ data, workspaceAdmission, projectQuery, visible, files,
             </span>
           </span>
           <StatusBadge tone="neutral">{stage ? tx(stage) : project.stage}</StatusBadge>
-          <span className="text-xs text-text-secondary"><span>{project.model?.vendorName || tx(sharedText.unknownName)}</span> · <span>{project.owner.displayName || tx(sharedText.unknownName)}</span></span>
+          <span className="text-xs text-text-secondary"><span>{project.model?.vendorName || tx(sharedText.unknownName)}</span> · <span>{personFallbackLabel({ id: project.owner.id, displayName: project.owner.displayName, unavailableText: tx(sharedText.unknownName) })}</span></span>
         </div>}
         {workspace && <div className="flex shrink-0 items-center gap-2">
           <Button type="button" variant="outline" size="toolbar" aria-expanded={materialsOpen} aria-controls={materialsId}

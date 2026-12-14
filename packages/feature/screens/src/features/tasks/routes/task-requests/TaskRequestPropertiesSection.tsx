@@ -4,7 +4,7 @@ import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { shortId } from '../../../../lib/identity';
 import type { TaskRequestDto } from '@ap/feature-shared';
 import { ManagedSystemPill, UnassignedBadge } from '../../../../ui/index';
-import { FieldList, FieldRow, PanelSectionTitle, UserChip, personFallbackLabel } from '@ap/ui';
+import { FieldList, FieldRow, PanelSectionTitle, UserChip, personFallbackLabel, personLoginId } from '@ap/ui';
 import { ResponsibilityEditor } from '../../components/ResponsibilityEditor';
 
 import type { NameMaps } from './TaskRequestRow';
@@ -22,6 +22,17 @@ export function TaskRequestPropertiesSection({
 }) {
   const approved = item.status === 'approved' || item.status === 'converted';
   const approvalValue = item.reviewer_actor_id === item.requester_actor_id ? TASK_REQUEST_COPY.selfApproved : TASK_REQUEST_COPY.peerApproved;
+  const deciderId = item.reviewer_actor_id ?? reviewer?.id;
+  const deciderName = personFallbackLabel({
+    id: deciderId,
+    displayName: reviewer?.display_name,
+    email: reviewer?.email,
+    unavailableText: '',
+  });
+  const deciderLoginId = personLoginId(reviewer?.email);
+  const deciderSub =
+    deciderLoginId !== undefined && deciderLoginId !== deciderName ? deciderLoginId : undefined;
+  const deciderPending = deciderName === '' && names.actorsPending === true;
   return (
     <section data-anchor="properties" className="border-t border-border-subtle px-4 py-4">
       <PanelSectionTitle>속성</PanelSectionTitle>
@@ -87,15 +98,9 @@ export function TaskRequestPropertiesSection({
         <FieldRow label={RESPONSIBILITY_COPY.decider} inset="none">
           {item.reviewer_actor_id || reviewer ? (
             <UserChip
-              user={{
-                display_name: personFallbackLabel({
-                  id: item.reviewer_actor_id ?? reviewer?.id,
-                  displayName: reviewer?.display_name,
-                  email: reviewer?.email,
-                  pending: names.actorsPending,
-                }),
-              }}
-              {...(reviewer?.email !== undefined ? { sub: reviewer.email } : {})}
+              user={deciderName ? { display_name: deciderName } : null}
+              pending={deciderPending}
+              {...(deciderSub !== undefined ? { sub: deciderSub } : {})}
             />
           ) : item.assigned_reviewer_actor_id || item.assigned_reviewer_team_id ? (
             <span className="text-text-muted">{RESPONSIBILITY_COPY.undecided}</span>

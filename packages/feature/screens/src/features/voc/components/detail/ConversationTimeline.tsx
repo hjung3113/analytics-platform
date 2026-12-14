@@ -1,11 +1,13 @@
 // ConversationTimeline — tabbed public / internal conversation view.
 
 import type { VocDetailEnvelope } from '@ap/feature-shared';
+import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
 import { TabsList, TabsTrigger } from '../../../../ui/index';
 import { PanelSectionTitle, Tabs, TabsContent } from '@ap/ui';
 import * as React from 'react';
 import { InternalTimeline } from './InternalTimeline';
 import { PublicTimeline } from './PublicTimeline';
+import type { TimelineActor } from './TimelineEntry';
 
 export interface ConversationPostSignal {
   tab: 'public' | 'internal';
@@ -16,7 +18,9 @@ export interface ConversationTimelineProps {
   voc: VocDetailEnvelope;
   canTriage: boolean;
   actorNamesById?: ReadonlyMap<string, string> | undefined;
-  meActor?: { id: string; display_name: string } | null | undefined;
+  actorsById?: ReadonlyMap<string, TimelineActor> | undefined;
+  actorDirectoryState?: ActorDirectoryState | undefined;
+  meActor?: { id: string; display_name: string; email?: string | null | undefined } | null | undefined;
   /** Latest successful post selects 공개, or 내부 when canTriage permits it. */
   postSignal?: ConversationPostSignal;
 }
@@ -25,6 +29,8 @@ export function ConversationTimeline({
   voc,
   canTriage,
   actorNamesById,
+  actorsById,
+  actorDirectoryState,
   meActor,
   postSignal,
 }: ConversationTimelineProps): React.ReactElement {
@@ -102,6 +108,8 @@ export function ConversationTimeline({
             inline={publicEntries}
             hasMore={voc.conversation_page.has_more}
             actorNamesById={actorNamesById}
+            actorsById={actorsById}
+            actorDirectoryState={actorDirectoryState}
             meActor={meActor}
           />
         </TabsContent>
@@ -112,6 +120,8 @@ export function ConversationTimeline({
               inline={internalEntries}
               hasMore={voc.conversation_page.has_more}
               actorNamesById={actorNamesById}
+              actorsById={actorsById}
+              actorDirectoryState={actorDirectoryState}
               meActor={meActor}
             />
           </TabsContent>

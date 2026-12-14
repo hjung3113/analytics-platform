@@ -182,7 +182,7 @@ async function choose(user: ReturnType<typeof userEvent.setup>, name: string, op
 async function openFormForActor(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: '권한 부여' }));
   const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
-  await choose(user, '대상자', 'Actor One · actor-one@example.com');
+  await choose(user, '대상자', 'Actor One · actor-one');
   await waitFor(() =>
     expect(within(dialog).getByTestId('direct-grant-recipient')).toHaveTextContent('Actor One'),
   );

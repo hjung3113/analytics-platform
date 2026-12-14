@@ -46,9 +46,10 @@ function roundWithGateBasis(basis: unknown): RoundDetail {
 }
 afterEach(() => { cleanup(); run.mockClear(); vi.unstubAllGlobals(); });
 describe('log lifecycle screens', () => {
-  it('shortens the discussion actor UUID when the host supplies no actor labels', () => {
+  it('falls back to «이름 확인 불가» for ActorName when the host supplies no actor labels (#4085 row 27)', () => {
     const { container } = render(<ActorName api={props().api} id={ID} />);
-    expect(container.textContent).toBe('aaaaaaaa…');
+    expect(container.textContent).toBe('이름 확인 불가');
+    expect(container.textContent).not.toContain('aaaaaaaa');
   });
   it('shortens the pinned spec UUID in Round settings', () => {
     const roundDetail = { ...gate(), specPin: { revisionId: ID, changeSetDigest: 'digest' } };
@@ -113,7 +114,7 @@ describe('log lifecycle screens', () => {
       <ModelsScreen {...props({ models: { rows: [], total: 0 } })} state={{ modelId: ID }} />
       <RoundScreen {...props({ roundDetail, requests: { rows: [], total: 0 } })} state={{ view: 'history' }} project={project} roundId={ID} />
     </>);
-    expect(screen.getByText('aaaaaaaa…')).not.toHaveAttribute('title');
+    expect(screen.getByText('이름 확인 불가')).not.toHaveAttribute('title');
     expect(screen.getAllByTitle(ID).map(el => el.textContent)).toEqual([
       expect.stringContaining('aaaaaaaa…'), '명세 aaaaaaaa…',
     ]);
@@ -336,7 +337,7 @@ describe('log lifecycle screens', () => {
     expect(confirmation).toHaveTextContent('예외');
     expect(confirmation).toHaveTextContent('일정상 예외');
     expect(confirmation).toHaveTextContent('이 Round에 한함');
-    expect(confirmation).toHaveTextContent(ID);
+    expect(within(confirmation).getByText(/위험 수용자 이름 확인 불가/)).toHaveAttribute('title', ID);
     await user.click(within(confirmation).getByRole('button', { name: '취소' }));
     expect(run).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Gate 결정 기록' }));
@@ -477,12 +478,12 @@ describe('log lifecycle screens', () => {
     const p = props();
     const user = userEvent.setup();
     render(<GatePanel {...p} api={{ ...p.api, useActorNames: () => new Map(name ? [[ID, name]] : []) }} round={round} />);
-    expect(screen.getByText(new RegExp(`위험 수용자 ${name ?? ID}`))).toHaveAttribute('title', ID);
+    expect(screen.getByText(new RegExp(`위험 수용자 ${name ?? '이름 확인 불가'}`))).toHaveAttribute('title', ID);
     await user.click(screen.getByRole('radio', { name: '예외' }));
     await user.type(screen.getByRole('textbox', { name: '결정 사유 (한 줄)' }), '일정상 예외');
     await user.type(screen.getByRole('textbox', { name: '예외 범위' }), '이 Round에 한함');
     await user.click(screen.getByRole('button', { name: 'Gate 결정 기록' }));
-    expect(within(screen.getByRole('alertdialog')).getByText(new RegExp(`위험 수용자 ${name ?? ID}`))).toHaveAttribute('title', ID);
+    expect(within(screen.getByRole('alertdialog')).getByText(new RegExp(`위험 수용자 ${name ?? '이름 확인 불가'}`))).toHaveAttribute('title', ID);
   });
   it('fixes the Round when request registration starts there', async () => {
     render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} fixedRound={{ id: ID, seq: 3 }} register />);

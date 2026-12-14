@@ -84,17 +84,54 @@ async function waitFor(assertion: () => void) {
   }
 }
 
-it('labels the owner with a shortened ID in the project history snapshot', async () => {
+it('resolves ownerActorId in the project history snapshot, shows «…» while pending, and keeps the full ID only in title without a copy button (#4085 row 25)', async () => {
   window.history.replaceState(null, '', `/log/models/${PROJECT}?v=1&tab=history`);
   const actorId = 'fa000000-0000-4000-8000-000000000001';
+  const unnamedId = 'fb000000-0000-4000-8000-000000000002';
+  let resolveLookup!: (members: readonly { userId: string; displayName: string; affiliation: string }[]) => void;
+  const lookupPeople = vi.fn(
+    () => new Promise<readonly { userId: string; displayName: string; affiliation: string }[]>(resolve => { resolveLookup = resolve; }),
+  );
   const session = testSession(['platform:view', PROJECT_MANAGE], { user: { id: 'admin' } });
-  const adapter = testAdapter({ session: () => session, menuQuery: async q => {
-    if (q.endpoint === 'logLifecycle.projectEvents') return ok({ rows: [{ id: 'event', kind: 'updated', at: '2026-12-01T00:20:00Z', actor: { id: 'admin', displayName: 'Admin' }, before: null, after: { ownerActorId: actorId }, reason: null }], total: 1 });
+  const adapter = testAdapter({ session: () => session, lookupPeople, menuQuery: async q => {
+    if (q.endpoint === 'logLifecycle.projectEvents') {
+      return ok({
+        rows: [
+          { id: 'event-1', kind: 'updated', at: '2026-12-01T00:20:00Z', actor: { id: 'admin', displayName: 'Admin' }, before: { ownerActorId: unnamedId }, after: { ownerActorId: actorId }, reason: null },
+        ],
+        total: 1,
+      });
+    }
     const endpoint = logLifecycleMock.find(e => e.spec.id === q.endpoint);
     return ok(endpoint ? await endpoint.handle({ params: q.params, actor: 'admin' } as never) : null);
   } });
   act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><LifecyclePage params={{ projectId: PROJECT }} /></PlatformProvider></I18nProvider>));
-  await waitFor(() => expect(container.textContent).toContain('담당: fa000000…'));
+
+  // Pending lookup shows «…» with the full raw ID preserved in title only (no short UUID prefix, no copy button).
+  await waitFor(() => expect(container.textContent).toContain('담당: …'));
+  expect(container.textContent).not.toContain('fa000000');
+  expect(container.textContent).not.toContain('fb000000');
+  const beforeSpan = container.querySelector<HTMLElement>(`[title="${unnamedId}"]`);
+  const afterSpan = container.querySelector<HTMLElement>(`[title="${actorId}"]`);
+  expect(beforeSpan?.textContent).toBe('담당: …');
+  expect(afterSpan?.textContent).toBe('담당: …');
+  expect(container.querySelector('[aria-label*="복사"]')).toBeNull();
+
+  // Late lookup resolves actorId to readable name and unnamedId (bare UUID) to «이름 확인 불가».
+  await act(async () => {
+    resolveLookup([
+      { userId: actorId, displayName: '김담당', affiliation: '' },
+      { userId: unnamedId, displayName: '99999999-9999-4999-8999-999999999999', affiliation: '' },
+    ]);
+    await settleQueries();
+  });
+
+  await waitFor(() => expect(container.textContent).toContain('담당: 김담당'));
+  expect(container.querySelector<HTMLElement>(`[title="${actorId}"]`)?.textContent).toBe('담당: 김담당');
+  expect(container.querySelector<HTMLElement>(`[title="${unnamedId}"]`)?.textContent).toBe('담당: 이름 확인 불가');
+  expect(container.textContent).not.toContain('fa000000');
+  expect(container.textContent).not.toContain('fb000000');
+  expect(container.textContent).not.toContain('99999999-9999-4999-8999-999999999999');
 });
 
 describe('protected reads follow the screen read gate (#3565)', () => {

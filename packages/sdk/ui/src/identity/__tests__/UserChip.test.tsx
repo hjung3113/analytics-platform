@@ -43,26 +43,58 @@ describe('UserChip — sub prop', () => {
   });
 });
 
-describe('UserChip — unknown user', () => {
-  it('renders Korean unknown copy when user is null', () => {
+describe('UserChip — unavailable and pending user', () => {
+  const BARE_UUID = '99999999-9999-4999-8999-999999999999';
+
+  it('renders «이름 확인 불가» when user is null', () => {
     render(<UserChip user={null} />);
-    expect(screen.getByText('알 수 없는 사용자')).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
   });
 
-  it('renders Korean unknown copy when user is undefined', () => {
+  it('renders «이름 확인 불가» when user is undefined', () => {
     render(<UserChip user={undefined} />);
-    expect(screen.getByText('알 수 없는 사용자')).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
   });
 
   it('renders dashed-border avatar placeholder when user is null', () => {
     const { container } = render(<UserChip user={null} />);
     const dashedEl = container.querySelector('.border-dashed');
     expect(dashedEl).not.toBeNull();
+    expect(dashedEl?.textContent).toBe('');
   });
 
   it('renders dashed-border avatar placeholder when user is undefined', () => {
     const { container } = render(<UserChip user={undefined} />);
     const dashedEl = container.querySelector('.border-dashed');
     expect(dashedEl).not.toBeNull();
+    expect(dashedEl?.textContent).toBe('');
+  });
+
+  it.each([
+    ['blank', ''],
+    ['whitespace-only', '   '],
+    ['bare UUID', BARE_UUID],
+  ] as const)('draws empty dashed circle with «이름 확인 불가» (no initial) when display_name is %s', (_kind, rawName) => {
+    const { container } = render(<UserChip user={{ display_name: rawName }} />);
+    const dashedEl = container.querySelector('.border-dashed');
+    expect(dashedEl).not.toBeNull();
+    expect(dashedEl?.textContent).toBe('');
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
+    expect(container.textContent).not.toContain(BARE_UUID);
+  });
+
+  it('draws empty dashed circle with «…» while pending when no usable name is available', () => {
+    const { container } = render(<UserChip user={null} pending />);
+    const dashedEl = container.querySelector('.border-dashed');
+    expect(dashedEl).not.toBeNull();
+    expect(dashedEl?.textContent).toBe('');
+    expect(screen.getByText('…')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+  });
+
+  it('supports localized unavailableLabel (English mode)', () => {
+    const { container } = render(<UserChip user={null} unavailableLabel="Name unavailable" />);
+    expect(container.querySelector('.border-dashed')).not.toBeNull();
+    expect(screen.getByText('Name unavailable')).toBeInTheDocument();
   });
 });

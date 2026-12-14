@@ -55,7 +55,7 @@ import { ATTACHMENT_FALLBACK_LABEL } from '../../../../lib/copy/attachments';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
 import type { ReporterFacingStatusEnum, VocDetailEnvelope } from '@ap/feature-shared';
 import { ReporterStatusBadge } from '../../../../ui/index';
-import { RichContentRenderer } from '@ap/ui';
+import { RichContentRenderer, UserAvatar, personFallbackLabel } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
 import { Shield } from 'lucide-react';
 import type { ReactElement } from 'react';
@@ -65,6 +65,7 @@ import type { ReactElement } from 'react';
 export interface ComposerPublicPreviewOwner {
   id: string;
   display_name: string;
+  email?: string;
 }
 
 export interface ComposerPublicPreviewProps {
@@ -99,6 +100,12 @@ export function ComposerPublicPreview({
 }: ComposerPublicPreviewProps): ReactElement {
   const empty = isDocEmpty(draftDoc);
   const isStatusChanging = nextStatus !== voc.reporter_facing_status;
+  const ownerLabel = personFallbackLabel({
+    id: owner.id,
+    displayName: owner.display_name,
+    email: owner.email,
+    unavailableText: '',
+  });
 
   return (
     <div className="flex flex-col gap-3">
@@ -125,13 +132,17 @@ export function ComposerPublicPreview({
 
         {/* Owner + body area */}
         <div className="flex items-start gap-2.5">
-          {/* Avatar placeholder — prototype uses Avatar component */}
-          <div className="w-6 h-6 rounded-full bg-surface-card-elevated flex items-center justify-center shrink-0 text-caption text-text-muted font-medium">
-            {owner.display_name.slice(0, 1)}
-          </div>
+          <UserAvatar
+            user={ownerLabel ? { display_name: ownerLabel } : null}
+            size="sm"
+            decorative
+          />
           <div className="flex flex-col gap-1 flex-1 min-w-0">
             <span className="text-xs text-text-muted">
-              <strong className="text-text-secondary">{owner.display_name}</strong> · 방금
+              <strong className="text-text-secondary">
+                {ownerLabel || personFallbackLabel({})}
+              </strong>{' '}
+              · 방금
             </span>
             {empty || draftDoc == null ? (
               <span className="text-sm text-text-muted italic">(본문이 비어있습니다)</span>

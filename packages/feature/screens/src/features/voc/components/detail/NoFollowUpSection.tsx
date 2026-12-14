@@ -1,5 +1,6 @@
 import { VOC_NO_FOLLOW_UP as copy } from '../../../../lib/copy/voc';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
+import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
 import type { VocFollowUpState } from '@ap/feature-shared';
 import {
   Button,
@@ -10,19 +11,60 @@ import {
   DialogHeader,
   DialogTitle,
   Textarea,
+  personFallbackLabel,
 } from '@ap/ui';
 import { useVocNoFollowUpController } from './useVocNoFollowUpController';
+
+type NoFollowUpActor = { display_name?: string | null; email?: string | null };
+
+function resolveNoFollowUpActor(
+  actorId: string,
+  {
+    actorNames,
+    actorsById,
+    actorDirectoryState,
+  }: {
+    actorNames: ReadonlyMap<string, string>;
+    actorsById?: ReadonlyMap<string, NoFollowUpActor> | undefined;
+    actorDirectoryState?: ActorDirectoryState | undefined;
+  },
+): string {
+  switch (actorDirectoryState) {
+    case 'failed':
+      return personFallbackLabel({ id: actorId });
+    case 'pending':
+      return personFallbackLabel({ id: actorId, displayName: actorNames.get(actorId), pending: true });
+    case 'ready':
+    case undefined: {
+      const directoryActor = actorsById?.get(actorId);
+      const carriedName = personFallbackLabel({
+        id: actorId,
+        displayName: actorNames.get(actorId),
+        unavailableText: '',
+      });
+      return personFallbackLabel({
+        id: actorId,
+        displayName: carriedName || directoryActor?.display_name,
+        email: directoryActor?.email,
+      });
+    }
+  }
+}
 
 export function NoFollowUpSection({
   vocId,
   state,
   canTriage,
   actorNames,
+  actorsById,
+  actorDirectoryState,
 }: {
   vocId: string;
   state: VocFollowUpState | undefined;
   canTriage: boolean;
   actorNames: Map<string, string>;
+  actorsById?: ReadonlyMap<string, NoFollowUpActor> | undefined;
+  actorDirectoryState?: ActorDirectoryState | undefined;
 }) {
   const controller = useVocNoFollowUpController(vocId);
   if (!state || (!state.decision && !(canTriage && state.can_record))) return null;
@@ -33,7 +75,13 @@ export function NoFollowUpSection({
           <h3 className="text-sm font-medium">{copy.current}</h3>
           <p className="whitespace-pre-wrap text-sm">{state.decision.reason}</p>
           <p className="text-xs text-text-secondary">
-            <span>{actorNames.get(state.decision.actor_id) ?? state.decision.actor_id}</span>
+            <span>
+              {resolveNoFollowUpActor(state.decision.actor_id, {
+                actorNames,
+                actorsById,
+                actorDirectoryState,
+              })}
+            </span>
             {' · '}
             <FeatureTimestamp at={state.decision.decided_at} notation="summary" />
           </p>

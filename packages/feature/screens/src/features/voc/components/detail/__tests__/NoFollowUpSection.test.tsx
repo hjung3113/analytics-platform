@@ -188,7 +188,8 @@ describe('VOC no-follow-up detail', () => {
       can_withdraw: true,
     });
     expect(screen.getByText('이미 해결됨')).toBeInTheDocument();
-    expect(screen.getByText(id)).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
+    expect(screen.queryByText(id)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '결정 철회' }));
     await waitFor(() => expect(request).toHaveBeenCalled());
     expect(request.mock.calls[0]?.[0]).toBe('DELETE');

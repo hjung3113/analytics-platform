@@ -86,6 +86,7 @@ import {
   SelectValue,
   type TipTapDoc,
   UserAvatar,
+  personFallbackLabel,
 } from '@ap/ui';
 import { Check, Megaphone, ShieldCheck, User } from 'lucide-react';
 import type * as React from 'react';
@@ -140,6 +141,12 @@ export function ReporterStatusChangeBlock({
   const isGateBlocked = gate !== null && gate.blocking_for.includes(nextStatus);
 
   const showBody = !isTipTapDocStructurallyEmpty(draftDoc);
+  const ownerLabel = personFallbackLabel({
+    id: owner.id,
+    displayName: owner.display_name,
+    email: owner.email,
+    unavailableText: '',
+  });
 
   return (
     <div
@@ -257,10 +264,17 @@ export function ReporterStatusChangeBlock({
 
           {/* Owner attribution + body excerpt */}
           <div className="flex items-start gap-2 mb-1.5">
-            <UserAvatar user={{ display_name: owner.display_name }} size="sm" />
+            <UserAvatar
+              user={ownerLabel ? { display_name: ownerLabel } : null}
+              size="sm"
+              decorative
+            />
             <div className="flex flex-col gap-0.5 flex-1 min-w-0">
               <span className="text-xs text-text-muted">
-                <strong className="text-text-secondary">{owner.display_name}</strong> · 방금
+                <strong className="text-text-secondary">
+                  {ownerLabel || personFallbackLabel({})}
+                </strong>{' '}
+                · 방금
               </span>
 
               {showBody ? (

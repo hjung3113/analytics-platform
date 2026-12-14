@@ -269,4 +269,28 @@ describe('AuditTimeline older pages (ADR-0085)', () => {
       expect(screen.getByRole('button', { name: 'Load older changes' })).toBeInTheDocument();
     } finally { vi.unstubAllGlobals(); }
   });
+
+  it('attaches optional changeTitle tooltips to before/after spans without adding copy controls', () => {
+    const rawId = 'fa000000-0000-4000-8000-000000000001';
+    const event: AuditEvent = {
+      id: 'e-title',
+      at: '2026-09-26T04:00:00.000Z',
+      actor: 'admin',
+      action: 'update',
+      source: 'user',
+      target: { type: 'log_project', id: 'p1', scopeId: null },
+      changes: { 변경: ['담당: 이름 확인 불가', '담당: 김담당'] },
+    };
+    render(
+      <I18nProvider>
+        <AuditTimeline
+          events={[event]}
+          changeTitle={(_e, _field, side) => (side === 'after' ? rawId : undefined)}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByText('담당: 이름 확인 불가')).not.toHaveAttribute('title');
+    expect(screen.getByText('담당: 김담당')).toHaveAttribute('title', rawId);
+    expect(screen.queryByRole('button')).toBeNull();
+  });
 });

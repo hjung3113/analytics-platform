@@ -1,7 +1,8 @@
-import { Button, Callout, Input, RadioGroup, RadioGroupItem } from '@ap/ui';
+import { Button, Callout, Input, RadioGroup, RadioGroupItem, personFallbackLabel } from '@ap/ui';
 import { LockKeyhole, Plus, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
+import { classifyActorDirectory } from '../../../lib/cross-system/actorDirectoryState';
 import type { SystemPermissionRow } from './VocPermissions';
 import { sameVocSetting, vocSettingLabel, type useVocPermissions, type VocMode } from './useVocPermissions';
 
@@ -14,8 +15,35 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
   const dirty = !sameVocSetting(draft, saved);
   const locked = row.platform || row.archived || state.busy || !state.ready || !state.known(row.id);
   const actors = state.actors.actors ?? [];
-  const name = (actorId: string) => actors.find(a => a.id === actorId)?.display_name ?? `사용자 · ${actorId}`;
-  const candidates = actors.filter(a => a.actor_type !== 'system' && a.role_level !== 'admin' && !draft.people.includes(a.id) && a.display_name.includes(query.trim()));
+  const directoryState = classifyActorDirectory(state.actors);
+  const name = (actorId: string) => {
+    switch (directoryState) {
+      case 'failed':
+        return personFallbackLabel({ id: actorId });
+      case 'pending':
+        return personFallbackLabel({ id: actorId, pending: true });
+      case 'ready': {
+        const actor = actors.find(a => a.id === actorId);
+        return personFallbackLabel({
+          id: actorId,
+          displayName: actor?.display_name,
+          email: actor?.email,
+        });
+      }
+    }
+  };
+  const trimmedQuery = query.trim();
+  const candidates = actors
+    .filter(a => a.actor_type !== 'system' && a.role_level !== 'admin' && !draft.people.includes(a.id))
+    .map(actor => ({
+      actor,
+      label: personFallbackLabel({
+        id: actor.id,
+        displayName: actor.display_name,
+        email: actor.email,
+      }),
+    }))
+    .filter(({ label }) => label.includes(trimmedQuery));
   const error = state.errors[row.id];
   return <section aria-label={`${row.name} VOC 등록 권한`} className="flex h-full min-h-0 flex-col gap-3">
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
@@ -55,9 +83,9 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
           <label htmlFor={`${id}-search`} className="text-xs font-medium">이름으로 사람 추가</label>
           <Input id={`${id}-search`} aria-label="추가할 사람 이름 검색" placeholder="이름 검색" value={query} disabled={locked} onChange={event => setQuery(event.target.value)} />
           {state.actors.isPending ? <p role="status" className="text-xs text-text-muted">사람을 불러오는 중…</p> : state.actors.isError ? <div role="alert"><p>사람을 불러오지 못했습니다.</p><Button size="sm" variant="secondary" onClick={() => void state.actors.refetch()}>사람 다시 불러오기</Button></div> : <div>
-            {candidates.map(actor => <div key={actor.id} className="flex items-center justify-between gap-2 border-b border-border-subtle py-1 text-xs">
-              <span className="min-w-0 break-words">{actor.display_name} · {actor.role_level === 'developer' ? 'Developer' : 'User'}</span>
-              <Button size="sm" variant="subtle" aria-label={`${actor.display_name} 추가`} disabled={locked} onClick={() => { state.change(row.id, { ...draft, people: [...draft.people, actor.id] }); setQuery(''); }}><Plus aria-hidden />추가</Button>
+            {candidates.map(({ actor, label }) => <div key={actor.id} className="flex items-center justify-between gap-2 border-b border-border-subtle py-1 text-xs">
+              <span className="min-w-0 break-words">{label} · {actor.role_level === 'developer' ? 'Developer' : 'User'}</span>
+              <Button size="sm" variant="subtle" aria-label={`${label} 추가`} disabled={locked} onClick={() => { state.change(row.id, { ...draft, people: [...draft.people, actor.id] }); setQuery(''); }}><Plus aria-hidden />추가</Button>
             </div>)}
             {candidates.length === 0 && <p className="py-2 text-xs text-text-muted">{query.trim() ? `‘${query.trim()}’와 일치하는 사람이 없습니다` : '추가 가능한 사람을 모두 지정했습니다'}</p>}
           </div>}

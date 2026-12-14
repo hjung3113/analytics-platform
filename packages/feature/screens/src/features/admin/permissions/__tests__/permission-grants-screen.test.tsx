@@ -2357,8 +2357,8 @@ describe('/admin/permissions/grants screen', () => {
     expect(screen.queryByRole('option', { name: /^System/ })).not.toBeInTheDocument();
     expect(options).toHaveLength(2);
     expect(options.map((option) => option.textContent)).toEqual([
-      'Actor One · actor-one@example.com',
-      'Actor One · actor-two@example.com',
+      'Actor One · actor-one',
+      'Actor One · actor-two',
     ]);
   });
 
@@ -2602,7 +2602,7 @@ describe('/admin/permissions/grants screen', () => {
 
     fireEvent.click(screen.getByRole('combobox', { name: '대상자' }));
     expect(
-      await screen.findByRole('option', { name: 'Actor One · actor-one@example.com' }),
+      await screen.findByRole('option', { name: 'Actor One · actor-one' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /검증 리포터/ })).toBeNull();
   });

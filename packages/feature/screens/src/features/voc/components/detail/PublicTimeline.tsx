@@ -12,17 +12,20 @@
 // right visibility surface by the BE.
 
 import { useVocConversation } from '../../hooks/useVocConversation';
+import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
 import type { ConversationEntry } from '@ap/feature-shared';
 import { Button, EmptyState } from '@ap/ui';
 import type * as React from 'react';
-import { TimelineEntry } from './TimelineEntry';
+import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
 export interface TimelineProps {
   vocId: string;
   inline: ConversationEntry[];
   hasMore: boolean;
   actorNamesById?: ReadonlyMap<string, string> | undefined;
-  meActor?: { id: string; display_name: string } | null | undefined;
+  actorsById?: ReadonlyMap<string, TimelineActor> | undefined;
+  actorDirectoryState?: ActorDirectoryState | undefined;
+  meActor?: { id: string; display_name: string; email?: string | null | undefined } | null | undefined;
 }
 
 export function PublicTimeline({
@@ -30,6 +33,8 @@ export function PublicTimeline({
   inline,
   hasMore,
   actorNamesById,
+  actorsById,
+  actorDirectoryState,
   meActor,
 }: TimelineProps): React.ReactElement {
   const query = useVocConversation({ vocId });
@@ -87,6 +92,8 @@ export function PublicTimeline({
             key={entry.id}
             entry={entry}
             actorDisplayName={actorNamesById?.get(entry.actor_id)}
+            actor={actorsById?.get(entry.actor_id)}
+            actorDirectoryState={actorDirectoryState}
             meActor={meActor}
           />
         ))
