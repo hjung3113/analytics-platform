@@ -84,11 +84,10 @@ it.each([
   expect(screen.getByText('이전 8초 · 전기 대비')).toBeVisible();
 });
 
-it('compact tile: value, secondary and unit stay one unit and the change pill wraps under it, never «39.5» → «3…» or the pill → «▲ P…» (rq18 Q73)', () => {
+it('compact tile: the numbers and unit share a wrapping group and the comparison pill can move below it (#4037)', () => {
   render(<I18nProvider><StatCard label="사이클타임 P50 / P95" value="39.5" secondary="67.2" unit="분" comparison={comparison} /></I18nProvider>);
   const numbers = screen.getByText('39.5').parentElement as HTMLElement;
-  // One nowrap unit: the three parts can never land on separate lines or leave the unit behind.
-  expect(numbers).toHaveClass('inline-flex', 'max-w-full', 'min-w-0');
+  expect(numbers).toHaveClass('inline-flex', 'max-w-full', 'min-w-0', 'flex-wrap');
   expect(numbers).toContainElement(screen.getByText('67.2'));
   expect(numbers).toContainElement(screen.getByText('분'));
   // The pill is the unit's sibling in a wrapping row, so it takes its own line before anything is cut.
@@ -100,19 +99,29 @@ it('compact tile: value, secondary and unit stay one unit and the change pill wr
   expect(screen.getByText('사이클타임 P50 / P95').closest('div')).toHaveClass('min-h-26');
 });
 
-it('compact tile: a value wider than a whole line is cut inside its unit, not painted outside the tile', () => {
-  render(<I18nProvider><StatCard label="누적" value="1,234,567,890,123,456" comparison={comparison} /></I18nProvider>);
-  const value = screen.getByText('1,234,567,890,123,456');
-  expect(value).toHaveClass('min-w-0', 'truncate');
-  expect(value.parentElement).toHaveClass('max-w-full', 'min-w-0');
+it.each([
+  { variant: 'comparison', props: { icon: Timer, comparison } },
+  { variant: 'trend', props: { icon: Timer, trend: [8, 12] } },
+  { variant: 'no icon', props: {} },
+  { variant: 'large', props: { icon: Timer } },
+])('$variant tile: both values can wrap inside the card without ellipsis (#4037)', ({ props }) => {
+  const value = '1,234,567,890,123,456';
+  const secondary = '9,876,543,210,987,654';
+  render(<I18nProvider><StatCard label="누적" value={value} secondary={secondary} {...props} /></I18nProvider>);
+  // jsdom checks the wrapping policy. The pane resize check covers actual line breaks.
+  for (const text of [value, secondary]) {
+    const number = screen.getByText(text);
+    expect(number).not.toHaveClass('truncate');
+    expect(number).toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere');
+  }
 });
 
-it('compact tile: a unit longer than the line is cut with the numbers instead of painting past the tile (review C1)', () => {
+it('compact tile: a long unit wraps within its own space (#4037)', () => {
   render(<I18nProvider><StatCard label="누적" value="12" secondary="34" unit="아주 긴 단위 문구 아주 긴 단위 문구" comparison={comparison} /></I18nProvider>);
   const unit = screen.getByText('아주 긴 단위 문구 아주 긴 단위 문구');
-  expect(unit).toHaveClass('min-w-0', 'truncate');
-  expect(unit).not.toHaveClass('shrink-0');
-  expect(unit.parentElement).toHaveClass('max-w-full', 'min-w-0');
+  expect(unit).not.toHaveClass('truncate');
+  expect(unit).toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere');
+  expect(unit.parentElement).toHaveClass('max-w-full', 'min-w-0', 'flex-wrap');
 });
 
 it('includes the boundary in the neutral no-change band', () => {

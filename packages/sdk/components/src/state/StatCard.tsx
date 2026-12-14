@@ -46,6 +46,7 @@ const comparisonTone = {
   worsened: 'bg-accent-danger-soft text-text-danger-label',
 };
 const compactValueRow = 'col-span-full row-start-2 flex min-w-0 flex-wrap items-baseline gap-x-1.5 whitespace-nowrap';
+const wrapStatText = 'min-w-0 wrap-anywhere whitespace-normal';
 
 function ComparisonRows({ comparison, children }: { comparison: StatCardComparison; children: ReactNode }) {
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -167,18 +168,15 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
   const paneBorderOnly = embedded || (inPanel && workspace !== null);
   const compactStat = comparison !== undefined || trend !== undefined || !Icon;
   const Tag = onClick ? 'button' : 'div';
-  // The numbers stay together as one unit; the compact row wraps the comparison pill under it, and only a unit wider than a whole line shrinks (its value is cut last).
+  const values = <>
+    <span className={cn('t-stat', wrapStatText)}>{value}</span>
+    {secondary && <span className={cn('t-stat-2 text-text-secondary', wrapStatText)}>{secondary}</span>}
+    {unit && <span className={cn('font-medium', wrapStatText, compactStat ? 'text-xs text-text-secondary' : 'text-sm text-text-muted')}>{unit}</span>}
+  </>;
+  // The compact row can move the pill below the group. The group wraps its own contents when it exceeds the row width.
   const numbers = compactStat
-    ? <span className="inline-flex max-w-full min-w-0 items-baseline gap-x-1.5">
-      <span className="t-stat min-w-0 truncate">{value}</span>
-      {secondary && <span className="t-stat-2 min-w-0 truncate text-text-secondary">{secondary}</span>}
-      {unit && <span className="min-w-0 truncate text-xs font-medium text-text-secondary">{unit}</span>}
-    </span>
-    : <>
-      <span className="t-stat">{value}</span>
-      {secondary && <span className="t-stat-2 text-text-secondary">{secondary}</span>}
-      {unit && <span className="text-sm font-medium text-text-muted">{unit}</span>}
-    </>;
+    ? <span className="inline-flex max-w-full min-w-0 flex-wrap items-baseline gap-x-1.5">{values}</span>
+    : values;
   const deltaLabel = delta && <span className={cn('t-delta inline-flex items-center', delta.good ? 'text-text-success-label' : 'text-text-danger-label')}>
     {delta.direction === 'up' ? <ArrowUpRight className={cn('size-3.5', delta.good ? 'text-text-success' : 'text-text-danger')} aria-hidden /> : <ArrowDownRight className={cn('size-3.5', delta.good ? 'text-text-success' : 'text-text-danger')} aria-hidden />}{delta.value}
   </span>;
