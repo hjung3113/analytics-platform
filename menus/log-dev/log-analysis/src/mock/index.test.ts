@@ -76,10 +76,13 @@ describe('knowledge handoff mock (#1474c)', () => {
     const model = call('handoffModels', { q: 'MX-100', page: 0, pageSize: 20 }).rows[0];
     expect(parsed.extractedFields.EquipmentId).toBe(`EQSYNTH (${model.code})`);
   });
-  it('projects the seeded Round’s pickable model while leaving standalone checks unchanged', () => {
-    const { roundModel } = call('handoffCheck', { investigationId: ROUND_INVESTIGATION });
+  it('projects the seeded Round’s pickable model via handoffRoundModel while keeping handoffCheck free of roundModel', () => {
+    const { roundModel } = call('handoffRoundModel', { investigationId: ROUND_INVESTIGATION });
     const { rows } = call('handoffModels', { q: null, page: 0, pageSize: 20 });
     expect(roundModel).toEqual({ id: rows[0].id, code: rows[0].code, name: rows[0].name });
+    expect(call('handoffRoundModel', { investigationId: id })).toEqual({ roundModel: null });
+    expect(endpoint('logExplorer.handoffRoundModel').handle({ ...input({ investigationId: ROUND_INVESTIGATION }), actor: 'viewer' })).toEqual({ roundModel: null });
+    expect(call('handoffCheck', { investigationId: ROUND_INVESTIGATION })).not.toHaveProperty('roundModel');
     expect(call('handoffCheck', { investigationId: id })).not.toHaveProperty('roundModel');
   });
   it('checks a seeded mismatch and unresolved ref without source bodies', () => {

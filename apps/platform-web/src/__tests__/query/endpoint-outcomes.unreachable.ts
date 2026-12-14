@@ -22,7 +22,7 @@ export const unreachableEndpointGroups = [
   },
   {
     reason: 'Log Explorer needs active file/window/parse state or its handoff workflow.',
-    ids: ['logExplorer.handoffCheck', 'logExplorer.handoffDrafts', 'logExplorer.handoffModels', 'logExplorer.handoffSoftware',
+    ids: ['logExplorer.handoffCheck', 'logExplorer.handoffRoundModel', 'logExplorer.handoffDrafts', 'logExplorer.handoffModels', 'logExplorer.handoffSoftware',
       'logExplorer.parsed', 'logExplorer.periods', 'logExplorer.window'],
   },
   {

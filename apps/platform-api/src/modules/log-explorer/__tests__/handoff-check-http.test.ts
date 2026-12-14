@@ -1,6 +1,6 @@
-// HTTP-level tests for `logExplorer.handoffCheck` final delivery authorization (#4038 C1):
+// HTTP-level tests for `logExplorer.handoffCheck` final delivery authorization and `logExplorer.handoffRoundModel` (#4038 C1):
 // real Fastify + auth store + token gate + menuQueryDispatchRoutes + handoffEndpoints + resolveHandoffRefs,
-// with deferred Source windows and deferred Round model lookup.
+// with deferred Source windows and a structural witness proving no port is called after decideHandoffDelivery returns.
 import cookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,24 @@ import type { InvestigationDeps } from '../deps.js';
 import { handoffEndpoints } from '../handoff-endpoints.js';
 import { getOwned } from '../repositories/investigation-read.js';
 
+const deliveryObserver = {
+  onResolved: undefined as (() => void) | undefined,
+  calls: 0,
+};
+
+vi.mock('../handoff-delivery.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../handoff-delivery.js')>();
+  return {
+    ...actual,
+    decideHandoffDelivery: vi.fn(async (...args: Parameters<typeof actual.decideHandoffDelivery>) => {
+      deliveryObserver.calls += 1;
+      const verdict = await actual.decideHandoffDelivery(...args);
+      deliveryObserver.onResolved?.();
+      return verdict;
+    }),
+  };
+});
+
 vi.mock('../repositories/investigation-read.js', () => ({ getOwned: vi.fn() }));
 
 const WORKSPACE = '40380000-0000-4000-8000-000000000010';
@@ -24,7 +42,6 @@ const ACTOR_ID = '40380000-0000-4000-8000-000000000011';
 const INVESTIGATION_ID = '40380000-0000-4000-8000-000000000012';
 const ROUND_ID = '40380000-0000-4000-8000-000000000013';
 const MODEL_ID = '40380000-0000-4000-8000-000000000014';
-const OTHER_MODEL_ID = '40380000-0000-4000-8000-000000000015';
 const TOKEN_ID = '40380000-0000-4000-8000-000000000016';
 const FILE_REF = 'synthetic-a.log';
 const HASH = 'a'.repeat(64);
@@ -45,13 +62,14 @@ function gate(): Gate {
 type HarnessOptions = {
   origin: 'standalone' | 'round';
   deferSource?: boolean;
-  deferModelLookup?: boolean;
 };
 
 let activeApp: FastifyInstance | undefined;
 afterEach(async () => {
   await activeApp?.close();
   activeApp = undefined;
+  deliveryObserver.onResolved = undefined;
+  deliveryObserver.calls = 0;
   vi.clearAllMocks();
 });
 
@@ -68,24 +86,39 @@ async function buildHarness(options: HarnessOptions) {
     canIntake: true,
     modelVisible: true,
     modelActive: true,
+    investigationExists: true,
   };
 
   let deferSourceOnce = Boolean(options.deferSource);
   const sourceGate = gate();
-  let sourceEntered = gate();
-  let deferModelOnce = Boolean(options.deferModelLookup);
-  const modelGate = gate();
-  let modelEntered = gate();
+  const sourceEntered = gate();
+  let decisionReturned = false;
+  const portsCalledAfterDecision: string[] = [];
+  const notePort = (name: string) => {
+    if (decisionReturned) portsCalledAfterDecision.push(name);
+  };
+  deliveryObserver.calls = 0;
+  deliveryObserver.onResolved = () => { decisionReturned = true; };
 
-  vi.mocked(getOwned).mockResolvedValue(
-    (options.origin === 'round'
+  vi.mocked(getOwned).mockImplementation(async () => {
+    notePort('getOwned');
+    if (!state.investigationExists) return null;
+    return (options.origin === 'round'
       ? { id: INVESTIGATION_ID, workspaceId: WORKSPACE, ownerActorId: ACTOR_ID, origin: 'round', roundId: ROUND_ID, sampleSet: null, evidence: STORED_REFS }
       : { id: INVESTIGATION_ID, workspaceId: WORKSPACE, ownerActorId: ACTOR_ID, origin: 'standalone', roundId: null, sampleSet: SAMPLE_SET, evidence: STORED_REFS }
-    ) as unknown as NonNullable<Awaited<ReturnType<typeof getOwned>>>,
-  );
+    ) as unknown as NonNullable<Awaited<ReturnType<typeof getOwned>>>;
+  });
+
+  const db = {
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>, _config?: unknown) => {
+      notePort('db.transaction');
+      return fn(db);
+    }),
+  };
 
   const checkService = {
     checkCapability: vi.fn(async (actor: PlatformActor) => {
+      notePort('checkService.checkCapability');
       if (actor.role_level === 'user') return { allow: false, reason: 'role_excluded', requestable: null };
       return state.holdsHandoff
         ? { allow: true, via: 'direct_grant' }
@@ -94,23 +127,26 @@ async function buildHarness(options: HarnessOptions) {
   } as unknown as CheckService;
 
   const listModels = vi.fn(async () => {
+    notePort('knowledgeLookup.listModels');
     const snapshot = state.modelVisible ? [{ ...MODEL, active: state.modelActive }] : [];
-    modelEntered.resolve();
-    if (deferModelOnce) {
-      deferModelOnce = false;
-      await modelGate.promise;
-    }
     return { rows: snapshot, total: snapshot.length };
   });
 
   const getModel = vi.fn(async (_tx: unknown, _ws: string, id: string) => {
+    notePort('knowledgeLookup.getModel');
     if (!state.modelVisible || id !== MODEL_ID) return null;
     return { id: MODEL.id, vendorId: 'v', name: MODEL.name, active: state.modelActive };
   });
 
-  const getRoundSourceBinding = vi.fn(async () =>
-    state.roundVisible ? { sampleSet: SAMPLE_SET, ownerModelId: state.roundOwnerModelId } : null,
-  );
+  const getRoundSampleSet = vi.fn(async () => {
+    notePort('lifecycleRead.getRoundSampleSet');
+    return state.roundVisible ? SAMPLE_SET : null;
+  });
+
+  const getRoundSourceBinding = vi.fn(async () => {
+    notePort('lifecycleRead.getRoundSourceBinding');
+    return state.roundVisible ? { sampleSet: SAMPLE_SET, ownerModelId: state.roundOwnerModelId } : null;
+  });
 
   const sourceReadPort = {
     describe: vi.fn(),
@@ -119,6 +155,7 @@ async function buildHarness(options: HarnessOptions) {
     getPeriods: vi.fn(),
     getTopViewLink: vi.fn(),
     getWindow: vi.fn(async () => {
+      notePort('sourceReadPort.getWindow');
       sourceEntered.resolve();
       if (deferSourceOnce) {
         deferSourceOnce = false;
@@ -128,21 +165,43 @@ async function buildHarness(options: HarnessOptions) {
     }),
   };
 
+  const sourceOwnerAccess = {
+    allows: vi.fn(async () => {
+      notePort('sourceOwnerAccess.allows');
+      return state.sourceAllowed;
+    }),
+  };
+
+  const tokenIsActive = vi.fn(async (id: string) => {
+    notePort('tokenIsActive');
+    return id === TOKEN_ID && state.tokenActive;
+  });
+
+  const currentActor = vi.fn(async (_tx: unknown, actor: PlatformActor) => {
+    notePort('currentActor');
+    return state.actorExists ? { ...actor, role_level: state.roleLevel } : null;
+  });
+
+  const canIntake = vi.fn(async () => {
+    notePort('draftIntake.canIntake');
+    return state.canIntake;
+  });
+
   const deps = {
-    db: {} as InvestigationDeps['db'],
+    db,
     checkService,
     lifecycleRead: {
-      getRoundSampleSet: async () => (state.roundVisible ? SAMPLE_SET : null),
+      getRoundSampleSet,
       getRoundSourceBinding,
     },
     handoff: {
       roundIntake: { canAttach: async () => true, attach: vi.fn() },
-      draftIntake: { canIntake: async () => state.canIntake, listOwnOpen: vi.fn(), intake: vi.fn() },
+      draftIntake: { canIntake, listOwnOpen: vi.fn(), intake: vi.fn() },
       knowledgeLookup: { listModels, getModel, getVendor: vi.fn(), getSoftware: vi.fn(), getEffectiveSpecPin: vi.fn(), listSoftware: vi.fn(), listEffectiveRequirements: vi.fn() },
       sourceReadPort,
-      sourceOwnerAccess: { allows: async () => state.sourceAllowed },
-      tokenIsActive: vi.fn(async (id: string) => id === TOKEN_ID && state.tokenActive),
-      currentActor: vi.fn(async (_tx: unknown, actor: PlatformActor) => (state.actorExists ? { ...actor, role_level: state.roleLevel } : null)),
+      sourceOwnerAccess,
+      tokenIsActive,
+      currentActor,
     },
   } as unknown as InvestigationDeps;
 
@@ -161,10 +220,12 @@ async function buildHarness(options: HarnessOptions) {
       value === 'cookie-1' && state.sessionActive
         ? { session: { id: 'sess-1', actorId: ACTOR_ID, workspaceId: WORKSPACE, roleLevel: state.roleLevel }, actor: actorRecord() }
         : null,
-    loadActive: async (value: string) =>
-      value === 'cookie-1' && state.sessionActive
+    loadActive: async (value: string) => {
+      notePort('sessionService.loadActive');
+      return value === 'cookie-1' && state.sessionActive
         ? { session: { id: 'sess-1', actorId: ACTOR_ID, workspaceId: WORKSPACE, roleLevel: state.roleLevel }, actor: actorRecord() }
-        : null,
+        : null;
+    },
   } as unknown as SessionService;
 
   const tokenService = {
@@ -192,7 +253,7 @@ async function buildHarness(options: HarnessOptions) {
   await app.ready();
   activeApp = app;
 
-  const send = (auth: 'cookie' | 'token', scope: 'basket' | 'ref') =>
+  const sendCheck = (auth: 'cookie' | 'token', scope: 'basket' | 'ref') =>
     app.inject({
       method: 'POST',
       url: '/api/v1/menu-query',
@@ -210,23 +271,39 @@ async function buildHarness(options: HarnessOptions) {
       },
     });
 
+  const sendRoundModel = (auth: 'cookie' | 'token', investigationId: unknown = INVESTIGATION_ID) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/menu-query',
+      headers: {
+        'content-type': 'application/json',
+        ...(auth === 'token' ? { authorization: 'Bearer tok-secret' } : { cookie: `${SESSION_COOKIE_NAME}=cookie-1` }),
+      },
+      payload: {
+        endpoint: 'logExplorer.handoffRoundModel',
+        context: {},
+        params: { investigationId },
+      },
+    });
+
   return {
     state,
-    send,
+    db,
+    sendCheck,
+    sendRoundModel,
     listModels,
+    getModel,
+    canIntake,
+    getRoundSourceBinding,
+    sourceReadPort,
+    portsCalledAfterDecision,
     waitForSource: () => sourceEntered.promise,
     releaseSource: () => { sourceGate.resolve(); },
-    waitForModel: () => modelEntered.promise,
-    releaseModel: () => { modelGate.resolve(); },
-    resetGates: () => {
-      sourceEntered = gate();
-      modelEntered = gate();
-    },
   };
 }
 
 describe('handoffCheck final delivery decision over HTTP (#4038 C1)', () => {
-  describe('deferred Source wait (standalone and Round, selected ref and full basket)', () => {
+  describe('revocation during deferred Source wait (standalone and Round, selected ref and full basket)', () => {
     it.each([
       ['standalone', 'basket'],
       ['standalone', 'ref'],
@@ -234,7 +311,7 @@ describe('handoffCheck final delivery decision over HTTP (#4038 C1)', () => {
       ['round', 'ref'],
     ] as const)('%s (%s): revoking explorer.handoff during Source refuses delivery', async (origin, scope) => {
       const h = await buildHarness({ origin, deferSource: true });
-      const pending = h.send('cookie', scope);
+      const pending = h.sendCheck('cookie', scope);
       await h.waitForSource();
       h.state.holdsHandoff = false;
       h.releaseSource();
@@ -242,8 +319,7 @@ describe('handoffCheck final delivery decision over HTTP (#4038 C1)', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ outcome: 'forbidden', data: null });
       expect(JSON.stringify(res.json())).not.toContain(FILE_REF);
-      expect(JSON.stringify(res.json())).not.toContain(MODEL_ID);
-      expect(h.listModels).not.toHaveBeenCalled();
+      expect(h.portsCalledAfterDecision).toEqual([]);
     });
 
     it.each([
@@ -253,14 +329,14 @@ describe('handoffCheck final delivery decision over HTTP (#4038 C1)', () => {
       ['round', 'ref'],
     ] as const)('%s (%s): revoking live API token during Source answers 401 auth.token_invalid', async (origin, scope) => {
       const h = await buildHarness({ origin, deferSource: true });
-      const pending = h.send('token', scope);
+      const pending = h.sendCheck('token', scope);
       await h.waitForSource();
       h.state.tokenActive = false;
       h.releaseSource();
       const res = await pending;
       expect(res.statusCode).toBe(401);
       expect(res.json()).toMatchObject({ code: 'auth.token_invalid' });
-      expect(h.listModels).not.toHaveBeenCalled();
+      expect(h.portsCalledAfterDecision).toEqual([]);
     });
 
     it.each([
@@ -270,127 +346,153 @@ describe('handoffCheck final delivery decision over HTTP (#4038 C1)', () => {
       ['round', 'ref'],
     ] as const)('%s (%s): revoking cookie session during Source answers 401 auth.session_invalid', async (origin, scope) => {
       const h = await buildHarness({ origin, deferSource: true });
-      const pending = h.send('cookie', scope);
+      const pending = h.sendCheck('cookie', scope);
       await h.waitForSource();
       h.state.sessionActive = false;
       h.releaseSource();
       const res = await pending;
       expect(res.statusCode).toBe(401);
       expect(res.json()).toMatchObject({ code: 'auth.session_invalid' });
-      expect(h.listModels).not.toHaveBeenCalled();
+      expect(h.portsCalledAfterDecision).toEqual([]);
+    });
+
+    it.each([
+      ['standalone', 'basket'],
+      ['standalone', 'ref'],
+      ['round', 'basket'],
+      ['round', 'ref'],
+    ] as const)('%s (%s): revoking Source-owner grant during Source answers source_forbidden without refs', async (origin, scope) => {
+      const h = await buildHarness({ origin, deferSource: true });
+      const pending = h.sendCheck('cookie', scope);
+      await h.waitForSource();
+      h.state.sourceAllowed = false;
+      h.releaseSource();
+      const res = await pending;
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ outcome: 'ok', data: { state: 'source_forbidden', refs: [] } });
+      expect(res.json().data).not.toHaveProperty('roundModel');
+      expect(h.portsCalledAfterDecision).toEqual([]);
     });
 
     it.each([
       ['standalone', 'basket'],
       ['round', 'ref'],
-    ] as const)('%s (%s): demoting or removing actor during Source refuses delivery', async (origin, scope) => {
+    ] as const)('%s (%s): demoting actor during Source refuses delivery', async (origin, scope) => {
       const h = await buildHarness({ origin, deferSource: true });
-      const pending = h.send('cookie', scope);
+      const pending = h.sendCheck('cookie', scope);
       await h.waitForSource();
       h.state.roleLevel = 'user';
       h.releaseSource();
       const res = await pending;
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ outcome: 'forbidden', data: null });
+      expect(h.portsCalledAfterDecision).toEqual([]);
+    });
+
+    it.each(['basket', 'ref'] as const)('round (%s): losing Round visibility during Source answers source_unavailable without refs', async (scope) => {
+      const h = await buildHarness({ origin: 'round', deferSource: true });
+      const pending = h.sendCheck('cookie', scope);
+      await h.waitForSource();
+      h.state.roundVisible = false;
+      h.releaseSource();
+      const res = await pending;
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ outcome: 'ok', data: { state: 'source_unavailable', refs: [] } });
+      expect(res.json().data).not.toHaveProperty('roundModel');
+      expect(h.portsCalledAfterDecision).toEqual([]);
     });
   });
 
-  describe('deferred Round model lookup (selected ref and full basket)', () => {
-    it.each(['basket', 'ref'] as const)('(%s): revoking API token during model lookup answers 401 auth.token_invalid', async (scope) => {
-      const h = await buildHarness({ origin: 'round', deferModelLookup: true });
-      const pending = h.send('token', scope);
-      await h.waitForModel();
-      h.state.tokenActive = false;
-      h.releaseModel();
-      const res = await pending;
-      expect(res.statusCode).toBe(401);
-      expect(res.json()).toMatchObject({ code: 'auth.token_invalid' });
-    });
-
-    it.each(['basket', 'ref'] as const)('(%s): revoking cookie session during model lookup answers 401 auth.session_invalid', async (scope) => {
-      const h = await buildHarness({ origin: 'round', deferModelLookup: true });
-      const pending = h.send('cookie', scope);
-      await h.waitForModel();
-      h.state.sessionActive = false;
-      h.releaseModel();
-      const res = await pending;
-      expect(res.statusCode).toBe(401);
-      expect(res.json()).toMatchObject({ code: 'auth.session_invalid' });
-    });
-
-    it.each(['basket', 'ref'] as const)('(%s): revoking explorer.handoff during model lookup answers forbidden', async (scope) => {
-      const h = await buildHarness({ origin: 'round', deferModelLookup: true });
-      const pending = h.send('cookie', scope);
-      await h.waitForModel();
-      h.state.holdsHandoff = false;
-      h.releaseModel();
-      const res = await pending;
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ outcome: 'forbidden', data: null });
-    });
-
-    it.each(['basket', 'ref'] as const)('(%s): revoking Source authority during model lookup answers source_forbidden without refs or model', async (scope) => {
-      const h = await buildHarness({ origin: 'round', deferModelLookup: true });
-      const pending = h.send('cookie', scope);
-      await h.waitForModel();
-      h.state.sourceAllowed = false;
-      h.releaseModel();
-      const res = await pending;
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ outcome: 'ok', data: { state: 'source_forbidden', refs: [], roundModel: null } });
-    });
-
-    it.each(['basket', 'ref'] as const)('(%s): losing Round visibility during model lookup answers source_unavailable without refs or model', async (scope) => {
-      const h = await buildHarness({ origin: 'round', deferModelLookup: true });
-      const pending = h.send('cookie', scope);
-      await h.waitForModel();
-      h.state.roundVisible = false;
-      h.releaseModel();
-      const res = await pending;
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ outcome: 'ok', data: { state: 'source_unavailable', refs: [], roundModel: null } });
-    });
-
-    it.each([
-      ['intake revoked', (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.canIntake = false; }],
-      ['model hidden', (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.modelVisible = false; }],
-      ['model deactivated', (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.modelActive = false; }],
-      ['Round owner model changed', (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.roundOwnerModelId = OTHER_MODEL_ID; }],
-    ] as const)('(%s) during model lookup drops roundModel while preserving verified ref statuses', async (_label, mutate) => {
-      const h = await buildHarness({ origin: 'round', deferModelLookup: true });
-      const pending = h.send('cookie', 'ref');
-      await h.waitForModel();
-      mutate(h.state);
-      h.releaseModel();
-      const res = await pending;
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({
-        outcome: 'ok',
-        data: { state: 'ok', refs: [{ fileRef: FILE_REF, line: 1, status: 'ok' }], roundModel: null },
-      });
-      expect(JSON.stringify(res.json())).not.toContain(MODEL_ID);
-    });
-
+  describe('structural delivery-decision witness (no port called after decision returns)', () => {
     it.each([
       ['standalone', 'basket', 'cookie'],
       ['standalone', 'ref', 'token'],
       ['round', 'basket', 'token'],
       ['round', 'ref', 'cookie'],
-    ] as const)('%s (%s, %s): delivers verified refs and Round model when all authorities stay active', async (origin, scope, auth) => {
+    ] as const)('%s (%s, %s): delivers ref statuses only, reads DB authority in one read-only snapshot, and calls no port after decision', async (origin, scope, auth) => {
       const h = await buildHarness({ origin });
-      const res = await h.send(auth, scope);
+      const res = await h.sendCheck(auth, scope);
       expect(res.statusCode).toBe(200);
       const expectedRefs = scope === 'ref'
         ? [{ fileRef: FILE_REF, line: 1, status: 'ok' }]
         : [{ fileRef: FILE_REF, line: 1, status: 'ok' }, { fileRef: FILE_REF, line: 2, status: 'ok' }];
       expect(res.json()).toMatchObject({
         outcome: 'ok',
-        data: {
-          state: 'ok',
-          refs: expectedRefs,
-          ...(origin === 'round' ? { roundModel: { id: MODEL.id, code: MODEL.code, name: MODEL.name } } : {}),
-        },
+        data: { state: 'ok', refs: expectedRefs },
       });
+      expect(res.json().data).not.toHaveProperty('roundModel');
+      expect(deliveryObserver.calls).toBe(1);
+      expect(h.portsCalledAfterDecision).toEqual([]);
+      expect(h.db.transaction).toHaveBeenCalledTimes(1);
+      expect(h.db.transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: 'repeatable read',
+        accessMode: 'read only',
+      });
+      expect(h.listModels).not.toHaveBeenCalled();
+      expect(h.getModel).not.toHaveBeenCalled();
+      expect(h.canIntake).not.toHaveBeenCalled();
+      expect(h.getRoundSourceBinding).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('handoffRoundModel short authorized read over HTTP (#4038 C1)', () => {
+  it.each(['cookie', 'token'] as const)('(%s): returns the verified Round model via listModels without reading Source or getModel', async (auth) => {
+    const h = await buildHarness({ origin: 'round' });
+    const res = await h.sendRoundModel(auth);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      outcome: 'ok',
+      data: { roundModel: { id: MODEL.id, code: MODEL.code, name: MODEL.name } },
+    });
+    expect(h.listModels).toHaveBeenCalledTimes(1);
+    expect(h.getModel).not.toHaveBeenCalled();
+    expect(h.sourceReadPort.getWindow).not.toHaveBeenCalled();
+  });
+
+  it.each(['cookie', 'token'] as const)('(%s): refuses entry without explorer.handoff', async (auth) => {
+    const h = await buildHarness({ origin: 'round' });
+    h.state.holdsHandoff = false;
+    const res = await h.sendRoundModel(auth);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ outcome: 'forbidden', data: null });
+    expect(h.listModels).not.toHaveBeenCalled();
+  });
+
+  it('refuses a revoked token with 401 auth.token_invalid and a revoked cookie with 401 auth.session_invalid', async () => {
+    const h = await buildHarness({ origin: 'round' });
+    h.state.tokenActive = false;
+    const tokRes = await h.sendRoundModel('token');
+    expect(tokRes.statusCode).toBe(401);
+    expect(tokRes.json()).toMatchObject({ code: 'auth.token_invalid' });
+
+    h.state.sessionActive = false;
+    const cookieRes = await h.sendRoundModel('cookie');
+    expect(cookieRes.statusCode).toBe(401);
+    expect(cookieRes.json()).toMatchObject({ code: 'auth.session_invalid' });
+  });
+
+  it('rejects a malformed investigationId with dispatch error', async () => {
+    const h = await buildHarness({ origin: 'round' });
+    const res = await h.sendRoundModel('cookie', 'not-a-uuid');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ outcome: 'error', data: null });
+  });
+
+  it.each([
+    ['standalone investigation', 'standalone' as const, () => undefined],
+    ['unknown investigation', 'round' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.investigationExists = false; }],
+    ['unreadable Round', 'round' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.roundVisible = false; }],
+    ['missing intake permission', 'round' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.canIntake = false; }],
+    ['hidden model', 'round' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.modelVisible = false; }],
+    ['inactive model', 'round' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.modelActive = false; }],
+    ['Round without owner model', 'round' as const, (s: Awaited<ReturnType<typeof buildHarness>>['state']) => { s.roundOwnerModelId = null; }],
+  ])('returns { roundModel: null } for %s without leaking model id', async (_label, origin, mutate) => {
+    const h = await buildHarness({ origin });
+    mutate(h.state);
+    const res = await h.sendRoundModel('cookie');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ outcome: 'ok', data: { roundModel: null } });
+    expect(JSON.stringify(res.json())).not.toContain(MODEL_ID);
   });
 });

@@ -8,6 +8,7 @@ import {
   type SourceQuery as MenuSourceQuery,
   type SourceRow as MenuSourceRow,
 } from '../../../../../../menus/log-dev/log-analysis/src/endpoints.js';
+import { EVIDENCE_MAX as DB_EVIDENCE_MAX } from '../../../db/schema/log-explorer.js';
 import { EVIDENCE_REFS_MAX } from '../domain/evidence-ref.js';
 
 // The menu keeps hand copies of the SourceReadPort shapes (menus/log-dev/log-analysis/src/endpoints.ts). Menu types are erased at
@@ -50,7 +51,8 @@ describe('menu hand copies match the server SourceReadPort schemas', () => {
     expect(sourceRowSchema.safeParse({ ...row, extra: 1 }).success).toBe(false);
   });
 
-  it('shares the evidence basket capacity with the server contract (C5)', () => {
+  it('pins the DB schema CHECK limit and menu copy to the domain evidence capacity (C5)', () => {
+    expect(DB_EVIDENCE_MAX).toBe(EVIDENCE_REFS_MAX);
     expect(MENU_EVIDENCE_REFS_MAX).toBe(EVIDENCE_REFS_MAX);
   });
 });

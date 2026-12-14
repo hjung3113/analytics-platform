@@ -1,15 +1,15 @@
 // Dialog reads: pointers and receiver-owned projections only. No Source body, persistence or audit.
 import type { SourceSampleSet } from '@ap/contract-schemas';
-import { currentAuthContext } from '../../lib/auth-context.js';
-import { HttpError } from '../../lib/errors.js';
 import { isUuid } from '../../lib/input/fields.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import { MenuActionInvalidError, type EndpointHandlerArgs, type MenuEndpointDeclaration, type ParamsJudgment, type UntypedEndpointResult } from '../menu-dispatch/types.js';
+import type { EndpointResult } from '../menu-dispatch/handler-results.js';
+import { markTypedHandler, MenuActionInvalidError, type EndpointHandlerArgs, type MenuEndpointDeclaration, type ParamsJudgment, type UntypedEndpointResult } from '../menu-dispatch/types.js';
 import { currentPlatformActor, holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { InvestigationDeps } from './deps.js';
 import { EVIDENCE_MAX, parseEvidenceKey, sameLocation, storedEvidence } from './domain/evidence.js';
 import { hashMismatchOf } from './domain/handoff.js';
 import { parseDetailParams } from './domain/investigation-params.js';
+import { decideHandoffDelivery } from './handoff-delivery.js';
 import { resolveHandoffRefs } from './handoff-source.js';
 import { EXPLORER_HANDOFF_MENU_PERMISSION, EXPLORER_HANDOFF_PERMISSION } from './investigation-handoff.js';
 import { INVESTIGATION_MENU_ID } from './menu.js';
@@ -28,9 +28,7 @@ const modelsParams: Judge = p =>
     ? { ok: false, message: 'q, page or pageSize invalid' } : yes;
 
 type RoundModel = { id: string; code: string; name: string };
-type LiveCallerVerdict =
-  | { kind: 'ok'; actor: PlatformActor }
-  | { kind: 'aborted' | 'forbidden' | 'source_forbidden' };
+type RoundModelData = { roundModel: RoundModel | null };
 
 export function handoffEndpoints(deps: InvestigationDeps): MenuEndpointDeclaration[] {
   const handoff = deps.handoff;
@@ -60,12 +58,11 @@ export function handoffEndpoints(deps: InvestigationDeps): MenuEndpointDeclarati
       if (!row) return { outcome: 'ok', data: null };
       const roundOrigin = row.origin === 'round';
       const roundId = roundOrigin ? row.roundId : null;
-      const readRound = (who: PlatformActor) =>
-        roundId ? deps.lifecycleRead.getRoundSourceBinding(deps.db, who.workspace_id, roundId, viewerOf(who)) : Promise.resolve(null);
-      const sample = roundOrigin ? (await readRound(actor))?.sampleSet : row.sampleSet as SourceSampleSet | null;
-      const noRoundModel = roundOrigin ? { roundModel: null } : {};
-      const unavailable = { state: 'source_unavailable', refs: [], ...noRoundModel };
-      const sourceForbidden = { state: 'source_forbidden', refs: [], ...noRoundModel };
+      const sample = roundOrigin
+        ? (roundId ? await deps.lifecycleRead.getRoundSampleSet(deps.db, actor.workspace_id, roundId, viewerOf(actor)) : null)
+        : row.sampleSet as SourceSampleSet | null;
+      const unavailable = { state: 'source_unavailable', refs: [] };
+      const sourceForbidden = { state: 'source_forbidden', refs: [] };
       const forbidden: UntypedEndpointResult = { outcome: 'forbidden', data: null, message: `No permission ${EXPLORER_HANDOFF_MENU_PERMISSION}` };
       if (!sample || handoff.sourceReadPort === null) return { outcome: 'ok', data: unavailable };
       const stored = storedEvidence(row.evidence);
@@ -81,77 +78,70 @@ export function handoffEndpoints(deps: InvestigationDeps): MenuEndpointDeclarati
         if (error instanceof MenuActionInvalidError && error.fieldErrors.some(e => e.code === 'source_forbidden')) return { outcome: 'ok', data: sourceForbidden };
         return { outcome: 'ok', data: unavailable };
       }
-      const checkedRefs = refs.map((ref, i) => {
-        const location = { fileRef: ref.fileRef, line: ref.line };
-        if (!resolved[i]) return { ...location, status: 'unresolved' };
-        return { ...location, status: hashMismatchOf(ref, sample.files) ? 'hash_mismatch' : 'ok' };
+      const checked = {
+        state: 'ok',
+        refs: refs.map((ref, i) => {
+          const location = { fileRef: ref.fileRef, line: ref.line };
+          if (!resolved[i]) return { ...location, status: 'unresolved' };
+          return { ...location, status: hashMismatchOf(ref, sample.files) ? 'hash_mismatch' : 'ok' };
+        }),
+      };
+
+      // Final delivery decision after the Source wait: reads authority facts only, with no await after it.
+      const verdict = await decideHandoffDelivery({
+        db: deps.db,
+        actor,
+        sourceOwner: sample.sourceOwner,
+        roundId,
+        signal,
+        sessionActive,
+        currentActor,
+        canHandoff: (who, tx) => canHandoff(who, tx),
+        tokenIsActive: handoff.tokenIsActive,
+        sourceOwnerAccess: handoff.sourceOwnerAccess,
+        lifecycleRead: deps.lifecycleRead,
       });
-      const checked = { state: 'ok', refs: checkedRefs };
-
-      const verifyLiveCaller = async (sourceOwner: string): Promise<LiveCallerVerdict> => {
-        if (signal?.aborted) return { kind: 'aborted' };
-        const auth = currentAuthContext();
-        if (auth.kind === 'token') {
-          if (!handoff.tokenIsActive || !(await handoff.tokenIsActive(auth.tokenId, deps.db))) {
-            throw new HttpError('auth.token_invalid', 'API token is not valid');
-          }
-        } else if (sessionActive && !(await sessionActive())) {
-          throw new HttpError('auth.session_invalid', 'session not active');
-        }
-        const freshActor = await currentActor(deps.db, actor);
-        if (!freshActor || !(await canHandoff(freshActor))) return { kind: 'forbidden' };
-        if (!(await handoff.sourceOwnerAccess.allows(freshActor, sourceOwner))) return { kind: 'source_forbidden' };
-        if (signal?.aborted) return { kind: 'aborted' };
-        return { kind: 'ok', actor: freshActor };
-      };
-      const refuseCaller = (kind: Exclude<LiveCallerVerdict['kind'], 'ok'>): UntypedEndpointResult => {
-        switch (kind) {
-          case 'forbidden': return forbidden;
-          case 'source_forbidden': return { outcome: 'ok', data: sourceForbidden };
-          case 'aborted': return { outcome: 'ok', data: unavailable };
-        }
-      };
-
-      // Lookup the Round's pinned model only when the caller still holds access after Source.
-      let candidateModel: RoundModel | null = null;
-      if (roundOrigin) {
-        const afterSource = await verifyLiveCaller(sample.sourceOwner);
-        if (afterSource.kind !== 'ok') return refuseCaller(afterSource.kind);
-        const currentRound = await readRound(afterSource.actor);
-        if (!currentRound) return { outcome: 'ok', data: unavailable };
-        if (currentRound.ownerModelId && (await canIntake(afterSource.actor))) {
-          const { rows } = await handoff.knowledgeLookup.listModels(
-            deps.db,
-            afterSource.actor.workspace_id,
-            { modelId: currentRound.ownerModelId, q: null, page: 0, pageSize: 1 },
-            afterSource.actor.actor_id,
-          );
-          const [model] = rows;
-          if (model?.active) candidateModel = { id: model.id, code: model.code, name: model.name };
-        }
+      switch (verdict) {
+        case 'allow':
+          return { outcome: 'ok', data: checked };
+        case 'forbidden':
+          return forbidden;
+        case 'source_forbidden':
+          return { outcome: 'ok', data: sourceForbidden };
+        case 'aborted':
+        case 'source_unavailable':
+          return { outcome: 'ok', data: unavailable };
       }
-
-      // Single final delivery decision after the last await (Source or model lookup) for both standalone and Round.
-      const delivery = await verifyLiveCaller(sample.sourceOwner);
-      if (delivery.kind !== 'ok') return refuseCaller(delivery.kind);
-      if (!roundOrigin) return { outcome: 'ok', data: checked };
-
-      const finalRound = await readRound(delivery.actor);
-      if (!finalRound) return { outcome: 'ok', data: unavailable };
-      if (finalRound.sampleSet.sourceOwner !== sample.sourceOwner && !(await handoff.sourceOwnerAccess.allows(delivery.actor, finalRound.sampleSet.sourceOwner))) {
-        return { outcome: 'ok', data: sourceForbidden };
-      }
-      let roundModel: RoundModel | null = null;
-      if (candidateModel && finalRound.ownerModelId === candidateModel.id && (await canIntake(delivery.actor))) {
-        const verified = await handoff.knowledgeLookup.getModel(deps.db, delivery.actor.workspace_id, candidateModel.id, delivery.actor.actor_id);
-        if (verified?.active) roundModel = candidateModel;
-      }
-      if (signal?.aborted) return { outcome: 'ok', data: unavailable };
-      return { outcome: 'ok', data: { ...checked, roundModel } };
     },
   };
+  const handoffRoundModel = markTypedHandler({
+    spec: { id: 'logExplorer.handoffRoundModel', menuId: INVESTIGATION_MENU_ID, paramKeys: ['investigationId'], permission: EXPLORER_HANDOFF_MENU_PERMISSION, requiresScope: false, context: {}, mergeTimeDomain: false },
+    authorize: canHandoff,
+    validate: parseDetailParams,
+    async handle({ actor, params }: EndpointHandlerArgs): Promise<EndpointResult<RoundModelData | null>> {
+      const valid = parseDetailParams(params);
+      if (!valid.ok) return { outcome: 'error', data: null, message: valid.message };
+      const row = await getOwned(deps.db, actor.workspace_id, actor.actor_id, String(params.investigationId).toLowerCase());
+      if (!row || row.origin !== 'round' || !row.roundId) return { outcome: 'ok', data: { roundModel: null } };
+      if (!(await canIntake(actor))) return { outcome: 'ok', data: { roundModel: null } };
+      const binding = await deps.lifecycleRead.getRoundSourceBinding(deps.db, actor.workspace_id, row.roundId, viewerOf(actor));
+      if (!binding?.ownerModelId) return { outcome: 'ok', data: { roundModel: null } };
+      const { rows } = await handoff.knowledgeLookup.listModels(
+        deps.db,
+        actor.workspace_id,
+        { modelId: binding.ownerModelId, q: null, page: 0, pageSize: 1 },
+        actor.actor_id,
+      );
+      const [model] = rows;
+      return {
+        outcome: 'ok',
+        data: { roundModel: model?.active ? { id: model.id, code: model.code, name: model.name } : null },
+      };
+    },
+  });
   return [
     handoffCheck,
+    handoffRoundModel,
     declare('handoffDrafts', [], () => yes, async actor => ({ rows: await handoff.draftIntake.listOwnOpen(deps.db, actor, { limit: 50 }) })),
     declare('handoffModels', ['q', 'page', 'pageSize'], modelsParams, async (actor, params) => {
       if (!(await canIntake(actor))) return { rows: [], total: 0 };

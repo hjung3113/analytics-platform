@@ -900,12 +900,17 @@ describe.skipIf(!runIntegration)('log explorer evidence handoff (#1474 X-h)', ()
       expect(rows).toHaveLength(50);
       expect(rows.map((r: Row) => r.draftId)).toEqual(ids.slice(1).reverse());
     });
-    it.each(['handoffDrafts', 'handoffModels', 'handoffSoftware'])('%s requires both rights and returns empty for a missing receiving right', async name => {
-      const params = name === 'handoffModels' ? { q: null, page: 0, pageSize: 20 } : name === 'handoffSoftware' ? { modelId } : {};
-      expect(await query(name, params, noHandoff)).toMatchObject({ outcome: 'forbidden', data: null });
-      const a = await query(name, params, noDraft);
+    it.each(['handoffRoundModel', 'handoffDrafts', 'handoffModels', 'handoffSoftware'] as const)('%s requires both rights and returns empty for a missing receiving right', async name => {
+      const requestByEndpoint = {
+        handoffRoundModel: { params: { investigationId: randomUUID() }, empty: (data: unknown) => expect(data).toEqual({ roundModel: null }) },
+        handoffDrafts: { params: {}, empty: (data: { rows: unknown[] }) => expect(data.rows).toEqual([]) },
+        handoffModels: { params: { q: null, page: 0, pageSize: 20 }, empty: (data: { rows: unknown[] }) => expect(data.rows).toEqual([]) },
+        handoffSoftware: { params: { modelId }, empty: (data: unknown) => expect(data).toEqual([]) },
+      }[name];
+      expect(await query(name, requestByEndpoint.params, noHandoff)).toMatchObject({ outcome: 'forbidden', data: null });
+      const a = await query(name, requestByEndpoint.params, noDraft);
       expect(a.outcome).toBe('ok');
-      expect(name === 'handoffSoftware' ? a.data : a.data.rows).toEqual([]);
+      requestByEndpoint.empty(a.data);
     });
     it.each(['restricted', 'deny'])('C13: picker rows and counts respect %s and current allow revocation', async mode => {
       const software = (await sql('insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by) values ($1,$2,$3,$3,$3,$4,$4) returning id', [WORKSPACE_ID, modelId, `${TAG}-sw`, admin.id])).rows[0].id;

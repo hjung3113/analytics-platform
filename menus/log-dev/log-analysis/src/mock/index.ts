@@ -1,6 +1,6 @@
 /** Synthetic request-local Source answers, never imported by a production assembly. */
 import { defineMockEndpoint, defineMockAction, MockActionInvalid, MockRequestError, type AnyMockEndpoint, type AnyMockAction, type RoleId } from '@ap/mock-server';
-import { EVIDENCE_REFS_MAX, investigationDetailEndpoint, investigationsEndpoint, recordsEndpoint, windowEndpoint, parsedEndpoint, periodsEndpoint, investigationCreate, investigationUpdate, evidenceAdd, evidenceRemove, investigationArchive, evidenceHandoff, type Investigation, type SampleSet, type SourceRow, type SourceAnswer, type PagedRead, type EvidenceRef, handoffCheckEndpoint, handoffDraftsEndpoint, handoffModelsEndpoint, handoffSoftwareEndpoint, type HandoffDraft, type HandoffRef } from '../endpoints';
+import { EVIDENCE_REFS_MAX, investigationDetailEndpoint, investigationsEndpoint, recordsEndpoint, windowEndpoint, parsedEndpoint, periodsEndpoint, investigationCreate, investigationUpdate, evidenceAdd, evidenceRemove, investigationArchive, evidenceHandoff, type Investigation, type SampleSet, type SourceRow, type SourceAnswer, type PagedRead, type EvidenceRef, handoffCheckEndpoint, handoffRoundModelEndpoint, handoffDraftsEndpoint, handoffModelsEndpoint, handoffSoftwareEndpoint, type HandoffDraft, type HandoffRef } from '../endpoints';
 
 type Owned = { actor: string; row: Investigation };
 let investigations: Owned[] = [];
@@ -90,11 +90,8 @@ export const logAnalysisMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(investigationDetailEndpoint, { mart: false, handle: ({ params, actor }) => detailOf(params.investigationId, actor), isEmpty: data => data === null, probeSample: ({ params }) => detailOf(params.investigationId, SEED_ACTOR) }),
   defineMockEndpoint(handoffCheckEndpoint, { mart: false, handle: ({ params, actor }) => {
     const row = owned(params.investigationId, actor); if (!row) return null;
-    const model = row.handoff.knowledgeDraft && row.roundId === seededRound.id ? models.find(candidate => candidate.id === seededRound.ownerModelId && candidate.active) : undefined;
-    const roundModel = model ? { id: model.id, code: model.code, name: model.name } : null;
-    const noRoundModel = row.origin === 'round' ? { roundModel: null } : {};
-    if (row.sampleSet?.sourceOwner === 'synthetic-revoked') return { state: 'source_forbidden', refs: [], ...noRoundModel };
-    if (!row.sampleSet || !['synthetic-ok', 'synthetic-absent'].includes(row.sampleSet.sourceOwner)) return { state: 'source_unavailable', refs: [], ...noRoundModel };
+    if (row.sampleSet?.sourceOwner === 'synthetic-revoked') return { state: 'source_forbidden', refs: [] };
+    if (!row.sampleSet || !['synthetic-ok', 'synthetic-absent'].includes(row.sampleSet.sourceOwner)) return { state: 'source_unavailable', refs: [] };
     const selected = params.ref;
     const evidence = selected ? row.evidence.filter(({ ref }) => ref.fileRef === selected.fileRef && ref.line === selected.line) : row.evidence;
     const refs = evidence.map(({ ref }) => {
@@ -105,7 +102,13 @@ export const logAnalysisMock: readonly AnyMockEndpoint[] = [
       const status = file?.sha256 === ref.fileSha256 ? 'ok' as const : 'hash_mismatch' as const;
       return { ...location, status };
     });
-    return { state: 'ok', ...(row.origin === 'round' ? { roundModel } : {}), refs };
+    return { state: 'ok', refs };
+  } }),
+  defineMockEndpoint(handoffRoundModelEndpoint, { mart: false, handle: ({ params, actor }) => {
+    const row = owned(params.investigationId, actor);
+    if (!row || row.origin !== 'round' || !row.handoff.knowledgeDraft || row.roundId !== seededRound.id) return { roundModel: null };
+    const model = models.find(candidate => candidate.id === seededRound.ownerModelId && candidate.active);
+    return { roundModel: model ? { id: model.id, code: model.code, name: model.name } : null };
   } }),
   defineMockEndpoint(handoffDraftsEndpoint, { mart: false, handle: ({ actor }) => ({ rows: drafts.filter(row => row.actor === actor).slice(0, 50).map(({ actor: _actor, pointers: _pointers, ...row }) => row) }) }),
   defineMockEndpoint(handoffModelsEndpoint, { mart: false, handle: ({ params }) => { const rows = models.filter(row => !params.q || `${row.code} ${row.name}`.toLocaleLowerCase().includes(params.q.toLocaleLowerCase())); return { rows: rows.slice(params.page * params.pageSize, (params.page + 1) * params.pageSize), total: rows.length }; } }),

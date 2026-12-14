@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { OutcomeView } from '@ap/components';
-import type { ActionResult } from '@ap/contracts';
+import type { ActionResult, ApiResponse } from '@ap/contracts';
 import { formatListTime, useI18n, useMenuAction, useMessages, useUnsavedGuard } from '@ap/kernel';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DirtyConfirmation, FieldLabel, Input, Label, RadioGroup, RadioGroupItem, Skeleton, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea } from '@ap/ui';
-import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, isUuid, type HandoffResult, type Investigation } from '../endpoints';
+import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, handoffRoundModelEndpoint, isUuid, type HandoffResult, type Investigation } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 import { HandoffOwnerFields, type HandoffOwner } from './HandoffOwnerFields';
 import { usePageKeys } from './pageKeys';
@@ -56,6 +56,7 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
   const { drawer, focus } = usePageKeys();
   const send = useMenuAction(evidenceHandoff);
   const selectedRef = lineDraft ? investigation.evidence[0]?.ref : undefined;
+  const fromRound = investigation.origin === 'round';
   const [refusal, setRefusal] = useState<AuthorityRefusal>('none');
   const [modelDenied, setModelDenied] = useState(false);
   const precheckDropped = refusal !== 'none' || sourceDenied;
@@ -63,10 +64,14 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
   const checkAnswer = check.cancelled ? null : check.response;
   const checkSourceForbidden = !precheckDropped && checkAnswer?.outcome === 'ok' && checkAnswer.data?.state === 'source_forbidden';
   const checkHandoffForbidden = !precheckDropped && checkAnswer?.outcome === 'forbidden';
+  const roundModelEnabled = fromRound && !precheckDropped && !checkSourceForbidden && !checkHandoffForbidden;
+  const roundModelRead = useSourceRead(handoffRoundModelEndpoint, { investigationId: investigation.id }, roundModelEnabled);
+  const roundModelAnswer = roundModelRead.cancelled ? null : roundModelRead.response;
+  const roundModelForbidden = roundModelEnabled && roundModelAnswer?.outcome === 'forbidden';
   let effectiveRefusal: AuthorityRefusal = refusal;
   if (effectiveRefusal === 'none') {
     if (sourceDenied || checkSourceForbidden) effectiveRefusal = 'source';
-    else if (checkHandoffForbidden) effectiveRefusal = 'handoff';
+    else if (checkHandoffForbidden || roundModelForbidden) effectiveRefusal = 'handoff';
   }
   const sourceRefused = effectiveRefusal === 'source';
   const handoffOrReceiverRefused = effectiveRefusal === 'handoff' || effectiveRefusal === 'receiver';
@@ -105,11 +110,11 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
     if (sourceRefused) onSourceDenied?.();
   }, [sourceRefused, onSourceDenied]);
   useEffect(() => {
-    if (!checkHandoffForbidden) return;
+    if (!checkHandoffForbidden && !roundModelForbidden) return;
     setForm(previous => (previous.modelId || previous.softwareId ? { ...previous, modelId: '', softwareId: '' } : previous));
     setModelPicked(false);
     setDraftId('');
-  }, [checkHandoffForbidden]);
+  }, [checkHandoffForbidden, roundModelForbidden]);
   const error = errorRefs.length ? [...new Set(errorRefs.map(ref => t(ref.key, ref.params)))].join(' · ') : '';
   useEffect(() => {
     if (pending || (errorRefs.length === 0 && !conflict)) return;
@@ -117,16 +122,18 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
     (invalid ?? alertRef.current ?? conflictRef.current)?.focus();
   }, [errorRefs, pending, fieldErrors, conflict]);
   const checkNotice = !precheckDropped && Boolean(checkAnswer && checkAnswer.outcome !== 'ok');
+  let checkOutcomeAnswer: ApiResponse<unknown> | null = null;
+  if (checkNotice && checkAnswer) checkOutcomeAnswer = checkAnswer;
+  else if (roundModelForbidden && roundModelAnswer) checkOutcomeAnswer = roundModelAnswer;
   const draftAnswer = drafts.cancelled ? null : drafts.response;
   const draftNotice = draftAnswer && draftAnswer.outcome !== 'ok';
   const data = precheckDropped || effectiveRefusal !== 'none' ? null : (checkAnswer?.outcome === 'ok' ? checkAnswer.data : null);
-  const fromRound = investigation.origin === 'round';
-  const suggested = data?.state === 'ok' ? data.roundModel : undefined;
+  const suggested = roundModelEnabled && roundModelAnswer?.outcome === 'ok' ? roundModelAnswer.data?.roundModel : undefined;
   const roundDefault = !modelDenied && effectiveRefusal === 'none' && fromRound && !modelPicked && suggested && isUuid(suggested.id) && typeof suggested.code === 'string' && typeof suggested.name === 'string' ? suggested : undefined;
   const form = { ...edited, modelId: handoffOrReceiverRefused ? '' : (roundDefault?.id ?? edited.modelId) };
   let roundHint: ExplorerMessageKey | undefined;
   if (effectiveRefusal === 'none' && !modelDenied && fromRound && !modelPicked) {
-    if (check.loading) roundHint = 'roundModelChecking';
+    if (roundModelRead.loading) roundHint = 'roundModelChecking';
     else roundHint = roundDefault ? 'roundModelSelected' : 'roundModelUnavailable';
   }
   const rows = !handoffOrReceiverRefused && drafts.response?.outcome === 'ok' ? drafts.response.data?.rows ?? [] : [];
@@ -222,7 +229,7 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
     <div className="-m-1 grid min-h-0 gap-4 overflow-y-auto p-1">
       <section className="grid gap-2 text-xs" aria-label={t('knowledgePrecheckAria')}>
         {check.loading && <div aria-label={t('knowledgeCheckingAria')} aria-busy="true"><Skeleton className="h-4" /></div>}
-        {checkNotice && checkAnswer && <div id={`${uid}-check-outcome`}><OutcomeView compact response={checkAnswer} onRetry={check.retry}>{() => null}</OutcomeView></div>}
+        {checkOutcomeAnswer && <div id={`${uid}-check-outcome`}><OutcomeView<unknown> compact response={checkOutcomeAnswer} onRetry={check.retry}>{() => null}</OutcomeView></div>}
         {sourceError && <p role="alert" className="text-text-danger-label">{t(sourceError.key, sourceError.params)}</p>}
         {!check.loading && !checkNotice && !sourceError && !handoffOrReceiverRefused && <>
           <p className="font-semibold">{t('knowledgeCheckCounts', { eligible: eligible.length, excluded, mismatched })}</p>

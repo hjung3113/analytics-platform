@@ -11,6 +11,7 @@ import { actors, workspaces } from './core.js';
 export const logExplorerSchema = pgSchema('log_explorer');
 
 export const TITLE_MAX = 200;
+/** Pinned to `domain/evidence-ref.ts` `EVIDENCE_REFS_MAX` (and menu copy) by `menu-source-row-drift.test.ts`. */
 export const EVIDENCE_MAX = 100;
 
 export const investigations = logExplorerSchema.table(

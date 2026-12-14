@@ -1617,6 +1617,18 @@
     "mergeTimeDomain": false
   },
   {
+    "id": "logExplorer.handoffRoundModel",
+    "menuId": "log-explorer",
+    "paramKeys": [
+      "investigationId"
+    ],
+    "permission": "explorer:handoff",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
     "id": "logExplorer.handoffSoftware",
     "menuId": "log-explorer",
     "paramKeys": [

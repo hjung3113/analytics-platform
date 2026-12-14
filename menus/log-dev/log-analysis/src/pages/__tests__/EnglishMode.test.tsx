@@ -36,6 +36,7 @@ const read = vi.fn<PlatformAdapter['menuQuery']>(async request => {
   if (request.endpoint === 'logExplorer.parsed') return ok({ ...base, extractedFields: { Module: 'Module 1' }, parserIn: 'source-b:1', parserOut: '{"module":"Module 1"}', truncated: false });
   if (request.endpoint === 'logExplorer.periods') return ok({ ...base, rows: [{ fileRef: 'source-b', startLine: 1, endLine: 10, state: 'period', incomplete: false, synthetic: true }], nextCursor: null });
   if (request.endpoint === 'logExplorer.handoffCheck') return ok({ state: 'ok', refs: investigation.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, status: ref.line === 2 ? 'unresolved' : ref.fileRef === 'source-a' ? 'hash_mismatch' : 'ok' })) });
+  if (request.endpoint === 'logExplorer.handoffRoundModel') return ok({ roundModel: null });
   if (request.endpoint === 'logExplorer.handoffDrafts') return ok({ rows: [{ draftId: '14740000-0000-4000-8000-000000000020', title: '초기화 이후 응답 지연 확인', ownerLabel: 'MX-100', status: 'draft', evidenceCount: 4, version: '1', updatedAt: '2026-11-08T00:45:00.000Z' }] });
   if (request.endpoint === 'logExplorer.handoffModels') return ok({ rows: [{ id: MODEL_ID, code: 'MX-100', name: '식각 설비', vendorName: 'Vendor', active: true }], total: 1 });
   if (request.endpoint === 'logExplorer.handoffSoftware') return ok([{ id: SOFTWARE_ID, versionLabel: '3.2', name: '제어 SW', active: true }]);

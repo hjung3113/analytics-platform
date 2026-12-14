@@ -18,15 +18,44 @@ const roundId = '40380000-0000-4000-8000-000000000002';
 const model = { id: '40380000-0000-4000-8000-000000000003', code: 'SYN-A', name: 'Synthetic model A', vendorName: 'Synthetic', active: true };
 const sampleSet = { sourceOwner: 'synthetic', files: [] };
 
-describe('handoffCheck Round model projection (#4038)', () => {
-  it.each(['verified', 'inactive', 'hidden model', 'unreadable Round', 'Round access changed', 'no intake permission', 'handoff access changed'] as const)('handles a %s model without exposing unpickable values', async state => {
-    vi.mocked(getOwned).mockResolvedValue({ origin: 'round', roundId, evidence: [] } as NonNullable<Awaited<ReturnType<typeof getOwned>>>);
-    vi.mocked(holdsMenuPermission).mockResolvedValue(state !== 'handoff access changed');
-    const getRoundSourceBinding = vi.fn(async () => state === 'unreadable Round' ? null : { sampleSet, ownerModelId: model.id });
-    if (state === 'Round access changed') getRoundSourceBinding.mockResolvedValueOnce({ sampleSet, ownerModelId: model.id }).mockResolvedValueOnce(null);
-    const listModels = vi.fn(async () => ({ rows: state === 'hidden model' ? [] : [{ ...model, active: state !== 'inactive' }] }));
-    const getModel = vi.fn(async () => state === 'hidden model' ? null : { id: model.id, vendorId: 'v', name: model.name, active: state !== 'inactive' });
+const fakeDb = () => {
+  const db = {
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(db)),
+  };
+  return db;
+};
+
+describe('handoffRoundModel projection (#4038 C1)', () => {
+  it.each([
+    'verified',
+    'inactive',
+    'hidden model',
+    'unreadable Round',
+    'no owner model',
+    'no intake permission',
+    'standalone',
+    'unknown investigation',
+  ] as const)('handles %s without exposing unpickable values and uses listModels only', async state => {
+    vi.mocked(getOwned).mockResolvedValue(
+      state === 'unknown investigation'
+        ? null
+        : state === 'standalone'
+          ? ({ origin: 'standalone', roundId: null, sampleSet, evidence: [] } as NonNullable<Awaited<ReturnType<typeof getOwned>>>)
+          : ({ origin: 'round', roundId, evidence: [] } as NonNullable<Awaited<ReturnType<typeof getOwned>>>),
+    );
+    const getRoundSourceBinding = vi.fn(async () =>
+      state === 'unreadable Round'
+        ? null
+        : { sampleSet, ownerModelId: state === 'no owner model' ? null : model.id },
+    );
+    const listModels = vi.fn(async () => ({
+      rows: state === 'hidden model' ? [] : [{ ...model, active: state !== 'inactive' }],
+      total: state === 'hidden model' ? 0 : 1,
+    }));
+    const getModel = vi.fn();
+    const db = fakeDb();
     const deps = {
+      db,
       lifecycleRead: { getRoundSampleSet: async () => sampleSet, getRoundSourceBinding },
       handoff: {
         sourceReadPort: {},
@@ -36,32 +65,42 @@ describe('handoffCheck Round model projection (#4038)', () => {
         knowledgeLookup: { listModels, getModel },
       },
     } as unknown as InvestigationDeps;
-    const endpoint = defined(handoffEndpoints(deps).find(item => item.spec.id === 'logExplorer.handoffCheck'));
+    const endpoint = defined(handoffEndpoints(deps).find(item => item.spec.id === 'logExplorer.handoffRoundModel'));
     const actor = { actor_id: 'actor', workspace_id: 'workspace', role_level: 'developer' } as const;
-    const result = await endpoint.handle({ actor, params: { investigationId }, scopes: [], context: {}, sessionVersion: async () => 'test', correlationId: 'test' });
-    expect(getRoundSourceBinding).toHaveBeenCalledWith(deps.db, actor.workspace_id, roundId, expect.anything());
+    const result = await endpoint.handle({
+      actor,
+      params: { investigationId },
+      scopes: [],
+      context: {},
+      sessionVersion: async () => 'test',
+      correlationId: 'test',
+    });
+    expect(getModel).not.toHaveBeenCalled();
     if (state === 'verified') {
+      expect(getRoundSourceBinding).toHaveBeenCalledWith(deps.db, actor.workspace_id, roundId, expect.anything());
       expect(listModels).toHaveBeenCalledWith(deps.db, actor.workspace_id, { modelId: model.id, q: null, page: 0, pageSize: 1 }, actor.actor_id);
-      expect(result).toMatchObject({ data: { roundModel: { id: model.id, code: model.code, name: model.name } } });
-    } else if (state === 'handoff access changed') {
-      expect(result).toMatchObject({ data: null });
-      expect(listModels).not.toHaveBeenCalled();
+      expect(result).toEqual({ outcome: 'ok', data: { roundModel: { id: model.id, code: model.code, name: model.name } } });
     } else {
-      expect(result).toMatchObject({ data: { roundModel: null } });
+      expect(result).toEqual({ outcome: 'ok', data: { roundModel: null } });
       expect(JSON.stringify(result)).not.toContain(model.id);
-      if (state === 'unreadable Round' || state === 'Round access changed' || state === 'no intake permission') expect(listModels).not.toHaveBeenCalled();
+      if (state === 'unreadable Round' || state === 'no owner model' || state === 'no intake permission' || state === 'standalone' || state === 'unknown investigation') {
+        expect(listModels).not.toHaveBeenCalled();
+      }
     }
   });
 });
 
 describe('handoffCheck for one stored line (#4038)', () => {
-  it.each(['stored', 'missing'] as const)('checks a %s location without reading other stored evidence', async state => {
+  it.each(['stored', 'missing'] as const)('checks a %s location without reading other stored evidence or roundModel', async state => {
     const chosen = { fileRef: 'synthetic', line: 1, fileSha256: 'a'.repeat(64) };
     const sample = { ...sampleSet, files: [{ fileRef: chosen.fileRef, sha256: chosen.fileSha256, order: 1 }] };
     vi.mocked(holdsMenuPermission).mockResolvedValue(true);
     vi.mocked(getOwned).mockResolvedValue({ origin: 'standalone', evidence: [chosen, { ...chosen, line: 2 }], sampleSet: sample } as NonNullable<Awaited<ReturnType<typeof getOwned>>>);
     vi.mocked(resolveHandoffRefs).mockResolvedValueOnce(state === 'stored' ? [true] : []);
+    const db = fakeDb();
     const deps = {
+      db,
+      lifecycleRead: { getRoundSampleSet: vi.fn(), getRoundSourceBinding: vi.fn() },
       handoff: {
         sourceReadPort: {},
         sourceOwnerAccess: { allows: async () => true },
@@ -74,7 +113,10 @@ describe('handoffCheck for one stored line (#4038)', () => {
     const result = await endpoint.handle({ actor, params: { investigationId, ref }, scopes: [], context: {}, sessionVersion: async () => 'test', correlationId: 'test' });
     expect(resolveHandoffRefs).toHaveBeenLastCalledWith(deps.handoff, actor, sample.sourceOwner, state === 'stored' ? [chosen] : [], undefined, undefined, undefined);
     expect(result.data).toEqual({ state: 'ok', refs: state === 'stored' ? [{ fileRef: chosen.fileRef, line: chosen.line, status: 'ok' }] : [] });
+    expect(result.data).not.toHaveProperty('roundModel');
+    expect(db.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
+
   it('rejects a supplied hash in the location key', () => {
     const deps = { handoff: {} } as unknown as InvestigationDeps;
     const endpoint = defined(handoffEndpoints(deps).find(item => item.spec.id === 'logExplorer.handoffCheck'));
