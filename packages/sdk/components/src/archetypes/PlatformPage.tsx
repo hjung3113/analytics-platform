@@ -214,8 +214,6 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const registerBound = useCallback(() => { setBounding(count => count + 1); return () => { setBounding(count => count - 1); }; }, []);
   const stickyHeader = useRef<HTMLDivElement>(null);
   const pageHeader = useRef<HTMLElement>(null);
-  const titleScrollport = useRef<HTMLDivElement>(null);
-  const titleRow = useRef<HTMLDivElement>(null);
   const titleLeadElement = useRef<HTMLDivElement>(null);
   const breadcrumb = useRef<HTMLElement>(null);
   const descriptionText = useRef<HTMLDivElement>(null);
@@ -241,8 +239,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       else page?.style.removeProperty('--page-query-sticky-top');
       const band = pageHeader.current;
       const width = band?.getBoundingClientRect().width ?? 0;
-      const titlePort = titleScrollport.current;
-      if (!band || !titlePort || width <= 0) return;
+      if (!band || width <= 0) return;
       // Resize/font events may arrive before React commits the previous measurement.
       if (measuredYield.current !== yieldRef.current.yielded) return;
       restoreBreadcrumbFit.current();
@@ -262,10 +259,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         name: trust.getAttribute('aria-label') ?? '',
         parts: trustFoldOrder.filter(part => trust.hasAttribute(`data-header-trust-${part}`)),
       } : undefined;
-      // The action group takes its width in normal flow. Each scrollport reports its own overflow.
-      const overflow = band.scrollWidth - band.clientWidth + titlePort.scrollWidth - titlePort.clientWidth;
+      const overflow = band.scrollWidth - band.clientWidth;
       const stageWidth = prev.yielded.stages || (prev.yielded.description && overflow > 0)
-        ? width - measureStageChrome(titleRow.current, band.lastElementChild, trust)
+        ? width - measureStageChrome(band, trust)
         : width;
       if (title && crumbs?.getClientRects().length) {
         restoreBreadcrumbFit.current = fitBreadcrumb(crumbs, title, titleTextWidth);
@@ -292,7 +288,6 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     fonts?.addEventListener('loadingdone', measure);
     // Data Trust text or actions arriving later widen the content without resizing the header.
     for (const child of Array.from(pageHeader.current?.children ?? [])) observer.observe(child);
-    if (titleRow.current) observer.observe(titleRow.current);
     if (titleLeadElement.current) observer.observe(titleLeadElement.current);
     if (breadcrumb.current) observer.observe(breadcrumb.current);
     observer.observe(header);
@@ -395,9 +390,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const favoriteName = m(isFavorite ? 'screenFavoriteRemove' : 'screenFavoriteAdd');
   const leftGroupItems = 1 + (favoriteTarget ? 1 : 0) + (hasDescription ? 1 : 0) + (currentSpace || parent || crumbs.length > 0 ? 1 : 0);
   const leftGroupControls = (favoriteTarget ? 1 : 0) + (hasDescription && headerYield.description ? 1 : 0);
-  // A title lead (the shell Scope chip, #2727) shrinks to its 3.875rem badge-and-chevron minimum, plus its gap.
-  const leadReserve = titleLead === null ? 0 : 4.375;
-  const leftGroupMinWidth = `calc(7rem + ${leftGroupControls * 1.5 + leadReserve}rem + ${(leftGroupItems - 1) * 0.5}rem)`;
+  // CSS reserves the Scope chip's 3.875rem minimum plus its gap only while the title lead renders content.
+  const leadReserve = titleLead === null ? '' : ' + var(--header-lead-reserve)';
+  const leftGroupMinWidth = `calc(7rem + ${leftGroupControls * 1.5}rem + ${(leftGroupItems - 1) * 0.5}rem${leadReserve})`;
 
   const fixedFill = layout === 'fill' && flowing === 0;
   // A folded bar that is not editing already prints the applied values in its summary (#1170): the strip keeps only the completion time.
@@ -461,45 +456,49 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     {!inPane && <div ref={stickyHeader} data-page-sticky-header data-canvas-band className="sticky top-0 z-20 shrink-0 border-b border-border-chrome bg-surface-band">
       <header ref={pageHeader} onFocus={event => {
         const header = event.currentTarget;
-        if (!header.contains(event.target)) return; // Portaled controls can bubble through React.
-        const titlePort = titleScrollport.current;
-        if (titlePort?.contains(event.target)) revealHeaderFocus(titlePort, event.target);
-        revealHeaderFocus(header, event.target);
+        // Popover portals bubble through React but are outside this scroll container.
+        if (!header.contains(event.target) || header.scrollWidth <= header.clientWidth) return;
+        const headerRect = header.getBoundingClientRect();
+        const targetRect = event.target.getBoundingClientRect();
+        const left = headerRect.left + header.clientLeft;
+        const right = left + header.clientWidth;
+        // scrollLeft is whole pixels; round away from the edge so a fractional rect lands fully inside.
+        if (targetRect.left < left) header.scrollLeft += Math.floor(targetRect.left - left);
+        else if (targetRect.right > right) header.scrollLeft += Math.ceil(targetRect.right - right);
       }} className="flex h-[50px] shrink-0 overflow-x-auto items-center justify-between gap-3 border-b border-border-subtle bg-surface-canvas px-4">
-        <div ref={titleScrollport} data-page-header-title-scroll tabIndex={-1} className="flex h-full min-w-8 flex-1 overflow-x-auto">
-          {/* Explicit min-width = only the parts that cannot shrink (title minimum 7rem, less for a shorter title (`fitTitleFloor`), + star 1.5rem + yielded description
-              icon 1.5rem + gaps 0.5rem). The automatic minimum would be the nowrap text's min-content (min-w-0 does not lower
-              that contribution), so an un-yielded header overflowed; a fixed 7rem let the shrink-0 controls spill
-              into the right group (#398 AA2-1). */}
-          <div ref={titleRow} style={{ '--header-left-min': leftGroupMinWidth } as CSSProperties} className="relative flex h-full min-w-[var(--header-left-min)] flex-1 items-center gap-2">
-            {titleLead !== null && <div ref={titleLeadElement} data-title-lead className="flex min-w-15.5 shrink items-center empty:hidden">{titleLead}</div>}
-            {(currentSpace || parent || crumbs.length > 0) && <nav ref={breadcrumb} aria-label={t('breadcrumb')} className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-text-muted">
-              {currentSpace && <><span data-breadcrumb-label data-breadcrumb-system className="min-w-0 truncate" title={tx(currentSpace.label)}>{tx(currentSpace.label)}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
-              {sectionShown && <><span data-breadcrumb-label data-breadcrumb-section className="min-w-0 truncate" title={sectionName}>{sectionName}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
-              {parent && <><PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={tx(parent.label)} href={linkTo(parent.id)}>{tx(parent.label)}</PlatformLink><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
-              {crumbs.map((crumb, index) => <span key={index} className="flex min-w-0 items-center gap-1">
-                {crumb.href ? <PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={typeof crumb.label === 'string' ? crumb.label : undefined} href={crumb.href}>{crumb.label}</PlatformLink> : <span data-breadcrumb-label className="truncate">{crumb.label}</span>}
-                <ChevronRight className="size-3 shrink-0" aria-hidden />
-              </span>)}
-            </nav>}
-            <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
-              if (!open || !programmaticHeadingFocus.current) setHeadingTooltipOpen(open);
-            }}><TooltipTrigger asChild>
-              <h1 ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('min-w-28 shrink truncate t-section-title text-text-primary', headerYield.stages && 'max-w-0')}>{titleResolved}</h1>
-            </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>
-            {favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
-              aria-label={favoriteName} title={`${favoriteName}. ${m('screenFavoriteScope')}`}
-              className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
-              <Star className={cn('size-3.5', isFavorite && 'fill-accent-warn text-accent-warn')} aria-hidden />
-            </button>}
-            {hasDescription && <TooltipProvider><Tooltip open={descriptionTooltipOpen} onOpenChange={open => {
-              if (!open || !programmaticDescriptionFocus.current) setDescriptionTooltipOpen(open);
-            }}><TooltipTrigger asChild>
-              {headerYield.description ? <button ref={descriptionButton} type="button" aria-label={descriptionName} title={typeof descriptionResolved === 'string' ? descriptionResolved : undefined} className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover">
-                <Info className="size-3.5" aria-hidden />
-              </button> : <div ref={descriptionText} tabIndex={0} className="min-w-0 flex-1 basis-0 truncate text-xs text-text-muted" title={typeof descriptionResolved === 'string' ? descriptionResolved : undefined}>{descriptionResolved}</div>}
-            </TooltipTrigger><TooltipContent portal className="max-w-72 wrap-anywhere">{descriptionResolved}</TooltipContent></Tooltip></TooltipProvider>}
-          </div>
+        {/* Explicit min-width = only the parts that cannot shrink (title minimum 7rem, less for a shorter title (`fitTitleFloor`), + star 1.5rem + yielded description
+            icon 1.5rem + gaps 0.5rem). The automatic minimum would be the nowrap text's min-content (min-w-0 does not lower
+            that contribution), so an un-yielded header overflowed; a fixed 7rem let the shrink-0 controls spill
+            into the right group (#398 AA2-1). */}
+        <div style={{ '--header-left-min': leftGroupMinWidth } as CSSProperties}
+          className="relative flex min-w-[var(--header-left-min)] flex-1 items-center gap-2 [--header-lead-reserve:0rem] has-[>[data-title-lead]:not(:empty)]:[--header-lead-reserve:4.375rem]">
+          {titleLead !== null && <div ref={titleLeadElement} data-title-lead className="flex min-w-15.5 shrink items-center empty:hidden">{titleLead}</div>}
+          {(currentSpace || parent || crumbs.length > 0) && <nav ref={breadcrumb} aria-label={t('breadcrumb')} className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-text-muted">
+            {currentSpace && <><span data-breadcrumb-label data-breadcrumb-system className="min-w-0 truncate" title={tx(currentSpace.label)}>{tx(currentSpace.label)}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+            {sectionShown && <><span data-breadcrumb-label data-breadcrumb-section className="min-w-0 truncate" title={sectionName}>{sectionName}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+            {parent && <><PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={tx(parent.label)} href={linkTo(parent.id)}>{tx(parent.label)}</PlatformLink><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+            {crumbs.map((crumb, index) => <span key={index} className="flex min-w-0 items-center gap-1">
+              {crumb.href ? <PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={typeof crumb.label === 'string' ? crumb.label : undefined} href={crumb.href}>{crumb.label}</PlatformLink> : <span data-breadcrumb-label className="truncate">{crumb.label}</span>}
+              <ChevronRight className="size-3 shrink-0" aria-hidden />
+            </span>)}
+          </nav>}
+          <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
+            if (!open || !programmaticHeadingFocus.current) setHeadingTooltipOpen(open);
+          }}><TooltipTrigger asChild>
+            <h1 ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('min-w-28 shrink truncate t-section-title text-text-primary', headerYield.stages && 'max-w-0')}>{titleResolved}</h1>
+          </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>
+          {favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
+            aria-label={favoriteName} title={`${favoriteName}. ${m('screenFavoriteScope')}`}
+            className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
+            <Star className={cn('size-3.5', isFavorite && 'fill-accent-warn text-accent-warn')} aria-hidden />
+          </button>}
+          {hasDescription && <TooltipProvider><Tooltip open={descriptionTooltipOpen} onOpenChange={open => {
+            if (!open || !programmaticDescriptionFocus.current) setDescriptionTooltipOpen(open);
+          }}><TooltipTrigger asChild>
+            {headerYield.description ? <button ref={descriptionButton} type="button" aria-label={descriptionName} title={typeof descriptionResolved === 'string' ? descriptionResolved : undefined} className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover">
+              <Info className="size-3.5" aria-hidden />
+            </button> : <div ref={descriptionText} tabIndex={0} className="min-w-0 flex-1 basis-0 truncate text-xs text-text-muted" title={typeof descriptionResolved === 'string' ? descriptionResolved : undefined}>{descriptionResolved}</div>}
+          </TooltipTrigger><TooltipContent portal className="max-w-72 wrap-anywhere">{descriptionResolved}</TooltipContent></Tooltip></TooltipProvider>}
         </div>
         <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
           {!gate && <HeaderTrustYieldContext.Provider value={headerYield.stages ?? []}>{dataTrustSummary}</HeaderTrustYieldContext.Provider>}
@@ -548,20 +547,12 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   </div></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider>;
 }
 
-function revealHeaderFocus(scrollport: HTMLElement, target: HTMLElement) {
-  if (scrollport.scrollWidth <= scrollport.clientWidth) return;
-  const left = scrollport.getBoundingClientRect().left + scrollport.clientLeft;
-  const right = left + scrollport.clientWidth;
-  const rect = target.getBoundingClientRect();
-  // Round away from fractional edges. A title wider than its scrollport starts at the left.
-  if (rect.left < left || rect.width > scrollport.clientWidth) scrollport.scrollLeft += Math.floor(rect.left - left);
-  else if (rect.right > right) scrollport.scrollLeft += Math.ceil(rect.right - right);
-}
-
 /** h1 `min-w-28`, the same 7rem the left group's minimum counts. */
 const TITLE_FLOOR_REM = 7;
 
-function measureStageChrome(left: HTMLElement | null, right: Element | null, trust: HTMLElement | null) {
+function measureStageChrome(band: HTMLElement, trust: HTMLElement | null) {
+  const left = band.firstElementChild;
+  const right = band.lastElementChild;
   if (!left || !right) throw new TypeError('PlatformPage header band requires left and right groups');
   // The left minimum includes the resolved title floor, lead reserve and breadcrumb gap.
   const leftMinimum = parseFloat(getComputedStyle(left).minWidth) || 0;

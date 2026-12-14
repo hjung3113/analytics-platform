@@ -63,21 +63,6 @@ function page(onSecondary: () => void, pageTrust: Trust = trust) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('page header yield order (#303)', () => {
-  it('folds Trust when the title scrollport overflows and the complete header fits', async () => {
-    const widths = headerWidths();
-    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
-    const view = render(page(vi.fn()));
-    await screen.findByText('page body');
-    const header = view.container.querySelector('header')!;
-    const titlePort = header.firstElementChild!;
-    const trustButton = screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' });
-    Object.defineProperties(header, { clientWidth: { value: 292 }, scrollWidth: { value: 292 } });
-    Object.defineProperties(titlePort, { clientWidth: { value: 140 }, scrollWidth: { value: 180 } });
-
-    widths.set(292);
-    expect(within(trustButton).queryByText('잠정')).not.toBeInTheDocument();
-  });
-
   it('reopens a Trust badge only when a shorter primary action frees enough space at the same header width (#4036)', async () => {
     const width = 650;
     const widths = headerWidths();
@@ -382,6 +367,28 @@ describe('page header yield order (#303)', () => {
     expect(header.contains(more)).toBe(true);
   });
 
+  it.each([
+    { slot: 'empty', showChip: false },
+    { slot: 'populated', showChip: true },
+  ])('sets up the Scope chip reservation when the title lead is $slot (#4037)', async ({ showChip }) => {
+    headerWidths();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    function ScopeChip() {
+      return showChip ? <button type="button">MEM · 메모리</button> : null;
+    }
+    const view = render(<PlatformPageTitleLead.Provider value={<ScopeChip />}>
+      {page(vi.fn())}
+    </PlatformPageTitleLead.Provider>);
+    await screen.findByText('page body');
+
+    const left = view.container.querySelector('header')!.firstElementChild as HTMLElement;
+    const lead = left.querySelector('[data-title-lead]')!;
+    expect(lead.hasChildNodes()).toBe(showChip);
+    // jsdom does not apply the generated Tailwind styles. The browser spec checks the resulting width.
+    expect(left.style.getPropertyValue('--header-left-min')).toBe('calc(7rem + 1.5rem + 1.5rem + var(--header-lead-reserve))');
+    expect(left).toHaveClass('[--header-lead-reserve:0rem]', 'has-[>[data-title-lead]:not(:empty)]:[--header-lead-reserve:4.375rem]');
+  });
+
   it('yields description to fit the title lead without hiding trust badges (#3764, #4036)', async () => {
     const widths = headerWidths();
     const constrainedWidth = 1150; // Above every fixed threshold.
@@ -500,7 +507,7 @@ describe('page header yield order (#303)', () => {
     const view = render(page(vi.fn()));
     await screen.findByText('page body');
     widths.set(width);
-    const left = screen.getByRole('heading', { level: 1 }).parentElement!;
+    const left = view.container.querySelector('header')!.firstElementChild as HTMLElement;
     expect(left).toHaveClass('flex-1');
     expect(left).toHaveClass('min-w-[var(--header-left-min)]');
     expect(left.style.getPropertyValue('--header-left-min')).toBe(minWidth);
@@ -524,10 +531,10 @@ describe('page header yield order (#303)', () => {
       getBoundingClientRect: () => ({ width: textWidth }) as DOMRect,
     }));
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
-    render(page(vi.fn()));
+    const view = render(page(vi.fn()));
     await screen.findByText('page body');
     expect(screen.getByRole('heading', { level: 1 }).style.minWidth).toBe(floor);
-    expect(screen.getByRole('heading', { level: 1 }).parentElement!.style.minWidth).toBe(leftMin);
+    expect((view.container.querySelector('header')!.firstElementChild as HTMLElement).style.minWidth).toBe(leftMin);
   });
 
   it('remeasures the title floor when a web font finishes loading (#4036)', async () => {
