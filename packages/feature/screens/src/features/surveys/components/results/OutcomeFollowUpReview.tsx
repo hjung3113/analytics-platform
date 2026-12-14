@@ -2,7 +2,7 @@ import { DETAIL_PANEL_KICKERS } from '../../../../lib/copy/detail-panel';
 import { RequestAccessButton } from '../../../admin/public';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
-import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
+import { type SurveyDraftWrite, useSurveyDraftWrite } from '../../hooks/useSurveyDraftWrite';
 import { SURVEY_QUESTION_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
@@ -26,7 +26,7 @@ import {
   Textarea,
 } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   invalidateOutcomeFollowUpAfterConflict,
   useMarkOutcomeFollowUpNoAction,
@@ -52,8 +52,10 @@ export interface FollowUpDecisionDraft {
 
 export interface OutcomeFollowUpDrafts {
   finding: FollowUpFindingDraft | null;
+  findingWrite?: SurveyDraftWrite;
   setFinding: (next: FollowUpFindingDraft | null) => void;
   decision: FollowUpDecisionDraft | null;
+  decisionWrite?: SurveyDraftWrite;
   setDecision: (next: FollowUpDecisionDraft | null) => void;
 }
 
@@ -184,14 +186,15 @@ function OutcomeFollowUpDetail({
   survey: Survey;
   results: SurveyResultDto;
   drafts: OutcomeFollowUpDrafts;
-  onClose: (responseId: string) => void;
+  onClose: (responseId: string, completed?: 'finding' | 'decision') => void;
   setDecisionNotice: (notice: string | null) => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
 }) {
   const { notify } = useHostNotice();
   const here = useHostHere();
   const queryClient = useQueryClient();
-  const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
+  const localDecisionWrite = useSurveyDraftWrite();
+  const decisionWrite = drafts.decisionWrite ?? localDecisionWrite;
   const mark = useMarkOutcomeFollowUpNoAction(survey.id);
   const reopen = useReopenOutcomeFollowUp(survey.id);
   const responseExcerpts =
@@ -223,6 +226,8 @@ function OutcomeFollowUpDetail({
 
   const openDecisionDialog = (action: DecisionAction) => {
     setDecisionNotice(null);
+    if (drafts.decision) setDecision(null);
+    localDecisionWrite.discard();
     setDecision({ responseId: item.response_id, action, reason: '' });
   };
 
@@ -230,16 +235,18 @@ function OutcomeFollowUpDetail({
     const trimmedReason = reason.trim();
     if (!dialogAction || trimmedReason.length === 0 || trimmedReason.length > 2000) return;
     const submittedResponseId = item.response_id;
+    const write = decisionWrite.start(submittedResponseId, dialogAction, { reason: trimmedReason });
+    if (!write) return;
     setDecisionNotice(null);
     try {
       const request = {
         responseId: submittedResponseId,
         reason: trimmedReason,
-        idempotencyKey,
+        idempotencyKey: write.key,
       };
       if (dialogAction === 'mark') await mark.mutateAsync(request);
       else await reopen.mutateAsync(request);
-      markConsumed();
+      if (!write.finish('success')) return;
       notify({
         tone: 'success',
         message:
@@ -247,11 +254,18 @@ function OutcomeFollowUpDetail({
             ? '후속 조치 없음으로 기록했습니다.'
             : '후속 조치를 다시 열었습니다.',
       });
-      onClose(submittedResponseId);
+      onClose(submittedResponseId, 'decision');
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
+      const conflict = error instanceof ApiError && error.status === 409;
+      const keyConflict = conflict && error.code === 'conflict.idempotency_key_reuse';
+      const current = write.finish(keyConflict ? 'key-conflict' : 'failure');
+      if (!current) {
+        if (conflict) await invalidateOutcomeFollowUpAfterConflict(queryClient, survey.id);
+        return;
+      }
+      if (conflict) {
         const failureCode = error.detail?.failure_code;
-        if (error.code === 'conflict.idempotency_key_reuse') {
+        if (keyConflict) {
           setDecisionNotice('요청 키가 만료되었습니다. 다시 시도해 주세요.');
         } else if (failureCode === 'action_no_longer_available') {
           setDecisionNotice('이 응답은 더 이상 후속 조치 대상이 아닙니다.');
@@ -260,18 +274,14 @@ function OutcomeFollowUpDetail({
         } else {
           setDecisionNotice(errorMapper(error.envelope).message);
         }
-        markConsumed();
         await invalidateOutcomeFollowUpAfterConflict(queryClient, survey.id);
       } else if (error instanceof ApiError) {
         setDecisionNotice(errorMapper(error.envelope).message);
-        markConsumed();
       } else {
         setDecisionNotice('요청을 처리하지 못했습니다.');
       }
     }
   }
-
-  const dialogPending = mark.isPending || reopen.isPending;
 
   const body = (
     <>
@@ -348,6 +358,7 @@ function OutcomeFollowUpDetail({
                   disabled={excerptsUnavailable}
                   onClick={() => {
                     setDecisionNotice(null);
+                    if (matchingFinding) setFinding(null);
                     setFinding({ responseId: item.response_id, excerptIds: [], severity: 'medium' });
                   }}
                   type="button"
@@ -363,6 +374,7 @@ function OutcomeFollowUpDetail({
                 {canCreateFinding && matchingFinding && (
                   <CreateFindingDraftPanel
                     draft={matchingFinding}
+                    draftWrite={drafts.findingWrite}
                     groups={[responseExcerpts]}
                     onDraftChange={(next) => setFinding({ ...next, responseId: item.response_id })}
                     onCreated={(finding, responseId) => {
@@ -371,7 +383,7 @@ function OutcomeFollowUpDetail({
                         message: `Finding 생성 완료: ${finding.display_id}`,
                       });
                       setDecisionNotice(null);
-                      onClose(responseId);
+                      onClose(responseId, 'finding');
                     }}
                     scopedResponseId={item.response_id}
                     surveyId={survey.id}
@@ -407,14 +419,18 @@ function OutcomeFollowUpDetail({
       <DecisionReasonDialog
         action={dialogAction}
         onClose={() => {
+          localDecisionWrite.discard();
           setDecision(null);
           setDecisionNotice(null);
         }}
         onSubmit={() => void submitDecision()}
-        pending={dialogPending}
+        pending={decisionWrite.pending}
         reason={reason}
         setReason={(nextReason) => {
-          if (activeDecision) setDecision({ ...activeDecision, reason: nextReason });
+          if (activeDecision) {
+            localDecisionWrite.edit();
+            setDecision({ ...activeDecision, reason: nextReason });
+          }
         }}
       />
     </>
@@ -515,14 +531,14 @@ export function OutcomeFollowUpReview({
     else setLocalSelectedId(id);
   };
   // The latest selection, so a decision that finishes after the user moved on does not clear the new one.
-  const latestSelectedId = useRef(selectedResponseId);
-  useEffect(() => {
-    latestSelectedId.current = selectedResponseId;
+  const latestReview = useRef({ selectedResponseId, drafts });
+  useLayoutEffect(() => {
+    latestReview.current = { selectedResponseId, drafts };
   });
   // The survey this review currently serves; null once it unmounts, so a decision that finishes
   // afterwards cannot call the host's selection callback of a review that no longer exists.
   const liveSurveyId = useRef<string | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     liveSurveyId.current = survey.id;
     return () => {
       liveSurveyId.current = null;
@@ -617,9 +633,12 @@ export function OutcomeFollowUpReview({
         drafts={drafts}
         item={selectedItem}
         key={selectedItem.response_id}
-        onClose={(responseId) => {
+        onClose={(responseId, completed) => {
           if (liveSurveyId.current !== survey.id) return;
-          if (latestSelectedId.current === responseId) {
+          const latest = latestReview.current;
+          if (latest.selectedResponseId === responseId) {
+            if (completed === 'finding' && latest.drafts.decision) return;
+            if (completed === 'decision' && latest.drafts.finding) return;
             setFinding(null);
             setDecision(null);
             setSelectedResponseId(null);

@@ -9,6 +9,7 @@ import { Button, EmptyState } from '@ap/ui';
 import { FilePlus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Survey } from '../../types';
+import type { SurveyDraftWrite } from '../../hooks/useSurveyDraftWrite';
 import {
   CreateFindingDraftPanel,
   type FindingDraftInput,
@@ -20,6 +21,7 @@ export interface SurveyResultsSummaryProps {
   results: SurveyResultDto;
   followUpRead?: OutcomeFollowUpReadDto | null | undefined;
   findingDraft?: FindingDraftInput | null | undefined;
+  findingWrite?: SurveyDraftWrite | undefined;
   onFindingDraftChange?: ((next: FindingDraftInput | null) => void) | undefined;
 }
 
@@ -171,12 +173,14 @@ function NextActions({
   results,
   surveyId,
   findingDraft,
+  findingWrite,
   onFindingDraftChange,
 }: {
   actions: SurveyResultDto['next_actions'];
   results: SurveyResultDto;
   surveyId: string;
   findingDraft?: FindingDraftInput | null | undefined;
+  findingWrite?: SurveyDraftWrite | undefined;
   onFindingDraftChange?: ((next: FindingDraftInput | null) => void) | undefined;
 }) {
   const { notify } = useHostNotice();
@@ -272,7 +276,10 @@ function NextActions({
                   className="w-full justify-start text-left"
                   data-action-id={action.id}
                   disabled={unavailable}
-                  onClick={() => onFindingDraftChange({ excerptIds: [], severity: 'medium' })}
+                  onClick={() => {
+                    if (findingDraft) onFindingDraftChange(null);
+                    onFindingDraftChange({ excerptIds: [], severity: 'medium' });
+                  }}
                   type="button"
                   variant={unavailable ? 'secondary' : 'primary'}
                 >
@@ -289,6 +296,7 @@ function NextActions({
                 {canRestoreDraft && findingDraft && (
                   <CreateFindingDraftPanel
                     draft={findingDraft}
+                    draftWrite={findingWrite}
                     onDraftChange={onFindingDraftChange}
                     groups={groups}
                     onCreated={(finding) => {
@@ -354,6 +362,7 @@ export function SurveyResultsSummary({
   results,
   followUpRead,
   findingDraft,
+  findingWrite,
   onFindingDraftChange,
 }: SurveyResultsSummaryProps) {
   const { canLink } = useHostSeam();
@@ -486,6 +495,7 @@ export function SurveyResultsSummary({
           <NextActions
             actions={results.next_actions}
             findingDraft={findingDraft}
+            findingWrite={findingWrite}
             onFindingDraftChange={onFindingDraftChange}
             results={results}
             surveyId={survey.id}

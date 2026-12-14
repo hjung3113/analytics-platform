@@ -7,7 +7,7 @@ import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { surveyKeys } from '../../hooks/useSurveys';
 import { recordSurveyReadDenialError } from '../../policy/resultsReadDenial';
 import { ApiError } from '../../../../lib/api/types';
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
 import { findingDtoSchema } from '@ap/feature-shared';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { QueryClientProvider, focusManager, useIsFetching } from '@tanstack/react-query';
@@ -312,7 +312,495 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const forcedPairCases = (['Results', 'Follow-up'] as const).flatMap(first =>
+  (['aged route entry', 'explicit Retry', 'post-write invalidation'] as const).flatMap(trigger =>
+    (['pending', 'agree', 'reconcile', 'generic error', 403, 404, 'cancel'] as const).map(sibling =>
+      ({ first, trigger, sibling }),
+    ),
+  ),
+);
+
+describe('Forced Outcome pair first-settlement access loss', () => {
+  it.each(forcedPairCases)('$trigger · $first first · sibling $sibling', async ({ first, trigger, sibling }) => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient);
+    const key = surveyKeys.outcomeRead(S1_ID);
+    const resultsResponse = createDeferred<Response>();
+    const followUpResponse = createDeferred<Response>();
+    const writeResponse = createDeferred<Response>();
+    const now = vi.spyOn(Date, 'now');
+    const startedOn = now();
+    now.mockReturnValue(startedOn);
+    let readMode: 'holder' | 'fail-results' | 'forced' = 'holder';
+    const results = vi.fn(async () => {
+      if (readMode === 'forced') return resultsResponse.promise;
+      if (readMode === 'fail-results') return json({ code: 'internal.unexpected', message: '500' }, 500);
+      return json(holderResults);
+    });
+    const followUp = vi.fn(async () => readMode === 'forced' ? followUpResponse.promise : json(holderFollowUp));
+    const write = vi.fn(() => writeResponse.promise);
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) return results();
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUp();
+      if (path === `/survey-responses/${RESPONSE_A}/create-finding`) return write();
+      return baseFetch(input, init);
+    });
+    const expectCalls = (resultsCount: number, followUpCount: number) => {
+      expect(results).toHaveBeenCalledTimes(resultsCount);
+      expect(followUp).toHaveBeenCalledTimes(followUpCount);
+    };
+    const onSelect = vi.fn();
+    function Routes() {
+      const [showResults, setShowResults] = useState(trigger !== 'aged route entry');
+      return (
+        <>
+          <button type="button" onClick={() => setShowResults(true)}>Enter Results</button>
+          <section aria-label="Results route">
+            {showResults && <SurveyResultsScreen surveyId={S1_ID} />}
+          </section>
+          <section aria-label="Follow-up route">
+            <SurveyFollowUpScreen selection={{ selectedId: RESPONSE_A, onSelect }} surveyId={S1_ID} />
+          </section>
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    mountScreen(queryClient, <Routes />);
+    const resultsRoute = within(screen.getByRole('region', { name: 'Results route' }));
+    const followUpRoute = within(screen.getByRole('region', { name: 'Follow-up route' }));
+    await followUpRoute.findByTestId('follow-up-row-4');
+    expectCalls(1, 1);
+    if (trigger === 'post-write invalidation') {
+      await user.click(resultsRoute.getByRole('button', { name: 'Finding 생성' }));
+      await user.click(resultsRoute.getByTestId('survey-finding-response-0'));
+      await user.click(resultsRoute.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+      await user.click(resultsRoute.getByTestId('survey-create-finding-submit'));
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    }
+    await user.click(screen.getByRole('button', { name: '후속 조치 없음…' }));
+    const reason = await screen.findByTestId('follow-up-decision-reason');
+    await user.type(reason, '이전 접근 권한에서 작성한 사유');
+    expect(reason).toHaveFocus();
+
+    if (trigger === 'explicit Retry') {
+      readMode = 'fail-results';
+      triggerTabReturn();
+      await followUpRoute.findByText('후속 검토를 불러오지 못했습니다.');
+      expectCalls(2, 1);
+    }
+
+    readMode = 'forced';
+    switch (trigger) {
+      case 'aged route entry':
+        now.mockReturnValue(startedOn + 61_000);
+        fireEvent.click(screen.getByText('Enter Results'));
+        break;
+      case 'explicit Retry':
+        await user.click(followUpRoute.getByRole('button', { name: '다시 시도' }));
+        break;
+      case 'post-write invalidation':
+        await act(async () => writeResponse.resolve(json(findingDetail)));
+        break;
+    }
+    const pairResultsCount = trigger === 'explicit Retry' ? 3 : 2;
+    await waitFor(() => expectCalls(pairResultsCount, 2));
+    if (trigger !== 'explicit Retry') {
+      expect(reason).toBeInTheDocument();
+      expect(followUpRoute.getByTestId('follow-up-row-4')).toBeInTheDocument();
+      expect(resultsRoute.getByText('비밀 개인 발췌 A1')).toBeInTheDocument();
+    }
+
+    const firstResponse = first === 'Results' ? resultsResponse : followUpResponse;
+    const secondResponse = first === 'Results' ? followUpResponse : resultsResponse;
+    const holderSibling = first === 'Results' ? holderFollowUp : holderResults;
+    const nonHolderSibling = first === 'Results' ? nonHolderFollowUp : nonHolderResults;
+    await act(async () => firstResponse.resolve(json(first === 'Results' ? nonHolderResults : nonHolderFollowUp)));
+    const expectWithheld = () => {
+      expect(reason).not.toBeInTheDocument();
+      expect(reason).not.toHaveFocus();
+      expect(screen.queryByTestId('follow-up-row-4')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Finding 생성' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '후속 조치 없음…' })).not.toBeInTheDocument();
+      expect(resultsRoute.queryByText('비밀 개인 발췌 A1')).not.toBeInTheDocument();
+      expect(onSelect).not.toHaveBeenCalled();
+    };
+    await waitFor(expectWithheld);
+    expectCalls(pairResultsCount, 2);
+
+    readMode = 'holder';
+    switch (sibling) {
+      case 'pending':
+        await act(async () => {
+          void queryClient.invalidateQueries({ queryKey: key, exact: true });
+        });
+        break;
+      case 'cancel':
+        await act(() => queryClient.cancelQueries({ queryKey: key, exact: true }));
+        await followUpRoute.findByText(
+          trigger === 'explicit Retry' ? '후속 검토를 불러오지 못했습니다.' : SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle,
+        );
+        expectWithheld();
+        expectCalls(pairResultsCount, 2);
+        await act(async () => secondResponse.resolve(json(holderSibling)));
+        expectWithheld();
+        expectCalls(pairResultsCount, 2);
+        await user.click(followUpRoute.getByRole('button', { name: '다시 시도' }));
+        break;
+      case 'reconcile':
+        await act(async () => secondResponse.resolve(json(holderSibling)));
+        break;
+      case 'agree':
+        await act(async () => secondResponse.resolve(json(nonHolderSibling)));
+        await followUpRoute.findByText('개인 응답 열람 권한이 필요합니다.');
+        expect(resultsRoute.getByTestId(`survey-result-suppressed-${QUESTION_CHOICE_ID}`)).toBeInTheDocument();
+        expect(resultsRoute.getByRole('button', { name: 'Task 요청' })).toBeInTheDocument();
+        expectWithheld();
+        expectCalls(pairResultsCount, 2);
+        await act(() => queryClient.invalidateQueries({ queryKey: key, exact: true }));
+        break;
+      case 'generic error':
+        await act(async () => secondResponse.resolve(json({ code: 'internal.unexpected', message: '500' }, 500)));
+        await followUpRoute.findByText('후속 검토를 불러오지 못했습니다.');
+        if (first === 'Results') {
+          expect(resultsRoute.getByTestId('survey-follow-up-unavailable-notice')).toBeInTheDocument();
+          expect(resultsRoute.getByTestId(`survey-result-suppressed-${QUESTION_CHOICE_ID}`)).toBeInTheDocument();
+          expect(resultsRoute.queryByRole('button', { name: 'Task 요청' })).not.toBeInTheDocument();
+        } else {
+          expect(resultsRoute.getByText('결과를 불러오지 못했습니다.')).toBeInTheDocument();
+        }
+        expectWithheld();
+        expectCalls(pairResultsCount, 2);
+        await user.click(followUpRoute.getByRole('button', { name: '다시 시도' }));
+        break;
+      case 403:
+      case 404:
+        await act(async () => secondResponse.resolve(json({
+          code: sibling === 403 ? 'permission.denied' : 'not_found.record',
+          message: 'denied',
+        }, sibling)));
+        await followUpRoute.findByText(sibling === 403 ? '설문 결과를 볼 권한이 없습니다.' : '설문 결과를 찾을 수 없습니다.');
+        expectWithheld();
+        expectCalls(pairResultsCount, 2);
+        await user.click(followUpRoute.getByRole('button', { name: '다시 시도' }));
+        break;
+    }
+
+    await followUpRoute.findByTestId('follow-up-row-4');
+    expectCalls(pairResultsCount + 1, 3);
+    expect(screen.getByTestId('follow-up-detail-panel')).toHaveTextContent('응답 #04');
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('follow-up-decision-reason')).not.toBeInTheDocument();
+    if (sibling === 'pending') {
+      await act(async () => secondResponse.resolve(json(nonHolderSibling)));
+      expect(followUpRoute.getByTestId('follow-up-row-4')).toBeInTheDocument();
+      expectCalls(pairResultsCount + 1, 3);
+    }
+    await user.click(screen.getByRole('button', { name: '후속 조치 없음…' }));
+    expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('');
+  });
+});
+
 describe('Shared Outcome survey read — projection, deduplication, reconciliation and drafts', () => {
+  it.each(['Results', 'Follow-up', 'Discovery'] as const)('reuses the Finding request key on %s after a lost POST and an ordinary read failure', async (route) => {
+    const queryClient = createFeatureQueryClient();
+    const surveyData = route === 'Discovery' ? discoverySurvey : outcomeSurvey;
+    seedWarmSession(queryClient, surveyData);
+    let failRead = false;
+    const requests: { body: RequestInit['body']; key: string | null }[] = [];
+    const readFollowUp = vi.fn(() => json(holderFollowUp));
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(surveyData);
+      if (path === `/surveys/${S1_ID}/results`) {
+        return failRead ? json({ code: 'internal.unexpected', message: '500' }, 500) : json(holderResults);
+      }
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return readFollowUp();
+      if (path === `/survey-responses/${RESPONSE_A}/create-finding`) {
+        requests.push({ body: init?.body, key: new Headers(init?.headers).get('Idempotency-Key') });
+        if (requests.length === 3) return json(findingDetail);
+        throw new TypeError('POST response lost');
+      }
+      return baseFetch(input, init);
+    });
+    const user = userEvent.setup();
+    const isFollowUp = route === 'Follow-up';
+    mountScreen(queryClient, isFollowUp ? <SurveyFollowUpScreen surveyId={S1_ID} /> : <SurveyResultsScreen surveyId={S1_ID} />);
+    const selectFinding = async () => {
+      await user.click(await screen.findByRole('button', { name: 'Finding 생성' }));
+      if (!isFollowUp) await user.click(screen.getByTestId('survey-finding-response-0'));
+      await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+    };
+    const chooseHigh = async () => {
+      await user.click(screen.getByTestId('survey-finding-severity'));
+      await user.click(await screen.findByRole('option', { name: '높음' }));
+    };
+    const submit = () => user.click(screen.getByTestId('survey-create-finding-submit'));
+    await selectFinding();
+    await submit();
+    await within(screen.getByTestId('survey-create-finding-draft')).findByRole('alert');
+    expect(requests).toHaveLength(1);
+
+    failRead = true;
+    triggerTabReturn();
+    await screen.findByText(isFollowUp ? '후속 검토를 불러오지 못했습니다.' : '결과를 불러오지 못했습니다.');
+    expect(screen.queryByTestId('survey-create-finding-draft')).toBeNull();
+
+    failRead = false;
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    await screen.findByTestId('survey-create-finding-draft');
+    expect(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`)).toBeChecked();
+    await submit();
+    await within(screen.getByTestId('survey-create-finding-draft')).findByRole('alert');
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.key).toBeTruthy();
+    expect(requests[1]).toEqual(requests[0]);
+
+    await chooseHigh();
+    await submit();
+    await waitFor(() => expect(screen.queryByTestId('survey-create-finding-draft')).toBeNull());
+    expect(requests).toHaveLength(3);
+    expect(requests[2]?.key).toBeTruthy();
+    expect(requests[2]?.key).not.toBe(requests[1]?.key);
+    expect(requests[2]?.body).not.toBe(requests[1]?.body);
+
+    if (isFollowUp) await user.click(await screen.findByTestId('follow-up-row-4'));
+    await selectFinding();
+    await chooseHigh();
+    await submit();
+    await waitFor(() => expect(requests).toHaveLength(4));
+    expect(requests[3]?.body).toBe(requests[2]?.body);
+    expect(requests[3]?.key).not.toBe(requests[2]?.key);
+    if (route === 'Discovery') expect(readFollowUp).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { action: 'mark-no-follow-up', responseId: RESPONSE_A, open: '후속 조치 없음…', submit: '후속 조치 없음' },
+    { action: 'reopen-follow-up', responseId: RESPONSE_B, open: '다시 열기…', submit: '다시 열기' },
+  ])('reuses the $action key across a hidden pending request and an ordinary failure', async (decision) => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient);
+    let failRead = false;
+    let followUp = holderFollowUp;
+    const onSelect = vi.fn();
+    const pendingPost = createDeferred<Response>();
+    const requests: { body: RequestInit['body']; key: string | null }[] = [];
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) {
+        return failRead ? json({ code: 'internal.unexpected', message: '500' }, 500) : json(holderResults);
+      }
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return json(followUp);
+      if (path === `/survey-responses/${decision.responseId}/${decision.action}`) {
+        requests.push({ body: init?.body, key: new Headers(init?.headers).get('Idempotency-Key') });
+        if (requests.length === 1) return pendingPost.promise;
+        return json({ code: 'internal.unexpected', message: '500' }, 500);
+      }
+      if (path === `/survey-responses/${RESPONSE_A}/reopen-follow-up`) {
+        requests.push({ body: init?.body, key: new Headers(init?.headers).get('Idempotency-Key') });
+        return json({ response_id: RESPONSE_A, resolution: 'open', updated_at: '2026-09-23T00:00:00.000Z' });
+      }
+      return baseFetch(input, init);
+    });
+    const user = userEvent.setup();
+    mountScreen(queryClient, (
+      <SurveyFollowUpScreen selection={{ selectedId: decision.responseId, onSelect }} surveyId={S1_ID} />
+    ));
+    await user.click(await screen.findByRole('button', { name: decision.open }));
+    await user.type(await screen.findByTestId('follow-up-decision-reason'), '재시도 사유');
+    const submit = () => within(screen.getByRole('dialog')).getByRole('button', { name: decision.submit });
+    await user.click(submit());
+    await waitFor(() => expect(requests).toHaveLength(1));
+
+    failRead = true;
+    triggerTabReturn();
+    await screen.findByText('후속 검토를 불러오지 못했습니다.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    failRead = false;
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('follow-up-decision-reason')).toHaveValue('재시도 사유');
+    expect(submit()).toBeDisabled();
+    await user.click(submit());
+    expect(requests).toHaveLength(1);
+
+    await act(async () => pendingPost.resolve(json({ code: 'internal.unexpected', message: '500' }, 500)));
+    await waitFor(() => expect(submit()).toBeEnabled());
+    await user.type(screen.getByTestId('follow-up-decision-reason'), '  ');
+    await user.click(submit());
+    await waitFor(() => expect(submit()).toBeEnabled());
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.key).toBeTruthy();
+    expect(requests[1]).toEqual(requests[0]);
+
+    await user.type(screen.getByTestId('follow-up-decision-reason'), '변경');
+    await user.click(submit());
+    await waitFor(() => expect(submit()).toBeEnabled());
+    expect(requests).toHaveLength(3);
+    expect(requests[2]?.key).not.toBe(requests[1]?.key);
+
+    await user.click(screen.getByRole('button', { name: '취소' }));
+    await user.click(screen.getByRole('button', { name: decision.open }));
+    await user.type(screen.getByTestId('follow-up-decision-reason'), '재시도 사유  변경');
+    await user.click(submit());
+    await waitFor(() => expect(requests).toHaveLength(4));
+    expect(requests[3]?.body).toBe(requests[2]?.body);
+    expect(requests[3]?.key).not.toBe(requests[2]?.key);
+    if (decision.action === 'mark-no-follow-up') {
+      await waitFor(() => expect(submit()).toBeEnabled());
+      const resolved = holderFollowUp.items.find(item => item.resolution === 'no_follow_up');
+      if (!resolved) throw new Error('Reopen fixture requires a resolved item');
+      followUp = { ...holderFollowUp, items: [{ ...resolved, response_id: RESPONSE_A, response_number: 4 }] };
+      await act(() => queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeRead(S1_ID) }));
+      await user.click(await screen.findByRole('button', { name: '다시 열기…' }));
+      await user.type(screen.getByTestId('follow-up-decision-reason'), '재시도 사유  변경');
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '다시 열기' }));
+      await waitFor(() => expect(onSelect).toHaveBeenCalledWith(null));
+      expect(requests).toHaveLength(5);
+      expect(requests[4]?.body).toBe(requests[3]?.body);
+      expect(requests[4]?.key).not.toBe(requests[3]?.key);
+    }
+  });
+
+  it('keeps a newer Finding draft and attempt when a discarded POST completes late', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient);
+    let failRead = false;
+    const olderPost = createDeferred<Response>();
+    const newerPost = createDeferred<Response>();
+    const requests: { body: RequestInit['body']; key: string | null }[] = [];
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) {
+        return failRead ? json({ code: 'internal.unexpected', message: '500' }, 500) : json(holderResults);
+      }
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return json(holderFollowUp);
+      if (path === `/survey-responses/${RESPONSE_A}/create-finding`) {
+        requests.push({ body: init?.body, key: new Headers(init?.headers).get('Idempotency-Key') });
+        if (requests.length === 1) return olderPost.promise;
+        if (requests.length === 2) return newerPost.promise;
+        throw new TypeError('POST response lost');
+      }
+      return baseFetch(input, init);
+    });
+
+    const user = userEvent.setup();
+    mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />);
+    const fill = async () => {
+      await user.click(await screen.findByRole('button', { name: 'Finding 생성' }));
+      await user.click(screen.getByTestId('survey-finding-response-0'));
+      await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+    };
+    await fill();
+    await user.click(screen.getByTestId('survey-create-finding-submit'));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    failRead = true;
+    triggerTabReturn();
+    await screen.findByText('결과를 불러오지 못했습니다.');
+    expect(screen.queryByTestId('survey-create-finding-draft')).toBeNull();
+    failRead = false;
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    const restoredSubmit = await screen.findByTestId('survey-create-finding-submit');
+    expect(restoredSubmit).toBeDisabled();
+    await user.click(restoredSubmit);
+    expect(requests).toHaveLength(1);
+
+    await fill();
+    await user.click(screen.getByTestId('survey-create-finding-submit'));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]?.body).toBe(requests[0]?.body);
+    expect(requests[1]?.key).not.toBe(requests[0]?.key);
+
+    await act(async () => olderPost.resolve(json(findingDetail)));
+    expect(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`)).toBeChecked();
+    expect(screen.getByTestId('survey-create-finding-submit')).toBeDisabled();
+
+    await act(async () => newerPost.reject(new TypeError('POST response lost')));
+    await within(screen.getByTestId('survey-create-finding-draft')).findByRole('alert');
+    await user.click(screen.getByTestId('survey-create-finding-submit'));
+    await waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2]).toEqual(requests[1]);
+  });
+
+  it.each(['actor', 'Survey', 'response', 'personal access'] as const)('isolates the Finding request key across a change in %s', async boundary => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient, secondOutcomeSurvey);
+    seedWarmSession(queryClient);
+    let holder = true;
+    const requests: { path: string; body: RequestInit['body']; key: string | null }[] = [];
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S2_ID}`) return json(secondOutcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) return json(holder ? holderResults : nonHolderResults);
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return json(holder ? holderFollowUp : nonHolderFollowUp);
+      if (path === `/surveys/${S2_ID}/results`) return json({ ...holderResults, survey_id: S2_ID });
+      if (path === `/surveys/${S2_ID}/outcome-follow-up`) return json({ ...holderFollowUp, survey_id: S2_ID });
+      if (path.endsWith('/create-finding')) {
+        requests.push({ path, body: init?.body, key: new Headers(init?.headers).get('Idempotency-Key') });
+        throw new TypeError('POST response lost');
+      }
+      return baseFetch(input, init);
+    });
+    function Route() {
+      const [id, setId] = useState(S1_ID);
+      return (
+        <>
+          <button type="button" onClick={() => setId(S2_ID)}>Other Survey</button>
+          <SurveyResultsScreen surveyId={id} />
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    mountScreen(queryClient, <Route />);
+    const outcomeKey = surveyKeys.outcomeRead(S1_ID);
+    const submit = async (response: number, excerptId: string) => {
+      const panel = await screen.findByTestId('survey-create-finding-draft');
+      await user.click(within(panel).getByTestId(`survey-finding-response-${response}`));
+      await user.click(within(panel).getByTestId(`survey-finding-excerpt-${excerptId}`));
+      await user.click(within(panel).getByTestId('survey-create-finding-submit'));
+      await within(panel).findByRole('alert');
+    };
+    await user.click(await screen.findByRole('button', { name: 'Finding 생성' }));
+    await submit(0, EXCERPT_A1);
+    expect(requests).toHaveLength(1);
+
+    if (boundary === 'actor') {
+      act(() => seedWarmSession(queryClient, outcomeSurvey, '33333333-3333-4333-8333-333333333333'));
+    } else if (boundary === 'Survey') {
+      await user.click(screen.getByRole('button', { name: 'Other Survey' }));
+    } else if (boundary === 'personal access') {
+      holder = false;
+      await act(() => queryClient.invalidateQueries({ queryKey: outcomeKey }));
+      expect(screen.queryByRole('button', { name: 'Finding 생성' })).toBeNull();
+      holder = true;
+      await act(() => queryClient.invalidateQueries({ queryKey: outcomeKey }));
+    }
+    if (boundary !== 'response') {
+      await waitFor(() => expect(screen.queryByTestId('survey-create-finding-draft')).toBeNull());
+      await user.click(await screen.findByRole('button', { name: 'Finding 생성' }));
+    }
+    await submit(boundary === 'response' ? 1 : 0, boundary === 'response' ? EXCERPT_B1 : EXCERPT_A1);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.key).toBeTruthy();
+    expect(requests[1]?.key).toBeTruthy();
+    expect(requests[1]?.key).not.toBe(requests[0]?.key);
+    if (boundary === 'response') {
+      expect(requests[0]?.path).toContain(RESPONSE_A);
+      expect(requests[1]?.path).toContain(RESPONSE_B);
+    } else {
+      expect(requests[1]?.path).toBe(requests[0]?.path);
+      expect(requests[1]?.body).toBe(requests[0]?.body);
+    }
+  });
+
   it('deduplicates concurrent Outcome screens on one query, keeps content and draft visible during stable refocus, and handles overlapping observers and zero-observer abort/remount', async () => {
     const queryClient = createFeatureQueryClient();
     seedWarmSession(queryClient);

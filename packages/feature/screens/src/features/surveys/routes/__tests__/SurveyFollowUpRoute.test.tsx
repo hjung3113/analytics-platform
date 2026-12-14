@@ -19,7 +19,6 @@ const {
   useSurveyOutcomeRead,
   apiClient,
   apiRequest,
-  markConsumed,
   toastSuccess,
   idempotencyKeyState,
 } = vi.hoisted(() => ({
@@ -32,7 +31,6 @@ const {
   useSurveyOutcomeRead: vi.fn(),
   apiClient: vi.fn(),
   apiRequest: vi.fn(),
-  markConsumed: vi.fn(),
   toastSuccess: vi.fn(),
   idempotencyKeyState: {
     index: 0,
@@ -64,14 +62,6 @@ vi.mock('../../../../lib/api', async (importOriginal) => ({
   apiClient,
   fetchMe: vi.fn().mockResolvedValue({}),
   apiRequest,
-  useIdempotencyKey: () => ({
-    key:
-      idempotencyKeyState.values[idempotencyKeyState.index] ?? idempotencyKeyState.values[0] ?? '',
-    markConsumed: () => {
-      markConsumed();
-      idempotencyKeyState.index += 1;
-    },
-  }),
 }));
 vi.mock('../../../../lib/api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../lib/api/client')>();
@@ -86,15 +76,9 @@ vi.mock('../../../../lib/api/client', async (importOriginal) => {
     },
   };
 });
-vi.mock('../../../../lib/api/useIdempotencyKey', () => ({
-  useIdempotencyKey: () => ({
-    key:
-      idempotencyKeyState.values[idempotencyKeyState.index] ?? idempotencyKeyState.values[0] ?? '',
-    markConsumed: () => {
-      markConsumed();
-      idempotencyKeyState.index += 1;
-    },
-  }),
+vi.mock('../../../../lib/api/idempotency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../lib/api/idempotency')>()),
+  mintIdempotencyKey: () => idempotencyKeyState.values[idempotencyKeyState.index++] ?? '',
 }));
 vi.mock('../../../../components/request-access-button', () => ({
   RequestAccessButton: ({ capability }: { capability: string }) => (
@@ -475,7 +459,6 @@ describe('/surveys/:surveyId/follow-up route', () => {
         idempotencyKey: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       },
     ]);
-    expect(markConsumed).toHaveBeenCalledOnce();
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ['surveys', surveyId, 'outcome-read'],
       exact: true,
@@ -503,7 +486,6 @@ describe('/surveys/:surveyId/follow-up route', () => {
     await user.click(within(dialog).getByRole('button', { name: '후속 조치 없음' }));
 
     expect(await screen.findByTestId('follow-up-decision-notice')).toHaveTextContent(message);
-    expect(markConsumed).toHaveBeenCalledOnce();
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ['surveys', surveyId, 'outcome-read'],
       exact: true,
@@ -542,10 +524,7 @@ describe('/surveys/:surveyId/follow-up route', () => {
     expect(await screen.findByTestId('follow-up-decision-notice')).toHaveTextContent(
       '요청 키가 만료되었습니다. 다시 시도해 주세요.',
     );
-    expect(markConsumed).toHaveBeenCalledOnce();
 
-    await user.clear(within(dialog).getByTestId('follow-up-decision-reason'));
-    await user.type(within(dialog).getByTestId('follow-up-decision-reason'), '수정된 재시도 사유');
     apiRequest.mockResolvedValueOnce({
       data: {
         response_id: responseOpen,
@@ -561,7 +540,6 @@ describe('/surveys/:surveyId/follow-up route', () => {
       'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     ]);
-    expect(markConsumed).toHaveBeenCalledTimes(2);
   });
 
   it('creates a Finding with only the selected response approved excerpt ids', async () => {

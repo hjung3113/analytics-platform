@@ -1,5 +1,6 @@
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
-import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
+import { useLayoutEffect } from 'react';
+import { type SurveyDraftWrite, useSurveyDraftWrite } from '../../hooks/useSurveyDraftWrite';
 import { FINDING_SEVERITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { CREATE_OR_LINK_FINDING_LABEL } from '../../../../lib/copy/glossary';
 import {
@@ -49,6 +50,7 @@ export function CreateFindingDraftPanel({
   groups,
   scopedResponseId,
   draft,
+  draftWrite,
   onDraftChange,
   onCreated,
 }: {
@@ -56,6 +58,7 @@ export function CreateFindingDraftPanel({
   groups: ResponseExcerpt[][];
   scopedResponseId?: string | undefined;
   draft: FindingDraftInput;
+  draftWrite?: SurveyDraftWrite | undefined;
   onDraftChange: (next: FindingDraftInput) => void;
   onCreated?: ((finding: FindingDto, responseId: string) => void) | undefined;
 }) {
@@ -65,21 +68,12 @@ export function CreateFindingDraftPanel({
   const selectedExcerptIds = excerptIds.filter((id) =>
     selectedGroup?.some((excerpt) => excerpt.id === id),
   );
-  // One Idempotency-Key per submission content: a retry of the same body reuses the key,
-  // a changed body re-mints it, and markConsumed() after success starts a fresh key.
-  const submissionContent =
-    responseId === undefined
-      ? ''
-      : `${responseId}:${severity}:${[...selectedExcerptIds].sort().join(',')}`;
-  const { key: idempotencyKey, markConsumed } = useIdempotencyKey(submissionContent);
-  const mutation = useCreateFindingFromSurveyResponse(
-    surveyId,
-    (finding, variables) => {
-      markConsumed();
-      onCreated?.(finding, variables.responseId);
-    },
-    idempotencyKey,
-  );
+  const localWrite = useSurveyDraftWrite();
+  const { edit, discard } = localWrite;
+  useLayoutEffect(edit, [draft, edit]);
+  useLayoutEffect(discard, [discard, surveyId]);
+  const writes = draftWrite ?? localWrite;
+  const mutation = useCreateFindingFromSurveyResponse(surveyId);
 
   function selectResponse(nextResponseId: string) {
     onDraftChange({ responseId: nextResponseId, excerptIds: [], severity });
@@ -100,9 +94,17 @@ export function CreateFindingDraftPanel({
     if (!selectedGroup || selectedExcerptIds.length === 0) return;
     const first = selectedGroup[0];
     if (!first) return;
+    const body = { severity, approved_excerpt_ids: selectedExcerptIds };
+    const write = writes.start(first.response_id, 'create-finding', body);
+    if (!write) return;
     mutation.mutate({
       responseId: first.response_id,
-      body: { severity, approved_excerpt_ids: selectedExcerptIds },
+      body,
+      idempotencyKey: write.key,
+      onCreated: (finding) => {
+        if (write.finish('success')) onCreated?.(finding, first.response_id);
+      },
+      onFailure: () => { write.finish('failure'); },
     });
   }
 
@@ -205,7 +207,7 @@ export function CreateFindingDraftPanel({
       <Button
         data-testid="survey-create-finding-submit"
         disabled={!selectedGroup || selectedExcerptIds.length === 0}
-        loading={mutation.isPending}
+        loading={writes.pending}
         onClick={submit}
         type="button"
       >

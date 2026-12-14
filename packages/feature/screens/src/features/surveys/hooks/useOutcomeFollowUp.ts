@@ -13,18 +13,21 @@ import {
   surveyResultDtoSchema,
 } from '@ap/feature-shared';
 import { type QueryClient, type UseQueryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { surveyKeys } from './useSurveys';
+import { type SurveyDraftWrite, useSurveyDraftWrite } from './useSurveyDraftWrite';
 import {
   type SurveyRead,
   type SurveyReadDenial,
   type SurveyReadQuery,
   classifySurveyReadDenial,
   hasCurrentSurveyReadDenial,
+  hasNewerSurveyPersonalLoss,
   hasCurrentSurveyReadDisagreement,
   nextSurveyReadOrder,
   projectSurveyReadDenial,
   publishSurveyReadDisagreement,
+  publishSurveyPersonalLoss,
   quarantinedSurveyStaleTime,
   recordSurveyReadDenialError,
   surveyResultsReadDenialKeys,
@@ -44,9 +47,9 @@ type AgreedOutcomeRead = {
 
 export type OutcomeSurveyReadPayload =
   | AgreedOutcomeRead
-  | { kind: 'disagreed'; results: SurveyResultDto; resultsAccess: 'holder' | 'non-holder'; followUp: OutcomeFollowUpReadDto }
-  | { kind: 'unknown-access'; results: SurveyResultDto; followUp: OutcomeFollowUpReadDto }
-  | { kind: 'follow-up-error'; results: SurveyResultDto; followUpError: unknown };
+  | { kind: 'disagreed'; results: SurveyResultDto; resultsAccess: 'holder' | 'non-holder' }
+  | { kind: 'unknown-access' }
+  | { kind: 'follow-up-error'; results: SurveyResultDto };
 
 export type OutcomeReadProjection =
   | { kind: 'permission-denied' }
@@ -95,7 +98,11 @@ export function classifyOutcomeRead(
     return read.isFetching ? { kind: 'loading' } : { kind: 'unconfirmed', reason: 'disagreed', results: null };
   }
   if (read.isLoading) return { kind: 'loading' };
-  if (read.isError || !read.data) return { kind: 'error', error: read.error };
+  if (read.isError) return { kind: 'error', error: read.error };
+  if (hasNewerSurveyPersonalLoss(denial, read.readStartedAt)) {
+    return read.isFetching ? { kind: 'loading' } : { kind: 'unconfirmed', reason: 'disagreed', results: null };
+  }
+  if (!read.data) return { kind: 'error', error: read.error };
   switch (read.data.kind) {
     case 'agreed':
       return read.data;
@@ -130,21 +137,39 @@ export function useScopedSurveyDraft<T>(scope: {
     entry.actorId === scope.actorId &&
     entry.epoch === scope.epoch;
 
-  useEffect(() => {
-    if (entry !== null && !valid) setEntry(null);
-  }, [entry, valid]);
+  const { pending, start, edit, discard } = useSurveyDraftWrite();
+  useLayoutEffect(() => {
+    if (entry !== null && !valid) {
+      discard();
+      setEntry(null);
+    }
+  }, [discard, entry, valid]);
 
   const setDraft = useCallback(
     (value: T | null) => {
+      if (value === null) discard();
+      else edit();
       setEntry(
         value === null
           ? null
           : { surveyId: scope.surveyId, actorId: scope.actorId, epoch: scope.epoch, value },
       );
     },
-    [scope.actorId, scope.epoch, scope.surveyId],
+    [discard, edit, scope.actorId, scope.epoch, scope.surveyId],
   );
-  return [valid ? entry.value : null, setDraft] as const;
+  const startWrite = useCallback<SurveyDraftWrite['start']>((responseId, operation, body) => {
+    const write = start(responseId, operation, body);
+    if (!write) return;
+    return {
+      key: write.key,
+      finish: (outcome) => {
+        const current = write.finish(outcome);
+        if (current && outcome === 'success') setEntry(null);
+        return current;
+      },
+    };
+  }, [start]);
+  return [valid ? entry.value : null, setDraft, { pending, start: startWrite }] as const;
 }
 
 function throwIfAborted(signal: AbortSignal): void {
@@ -166,12 +191,14 @@ function reusableOutcomeRead(queryClient: QueryClient, surveyId: string): Agreed
   const denial = queryClient.getQueryData<SurveyReadDenial>(surveyResultsReadDenialKeys.bySurvey(surveyId));
   if (
     hasCurrentSurveyReadDenial(denial, held.followUpStartedAt) ||
-    hasCurrentSurveyReadDisagreement(denial, held.followUpStartedAt)
+    hasCurrentSurveyReadDisagreement(denial, held.followUpStartedAt) ||
+    hasNewerSurveyPersonalLoss(denial, held.followUpStartedAt)
   ) return;
   return held;
 }
 
 async function fetchOutcomeAttempt(
+  queryClient: QueryClient,
   surveyId: string,
   signal: AbortSignal,
   trackError: (error: unknown) => never,
@@ -179,10 +206,21 @@ async function fetchOutcomeAttempt(
   const readStartedAt = nextSurveyReadOrder();
   const followUpStartedAt = nextSurveyReadOrder();
   const followUpStartedOn = Date.now();
+  // Use the pair's start order so this loss only withholds older reads.
+  const observePersonalAccess = (access: PersonalAccessDecision) => {
+    throwIfAborted(signal);
+    if (access === 'non-holder') publishSurveyPersonalLoss(queryClient, surveyId, readStartedAt);
+  };
   const [resultsSettled, followUpSettled] = await Promise.allSettled([
-    readResults(surveyId, signal).catch(trackError),
+    readResults(surveyId, signal).then((results) => {
+      observePersonalAccess(getResultsPersonalAccess(results));
+      return results;
+    }).catch(trackError),
     apiRequest('GET', apiPath`/surveys/${surveyId}/outcome-follow-up`, outcomeFollowUpReadDtoSchema, { signal })
-      .then((res) => res.data)
+      .then(({ data }) => {
+        observePersonalAccess(data.personal_access ? 'holder' : 'non-holder');
+        return data;
+      })
       .catch(trackError),
   ]);
   throwIfAborted(signal);
@@ -196,13 +234,13 @@ async function fetchOutcomeAttempt(
 
   if (resultsSettled.status === 'rejected') throw resultsSettled.reason;
   if (followUpSettled.status === 'rejected') {
-    return { readStartedAt, data: { kind: 'follow-up-error', results: resultsSettled.value, followUpError: followUpSettled.reason } };
+    return { readStartedAt, data: { kind: 'follow-up-error', results: resultsSettled.value } };
   }
 
   const results = resultsSettled.value;
   const followUp = followUpSettled.value;
   const resultsAccess = getResultsPersonalAccess(results);
-  if (resultsAccess === 'unknown') return { readStartedAt, data: { kind: 'unknown-access', results, followUp } };
+  if (resultsAccess === 'unknown') return { readStartedAt, data: { kind: 'unknown-access' } };
   const followUpAccess = followUp.personal_access ? 'holder' : 'non-holder';
   if (resultsAccess === followUpAccess) {
     return {
@@ -210,7 +248,7 @@ async function fetchOutcomeAttempt(
       data: { kind: 'agreed', access: followUpAccess, results, followUp, followUpStartedAt, followUpStartedOn },
     };
   }
-  return { readStartedAt, data: { kind: 'disagreed', results, resultsAccess, followUp } };
+  return { readStartedAt, data: { kind: 'disagreed', results, resultsAccess } };
 }
 
 async function fetchOutcomeRead(queryClient: QueryClient, surveyId: string, signal: AbortSignal) {
@@ -233,11 +271,11 @@ async function fetchOutcomeRead(queryClient: QueryClient, surveyId: string, sign
     publishSurveyReadDisagreement(queryClient, surveyId);
   }
 
-  const first = await fetchOutcomeAttempt(surveyId, signal, trackError);
+  const first = await fetchOutcomeAttempt(queryClient, surveyId, signal, trackError);
   if (first.data.kind !== 'disagreed') return first;
   publishSurveyReadDisagreement(queryClient, surveyId);
   throwIfAborted(signal);
-  return fetchOutcomeAttempt(surveyId, signal, trackError);
+  return fetchOutcomeAttempt(queryClient, surveyId, signal, trackError);
 }
 
 interface OutcomeFollowUpDecisionVariables {
@@ -290,7 +328,7 @@ export function useSurveyOutcomeRead(surveyId: string, enabled = true) {
   }, [enabled, queryClient, surveyId]);
   const read = unwrapSurveyRead(useQuery({
     ...options,
-    staleTime: quarantinedSurveyStaleTime(queryClient, surveyId, staleTime),
+    staleTime: quarantinedSurveyStaleTime(queryClient, surveyId, staleTime, { includePersonalLoss: true }),
     queryFn: ({ signal }) => fetchOutcomeRead(queryClient, surveyId, signal),
   }));
   return {
@@ -315,7 +353,7 @@ export function useMarkOutcomeFollowUpNoAction(surveyId: string) {
           { body: { reason }, idempotencyKey },
         )
       ).data,
-    onSuccess: () => invalidateOutcomeFollowUp(queryClient, surveyId),
+    onSuccess: () => { void invalidateOutcomeFollowUp(queryClient, surveyId); },
   });
 }
 
@@ -331,7 +369,7 @@ export function useReopenOutcomeFollowUp(surveyId: string) {
           { body: { reason }, idempotencyKey },
         )
       ).data,
-    onSuccess: () => invalidateOutcomeFollowUp(queryClient, surveyId),
+    onSuccess: () => { void invalidateOutcomeFollowUp(queryClient, surveyId); },
   });
 }
 

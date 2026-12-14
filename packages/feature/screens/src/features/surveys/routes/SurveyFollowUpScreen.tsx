@@ -60,8 +60,8 @@ export function SurveyFollowUpScreen({
     epoch: surveyReadSecurityEpoch(denial),
     discard: discardDrafts,
   };
-  const [findingDraft, setFindingDraft] = useScopedSurveyDraft<FollowUpFindingDraft>(draftScope);
-  const [decisionDraft, setDecisionDraft] = useScopedSurveyDraft<FollowUpDecisionDraft>(draftScope);
+  const [findingDraft, setFindingDraft, findingWrite] = useScopedSurveyDraft<FollowUpFindingDraft>(draftScope);
+  const [decisionDraft, setDecisionDraft, decisionWrite] = useScopedSurveyDraft<FollowUpDecisionDraft>(draftScope);
 
   useHostTitle(
     surveyQuery.isSuccess && !surveyQuery.isFetching && gate.canRead
@@ -137,8 +137,10 @@ export function SurveyFollowUpScreen({
         <OutcomeFollowUpReview
           drafts={{
             finding: findingDraft,
+            findingWrite,
             setFinding: setFindingDraft,
             decision: decisionDraft,
+            decisionWrite,
             setDecision: setDecisionDraft,
           }}
           followUpRead={state.followUp}

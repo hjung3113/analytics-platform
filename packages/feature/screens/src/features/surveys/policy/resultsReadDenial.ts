@@ -46,13 +46,18 @@ export function quarantinedSurveyStaleTime<T>(
   queryClient: QueryClient,
   surveyId: string,
   baseStaleTime: UseQueryOptions<SurveyRead<T>, Error, unknown>['staleTime'],
+  options?: { includePersonalLoss: boolean },
 ) {
   return (query: Parameters<Extract<typeof baseStaleTime, (...args: never[]) => unknown>>[0]) => {
     const denial = queryClient.getQueryData<SurveyReadDenial>(
       surveyResultsReadDenialKeys.bySurvey(surveyId),
     );
     const readStartedAt = query.state.data?.readStartedAt;
-    if (hasCurrentSurveyReadDenial(denial, readStartedAt) || hasCurrentSurveyReadDisagreement(denial, readStartedAt)) {
+    if (
+      hasCurrentSurveyReadDenial(denial, readStartedAt) ||
+      hasCurrentSurveyReadDisagreement(denial, readStartedAt) ||
+      (options?.includePersonalLoss && hasNewerSurveyPersonalLoss(denial, readStartedAt))
+    ) {
       return 0;
     }
     return typeof baseStaleTime === 'function' ? baseStaleTime(query) : (baseStaleTime ?? 0);
@@ -87,6 +92,7 @@ export interface SurveyReadDenial {
   at?: number;
   blocked?: boolean;
   disagreementAt?: number;
+  personalLossAt?: number;
 }
 
 export function hasCurrentSurveyReadDenial(
@@ -106,8 +112,16 @@ export function hasCurrentSurveyReadDisagreement(
   );
 }
 
+/** A pair can publish its own safe result. Any earlier read remains withheld. */
+export function hasNewerSurveyPersonalLoss(
+  denial: SurveyReadDenial | null | undefined,
+  readStartedAt: number | undefined,
+): boolean {
+  return denial?.personalLossAt !== undefined && (readStartedAt === undefined || readStartedAt < denial.personalLossAt);
+}
+
 export function surveyReadSecurityEpoch(denial: SurveyReadDenial | null | undefined): number {
-  return Math.max(denial?.at ?? 0, denial?.disagreementAt ?? 0);
+  return Math.max(denial?.at ?? 0, denial?.disagreementAt ?? 0, denial?.personalLossAt ?? 0);
 }
 
 function publishSurveyReadMarker(
@@ -136,6 +150,10 @@ export function publishSurveyReadDisagreement(queryClient: QueryClient, surveyId
   const disagreementAt = ++readOrder;
   publishSurveyReadMarker(queryClient, surveyId, { disagreementAt });
   return disagreementAt;
+}
+
+export function publishSurveyPersonalLoss(queryClient: QueryClient, surveyId: string, attemptStartedAt: number): void {
+  publishSurveyReadMarker(queryClient, surveyId, { personalLossAt: attemptStartedAt });
 }
 
 /** Per-Survey marker keys; the marker carries no response data. */
@@ -204,7 +222,11 @@ function mergeSurveyReadDenial(
   const disagreementChanged =
     next.disagreementAt !== undefined &&
     (stored?.disagreementAt === undefined || next.disagreementAt > stored.disagreementAt);
-  if (!denialChanged && !disagreementChanged) return stored;
+  const lossChanged =
+    next.personalLossAt !== undefined &&
+    (stored?.personalLossAt === undefined || next.personalLossAt > stored.personalLossAt);
+  if (!denialChanged && !disagreementChanged && !lossChanged) return stored;
+  const personalLossAt = lossChanged ? next.personalLossAt : stored?.personalLossAt;
   const at = next.at !== undefined ? Math.max(stored?.at ?? next.at, next.at) : stored?.at;
   const disagreementAt =
     next.disagreementAt !== undefined
@@ -213,6 +235,7 @@ function mergeSurveyReadDenial(
   return {
     ...(at !== undefined ? { at, blocked: (stored?.blocked ?? false) || next.blocked === true } : {}),
     ...(disagreementAt !== undefined ? { disagreementAt } : {}),
+    ...(personalLossAt !== undefined ? { personalLossAt } : {}),
   };
 }
 

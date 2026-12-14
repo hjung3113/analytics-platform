@@ -11,32 +11,29 @@ import { surveyKeys } from './useSurveys';
 export interface CreateFindingFromSurveyResponseVariables {
   responseId: string;
   body: CreateFindingFromSurveyResponseRequest;
+  idempotencyKey?: string;
+  onCreated?: (finding: FindingDto) => void;
+  onFailure?: () => void;
 }
-
-type CreateFindingSuccess = (
-  finding: FindingDto,
-  variables: CreateFindingFromSurveyResponseVariables,
-) => void;
 
 export function useCreateFindingFromSurveyResponse(
   surveyId: string,
-  onSuccess?: CreateFindingSuccess,
-  idempotencyKey?: string,
 ): UseMutationResult<FindingDto, ApiError, CreateFindingFromSurveyResponseVariables> {
   const queryClient = useQueryClient();
 
   return useMutation<FindingDto, ApiError, CreateFindingFromSurveyResponseVariables>({
-    mutationFn: async ({ responseId, body }) =>
+    mutationFn: async ({ responseId, body, idempotencyKey }) =>
       (
         await apiClient<FindingDto>('POST', apiPath`/survey-responses/${responseId}/create-finding`, {
           body,
           ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         })
       ).data,
+    onError: (_, variables) => variables.onFailure?.(),
     onSuccess: (finding, variables) => {
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
-      onSuccess?.(finding, variables);
+      variables.onCreated?.(finding);
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: ['findings'] }),
         queryClient.invalidateQueries({ queryKey: surveyKeys.results(surveyId) }),

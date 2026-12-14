@@ -85,7 +85,7 @@ const holderResults = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-function stubSurveyReads(readResults: () => Response, readFollowUp: () => Response, getActorId = () => 'a1') {
+function stubSurveyReads(readResults: () => Response | Promise<Response>, readFollowUp: () => Response | Promise<Response>, getActorId = () => 'a1') {
   vi.stubGlobal('localStorage', memoryStorage());
   setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
   const surveyPath = `/api/features/surveys/${surveyId}`;
@@ -134,6 +134,91 @@ afterEach(() => {
 });
 
 describe('FeatureSurvey bridge shared Outcome read state and denial barriers', () => {
+  it.each(['Results', 'Follow-up'] as const)('hides the focused addressed response while %s settles first', async (first) => {
+    let forced = false;
+    let settleSibling!: (response: Response) => void;
+    const sibling = new Promise<Response>(resolve => { settleSibling = resolve; });
+    const results = vi.fn(() => !forced ? json(holderResults) : first === 'Results' ? json(nonHolderResults) : sibling);
+    const followUp = vi.fn(() => !forced ? json(holderFollowUp) : first === 'Follow-up' ? json(nonHolderFollowUp) : sibling);
+    stubSurveyReads(results, followUp);
+    const user = userEvent.setup();
+    mountAt(followUpUrl);
+    const drawer = await screen.findByRole('dialog', { name: '응답 #04' }, LAZY_MOUNT_WAIT);
+    await user.click(within(drawer).getByRole('button', { name: '후속 조치 없음…' }));
+    const reason = await screen.findByRole('textbox', { name: '사유' });
+    await user.type(reason, '권한 변경 전 사유');
+    expect(document.activeElement).toBe(reason);
+
+    forced = true;
+    let refresh!: Promise<void>;
+    act(() => { refresh = refreshOutcome(); });
+    try {
+      await waitFor(() => {
+        expect(results).toHaveBeenCalledTimes(2);
+        expect(followUp).toHaveBeenCalledTimes(2);
+        expect(reason.isConnected).toBe(false);
+      });
+      expect(drawer.isConnected).toBe(false);
+      expect(document.activeElement).not.toBe(reason);
+      expect(screen.queryByTestId('follow-up-row-4')).toBeNull();
+      expect(getFocus()).toBe(responseId);
+    } finally {
+      await act(async () => {
+        settleSibling(json(first === 'Results' ? nonHolderFollowUp : nonHolderResults));
+        await refresh;
+      });
+    }
+    await screen.findByText('개인 응답 열람 권한이 필요합니다.');
+    expect(getFocus()).toBe(responseId);
+    expect(results).toHaveBeenCalledTimes(2);
+    expect(followUp).toHaveBeenCalledTimes(2);
+
+    forced = false;
+    await act(refreshOutcome);
+    const recovered = await screen.findByRole('dialog', { name: '응답 #04' });
+    expect(window.location.pathname + window.location.search).toBe(followUpUrl);
+    expect(screen.queryByRole('textbox', { name: '사유' })).toBeNull();
+    await user.click(within(recovered).getByRole('button', { name: '후속 조치 없음…' }));
+    expect((screen.getByRole('textbox', { name: '사유' }) as HTMLTextAreaElement).value).toBe('');
+    expect(results).toHaveBeenCalledTimes(3);
+    expect(followUp).toHaveBeenCalledTimes(3);
+  });
+
+  it('clears the addressed decision after early Results loss and a generic Follow-up error', async () => {
+    let forced = false;
+    let settleSibling!: (response: Response) => void;
+    const sibling = new Promise<Response>(resolve => { settleSibling = resolve; });
+    const results = vi.fn(() => json(forced ? nonHolderResults : holderResults));
+    const followUp = vi.fn(() => forced ? sibling : json(holderFollowUp));
+    stubSurveyReads(results, followUp);
+    const user = userEvent.setup();
+    mountAt(followUpUrl);
+    const drawer = await screen.findByRole('dialog', { name: '응답 #04' }, LAZY_MOUNT_WAIT);
+    await user.click(within(drawer).getByRole('button', { name: '후속 조치 없음…' }));
+    await user.type(await screen.findByRole('textbox', { name: '사유' }), '복원되면 안 되는 사유');
+
+    forced = true;
+    let refresh!: Promise<void>;
+    act(() => { refresh = refreshOutcome(); });
+    await waitFor(() => expect(followUp).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      settleSibling(json({ code: 'internal.unexpected', message: '500' }, 500));
+      await refresh;
+    });
+    await screen.findByText('후속 검토를 불러오지 못했습니다.');
+    expect(getFocus()).toBe(responseId);
+
+    forced = false;
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    const recovered = await screen.findByRole('dialog', { name: '응답 #04' });
+    expect(getFocus()).toBe(responseId);
+    expect(screen.queryByRole('textbox', { name: '사유' })).toBeNull();
+    await user.click(within(recovered).getByRole('button', { name: '후속 조치 없음…' }));
+    expect((screen.getByRole('textbox', { name: '사유' }) as HTMLTextAreaElement).value).toBe('');
+    expect(results).toHaveBeenCalledTimes(3);
+    expect(followUp).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     ['results', 'results', 403, 'permission.denied', '설문 결과를 볼 권한이 없습니다.'],
     ['results', 'results', 404, 'not_found.record', '설문 결과를 찾을 수 없습니다.'],
@@ -195,6 +280,27 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
       expect(readFollowUp).toHaveBeenCalledTimes(followUpReadsAfterDenial + 1);
     },
   );
+
+  it('returns to an already mounted holder route after 61 seconds with a Results-only probe', async () => {
+    const results = vi.fn(() => json(holderResults));
+    const followUp = vi.fn(() => json(holderFollowUp));
+    stubSurveyReads(results, followUp);
+    const now = vi.spyOn(Date, 'now');
+    const startedOn = now();
+    now.mockReturnValue(startedOn);
+    mountAt(followUpUrl);
+    await screen.findByRole('dialog', { name: '응답 #04' }, LAZY_MOUNT_WAIT);
+    expect(results).toHaveBeenCalledTimes(1);
+    expect(followUp).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(startedOn + 61_000);
+    triggerTabReturn();
+    await waitFor(() => expect(featureQueryClient.isFetching({ queryKey: ['surveys', surveyId, 'outcome-read'] })).toBe(0));
+    expect(results).toHaveBeenCalledTimes(2);
+    expect(followUp).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog', { name: '응답 #04' })).toBeTruthy();
+    expect(getFocus()).toBe(responseId);
+  });
 
   it.each([[59_000, 1], [61_000, 2]])('uses the Follow-up answer only within its entry lifetime when navigating from Results after %i ms', async (age, followUpCount) => {
     const readResults = vi.fn(() => json(holderResults));

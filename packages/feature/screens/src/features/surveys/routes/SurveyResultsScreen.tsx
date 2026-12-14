@@ -26,7 +26,7 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
     discardDrafts,
     refetchResults,
   } = useSurveyResultsController(surveyId);
-  const [findingDraft, setFindingDraft] = useScopedSurveyDraft<FindingDraftInput>({
+  const [findingDraft, setFindingDraft, findingWrite] = useScopedSurveyDraft<FindingDraftInput>({
     surveyId,
     actorId: gate.actorId,
     epoch: securityEpoch,
@@ -179,6 +179,7 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
       resultsContent = (
         <SurveyResultsSummary
           findingDraft={findingDraft}
+          findingWrite={findingWrite}
           followUpRead={followUp}
           onFindingDraftChange={setFindingDraft}
           results={content.results}
