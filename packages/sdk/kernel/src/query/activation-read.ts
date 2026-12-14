@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 
 export type UseActivationReadOptions<T> = {
@@ -15,8 +15,8 @@ export type UseActivationReadOptions<T> = {
 };
 
 export type ActivationReadState<T> = {
-  /** Monotonic activation id owned by the core. */
-  activation: number;
+  /** The rendered activation, comparable by reference only. */
+  activation: object;
   /** Accepted answer for the current activation, or null while pending, disabled, or cancelled. */
   answer: T | null;
   /** Client timestamp (`Date.now()`) when `answer` was accepted, or null. */
@@ -31,175 +31,91 @@ export type ActivationReadState<T> = {
   cancel: (() => void) | undefined;
 };
 
-type ActivationPhase<T> =
-  | { kind: 'pending' }
-  | { kind: 'cancelled' }
-  | { kind: 'accepted'; answer: T; completedAt: number };
-
-type CoreState<T> = {
-  identityHash: string;
-  enabled: boolean;
-  refreshEpoch: number;
-  activation: number;
-  phase: ActivationPhase<T>;
-};
-
-const PENDING_PHASE: ActivationPhase<never> = { kind: 'pending' };
-const CANCELLED_PHASE: ActivationPhase<never> = { kind: 'cancelled' };
+/** Identity of one activation. Compared by reference only, so nothing can count, reuse or rebase it. */
+type Activation = { readonly demand: number };
 
 /**
  * Internal effect-based read lifecycle for private, non-shared protected reads.
  *
- * One passive effect per `(activation, pending)` owns the `AbortController` and `onlineManager` wait.
- * No TanStack Query cache entry is created. Every demand (identity change, gate reopen, `refreshEpoch`
- * change, or `restart`) advances the activation id, clears prior answers in the same render, and aborts
- * prior transport. Late completions from retired activations are disregarded even if the adapter ignores
- * `signal`.
+ * Everything shown is derived: an answer, a cancellation and a reconnect each name the activation they
+ * belong to, and count only while that activation is the rendered one. No state is adjusted while
+ * rendering, so a held transition cannot revive, reuse or overwrite one.
+ * Transport starts only inside the passive effect of a committed tree: a reconnect asks React to run that
+ * effect again instead of starting a read itself, so a retired or unmounted reader never sends.
+ * No TanStack Query cache entry is created.
  */
 export function useActivationRead<T>(options: UseActivationReadOptions<T>): ActivationReadState<T> {
   const { identityHash, enabled, refreshEpoch = 0, run, onError } = options;
 
-  const [state, setState] = useState<CoreState<T>>(() => ({
-    identityHash,
-    enabled,
-    refreshEpoch,
-    activation: 1,
-    phase: PENDING_PHASE,
-  }));
+  const [demand, setDemand] = useState(0);
+  const activation = useMemo<Activation>(
+    () => ({ demand }),
+    // A new activation per identity, gate, epoch or restart change, also when an earlier value returns.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys are the identity, not inputs of the value
+    [identityHash, enabled, refreshEpoch, demand],
+  );
 
-  const identityChanged = state.identityHash !== identityHash;
-  const reopenedGate = enabled && !state.enabled;
-  const epochBumped = enabled && !Object.is(state.refreshEpoch, refreshEpoch);
-  const replace = identityChanged || reopenedGate || epochBumped;
+  const [settled, setSettled] = useState<{ activation: Activation; answer: T; completedAt: number } | null>(null);
+  // Marks are only added: a late cancel of an earlier activation must not take back the current one.
+  const [cancels, setCancels] = useState<readonly Activation[]>([]);
+  const [reconnect, setReconnect] = useState<{ activation: Activation; count: number } | null>(null);
 
-  let current = state;
-  if (replace) {
-    current = {
-      identityHash,
-      enabled,
-      refreshEpoch,
-      activation: state.activation + 1,
-      phase: PENDING_PHASE,
-    };
-    setState(current);
-  } else if (state.enabled !== enabled || !Object.is(state.refreshEpoch, refreshEpoch)) {
-    current = {
-      ...state,
-      enabled,
-      refreshEpoch,
-      phase: enabled ? state.phase : PENDING_PHASE,
-    };
-    setState(current);
-  }
+  const accepted = enabled && settled?.activation === activation ? settled : null;
+  const cancelled = enabled && !accepted && cancels.includes(activation);
+  const pending = enabled && !accepted && !cancelled;
+  const reconnects = reconnect?.activation === activation ? reconnect.count : 0;
 
-  const cancelled = current.enabled && current.phase.kind === 'cancelled';
-  const accepted = current.enabled && current.phase.kind === 'accepted' ? current.phase : null;
-  const pending = current.enabled && current.phase.kind === 'pending';
-  const currentActivation = current.activation;
-
-  // What the last commit owns. An insertion effect publishes it before any layout effect of that commit.
-  const committedRef = useRef({ activation: currentActivation, pending, run, onError });
+  const latestRef = useRef({ run, onError });
   useInsertionEffect(() => {
-    committedRef.current = { activation: currentActivation, pending, run, onError };
+    latestRef.current = { run, onError };
   });
 
   useEffect(() => {
     if (!pending) return;
-
-    const controller = new AbortController();
-    let live = true;
-    let started = false;
-    let settled = false;
-    let unsubscribeOnline: (() => void) | null = null;
-
-    const clearOnlineSubscription = () => {
-      if (!unsubscribeOnline) return;
-      const unsub = unsubscribeOnline;
-      unsubscribeOnline = null;
-      unsub();
-    };
-
-    const finish = (answer: T) => {
-      if (!live) return;
-      const completedAt = Date.now();
-      setState(prev => {
-        if (!prev.enabled || prev.activation !== currentActivation || prev.phase.kind !== 'pending') {
-          return prev;
-        }
-        return { ...prev, phase: { kind: 'accepted', answer, completedAt } };
-      });
-    };
-
-    const start = () => {
-      if (!live || started || !onlineManager.isOnline()) return;
-      // A later commit may have retired this activation before its passive cleanup runs.
-      const committed = committedRef.current;
-      if (!committed.pending || committed.activation !== currentActivation) return;
-      started = true;
-      clearOnlineSubscription();
-
-      const execute = async () => {
-        let answer: T;
-        try {
-          // The executor turns a synchronous throw into a rejection, so every outcome crosses the same
-          // async boundary and a StrictMode replay retires this invocation before it can settle.
-          answer = await new Promise<T>(resolve => { resolve(committed.run(controller.signal)); });
-        } catch (error) {
-          // Only this invocation's own abort means superseded (#183); any other rejection —
-          // including an adapter-internal AbortError timeout — converts via `onError`.
-          if (!live) return;
-          answer = committed.onError(error);
-        }
-        settled = true;
-        finish(answer);
-      };
-      void execute();
-    };
-
-    start();
-    if (!started) {
-      // Reconnect can be announced in the middle of a commit: decide after that commit is complete.
-      unsubscribeOnline = onlineManager.subscribe(isOnline => {
-        if (isOnline) queueMicrotask(start);
-      });
+    if (!onlineManager.isOnline()) {
+      const wake = () => setReconnect({ activation, count: reconnects + 1 });
+      const unsubscribe = onlineManager.subscribe(isOnline => { if (isOnline) wake(); });
       // Subscribing may itself bring the manager online.
-      start();
+      if (onlineManager.isOnline()) wake();
+      return unsubscribe;
     }
 
+    const controller = new AbortController();
+    const latest = latestRef.current;
+    let live = true;
+    let done = false;
+    const read = async () => {
+      let answer: T;
+      try {
+        // The executor turns a synchronous throw into a rejection, so every outcome settles asynchronously.
+        answer = await new Promise<T>(resolve => { resolve(latest.run(controller.signal)); });
+      } catch (error) {
+        // Only this invocation's own abort means superseded (#183); any other rejection —
+        // including an adapter-internal AbortError timeout — converts via `onError`.
+        if (!live) return;
+        answer = latest.onError(error);
+      }
+      if (!live) return;
+      done = true;
+      setSettled({ activation, answer, completedAt: Date.now() });
+    };
+    void read();
     return () => {
       live = false;
-      clearOnlineSubscription();
-      if (!settled) controller.abort();
+      if (!done) controller.abort();
     };
-  }, [currentActivation, pending]);
+  }, [activation, pending, reconnects]);
 
-  const restart = useCallback(() => {
-    setState(prev => {
-      if (!prev.enabled) return prev;
-      return {
-        ...prev,
-        activation: prev.activation + 1,
-        phase: PENDING_PHASE,
-      };
-    });
-  }, []);
-
-  const pause = useCallback(() => {
-    setState(prev => {
-      if (!prev.enabled || prev.activation !== currentActivation || prev.phase.kind !== 'pending') {
-        return prev;
-      }
-      return { ...prev, phase: CANCELLED_PHASE };
-    });
-  }, [currentActivation]);
+  const restart = useCallback(() => setDemand(count => count + 1), []);
+  const cancel = useCallback(() => setCancels(marks => [...marks, activation]), [activation]);
 
   return {
-    activation: currentActivation,
+    activation,
     answer: accepted?.answer ?? null,
     completedAt: accepted?.completedAt ?? null,
     pending,
     cancelled,
     restart,
-    cancel: pending ? pause : undefined,
+    cancel: pending ? cancel : undefined,
   };
 }

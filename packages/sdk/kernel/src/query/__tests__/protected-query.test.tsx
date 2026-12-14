@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, cleanup, render } from '@testing-library/react';
-import { Activity, StrictMode, Suspense, startTransition, use, useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from 'react';
+import { Activity, StrictMode, Suspense, startTransition, use, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import { onlineManager, type QueryClient } from '@tanstack/react-query';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,18 +25,28 @@ vi.mock('../activation-read', async importOriginal => {
   return {
     ...actual,
     useActivationRead: <T,>(options: UseActivationReadOptions<T>) => {
-      let renderActivation = 0;
+      const owner = useRef({ activation: null as object | null, identityHash: '', count: 0 });
       const result = actual.useActivationRead({
         ...options,
         run: signal => {
           const event = transportObserver.transformStart
-            ? transportObserver.transformStart({ activation: renderActivation })
-            : { activation: renderActivation };
+            ? transportObserver.transformStart({ activation: owner.current.count })
+            : { activation: owner.current.count };
           transportObserver.onStart?.(event);
           return options.run(signal);
         },
       });
-      renderActivation = result.activation;
+      useInsertionEffect(() => {
+        const last = owner.current;
+        if (last.activation === result.activation) return;
+        // The model numbers activations: mount is 1, then each new identity and each new demand while enabled.
+        const counts = last.activation === null || last.identityHash !== options.identityHash || options.enabled;
+        owner.current = {
+          activation: result.activation,
+          identityHash: options.identityHash,
+          count: last.count + (counts ? 1 : 0),
+        };
+      });
       return result;
     },
   };
@@ -350,6 +360,19 @@ function ChildPhaseEvent({ event, deliverCleanup }: { event: PhaseEvent | null; 
   return null;
 }
 
+async function deleteBeforePassiveCleanup(remove: () => void, cleanedUp: Promise<void>) {
+  // Let React's scheduler commit the deletion and schedule passive effects separately.
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    startTransition(remove);
+    await cleanedUp;
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+}
+
 type OracleCoverage = {
   seed: number;
   sequences: number;
@@ -364,6 +387,9 @@ type OracleCoverage = {
   offlineWaits: number;
   livenessChecks: number;
   cancelStabilityChecks: number;
+  heldActions: Record<'cancel' | 'restart', number>;
+  urgentActions: Record<'input' | 'cancel' | 'restart', number>;
+  reconnectingDeletions: number;
   phases: Record<OracleEvent, Record<EventPhase, number>>;
   outcomes: Record<Outcome, number> & {
     errorEnvelope: number;
@@ -409,6 +435,7 @@ async function runGeneratedOracle(options: {
   sequences?: number;
   stepsPerSequence?: number;
   withPhases?: boolean;
+  withSchedule?: 'held' | 'deletion';
 }): Promise<OracleCoverage> {
   const {
     useHook,
@@ -416,6 +443,7 @@ async function runGeneratedOracle(options: {
     sequences = 48,
     stepsPerSequence = 24,
     withPhases = false,
+    withSchedule,
   } = options;
 
   // The phased oracle uses only protected reads, so React's async act drains the work without TanStack timers.
@@ -450,6 +478,9 @@ async function runGeneratedOracle(options: {
     offlineWaits: 0,
     livenessChecks: 0,
     cancelStabilityChecks: 0,
+    heldActions: { cancel: 0, restart: 0 },
+    urgentActions: { input: 0, cancel: 0, restart: 0 },
+    reconnectingDeletions: 0,
     phases: { reconnect: phaseCounts(), restart: phaseCounts(), cancel: phaseCounts(), settle: phaseCounts() },
     outcomes: {
       ok: 0,
@@ -524,6 +555,9 @@ async function runGeneratedOracle(options: {
       let phaseEvent: PhaseEvent | null = null;
       let cleanupEvent: (() => void) | undefined;
       let handlerEvent: (() => void) | undefined;
+      let removeReader!: () => void;
+      let reportPassiveCleanup: (() => void) | undefined;
+      let deleting = false;
       const deliverCleanup = () => {
         const fire = cleanupEvent;
         cleanupEvent = undefined;
@@ -533,6 +567,7 @@ async function runGeneratedOracle(options: {
       const run = (signal: AbortSignal, callInput: 'A' | 'B') => new Promise<ApiResponse<OraclePayload>>((resolve, reject) => {
         const id = calls.length + 1;
         coverage.totalCalls += 1;
+        if (deleting) steps.push(`transport start(call#${id},input=${callInput},aborted=${signal.aborted}) after deletion`);
 
         const observedActivation = transportActivations.shift();
         if (observedActivation === undefined) {
@@ -647,12 +682,22 @@ async function runGeneratedOracle(options: {
           }
         });
         useOwnPhaseEvent(event);
+        useEffect(() => () => {
+          if (deleting) steps.push('reader passive cleanup');
+          reportPassiveCleanup?.();
+        }, []);
         return withPhases ? (
           <>
             <button type="button" onClick={() => { handlerEvent?.(); }}>Deliver event</button>
             <ChildPhaseEvent event={event} deliverCleanup={deliverCleanup} />
           </>
         ) : null;
+      }
+
+      function DeletableReader(props: Parameters<typeof Probe>[0]) {
+        const [mounted, setMounted] = useState(true);
+        useLayoutEffect(() => { removeReader = () => setMounted(false); }, []);
+        return mounted ? <Probe {...props} /> : null;
       }
 
       const fail = (reason: string): never => {
@@ -663,7 +708,8 @@ async function runGeneratedOracle(options: {
 
       const renderCurrent = () => {
         expectedProps = { filter, enabled, modelActivation, modelCancelled };
-        return tree(adapter, <Probe input={filter} refreshEpoch={epoch} isEnabled={enabled} event={phaseEvent} />);
+        const Reader = withSchedule === 'deletion' ? DeletableReader : Probe;
+        return tree(adapter, <Reader input={filter} refreshEpoch={epoch} isEnabled={enabled} event={phaseEvent} />);
       };
 
       const choosePhase = () => withPhases ? eventPhases[nextInt(eventPhases.length)]! : 'handler';
@@ -751,6 +797,78 @@ async function runGeneratedOracle(options: {
       const retainedRefetch = current.refetch;
 
       try {
+        if (withSchedule === 'held') {
+          const held = nextInt(2) === 0 ? 'cancel' : 'restart';
+          const action = held === 'cancel' ? current.cancel! : current.refetch;
+          const urgentOrder = nextInt(2) === 0 ? ['cancel', 'restart'] as const : ['restart', 'cancel'] as const;
+          let release!: () => void;
+          const blocker = new Promise<void>(resolve => { release = resolve; });
+          steps.push(`hold ${held}(input=${filter},act=${modelActivation})`);
+          await deliverEvent(held, 'handler', () => {
+            startTransition(async () => { action(); await blocker; });
+          });
+          coverage.heldActions[held] += 1;
+
+          const checkUrgentDemand = () => {
+            if (commitViolations.length > 0) fail(commitViolations[0]!);
+            const pending = calls.at(-1)!;
+            const live = calls.filter(call => !call.signal.aborted && !call.settled);
+            if (pending.input !== filter || pending.observedActivation !== modelActivation || live.length !== 1 || live[0] !== pending) {
+              fail(`expected one live transport for ${filter}/${modelActivation}, got ${live.map(call => `#${call.id}:${call.input}/${call.observedActivation}`).join(', ')}`);
+            }
+            return pending;
+          };
+          const urgentInput = async () => {
+            filter = filter === 'A' ? 'B' : 'A';
+            startNewActivation(false);
+            steps.push(`urgent input(${filter},act=${modelActivation})`);
+            view.rerender(renderCurrent());
+            await flushStep();
+            coverage.urgentActions.input += 1;
+          };
+          try {
+            await urgentInput();
+            checkUrgentDemand();
+            for (const urgent of urgentOrder) {
+              steps.push(`urgent ${urgent}(input=${filter},act=${modelActivation})`);
+              coverage.urgentActions[urgent] += 1;
+              if (urgent === 'restart') {
+                startNewActivation(true);
+                expectedProps = { filter, enabled, modelActivation, modelCancelled };
+                await deliverEvent('restart', 'handler', current.refetch);
+                checkUrgentDemand();
+              } else {
+                const pending = checkUrgentDemand();
+                modelCancelled = true;
+                expectedProps = { filter, enabled, modelActivation, modelCancelled };
+                await deliverEvent('cancel', 'handler', current.cancel!);
+                if (!pending.signal.aborted || current.cancelled !== true) {
+                  fail(`urgent cancel left call#${pending.id} aborted=${pending.signal.aborted}, cancelled=${String(current.cancelled)}`);
+                }
+              }
+            }
+            await urgentInput();
+            const pending = checkUrgentDemand();
+            modelSettledActivation = modelActivation;
+            steps.push(`settle live call#${pending.id} before release`);
+            await deliverEvent('settle', 'handler', () => pending.settle('ok'));
+            if (current.response?.data?.callId !== pending.id) {
+              fail(`call#${pending.id} settled before release but status=${current.status}`);
+            }
+            if (held === 'restart') {
+              startNewActivation(true);
+              expectedProps = { filter, enabled, modelActivation, modelCancelled };
+            }
+            steps.push(`release held ${held}`);
+          } finally {
+            await act(async () => { release(); });
+          }
+          if (commitViolations.length > 0) fail(commitViolations[0]!);
+          if (held === 'restart') checkUrgentDemand();
+          else if (current.response?.data?.callId !== calls.at(-1)?.id) fail('releasing a retired cancel lost the urgent answer');
+          recordRetainedCancel();
+        }
+
         for (let step = 0; step < stepsPerSequence; step++) {
           const callsBefore = calls.length;
           const roll = nextInt(100);
@@ -943,6 +1061,40 @@ async function runGeneratedOracle(options: {
 
         if (commitViolations.length > 0) {
           fail(commitViolations[0]!);
+        }
+
+        if (withSchedule === 'deletion') {
+          online = false;
+          act(() => onlineManager.setOnline(false));
+          if (!enabled) {
+            enabled = true;
+            startNewActivation(false);
+          } else {
+            epoch += 1;
+            startNewActivation(true);
+          }
+          phaseEvent = null;
+          steps.push(`commit offline wait(input=${filter},act=${modelActivation})`);
+          view.rerender(renderCurrent());
+          await flushStep();
+          if (hasStartedCallForCurrent() || !current.cancel) fail('reader did not wait offline before deletion');
+          const startsBeforeDeletion = calls.length;
+          const cleanedUp = new Promise<void>(resolve => { reportPassiveCleanup = resolve; });
+          cleanupEvent = () => {
+            deleting = true;
+            steps.push('child layout cleanup: reconnect');
+            online = true;
+            onlineManager.setOnline(true);
+            queueMicrotask(() => { steps.push('reconnect microtask checkpoint'); });
+          };
+          steps.push('transition: delete reader');
+          await deleteBeforePassiveCleanup(removeReader, cleanedUp);
+          if (!deleting || !onlineManager.isOnline()) fail('deletion did not deliver reconnect');
+          if (steps.indexOf('reader passive cleanup') <= steps.indexOf('child layout cleanup: reconnect')) {
+            fail('reconnect did not precede reader passive cleanup');
+          }
+          if (calls.length !== startsBeforeDeletion) fail('reconnect started transport for the deleted reader');
+          coverage.reconnectingDeletions += 1;
         }
 
         view.unmount();
@@ -1974,87 +2126,79 @@ describe('useProtectedPlatformQuery — lifecycle and activation semantics (H1�
     view3.unmount();
   });
 
-  it('H12: offline mount A inside visible Suspense, suspend sibling, reconnect during fallback, resolve, reveal -> 1 call A, done', async () => {
-    for (const resolveBeforeReveal of [true, false]) {
-      onlineManager.setOnline(false);
-      const { adapter } = harness();
-      const { calls, run } = taggedDeferredAdapter();
-      let current!: QueryState<{ n: number; input: string }>;
-      let client!: QueryClient;
-      let suspendSibling!: (promise: Promise<void> | null) => void;
+  it('H12: offline mount A inside visible Suspense, suspend sibling, reconnect during fallback waits, reveal starts exactly one call A', async () => {
+    onlineManager.setOnline(false);
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    let current!: QueryState<{ n: number; input: string }>;
+    let client!: QueryClient;
+    let suspendSibling!: (promise: Promise<void> | null) => void;
 
-      function Probe() {
-        const engine = useQueryEngine();
-        const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
-          pageInputs: 'A',
-          identity: 'session',
-        });
-        useLayoutEffect(() => {
-          client = engine.client;
-          current = query;
-        });
-        return <div data-testid="probe">{query.status}:{query.response?.data?.input ?? 'none'}</div>;
-      }
-
-      function Sibling() {
-        const [pendingPromise, setPendingPromise] = useState<Promise<void> | null>(null);
-        suspendSibling = setPendingPromise;
-        if (pendingPromise) throw pendingPromise;
-        return <div data-testid="sibling">ready</div>;
-      }
-
-      const view = render(
-        tree(
-          adapter,
-          <Suspense fallback={<div data-testid="fallback">suspending</div>}>
-            <Probe />
-            <Sibling />
-          </Suspense>,
-        ),
-      );
-      await flush();
-      expect(view.getByTestId('sibling')).toBeInTheDocument();
-      expect(calls).toHaveLength(0);
-
-      let releaseSibling!: () => void;
-      const blocker = new Promise<void>(resolve => { releaseSibling = resolve; });
-      act(() => { suspendSibling(blocker); });
-      await flush();
-      expect(view.getByTestId('fallback')).toBeInTheDocument();
-      expect(calls).toHaveLength(0);
-
-      act(() => onlineManager.setOnline(true));
-      await flush();
-      expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
-        { input: 'A', aborted: false },
-      ]);
-
-      if (resolveBeforeReveal) {
-        calls[0]!.resolve();
-        await flush();
-      }
-
-      act(() => {
-        suspendSibling(null);
-        releaseSibling();
+    function Probe() {
+      const engine = useQueryEngine();
+      const query = useProtectedPlatformQuery(signal => run(signal, 'A'), {
+        pageInputs: 'A',
+        identity: 'session',
       });
-      await flush();
-
-      if (!resolveBeforeReveal) {
-        calls[0]!.resolve();
-        await flush();
-      }
-
-      expect(calls).toHaveLength(1);
-      expect(current.status).toBe('done');
-      expect(current.response?.data).toEqual({ n: 1, input: 'A' });
-      expect(view.getByTestId('probe')).toHaveTextContent('done:A');
-      expect(protectedEntries(client)).toEqual([]);
-
-      view.unmount();
-      await flush();
-      expect(protectedEntries(client)).toEqual([]);
+      useLayoutEffect(() => {
+        client = engine.client;
+        current = query;
+      });
+      return <div data-testid="probe">{query.status}:{query.response?.data?.input ?? 'none'}</div>;
     }
+
+    function Sibling() {
+      const [pendingPromise, setPendingPromise] = useState<Promise<void> | null>(null);
+      suspendSibling = setPendingPromise;
+      if (pendingPromise) throw pendingPromise;
+      return <div data-testid="sibling">ready</div>;
+    }
+
+    const view = render(
+      tree(
+        adapter,
+        <Suspense fallback={<div data-testid="fallback">suspending</div>}>
+          <Probe />
+          <Sibling />
+        </Suspense>,
+      ),
+    );
+    await flush();
+    expect(view.getByTestId('sibling')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+
+    let releaseSibling!: () => void;
+    const blocker = new Promise<void>(resolve => { releaseSibling = resolve; });
+    act(() => { suspendSibling(blocker); });
+    await flush();
+    expect(view.getByTestId('fallback')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+
+    act(() => onlineManager.setOnline(true));
+    await flush();
+    expect(view.getByTestId('fallback')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+
+    act(() => {
+      suspendSibling(null);
+      releaseSibling();
+    });
+    await flush();
+    expect(calls.map(c => ({ input: c.input, aborted: c.signal.aborted }))).toEqual([
+      { input: 'A', aborted: false },
+    ]);
+
+    calls[0]!.resolve();
+    await flush();
+    expect(calls).toHaveLength(1);
+    expect(current.status).toBe('done');
+    expect(current.response?.data).toEqual({ n: 1, input: 'A' });
+    expect(view.getByTestId('probe')).toHaveTextContent('done:A');
+    expect(protectedEntries(client)).toEqual([]);
+
+    view.unmount();
+    await flush();
+    expect(protectedEntries(client)).toEqual([]);
   });
 
   it('H13: Activity hide/reveal with run v1->v2 (no re-read on accepted activation; input change calls [v1, v2]; mid-flight run change keeps v1)', async () => {
@@ -3117,6 +3261,110 @@ describe('useProtectedPlatformQuery — K7 commit timing', () => {
   });
 });
 
+describe('useProtectedPlatformQuery — K8 activation ownership', () => {
+  function mountDeferredReader() {
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    let advance!: (input: string) => void;
+    let current!: QueryState<{ n: number; input: string }>;
+    function App() {
+      const [input, setInput] = useState('A');
+      const query = useProtectedPlatformQuery(signal => run(signal, input), { pageInputs: input });
+      useLayoutEffect(() => { advance = setInput; }, []);
+      useLayoutEffect(() => { current = query; });
+      return null;
+    }
+    render(tree(adapter, <App />));
+    return {
+      calls,
+      advance: (input: string) => act(async () => { advance(input); }),
+      get current() { return current; },
+    };
+  }
+
+  function holdAction(action: () => void) {
+    let release!: () => void;
+    const blocker = new Promise<void>(resolve => { release = resolve; });
+    return {
+      start: () => act(async () => {
+        startTransition(async () => { action(); await blocker; });
+      }),
+      release: () => act(async () => { release(); }),
+    };
+  }
+
+  describe.each(['cancel', 'refetch'] as const)('held %s', action => {
+    it.each([
+      { inputs: ['B'] },
+      { inputs: ['B', 'C'] },
+      { inputs: ['B', 'A'] },
+    ])('keeps the current read after urgent inputs $inputs', async ({ inputs }) => {
+      const reader = mountDeferredReader();
+      const { calls } = reader;
+      const held = holdAction(reader.current[action]!);
+      await held.start();
+      try {
+        for (const input of inputs) await reader.advance(input);
+        const last = calls.at(-1)!;
+        expect([last.input, last.signal.aborted]).toEqual([inputs.at(-1), false]);
+        expect(calls.filter(call => !call.signal.aborted)).toHaveLength(1);
+        if (action === 'cancel') {
+          await act(async () => { last.resolve(); });
+          expect(reader.current.response?.data).toEqual({ n: last.id, input: last.input });
+        }
+      } finally {
+        await held.release();
+      }
+      const last = calls.at(-1)!;
+      if (action === 'refetch') await act(async () => { last.resolve(); });
+      expect(reader.current.response?.data).toEqual({ n: last.id, input: last.input });
+    });
+  });
+
+  it('does not send if reconnect lands between deletion and passive cleanup', async () => {
+    onlineManager.setOnline(false);
+    const { adapter } = harness();
+    const { calls, run } = taggedDeferredAdapter();
+    let remove!: () => void;
+    let reportCleanup!: () => void;
+    const cleanedUp = new Promise<void>(resolve => { reportCleanup = resolve; });
+    function Probe() {
+      useProtectedPlatformQuery(signal => run(signal, 'A'));
+      useLayoutEffect(() => () => { onlineManager.setOnline(true); }, []);
+      useEffect(() => reportCleanup, []);
+      return null;
+    }
+    function App() {
+      const [mounted, setMounted] = useState(true);
+      useLayoutEffect(() => { remove = () => setMounted(false); }, []);
+      return mounted ? <Probe /> : null;
+    }
+    render(tree(adapter, <App />));
+    expect(calls).toEqual([]);
+    await deleteBeforePassiveCleanup(remove, cleanedUp);
+    expect(onlineManager.isOnline()).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it('leaves C cancelled when the held cancel from A is released', async () => {
+    const reader = mountDeferredReader();
+    const held = holdAction(reader.current.cancel!);
+    let countAfterCancel: number;
+    await held.start();
+    try {
+      await reader.advance('C');
+      await act(async () => { reader.current.cancel!(); });
+      expect(snapshotOf(reader.current)).toEqual(cancelledSnapshot);
+      countAfterCancel = reader.calls.length;
+    } finally {
+      await held.release();
+    }
+    expect(snapshotOf(reader.current)).toEqual(cancelledSnapshot);
+    expect(reader.calls).toHaveLength(countAfterCancel);
+    expect(reader.calls.every(call => call.signal.aborted)).toBe(true);
+  });
+});
+
 describe('useProtectedPlatformQuery — generated oracle (O1–O5)', () => {
   it('K7: fixed-seed generated events preserve activation ownership across React phases', async () => {
     const coverage = await runGeneratedOracle({ useHook: useProtectedPlatformQuery, withPhases: true });
@@ -3125,6 +3373,27 @@ describe('useProtectedPlatformQuery — generated oracle (O1–O5)', () => {
         expect(coverage.phases[event][phase], `${event} @ ${phase}`).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('K8 generator: held transitions preserve ownership across urgent commits', async () => {
+    const coverage = await runGeneratedOracle({
+      useHook: useProtectedPlatformQuery,
+      withPhases: true,
+      withSchedule: 'held',
+      sequences: 12,
+    });
+    for (const count of Object.values(coverage.heldActions)) expect(count).toBeGreaterThan(0);
+    for (const count of Object.values(coverage.urgentActions)) expect(count).toBeGreaterThan(0);
+  });
+
+  it('K8 generator: deleting offline readers before passive cleanup prevents reconnect transport', async () => {
+    const coverage = await runGeneratedOracle({
+      useHook: useProtectedPlatformQuery,
+      withPhases: true,
+      withSchedule: 'deletion',
+      sequences: 12,
+    });
+    expect(coverage.reconnectingDeletions).toBe(coverage.sequences);
   });
 
   it('O1, O2, O4, O5: fixed-seed generator verifies independent observed transport identity, all 6 outcomes + rejection, and coverage', async () => {

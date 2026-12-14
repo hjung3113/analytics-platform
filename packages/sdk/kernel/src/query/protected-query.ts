@@ -15,8 +15,11 @@ import { errorEnvelope, type PlatformQueryOptions, type QueryState } from './que
  * pending activation that issued it, and late completions from retired activations are disregarded.
  *
  * A `run` already in flight keeps the function it started with; a read waiting offline starts with the
- * latest committed `run` on reconnect. An already accepted activation is not re-read on React `<Activity>`
- * reveal.
+ * latest committed `run` when its effect resumes after reconnect. If a Suspense fallback hides the
+ * waiting reader, its effect starts one read on reveal. Starting during the fallback would bypass
+ * React's effect ordering. An already accepted activation stays accepted on React `<Activity>` reveal.
+ * If React discards the activation memo, the replacement can start one extra read. Each answer and
+ * cancel still belongs to its original activation.
  */
 export function useProtectedPlatformQuery<T>(
   run: (signal: AbortSignal) => Promise<ApiResponse<T>>,
