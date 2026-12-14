@@ -1,4 +1,4 @@
-import { shortId } from '@ap/contracts';
+import { personFallbackLabel, shortId } from '@ap/contracts';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Inbox, Minus } from 'lucide-react';
 import { OutcomeView, PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
@@ -219,7 +219,7 @@ export default function DefectsPage(_props: PageProps) {
       header: m('confirmedBy'),
       size: DEFECT_SIZE[lang].actor,
       sortable: false,
-      cell: row => row.confirmation.actor.displayName || m('unknownActor'),
+      cell: row => personFallbackLabel({ ...row.confirmation.actor, unavailableText: m('unknownActor') }),
     },
     {
       id: 'at',
@@ -297,7 +297,7 @@ export default function DefectsPage(_props: PageProps) {
       header: m('previousConfirmedBy'),
       size: RECONFIRM_SIZE[lang].actor,
       sortable: false,
-      cell: row => row.previousDecision.actor.displayName || m('unknownActor'),
+      cell: row => personFallbackLabel({ ...row.previousDecision.actor, unavailableText: m('unknownActor') }),
     },
     {
       id: 'at',

@@ -735,3 +735,31 @@ it('explains a restricted saved comparison without claiming the targets are hidd
   expect(screen.getByText('저장된 비교의 분석 조건이 접근 범위 밖이라 열 수 없습니다.')).toBeTruthy();
   expect(screen.queryByText(/대상과 분석 정보를 표시할 수 없습니다/)).toBeNull();
 });
+
+it.each([false, true])('normalizes an assigned person in the improvement screen (detail=%s)', async detail => {
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'row' ? 32 : 420; });
+  const assigned = { ...row, assignee: { id: 'synthetic-actor', displayName: 'synthetic-actor' } };
+  mount({ detail, overrides: { menuQuery: async request => {
+    if (request.endpoint === 'improvement.itemDetail') return response(assigned);
+    if (request.endpoint === 'improvement.items') return response({ rows: [assigned], total: 1 });
+    return response(null);
+  } } });
+  try {
+    expect(await screen.findByText('이름 확인 불가')).toBeTruthy();
+  } finally {
+    height.mockRestore();
+  }
+});
+
+it('normalizes an unusable improvement history actor snapshot', async () => {
+  const actor = { id: 'synthetic-actor', displayName: 'synthetic-actor' };
+  mount({ detail: true, overrides: { menuQuery: async request => {
+    if (request.endpoint === 'improvement.itemDetail') return response(row);
+    if (request.endpoint === 'improvement.itemEvents') return response({ rows: [{
+      id: 'synthetic-event', eventType: 'assigned', actor, changes: {}, occurredAt: row.updatedAt,
+    }], total: 1 });
+    return response(null);
+  } } });
+  expect(await screen.findByText(/이름 확인 불가/)).toBeTruthy();
+  expect(screen.queryByText(/synthetic-actor/)).toBeNull();
+});

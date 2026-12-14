@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { SearchInput, StatusBadge } from '@ap/ui';
-import type { DatasetListParts, ScreenProps } from './contracts';
+import type { Dataset, DatasetListParts, ScreenProps } from './contracts';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
-import { Choice, TAG_LABEL } from './presentation';
+import { Choice, datasetPersonLabel, TAG_LABEL } from './presentation';
 import { datasetMessages as m } from './messages';
 import { useHostText } from '../../lib/host/host-text';
 /** Initial column widths per language; the English cell «Normal · Regression» and header «Latest Revision» are longer than Korean. */
@@ -28,6 +28,7 @@ export function DatasetsScreen(props: ScreenProps & { renderList(parts: DatasetL
   const search = searchInput;
   const pageControls = choices;
   const none = tx(m.none);
+  const ownerLabel = (row: Dataset) => datasetPersonLabel(row.owner, lang);
   const anyModel = tx(m.anyModel);
   const list = props.renderList({
     title: tx(m.listTitle), search, pageControls, preferenceKey: 'log-datasets-list', fill: true,
@@ -38,7 +39,7 @@ export function DatasetsScreen(props: ScreenProps & { renderList(parts: DatasetL
     { id: 'tags', header: tx(m.colTags), size: COL_SIZE.tags[lang], sortable: false, cell: r => <span className="truncate">{r.scenarioTags.map(t => TAG_LABEL[t]?.[lang] ?? t).join(' · ') || none}</span>, exportValue: r => r.scenarioTags.join(', ') },
     { id: 'models', header: tx(m.colModels), size: 180, sortable: false, cell: r => <span className="truncate">{r.modelIds.join(' · ') || anyModel}</span>, exportValue: r => r.modelIds.join(', ') || anyModel },
     { id: 'revision', header: tx(m.colLatestRevision), size: COL_SIZE.revision[lang], sortable: false, cell: r => r.latestRevisionSeq === null ? none : `r${r.latestRevisionSeq}`, exportValue: r => r.latestRevisionSeq },
-    { id: 'owner', header: tx(m.colOwner), size: 100, sortable: false, cell: r => r.owner.displayName || tx(m.nameUnavailable), exportValue: r => r.owner.displayName },
+    { id: 'owner', header: tx(m.colOwner), size: 100, sortable: false, cell: ownerLabel, exportValue: ownerLabel },
     { id: 'updatedAt', header: tx(m.colUpdated), size: 170, sortable: false, cell: r => <FeatureTimestamp at={r.updatedAt} notation="list" />, exportValue: r => format.list(r.updatedAt) },
   ] });
   return props.ui.page({

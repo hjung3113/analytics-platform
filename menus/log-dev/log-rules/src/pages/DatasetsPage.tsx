@@ -2,7 +2,7 @@ import { ExternalLink } from 'lucide-react';
 import { useCallback } from 'react';
 import { AuditTimeline, DataTrustIndicator, OutcomeView, DetailDrawer, PlatformDataTable, PlatformPage, RowAction, type TableLoadPage } from '@ap/components';
 import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useTimeNotation, type PageProps } from '@ap/kernel';
-import { isAnswered, type ApiResponse, type AuditEvent, type PageResult } from '@ap/contracts';
+import { personFallbackLabel, isAnswered, type ApiResponse, type AuditEvent, type PageResult } from '@ap/contracts';
 import { rulesMessages } from '../messages';
 import { DatasetScreen, MenuQueryHost, DatasetsScreen, type Action, type BaselineEvent, type Dataset, type DatasetApi, type DatasetListParts, type Params, type Presentation, type ReadState, type TableParts } from '@ap/feature-screens/operator-screens/log-datasets';
 import { DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN, datasetActions, datasetEndpoints, datasetReadSpec, isUuid } from '../endpoints';
@@ -45,7 +45,7 @@ function DatasetListTable({ params, ...parts }: DatasetListParts) {
 const timeline: Presentation['timeline'] = (events, baselineId) => <BaselineTimeline events={events} baselineId={baselineId} />;
 function BaselineTimeline({ events, baselineId }: { events: BaselineEvent[]; baselineId: string }) {
   const { lang } = useI18n();
-  const mapped: AuditEvent[] = events.map(e => ({ id: e.id, at: e.at, actor: e.actor.displayName || m.nameUnavailable[lang], action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'dataset_baseline', id: baselineId, scopeId: null }, reason: [e.reason, e.selfApproved ? m.selfApproved[lang] : null].filter(Boolean).join(' · ') || undefined, changes: { [(m.baselineEvent as Record<string, { ko: string; en: string }>)[e.kind]?.[lang] ?? e.kind]: [JSON.stringify(e.before), JSON.stringify(e.after)] } }));
+  const mapped: AuditEvent[] = events.map(e => ({ id: e.id, at: e.at, actor: e.actor.id, actorLabel: personFallbackLabel({ ...e.actor, unavailableText: m.nameUnavailable[lang] }), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'dataset_baseline', id: baselineId, scopeId: null }, reason: [e.reason, e.selfApproved ? m.selfApproved[lang] : null].filter(Boolean).join(' · ') || undefined, changes: { [(m.baselineEvent as Record<string, { ko: string; en: string }>)[e.kind]?.[lang] ?? e.kind]: [JSON.stringify(e.before), JSON.stringify(e.after)] } }));
   return <AuditTimeline events={mapped} />;
 }
 const ui: Presentation = {

@@ -1,3 +1,4 @@
+import { personStates, testPersonId } from '../../../test/person-states';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -272,4 +273,19 @@ it.each([
   render(<ReadView query={p.api.useRead('rerunDiff', {})}>{() => null}</ReadView>);
   expect(screen.getByText(message)).toBeVisible();
   expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+});
+
+it.each(['name', 'blank', 'uuid'] as const)('normalizes dataset owner in list and export and author and approver in the %s state', state => {
+  const { displayName, label } = personStates[state];
+  const actor = { id: testPersonId, displayName };
+  const owned = { ...dataset, owner: actor };
+  const approved: Baseline = { ...baseline, status: 'approved', author: actor, approvedBy: actor };
+  const p = props({ datasets: { rows: [owned], total: 1 }, baselines: { rows: [approved] }, baselineDetail: approved });
+  const renderList: typeof p.renderList = parts => {
+    expect(parts.columns.find(column => column.id === 'owner')?.exportValue?.(owned)).toBe(label);
+    return p.renderList(parts);
+  };
+  render(<><DatasetsScreen {...p} renderList={renderList} /><BaselinePanel {...p} dataset={owned} revisionId="rev" /></>);
+  expect(screen.getByText(label)).toBeVisible();
+  expect(screen.getAllByText(text => text.includes(label) && text !== label).length).toBeGreaterThan(0);
 });
