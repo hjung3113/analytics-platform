@@ -571,7 +571,8 @@ function fitBreadcrumb(crumbs: HTMLElement, title: HTMLHeadingElement, titleText
     const fits = client > 0 && (client >= label.scrollWidth || client >= 2 * parseFloat(getComputedStyle(label).fontSize));
     const separator = label.nextElementSibling;
     // A custom crumb owns a wrapper containing its label and chevron.
-    const boxes = label.parentElement !== crumbs ? [label.parentElement!] :
+    const wrapper = label.parentElement;
+    const boxes = wrapper && wrapper !== crumbs ? [wrapper] :
       [label, ...(separator instanceof SVGElement ? [separator] : [])];
     return { label, boxes, fits, width: label.getBoundingClientRect().width };
   });
@@ -591,7 +592,8 @@ function fitBreadcrumb(crumbs: HTMLElement, title: HTMLHeadingElement, titleText
     releasedWidth = originalWidth - crumbs.getBoundingClientRect().width;
   } else {
     // Keep the hidden navigation measurable while taking it and its flex gap out of the row.
-    const gap = parseFloat(getComputedStyle(title.parentElement!).columnGap) || 0;
+    const row = title.parentElement;
+    const gap = row ? parseFloat(getComputedStyle(row).columnGap) || 0 : 0;
     crumbs.style.visibility = 'hidden';
     crumbs.style.position = 'absolute';
     crumbs.style.insetInlineStart = '0';
