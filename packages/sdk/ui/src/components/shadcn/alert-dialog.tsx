@@ -1,4 +1,4 @@
-import { useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
+import { ModalOverlaySurface, useModalContentAdmitted, withScopedOverlay } from '../TransientOverlayScope';
 import { useDialogReturnFocus } from '../useDialogReturnFocus';
 import * as AlertDialogPrimitive from '@radix-ui/react-dialog';
 import * as React from 'react';
@@ -30,29 +30,31 @@ export const AlertDialogContent = React.forwardRef<
     above?: boolean;
   }
 >(({ className, onInteractOutside, above = false, ...props }, ref) => {
-  const visible = useOverlayVisible('modal');
+  const visible = useModalContentAdmitted();
   const returnFocus = useDialogReturnFocus(props);
   return visible ? (
   <AlertDialogPortal>
-    <AlertDialogOverlay className={above ? 'z-70' : undefined} />
-    <AlertDialogPrimitive.Content
-      ref={ref}
-      role="alertdialog"
-      className={cn(
-        'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border-subtle bg-surface-card p-6 shadow-lg ap-query-loading-clear',
-        DIALOG_CONTENT_MOTION,
-        'sm:rounded-lg',
-        above && 'z-70',
-        className,
-      )}
-      {...props}
-      onOpenAutoFocus={returnFocus.onOpenAutoFocus}
-      onCloseAutoFocus={returnFocus.onCloseAutoFocus}
-      onInteractOutside={(event) => {
-        if (isToastTarget(event.target)) event.preventDefault();
-        onInteractOutside?.(event);
-      }}
-    />
+    <ModalOverlaySurface>
+      <AlertDialogOverlay className={above ? 'z-70' : undefined} />
+      <AlertDialogPrimitive.Content
+        ref={ref}
+        role="alertdialog"
+        className={cn(
+          'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border-subtle bg-surface-card p-6 shadow-lg ap-query-loading-clear',
+          DIALOG_CONTENT_MOTION,
+          'sm:rounded-lg',
+          above && 'z-70',
+          className,
+        )}
+        {...props}
+        onOpenAutoFocus={returnFocus.onOpenAutoFocus}
+        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
+        onInteractOutside={(event) => {
+          if (isToastTarget(event.target)) event.preventDefault();
+          onInteractOutside?.(event);
+        }}
+      />
+    </ModalOverlaySurface>
   </AlertDialogPortal>
 ) : null;
 });

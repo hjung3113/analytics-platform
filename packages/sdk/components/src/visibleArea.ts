@@ -117,6 +117,58 @@ function visibleBand(container: HTMLElement | null, chrome: number, bottomInset 
   return { top: scrollportTop + chrome, bottom: scrollportTop + (container?.clientHeight ?? window.innerHeight) - bottomInset };
 }
 
+/** Inset a held stand-in past any outer clipping edge, leaving sticky positioning and scroll offsets with the browser. */
+export function useHeldStandInPosition(ref: RefObject<HTMLElement | null>, holding: boolean) {
+  useLayoutEffect(() => {
+    const standIn = ref.current;
+    if (!holding || !standIn) return;
+    const clippers: HTMLElement[] = [];
+    let stickyPort: HTMLElement | null = null;
+    for (let node = standIn.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      const overflow = getComputedStyle(node).overflowY;
+      if (!overflow || overflow === 'visible') continue;
+      clippers.push(node);
+      if (overflow !== 'clip') stickyPort ??= node;
+    }
+
+    const page = standIn.closest<HTMLElement>('[data-platform-page]');
+    const pagePort = page && scrollContainerOf(page);
+    const property = '--held-stand-in-top';
+    let frame: number | null = null;
+    let previous = -1;
+    const update = () => {
+      frame = null;
+      const chrome = stickyChromeHeight(page);
+      const visibleTop = Math.max(
+        visibleBand(null, pagePort === null ? chrome : 0).top,
+        ...clippers.map(port => visibleBand(port, port === pagePort ? chrome : 0).top),
+      );
+      const top = Math.max(0, visibleTop - visibleBand(stickyPort, 0).top);
+      if (top === previous) return;
+      previous = top;
+      standIn.style.setProperty(property, `${top}px`);
+    };
+    const schedule = () => { frame ??= requestAnimationFrame(update); };
+    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    for (const port of clippers) {
+      port.addEventListener('scroll', schedule, { passive: true });
+      sizes?.observe(port);
+    }
+    stickyChromeOf(page).forEach(chrome => sizes?.observe(chrome));
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    update();
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      sizes?.disconnect();
+      clippers.forEach(port => port.removeEventListener('scroll', schedule));
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      standIn.style.removeProperty(property);
+    };
+  }, [ref, holding]);
+}
+
 /** The scroll change that shows `rect` within `band` with the least movement (`nearest`); 0 when it shows already or spans the band. */
 function nearestRevealDelta(rect: Pick<DOMRect, 'top' | 'bottom'>, band: { top: number; bottom: number }): number {
   if (band.top >= band.bottom) return 0;

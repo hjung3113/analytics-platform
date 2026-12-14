@@ -2,7 +2,7 @@ import { createRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  AlertDialog, AlertDialogContent, AlertDialogTitle,
+  AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogTrigger,
   Dialog, DialogContent, DialogContentBare, DialogTitle, DialogTrigger,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   FocusTooltip, Popover, PopoverContent, PopoverTrigger,
@@ -66,6 +66,80 @@ it('requests close once on hide while a controlled caller keeps open and rerende
 });
 
 describe('keepModals option for reading passes', () => {
+  it.each(['tooltip', 'focus-tooltip'] as const)('closes opted-in %s under a hard-hidden ancestor', kind => {
+    function Fixture({ active }: { active: boolean }) {
+      return <TransientOverlayScope active={active}>
+        <div hidden={!active} inert={!active}>
+          <TransientOverlayScope active keepModals>
+            {kind === 'tooltip'
+              ? <TooltipProvider><Tooltip defaultOpen><TooltipTrigger>trigger</TooltipTrigger><TooltipContent portal>tip</TooltipContent></Tooltip></TooltipProvider>
+              : <FocusTooltip label="tip"><button type="button">trigger</button></FocusTooltip>}
+          </TransientOverlayScope>
+        </div>
+      </TransientOverlayScope>;
+    }
+    const view = render(<Fixture active />);
+    const trigger = screen.getByRole('button', { name: 'trigger' });
+    if (kind === 'focus-tooltip') act(() => trigger.focus());
+    expect(screen.getByRole('tooltip')).toHaveTextContent('tip');
+    view.rerender(<Fixture active={false} />);
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull();
+  });
+
+  it.each(['controlled', 'default-open'] as const)('defers first %s modal opening until its source reveals', mode => {
+    const changes = vi.fn();
+    function Fixture({ active, requested }: { active: boolean; requested: boolean }) {
+      return <>
+        <input aria-label="Visible surface" />
+        <TransientOverlayScope active={active} keepModals>
+          <div hidden={!active} inert={!active}>
+            {(mode === 'controlled' || requested) && <Dialog
+              open={mode === 'controlled' ? requested : undefined}
+              defaultOpen={mode === 'default-open'}
+              onOpenChange={changes}
+            >
+              <DialogContentBare><DialogTitle>Pending draft</DialogTitle><input aria-label="Pending input" /></DialogContentBare>
+            </Dialog>}
+          </div>
+        </TransientOverlayScope>
+      </>;
+    }
+    const view = render(<Fixture active requested={false} />);
+    const visible = screen.getByRole('textbox', { name: 'Visible surface' });
+    act(() => visible.focus());
+    view.rerender(<Fixture active={false} requested={false} />);
+    view.rerender(<Fixture active={false} requested />);
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+    expect(visible).toHaveFocus();
+    expect(changes).not.toHaveBeenCalled();
+    view.rerender(<Fixture active requested />);
+    expect(screen.getByRole('dialog', { name: 'Pending draft' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Pending input' })).toHaveFocus();
+  });
+
+  it('preserves open drafts and actions started inside a visible draft', () => {
+    function Fixture({ active }: { active: boolean }) {
+      return <TransientOverlayScope active={active} keepModals>
+        <Dialog defaultOpen>
+          <DialogContent><DialogTitle>Open draft</DialogTitle><input aria-label="Draft" />
+            <AlertDialog>
+              <AlertDialogTrigger>Confirm draft</AlertDialogTrigger>
+              <AlertDialogContent><AlertDialogTitle>Confirmation</AlertDialogTitle></AlertDialogContent>
+            </AlertDialog>
+          </DialogContent>
+        </Dialog>
+      </TransientOverlayScope>;
+    }
+    const view = render(<Fixture active />);
+    const draft = screen.getByRole('textbox', { name: 'Draft' });
+    view.rerender(<Fixture active={false} />);
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(draft);
+    fireEvent.change(draft, { target: { value: 'edited while held' } });
+    expect(draft).toHaveValue('edited while held');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm draft' }));
+    expect(screen.getByRole('alertdialog', { name: 'Confirmation' })).toBeInTheDocument();
+  });
+
   it.each(['popover', 'menu', 'tooltip', 'focus-tooltip'] as const)('closes %s when inactive even with keepModals', kind => {
     function Fixture({ active }: { active: boolean }) {
       return <TransientOverlayScope active={active} keepModals>

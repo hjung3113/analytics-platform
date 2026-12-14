@@ -122,7 +122,25 @@ test.describe('SDK held surfaces — natural-content geometry', () => {
 
       assertWithin1Px(beforeOuter, heldOuter, `region-outer-${pos}`);
       assertWithin1Px(beforeNested, heldNested, `region-nested-${pos}`);
-      if (pos === 'middle') await evidence(page, testInfo, 'held-page-region-mid-scroll');
+      if (pos === 'middle') {
+        const firstBar = region.locator('[data-detail-default-stand-in] > div').first();
+        const intersectionArea = await firstBar.evaluate(el => new Promise<number>(resolve => {
+          const observer = new IntersectionObserver(([entry]) => {
+            observer.disconnect();
+            const { width, height } = entry!.intersectionRect;
+            resolve(width * height);
+          });
+          observer.observe(el);
+        }));
+        expect(intersectionArea, 'loading indicator intersects the actual visible scrollport intersection').toBeGreaterThan(0);
+        const { fill, canvas } = await firstBar.evaluate(el => ({
+          fill: getComputedStyle(el).backgroundColor,
+          canvas: getComputedStyle(document.body).backgroundColor,
+        }));
+        expect(fill).not.toBe('rgba(0, 0, 0, 0)');
+        expect(fill, 'default loading bar fill differs from the page canvas').not.toBe(canvas);
+        await evidence(page, testInfo, 'held-page-region-mid-scroll');
+      }
 
       await page.getByRole('button', { name: '영역 조회 완료' }).click();
       await expect(page.getByText('SNTL-REG-ITEM-1 — natural content line')).toBeVisible();

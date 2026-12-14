@@ -7,14 +7,16 @@ import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { useToastList } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import {
-  DetailPanelSlotProvider, Dialog, DialogContent, DialogTitle,
+  DetailPanelSlotProvider, Dialog, DialogContent, DialogTitle, FocusTooltip,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   Popover, PopoverContent, PopoverTrigger,
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
   SurfacePauseScope, TransientOverlayScope, useDetailPanelSlotHost,
 } from '@ap/ui';
 import { PlatformPage } from '../../archetypes/PlatformPage';
+import { PageHeldStatusContext } from '../../archetypes/pageHeldStatus';
 import { PlatformDataTable } from '../../table/PlatformDataTable';
+import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import * as visibleArea from '../../visibleArea';
 import { LoadingBlock } from '../../StateView';
 import { DetailDrawer } from '../DetailDrawer';
@@ -113,7 +115,88 @@ function visibleLoadingStatuses(): Element[] {
   );
 }
 
+function ExpandedPageStatus({
+  dockVisible = true, expanded = true, mounted = true, reading = true,
+}: { dockVisible?: boolean; expanded?: boolean; mounted?: boolean; reading?: boolean }) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  return <I18nProvider>
+    {expanded && <div ref={setHost} data-page-held-status />}
+    <PageHeldStatusContext.Provider value={host}>
+      <div data-platform-page-body inert={expanded}>
+        <div data-dock-panel="test" inert={!dockVisible}>
+          <WorkspacePanelVisibleContext.Provider value={dockVisible}>
+            {mounted && <DetailRegions reading={reading}>Answer</DetailRegions>}
+          </WorkspacePanelVisibleContext.Provider>
+        </div>
+      </div>
+    </PageHeldStatusContext.Provider>
+  </I18nProvider>;
+}
+
 describe('DetailRegions single-region page surface (b)', () => {
+  it('updates the held indicator inset when an outer scrollport clips the inner one', () => {
+    const scene = (reading: boolean) => <I18nProvider>
+      <div data-outer-clip style={{ overflowY: 'auto' }}>
+        <div data-inner-clip style={{ overflowY: 'auto' }}>
+          <DetailRegions reading={reading}>Answer</DetailRegions>
+        </div>
+      </div>
+    </I18nProvider>;
+    const view = render(scene(false));
+    const outer = view.container.querySelector<HTMLElement>('[data-outer-clip]')!;
+    const inner = view.container.querySelector<HTMLElement>('[data-inner-clip]')!;
+    const outerRect = vi.spyOn(outer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 150, 500, 400));
+    vi.spyOn(inner, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 30, 480, 380));
+    view.rerender(scene(true));
+    const standIn = view.container.querySelector<HTMLElement>('[data-detail-reading-stand-in]')!;
+    expect(standIn.style.getPropertyValue('--held-stand-in-top')).toBe('120px');
+    outerRect.mockReturnValue(new DOMRect(0, 70, 500, 400));
+    act(() => {
+      outer.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersToNextFrame();
+    });
+    expect(standIn.style.getPropertyValue('--held-stand-in-top')).toBe('40px');
+    view.rerender(scene(false));
+    expect(standIn.style.getPropertyValue('--held-stand-in-top')).toBe('');
+  });
+
+  it('suppresses held status in an inactive dock', () => {
+    const view = render(<ExpandedPageStatus expanded={false} />);
+    view.rerender(<ExpandedPageStatus />);
+    const host = view.container.querySelector('[data-page-held-status]');
+    expect(visibleLoadingStatuses()[0]?.parentElement).toBe(host);
+    view.rerender(<ExpandedPageStatus dockVisible={false} />);
+    expect(view.container.querySelector('[data-page-held-status]')).toBe(host);
+    expect(visibleLoadingStatuses()).toHaveLength(0);
+    view.rerender(<ExpandedPageStatus />);
+    expect(visibleLoadingStatuses()[0]?.parentElement).toBe(host);
+  });
+
+  it('moves first held status on ref attachment', () => {
+    const view = render(<ExpandedPageStatus mounted={false} />);
+    view.rerender(<ExpandedPageStatus />);
+    expect(visibleLoadingStatuses()).toHaveLength(1);
+    expect(visibleLoadingStatuses()[0]?.parentElement).toBe(view.container.querySelector('[data-page-held-status]'));
+  });
+
+  it('clears relocated status on collapse, settlement and unmount', () => {
+    const view = render(<ExpandedPageStatus expanded={false} reading={false} />);
+    view.rerender(<ExpandedPageStatus />);
+    expect(visibleLoadingStatuses()[0]?.closest('[data-page-held-status]')).not.toBeNull();
+    view.rerender(<ExpandedPageStatus expanded={false} />);
+    expect(visibleLoadingStatuses()).toHaveLength(1);
+    expect(visibleLoadingStatuses()[0]?.closest('[data-platform-page-body]')).not.toBeNull();
+    view.rerender(<ExpandedPageStatus />);
+    view.rerender(<ExpandedPageStatus reading={false} />);
+    expect(visibleLoadingStatuses()).toHaveLength(0);
+    view.rerender(<ExpandedPageStatus />);
+    const host = view.container.querySelector('[data-page-held-status]');
+    expect(visibleLoadingStatuses()[0]?.parentElement).toBe(host);
+    view.rerender(<ExpandedPageStatus mounted={false} />);
+    expect(host).toBeInTheDocument();
+    expect(host).toBeEmptyDOMElement();
+  });
+
   it.each([
     ['restores an inner offset before child layout after the outer reveals first', false, false, false],
     ['preserves a waiting inner offset through an outer re-hold', true, true, false],
@@ -870,6 +953,28 @@ describe('DetailDrawer rendered from a hidden region (c, B4, B7)', () => {
     expect(screen.queryByLabelText('Header note')).toBeNull();
   });
 
+  it.each(['tooltip', 'focus-tooltip'] as const)('closes opted-in %s when the drawer pauses and detaches', kind => {
+    function Scene({ paused }: { paused: boolean }) {
+      return <I18nProvider><DetailPanelSlotProvider><SlotHost />
+        <SurfacePauseScope paused={paused}>
+          <DetailRegions>
+            <DetailDrawer title="Drawer" onClose={() => {}} tabs={[]} headerActions={
+              kind === 'tooltip'
+                ? <TooltipProvider><Tooltip defaultOpen><TooltipTrigger>Action</TooltipTrigger><TooltipContent portal>Drawer tip</TooltipContent></Tooltip></TooltipProvider>
+                : <FocusTooltip label="Drawer tip"><button type="button">Action</button></FocusTooltip>
+            } />
+          </DetailRegions>
+        </SurfacePauseScope>
+      </DetailPanelSlotProvider></I18nProvider>;
+    }
+    const view = render(<Scene paused={false} />);
+    const trigger = screen.getByRole('button', { name: 'Action' });
+    if (kind === 'focus-tooltip') act(() => trigger.focus());
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Drawer tip');
+    view.rerender(<Scene paused />);
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull();
+  });
+
   it('does not remount draft-owning navigation when the concealed tab measures zero width', () => {
     const observers = new Map<Element, ResizeObserverCallback>();
     vi.stubGlobal('ResizeObserver', class {
@@ -947,6 +1052,19 @@ describe('DetailDrawer rendered from a hidden region (c, B4, B7)', () => {
     const view = render(renderStandIn(<div>Visual placeholder</div>));
     expect(screen.getAllByRole('status')).toHaveLength(1);
     view.rerender(renderStandIn(<><LoadingBlock /><div role="status">Extra status</div></>));
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+  });
+
+  it('uses the panel skeleton appearance for the default stand-in and preserves a supplied stand-in', () => {
+    const scene = (standIn?: ReactNode) => <I18nProvider><DetailRegions reading standIn={standIn}>Answer</DetailRegions></I18nProvider>;
+    const view = render(scene());
+    const firstBar = view.container.querySelector('[data-detail-reading-stand-in] [aria-hidden="true"] > div');
+    expect(firstBar).toHaveClass('bg-border-row');
+    expect(firstBar?.parentElement).toHaveAttribute('data-detail-default-stand-in');
+    expect(firstBar?.parentElement).toHaveClass('brightness-95');
+    view.rerender(scene(<LoadingBlock rows={1} />));
+    expect(view.container.querySelector('[data-detail-default-stand-in]')).toBeNull();
+    expect(view.container.querySelector('[data-detail-reading-stand-in] [aria-busy="true"] > div')).toHaveClass('bg-surface-blocked');
     expect(screen.getAllByRole('status')).toHaveLength(1);
   });
 

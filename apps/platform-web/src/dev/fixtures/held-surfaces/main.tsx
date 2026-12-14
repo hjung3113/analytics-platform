@@ -1,7 +1,7 @@
 import { StrictMode, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { House } from 'lucide-react';
-import { DetailDrawer, DetailRegions, LoadingBlock, PlatformPage, useDetailReading } from '@ap/components';
+import { DetailDrawer, DetailRegions, PlatformPage, useDetailReading } from '@ap/components';
 import { groupId, spaceId } from '@ap/contracts';
 import { createBrowserLocation, createRegistry, I18nProvider, PlatformProvider, type PlatformLocation } from '@ap/kernel';
 // eslint-disable-next-line no-restricted-imports -- The standalone browser fixture uses the Kernel's public test adapter.
@@ -60,7 +60,7 @@ function RegionScene() {
         <h1 className="mb-3 text-base font-semibold">바깥 스크롤 영역</h1>
         <div data-testid="nested-scroller" className="h-[460px] overflow-y-auto border border-border-subtle p-3">
           <h2 className="mb-2 text-sm font-semibold">안쪽 스크롤 영역</h2>
-          <DetailRegions reading={reading} identity={identity} terminal={denied} standIn={<LoadingBlock />}>
+          <DetailRegions reading={reading} identity={identity} terminal={denied}>
             {denied ? <p role="alert" className="p-3 text-sm">조회 거부</p> : (
               <div className="space-y-3">
                 <div data-testid="inner-scroller" className="h-[180px] overflow-y-auto border border-border-subtle p-2">

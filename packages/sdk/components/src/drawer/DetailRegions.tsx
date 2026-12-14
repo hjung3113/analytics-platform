@@ -7,8 +7,9 @@ import { PageHeldStatusContext } from '../archetypes/pageHeldStatus';
 import { HeldScrollContext, ScrollOwner } from '../heldScroll';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { LoadingSkeletonLines } from '../state/LoadingSkeletonLines';
+import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { HeldRegionGeometry } from './HeldRegionGeometry';
-import { followScrollOffset, isScrollable, scrollContainerOf, useVisibleAreaHeight, type FollowEnd } from '../visibleArea';
+import { followScrollOffset, isScrollable, scrollContainerOf, useHeldStandInPosition, useVisibleAreaHeight, type FollowEnd } from '../visibleArea';
 
 /** Menus declare content; the SDK owns its width-dependent placement. */
 export interface DetailDrawerRegions {
@@ -117,6 +118,7 @@ function PageRegionAnswer({ root, identity, reading, standIn, children }: {
   const owner = useMemo(() => new ScrollOwner(root, parent, 'region', identity), [root, parent, identity]);
   useEffect(() => { owner.connect(); }, [owner]);
   const statusHost = useContext(PageHeldStatusContext);
+  const dockVisible = useContext(WorkspacePanelVisibleContext);
   const paused = useSurfacePaused();
   const { t } = useI18n();
   const platform = useHostPlatformOptional();
@@ -126,21 +128,26 @@ function PageRegionAnswer({ root, identity, reading, standIn, children }: {
   if (!reading && answer !== children) setAnswer(children);
   const holding = reading && declared(answer);
   useDetailPartLoading(holding && !covered);
+  const placeholder = useRef<HTMLDivElement>(null);
+  useHeldStandInPosition(placeholder, holding && !covered && !paused && dockVisible);
   const [destination, setDestination] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const inertBody = root.current?.closest('[data-platform-page-body][inert]');
-    setDestination(inertBody && statusHost && !statusHost.closest('[inert], [hidden], [aria-hidden="true"]') ? statusHost : null);
-  }, [root, statusHost, paused]);
-  const status = reading && !covered && !paused && <span role="status" className="sr-only">{t('loading')}</span>;
+    const unavailable = '[inert], [hidden], [aria-hidden="true"]';
+    // The stand-in ref is attached before this layout effect, even when the surrounding region is new.
+    const boundary = placeholder.current?.closest(unavailable);
+    const pageCovered = boundary?.matches('[data-platform-page-body][inert]');
+    setDestination(pageCovered && statusHost && !statusHost.closest(unavailable) ? statusHost : null);
+  }, [statusHost, reading, covered, paused, dockVisible]);
+  const status = reading && !covered && !paused && dockVisible && <span role="status" className="sr-only">{t('loading')}</span>;
   const relocate = destination !== null && statusHost === destination;
 
   return <>
     <HeldRegionGeometry owner={owner} holding={holding} paused={paused} preserveBlockSize
       waitWhile={() => parts.size > 0} onGaveUp={() => platform?.toast(m('detailPlaceNotRestored'))} />
-    {reading && <div data-detail-reading-stand-in className={holding ? 'sticky top-[var(--page-sticky-offset,0px)]' : undefined}>
+    {reading && <div ref={placeholder} data-detail-reading-stand-in className={holding ? 'sticky top-[var(--held-stand-in-top,var(--page-sticky-offset,0px))]' : undefined}>
       {relocate ? createPortal(status, destination) : status}
-      <div aria-hidden="true" inert className={standIn == null ? 'space-y-2' : undefined}>
-        {standIn ?? <LoadingSkeletonLines rows={3} />}
+      <div aria-hidden="true" inert data-detail-default-stand-in={standIn == null ? '' : undefined} className={standIn == null ? 'space-y-2 brightness-95' : undefined}>
+        {standIn ?? <LoadingSkeletonLines rows={3} appearance="panel" />}
       </div>
     </div>}
     {(holding || !reading) && <DetailPartsContext.Provider value={parts}>
