@@ -52,7 +52,7 @@ const paletteInput = () => document.querySelector<HTMLInputElement>('#palette-li
 const alert = () => screen.findByRole('alertdialog');
 const paths = {
   start: COMMAND_PALETTE_WORLD.startAddress,
-  equipment: COMMAND_PALETTE_WORLD.menus.find(menu => menu.id === 'equipment')!.path,
+  equipment: COMMAND_PALETTE_WORLD.menus.find(menu => menu.id === 'equipment-analysis')!.path,
 };
 const address = () => document.querySelector('[data-preview-path]')?.getAttribute('data-preview-path');
 const rendered = (states: Record<string, { reason?: string } | { sample: unknown }>) =>

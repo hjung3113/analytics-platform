@@ -37,13 +37,13 @@ export const COMMAND_PALETTE_WORLD = {
   spaceId: 'mars',
   homeMenuId: 'home',
   groups: [
-    { id: 'overview', label: { ko: '분석', en: 'Analysis' }, space: 'mars' },
-    { id: 'equipment', label: { ko: '설비관리', en: 'Equipment' }, space: 'mars' },
+    { id: 'analysis', label: { ko: '분석', en: 'Analysis' }, space: 'mars' },
+    { id: 'equipment-care', label: { ko: '설비관리', en: 'Equipment' }, space: 'mars' },
     { id: 'notices', label: { ko: '공지·VOC', en: 'Notice & VOC' }, space: null },
   ],
   menus: [
-    { id: 'home', path: '/mars/home', group: 'overview', label: { ko: '홈', en: 'Home' }, implemented: true },
-    { id: 'equipment', path: '/mars/equipment', group: 'equipment', label: { ko: '설비 분석', en: 'Equipment' }, implemented: true },
+    { id: 'home', path: '/mars/home', group: 'analysis', label: { ko: '홈', en: 'Home' }, implemented: true },
+    { id: 'equipment-analysis', path: '/mars/equipment-analysis', group: 'equipment-care', label: { ko: '설비 분석', en: 'Equipment' }, implemented: true },
     { id: 'notices', path: '/notices', group: 'notices', label: { ko: '공지', en: 'Notices' }, implemented: false },
   ],
 } as const;
