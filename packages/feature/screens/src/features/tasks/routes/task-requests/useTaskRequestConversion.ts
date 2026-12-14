@@ -8,7 +8,10 @@ import { isPermissionDenied } from '../../../../lib/api/types';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
-import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
+import {
+  managedSystemNamesQueryKey,
+  managedSystemsCatalogQuery,
+} from '../../../../lib/cross-system/useManagedSystemNames';
 import { zodIssueMessage } from '../../../../lib/forms/zodIssueMessage';
 import { useHostNavigate, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
@@ -23,12 +26,20 @@ import {
   taskPrioritySchema,
 } from '@ap/feature-shared';
 import { personFallbackLabel } from '@ap/ui';
-import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  type QueryKey,
+  type UseQueryResult,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import * as React from 'react';
 
 import {
   isIneligibleTaskResponsibilityActor,
   type RefreshTaskAssigneeCandidates,
+  taskAssigneeCandidatesQueryKey,
   type TaskAssigneeCandidates,
   useTaskAssigneeCandidates,
 } from '../../useTaskAssigneeCandidates';
@@ -64,6 +75,23 @@ type ConversionForm =
   | { kind: 'closed'; mode: ResponsibilityMode }
   | { kind: 'manual'; mode: Exclude<ResponsibilityMode, 'automatic'>; requestId: string }
   | { kind: 'automatic'; startedAt: number; requestId: string; managedSystemId: string };
+
+const systemPreviewQueryKey = [...managedSystemNamesQueryKey, 'conversion-preview'] as const;
+
+function cancelPendingRead(
+  client: QueryClient,
+  queryKey: QueryKey,
+  { shared = false }: { shared?: boolean } = {},
+): void {
+  const state = client.getQueryState(queryKey);
+  if (!state || state.fetchStatus === 'idle') return;
+
+  const filters = { queryKey, exact: true };
+  // Cancellation reverts synchronously, so a refetch can start on the same key.
+  void client.cancelQueries(filters);
+  // Active pickers refetch now. A disabled picker refetches when enabled again.
+  if (shared) void client.invalidateQueries(filters);
+}
 
 function readSince<T>(
   query: UseQueryResult<T>,
@@ -144,7 +172,8 @@ export function useTaskRequestConversion({
   }, [item]);
   const selectedRequestId = item.id;
   const managedSystemId = item.primary_managed_system_id;
-  const requestId = JSON.stringify([item.workspace_id, selectedRequestId]);
+  const workspaceId = item.workspace_id;
+  const requestId = JSON.stringify([workspaceId, selectedRequestId]);
   const lastResetRequestIdRef = React.useRef(requestId);
   const [form, setForm] = React.useState<ConversionForm>({ kind: 'closed', mode: 'automatic' });
   const convertOpen = form.kind !== 'closed' && form.requestId === requestId;
@@ -183,12 +212,6 @@ export function useTaskRequestConversion({
     setForm({ kind: 'closed', mode: 'automatic' });
   }, [requestId]);
 
-  React.useEffect(() => {
-    if (convertOpen && form.kind === 'automatic' && form.managedSystemId !== managedSystemId) {
-      setForm({ ...form, managedSystemId, startedAt: Date.now() });
-    }
-  }, [convertOpen, form, managedSystemId]);
-
   const manageCheck = useQuery({
     queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
@@ -201,14 +224,15 @@ export function useTaskRequestConversion({
   });
   const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
 
-  const previewStartedAt = convertOpen && form.kind === 'automatic' &&
+  const previewOpening = convertOpen && form.kind === 'automatic' &&
     form.managedSystemId === managedSystemId && canManage
-    ? form.startedAt
+    ? form
     : null;
+  const previewStartedAt = previewOpening?.startedAt ?? null;
   const systemCatalog = managedSystemsCatalogQuery();
   const managedSystemsQuery = useQuery({
     ...systemCatalog,
-    queryKey: [...systemCatalog.queryKey, 'conversion-preview'],
+    queryKey: systemPreviewQueryKey,
     initialData: () =>
       queryClient.getQueryData<Awaited<ReturnType<typeof systemCatalog.queryFn>>>(systemCatalog.queryKey),
     initialDataUpdatedAt: () => queryClient.getQueryState(systemCatalog.queryKey)?.dataUpdatedAt,
@@ -224,14 +248,17 @@ export function useTaskRequestConversion({
     dataUpdatedAt: candidatesUpdatedAt,
     captureRefresh,
   } = useTaskAssigneeCandidates({
-    workspaceId: item.workspace_id,
-    managedSystemId: item.primary_managed_system_id,
+    workspaceId,
+    managedSystemId,
     enabled: convertOpen && canManage && (
       responsibilityMode === 'actor' || (responsibilityMode === 'automatic' && Boolean(defaultActorId))
     ),
   });
 
-  const areaCatalog = analyticsAreasCatalogQuery(item.primary_managed_system_id);
+  const [areaCatalog, areaPreviewQueryKey] = React.useMemo(() => {
+    const catalog = analyticsAreasCatalogQuery(managedSystemId);
+    return [catalog, [...catalog.queryKey, 'conversion-preview']] as const;
+  }, [managedSystemId]);
   const analyticsAreasQuery = useQuery({
     ...areaCatalog,
     enabled: convertOpen,
@@ -240,7 +267,7 @@ export function useTaskRequestConversion({
   // so a preview failure cannot invalidate the operator's Area selection.
   const previewAreasQuery = useQuery({
     ...areaCatalog,
-    queryKey: [...areaCatalog.queryKey, 'conversion-preview'],
+    queryKey: areaPreviewQueryKey,
     enabled: false,
     retry: false,
   });
@@ -256,12 +283,27 @@ export function useTaskRequestConversion({
     : pickerAreasRead;
   const { refetch: refetchSystems } = managedSystemsQuery;
   const { refetch: refetchPreviewAreas } = previewAreasQuery;
+  const startAutomaticConversion = React.useCallback(() => {
+    const startedAt = Date.now();
+    // A completion timestamp alone cannot distinguish a read the opening joined.
+    cancelPendingRead(queryClient, systemPreviewQueryKey);
+    cancelPendingRead(queryClient, areaPreviewQueryKey);
+    cancelPendingRead(queryClient, areaCatalog.queryKey, { shared: true });
+    cancelPendingRead(queryClient, taskAssigneeCandidatesQueryKey(workspaceId, managedSystemId), { shared: true });
+    setForm({ kind: 'automatic', startedAt, requestId, managedSystemId });
+  }, [queryClient, areaPreviewQueryKey, areaCatalog.queryKey, workspaceId, managedSystemId, requestId]);
+
   React.useEffect(() => {
-    if (previewStartedAt !== null) void refetchSystems({ cancelRefetch: false });
-  }, [previewStartedAt, requestId, managedSystemId, refetchSystems]);
+    if (convertOpen && form.kind === 'automatic' && form.managedSystemId !== managedSystemId) {
+      startAutomaticConversion();
+    }
+  }, [convertOpen, form, managedSystemId, startAutomaticConversion]);
+  React.useEffect(() => {
+    if (previewOpening !== null) void refetchSystems({ cancelRefetch: false });
+  }, [previewOpening, refetchSystems]);
   React.useEffect(() => {
     if (refreshPreviewAreas) void refetchPreviewAreas({ cancelRefetch: false });
-  }, [refreshPreviewAreas, previewStartedAt, requestId, managedSystemId, refetchPreviewAreas]);
+  }, [refreshPreviewAreas, previewOpening, refetchPreviewAreas]);
   const activeAnalyticsAreaOptions = React.useMemo(
     () => analyticsAreasQuery.data?.items.filter((area) => area.archived_at === null),
     [analyticsAreasQuery.data?.items],
@@ -523,7 +565,7 @@ export function useTaskRequestConversion({
       if (!open) {
         setForm({ kind: 'closed', mode: responsibilityMode });
       } else if (responsibilityMode === 'automatic') {
-        setForm({ kind: 'automatic', startedAt: Date.now(), requestId, managedSystemId });
+        startAutomaticConversion();
       } else {
         setForm({ kind: 'manual', mode: responsibilityMode, requestId });
       }
@@ -545,7 +587,7 @@ export function useTaskRequestConversion({
       } else if (value !== 'automatic') {
         setForm({ kind: 'manual', mode: value, requestId });
       } else if (form.kind !== 'automatic') {
-        setForm({ kind: 'automatic', startedAt: Date.now(), requestId, managedSystemId });
+        startAutomaticConversion();
       }
       setAssigneeError(null);
       setConvertAssigneeId('');

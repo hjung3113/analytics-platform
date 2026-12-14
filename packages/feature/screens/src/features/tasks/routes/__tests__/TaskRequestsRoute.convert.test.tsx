@@ -1756,6 +1756,104 @@ describe('Task Request automatic preview catalog freshness', () => {
     expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['reopening', 'returning from manual assignment'] as const)(
+    'ignores in-flight catalog responses after %s',
+    async (transition) => {
+      const oldSystem = deferred<ReturnType<typeof systems>>();
+      const newSystem = deferred<ReturnType<typeof systems>>();
+      const oldArea = deferred<ReturnType<typeof areas>>();
+      const newArea = deferred<ReturnType<typeof areas>>();
+      systemRead.mockReturnValueOnce(oldSystem.promise).mockReturnValueOnce(newSystem.promise);
+      api.fetchAnalyticsAreas.mockReturnValueOnce(oldArea.promise).mockReturnValueOnce(newArea.promise);
+      const { frames } = await renderWithWarmCatalogs(previousActorId);
+
+      toggleConversion();
+      await waitFor(() => {
+        expect(systemRead).toHaveBeenCalledTimes(1);
+        expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(1);
+      });
+
+      if (transition === 'returning from manual assignment') {
+        await chooseOption('담당자', '미배정');
+        toggleConversion();
+        toggleConversion();
+        await chooseOption('담당자', '자동 배정');
+      } else {
+        toggleConversion();
+        toggleConversion();
+      }
+      expect(screen.getByTestId(previewId)).toHaveTextContent(atConversion);
+
+      await act(async () => {
+        oldSystem.resolve(systems(previousActorId));
+        oldArea.resolve(areas(null));
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId(previewId)).toHaveTextContent(atConversion);
+        expect(systemRead).toHaveBeenCalledTimes(2);
+        expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(2);
+      });
+
+      await act(async () => {
+        newSystem.resolve(systems(currentActorId));
+        newArea.resolve(areas(null));
+      });
+      expect(await screen.findByText(updatedActor)).toBeInTheDocument();
+      expect(frames.every((frame) => frame === atConversion || frame === updatedActor)).toBe(true);
+    },
+  );
+
+  it('restarts in-flight shared picker reads when switching to automatic', async () => {
+    const oldArea = deferred<ReturnType<typeof areas>>();
+    const newArea = deferred<ReturnType<typeof areas>>();
+    const oldCandidates = deferred<{ data: { actors: typeof api.workspaceActors } }>();
+    const newCandidates = deferred<{ data: { actors: typeof api.workspaceActors } }>();
+    systemRead.mockResolvedValueOnce(systems(null)).mockResolvedValueOnce(systems(currentActorId));
+    api.fetchAnalyticsAreas.mockResolvedValueOnce(areas(null))
+      .mockReturnValueOnce(oldArea.promise).mockReturnValueOnce(newArea.promise);
+    candidateRead.mockReturnValueOnce(oldCandidates.promise).mockReturnValueOnce(newCandidates.promise);
+    const { frames, queryClient } = await renderWithWarmCatalogs(previousActorId);
+
+    toggleConversion();
+    await screen.findByText('배정할 수 있는 기본 담당자가 없어 담당자 없음으로 전환될 것으로 예상됩니다.');
+    await chooseOption('담당자', '사용자 지정');
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: analyticsAreasCatalogQuery(systemId).queryKey, exact: true });
+    });
+    await waitFor(() => {
+      expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(2);
+      expect(candidateRead).toHaveBeenCalledTimes(1);
+    });
+
+    frames.length = 0;
+    await chooseOption('담당자', '자동 배정');
+    await act(async () => {
+      oldArea.resolve(areas(null));
+      const actors = api.workspaceActors.map((actor) =>
+        actor.id === currentActorId ? { ...actor, display_name: '이전 기본 담당자' } : actor,
+      );
+      oldCandidates.resolve({ data: { actors } });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId(previewId)).toHaveTextContent(atConversion);
+      expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(3);
+      expect(candidateRead).toHaveBeenCalledTimes(2);
+    });
+
+    const refreshedArea = areas(null);
+    await act(async () => {
+      newArea.resolve({
+        ...refreshedArea,
+        items: refreshedArea.items.map((area) => ({ ...area, name: '새 정산 분석' })),
+      });
+      newCandidates.resolve({ data: { actors: api.workspaceActors } });
+    });
+    expect(await screen.findByText(updatedActor)).toBeInTheDocument();
+    expect(frames.every((frame) => frame === atConversion || frame === updatedActor)).toBe(true);
+    await chooseOption('분석 영역', '새 정산 분석');
+    expect(screen.getByRole('combobox', { name: '분석 영역' })).toHaveTextContent('새 정산 분석');
+  });
+
   it('skips the preview reads when reopened in manual mode and refreshes when switching back', async () => {
     systemRead.mockResolvedValueOnce(systems(currentActorId)).mockResolvedValueOnce(systems(currentActorId));
     api.fetchAnalyticsAreas.mockResolvedValue(areas(null));
