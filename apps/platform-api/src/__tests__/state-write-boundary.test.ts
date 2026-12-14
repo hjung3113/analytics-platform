@@ -266,6 +266,21 @@ const boundaries: readonly StateWriteBoundary[] = [
     },
     writeExceptions: [],
   },
+  {
+    schema: 'log_lifecycle',
+    table: 'validation_issue_transition',
+    tableSource: 'db/schema/log-lifecycle.ts',
+    tableExport: 'validationIssueTransitions',
+    writerFile: 'modules/log-lifecycle/validation-issue-service.ts',
+    includeInserts: true,
+    writers: {
+      createValidationIssueService: [
+        'modules/log-lifecycle/validation-issue-actions.ts',
+        'modules/log-lifecycle/vf-item-issue-actions.ts',
+      ],
+    },
+    writeExceptions: [],
+  },
 ];
 
 const compilerOptions: ts.CompilerOptions = {
