@@ -111,3 +111,28 @@ it.each(['conflict', 'forbidden', 'unavailable', 'invalid'] as const)('renders E
   expect(await screen.findByRole('alert')).not.toHaveTextContent(/[가-힣]/);
   expect(screen.getByRole('dialog')).not.toHaveTextContent(/[가-힣]/);
 });
+
+it.each([
+  ['blank', ''],
+  ['whitespace-only', '   '],
+  ['bare UUID', '11111111-1111-4111-8111-111111111111'],
+] as const)('validates %s displayName in member search results (late response) and member chips without leaking Korean in en mode', async (_kind, rawName) => {
+  const user = userEvent.setup();
+  let resolveSearch!: (list: GroupMember[]) => void;
+  const searchPeople = vi.fn(() => new Promise<GroupMember[]>(resolve => { resolveSearch = resolve; }));
+  const member: GroupMember = { userId: '22222222-2222-4222-8222-222222222222', displayName: rawName, affiliation: 'Photo' };
+  render(<Harness lang="en" searchPeople={searchPeople} />);
+  await user.type(screen.getByLabelText('Search members'), 'a');
+  expect(screen.getByText('Searching…')).toBeTruthy();
+
+  resolveSearch([member]);
+  const checkbox = await screen.findByRole('checkbox', { name: 'Name unavailable (Photo)' });
+  expect(checkbox).toBeTruthy();
+  const rowText = checkbox.closest('label')?.textContent ?? '';
+  expect(rowText).toContain('Name unavailable');
+  expect(rowText).not.toContain('11111111-1111-4111-8111-111111111111');
+  expect(screen.getByRole('dialog')).not.toHaveTextContent(/[가-힣]/);
+
+  await user.click(checkbox);
+  expect(screen.getByRole('button', { name: 'Name unavailable (Photo) Remove' })).toBeTruthy();
+});

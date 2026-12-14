@@ -1,3 +1,4 @@
+import { personFallbackLabel } from '@ap/contracts';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { Button, Callout, DecisionReasonField, RadioGroup, RadioGroupItem, useImeEnterGuard } from '@ap/ui';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
@@ -23,7 +24,8 @@ function conflictTitle(code: VfConflictCode, latest: VfDecision | null, lang: La
       if (!latest) return vfText.conflictSupersededGeneric[lang];
       const choice = vfText.choice[latest.choice][lang];
       if (latest.actor.id === actorId) return vfText.conflictAlreadyRecorded(choice)[lang];
-      return vfText.conflictSuperseded(latest.actor.displayName || vfText.otherUser[lang], choice)[lang];
+      const actorLabel = personFallbackLabel({ id: latest.actor.id, displayName: latest.actor.displayName, unavailableText: vfText.otherUser[lang] });
+      return vfText.conflictSuperseded(actorLabel, choice)[lang];
     case 'binding_stale':
       return vfText.conflictBindingStale[lang];
     case 'item_not_decidable':
@@ -116,7 +118,7 @@ export function VfDecide({ item, canDecide, draft, pending, writeResult, submitt
     {showForm ? null : failure}
     {conflict ? <Callout tone="amber" size="compact" title={conflictTitle(conflict, decision, lang, user.id)}>
       <div className="grid gap-2">
-        {decision ? <p>{tx(vfText.conflictLatest(tx(vfText.choice[decision.choice]), decision.actor.displayName || '—', item.reason))}</p> : null}
+        {decision ? <p>{tx(vfText.conflictLatest(tx(vfText.choice[decision.choice]), personFallbackLabel({ id: decision.actor.id, displayName: decision.actor.displayName, unavailableText: tx(sharedText.unknownName) }), item.reason))}</p> : null}
         <p>{tx(vfText.conflictDraft(choiceLabel, input.reason))}</p>
         <div className="flex flex-wrap gap-2">
           {itemDecidable && !unconfirmed ? <Button type="button" size="toolbar" variant="secondary" disabled={!input.choice || !!reasonError || pending} onClick={handleReRecord}>{pending ? tx(vfText.saving) : tx(vfText.reRecord)}</Button> : null}

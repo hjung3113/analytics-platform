@@ -255,4 +255,55 @@ describe('PermissionGrantDetail identity', () => {
     expect(screen.queryByText('stale.target')).not.toBeInTheDocument();
     expect(screen.queryByText('stale.grantor')).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['blank', ''],
+    ['whitespace-only', '   '],
+    ['bare UUID', '99999999-9999-4999-8999-999999999999'],
+  ] as const)(
+    'ignores %s carried actorNames when the directory has a valid display name and updates after pending',
+    (_kind, invalidCarried) => {
+      actorsState.isPending = true;
+      actorsState.actors = [];
+
+      const view = render(
+        <PermissionGrantDetail
+          permission={{ kind: 'grants', item: GRANT }}
+          actorNames={{ [TARGET_ID]: invalidCarried, [GRANTOR_ID]: invalidCarried }}
+          managedSystemNames={{}}
+          scopeTarget={null}
+          permissionName="VOC 분류"
+          onClose={() => undefined}
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />,
+      );
+
+      expect(rowValue('대상자').textContent).toBe('…');
+      expect(rowValue('부여자').textContent).toBe('…');
+
+      actorsState.isPending = false;
+      actorsState.actors = [
+        { id: TARGET_ID, display_name: '디렉터리 대상자', email: 'dir.target@example.com', role_level: 'user', actor_type: 'internal_member' },
+        { id: GRANTOR_ID, display_name: '   ', email: 'dir.grantor@example.com', role_level: 'admin', actor_type: 'internal_member' },
+      ];
+
+      view.rerender(
+        <PermissionGrantDetail
+          permission={{ kind: 'grants', item: GRANT }}
+          actorNames={{ [TARGET_ID]: invalidCarried, [GRANTOR_ID]: invalidCarried }}
+          managedSystemNames={{}}
+          scopeTarget={null}
+          permissionName="VOC 분류"
+          onClose={() => undefined}
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />,
+      );
+
+      expect(within(rowValue('대상자')).getByText('디렉터리 대상자')).toBeInTheDocument();
+      expect(within(rowValue('대상자')).getByText('dir.target')).toBeInTheDocument();
+      expect(rowValue('부여자').textContent).toBe('dir.grantor');
+    },
+  );
 });

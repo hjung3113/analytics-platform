@@ -6,8 +6,10 @@ import {
   writeAdminList,
 } from '../../../lib/api/admin-read-denial';
 import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
-import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
+import { classifyActorDirectory } from '../../../lib/cross-system/actorDirectoryState';
+import { type WorkspaceActor, useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
+import { personFallbackLabel } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
@@ -44,6 +46,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   selected: ActivePermission | null;
   selectedId: string | null;
   actorNames: Record<string, string>;
+  resolveActorName: (id: string) => string;
   managedSystemNames: Record<string, string>;
   cacheReturnedGrant: (item: PermissionGrantAdminItem) => void;
   discardReturnedGrant: (id: string) => void;
@@ -72,8 +75,39 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     retry: false,
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
-  const actorNames = Object.fromEntries(
-    (actors.actors ?? []).map((actor) => [actor.id, actor.display_name]),
+  const actorDirectoryState = classifyActorDirectory(actors);
+  const directoryActorsById = React.useMemo<Record<string, WorkspaceActor>>(
+    () =>
+      actorDirectoryState === 'ready'
+        ? Object.fromEntries((actors.actors ?? []).map((actor) => [actor.id, actor]))
+        : {},
+    [actorDirectoryState, actors.actors],
+  );
+  const actorNames = React.useMemo(
+    () =>
+      Object.fromEntries(
+        Object.values(directoryActorsById).map((actor) => [
+          actor.id,
+          personFallbackLabel({
+            id: actor.id,
+            displayName: actor.display_name,
+            email: actor.email,
+          }),
+        ]),
+      ),
+    [directoryActorsById],
+  );
+  const resolveActorName = React.useCallback(
+    (id: string) => {
+      const actor = directoryActorsById[id];
+      return personFallbackLabel({
+        id,
+        displayName: actor?.display_name,
+        email: actor?.email,
+        pending: actorDirectoryState === 'pending',
+      });
+    },
+    [actorDirectoryState, directoryActorsById],
   );
   const managedSystemsQuery = useQuery({ ...managedSystemsCatalogQuery(), retry: false });
   const managedSystemNames = Object.fromEntries(
@@ -184,6 +218,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     selected,
     selectedId,
     actorNames,
+    resolveActorName,
     managedSystemNames,
     cacheReturnedGrant,
     discardReturnedGrant,

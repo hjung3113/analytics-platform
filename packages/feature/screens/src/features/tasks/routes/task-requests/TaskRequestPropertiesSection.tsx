@@ -1,11 +1,10 @@
 import { assignTaskRequestReviewer } from '../../../../lib/api/task-requests';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { shortId } from '../../../../lib/identity';
 import type { TaskRequestDto } from '@ap/feature-shared';
 import { ManagedSystemPill, UnassignedBadge } from '../../../../ui/index';
-import { FieldList, FieldRow, PanelSectionTitle, UserChip } from '@ap/ui';
+import { FieldList, FieldRow, PanelSectionTitle, UserChip, personFallbackLabel } from '@ap/ui';
 import { ResponsibilityEditor } from '../../components/ResponsibilityEditor';
 
 import type { NameMaps } from './TaskRequestRow';
@@ -73,8 +72,12 @@ export function TaskRequestPropertiesSection({
           ) : (
             <span>
               {item.assigned_reviewer_actor_id
-                ? (names.actorsById[item.assigned_reviewer_actor_id]?.display_name ??
-                  GLOSSARY.unknownUser)
+                ? personFallbackLabel({
+                    id: item.assigned_reviewer_actor_id,
+                    displayName: names.actorsById[item.assigned_reviewer_actor_id]?.display_name,
+                    email: names.actorsById[item.assigned_reviewer_actor_id]?.email,
+                    pending: names.actorsPending,
+                  })
                 : item.assigned_reviewer_team_id
                   ? `팀 ${shortId(item.assigned_reviewer_team_id)}`
                   : '미배정'}
@@ -82,10 +85,17 @@ export function TaskRequestPropertiesSection({
           )}
         </FieldRow>
         <FieldRow label={RESPONSIBILITY_COPY.decider} inset="none">
-          {reviewer ? (
+          {item.reviewer_actor_id || reviewer ? (
             <UserChip
-              user={{ display_name: reviewer.display_name }}
-              {...(reviewer.email !== undefined ? { sub: reviewer.email } : {})}
+              user={{
+                display_name: personFallbackLabel({
+                  id: item.reviewer_actor_id ?? reviewer?.id,
+                  displayName: reviewer?.display_name,
+                  email: reviewer?.email,
+                  pending: names.actorsPending,
+                }),
+              }}
+              {...(reviewer?.email !== undefined ? { sub: reviewer.email } : {})}
             />
           ) : item.assigned_reviewer_actor_id || item.assigned_reviewer_team_id ? (
             <span className="text-text-muted">{RESPONSIBILITY_COPY.undecided}</span>

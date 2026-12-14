@@ -224,7 +224,7 @@ describe('TaskListRoute display ids', () => {
       />,
     );
 
-    expect(await screen.findByText(GLOSSARY.unknownUser)).toBeInTheDocument();
+    expect(await screen.findByText('이름 확인 불가')).toBeInTheDocument();
     expect(screen.queryByText('담당자 없음')).not.toBeInTheDocument();
   });
 

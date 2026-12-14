@@ -5,7 +5,6 @@ import { ObjectRow, personFallbackLabel } from '@ap/ui';
 import type { ReactNode } from 'react';
 
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { shortId } from '../../../../lib/identity';
 
@@ -63,6 +62,9 @@ function sourceDisplayId(item: TaskRequestListItem): string {
 
 export function TaskRequestRow({ item, selected, names, onSelect, rowRef }: TaskRequestRowProps) {
   const requester = names.actorsById[item.requester_actor_id];
+  const assignedReviewer = item.assigned_reviewer_actor_id
+    ? names.actorsById[item.assigned_reviewer_actor_id]
+    : undefined;
   const reviewer = item.reviewer_actor_id ? names.actorsById[item.reviewer_actor_id] : undefined;
   const ms = names.managedSystemsById[item.primary_managed_system_id];
   const showsSourceId = item.source_type === 'finding';
@@ -102,8 +104,12 @@ export function TaskRequestRow({ item, selected, names, onSelect, rowRef }: Task
         <span>
           {RESPONSIBILITY_COPY.assignedShort}{' '}
           {item.assigned_reviewer_actor_id
-            ? (names.actorsById[item.assigned_reviewer_actor_id]?.display_name ??
-              GLOSSARY.unknownUser)
+            ? personFallbackLabel({
+                id: item.assigned_reviewer_actor_id,
+                displayName: assignedReviewer?.display_name,
+                email: assignedReviewer?.email,
+                pending: names.actorsPending,
+              })
             : `${RESPONSIBILITY_COPY.teamMark} · ${
                 names.teamsById?.[item.assigned_reviewer_team_id as string]?.name ??
                 `팀 ${shortId(item.assigned_reviewer_team_id as string)}`
@@ -159,9 +165,15 @@ export function TaskRequestRow({ item, selected, names, onSelect, rowRef }: Task
               })}
             </span>
           </span>
-          {reviewer ? (
+          {item.reviewer_actor_id ? (
             <span className="rounded border border-border-subtle px-2 py-1 text-xs text-text-muted">
-              {RESPONSIBILITY_COPY.decidedShort} · {reviewer.display_name}
+              {RESPONSIBILITY_COPY.decidedShort} ·{' '}
+              {personFallbackLabel({
+                id: item.reviewer_actor_id,
+                displayName: reviewer?.display_name,
+                email: reviewer?.email,
+                pending: names.actorsPending,
+              })}
             </span>
           ) : item.assigned_reviewer_actor_id || item.assigned_reviewer_team_id ? (
             <span className="rounded border border-border-subtle px-2 py-1 text-xs text-text-muted">

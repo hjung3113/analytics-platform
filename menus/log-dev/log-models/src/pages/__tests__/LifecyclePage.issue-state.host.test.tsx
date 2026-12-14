@@ -73,6 +73,8 @@ type Options = {
   assignee?: string;
   /** Names the people lookup knows (3763i); omitted, the lookup knows nobody. */
   people?: Record<string, string>;
+  /** Optional custom people lookup (e.g. deferred response). */
+  lookupPeople?: NonNullable<Parameters<typeof testAdapter>[0]>['lookupPeople'];
   /** The platform people search (a host with a saved-view store); omitted, the platform has none. */
   searchPeople?: PeopleSearch;
 };
@@ -99,7 +101,7 @@ function mount(options: Options = {}) {
   const people = options.people ?? {};
   const adapter = testAdapter({
     session: () => session,
-    lookupPeople: async ids => ids.flatMap(id => people[id] ? [{ userId: id, displayName: people[id], affiliation: '' }] : []),
+    lookupPeople: options.lookupPeople ?? (async ids => ids.flatMap(id => people[id] !== undefined ? [{ userId: id, displayName: people[id], affiliation: '' }] : [])),
     menuQuery: async q => {
       server.queries.push(q as MenuQuery<Record<string, unknown>>);
       const scripted = options.readAnswer?.(q);
@@ -756,6 +758,29 @@ describe('people names and the assignee picker (3763i)', () => {
     await waitFor(() => expect(cells('이름 있는 담당')).toContain('강민서'));
     await waitFor(() => expect(cells('이름 없는 담당')).toContain('이름 확인 불가'));
     expect(cells('이름 없는 담당')).not.toContain('사용자 dddddddd');
+  });
+
+  it.each([
+    ['blank', ''],
+    ['whitespace-only', '   '],
+    ['bare UUID', '99999999-9999-4999-8999-999999999999'],
+  ] as const)('ignores %s self displayName from a late lookup and validates searched people in IssueState', async (_kind, rawName) => {
+    let resolveLookup!: (members: readonly { userId: string; displayName: string; affiliation: string }[]) => void;
+    const lookupPeople = vi.fn(() => new Promise<readonly { userId: string; displayName: string; affiliation: string }[]>(resolve => { resolveLookup = resolve; }));
+    let resolveSearch!: (members: readonly { userId: string; displayName: string; affiliation: string }[]) => void;
+    const searchPeople = vi.fn<PeopleSearch>(() => new Promise(resolve => { resolveSearch = resolve; }));
+    await openAssignee({ assignee: ID, lookupPeople, searchPeople });
+    await waitFor(() => expect(field('담당').getAttribute('role')).toBe('combobox'));
+
+    await act(async () => { resolveLookup([{ userId: ID, displayName: rawName, affiliation: '' }]); });
+    click(field('담당'));
+    const listbox = () => find('[role="listbox"]');
+    await waitFor(() => expect([...listbox().querySelectorAll('[role="option"]')].map(o => o.textContent?.trim())).toEqual(['나 (현재 담당)']));
+
+    type(find<HTMLInputElement>('[aria-autocomplete="list"]'), '검색');
+    await act(async () => { resolveSearch([{ userId: PICKED, displayName: rawName, affiliation: '식각팀' }]); });
+    await waitFor(() => expect(listbox().textContent).toContain('이름 확인 불가 (식각팀)'));
+    expect(listbox().textContent).not.toContain('99999999-9999-4999-8999-999999999999');
   });
 });
 

@@ -40,9 +40,14 @@ function resolveDetailActorLabel(
       return personFallbackLabel({ id, displayName: actorNames[id], pending: true });
     case 'ready': {
       const actor = directoryActorsById[id];
+      const carriedName = personFallbackLabel({
+        id,
+        displayName: actorNames[id],
+        unavailableText: '',
+      });
       return personFallbackLabel({
         id,
-        displayName: actorNames[id] ?? actor?.display_name,
+        displayName: carriedName || actor?.display_name,
         email: actor?.email,
       });
     }

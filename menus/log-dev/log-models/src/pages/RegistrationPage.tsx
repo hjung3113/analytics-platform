@@ -1,5 +1,5 @@
 import { useActionOutcome } from '@ap/components';
-import { formatNumber, isUuid, type Text } from '@ap/contracts';
+import { formatNumber, isUuid, personFallbackLabel, type Text } from '@ap/contracts';
 import {
   formatModelLabel, formText, isClosedProjectStage, projectText, sharedText, writeErrorText, ProjectRegistrationFields, ReadView, WriteError,
   type Model, type Presentation, type ProjectOwnerInput, type ProjectRegistrationInput, type WriteResult,
@@ -197,7 +197,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
           <FieldRow inset="none" label={tx(projectText.model)}>{formatModelLabel(model.code, model.name)}</FieldRow>
 
           <FieldRow inset="none" label={tx(formText.projectKind)}>{tx(kind === 'new' ? formText.kindNew : formText.kindRedevelopment)}</FieldRow>
-          <FieldRow inset="none" label={tx(projectText.owner)}>{owner?.displayName ?? tx(sharedText.unassigned)}</FieldRow>
+          <FieldRow inset="none" label={tx(projectText.owner)}>{owner ? personFallbackLabel({ id: owner.userId, displayName: owner.displayName, unavailableText: tx(sharedText.unknownName) }) : tx(sharedText.unassigned)}</FieldRow>
           <FieldRow inset="none" label={tx(projectText.software)}>{software?.label ?? tx(sharedText.unassigned)}</FieldRow>
           <FieldRow inset="none" label={tx(formText.targetDate)}>{targetDate || tx(sharedText.unassigned)}</FieldRow>
           <FieldRow inset="none" label={tx(projectText.materials)}>{tx(text.count(formatNumber(draft.documents.length, lang)))}</FieldRow>

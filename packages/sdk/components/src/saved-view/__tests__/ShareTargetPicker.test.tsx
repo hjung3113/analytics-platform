@@ -347,3 +347,26 @@ it.each(['private', 'people', 'groups', 'official'] as const)('renders English s
   expect(screen.getByRole('dialog', { name: 'Share targets' })).not.toHaveTextContent(/[가-힣]/);
   expect(screen.getByRole('button', { name: 'Save share targets' })).toBeTruthy();
 });
+
+it.each([
+  ['blank', ''],
+  ['whitespace-only', '   '],
+  ['bare UUID', '11111111-1111-4111-8111-111111111111'],
+] as const)('validates %s displayName in people search results (late response) and selected chips', async (_kind, rawName) => {
+  const user = userEvent.setup();
+  const pending = deferred<GroupMember[]>();
+  const person: GroupMember = { userId: '22222222-2222-4222-8222-222222222222', displayName: rawName, affiliation: '포토 1공정' };
+  render(<Harness value={{ mode: 'people', people: [], groupIds: [] }} searchPeople={() => pending.promise} />);
+  await user.type(screen.getByLabelText('사람 검색'), '검색');
+  expect(screen.getByText('검색 중…')).toBeTruthy();
+
+  pending.resolve([person]);
+  const checkbox = await screen.findByRole('checkbox', { name: '이름 확인 불가 (포토 1공정)' });
+  expect(checkbox).toBeTruthy();
+  const rowText = checkbox.closest('label')?.textContent ?? '';
+  expect(rowText).toContain('이름 확인 불가');
+  expect(rowText).not.toContain('11111111-1111-4111-8111-111111111111');
+
+  await user.click(checkbox);
+  expect(screen.getByRole('button', { name: '이름 확인 불가 (포토 1공정) 제거' })).toBeTruthy();
+});

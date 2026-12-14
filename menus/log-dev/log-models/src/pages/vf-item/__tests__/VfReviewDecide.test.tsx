@@ -850,4 +850,29 @@ describe('VF item decisions — review 4 (#3426 part b: generation action slot, 
     expect(drawer().getByText('종료된 차수의 항목은 결정할 수 없습니다.')).toBeVisible();
     expect(drawer().queryByRole('button', { name: '결정 기록' })).toBeNull();
   });
+
+  it.each([
+    ['blank', ''],
+    ['whitespace-only', '   '],
+    ['bare UUID', '99999999-9999-4999-8999-999999999999'],
+  ] as const)('validates %s conflict decider displayName after late conflict re-read', async (_kind, rawName) => {
+    let phase: 'initial' | 'conflict' = 'initial';
+    setup({
+      sessionGeneration: `gen-sweep-${_kind}`,
+      read: params => {
+        const detail = phase === 'initial'
+          ? makeDetail('VF-002')
+          : makeDetail('VF-002', { pending: false, waitingReason: null, decisionVersion: 1, currentDecision: decision('reject', rawName, 1), reason: '먼저 거절함' });
+        return done(makeReview({ rows: [detail], selected: params.itemId ? detail : null }));
+      },
+      write: async () => {
+        phase = 'conflict';
+        return invalidWrite('expectedVersion', 'supersedes_mismatch');
+      },
+    });
+    fillAndSave('확인', '내 확인 사유');
+    await waitFor(() => expect(drawer().getByText(/다른 사용자가 먼저 ‘거절’로 결정했습니다\./)).toBeVisible());
+    expect(drawer().getByText(/최신 결정 거절 · 이름 확인 불가/)).toBeVisible();
+    expect(drawer().queryByText(/99999999-9999-4999-8999-999999999999/)).toBeNull();
+  });
 });

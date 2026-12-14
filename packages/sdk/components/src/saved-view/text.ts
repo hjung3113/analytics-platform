@@ -67,6 +67,7 @@ const WORD_KEYS = {
   retry: 'svRetry',
   remove: 'svRemove',
   private: 'svPrivate',
+  personNameUnavailable: 'personNameUnavailable',
 } as const satisfies Record<string, keyof typeof COMPONENTS_MESSAGES>;
 export type WordKey = keyof typeof WORD_KEYS;
 /** Share-target and group dialog copy for components that take `lang` as a prop. */

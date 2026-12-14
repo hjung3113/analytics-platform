@@ -79,3 +79,51 @@ it('opens the real create form, searches names and submits the chosen id', async
     restoreGeometry();
   }
 });
+
+it.each([
+  ['blank', ''],
+  ['whitespace-only', '   '],
+  ['bare UUID', '99999999-9999-4999-8999-999999999999'],
+] as const)('omits invalid %s user.name from owner candidates and validates owner on the review step after late search', async (_kind, rawName) => {
+  const restoreGeometry = stubCompactTableGeometry(900);
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  let resolveSearch: ((list: Array<{ userId: string; displayName: string; affiliation: string }>) => void) | undefined;
+  const savedViews = {
+    ...createFakeSavedViewStore(),
+    searchPeople: () => new Promise<Array<{ userId: string; displayName: string; affiliation: string }>>(resolve => { resolveSearch = resolve; }),
+  };
+  const session = testSession(['platform:view', PROJECT_MANAGE], { user: { id: 'engineer', name: rawName } });
+  const adapter = testAdapter({
+    session: () => session,
+    menuQuery: async query => ({
+      outcome: 'ok', data: query.endpoint === 'logLifecycle.models' ? { rows: [model], total: 1 } : null,
+      assessments: [], trust: null, correlationId: 'fixture',
+    }) as ApiResponse<never>,
+  });
+  window.history.replaceState(null, '', '/logDev/log-models?v=1');
+  try {
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={savedViews}><DetailPanelSlotProvider>
+      <LifecyclePage params={{}} /><DetailHost />
+    </DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '개발 건 만들기' }));
+    const field = await screen.findByRole('combobox', { name: '담당자' });
+    expect(field).not.toHaveAccessibleDescription('99999999-9999-4999-8999-999999999999');
+    fireEvent.click(field);
+    expect(screen.queryByRole('option')).toBeNull();
+    const input = screen.getByRole('textbox', { name: '담당자' });
+    fireEvent.change(input, { target: { value: '검색' } });
+    await waitFor(() => expect(resolveSearch).toBeDefined());
+    resolveSearch!([{ userId: 'u-bad-owner', displayName: rawName, affiliation: '공정팀' }]);
+    const option = await screen.findByRole('option', { name: /이름 확인 불가/ });
+    fireEvent.click(option);
+    fireEvent.click(screen.getByRole('button', { name: '다음' }));
+    fireEvent.click(screen.getByRole('button', { name: '로그 없이 등록' }));
+    const ownerDt = await screen.findByText('담당', { selector: 'dt' });
+    expect(ownerDt.nextElementSibling?.textContent).toBe('이름 확인 불가');
+    expect(ownerDt.nextElementSibling?.textContent).not.toContain('99999999-9999-4999-8999-999999999999');
+  } finally {
+    cleanup();
+    restoreGeometry();
+  }
+});

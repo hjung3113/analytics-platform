@@ -5,7 +5,7 @@ import {
 } from '../../../../lib/copy/task-requests';
 import type { TaskDto } from '@ap/feature-shared';
 import { InternalTaskBadge, UnassignedBadge } from '../../../../ui/index';
-import { Button, ObjectRow, PanelSectionTitle } from '@ap/ui';
+import { Button, ObjectRow, PanelSectionTitle, personFallbackLabel } from '@ap/ui';
 import { Check, FileSearch, Link2, XCircle } from 'lucide-react';
 import * as React from 'react';
 
@@ -186,7 +186,12 @@ export function TaskRequestDecisionSection({
                     {dot()}
                     <span>
                       {task.assignee_actor_id ? (
-                        (names.actorsById[task.assignee_actor_id]?.display_name ?? '담당자 지정됨')
+                        personFallbackLabel({
+                          id: task.assignee_actor_id,
+                          displayName: names.actorsById[task.assignee_actor_id]?.display_name,
+                          email: names.actorsById[task.assignee_actor_id]?.email,
+                          pending: names.actorsPending,
+                        })
                       ) : (
                         <UnassignedBadge />
                       )}

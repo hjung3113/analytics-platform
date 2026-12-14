@@ -1,5 +1,5 @@
 import { OutcomeView, personLabel, StatusChangeControl, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
-import { isUuid, type PeopleSearch } from '@ap/contracts';
+import { isUuid, personFallbackLabel, type PeopleSearch } from '@ap/contracts';
 import { useActorLabels, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -61,7 +61,7 @@ function AssigneeField({ fields, required, issue, actorId }: AssigneeProps) {
   const label = useActorLabels(current ? [current] : []);
   const self = t('personSelf');
   // The viewer as the current assignee reads «나 · <name>», so the choice matches the 담당 row's name.
-  const selfName = current === actorId ? names.get(actorId) : undefined;
+  const selfName = current === actorId ? personFallbackLabel({ id: actorId, displayName: names.get(actorId), unavailableText: '' }) : undefined;
   const choices: ComboboxOption[] = [{ value: actorId, label: current === actorId ? tx(issueText.currentAssignee(selfName ? `${self} · ${selfName}` : self)) : self }];
   if (current && current !== actorId) choices.push({ value: current, label: tx(issueText.currentAssignee(label(current))) });
   // The search hook needs a search to call, so the searching field is its own component (mounted only when there is one).

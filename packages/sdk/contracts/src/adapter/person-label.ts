@@ -19,12 +19,7 @@ export function personLoginId(email: string | null | undefined): string | undefi
 
 function readableDisplayName(value: string | null | undefined, id?: string | null): string | undefined {
   const text = value?.trim();
-  if (!text || isUuid(text)) return undefined;
-  const key = id?.trim();
-  if (key) {
-    const echoesId = isUuid(key) ? text.toLowerCase() === key.toLowerCase() : text === key;
-    if (echoesId) return undefined;
-  }
+  if (!text || isUuid(text) || text === id?.trim()) return undefined;
   return text;
 }
 

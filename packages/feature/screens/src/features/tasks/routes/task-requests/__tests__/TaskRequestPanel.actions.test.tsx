@@ -30,7 +30,6 @@ vi.mock('../useTaskRequestConvertedTaskLink', () => ({
 }));
 
 import { TASK_REQUEST_STATUS_LABELS as STATUS_LABELS } from '../../../../../lib/copy/enum-labels';
-import { GLOSSARY } from '../../../../../lib/copy/glossary';
 import { TASK_REQUEST_NEXT_COPY } from '../../../../../lib/copy/task-requests';
 import { TaskRequestPanel } from '../../../../../test/host-adapters/features/tasks/routes/task-requests/TaskRequestPanel';
 
@@ -157,7 +156,7 @@ describe('TaskRequestPanel next actions', () => {
     expect(header).toBeInTheDocument();
     expect(within(header as HTMLElement).getByText('Task 요청')).toBeInTheDocument();
     expect(within(header as HTMLElement).getByText('REQ-42')).toBeInTheDocument();
-    expect(screen.getAllByText(GLOSSARY.unknownUser)).toHaveLength(2);
+    expect(screen.getAllByText('이름 확인 불가')).toHaveLength(2);
     expect(screen.getByText('검토자 없음')).toBeInTheDocument();
   });
 
@@ -570,7 +569,7 @@ describe('TaskRequestPanel slot title', () => {
     expect(
       await screen.findByRole('heading', { name: request.requested_outcome }),
     ).toBeInTheDocument();
-    expect(screen.getAllByText(GLOSSARY.unknownUser)).toHaveLength(2);
+    expect(screen.getAllByText('이름 확인 불가')).toHaveLength(2);
   });
 
   it('the slot body (titleInHeader) omits the title and keeps the badges row', async () => {
@@ -578,7 +577,7 @@ describe('TaskRequestPanel slot title', () => {
 
     expect(await screen.findByText(STATUS_LABELS[request.status])).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: request.requested_outcome })).toBeNull();
-    expect(screen.getAllByText(GLOSSARY.unknownUser)).toHaveLength(2);
+    expect(screen.getAllByText('이름 확인 불가')).toHaveLength(2);
   });
 });
 
