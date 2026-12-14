@@ -37,6 +37,7 @@ export interface PlatformAuditRow {
   actor: string;
   actorLabel?: string;
   actorDisambiguation?: string;
+  actorIsTarget?: true;
   personTarget?: { displayName: string; disambiguation?: string };
   actorType: string;
   eventType: string;
@@ -217,7 +218,10 @@ async function labelAuditPeople(
     }
     if (row.subjectType === 'actor') {
       const target = people.get(row.subjectId);
-      if (target) row.personTarget = target;
+      if (target) {
+        row.personTarget = target;
+        if (id === row.subjectId) row.actorIsTarget = true;
+      }
     }
   }
 }

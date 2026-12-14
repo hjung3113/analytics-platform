@@ -1169,6 +1169,27 @@ describe('approval review', () => {
     },
   );
 
+  it('keeps the owner and requester on the legacy response when the group editor can opt into presentation', async () => {
+    const displayName = 'old@example.test';
+    const legacy = { userId: 'u9', displayName, affiliation: '' };
+    const listGroups = vi.fn<SavedViewStore['listGroups']>(async options => [{
+      group: { id: 'g1', kind: 'custom', name: '야간조', memberCount: 1 },
+      members: [options?.personPresentation ? { ...legacy, personDisplayName: 'Na', disambiguation: 'Na@first.test' } : legacy],
+      capabilities: { canView: true, canEditMembers: true, canRename: true, canDelete: true },
+    }]);
+    const { user, waiting, open } = setup({ listGroups, lookupPeople: async () => [] });
+    await user.click(selector());
+    const selectorRow = (await screen.findByRole('button', row(waiting.name))).closest('li')!;
+    expect(within(selectorRow).getByText(displayName)).toBeVisible();
+    await user.keyboard('{Escape}');
+    await open();
+    const review = within(screen.getByRole('complementary', { name: '승인 검토' }));
+    expect(review.getByText(displayName)).toBeVisible();
+    expect(review.queryByText('Na')).toBeNull();
+    expect(review.queryByText('Na@first.test')).toBeNull();
+    expect(listGroups.mock.calls).toEqual([[]]);
+  });
+
   it('drops stale group member names when a subsequent listGroups read fails', async () => {
     let calls = 0;
     const listGroups = vi.fn(async () => {

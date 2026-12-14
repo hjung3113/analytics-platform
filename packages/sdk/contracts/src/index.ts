@@ -37,7 +37,7 @@ export type {
 } from './adapter/service-ports.js';
 export { clientCorrelationId } from './adapter/correlation.js';
 export { isUuid, randomUuidV4, shortId, shortUuidsIn } from './adapter/uuid.js';
-export { disambiguateLabels, disambiguatePersonLabels, personFallbackLabel, personLabel, personLabelAlternate, personLoginId, preferDistinctLabels, samePersonLoginId, type PersonLabelOption } from './adapter/person-label.js';
+export { disambiguateLabels, disambiguatePersonLabels, labelComparisonKey, personChoice, personFallbackLabel, personLabel, personLabelAlternate, personLoginId, preferDistinctLabels, samePersonLoginId, type PersonLabelOption } from './adapter/person-label.js';
 export * from './adapter/audit.js';
 export * from './adapter/audit-order.js';
 export * from './links/platform-inbound-link.js';

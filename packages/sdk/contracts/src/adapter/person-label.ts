@@ -6,7 +6,7 @@ const PERSON_NAME_PENDING = '…';
 const LABEL_SEPARATOR = ' · ';
 const COLLIDED = Symbol('collided');
 
-function labelComparisonKey(text: string): string {
+export function labelComparisonKey(text: string): string {
   return text.normalize('NFC').replace(/\s+/g, ' ').trim();
 }
 
@@ -326,7 +326,7 @@ export function disambiguatePersonLabels(
   return disambiguateLabels(labelEntries);
 }
 
-function personChoice(member: GroupMember) {
+export function personChoice(member: GroupMember) {
   const name = personFallbackLabel({ id: member.userId, displayName: member.displayName });
   const affiliation = personFallbackLabel({
     id: member.userId,

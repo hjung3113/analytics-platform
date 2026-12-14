@@ -104,7 +104,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const [groupTick, setGroupTick] = useState(0);
   const [requests, setRequests] = useState<Record<string, ApprovalRequestInfo>>({});
   const [draftAsk, setDraftAsk] = useState<((go: boolean) => void) | null>(null);
-  const searchPeople = useCallback((q: string, signal: AbortSignal): Promise<readonly GroupMember[]> => store.searchPeople(q, signal), [store]);
+  const searchPeople = useCallback((q: string, signal: AbortSignal): Promise<readonly GroupMember[]> => store.searchPeople(q, signal, { personPresentation: true }), [store]);
 
   const reasons = views.saveBlocked.map(reason => {
     const text = typeof reason === 'string' ? reason : tx(reason);
@@ -142,7 +142,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   useEffect(() => {
     let live = true;
     setGroups(previous => ({ ...previous, status: 'loading' }));
-    store.listGroups().then(entries => { if (live) setGroups({ status: 'ready', entries }); }, () => { if (live) setGroups(previous => ({ ...previous, status: 'error' })); });
+    const request = shareOpen ? store.listGroups({ personPresentation: true }) : store.listGroups();
+    request.then(entries => { if (live) setGroups({ status: 'ready', entries }); }, () => { if (live) setGroups(previous => ({ ...previous, status: 'error' })); });
     return () => { live = false; };
   }, [shareOpen, store, groupTick]);
 
@@ -505,8 +506,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       lang={lang}
       open={shareOpen} onOpenChange={next => { if (!next && dialogAttempt !== null) dispatchSaveShare({ type: 'close-share', attempt: dialogAttempt }); }} value={{ mode: 'groups', people: [], groupIds: [] }}
       groups={{ ...groups, retry: () => setGroupTick(n => n + 1) }} currentUserId={userId} searchPeople={searchPeople}
-      onCreateGroup={views.createGroup}
-      onUpdateGroup={views.updateGroup} onConfirm={draft => confirmShare(dialogAttempt, draft)} confirmError={shareError}
+      onCreateGroup={input => views.createGroup(input, { personPresentation: true })}
+      onUpdateGroup={(id, patch) => views.updateGroup(id, patch, { personPresentation: true })} onConfirm={draft => confirmShare(dialogAttempt, draft)} confirmError={shareError}
       saveBlock={saveBlock}
     />
     <ViewManagement

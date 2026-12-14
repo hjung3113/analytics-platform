@@ -32,12 +32,13 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
   const actor = (): string => context.store.session().user.id;
 
   /** Sends one command with the current CSRF token (reads included). Resolves the guarded value or rejects with a TransportError. */
-  async function post(op: SavedViewOp, fields: Record<string, unknown>, signal?: AbortSignal): Promise<Sent> {
+  async function post(op: SavedViewOp, fields: Record<string, unknown>, signal?: AbortSignal, presentation?: { personPresentation: true }): Promise<Sent> {
     const body = { version: 1, op, ...fields };
     if (!isSavedViewCommand(body)) throw new TransportError(withinCommandBounds(body) ? 'invalid_command' : 'command_too_large', '');
     const canRetryLegacy = op === 'remove' && fields['idempotencyKey'] !== undefined && fields['expectedVersion'] === undefined;
     const reply = await plainCall(context, { method: 'POST', path: SAVED_VIEW_COMMANDS_PATH, body }, {
       csrf: true, signal,
+      ...(presentation && { headers: { 'X-AP-Person-Presentation': '1' } }),
       ...(canRetryLegacy ? { commandSchemaRejectionMessage: 'invalid saved view command' } : {}),
     });
     if (!responseGuards[op](reply.value)) throw new TransportError('invalid_response', reply.correlationId);
@@ -59,22 +60,22 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
   }
 
   /** Reads reject a sanitized TransportError; a request for another actor's key never leaves the browser, nor any request after confirmed loss. */
-  async function read<T>(key: Pick<SavedViewKey, 'userId'> | null, op: SavedViewOp, fields: Record<string, unknown>, empty: T, signal?: AbortSignal): Promise<T> {
+  async function read<T>(key: Pick<SavedViewKey, 'userId'> | null, op: SavedViewOp, fields: Record<string, unknown>, empty: T, signal?: AbortSignal, presentation?: { personPresentation: true }): Promise<T> {
     if (key && key.userId !== actor()) return empty;
     const generation = commandGeneration(context);
-    const outcome = await settle(post(op, fields, signal));
+    const outcome = await settle(post(op, fields, signal, presentation));
     return sameSession(generation, outcome) as T;
   }
 
   /** Mutations never reject. 422 (the server refused the body) is `invalid`; every other failure leaves the effect unknown: `unavailable`. */
-  async function write<T>(op: SavedViewOp, fields: Record<string, unknown>, key: SavedViewKey | null = null): Promise<Result<T>> {
+  async function write<T>(op: SavedViewOp, fields: Record<string, unknown>, key: SavedViewKey | null = null, presentation?: { personPresentation: true }): Promise<Result<T>> {
     if (key && key.userId !== actor()) return { ok: false, reason: 'forbidden' };
     const generation = context.store.generation();
     if (generation === null) return unavailable;
     try {
       const body = op === 'remove' && fields['idempotencyKey'] === undefined
         ? { ...fields, idempotencyKey: randomUuidV4() } : fields;
-      let outcome = await settle(post(op, body));
+      let outcome = await settle(post(op, body, undefined, presentation));
       // The previous strict v1 route rejects the extra key before executing the command.
       if (!outcome.ok && outcome.error instanceof TransportError && outcome.error.code === 'command_schema_rejected'
         && context.store.generation() === generation) {
@@ -107,10 +108,10 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
     decide: (id, decision, note, opts) => write('decide', { id, decision, ...(note === undefined ? {} : { note }), expectedVersion: opts.expectedVersion }),
     revoke: (id, opts) => write('revoke', { id, expectedVersion: opts.expectedVersion }),
     listApprovalRequests: (key) => read(key, 'listApprovalRequests', { key: wireKey(key) }, []),
-    listGroups: () => read(null, 'listGroups', {}, []),
-    createGroup: (input) => write('createGroup', { name: input.name, memberIds: input.memberIds }),
-    updateGroup: (id, patch) => write('updateGroup', { id, patch }),
-    searchPeople: (query, signal) => read<readonly GroupMember[]>(null, 'searchPeople', { query }, [], signal),
+    listGroups: options => read(null, 'listGroups', {}, [], undefined, options),
+    createGroup: (input, options) => write('createGroup', { name: input.name, memberIds: input.memberIds }, null, options),
+    updateGroup: (id, patch, options) => write('updateGroup', { id, patch }, null, options),
+    searchPeople: (query, signal, options) => read<readonly GroupMember[]>(null, 'searchPeople', { query }, [], signal, options),
   };
 
   const importLocal: ImportLocal = (command) => write<SavedViewImportOutcome>('importLocal', { importToken: command.importToken, rows: command.rows, defaults: command.defaults });

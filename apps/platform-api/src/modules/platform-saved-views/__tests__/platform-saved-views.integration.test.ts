@@ -83,7 +83,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     return { id, cookie, csrf: boot.json<{ csrfToken: string }>().csrfToken, name: displayName };
   }
 
-  const send = (a: Acct, url: string, payload: unknown, csrf = a.csrf) =>
+  const send = (a: Acct, url: string, payload: unknown, csrf = a.csrf, headers: Record<string, string> = {}) =>
     app.inject({
       method: 'POST',
       url,
@@ -91,13 +91,14 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
         cookie: `${SESSION_COOKIE_NAME}=${a.cookie}`,
         'x-csrf-token': csrf,
         'content-type': 'application/json',
+        ...headers,
       },
       payload: JSON.stringify(payload),
     });
 
   /** One command; asserts 200 + no-store and that the response is accepted by the shared schema for that op. */
-  async function call(a: Acct, op: Op, fields: Record<string, unknown> = {}): Promise<Any> {
-    const res = await send(a, URL, { version: 1, op, ...fields });
+  async function call(a: Acct, op: Op, fields: Record<string, unknown> = {}, headers?: Record<string, string>): Promise<Any> {
+    const res = await send(a, URL, { version: 1, op, ...fields }, a.csrf, headers);
     expect(res.statusCode, res.body).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
     const body = res.json();
@@ -1493,6 +1494,8 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
   });
 
   describe('authorized person display', () => {
+    const presentation = { 'x-ap-person-presentation': '1' };
+    const projected = (a: Acct, op: Op, fields: Record<string, unknown> = {}) => call(a, op, fields, presentation);
     let sequence = 0;
     async function person(displayName: string, email: string, workspaceId = WORKSPACE_ID, actorType: 'internal_member' | 'system' = 'internal_member') {
       const { id } = await insertActorRow(dbHandle, {
@@ -1504,27 +1507,36 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     }
 
     async function group(memberIds: string[]) {
-      const created = await call(alice, 'createGroup', { name: `${PREFIX} Identity`, memberIds });
+      const created = await projected(alice, 'createGroup', { name: `${PREFIX} Identity`, memberIds });
       expect(created.ok).toBe(true);
       return created.value;
     }
 
     it.each([
       ['projects a login ID for same-workspace internal name collisions', ['iris@example.test', 'reed@example.test', 'unconfirmed-collision'], ['iris', 'reed', undefined]],
-      ['uses confirmed addresses when case-insensitive login IDs also collide', ['Fern@example.test', 'fern@other.test'], ['Fern@example.test', 'fern@other.test']],
-    ] as const)('%s', async (title, emails, values) => {
-      const name = `${PREFIX} ${title}`;
+      ['uses confirmed addresses when stale stored names project to the same login ID', ['Fern@example.test', 'Fern@other.test'], ['Fern@example.test', 'Fern@other.test']],
+    ] as const)('%s', async (_title, emails, values) => {
+      const name = emails.length === 2 ? 'stale-identity@example.test' : `${PREFIX} people with colliding names`;
+      const projectedName = emails.length === 2 ? 'Fern' : name;
       const ids: string[] = [];
       for (const email of emails) ids.push(await person(name, email));
       const created = await group([...ids, bob.id]);
-      const listed = (await call(bob, 'listGroups')).find((entry: Any) => entry.group.id === created.group.id);
-      const updated = await call(alice, 'updateGroup', { id: created.group.id, patch: { name: `${name} updated`.slice(0, 80) } });
-      const results = await call(alice, 'searchPeople', { query: ids[0] });
-      const named = await call(alice, 'searchPeople', { query: name });
-      for (const rows of [created.members, listed.members, updated.value.members, named]) {
+      const listed = (await projected(bob, 'listGroups')).find((entry: Any) => entry.group.id === created.group.id);
+      const editable = (await projected(alice, 'listGroups')).find((entry: Any) => entry.group.id === created.group.id);
+      for (const id of ids) {
+        expect(listed.members.find((row: Any) => row.userId === id)).toEqual({ userId: id, displayName: name, affiliation: '' });
+      }
+      const legacyGroups = await call(alice, 'listGroups');
+      expect(legacyGroups.find((entry: Any) => entry.group.id === created.group.id).members.find((row: Any) => row.userId === ids[0]))
+        .toEqual({ userId: ids[0], displayName: name, affiliation: '' });
+      expect((await call(alice, 'searchPeople', { query: ids[0] }))[0]).toEqual({ userId: ids[0], displayName: name, affiliation: '' });
+      const updated = await projected(alice, 'updateGroup', { id: created.group.id, patch: { name: `${name} updated`.slice(0, 80) } });
+      const results = await projected(alice, 'searchPeople', { query: ids[0] });
+      const named = await projected(alice, 'searchPeople', { query: name });
+      for (const rows of [created.members, editable.members, updated.value.members, named]) {
         expect(ids.map(id => rows.find((row: Any) => row.userId === id)?.disambiguation)).toEqual(values);
       }
-      expect(results[0]).toMatchObject({ userId: ids[0], disambiguation: values[0] });
+      expect(results[0]).toMatchObject({ userId: ids[0], displayName: projectedName, disambiguation: values[0] });
       expect(listed.capabilities.canEditMembers).toBe(false);
       expect(await call(bob, 'updateGroup', { id: created.group.id, patch: { name: 'Denied' } })).toMatchObject({ reason: 'forbidden' });
       expect(await call(carol, 'updateGroup', { id: created.group.id, patch: { name: 'Denied' } })).toMatchObject({ detail: 'not-found' });
@@ -1541,21 +1553,22 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
       await person(name, 'neighbor@example.test', foreignWorkspaceId);
       await person(name, 'automation@example.test', WORKSPACE_ID, 'system');
       const expected = { userId: id, displayName: name, affiliation: '' };
-      expect(await call(alice, 'searchPeople', { query: name })).toEqual([expected]);
+      expect(await projected(alice, 'searchPeople', { query: name })).toEqual([expected]);
       expect((await group([id])).members).toEqual([expected]);
     });
 
     it.each([
-      ['same@example.test', 'same@example.test', 'same'],
+      ['\t\u00a0same@example.test\n', 'same@example.test', 'same'],
       ['old@example.test', 'current@example.test', 'current'],
-      ['', 'blank@example.test', 'blank'],
-      ['unknown@example.test', 'unconfirmed-unknown', 'unknown@example.test'],
+      [' \t\n\u00a0', 'blank@example.test', 'blank'],
+      ['\tunknown@example.test\n', 'unconfirmed-unknown', '\tunknown@example.test\n'],
       ['', '', ''],
     ])('projects a confirmed login once or keeps the stored name without a confirmed address (%j, %j)', async (name, email, displayName) => {
       const id = await person(name, email);
-      for (const rows of [(await group([id])).members, await call(alice, 'searchPeople', { query: id })]) {
-        expect(rows).toEqual([{ userId: id, displayName, affiliation: '' }]);
-      }
+      expect(await projected(alice, 'searchPeople', { query: id })).toEqual([{ userId: id, displayName, affiliation: '' }]);
+      expect((await group([id])).members).toEqual([{
+        userId: id, displayName: name, affiliation: '', ...(name !== displayName && { personDisplayName: displayName }),
+      }]);
       expect((await q('select display_name from core.actors where id = $1', [id])).rows).toEqual([{ display_name: name }]);
     });
 
@@ -1564,11 +1577,11 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
       const ids: string[] = [];
       for (let index = 0; index < 12; index++) ids.push(await person(name, `measure-${index}@example.test`));
       await group(ids.slice(0, 1));
-      const small = await measureQueries('group list (one measured member)', () => call(alice, 'listGroups'));
+      const small = await measureQueries('group list (one measured member)', () => projected(alice, 'listGroups'));
       await group(ids);
-      const large = await measureQueries('group list (13 measured memberships)', () => call(alice, 'listGroups'));
+      const large = await measureQueries('group list (13 measured memberships)', () => projected(alice, 'listGroups'));
       expect(large).toBe(small);
-      await measureQueries('search (12 collision peers)', () => call(alice, 'searchPeople', { query: name }));
+      await measureQueries('search (12 collision peers)', () => projected(alice, 'searchPeople', { query: name }));
     });
   });
 
@@ -1609,7 +1622,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
       });
 
       it('distinguishes same-named members by department in search and excludes other workspaces and system actors', async () => {
-        const found = await call(alice, 'searchPeople', { query: displayName });
+        const found = await call(alice, 'searchPeople', { query: displayName }, { 'x-ap-person-presentation': '1' });
         expect(found).toEqual(expect.arrayContaining(members.map(member => ({
           ...member, disambiguation: expect.stringMatching(/-directory-\d$/),
         }))));
@@ -1631,7 +1644,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
           memberIds: members.map((member) => member.userId),
         });
         expect(created.ok).toBe(true);
-        const groups = await call(alice, 'listGroups');
+        const groups = await call(alice, 'listGroups', {}, { 'x-ap-person-presentation': '1' });
         const listed = defined(
           groups.find((entry: Any) => entry.group.id === created.value.group.id),
           'directory group',
@@ -1640,6 +1653,13 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
           ...member, disambiguation: expect.stringMatching(/-directory-\d$/),
         }))));
         expect(listed.members).toHaveLength(members.length);
+        expect((await call(alice, 'updateGroup', { id: created.value.group.id, patch: { addMembers: [bob.id] } })).ok).toBe(true);
+        const readOnly = (await call(bob, 'listGroups', {}, { 'x-ap-person-presentation': '1' }))
+          .find((entry: Any) => entry.group.id === created.value.group.id);
+        expect(readOnly.capabilities.canEditMembers).toBe(false);
+        for (const member of members) {
+          expect(readOnly.members.find((row: Any) => row.userId === member.userId)).toEqual(member);
+        }
       });
     });
 

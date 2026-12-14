@@ -99,6 +99,8 @@ export type GroupMember = {
   affiliation: string;
   /** Search and group responses only. A confirmed login ID or full address for an internal namesake. */
   disambiguation?: string;
+  /** Editable group responses only. The member editor may use this in place of the directory display name. */
+  personDisplayName?: string;
 };
 
 /** Per-object actions the store computes; the UI is built from these, never from a single role. */
@@ -137,6 +139,8 @@ export type ExpectedVersion = { expectedVersion: number };
 export type SavedViewDeletionReceipt = { id: string; version: number };
 export type SavedViewRestoreReceipt = SavedViewDeletionReceipt & { notRestored: number };
 
+type PersonPresentationOptions = { personPresentation: true };
+
 /** Async port injected into the provider like QueryHistoryStore (not a server adapter). */
 export type SavedViewStore = {
   list(key: SavedViewKey): Promise<readonly SavedViewListItem[]>;
@@ -160,10 +164,10 @@ export type SavedViewStore = {
   revoke(id: string, opts: ExpectedVersion): Promise<Result<SavedViewEntry>>;
   /** Applications of this key's views, only for their requester or someone who can approve or revoke them. */
   listApprovalRequests(key: SavedViewKey): Promise<readonly ApprovalRequestInfo[]>;
-  listGroups(): Promise<readonly ViewGroupEntry[]>;
-  createGroup(input: { name: string; memberIds: string[] }): Promise<Result<ViewGroupEntry>>;
-  updateGroup(id: string, patch: { name?: string; addMembers?: string[]; removeMembers?: string[] }): Promise<Result<ViewGroupEntry>>;
-  searchPeople(query: string, signal: AbortSignal): Promise<readonly GroupMember[]>;
+  listGroups(options?: PersonPresentationOptions): Promise<readonly ViewGroupEntry[]>;
+  createGroup(input: { name: string; memberIds: string[] }, options?: PersonPresentationOptions): Promise<Result<ViewGroupEntry>>;
+  updateGroup(id: string, patch: { name?: string; addMembers?: string[]; removeMembers?: string[] }, options?: PersonPresentationOptions): Promise<Result<ViewGroupEntry>>;
+  searchPeople(query: string, signal: AbortSignal, options?: PersonPresentationOptions): Promise<readonly GroupMember[]>;
 };
 
 /** People search by free text, in the shape of `SavedViewStore.searchPeople`; the menu platform and the people pickers share it. */

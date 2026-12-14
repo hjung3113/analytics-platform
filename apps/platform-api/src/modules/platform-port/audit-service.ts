@@ -32,6 +32,7 @@ export interface PlatformAuditEvent {
   actor: string;
   actorLabel?: string;
   actorDisambiguation?: string;
+  actorIsTarget?: true;
   action: PlatformAuditAction;
   source: 'user' | 'system';
   target: { type: string; id: string; scopeId: null; label?: string; disambiguation?: string };
@@ -66,6 +67,7 @@ export function toAuditEvent(row: PlatformAuditRow, targetLabel?: string): Platf
     at: row.at,
     actor: row.actor,
     ...(row.actorLabel !== undefined && { actorLabel: row.actorLabel }),
+    ...(row.actorIsTarget && { actorIsTarget: row.actorIsTarget }),
     ...(row.actorDisambiguation !== undefined && { actorDisambiguation: row.actorDisambiguation }),
     action: AUDIT_ACTION_BY_EVENT_TYPE[row.eventType as keyof typeof AUDIT_ACTION_BY_EVENT_TYPE],
     source: row.actorType === 'system' ? 'system' : 'user',

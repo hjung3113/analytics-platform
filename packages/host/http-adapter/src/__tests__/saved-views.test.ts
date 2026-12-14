@@ -388,6 +388,21 @@ describe('HTTP saved-view store (#1105)', () => {
     expect(sent()).toHaveLength(0);
   });
 
+  it('negotiates presentation in a header while retaining the old command body and accepting an old server reply', async () => {
+    const legacy = { userId: 'u2', displayName: 'old@example.test', affiliation: 'Ops' };
+    const projected = { ...legacy, displayName: 'new', disambiguation: 'new@first.test' };
+    let supportsPresentation = true;
+    const { store, sent } = await open(call => json(
+      supportsPresentation && new Headers(call.headers).get('X-AP-Person-Presentation') === '1' ? [projected] : [legacy],
+    ));
+    const signal = new AbortController().signal;
+    expect(await store.searchPeople('u2', signal)).toEqual([legacy]);
+    expect(await store.searchPeople('u2', signal, { personPresentation: true })).toEqual([projected]);
+    supportsPresentation = false;
+    expect(await store.searchPeople('u2', signal, { personPresentation: true })).toEqual([legacy]);
+    expect(sent().map(call => call.body)).toEqual(Array.from({ length: 3 }, () => ({ version: 1, op: 'searchPeople', query: 'u2' })));
+  });
+
   it('aborts searchPeople with the Kernel signal as an AbortError', async () => {
     const { store } = await open();
     const controller = new AbortController();

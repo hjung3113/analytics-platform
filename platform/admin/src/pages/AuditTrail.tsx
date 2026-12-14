@@ -1,7 +1,7 @@
 import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform, useQueryContext, type Lang } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, createContext, useContext } from 'react';
-import { isAnswered, isUuid, personFallbackLabel, personLabelAlternate, preferDistinctLabels, serializeGlobal, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
+import { isAnswered, isUuid, labelComparisonKey, personFallbackLabel, personLabelAlternate, preferDistinctLabels, serializeGlobal, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
 import { Minus, ArrowRight, PanelRight } from 'lucide-react';
 import { DetailDrawer, useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, type TableCell, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
 import { Button, Popover, PopoverContent, PopoverTrigger, StatusBadge } from '@ap/ui';
@@ -16,7 +16,7 @@ const NO_FILTERS: ColumnFilter[] = [];
 type AuditRow = AuditEvent & { targetDisplayId: string; actorDisplayLabel?: string; targetDisplayLabel?: string };
 
 function actorLabel(row: AuditEvent, unavailableText: string): string {
-  return personFallbackLabel({ id: row.actor, displayName: row.actorLabel, unavailableText });
+  return personFallbackLabel({ displayName: row.actorLabel, unavailableText });
 }
 
 function targetLabel(row: AuditRow, unavailableText: string): string {
@@ -89,7 +89,7 @@ function displayChoices(choices: readonly LabelChoice[], unavailableText: string
   const options = unique.flatMap(({ value, label, context, person, unnamed }) => {
     const alternate = preferred.get(value);
     if (alternate && alternate !== label) return [{ value, label: alternate }];
-    const sameName = unique.filter(choice => choice.label === label);
+    const sameName = unique.filter(choice => labelComparisonKey(choice.label) === labelComparisonKey(label));
     if (sameName.length === 1) return [{ value, label }];
     if (unnamed) return [{ value, label, detail: value }];
     const distinctContext = context && sameName.filter(choice => choice.context === context).length === 1;
@@ -199,7 +199,7 @@ function AuditChangesDrawer({ row, lang, timeZone, fullPageHref, returnFocusRef,
   const actorName = row.actorDisplayLabel ?? actorLabel(row, m('auditTrailUnknownActor'));
   return <DetailDrawer
     identity={row.id}
-    title={row.target.type === 'actor' && row.target.id !== row.actor ? <span title={row.target.id}>{targetName}</span> : targetName}
+    title={row.target.type === 'actor' ? <span title={row.target.id}>{targetName}</span> : targetName}
     subtitle={formatListTime(row.at, { timeZone })}
     fullPageHref={fullPageHref}
     copyPage={null}
@@ -335,7 +335,7 @@ function AuditTrailView() {
   const targetType = selectedType?.op === 'equals' ? selectedType.value : undefined;
   const columns = useMemo<PlatformColumn<AuditRow>[]>(() => [
     { ...filterColumnProps('at'), size: 160, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
-    { ...filterColumnProps('actor'), size: 110, isCellEmpty: row => !actorLabel(row, ''),
+    { ...filterColumnProps('actor'), size: 170, isCellEmpty: row => !actorLabel(row, ''),
       filterChoices: rows => ({
         ...displayChoices(rows.map(row => actorChoice(row, lang)), m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
         ...appliedLabels(verified?.actors),
@@ -396,7 +396,7 @@ function AuditTrailView() {
                 if (signal.aborted) return;
                 // Keep exact labels through the pending read and revalidate against the settled projection.
                 const actors = rows.map(row => actorChoice(row, lang));
-                const targets = rows.filter(row => row.target.type === query.type).map(targetChoice);
+                const targets = query.type === 'actor' ? rows.filter(row => row.target.type === 'actor').map(targetChoice) : [];
                 setLabels(current => {
                   const previous = current?.scope === labelScope ? current : null;
                   return {
@@ -424,8 +424,20 @@ function AuditTrailView() {
               const actorNames = personLabels(items.map(row => actorChoice(row, lang)));
               const targetNames = personLabels(items.map(targetChoice));
               const rows = items.map(item => {
-                const actorDisplayLabel = actorNames.get(item.actor);
-                const targetDisplayLabel = item.target.type === 'actor' ? targetNames.get(item.target.id) : undefined;
+                const actor = actorChoice(item, lang);
+                const target = targetChoice(item);
+                let actorDisplayLabel = actorNames.get(item.actor);
+                let targetDisplayLabel = target.person ? targetNames.get(item.target.id) : undefined;
+                if (item.actorIsTarget) {
+                  const shared = actorDisplayLabel !== actor.label ? actorDisplayLabel : targetDisplayLabel;
+                  actorDisplayLabel = targetDisplayLabel = shared ?? actorDisplayLabel;
+                } else if (actorDisplayLabel && targetDisplayLabel && labelComparisonKey(actorDisplayLabel) === labelComparisonKey(targetDisplayLabel)) {
+                  // The actor key and target ID are in separate domains, even when their strings match.
+                  [actorDisplayLabel, targetDisplayLabel] = preferDistinctLabels([
+                    { id: 'actor', text: actorDisplayLabel, alternate: personLabelAlternate(actorDisplayLabel, '', actor.disambiguation)?.text },
+                    { id: 'target', text: targetDisplayLabel, alternate: personLabelAlternate(targetDisplayLabel, '', target.disambiguation)?.text },
+                  ]);
+                }
                 return {
                   ...item,
                   targetDisplayId: displayIds.get(item.target.id) ?? shortId(item.target.id),

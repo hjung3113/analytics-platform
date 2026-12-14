@@ -4,6 +4,7 @@ import { instantEpochMs, type ApiResponse, type AuditEvent, type AuditTrailPage,
 import { House } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../index';
 import AuditTrail from './AuditTrail';
 
@@ -38,10 +39,17 @@ const TO = '2026-09-26T03:00:00.000Z';
 
 type FixtureOptions = {
   filterWindow?: boolean;
+  withDrawer?: true;
   scopes?: typeof session.scopes;
   readExactActor?: (actor: string, signal?: AbortSignal) => Promise<AuditEvent[] | null>;
   readExactTarget?: (targetId: string, signal?: AbortSignal) => Promise<AuditEvent[] | null>;
 };
+
+function usableAuditGrid() {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.getAttribute('role') === 'row' ? 32 : 420;
+  });
+}
 
 function holdActorRead() {
   let resolve!: (rows: AuditEvent[] | null) => void;
@@ -85,10 +93,16 @@ function fixture(items: AuditEvent[] = [], options?: FixtureOptions) {
   } };
 }
 
+function AuditDrawerHost() {
+  const slot = useDetailPanelSlotHost();
+  return <aside ref={slot.ref} />;
+}
+
 function renderAudit(path: string, items: AuditEvent[] = [], options?: FixtureOptions) {
   window.history.replaceState(null, '', path);
   const f = fixture(items, options);
-  render(<I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={f.adapter} registry={registry}><AuditTrail /></PlatformProvider></I18nProvider>);
+  const view = <I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={f.adapter} registry={registry}><AuditTrail /></PlatformProvider></I18nProvider>;
+  render(options?.withDrawer ? <DetailPanelSlotProvider>{view}<AuditDrawerHost /></DetailPanelSlotProvider> : view);
   return f;
 }
 
@@ -310,6 +324,72 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     await act(async () => { read.resolve([selected]); });
     expect(await screen.findByRole('gridcell', { name: '김민서' })).toBeTruthy();
     expect(chip('targetId')?.textContent).toBe('대상 ID 김민서 · minseo.second');
+  });
+
+  it.each(['actor', 'targetId'] as const)('distinguishes two verified people after an exact %s query and preserves the full target trace', async field => {
+    usableAuditGrid();
+    const targetId = actorIds[0]!;
+    const selected: AuditEvent = { ...EVENT, actor: targetId, actorLabel: 'Kim', actorDisambiguation: 'one',
+      target: { type: 'actor', id: targetId, label: 'Kim', disambiguation: 'two', scopeId: null } };
+    const f = renderAudit('/admin/audit?filter=targetType:equals:actor', [selected], {
+      readExactActor: async () => [selected], readExactTarget: async () => [selected], withDrawer: true,
+    });
+    await screen.findByText(/^1건 ·/);
+    if (field === 'actor') await applyText(field, targetId);
+    else {
+      fireEvent.click(screen.getByRole('button', { name: '대상 ID 필터' }));
+      const dialog = await screen.findByRole('dialog', { name: '대상 ID' });
+      fireEvent.change(within(dialog).getByRole('textbox', { name: '정확한 ID' }), { target: { value: targetId } });
+      apply(dialog);
+    }
+    await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ [field]: targetId, includeLabels: true }));
+    expect(await screen.findByRole('gridcell', { name: 'Kim · one' })).toBeTruthy();
+    const target = screen.getByRole('gridcell', { name: 'Kim · two' });
+    fireEvent.doubleClick(target);
+    const drawer = await screen.findByRole('dialog', { name: 'Kim · two' });
+    expect(within(drawer).getByText('Kim · two').getAttribute('title')).toBe(targetId);
+    expect(within(drawer).getByText('Kim · one')).toBeTruthy();
+    expect(within(drawer).getByText(targetId)).toBeTruthy();
+  });
+
+  it('keeps both cells consistent for a verified self-event', async () => {
+    usableAuditGrid();
+    const self: AuditEvent = { ...EVENT, actor: 'opaque-external', actorLabel: 'Kim', actorIsTarget: true, actorDisambiguation: 'one',
+      target: { type: 'actor', id: actorIds[0]!, label: 'Kim', disambiguation: 'one', scopeId: null } };
+    const other: AuditEvent = { ...EVENT, id: 'other-row', actor: 'different-key', actorLabel: 'Kim', actorDisambiguation: 'two' };
+    renderAudit('/admin/audit', [self, other]);
+    expect(await screen.findAllByRole('gridcell', { name: 'Kim · one' })).toHaveLength(2);
+  });
+
+  it('shows an explicitly supplied login equal to the actor key', async () => {
+    usableAuditGrid();
+    renderAudit('/admin/audit', [{ ...EVENT, actor: 'alice', actorLabel: 'alice' }]);
+    expect(await screen.findByRole('gridcell', { name: 'alice' })).toBeTruthy();
+  });
+
+  it('uses exact input for duplicates with equivalent rendered names and no visible discriminator', async () => {
+    renderAudit('/admin/audit', duplicateActors(['user', 'user']).map((row, index) => ({
+      ...row, actorLabel: index ? 'Kim Lee' : 'Kim  Lee',
+    })));
+    await screen.findByText(/^2건 ·/);
+    const filter = await openField('actor');
+    expect(within(filter).getByRole('textbox', { name: '정확한 ID' })).toBeTruthy();
+    expect(within(filter).queryByRole('radio', { name: 'Kim Lee' })).toBeNull();
+  });
+
+  it('keeps the exact ID on a pending non-person target chip', async () => {
+    const row: AuditEvent = { ...EVENT, target: { type: 'finding', id: actorIds[0]!, label: 'Prior finding', scopeId: null } };
+    const read = holdActorRead();
+    const f = renderAudit('/admin/audit?filter=targetType:equals:finding', [row], { readExactTarget: () => read.promise });
+    await screen.findByText(/^1건 ·/);
+    fireEvent.click(screen.getByRole('button', { name: '대상 ID 필터' }));
+    const dialog = await screen.findByRole('dialog', { name: '대상 ID' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '정확한 ID' }), { target: { value: row.target.id } });
+    apply(dialog);
+    await waitFor(() => expect(f.calls.at(-1)?.targetId).toBe(row.target.id));
+    expect(chip('targetId')?.textContent).toBe(`대상 ID ${row.target.id}`);
+    await act(async () => { read.resolve([row]); });
+    expect(chip('targetId')?.textContent).toBe('대상 ID Prior finding');
   });
 
   it('keeps the known actor name on the chip and Add Filter preview while the exact-ID read is pending', async () => {

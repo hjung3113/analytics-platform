@@ -67,7 +67,7 @@ export const platformSavedViewRoutes: FastifyPluginAsync<PlatformSavedViewsOptio
     const parsed = req.body === MALFORMED_BODY ? null : savedViewCommandSchema.safeParse(req.body);
     if (!parsed?.success)
       return sendError(reply, 'validation.malformed_request', 'invalid saved view command');
-    return respond(reply, await service.execute(session, parsed.data));
+    return respond(reply, await service.execute(session, parsed.data, { personPresentation: req.headers['x-ap-person-presentation'] === '1' }));
   });
 
   app.post('/people/lookup', { preHandler: authenticateFirst }, async (req, reply) => {

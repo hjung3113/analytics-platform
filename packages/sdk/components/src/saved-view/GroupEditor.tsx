@@ -4,7 +4,7 @@ import { word } from './text';
 import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
-import { usePersonNotations, toggleMember } from './people';
+import { usePersonNotations, toggleMember, type PersonNotation } from './people';
 import { PersonNotationText, revealFocusedPersonChip } from './PersonNotationText';
 
 export type GroupEditorProps = {
@@ -29,11 +29,17 @@ export type GroupEditorProps = {
 
 /** State resets every time `open` turns true; nothing is kept between openings. */
 export function GroupEditor(props: GroupEditorProps) {
+  return <GroupEditorWithNotations {...props} />;
+}
+
+type EditorProps = GroupEditorProps & { initialNotations?: readonly PersonNotation[] };
+
+export function GroupEditorWithNotations(props: EditorProps) {
   const { open, onOpenChange } = props;
   return <Dialog open={open} onOpenChange={onOpenChange}>{open && <EditorBody {...props} />}</Dialog>;
 }
 
-function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentUserId, searchPeople, onCreate, onUpdate, onDone, onCloseAutoFocus }: GroupEditorProps) {
+function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, initialNotations, currentUserId, searchPeople, onCreate, onUpdate, onDone, onCloseAutoFocus }: EditorProps) {
   const editing = entry !== undefined;
   const readOnlyMembers = editing && !entry.capabilities.canEditMembers;
   const canRename = !editing || entry.capabilities.canRename;
@@ -51,7 +57,7 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
   const isManager = editing ? (entry.group.managerIds ?? []).includes(currentUserId) : true;
   const iAmMember = members.some(member => member.userId === currentUserId);
   const unavailableName = word('personNameUnavailable', lang);
-  const { results, selected, remember } = usePersonNotations(members, search.results, unavailableName);
+  const { results, selected, remember } = usePersonNotations(members, search.results, unavailableName, initialNotations);
 
   const submit = async () => {
     const trimmed = name.trim();

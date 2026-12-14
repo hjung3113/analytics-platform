@@ -806,6 +806,37 @@ describe('people names and the assignee picker (3763i)', () => {
     expect(server.actions[0]).toMatchObject({ action: 'logLifecycle.validationIssueChangeState', input: { toState: 'investigating', assigneeActorId: SAME_B } });
   });
 
+  it('scopes assignee presentation, distinguishes it from fixed choices, and keeps the selected exact ID', async () => {
+    const searchPeople = vi.fn<PeopleSearch>(async (query, _signal, options) => {
+      if (query === 'refresh') return [{ userId: SAME_A, displayName: '새 이름', affiliation: '' }];
+      if (query !== 'names') return [];
+      return options?.personPresentation ? [
+        { userId: SAME_A, displayName: 'Na', affiliation: '', disambiguation: 'Na@first.test' },
+        { userId: SAME_B, displayName: '나', affiliation: '', disambiguation: 'other' },
+        { userId: PICKED, displayName: 'Na', affiliation: '', disambiguation: 'Na@second.test' },
+      ] : [{ userId: SAME_A, displayName: 'old@example.test', affiliation: '' }];
+    });
+    const server = await openAssignee({ assignee: OTHER, people: { [OTHER]: '강민서' }, searchPeople });
+    const listbox = () => within(find('[role="listbox"]'));
+    const search = () => find<HTMLInputElement>('[aria-autocomplete="list"]');
+    click(field('담당'));
+    type(search(), 'names');
+    await waitFor(() => expect(listbox().getByRole('option', { name: 'Na@first.test' })).toBeTruthy());
+    expect(listbox().getByRole('option', { name: '나' })).toBeTruthy();
+    expect(listbox().getByRole('option', { name: '나 · other' })).toBeTruthy();
+    click(listbox().getByRole('option', { name: 'Na@first.test' }));
+    expect(field('담당').textContent).toContain('Na@first.test');
+    click(field('담당'));
+    type(search(), 'refresh');
+    await waitFor(() => expect(listbox().getByRole('option', { name: '새 이름', selected: true })).toBeTruthy());
+    expect(field('담당').textContent).toContain('새 이름');
+    click(listbox().getByRole('option', { name: '새 이름' }));
+    type(field('결정 사유'), '담당 지정');
+    click(stateChangeSubmit('조사 중'));
+    await waitFor(() => expect(server.actions).toHaveLength(1));
+    expect(server.actions[0]).toMatchObject({ input: { assigneeActorId: SAME_A } });
+  });
+
   it('distinguishes two unnamed searched people in the assignee combobox and submits the chosen id, while one alone shows no id', async () => {
     const searchPeople = vi.fn<PeopleSearch>(async query => query === '단독'
       ? [{ userId: SAME_A, displayName: '김민수', affiliation: '식각팀' }]

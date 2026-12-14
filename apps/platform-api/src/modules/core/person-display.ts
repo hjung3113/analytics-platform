@@ -13,7 +13,8 @@ export function loginComparisonKey(email: string): string {
 type PersonDisplay = { displayName: string; disambiguation?: string };
 
 const emailShape = '^[^[:space:]@]+@[^[:space:]@]+$';
-const blank = '^[[:space:]]*$';
+// ECMAScript trim characters, shared in effect with the label renderer.
+const nameWhitespace = '\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
 
 /** The caller has already authorized the displayed IDs. Scope candidates and peers before comparing names. */
 export async function projectInternalPeople(tx: Tx, workspaceId: string, ids: readonly string[]) {
@@ -23,7 +24,7 @@ export async function projectInternalPeople(tx: Tx, workspaceId: string, ids: re
   // Displayed people and peers use one snapshot, including the exact projected names.
   const result = await tx.execute<{ id: string; display_name: string; email: string | null; displayed: boolean }>(sql`
     WITH directory AS (
-      SELECT id, display_name,
+      SELECT id, display_name, btrim(display_name, ${nameWhitespace}) AS trimmed_name,
         CASE WHEN email ~ ${emailShape} AND split_part(email, '@', 1) !~* ${UUID_REGEX.source}
           THEN email END AS email
       FROM core.actors
@@ -31,7 +32,7 @@ export async function projectInternalPeople(tx: Tx, workspaceId: string, ids: re
     ), people AS (
       SELECT id, email, id = ANY(${sql.param([...new Set(ids)])}::uuid[]) AS displayed,
         CASE WHEN email IS NOT NULL
-            AND (display_name ~ ${blank} OR btrim(display_name) ~ ${emailShape})
+            AND (trimmed_name = '' OR trimmed_name ~ ${emailShape})
           THEN split_part(email, '@', 1)
           ELSE display_name END AS display_name
       FROM directory

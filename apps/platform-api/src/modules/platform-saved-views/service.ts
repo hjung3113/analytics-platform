@@ -105,11 +105,16 @@ const asMember = (row: repo.PersonRow) => ({
   affiliation: row.department?.trim() ?? '',
 });
 
-function projectMember(
+function projectGroupMember(
   member: ReturnType<typeof asMember>,
   people: Awaited<ReturnType<typeof projectInternalPeople>>,
 ) {
-  return { ...member, ...people.get(member.userId) };
+  const person = people.get(member.userId);
+  return {
+    ...member,
+    ...(person && person.displayName !== member.displayName && { personDisplayName: person.displayName }),
+    ...(person?.disambiguation !== undefined && { disambiguation: person.disambiguation }),
+  };
 }
 
 export function createSavedViewService(deps: SavedViewServiceDeps) {
@@ -753,23 +758,29 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
     };
   };
 
-  const projectGroup = async (tx: Tx, actor: ActorContext, entry: ReturnType<typeof groupEntry>['entry']) => {
+  type GroupEntry = ReturnType<typeof groupEntry>['entry'];
+  const presentGroup = (entry: GroupEntry, people: Awaited<ReturnType<typeof projectInternalPeople>>) =>
+    ({ ...entry, members: entry.members.map(member => projectGroupMember(member, people)) });
+  const projectGroup = async (tx: Tx, actor: ActorContext, entry: GroupEntry, personPresentation: boolean) => {
+    if (!personPresentation) return entry;
     const people = await projectInternalPeople(tx, actor.workspaceId, entry.members.map(member => member.userId));
-    return { ...entry, members: entry.members.map(member => projectMember(member, people)) };
+    return presentGroup(entry, people);
   };
 
-  const listGroups = (session: SavedViewSession) =>
+  const listGroups = (session: SavedViewSession, personPresentation: boolean) =>
     read(session, async (tx, actor) => {
       const entries = (await repo.groupsOf(tx, actor.workspaceId))
         .map(group => groupEntry(group, actor))
         .filter(group => group.canView)
         .map(group => group.entry);
+      if (!personPresentation) return entries;
+      const editable = entries.filter(entry => entry.capabilities.canEditMembers);
       const people = await projectInternalPeople(tx, actor.workspaceId,
-        entries.flatMap(entry => entry.members.map(member => member.userId)));
-      return entries.map(entry => ({ ...entry, members: entry.members.map(member => projectMember(member, people)) }));
+        editable.flatMap(entry => entry.members.map(member => member.userId)));
+      return entries.map(entry => entry.capabilities.canEditMembers ? presentGroup(entry, people) : entry);
     });
 
-  const createGroup = (session: SavedViewSession, cmd: CommandOf<'createGroup'>) =>
+  const createGroup = (session: SavedViewSession, cmd: CommandOf<'createGroup'>, personPresentation: boolean) =>
     write(session, async (tx, _standings, actor) => {
       const name = cmd.name.trim();
       if (!name || name.length > NAME_MAX || !isPgSafeString(name)) return fail('invalid', 'name');
@@ -796,10 +807,10 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         { group_id: id, member_count: memberIds.length },
       );
       const entry = groupEntry((await repo.groupById(tx, actor.workspaceId, id)) as repo.GroupRecord, actor).entry;
-      return ok(await projectGroup(tx, actor, entry));
+      return ok(await projectGroup(tx, actor, entry, personPresentation));
     });
 
-  const updateGroup = (session: SavedViewSession, cmd: CommandOf<'updateGroup'>) =>
+  const updateGroup = (session: SavedViewSession, cmd: CommandOf<'updateGroup'>, personPresentation: boolean) =>
     write(session, async (tx, _standings, actor) => {
       const gid = asUuid(cmd.id);
       const group = gid ? await repo.groupById(tx, actor.workspaceId, gid) : null;
@@ -840,7 +851,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         return fail('invalid', 'unknown person');
       const renamed = name !== group.name;
       if (removedEffective.length === 0 && addedEffective.length === 0 && !renamed)
-        return ok(await projectGroup(tx, actor, view.entry));
+        return ok(await projectGroup(tx, actor, view.entry, personPresentation));
       if (renamed) await repo.renameGroup(tx, actor.workspaceId, group.id, name);
       await repo.removeFromGroup(tx, group.id, removedEffective);
       await repo.addToGroup(tx, group.id, addedEffective);
@@ -859,13 +870,13 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         },
       );
       const entry = groupEntry((await repo.groupById(tx, actor.workspaceId, group.id)) as repo.GroupRecord, actor).entry;
-      return ok(await projectGroup(tx, actor, entry));
+      return ok(await projectGroup(tx, actor, entry, personPresentation));
     });
 
   // ---- people ----
 
   /** Same directory as `lookupPeople`; an exact id hit is always kept, whatever the result cap. */
-  const searchPeople = (session: SavedViewSession, rawQuery: string) =>
+  const searchPeople = (session: SavedViewSession, rawQuery: string, personPresentation: boolean) =>
     read(session, async (tx, actor) => {
       const query = rawQuery.trim().slice(0, QUERY_MAX);
       if (!query || !isPgSafeString(query)) return [];
@@ -874,8 +885,9 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       const named = await repo.searchPeopleByName(tx, actor.workspaceId, query, SEARCH_MAX);
       const seen = new Set(exact.map((p) => p.id));
       const members = [...exact, ...named.filter((p) => !seen.has(p.id))].map(asMember);
+      if (!personPresentation) return members;
       const people = await projectInternalPeople(tx, actor.workspaceId, members.map(member => member.userId));
-      return members.map(member => projectMember(member, people));
+      return members.map(member => ({ ...member, ...people.get(member.userId) }));
     });
 
   /** Exact opaque ids (`POST /people/lookup`): a non-uuid or unknown id is simply omitted. */
@@ -994,7 +1006,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         });
 
   /** Runs one parsed command for the session's actor. The response is exactly the port's return shape. */
-  async function execute(session: SavedViewSession, cmd: SavedViewCommandIn): Promise<unknown> {
+  async function execute(session: SavedViewSession, cmd: SavedViewCommandIn, { personPresentation = false } = {}): Promise<unknown> {
     switch (cmd.op) {
       case 'list':
         return list(session, cmd.key.menuId, cmd.key.kind);
@@ -1027,13 +1039,13 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       case 'listMyMenus':
         return listMyMenus(session);
       case 'listGroups':
-        return listGroups(session);
+        return listGroups(session, personPresentation);
       case 'createGroup':
-        return createGroup(session, cmd);
+        return createGroup(session, cmd, personPresentation);
       case 'updateGroup':
-        return updateGroup(session, cmd);
+        return updateGroup(session, cmd, personPresentation);
       case 'searchPeople':
-        return searchPeople(session, cmd.query);
+        return searchPeople(session, cmd.query, personPresentation);
       case 'importLocal':
         return importLocal(session, cmd);
     }

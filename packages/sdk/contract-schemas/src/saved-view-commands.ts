@@ -392,7 +392,7 @@ const savedViewPersonSchema = groupMemberSchema.extend({ disambiguation: z.strin
 
 const groupEntry = z.strictObject({
   group: z.strictObject({ id, kind: z.enum(['org-team', 'custom']), name: z.string(), memberCount: z.number().int(), managerIds: strings.optional() }),
-  members: z.array(savedViewPersonSchema),
+  members: z.array(savedViewPersonSchema.extend({ personDisplayName: z.string().optional() })),
   capabilities: z.strictObject({ canView: z.boolean(), canEditMembers: z.boolean(), canRename: z.boolean(), canDelete: z.boolean() }),
 });
 

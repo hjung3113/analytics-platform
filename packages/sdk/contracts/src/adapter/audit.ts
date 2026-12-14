@@ -27,6 +27,8 @@ export type AuditEvent = {
   actorLabel?: string;
   /** Labeled global audit only, for an internal principal with an internal namesake. */
   actorDisambiguation?: string;
+  /** Labeled global Audit verified that the principal and internal person target are the same person. */
+  actorIsTarget?: true;
   action: AuditAction;
   source: AuditSource;
   /** Required. No persisted events exist, so there is no optional shim. */
