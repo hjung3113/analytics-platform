@@ -121,6 +121,21 @@ function read(name: string, p: Params, actor: RoleId): unknown {
           case 'isNotEmpty': return stage !== null;
           case 'in': return stage !== null && f.value.includes(stage);
           case 'notIn': return stage !== null && !f.value.includes(stage);
+          case 'after':
+          case 'before':
+          case 'between':
+          case 'contains':
+          case 'endsWith':
+          case 'eq':
+          case 'equals':
+          case 'gt':
+          case 'gte':
+          case 'lt':
+          case 'lte':
+          case 'neq':
+          case 'notContains':
+          case 'notEquals':
+          case 'startsWith':
           default: return false;
         }
       });

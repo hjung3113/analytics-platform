@@ -217,6 +217,16 @@ export function vfInputFieldErrors(error: z.ZodIssue): FieldError[] {
     case 'too_big':
     case 'custom':
       return [{ path: error.path, code: error.message }];
+    case 'invalid_arguments':
+    case 'invalid_date':
+    case 'invalid_enum_value':
+    case 'invalid_intersection_types':
+    case 'invalid_return_type':
+    case 'invalid_string':
+    case 'invalid_union_discriminator':
+    case 'invalid_union':
+    case 'not_finite':
+    case 'not_multiple_of':
     default:
       return [{ path: error.path, code: 'malformed' }];
   }

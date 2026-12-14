@@ -17,9 +17,7 @@ type Contribution = ReturnType<typeof logRulesContribution>;
 type ReadById<Id extends Contribution['endpoints'][number]['spec']['id']> =
   Extract<Contribution['endpoints'][number], { spec: { id: Id } }>;
 
-// `logRules.ruleSetDetail` stays on the ratchet legacy list: server returns `currentRevision: string | null`
-// (catalog-read.ts:294), while the read-only menu type declares `CurrentRevision | null` (endpoints.ts:48).
-type TypedReadId = Exclude<Contribution['endpoints'][number]['spec']['id'], 'logRules.ruleSetDetail'>;
+type TypedReadId = Contribution['endpoints'][number]['spec']['id'];
 type MenuFilterReadId = 'logRules.ruleSets' | 'logRules.rules';
 type DirectInputReadId = Exclude<TypedReadId, MenuFilterReadId>;
 
@@ -35,6 +33,7 @@ const requiredCoverageSummaryInput = { modelIds: [MODEL_ID] };
 // Exhaustive per-ID table: every registered typed read must appear here so its response, input and keys are checked.
 const typedReads = {
   'logRules.ruleSets': { spec: menu.ruleSetsEndpoint, input: requiredEmptyInput },
+  'logRules.ruleSetDetail': { spec: menu.ruleSetDetailEndpoint, input: requiredRuleSetDetailInput },
   'logRules.rules': { spec: menu.rulesEndpoint, input: requiredEmptyInput },
   'logRules.ruleDetail': { spec: menu.ruleDetailEndpoint, input: requiredRuleDetailInput },
   'logRules.catalogStatus': { spec: menu.catalogStatusEndpoint, input: requiredEmptyInput },
@@ -101,22 +100,13 @@ const registry = createMenuDispatchRegistry([
   }),
 ]);
 
-const heldReads = [
-  [menu.ruleSetDetailEndpoint, requiredRuleSetDetailInput],
-] as const;
-
-const logRulesReads = [
-  ...Object.values(typedReads).map(({ spec, input }) => [spec, input] as const),
-  ...heldReads,
-] as const;
+const logRulesReads = Object.values(typedReads).map(({ spec, input }) => [spec, input] as const);
 
 it('the registry has every log-rules read represented in the menu drift check', () => {
   for (const [id, { spec }] of Object.entries(typedReads)) {
     expect(spec.id).toBe(id);
   }
-  const typedRegisteredIds = [...registry.endpointIds].filter((id) => id !== menu.ruleSetDetailEndpoint.id);
-  expect(typedRegisteredIds.sort()).toEqual(Object.keys(typedReads).sort());
-  expect([...registry.endpointIds].sort()).toEqual(logRulesReads.map(([spec]) => spec.id).sort());
+  expect([...registry.endpointIds].sort()).toEqual(Object.keys(typedReads).sort());
   expect([...registry.endpointIds].sort()).toEqual(menu.endpointSpecs.map(spec => spec.id).sort());
 });
 

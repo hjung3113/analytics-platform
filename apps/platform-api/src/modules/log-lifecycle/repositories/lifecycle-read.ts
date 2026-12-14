@@ -181,6 +181,7 @@ function stageFilter(condition: FilterCondition | undefined): SQL | undefined {
       return and(isNotNull(p.id), notInArray(p.stage, condition.values));
     case 'isEmpty':
       return isNull(p.id);
+    case 'isNotEmpty':
     default:
       return isNotNull(p.id);
   }
@@ -208,6 +209,7 @@ function processFilter(tx: Tx, condition: FilterCondition | undefined): SQL | un
       return and(mapped(), not(mapped(condition.values)));
     case 'isEmpty':
       return not(mapped());
+    case 'isNotEmpty':
     default:
       return mapped();
   }

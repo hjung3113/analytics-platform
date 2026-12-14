@@ -80,6 +80,9 @@ export function reviewOutcome(result: Pick<ActionResult<unknown>, 'outcome' | 'f
     case 'conflict': return { kind: 'conflict', keepReason: true, message: specMessages.reviewWriteConflict };
     case 'invalid': return { kind: 'invalid', fieldErrors: conceptFieldErrors(result.fieldErrors) };
     case 'forbidden': return { kind: 'forbidden', message: specMessages.specWriteDenied };
+    case 'error':
+    case 'not_found':
+    case 'unknown':
     default: return { kind: 'failed', message: specMessages.conceptResultUnknown };
   }
 }
