@@ -124,7 +124,7 @@ function packageJson(i: MenuInputs): string {
       [`${PACKAGE_PREFIX}contracts`]: 'workspace:*',
       [`${PACKAGE_PREFIX}kernel`]: 'workspace:*',
       [`${PACKAGE_PREFIX}mock-server`]: 'workspace:*',
-      'lucide-react': '^1.87.0',
+      'lucide-react': '^1.89.0',
     },
     peerDependencies: { 'react': '^19.3.1', 'react-dom': '^19.3.1' },
     devDependencies: {
