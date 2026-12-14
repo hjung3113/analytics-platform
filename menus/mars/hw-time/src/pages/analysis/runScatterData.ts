@@ -2,7 +2,7 @@ import { formatText } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { HW_TIME_MOTION_COLORS, rollUpHtm, type HwTimeRunObservation, type HwTimeRuns, type HtmJudgement } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
-import { htmGroupStatusText, htmStatusView, normalizeHtmJudgement } from '../../shared/htm';
+import { checkedHtmJudgement, htmGroupStatusText, htmStatusView } from '../../shared/htm';
 
 export type RunScatterSettings = {
   axis: 'equipment-module' | 'equipment' | 'module';
@@ -20,7 +20,7 @@ const STATUS_COLORS: Record<HtmJudgement['status'], ThemeColorToken> = {
 /** Sums checked Motions and rolls up only their server judgements via the shared rule. */
 export function runValue(point: HwTimeRunObservation, value: RunValueSettings['value'], motions: readonly string[]) {
   if (value === 'motion') return { value: point.seconds, judgement: point.judgement, motion: point.motion };
-  const checked = motions.map(motion => normalizeHtmJudgement(point.motions[motion]));
+  const checked = motions.map(motion => checkedHtmJudgement(point.motions, motion));
   const total = checked.length && checked.every(item => item.value !== null)
     ? checked.reduce<number>((sum, item) => sum + item.value!, 0)
     : null;

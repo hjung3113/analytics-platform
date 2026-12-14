@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HwTimeRuns } from '../../endpoints';
-import { shapeRunScatter, type RunScatterSettings } from './runScatterData';
+import { runValue, shapeRunScatter, type RunScatterSettings } from './runScatterData';
 
 const normal = { value: 3, lower: 2, upper: 4, status: 'normal' as const };
 const data: HwTimeRuns = {
@@ -117,5 +117,23 @@ describe('categorical run scatter shaping for #2332', () => {
     expect(mixed.groups).toEqual([{ id: 'unjudgeable', label: '판정 불가', color: 'chart-series-4' }]);
     expect(mixed.points[0]!.status?.label).toBe('미측정 — 판정 불가');
     expect(mixed.points[1]!.status?.label).toBe('HTM 미등록 — 판정 불가');
+  });
+
+  it('treats an absent Object.prototype-named Motion as not measured in runValue', () => {
+    const missingProto = { ...data.points[0]!, motions: { Pump: normal } };
+    expect(runValue(missingProto, 'module', ['Pump', 'toString'])).toEqual({
+      value: null,
+      motion: null,
+      judgement: { value: null, lower: null, upper: null, status: 'unjudgeable', reason: 'not-measured', partial: true },
+    });
+  });
+
+  it('honours an own toString entry with status over in runValue', () => {
+    const ownOver = { ...data.points[0]!, motions: { Pump: normal, toString: { ...normal, value: 9, status: 'over' as const } } };
+    expect(runValue(ownOver, 'module', ['Pump', 'toString'])).toEqual({
+      value: 12,
+      motion: null,
+      judgement: { value: 12, lower: null, upper: null, status: 'over' },
+    });
   });
 });

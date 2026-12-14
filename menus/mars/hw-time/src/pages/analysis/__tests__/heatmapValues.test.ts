@@ -54,4 +54,20 @@ describe('HW Time checked Motion heatmap values', () => {
       value: null, category: 'unjudgeable', status: undefined,
     });
   });
+
+  it('treats an absent Object.prototype-named Motion as unjudgeable with and without drill', () => {
+    const protoChecks = { modules: ['M1'], motions: ['Pump', 'toString'], motionsByModule: new Map([['M1', ['Pump', 'toString']]]) };
+    const data: HwTimeMatrix = {
+      ...matrix,
+      cells: [{ equipmentId: 'SYNTH001', moduleId: 'M1', module: normal, motions: { Pump: normal } }],
+    };
+    expect(heatmapValues(data, protoChecks, null, null, 'ko')[0]).toMatchObject({
+      value: null, category: 'unjudgeable', status: undefined,
+    });
+    expect(heatmapValues(data, protoChecks, null, 'unjudgeable', 'ko')[0]?.status?.label).toBe('일부 미측정 — 판정 불가');
+    expect(heatmapValues(data, protoChecks, 'toString', null, 'ko')[0]).toMatchObject({
+      value: null, category: 'unjudgeable', status: undefined,
+    });
+    expect(heatmapValues(data, protoChecks, 'toString', 'unjudgeable', 'ko')[0]?.status?.label).toBe('미측정 — 판정 불가');
+  });
 });

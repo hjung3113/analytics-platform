@@ -162,3 +162,90 @@ it('treats checked explicit-null Motion values without a judgement entry as not 
   expect(screen.getByTestId('export-omitted').textContent).toBe('정상');
   expect(screen.getByTestId('export-l0').textContent).toBe('정상');
 });
+
+it.each(['toString', '__proto__'] as const)('treats a missing judgement for an Object.prototype-named Motion (%s) as not measured in cell and accessor', motionId => {
+  const values = JSON.parse(`{"Pump":3,${JSON.stringify(motionId)}:null}`) as Record<string, number | null>;
+  const fixture = {
+    id: 'PHOTO0103.H1',
+    equipmentId: 'PHOTO0103',
+    subItem: 'H1' as const,
+    values,
+    total: null,
+    judgements: { Pump: { value: 3, lower: 2, upper: 4, status: 'normal' as const } },
+  };
+  function PrototypeVerdict() {
+    const column = useRawTableColumns(1, null, ['Pump', motionId], { projected: true }).find(item => item.id === 'judgement')!;
+    return <>
+      <div data-testid="proto-cell">{column.cell?.(fixture)}</div>
+      <span data-testid="proto-value">{String(column.value?.(fixture))}</span>
+    </>;
+  }
+  render(<I18nProvider><PrototypeVerdict /></I18nProvider>);
+  expect(screen.getByTestId('proto-cell').textContent).toBe('일부 미측정 — 판정 불가');
+  expect(screen.getByTestId('proto-value').textContent).toBe('일부 미측정 — 판정 불가');
+});
+
+it('honours an own judgement entry named toString with status over in the raw table', () => {
+  const normal = { value: 3, lower: 2, upper: 4, status: 'normal' as const };
+  const over = { value: 9, lower: 2, upper: 4, status: 'over' as const };
+  const valuedRow = {
+    id: 'PHOTO0103.H1',
+    equipmentId: 'PHOTO0103',
+    subItem: 'H1' as const,
+    values: { Pump: 3, toString: 9 },
+    total: 12,
+    judgements: { Pump: normal, toString: over },
+  };
+  const nullValueWithOver = {
+    ...valuedRow,
+    id: 'PHOTO0103.H2',
+    values: { Pump: 3, toString: null },
+    total: null,
+  };
+  function OwnToStringVerdict() {
+    const column = useRawTableColumns(1, null, ['Pump', 'toString'], { projected: true }).find(item => item.id === 'judgement')!;
+    return <>
+      <div data-testid="own-cell">{column.cell?.(valuedRow)}</div>
+      <span data-testid="own-value">{String(column.value?.(valuedRow))}</span>
+      <span data-testid="own-null-value">{String(column.value?.(nullValueWithOver))}</span>
+    </>;
+  }
+  render(<I18nProvider><OwnToStringVerdict /></I18nProvider>);
+  expect(screen.getByTestId('own-cell').textContent).toBe('HTM 상한 초과');
+  expect(screen.getByTestId('own-value').textContent).toBe('HTM 상한 초과');
+  expect(screen.getByTestId('own-null-value').textContent).toBe('HTM 상한 초과');
+});
+
+it.each(['toString', '__proto__'] as const)('reads own values only for series cell, sort accessor and export for %s', motionId => {
+  const omittedRow = {
+    id: 'PHOTO0103.H1',
+    equipmentId: 'PHOTO0103',
+    subItem: 'H1' as const,
+    values: { Pump: 3 },
+    total: 3,
+    judgements: { Pump: { value: 3, lower: 2, upper: 4, status: 'normal' as const } },
+  };
+  const presentRow = {
+    ...omittedRow,
+    id: 'PHOTO0103.H2',
+    values: JSON.parse(`{"Pump":3,${JSON.stringify(motionId)}:4.5}`) as Record<string, number | null>,
+    total: 7.5,
+  };
+  let seriesColumn: ReturnType<typeof useRawTableColumns>[number] | undefined;
+  function SeriesReads() {
+    const columns = useRawTableColumns(1, null, ['Pump', motionId], { projected: true });
+    seriesColumn = columns.find(item => item.header === `${motionId} (초)`);
+    return <>
+      <div data-testid="omitted-cell">{seriesColumn?.cell?.(omittedRow)}</div>
+      <div data-testid="present-cell">{seriesColumn?.cell?.(presentRow)}</div>
+    </>;
+  }
+  render(<I18nProvider><SeriesReads /></I18nProvider>);
+  expect(seriesColumn).toBeDefined();
+  expect(seriesColumn!.value?.(omittedRow)).toBeNull();
+  expect(screen.getByTestId('omitted-cell').textContent).toBe('미측정');
+  expect(seriesColumn!.exportValue?.(omittedRow)).toBe('미측정');
+  expect(seriesColumn!.value?.(presentRow)).toBe(4.5);
+  expect(screen.getByTestId('present-cell').textContent).toBe('4.50');
+  expect(seriesColumn!.exportValue?.(presentRow)).toBe(4.5);
+});

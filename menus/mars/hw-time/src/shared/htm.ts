@@ -30,8 +30,9 @@ export function htmStatusView(judgement: Pick<HtmJudgement, 'status' | 'reason' 
 
 const NOT_MEASURED_JUDGEMENT: HtmJudgement = { value: null, lower: null, upper: null, status: 'unjudgeable', reason: 'not-measured' };
 
-/** Normalises a checked Motion judgement before roll-up: an omitted entry or non-unjudgeable null value counts as not measured. */
-export function normalizeHtmJudgement(judgement: HtmJudgement | undefined): HtmJudgement {
+/** Reads a checked Motion's own server judgement from a record: an absent entry or non-unjudgeable null value counts as not measured. */
+export function checkedHtmJudgement(judgements: Readonly<Record<string, HtmJudgement>> | undefined, id: string): HtmJudgement {
+  const judgement = judgements && Object.hasOwn(judgements, id) ? judgements[id] : undefined;
   return judgement && (judgement.status === 'unjudgeable' || judgement.value !== null) ? judgement : NOT_MEASURED_JUDGEMENT;
 }
 

@@ -20,8 +20,8 @@ import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import { modulesForMotion } from '../../shared/hierarchy';
 import { filterRow } from '../../shared/filterData';
 import { worstJudgement } from '../../shared/JudgementSummary';
-import { htmStatusText, htmStatusView, normalizeHtmJudgement } from '../../shared/htm';
-import { MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HwTimeLevelData, type HwTimeRow, type HwTimeTableRow } from '../../endpoints';
+import { checkedHtmJudgement, htmStatusText, htmStatusView } from '../../shared/htm';
+import { MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HtmJudgement, type HwTimeLevelData, type HwTimeRow, type HwTimeTableRow } from '../../endpoints';
 import { MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { shownDrill } from '../../shared/shownDrill';
 import { useHwTimeLevel } from '../../shared/data';
@@ -33,6 +33,10 @@ import {
 import { formatPeriod, isAnswered } from '@ap/contracts';
 
 const NO_ROWS: HwTimeRow[] = [];
+
+function ownValue(values: Readonly<Record<string, number | null>>, id: string): number | null {
+  return Object.hasOwn(values, id) ? (values[id] ?? null) : null;
+}
 
 function EnterButton({ ko, value, onClick }: { ko: boolean; value: string; onClick: () => void }) {
   const m = (key: keyof typeof HW_TIME_MESSAGES, params?: TextParams) => formatText(HW_TIME_MESSAGES[key], (ko ? 'ko' : 'en'), params);
@@ -51,26 +55,26 @@ export function useRawTableColumns(level: TableLevel, motion: string | null, act
       if (row.auxiliary) return undefined;
       const visible = project(row);
       if (level === 0) return worstJudgement(visible.judgements);
-      const judgements = Object.fromEntries(
+      const judgements = new Map<string, HtmJudgement>(
         Object.entries(visible.judgements ?? {}).filter(([id]) => activeSeries.includes(id) && (level !== 2 || id === motion)),
       );
       for (const [id, value] of Object.entries(visible.values)) {
         if (activeSeries.includes(id) && (level !== 2 || id === motion) && value === null) {
-          judgements[id] = normalizeHtmJudgement(judgements[id]);
+          judgements.set(id, checkedHtmJudgement(visible.judgements, id));
         }
       }
-      return worstJudgement(judgements);
+      return worstJudgement([...judgements.values()]);
     };
     const unit = unitOf(lang);
     const size = columnSizeOf(level);
     const series: PlatformColumn<HwTimeTableRow>[] = activeSeries.filter(id => level !== 2 || id === motion).map(id => ({
       id: seriesColumnId(id), header: `${id} (${unit})`, align: 'right', size: size.value,
-      value: row => project(row).values[id] ?? null,
+      value: row => ownValue(project(row).values, id),
       cell: row => row.auxiliary ? null : <span className="inline-flex items-center justify-end gap-1">
-        <span className="tabular whitespace-nowrap">{valueText(project(row).values[id], lang)}</span>
+        <span className="tabular whitespace-nowrap">{valueText(ownValue(project(row).values, id), lang)}</span>
         {level < 2 && enter && <EnterButton ko={(lang === 'ko')} value={id} onClick={() => enter(id)} />}
       </span>,
-      exportValue: row => row.auxiliary ? null : exportNumber(project(row).values[id], lang),
+      exportValue: row => row.auxiliary ? null : exportNumber(ownValue(project(row).values, id), lang),
     }));
     return [
       { id: 'equipmentId', header: 'EquipmentID', size: size.equipmentId, cell: row => <span className="t-mono">{row.equipmentId}</span> },
