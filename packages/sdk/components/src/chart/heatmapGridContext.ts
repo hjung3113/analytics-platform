@@ -22,17 +22,20 @@ export function isHeatmapSizedByEngine(instance: ECharts | null): boolean {
 /** Opts a row-floor plot into pinning its column axis when it overflows. */
 export const HeatmapColumnAxisContext = createContext<number | null>(null);
 
-/** The installed strip, scoped to its live plot. */
-export const heatmapColumnAxisByDom = new WeakMap<HTMLElement, HTMLElement>();
+/** The strip host marks the scroll viewport even when the axis renderer is unavailable. */
+export const heatmapColumnAxisHostByDom = new WeakMap<HTMLElement, HTMLElement>();
 
 export function visibleHeatmapRows(instance: ECharts | null) {
-  const dom = instance?.getDom?.();
-  const axis = dom && heatmapColumnAxisByDom.get(dom);
+  if (!instance) return;
+  const dom = instance.getDom?.();
+  const axis = dom && heatmapColumnAxisHostByDom.get(dom);
   const viewport = axis?.parentElement;
   if (!axis || !viewport) return;
+  const height = viewport.clientHeight;
+  if (!height || height >= instance.getHeight()) return;
   const top = viewport.scrollTop;
-  const viewportBottom = top + viewport.clientHeight;
-  return { top, bottom: viewportBottom - axis.offsetHeight, viewportBottom };
+  const viewportBottom = top + height;
+  return { top, bottom: viewportBottom - (axis.hidden ? 0 : axis.offsetHeight), viewportBottom };
 }
 
 const TOOLTIP_POINTER_GAP = 20; // ECharts' default distance from the pointer.

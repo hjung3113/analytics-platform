@@ -607,7 +607,11 @@ export function AnalysisChart(p: AnalysisChartProps) {
     };
     // Each kind builds this single tooltip through kindItemTooltip.
     const tooltip = option.tooltip as { formatter: (params: unknown) => string };
-    const builtOption = { ...option, tooltip: { ...tooltip, ...(rowFloor && { position: positionTooltip }), formatter: (params: unknown) => liveTooltip.current?.(params) ?? '' } };
+    const builtOption = { ...option, tooltip: {
+      ...tooltip,
+      ...(rowFloor && { position: positionTooltip, hideDelay: 0, displayTransition: false }),
+      formatter: (params: unknown) => liveTooltip.current?.(params) ?? '',
+    } };
     return { builtOption, formatTooltip: tooltip.formatter };
   // `size`, `height` and `lang` are deliberate re-run triggers: a new option object makes ECharts re-lay out the plot for the new size/language.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
@@ -832,6 +836,10 @@ export function AnalysisChart(p: AnalysisChartProps) {
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
       <ChartLegendLayout enabled={showLegend && chrome === 'standard'} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={p.legendCaption}>
       {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
+        onScroll={rowFloor ? () => {
+          const instance = chart.current;
+          if (instance && !instance.isDisposed()) instance.dispatchAction({ type: 'hideTip' });
+        } : undefined}
         onPointerDownCapture={bound && brushMode ? event => {
           if (event.button === 0 && !(event.target as Element).closest('[data-heatmap-column-axis]')) {
             brush.current = { kind: 'pending', marks: [] };

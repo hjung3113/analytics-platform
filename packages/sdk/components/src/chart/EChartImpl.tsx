@@ -14,7 +14,7 @@ import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_MARKS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
-import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
+import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
 
@@ -558,6 +558,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   }, []);
   // The engine cannot start where there is no canvas 2d context (jsdom): detected by the attempt, not by sniffing the environment (#1862).
   const [unavailable, setUnavailable] = useState(false);
+  const hasAxisHost = axisViewport !== null;
+  useLayoutEffect(() => {
+    const plot = el.current;
+    const host = axisHost.current;
+    if (!hasAxisHost || !visible || unavailable || !plot || !host) return;
+    heatmapColumnAxisHostByDom.set(plot, host);
+    return () => { heatmapColumnAxisHostByDom.delete(plot); };
+  }, [hasAxisHost, visible, unavailable]);
 
   const draw = useCallback(({ capture = false, flush = false } = {}) => {
     const backend = chart.current;

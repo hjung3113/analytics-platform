@@ -1,13 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { getInstanceByDom, type ECharts } from 'echarts/core';
+import { getInstanceByDom, getInstanceById, type ECharts } from 'echarts/core';
 import { I18nProvider } from '@ap/kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
 
 const axisSelector = '[data-heatmap-column-axis]';
-const viewportHeight = 210;
+const initialViewportHeight = 210;
+let viewportHeight: number;
 let panelWidth: number;
 const observers = new Map<Element, ResizeObserverCallback>();
+const paintedText = new Map<HTMLCanvasElement, string[]>();
 
 function dimensions(element: HTMLElement) {
   const height = element.getAttribute('role') === 'img'
@@ -17,6 +19,7 @@ function dimensions(element: HTMLElement) {
 }
 
 beforeEach(() => {
+  viewportHeight = initialViewportHeight;
   panelWidth = 496;
   vi.stubGlobal('ResizeObserver', class {
     constructor(private notify: ResizeObserverCallback) {}
@@ -36,6 +39,11 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
     return new Proxy({
       canvas: this,
+      fillText: (label: string) => {
+        const text = paintedText.get(this) ?? [];
+        text.push(label);
+        paintedText.set(this, text);
+      },
       measureText: (label: string) => ({ width: label.length * 7 }),
     }, {
       get: (target, prop) => Reflect.get(target, prop) ?? (() => undefined),
@@ -46,6 +54,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   observers.clear();
+  paintedText.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -62,7 +71,7 @@ function heatmap(columns: number, { prefix = 'Before', count = 28 }: { prefix?: 
 async function mount(spec: HeatmapSpec) {
   const onChange = vi.fn();
   const wrap = (next: HeatmapSpec) => <I18nProvider><AnalysisChart
-    chartId="synthetic-pinned-axis" title="Synthetic heatmap" unit="s" size="fill" height={viewportHeight}
+    chartId="synthetic-pinned-axis" title="Synthetic heatmap" unit="s" size="fill" height={initialViewportHeight}
     spec={next} markSelection={{ keys: [], onChange }} /></I18nProvider>;
   const view = render(wrap(spec));
   const plot = await screen.findByRole('img', { name: 'Synthetic heatmap' });
@@ -91,7 +100,7 @@ async function axisOf(view: Awaited<ReturnType<typeof mount>>) {
   return waitFor(() => {
     const host = view.axis();
     expect(host?.hidden).toBe(false);
-    const engine = getInstanceByDom(host!);
+    const engine = getInstanceByDom(host!.querySelector('canvas')!);
     expect(engine).toBeDefined();
     return engine!;
   });
@@ -109,13 +118,15 @@ describe('overflowing heatmap column axis', () => {
   it('paints renamed columns by the first progressive rendered frame', async () => {
     const view = await mount(heatmap(130));
     const axis = await axisOf(view);
-    expect(labels(axis, 'Before')).not.toHaveLength(0);
+    const canvas = view.axis()!.querySelector('canvas')!;
+    expect(paintedText.get(canvas)).toEqual(expect.arrayContaining(labels(axis, 'Before').map(label => label.text)));
+    paintedText.delete(canvas);
     const finished = vi.fn();
     const snapshots: { strip: string[]; finished: number }[] = [];
     view.main.on('finished', finished);
     view.main.on('rendered', () => {
       if (!snapshots.length && labels(view.main, 'After').length) {
-        snapshots.push({ strip: labels(axis, 'After').map(label => label.text), finished: finished.mock.calls.length });
+        snapshots.push({ strip: [...(paintedText.get(canvas) ?? [])], finished: finished.mock.calls.length });
       }
     });
     view.update(heatmap(130, { prefix: 'After' }));
@@ -213,6 +224,100 @@ describe('overflowing heatmap column axis', () => {
     axis = await axisOf(view);
     view.unmount();
     expect(axis.isDisposed()).toBe(true);
+  });
+
+  it('toggles the strip when only the scroll viewport height crosses overflow', async () => {
+    const view = await mount(heatmap(10));
+    const first = await axisOf(view);
+    const viewport = view.axis()!.parentElement!;
+    const mainSize = [view.main.getWidth(), view.main.getHeight()];
+    const resizeMain = vi.spyOn(view.main, 'resize');
+    const resizeViewport = (height: number) => {
+      viewportHeight = height;
+      const notify = observers.get(viewport);
+      expect(notify).toBeDefined();
+      act(() => notify!([{ contentRect: dimensions(viewport) } as ResizeObserverEntry], {} as ResizeObserver));
+    };
+
+    resizeViewport(mainSize[1]! + 1);
+    expect(getInstanceById(first.id)).toBeUndefined();
+    expect(view.axis()?.hidden).toBe(true);
+    expect(view.plot.style.clipPath).toBe('');
+    expect(labels(view.main, 'Before')).not.toHaveLength(0);
+
+    resizeViewport(initialViewportHeight);
+    const second = await axisOf(view);
+    expect(second).not.toBe(first);
+    expect(view.plot.style.clipPath).toMatch(/^inset/);
+    expect(getInstanceByDom(view.plot)).toBe(view.main);
+    expect([view.main.getWidth(), view.main.getHeight()]).toEqual(mainSize);
+    expect(resizeMain).not.toHaveBeenCalled();
+  });
+
+  it('keeps the original axis and scroll window when the strip canvas has no 2D context', async () => {
+    const getContext = vi.mocked(HTMLCanvasElement.prototype.getContext).getMockImplementation()!;
+    const setAttribute = Element.prototype.setAttribute;
+    const stripIds: string[] = [];
+    let failedContexts = 0;
+    vi.spyOn(Element.prototype, 'setAttribute').mockImplementation(function (this: Element, name, value) {
+      if (name === '_echarts_instance_' && value && this.closest(axisSelector)) stripIds.push(value);
+      setAttribute.call(this, name, value);
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+      if (this.closest(axisSelector)) {
+        failedContexts += 1;
+        return null;
+      }
+      return getContext.call(this, '2d');
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const view = await mount(heatmap(1));
+    view.update(heatmap(1, { prefix: 'Updated' }));
+    view.update(heatmap(1, { prefix: 'Newest' }));
+    expect.soft(stripIds.filter(id => getInstanceById(id))).toEqual([]);
+    expect.soft(failedContexts).toBe(1);
+    expect(view.axis()?.hidden).toBe(true);
+    expect(view.axis()?.childElementCount).toBe(0);
+    expect(view.plot.style.clipPath).toBe('');
+    expect(view.plot.parentElement?.parentElement?.style.marginBottom).toBe('');
+    expect(labels(view.main, 'Newest').map(label => label.text)).toEqual(['Newest 1']);
+
+    const viewport = view.axis()!.parentElement!;
+    const trigger = (view.main as ECharts & { trigger(name: string, event: unknown): void }).trigger.bind(view.main);
+    const center = Number(view.main.convertToPixel('yAxis', 'Row 28'));
+    viewport.scrollTop = Math.ceil(center + 1 - viewportHeight);
+    act(() => {
+      trigger('brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0, 27] }] }] });
+      trigger('brushend', {});
+    });
+    expect.soft(view.onChange).toHaveBeenLastCalledWith([JSON.stringify(['Newest 1', 'Row 28'])]);
+    const tooltip = (view.main.getOption().tooltip as { position: (...args: unknown[]) => number[] | undefined }[])[0]!;
+    expect(tooltip.position([90, center], null, null, null, {
+      viewSize: [panelWidth, view.main.getHeight()], contentSize: [160, 83],
+    })?.[1]).toBeGreaterThanOrEqual(viewport.scrollTop);
+  });
+
+  it('hides an open cell tooltip on scroll without repainting or applying strip options', async () => {
+    const view = await mount(heatmap(10));
+    const axis = await axisOf(view);
+    const setOption = vi.spyOn(axis, 'setOption');
+    const repaint = vi.fn();
+    axis.on('rendered', repaint);
+    const host = view.plot.parentElement!.querySelector<HTMLElement>('[data-chart-tooltip]')!;
+    const visibleTip = () => Array.from(host.children).find(tip => tip instanceof HTMLElement
+      && tip.style.display !== 'none' && tip.style.visibility !== 'hidden' && tip.style.opacity !== '0');
+    view.main.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 270 });
+    await waitFor(() => expect(visibleTip()?.textContent).toContain('Row 28'));
+
+    const viewport = view.axis()!.parentElement!;
+    viewport.scrollTop = 75;
+    fireEvent.scroll(viewport);
+    expect(visibleTip()).toBeUndefined();
+    view.main.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 220 });
+    await waitFor(() => expect(visibleTip()?.textContent).toContain('Row 23'));
+    axis.getZr().flush();
+    expect(setOption).not.toHaveBeenCalled();
+    expect(repaint).not.toHaveBeenCalled();
   });
 
   it('leaves the full plot unclipped when the first main canvas draw fails', async () => {

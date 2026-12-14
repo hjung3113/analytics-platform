@@ -2,24 +2,32 @@ import { init, type ECharts, type EChartsCoreOption } from 'echarts/core';
 import { reportChartUnavailable } from './ChartUnavailable';
 import { sameDrawing } from './chartDrawing';
 import { chartEChartsTheme } from './chartMarks';
-import { chartGridRect, heatmapColumnAxisByDom } from './heatmapGridContext';
+import { chartGridRect } from './heatmapGridContext';
 
 /** Owns the axis renderer for one main engine. The stage and tooltip keep their original height. */
 export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
-  let strip: { engine: ECharts; option: EChartsCoreOption } | undefined;
+  let strip: { host: HTMLElement; canvas: HTMLCanvasElement; engine: ECharts; option?: EChartsCoreOption } | undefined;
+  const failedHosts = new WeakSet<HTMLElement>();
 
   function clear() {
     if (!strip) return;
+    const { host, canvas, engine } = strip;
+    strip = undefined;
     plot.style.removeProperty('clip-path');
     frame.style.removeProperty('margin-bottom');
-    const host = strip.engine.getDom();
-    heatmapColumnAxisByDom.delete(plot);
-    strip.engine.dispose();
     host.hidden = true;
-    strip = undefined;
+    try {
+      engine.dispose();
+    } catch (cause) {
+      reportChartUnavailable(cause);
+    } finally {
+      canvas.remove();
+    }
   }
 
   function layout(main: ECharts, host: HTMLElement, resolved: EChartsCoreOption) {
+    if (strip?.host !== host) clear();
+    if (failedHosts.has(host)) return;
     const viewportHeight = host.parentElement?.clientHeight ?? 0;
     const height = main.getHeight();
     const width = main.getWidth();
@@ -38,31 +46,36 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
       xAxis: resolved.xAxis,
       yAxis: { type: 'category', show: false, data: [''] },
     };
-    if (strip?.engine.getDom() !== host) clear();
-    const previous = strip;
-    let engine: ECharts | undefined = previous?.engine;
+    let canvas = strip?.canvas;
     try {
-      engine ??= init(host, chartEChartsTheme(plot), { renderer: 'canvas', width, height: gutter, devicePixelRatio: main.getDevicePixelRatio() });
+      if (!strip) {
+        canvas = host.ownerDocument.createElement('canvas');
+        host.appendChild(canvas);
+        // Give ECharts the exact canvas we checked. A null context would also break disposal before ECharts unregisters the engine.
+        if (!canvas.getContext('2d')) throw new Error('Heatmap column axis requires a 2D canvas context');
+        canvas.style.display = 'block';
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${gutter}px`;
+        const engine = init(canvas, chartEChartsTheme(plot), { renderer: 'canvas', width, height: gutter, devicePixelRatio: main.getDevicePixelRatio() });
+        strip = { host, canvas, engine };
+      }
+      const { engine } = strip;
       const resize = width !== engine.getWidth() || gutter !== engine.getHeight();
-      if (resize || !sameDrawing(previous?.option, option, { compareFunctions: true })) {
+      if (resize || !sameDrawing(strip.option, option, { compareFunctions: true })) {
         engine.setOption(option, { notMerge: true, silent: true, lazyUpdate: resize });
         if (resize) engine.resize({ width, height: gutter, silent: true });
         engine.getZr().flush();
+        strip.option = option;
       }
     } catch (cause) {
-      if (!previous && engine) {
-        const zr = engine.getZr();
-        // A missing canvas context can make disposal throw before it removes the DOM listeners.
-        try { engine.dispose(); } catch { zr.handler.dispose(); }
-      }
-      clear();
+      failedHosts.add(host);
+      if (strip) clear();
+      else canvas?.remove();
       reportChartUnavailable(cause);
       return;
     }
-    strip = { engine, option };
     host.style.height = `${gutter}px`;
     host.hidden = false;
-    heatmapColumnAxisByDom.set(plot, host);
     // The sibling takes over exactly the original gutter's space in the scroll content.
     frame.style.marginBottom = `-${gutter}px`;
     plot.style.clipPath = `inset(0 0 ${gutter}px)`;
