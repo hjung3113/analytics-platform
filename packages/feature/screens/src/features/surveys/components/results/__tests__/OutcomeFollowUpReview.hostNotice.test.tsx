@@ -77,6 +77,16 @@ const FOLLOW_UP_READ = {
 
 const RESULTS = {} as SurveyResultDto;
 
+function OutcomeReviewFixture() {
+  return (
+    <OutcomeFollowUpReview
+      followUpRead={FOLLOW_UP_READ}
+      results={RESULTS}
+      survey={SURVEY as never}
+    />
+  );
+}
+
 function renderReview() {
   const notices: HostNotice[] = [];
   const notify = vi.fn((notice: HostNotice) => {
@@ -98,11 +108,7 @@ function renderReview() {
     <QueryClientProvider client={queryClient}>
       <HostSeamProvider value={seam}>
         <DetailPanelSlotProvider>
-          <OutcomeFollowUpReview
-            followUpRead={FOLLOW_UP_READ}
-            results={RESULTS}
-            survey={SURVEY as never}
-          />
+          <OutcomeReviewFixture />
           <DetailPanelHost />
         </DetailPanelSlotProvider>
       </HostSeamProvider>

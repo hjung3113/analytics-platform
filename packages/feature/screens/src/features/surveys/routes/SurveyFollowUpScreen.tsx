@@ -8,16 +8,20 @@ import {
   type OutcomeFollowUpSelection,
   SurveyFollowUpUnavailable,
 } from '../components/results/OutcomeFollowUpReview';
+import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
-import { useOutcomeFollowUp } from '../hooks/useOutcomeFollowUp';
-import { useSurvey, useSurveyResults } from '../hooks/useSurveys';
-import { hasCurrentSurveyReadDenial, retrySurveyReads, useSurveyReadDenial } from '../policy/resultsReadDenial';
-import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
+import {
+  classifyOutcomeRead,
+  useSurveyOutcomeRead,
+} from '../hooks/useOutcomeFollowUp';
+import { useSurvey } from '../hooks/useSurveys';
+import { surveyReadSecurityEpoch, useSurveyReadDenial } from '../policy/resultsReadDenial';
+import { isPermissionDenied } from '../../../lib/api/types';
 import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../lib/host/host-seam';
-import { Button, EmptyState, PermissionBlockedPanel } from '@ap/ui';
+import { Button, EmptyState } from '@ap/ui';
 import type { ReactNode } from 'react';
 import { useSurveyReadGate } from './SurveyPermissionGate';
 
@@ -36,19 +40,11 @@ export function SurveyFollowUpScreen({
 }: SurveyFollowUpScreenProps) {
   const surveyQuery = useSurvey(surveyId);
   const gate = useSurveyReadGate(surveyQuery.data?.primary_managed_system_id);
-  const canReadFollowUp =
+  const canReadOutcome =
     gate.canRead && surveyQuery.data?.type === 'outcome' && surveyQuery.data.status !== 'draft';
-  const followUp = useOutcomeFollowUp(surveyId, canReadFollowUp);
-  const canReadResults =
-    gate.canRead && followUp.data?.classifiable === true && followUp.data.personal_access === true;
-  const results = useSurveyResults(surveyId, canReadResults);
-  const denial = useSurveyReadDenial(
-    surveyId,
-    canReadResults ? results : undefined,
-    canReadFollowUp ? followUp : undefined,
-  );
-  const followUpBlocked = hasCurrentSurveyReadDenial(denial, followUp.readStartedAt);
-  const resultsBlocked = hasCurrentSurveyReadDenial(denial, results.readStartedAt);
+  const outcomeRead = useSurveyOutcomeRead(surveyId, canReadOutcome);
+  const denial = useSurveyReadDenial(surveyId, canReadOutcome ? outcomeRead : undefined);
+  const state = classifyOutcomeRead(outcomeRead, denial);
   useHostTitle(
     surveyQuery.isSuccess && !surveyQuery.isFetching && gate.canRead
       ? formatRecordDocumentTitle({
@@ -61,67 +57,80 @@ export function SurveyFollowUpScreen({
   if (surveyQuery.isLoading || gate.gateState === 'loading') {
     return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
   }
+  if (isPermissionDenied(surveyQuery.error)) return <SurveyPermissionDeniedState />;
   if (surveyQuery.isError || !surveyQuery.data) {
     return (
       <EmptyState body="삭제되었거나 접근 권한이 없습니다." title="설문을 찾을 수 없습니다." />
     );
   }
-  if (!gate.canRead) {
-    return (
-      <div className="p-6">
-        <PermissionBlockedPanel
-          layout="card"
-          category="설문 결과"
-          reason={PERMISSION_BLOCKED_REASONS.surveyResult}
-          state="denied"
-        />
-      </div>
-    );
-  }
-
+  if (!gate.canRead) return <SurveyPermissionDeniedState />;
   if (surveyQuery.data.type !== 'outcome' || surveyQuery.data.status === 'draft') {
     return <SurveyFollowUpUnavailable survey={surveyQuery.data} />;
   }
+
   const retryAction = (
-    <Button
-      onClick={() => retrySurveyReads(denial, followUp, canReadResults ? results : undefined)}
-      type="button"
-      variant="secondary"
-    >
+    <Button onClick={outcomeRead.retry} type="button" variant="secondary">
       {SURVEY_RESULTS_COPY.retry}
     </Button>
   );
-  if (followUp.isLoading) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <SurveyResultHeader activeTab="follow-up" followUpRead={null} survey={surveyQuery.data} />
-        <div className="p-6 text-sm text-text-muted">후속 검토를 불러오는 중…</div>
-      </div>
-    );
-  }
-  if (followUp.isError || followUpBlocked || !followUp.data) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <SurveyResultHeader activeTab="follow-up" followUpRead={null} survey={surveyQuery.data} />
-        <EmptyState
-          action={retryAction}
-          body="잠시 후 다시 시도해 주세요."
-          title="후속 검토를 불러오지 못했습니다."
-        />
-      </div>
-    );
-  }
+  const shell = (body: ReactNode) => (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <SurveyResultHeader activeTab="follow-up" followUpRead={null} survey={surveyQuery.data} />
+      {body}
+    </div>
+  );
 
-  return (
-    <OutcomeFollowUpReview
-      followUpRead={followUp.data}
-      results={resultsBlocked ? undefined : results.data}
-      resultsError={results.isError || resultsBlocked}
-      resultsLoading={results.isLoading}
-      resultsRetryAction={canReadResults ? retryAction : undefined}
-      survey={surveyQuery.data}
-      {...(selection !== undefined ? { selection } : {})}
-      {...(renderDetail !== undefined ? { renderDetail } : {})}
+  const readFailure = (
+    <EmptyState
+      action={retryAction}
+      body="잠시 후 다시 시도해 주세요."
+      title="후속 검토를 불러오지 못했습니다."
     />
   );
+  const survey = surveyQuery.data;
+  const reviewKey = JSON.stringify([surveyId, gate.actorId, surveyReadSecurityEpoch(denial)]);
+  const review = (data: Extract<typeof state, { kind: 'agreed' }> | null) => (
+    <OutcomeFollowUpReview
+      key={reviewKey}
+      followUpRead={data?.followUp ?? null}
+      readFailure={data ? null : readFailure}
+      results={data?.results ?? null}
+      survey={survey}
+      selection={selection}
+      renderDetail={renderDetail}
+    />
+  );
+
+  switch (state.kind) {
+    case 'permission-denied':
+      return shell(<SurveyPermissionDeniedState retryAction={retryAction} />);
+    case 'not-found':
+      return shell(
+        <EmptyState
+          action={retryAction}
+          body="결과를 불러올 수 없습니다."
+          title="설문 결과를 찾을 수 없습니다."
+        />,
+      );
+    case 'loading':
+      return shell(<div className="p-6 text-sm text-text-muted">후속 검토를 불러오는 중…</div>);
+    case 'unconfirmed':
+      return shell(
+        <EmptyState
+          action={retryAction}
+          body={
+            state.reason === 'unknown-access'
+              ? SURVEY_RESULTS_COPY.personalAccessUnknownBody
+              : SURVEY_RESULTS_COPY.personalAccessUnconfirmedBody
+          }
+          title={SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle}
+        />,
+      );
+    case 'error':
+      return review(null);
+    case 'follow-up-error':
+      return state.editorAccessConfirmed ? review(null) : shell(readFailure);
+    case 'agreed':
+      return review(state);
+  }
 }

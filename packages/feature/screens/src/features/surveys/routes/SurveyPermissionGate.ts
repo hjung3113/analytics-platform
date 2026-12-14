@@ -34,7 +34,7 @@ export function useSurveyManageAnySystemGate() {
 /** Survey Result content stays fail-closed until /me and survey.read agree. */
 export function useSurveyReadGate(managedSystemId?: string) {
   const gate = useSurveyCapabilityGate('survey.read', managedSystemId);
-  return { canRead: gate.approved, gateState: gate.gateState };
+  return { canRead: gate.approved, gateState: gate.gateState, actorId: gate.actorId };
 }
 
 function useSurveyCapabilityGate(
@@ -51,6 +51,7 @@ function useSurveyCapabilityGate(
     !loading && !me.isError && !permission.isError && permission.data?.state === 'approved';
   return {
     approved,
+    actorId: me.data?.actor.id,
     permissionState: permission.data?.state,
     gateState: loading
       ? ('loading' as const)

@@ -13,28 +13,24 @@ const {
   useCloseSurvey,
   useOpenSurvey,
   useSurvey,
-  useSurveyResults,
   useSurveyManageGate,
   useSurveyReadGate,
   useSurveys,
-  useOutcomeFollowUp,
+  useSurveyOutcomeRead,
   apiClient,
   apiRequest,
-  markConsumed,
   toastSuccess,
   idempotencyKeyState,
 } = vi.hoisted(() => ({
   useCloseSurvey: vi.fn(() => ({ mutate: vi.fn(), isPending: false, error: null })),
   useOpenSurvey: vi.fn(() => ({ mutate: vi.fn(), isPending: false, error: null })),
   useSurvey: vi.fn(),
-  useSurveyResults: vi.fn(),
   useSurveyManageGate: vi.fn(),
   useSurveyReadGate: vi.fn(),
   useSurveys: vi.fn(),
-  useOutcomeFollowUp: vi.fn(),
+  useSurveyOutcomeRead: vi.fn(),
   apiClient: vi.fn(),
   apiRequest: vi.fn(),
-  markConsumed: vi.fn(),
   toastSuccess: vi.fn(),
   idempotencyKeyState: {
     index: 0,
@@ -51,12 +47,11 @@ vi.mock('../../hooks/useSurveys', async (importOriginal) => ({
   useCloseSurvey,
   useOpenSurvey,
   useSurvey,
-  useSurveyResults,
   useSurveys,
 }));
 vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/useOutcomeFollowUp')>()),
-  useOutcomeFollowUp,
+  useSurveyOutcomeRead,
 }));
 vi.mock('../SurveyPermissionGate', () => ({
   useSurveyManageGate,
@@ -67,14 +62,6 @@ vi.mock('../../../../lib/api', async (importOriginal) => ({
   apiClient,
   fetchMe: vi.fn().mockResolvedValue({}),
   apiRequest,
-  useIdempotencyKey: () => ({
-    key:
-      idempotencyKeyState.values[idempotencyKeyState.index] ?? idempotencyKeyState.values[0] ?? '',
-    markConsumed: () => {
-      markConsumed();
-      idempotencyKeyState.index += 1;
-    },
-  }),
 }));
 vi.mock('../../../../lib/api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../lib/api/client')>();
@@ -89,15 +76,9 @@ vi.mock('../../../../lib/api/client', async (importOriginal) => {
     },
   };
 });
-vi.mock('../../../../lib/api/useIdempotencyKey', () => ({
-  useIdempotencyKey: () => ({
-    key:
-      idempotencyKeyState.values[idempotencyKeyState.index] ?? idempotencyKeyState.values[0] ?? '',
-    markConsumed: () => {
-      markConsumed();
-      idempotencyKeyState.index += 1;
-    },
-  }),
+vi.mock('../../../../lib/api/idempotency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../lib/api/idempotency')>()),
+  mintIdempotencyKey: () => idempotencyKeyState.values[idempotencyKeyState.index++] ?? '',
 }));
 vi.mock('../../../../components/request-access-button', () => ({
   RequestAccessButton: ({ capability }: { capability: string }) => (
@@ -195,6 +176,7 @@ const results = {
   survey_id: surveyId,
   status: 'closed' as const,
   identity_protected: true,
+  personal_response_access: 'allowed' as const,
   response_state: 'visible' as const,
   anonymity_threshold: 5,
   questions: [
@@ -228,12 +210,21 @@ function renderSurveyRoute(read: unknown = holderRead, resultData: unknown = res
     listeners.add(listener);
     return () => listeners.delete(listener);
   };
-  useOutcomeFollowUp.mockImplementation(() => ({
-    data: useSyncExternalStore(subscribe, () => current),
-    isLoading: false,
-    isError: false,
-  }));
-  useSurveyResults.mockReturnValue({ data: resultData, isLoading: false, isError: false });
+  useSurveyOutcomeRead.mockImplementation(() => {
+    const followUp = useSyncExternalStore(subscribe, () => current) as { personal_access?: boolean };
+    const access = followUp.personal_access === false ? 'non-holder' : 'holder';
+    return {
+      data: { kind: 'agreed', access, results: resultData, followUp },
+      readStartedAt: 1,
+      error: null,
+      errorUpdatedAt: 0,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      isSuccess: true,
+      retry: vi.fn(),
+    };
+  });
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createRouter({
@@ -468,11 +459,10 @@ describe('/surveys/:surveyId/follow-up route', () => {
         idempotencyKey: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       },
     ]);
-    expect(markConsumed).toHaveBeenCalledOnce();
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['surveys', surveyId, 'outcome-follow-up'],
+      queryKey: ['surveys', surveyId, 'outcome-read'],
+      exact: true,
     });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['surveys', surveyId, 'results'] });
   });
 
   it.each([
@@ -496,11 +486,10 @@ describe('/surveys/:surveyId/follow-up route', () => {
     await user.click(within(dialog).getByRole('button', { name: '후속 조치 없음' }));
 
     expect(await screen.findByTestId('follow-up-decision-notice')).toHaveTextContent(message);
-    expect(markConsumed).toHaveBeenCalledOnce();
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['surveys', surveyId, 'outcome-follow-up'],
+      queryKey: ['surveys', surveyId, 'outcome-read'],
+      exact: true,
     });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['surveys', surveyId, 'results'] });
 
     rerenderRead({
       ...holderRead,
@@ -535,10 +524,7 @@ describe('/surveys/:surveyId/follow-up route', () => {
     expect(await screen.findByTestId('follow-up-decision-notice')).toHaveTextContent(
       '요청 키가 만료되었습니다. 다시 시도해 주세요.',
     );
-    expect(markConsumed).toHaveBeenCalledOnce();
 
-    await user.clear(within(dialog).getByTestId('follow-up-decision-reason'));
-    await user.type(within(dialog).getByTestId('follow-up-decision-reason'), '수정된 재시도 사유');
     apiRequest.mockResolvedValueOnce({
       data: {
         response_id: responseOpen,
@@ -554,7 +540,6 @@ describe('/surveys/:surveyId/follow-up route', () => {
       'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     ]);
-    expect(markConsumed).toHaveBeenCalledTimes(2);
   });
 
   it('creates a Finding with only the selected response approved excerpt ids', async () => {
@@ -658,8 +643,8 @@ describe('/surveys/:surveyId/follow-up route', () => {
       },
     );
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['surveys', surveyId, 'outcome-follow-up'],
+      queryKey: ['surveys', surveyId, 'outcome-read'],
+      exact: true,
     });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['surveys', surveyId, 'results'] });
   });
 });

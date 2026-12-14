@@ -55,6 +55,7 @@ const results = {
   survey_id: surveyId,
   status: 'closed',
   identity_protected: true,
+  personal_response_access: 'allowed',
   response_state: 'visible',
   anonymity_threshold: 5,
   questions: [{
@@ -78,7 +79,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('recovers approved excerpts from the expanded drawer and keeps the response open', async () => {
+it('withholds protected detail on initial Results 500, recovers via screen-level paired retry, and preserves URL focus and expand behavior', async () => {
   vi.stubGlobal('localStorage', memoryStorage());
   setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
   const surveyPath = `/api/features/surveys/${surveyId}`;
@@ -105,20 +106,26 @@ it('recovers approved excerpts from the expanded drawer and keeps the response o
 
   const user = userEvent.setup();
   mountAt(`/flow/survey-follow-up/${surveyId}?focus=${responseId}`);
+
+  expect(await screen.findByText('후속 검토를 불러오지 못했습니다.', {}, LAZY_MOUNT_WAIT)).toBeTruthy();
+  expect(screen.queryByRole('dialog', { name: '응답 #04' })).toBeNull();
+  expect(screen.queryByTestId('follow-up-row-4')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Finding 생성' })).toBeNull();
+  expect(new URLSearchParams(window.location.search).get('focus')).toBe(responseId);
+  expect(readResults).toHaveBeenCalledTimes(1);
+  expect(readFollowUp).toHaveBeenCalledTimes(1);
+
+  await user.click(screen.getByRole('button', { name: '다시 시도' }));
+
   const drawer = await screen.findByRole('dialog', { name: '응답 #04' }, LAZY_MOUNT_WAIT);
   const detail = within(drawer);
+  expect(await detail.findByText(`“${excerpt}”`)).toBeTruthy();
+  expect(detail.queryByRole('alert')).toBeNull();
+  expect(new URLSearchParams(window.location.search).get('focus')).toBe(responseId);
+  expect(readResults).toHaveBeenCalledTimes(2);
+  expect(readFollowUp).toHaveBeenCalledTimes(2);
+
   await user.click(detail.getByRole('button', { name: '크게 보기' }));
   expect(detail.getByRole('button', { name: '원래 크기로' }).getAttribute('aria-pressed')).toBe('true');
   expect(screen.getByTestId('follow-up-row-4').closest('[inert]')).not.toBeNull();
-  expect((await detail.findByRole('alert')).textContent).toContain('승인된 발췌를 불러오지 못했습니다.');
-
-  await user.click(detail.getByRole('button', { name: '다시 시도' }));
-
-  expect(await detail.findByText(`“${excerpt}”`)).toBeTruthy();
-  expect(detail.queryByRole('alert')).toBeNull();
-  expect(screen.getByRole('dialog', { name: '응답 #04' })).toBe(drawer);
-  expect(detail.getByRole('button', { name: '원래 크기로' }).getAttribute('aria-pressed')).toBe('true');
-  expect(new URLSearchParams(window.location.search).get('focus')).toBe(responseId);
-  expect(readResults).toHaveBeenCalledTimes(2);
-  expect(readFollowUp).toHaveBeenCalledTimes(1);
 });
