@@ -424,6 +424,40 @@ function selfTest() {
     let unresolved;
     try { fixtureImportClosure(dir, entry); } catch (error) { unresolved = error.message; }
     check('watch: an unresolved workspace export fails the closure check', unresolved, 'Unsupported or missing workspace export @ap/kernel/missing from fixture.ts');
+
+    const extra = 'apps/platform-web/src/dev/selector-test-extra.ts';
+    mkdirSync(join(dir, extra, '..'), { recursive: true });
+    writeFileSync(join(dir, extra), 'export const value = 1;\n');
+    const specifier = `./${extra}`;
+    for (const [label, statement, file, form, prefix = ''] of [
+      ['second static import on one line', `import '${specifier}';`, entry, 'static import or re-export', "import 'react'; "],
+      ['comment after import', `import /* reason */ '${specifier}';`, entry, 'static import or re-export'],
+      ['literal dynamic import with options', `import('${specifier}', { with: { type: 'json' } });`, entry, 'dynamic import'],
+      ['unquoted CSS import URL', `@import url(${specifier});`, 'fixture.css', 'CSS import or URL'],
+    ]) {
+      writeFileSync(join(dir, file), prefix + statement);
+      let diagnostic;
+      try { fixtureImportClosure(dir, file); } catch (error) { diagnostic = error.message; }
+      check(`watch: rejects ${label}`, diagnostic, `Unsupported ${form} in ${file}: ${statement}`);
+    }
+    writeFileSync(join(dir, entry), [
+      "import type { Missing } from './missing-type';",
+      "export type { Other } from './missing-export';",
+      "const prose = \"Use import('./missing-prose', options) to load a module\";",
+      "// import('./missing-line-comment', options);",
+      '/*',
+      "import './missing-block-comment';",
+      "import('./missing-block-comment', options);",
+      '*/',
+      `import '${specifier}';`,
+    ].join('\n'));
+    check('watch: follows a plain import and ignores prose, comments and type declarations', [...fixtureImportClosure(dir, entry)], [entry, extra]);
+    writeFileSync(join(dir, 'fixture.css'), [
+      '/* @import url(./missing.css); */',
+      '.example::before { content: "Use url(./missing.png) here"; }',
+      `@import url("${specifier}");`,
+    ].join('\n'));
+    check('watch: follows a quoted CSS import URL and ignores CSS prose and comments', [...fixtureImportClosure(dir, 'fixture.css')], ['fixture.css', extra]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

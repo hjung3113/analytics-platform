@@ -1,4 +1,5 @@
 import { useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -58,7 +59,7 @@ type ExportRows = NonNullable<Parameters<typeof PlatformDataTable<Row>>[0]['expo
 
 function RowsHarness({
   rows, rowsLoading = false, filterKey = 'k1', urlState, externalPagination, exportRows, pageSize = 25,
-  withholdRowsWhileLoading = true, bulkActions, bulkSelectionActions, onCommit, pinnedRowId, loadPage, onSelectCell,
+  withholdRowsWhileLoading = true, bulkActions, bulkSelectionActions, onCommit, pinnedRowId, loadPage, onSelectCell, compact,
 }: {
   rows: readonly Row[];
   rowsLoading?: boolean;
@@ -68,6 +69,7 @@ function RowsHarness({
   exportRows?: ExportRows;
   pageSize?: number;
   withholdRowsWhileLoading?: boolean;
+  compact?: boolean;
   bulkActions?: (ids: string[]) => React.ReactNode;
   bulkSelectionActions?: (selection: TableSelection) => React.ReactNode;
   loadPage?: TableLoadPage<Row>;
@@ -79,7 +81,7 @@ function RowsHarness({
   const source = loadPage ? { loadPage, selectAllResults: true } : { rows, rowsLoading, withholdRowsWhileLoading };
   return <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>
     <PlatformDataTable<Row>
-      title="Withheld table" ariaLabel="withheld-table" columns={columns} getRowId={r => r.id}
+      title="Withheld table" ariaLabel="withheld-table" columns={columns} getRowId={r => r.id} compact={compact}
       {...source} filterKey={filterKey} urlState={urlState}
       externalPagination={externalPagination} preferenceKey="withheld-rows-table" pageSize={pageSize} height={300}
       bulkSelectionActions={bulkSelectionActions}
@@ -497,5 +499,85 @@ describe('withheld grid restore lifetime', () => {
     scroll.tick();
     expect(scroll.writes).toEqual([]);
     expect(viewport.scrollTop).toBe(shortLimit);
+  });
+});
+
+const settingsTrigger = () => screen.getByRole('button', { name: '표 설정' });
+const columnsDialogName = '컬럼 설정 (브라우저에 저장)';
+
+function openSettings() {
+  fireEvent.keyDown(settingsTrigger(), { key: 'Enter' });
+  return screen.getByRole('menu', { name: '표 설정' });
+}
+
+/** Wait for the installed Radix FocusScope to dispatch the deferred close event on the old menu node. */
+function settingsClosed(menu: HTMLElement) {
+  return new Promise<void>(resolve => {
+    menu.addEventListener('focusScope.autoFocusOnUnmount', () => resolve(), { once: true });
+  });
+}
+
+describe('withheld toolbar overlays', () => {
+  it('discards an interrupted Columns hand-off and allows a fresh Columns choice', async () => {
+    const view = render(<RowsHarness rows={rowsA} compact />);
+    const retired = openSettings();
+    const retiredClose = settingsClosed(retired);
+    fireEvent.click(screen.getByRole('menuitem', { name: '컬럼' }));
+    view.rerender(<RowsHarness rows={rowsA} compact rowsLoading />);
+    expect(screen.queryByRole('menu')).toBeNull();
+    await act(() => retiredClose);
+    expect(screen.queryByRole('dialog', { name: columnsDialogName })).toBeNull();
+
+    view.rerender(<RowsHarness rows={rowsA} compact />);
+    const reopened = openSettings();
+    const reopenedClose = settingsClosed(reopened);
+    fireEvent.keyDown(reopened, { key: 'Escape' });
+    await act(() => reopenedClose);
+    expect(screen.queryByRole('dialog', { name: columnsDialogName })).toBeNull();
+
+    const fresh = openSettings();
+    const freshClose = settingsClosed(fresh);
+    fireEvent.click(screen.getByRole('menuitem', { name: '컬럼' }));
+    await act(() => freshClose);
+    expect(screen.getByRole('dialog', { name: columnsDialogName })).toBeVisible();
+  });
+
+  it('leaves a newer Columns choice for its own menu close callback', async () => {
+    render(<RowsHarness rows={rowsA} compact />);
+    const older = openSettings();
+    const dispatch = older.dispatchEvent.bind(older);
+    const dialogAfterOlderClose = vi.fn();
+    vi.spyOn(older, 'dispatchEvent').mockImplementation(event => {
+      if (event.type !== 'focusScope.autoFocusOnUnmount') return dispatch(event);
+      const dispatched = flushSync(() => dispatch(event));
+      dialogAfterOlderClose(screen.queryByRole('dialog', { name: columnsDialogName }) !== null);
+      return dispatched;
+    });
+    fireEvent.keyDown(older, { key: 'Escape' });
+    const newer = openSettings();
+    const newerClose = settingsClosed(newer);
+    fireEvent.click(screen.getByRole('menuitem', { name: '컬럼' }));
+    await act(() => newerClose);
+    expect(dialogAfterOlderClose).toHaveBeenCalledExactlyOnceWith(false);
+    expect(screen.getByRole('dialog', { name: columnsDialogName })).toBeVisible();
+  });
+
+  it('clears a keyboard-open Copy hint through hold and opens it on fresh focus', async () => {
+    const exportRows: ExportRows = async () => answer(rowsA);
+    const view = render(<RowsHarness rows={rowsA} exportRows={exportRows} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: '선택 r1' }));
+    const copy = screen.getByRole('button', { name: '1행 복사' });
+    act(() => copy.focus());
+    expect(copy).toHaveFocus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/로 복사/);
+
+    view.rerender(<RowsHarness rows={rowsA} exportRows={exportRows} rowsLoading />);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    view.rerender(<RowsHarness rows={rowsA} exportRows={exportRows} />);
+    expect(copy).toHaveFocus();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    act(() => { copy.blur(); copy.focus(); });
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('복사할 행을 선택하세요');
   });
 });

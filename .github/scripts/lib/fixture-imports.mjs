@@ -2,11 +2,35 @@ import { globSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, posix } from 'node:path';
 
 const scriptExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts', '.cjs', '.cts'];
-const imports = /^[\t ]*(?:import|export)\s+(?!type\b)(?:(?:[\w$*,\t \r\n]*\{[^}]*\}|[\w$*,\t ]+)\s+from\s*)?['"]([^'"\r\n]+)['"]/gm;
+const staticImport = String.raw`(?:import|export)\s+(?!type\b)(?:(?:[\w$*,\t \r\n]*\{[^}]*\}|[\w$*,\t ]+)\s+from\s*)?['"]([^'"\r\n]+)['"]`;
+const imports = new RegExp(String.raw`^[\t ]*${staticImport}`, 'gm');
+const possibleStaticImports = new RegExp(String.raw`\b${staticImport}`, 'g');
 const lazyImports = /\bimport\s*\(\s*['"]([^'"\r\n]+)['"]\s*\)/g;
 const cssImports = /@import\s+(?:url\(\s*)?['"]([^'"\r\n]+)['"]/g;
 const htmlImports = /<(?:script|link)\b[^>]*\b(?:src|href)=['"]([^'"]+)['"]/g;
 const matches = (source, pattern) => [...source.matchAll(pattern)].map((match) => match[1]);
+const scriptNoise = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|\x60(?:\\[\s\S]|[^\x60\\])*\x60/g;
+const cssStrings = /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'/g;
+const blank = (source) => source.replace(/[^\r\n]/g, ' ');
+
+function maskNoise(source, pattern) {
+  return source.replace(pattern, (token) => token.startsWith('/')
+    ? blank(token)
+    : token[0] + blank(token.slice(1, -1)) + token.at(-1));
+}
+
+// The guard recognizes additional syntax for diagnostics. Specifiers still come from the existing readers.
+function checkedMatches(file, source, masked, reader, guard, form) {
+  const accepted = new Map([...source.matchAll(reader)].map((match) => [
+    match.index + match[0].length - match[0].trimStart().length,
+    match[1],
+  ]));
+  return [...masked.matchAll(guard)].map(({ index }) => {
+    if (accepted.has(index)) return accepted.get(index);
+    const line = source.slice(index).split(/\r?\n/, 1)[0].trim();
+    throw new Error(`Unsupported ${form} in ${file}: ${line}`);
+  });
+}
 
 function workspacePackages(repo) {
   const workspace = readFileSync(posix.join(repo, 'pnpm-workspace.yaml'), 'utf8');
@@ -22,8 +46,18 @@ function workspacePackages(repo) {
 function importsOf(file, source) {
   switch (extname(file)) {
     case '.html': return matches(source, htmlImports);
-    case '.css': return matches(source.replace(/\/\*[\s\S]*?\*\//g, ''), cssImports);
-    default: return [...matches(source, imports), ...matches(source, lazyImports)];
+    case '.css': {
+      const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
+      return checkedMatches(file, css, maskNoise(css, cssStrings), cssImports,
+        /@import\b(?:\s+url\s*\()?|\burl\s*\(/gi, 'CSS import or URL');
+    }
+    default: {
+      const script = maskNoise(source, scriptNoise);
+      return [
+        ...checkedMatches(file, source, script, imports, possibleStaticImports, 'static import or re-export'),
+        ...checkedMatches(file, source, script, lazyImports, /(?<![\w$.])import\s*\(/g, 'dynamic import'),
+      ];
+    }
   }
 }
 
