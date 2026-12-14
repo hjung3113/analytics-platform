@@ -30,6 +30,96 @@ function expectSameBox(actual: Bounds, expected: Bounds) {
 test.describe('fit workspace dock move', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
+  for (const [lang, title, table] of [
+    ['ko', '앞 단계', '표로 보기'],
+    ['en', 'Previous step', 'Show as table'],
+  ] as const) {
+    test(`previous step keeps its full title before the table label after a drop (${lang})`, async ({ page }, testInfo) => {
+      await signInAs(page, 'admin');
+      await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+      await page.goto(`${drillScreen}&view=steps`);
+      const current = group(page, 'current');
+      await tab(page, 'current').click();
+      await tab(page, 'previous').click();
+      await expect(dock(page).locator('[data-dock-panel="current"] canvas').first()).toBeVisible({ timeout: 10000 });
+      await expect(dock(page).locator('[data-dock-panel="previous"] canvas').first()).toBeVisible({ timeout: 10000 });
+      const original = (await current.boundingBox())!;
+      await tab(page, 'previous').hover();
+      await page.mouse.down();
+      try {
+        await page.mouse.move(original.x + original.width / 2, original.y + original.height * 0.14, { steps: 15 });
+        await expect(landing(page)).toBeVisible({ timeout: 5000 });
+      } finally {
+        await page.mouse.up();
+      }
+      await expect(dock(page)).not.toHaveAttribute('data-dock-gesturing', /.+/);
+      const previous = group(page, 'previous');
+      const strip = previous.locator('.dv-tabs-and-actions-container');
+      const button = strip.getByRole('button', { name: table, exact: true });
+      await expect(button).toBeVisible({ timeout: 10000 });
+      expect((await previous.boundingBox())!.y).toBeLessThan((await current.boundingBox())!.y);
+      await page.evaluate(() => document.fonts.ready.then(() => {}));
+      await expect(tab(page, 'previous')).toHaveAccessibleName(title);
+      const measure = () => strip.evaluate(header => {
+        const text = header.querySelector<HTMLElement>('[data-dock-tab="previous"] > span')!;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const tail = header.querySelector('[data-dock-chart-table-slot]')!;
+        const live = tail.querySelector('button:not([disabled])')!;
+        return {
+          width: header.getBoundingClientRect().width,
+          titleRoom: text.getBoundingClientRect().width,
+          titleWidth: range.getBoundingClientRect().width,
+          tableWidth: live.getBoundingClientRect().width,
+          tableText: live.textContent?.trim(),
+        };
+      });
+      console.log(lang, JSON.stringify(await measure()));
+      await expect.poll(async () => {
+        const size = await measure();
+        return { fullTitle: size.titleRoom + 0.5 >= size.titleWidth, tableText: size.tableText };
+      }, { timeout: 5000 }).toEqual({ fullTitle: true, tableText: '' });
+      await evidence(page, testInfo, `previous-step-after-drop-${lang}`);
+    });
+  }
+
+  for (const id of ['tree', 'motion-distribution'] as const) {
+    test(`compact strip preserves handle spacing and left inset on ${id}`, async ({ page }, testInfo) => {
+      await signInAs(page, 'admin');
+      await page.goto(`${drillScreen}&view=steps`);
+      const pane = group(page, id);
+      const strip = pane.locator('.dv-tabs-and-actions-container');
+      const source = tab(page, id);
+      await expect(source).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
+      await strip.evaluate(element => { element.style.width = '360px'; });
+      await expect(strip).not.toHaveAttribute('data-dock-grips-compact', '', { timeout: 5000 });
+      const measure = () => source.evaluate(element => {
+        const title = element.querySelector<HTMLElement>('[data-dock-title]')!;
+        const grip = title.querySelector('[data-dock-grip-icon]')!.getBoundingClientRect();
+        const text = title.querySelector('span')!.getBoundingClientRect();
+        const header = element.closest('.dv-tabs-and-actions-container')!;
+        return {
+          gap: text.left - grip.right,
+          inset: grip.left - element.getBoundingClientRect().left,
+          titleRoom: text.width,
+          tabWidth: element.getBoundingClientRect().width,
+          tabsWidth: header.querySelector('.dv-scrollable')!.getBoundingClientRect().width,
+          groupGrab: header.querySelector('.dv-void-container')!.getBoundingClientRect().width,
+        };
+      });
+      const wide = await measure();
+      // The 200px width exercises compact tabs with the same desktop viewport and actions.
+      await strip.evaluate(element => { element.style.width = '200px'; });
+      await expect(strip).toHaveAttribute('data-dock-grips-compact', '', { timeout: 5000 });
+      const narrow = await measure();
+      console.log(id, JSON.stringify({ wide, narrow }));
+      expect(narrow.gap).toBeGreaterThanOrEqual(4);
+      expect(narrow.inset).toBeCloseTo(wide.inset, 1);
+      expect(narrow.groupGrab).toBeGreaterThanOrEqual(8);
+      await testInfo.attach(`evidence:compact-grip-${id}`, { body: await strip.screenshot(), contentType: 'image/png' });
+    });
+  }
+
   for (const action of ['click', 'drop', 'Escape'] as const) {
     test(`T5 leaves the expected focus after a mouse ${action}`, async ({ page }) => {
       await signInAs(page, 'admin');

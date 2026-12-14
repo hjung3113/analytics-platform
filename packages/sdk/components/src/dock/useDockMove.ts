@@ -208,18 +208,16 @@ export function useDockMove(options: Options) {
     const initial = live.current;
     const root = initial.root.current;
     if (!initial.project || !root || event.button !== 0 || event.isPrimary === false) return false;
-    const pressed = movableDockTab(event.target, root);
-    if (!pressed) return false;
+    const id = movableDockTab(event.target, root)?.dataset.tabPanelId;
+    if (!id) return false;
     beforeMeasure?.(event);
     const setup = live.current;
     if (!setup.project || setup.root.current !== root) return false;
     if (setup.gridGeneration !== initial.gridGeneration) return false;
-    // Closing a peek replaces the tab nodes. This press starts in the reconciled generation.
-    const tab = pressed.isConnected ? pressed : owned(root, TAB).find(candidate =>
-      candidate.dataset.tabPanelId === pressed.dataset.tabPanelId && movableDockTab(candidate, root));
-    const id = tab?.dataset.tabPanelId;
+    // Activation or peek dismissal can replace the pressed node before the gesture starts.
+    const tab = owned(root, TAB).find(candidate => candidate.dataset.tabPanelId === id && movableDockTab(candidate, root));
     const grid = owned(root, '.dv-grid-view')[0];
-    if (!tab || !id || !grid) return false;
+    if (!tab || !grid) return false;
 
     clearSettle.current?.();
     const groups = surfacesOf(root);
@@ -265,7 +263,7 @@ export function useDockMove(options: Options) {
       && live.current.generation === setup.generation;
     const absolute = (box: MoveBox): MoveBox => ({ ...box, ...add(box, geometry.bounds) });
     // Taking an active tab out of a group moves the tab. The surviving group follows the tabs that stay in it.
-    const groupAnchor = (group: Surface) => group === source && !liftedPanel && group.active === id
+    const groupAnchor = (group: Surface) => group === source && !liftedPanel
       ? group.tabs.find(tab => tab.id !== id)!.id : group.active;
 
     function resolve(at: Point, fresh: boolean): Preview | null {

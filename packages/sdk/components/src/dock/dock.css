@@ -226,15 +226,12 @@
   --dv-tabs-and-actions-container-height: var(--spacing-36);
 }
 .ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head]) .dv-right-actions-container {
-  flex: 0 1 auto;
+  /* Reserve the title at its intrinsic width, including the handle. The toolbar starts at its icon floor and takes the room left over. */
+  flex: 1 1 min-content;
   width: auto;
-  /* The toolbar can shrink its tools and text, but its permanent icon tail sets the floor. */
   min-width: min-content;
 }
-.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-options]) .dv-right-actions-container {
-  flex-grow: 1;
-}
-.ap-dock .dv-tabs-and-actions-container.dv-single-tab:has([data-dock-chart-options]) .dv-void-container {
+.ap-dock .dv-tabs-and-actions-container.dv-single-tab:has([data-dock-chart-head]) .dv-void-container {
   flex-grow: 0;
 }
 .ap-dock .dv-groupview:is(:hover, :focus-within) > .dv-tabs-and-actions-container [data-dock-chart-tools],
@@ -242,7 +239,7 @@
   opacity: 1;
   pointer-events: auto;
 }
-.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-options]) [data-dock-chart-head] {
+.ap-dock [data-dock-chart-head] {
   flex: 1 1 auto;
 }
 
@@ -285,16 +282,12 @@
 .ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) > .dv-scrollable > .dv-tabs-container > .dv-tab:not(.dv-active-tab) [data-dock-grip-icon] {
   display: none;
 }
-/* The kept handle sits in the tab's own side inset and the title backgrounds add no width, so a title keeps about the room it has without them. */
+/* Reclaim the background's end padding first. The active handle keeps the wide tab's start inset and text gap. */
 .ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) [data-dock-title] {
-  column-gap: 0;
-  margin-inline: calc(var(--spacing) / -2);
+  padding-inline-end: 0;
 }
-.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) .dv-active-tab [data-dock-title] {
-  margin-inline-start: calc(var(--spacing) * -1.5);
-}
-.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) .dv-active-tab [data-dock-grip-icon] {
-  margin-inline: calc(var(--spacing) * -1) calc(var(--spacing) * -0.75);
+.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) .dv-tab:not(.dv-active-tab) [data-dock-title] {
+  padding-inline-start: 0;
 }
 
 /* The empty strip moves all tabs. Keep an 8px grab area when the strip has no room for the group mark. */

@@ -18,7 +18,7 @@ import { groupOf } from './percent';
 import { topLevelRows } from './displayModel';
 import { activate } from './engine/edit';
 import { splitLimits } from './engine/draw';
-import { nodeAt, type FreeNode, type Layout } from './engine/tree';
+import { nodeAt, panelOrder, type FreeNode, type Layout } from './engine/tree';
 import { DockSeparators, type DockRect } from './DockSeparators';
 import type { DockDrop, DockEdit, DockLayoutProps, DockPanel, DockRows, DockFloating } from './dockTypes';
 import { drawEngineLayout, engineGroupLimits, layoutAddress, readEngineStructure, toEngineLayout, type EngineBranch, type EngineLayout } from './engineModel';
@@ -54,7 +54,7 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   mergeChartHead: boolean;
   /** Row mode (see `DockRows`); absent = the layout fills its container. */
   rows?: DockRows;
-  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; press: RefObject<DockMovePress | null> };
+  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object; press: RefObject<DockMovePress | null> };
   floating?: DockFloating;
 };
 
@@ -350,14 +350,23 @@ export default function DockEngine({
   const frozen = useRef<HTMLElement[]>([]);
 
   const key = useMemo(() => JSON.stringify(root), [root]);
+  const arrangement = useMemo(() => moveEnabled
+    ? JSON.stringify(root, (field, value: unknown) => field === 'active' ? undefined : value)
+    : undefined, [moveEnabled, root]);
   const panelMinimums = useMemo(() => new Map(panels.map(panel => [panel.id, { minWidth: panel.minWidth, minHeight: panel.minHeight }])), [panels]);
   // No floating capability and none floating are the same engine tree: a workspace turns floating off below its narrow width, and a drawer
   // opening beside it crosses that width. Keyed apart, every open and close rebuilt all groups and dropped focus in their headers (#3140, #3166).
   const floatingKey = JSON.stringify(floating?.panels ?? []);
   const rowKey = JSON.stringify(rows?.heights ?? []);
+  const declarations = useMemo(() => panels.map(panel => [panel.id, panel.title, panel.minWidth, panel.minHeight] as const), [panels]);
+  const gridDeclaration = useMemo(() => {
+    if (!moveEnabled) return undefined;
+    const ids = new Set(panelOrder(root));
+    return JSON.stringify([declarations.filter(([id]) => ids.has(id)), minPanelSize]);
+  }, [root, moveEnabled, declarations, minPanelSize]);
   const meta = useMemo(() => JSON.stringify([
-    panels.map(panel => [panel.id, panel.title, panel.minWidth, panel.minHeight]), minPanelSize, floatingKey, rowKey,
-  ]), [panels, minPanelSize, floatingKey, rowKey]);
+    declarations, minPanelSize, floatingKey, rowKey,
+  ]), [declarations, minPanelSize, floatingKey, rowKey]);
   // The effects below run on what changed (key, meta, epoch), not on every new object identity; they read the rest from here.
   const rowsTotal = rows ? rows.heights.reduce((sum, height) => sum + height, 0) : undefined;
   const rowsBox = rows && rowsTotal !== undefined ? (maximizedPanelId && rows.maximizedHeight !== undefined ? rows.maximizedHeight : rowsTotal + Math.max(0, rows.heights.length - 1) * THEME.gap) : undefined;
@@ -462,9 +471,11 @@ export default function DockEngine({
     live.current.onEdit(edit);
     setEpoch(value => value + 1);
   }, []);
-  const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, key, width, height, moveEnabled }),
-    [pointerMove?.scope, key, width, height, moveEnabled]);
-  const moveGeneration = useMemo(() => ({ gridGeneration, meta }), [gridGeneration, meta]);
+  // The press itself may activate a tab and close a peek before the gesture starts.
+  const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, arrangement, gridDeclaration, width, height, moveEnabled }),
+    [pointerMove?.scope, arrangement, gridDeclaration, width, height, moveEnabled]);
+  const moveGeneration = useMemo(() => ({ gridGeneration, key, meta, stored: pointerMove?.stored }),
+    [gridGeneration, key, meta, pointerMove?.stored]);
   const landingDirections = {
     left: 'dockMoveLeft', right: 'dockMoveRight', top: 'dockMoveTop', bottom: 'dockMoveBottom', center: 'dockMoveCenter',
   } as const;

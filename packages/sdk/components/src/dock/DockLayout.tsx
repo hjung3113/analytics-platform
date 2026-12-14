@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
@@ -191,7 +192,7 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   reveal?: { panelId: string; seq: number } | null;
   floating?: DockFloating;
   narrow?: boolean;
-  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object };
+  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object };
 };
 
 type WorkspaceDockProps = DockContentProps & { layout: Layout };
@@ -266,6 +267,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const drawing = useMemo(() => drawingFor(displayedLayout, drawingRows), [displayedLayout, drawingRows]);
   const pointerMove = !narrow && !previewTabs && !maximized && !rows && props.pointerMove ? {
     scope: props.pointerMove.scope,
+    stored: props.pointerMove.stored,
     project(edit: MoveEdit) {
       const next = props.pointerMove?.project(edit);
       return next ? drawingFor(next, drawingRows) : null;
@@ -465,18 +467,28 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }}
     onClickCapture={event => {
       if (!pointerMove || event.detail === 0) return;
-      const tab = movableDockTab(event.target, container.current);
-      if (tab?.dataset.tabPanelId) {
-        if ((event.nativeEvent as PointerEvent).pointerType !== 'mouse') tab.focus({ preventScroll: true });
-        activate(tab.dataset.tabPanelId);
-      }
+      const { pointerType } = event.nativeEvent as PointerEvent;
+      if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, container.current)?.focus({ preventScroll: true });
     }}
     onDragStartCapture={event => {
       if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
     }}
     onPointerDownCapture={event => {
+      const tab = event.button === 0 ? tabOf(event.target, container.current) : null;
+      const id = tab?.dataset.tabPanelId;
+      if (!id) return;
       const mouse = event.pointerType === 'mouse';
-      if (pressMove.current?.(event.nativeEvent, mouse ? floating?.onBeforeGridPress : undefined)) {
+      let activated = false;
+      const claimed = pressMove.current?.(event.nativeEvent, nativeEvent => {
+        // Reconcile selection and the outside press before the gesture reads the live tab and grid.
+        flushSync(() => {
+          activate(id);
+          if (mouse) floating?.onBeforeGridPress?.(nativeEvent);
+        });
+        activated = true;
+      });
+      if (!activated) activate(id);
+      if (claimed) {
         if (mouse) {
           const content = event.currentTarget.parentElement?.closest<HTMLElement>('[tabindex]');
           // The claimed press suppresses native mouse focus. Carry its modality to the content.
@@ -487,10 +499,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         // On desktop, Dockview's pointer backend arms on touch and pen even on a prevented press.
         // Stopping those presses here also keeps them from reaching document listeners.
         if (event.pointerType === 'touch' || event.pointerType === 'pen') event.stopPropagation();
-        return;
       }
-      const tab = event.button === 0 ? tabOf(event.target, container.current) : null;
-      if (tab?.dataset.tabPanelId) activate(tab.dataset.tabPanelId);
     }}>
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>

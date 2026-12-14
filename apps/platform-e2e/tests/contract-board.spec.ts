@@ -1118,6 +1118,63 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     }
   });
 
+  for (const action of ['peek click', 'press', 'off-tab release', 'drop', 'Escape'] as const) {
+    test(`fit grid selects an inactive tab on mouse ${action}`, async ({ page }) => {
+      await page.goto(CYCLE);
+      await workspaceReady(page);
+      const grid = workspace(page);
+      const tabs = grid.locator('.dv-grid-view [role="tab"][data-tab-panel-id]');
+      const inactive = tabs.and(grid.locator('[aria-selected="false"]')).first();
+      await expect(inactive).toBeVisible();
+      const id = await inactive.getAttribute('data-tab-panel-id');
+      const source = grid.locator(`.dv-grid-view [role="tab"][data-tab-panel-id="${id}"]`);
+      const peek = grid.locator('[data-dock-floating="summary"]');
+      if (action === 'peek click') {
+        await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
+        await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+        await page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) }).click();
+        await expect(peek).toBeVisible();
+      }
+      await expect(source).toHaveAttribute('aria-selected', 'false');
+      const writes = await page.evaluateHandle(() => {
+        let count = 0;
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          original.call(this, key, value);
+          if (this === localStorage && /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)) count++;
+        };
+        return () => count;
+      });
+      const box = (await source.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = action === 'off-tab release' ? box.y + box.height - 1 : box.y + box.height / 2;
+      if (action === 'peek click') {
+        await page.mouse.click(x, y);
+        await expect(peek).toHaveCount(0);
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        try {
+          if (action === 'press' || action === 'drop') await expect(source).toHaveAttribute('aria-selected', 'true', { timeout: 3000 });
+          if (action === 'off-tab release') await page.mouse.move(x, y + 3);
+          if (action === 'drop' || action === 'Escape') {
+            // Let activation persist while held so it is measured separately from the drop.
+            if (action === 'drop') await expect.poll(() => writes.evaluate(read => read()), { timeout: 3000 }).toBe(1);
+            const target = (await groupOf(page, TITLES.trend).boundingBox())!;
+            await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+            await expect(grid.locator('[data-dock-landing]')).toBeVisible({ timeout: 5000 });
+            if (action === 'Escape') await page.keyboard.press('Escape');
+          }
+        } finally {
+          await page.mouse.up();
+        }
+      }
+      await expect(source).toHaveAttribute('aria-selected', 'true', { timeout: 3000 });
+      if (action === 'drop') await expect(groupOf(page, TITLES.trend).locator(`[role="tab"][data-tab-panel-id="${id}"]`)).toHaveCount(1, { timeout: 3000 });
+      await expect.poll(() => writes.evaluate(read => read()), { timeout: 3000 }).toBe(action === 'drop' ? 2 : 1);
+    });
+  }
+
   test('화면 맞춤에서 펼쳐 보기를 닫은 누름으로 격자 탭을 옮긴다', async ({ page }, testInfo) => {
     await page.goto(CYCLE);
     await workspaceReady(page);

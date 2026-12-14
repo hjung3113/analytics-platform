@@ -3,7 +3,6 @@ import { usePublishAnalysisWorkspace } from '../chart/NextAnalysisBridge';
 import { ToolbarAnalysisPanelAdd } from '../chart/NextAnalysisItems';
 import { useCompactPageDensity } from '../pageDensity';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { flushSync } from 'react-dom';
 import { useI18n, useMessages, usePlatformOptional, type AnalysisSelectionChip, type Text } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { cn } from '@ap/ui';
@@ -530,7 +529,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     }
   }, [readViewport]);
   const projectMove = (edit: MoveEdit) => projectFitDrop(local, { spec, viewport: null }, edit);
-  const moveScope = useMemo(() => ({ dragScope, session, stored, panelIdentity }), [dragScope, session, stored, panelIdentity]);
+  const moveScope = useMemo(() => ({ dragScope, session, panelIdentity }), [dragScope, session, panelIdentity]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
     const { compactKey, narrow, derived, ctx, compactCtx, panels: livePanels, primaryId: livePrimary, hasStoredState } = live.current;
     if (id === livePrimary) return;
@@ -717,8 +716,8 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   }, [activePeek, selectionDragPresses]);
   const dismissPeekBeforeGridPress = (event: PointerEvent) => {
     if (!isOutsidePeek(event)) return;
-    // Reconcile the grid before measuring the press. The grid gesture owns focus for this press.
-    flushSync(() => setPeek(null));
+    // DockLayout commits this with the grid activation. The grid press owns focus.
+    setPeek(null);
   };
   useEffect(() => { if (edgesNarrow) setPeek(null); }, [edgesNarrow]);
   useEffect(() => {
@@ -996,7 +995,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
             <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
               floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek,
                 onBeforeGridPress: activePeek ? dismissPeekBeforeGridPress : undefined }}
-              pointerMove={!narrow && state.layout.mode === 'fit' ? { project: projectMove, scope: moveScope } : undefined}
+              pointerMove={!narrow && state.layout.mode === 'fit' ? { project: projectMove, scope: moveScope, stored } : undefined}
               onEdit={edit => {
                 if (edit.kind === 'drop' && 'below' in edit.target) {
                   if (edit.panels[0]) moveBelow(edit.panels[0]);
