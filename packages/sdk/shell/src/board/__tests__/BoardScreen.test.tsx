@@ -1030,8 +1030,8 @@ it.each([
 
 type ScopeVerdict = Awaited<ReturnType<PlatformAdapter['validateScope']>>;
 
-function pendingBoardDefaults() {
-  seed(boardOf([sheet('a')]));
+function pendingBoardDefaults(sheets = [sheet('a')]) {
+  seed(boardOf(sheets));
   localStorage.setItem('platform:recent:u1', JSON.stringify([
     { menuId: 'alpha', url: `/mars/alpha${w1}&scopeId=MEM`, at: 1 },
   ]));
@@ -1056,6 +1056,36 @@ it('discards a recent default when an adapter notice retires its revision before
     queueMicrotask(() => { for (const listener of listeners) listener(); });
   });
   expect(stored().sheets[0].panes[0]).toBeNull();
+  expect(await screen.findByText('화면 선택이 취소되었습니다')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+});
+
+it('cancels a pending insert with one notice when the visible sheet changes', async () => {
+  const { pending } = pendingBoardDefaults([sheet('a'), sheet('b', { name: 'B' })]);
+  await chooseForEmptyPane('베타');
+  fireEvent.click(screen.getByRole('tab', { name: 'B' }));
+  expect(await screen.findByRole('tab', { name: 'B', selected: true })).toBeVisible();
+  expect(await screen.findByText('화면 선택이 취소되었습니다')).toBeVisible();
+  await act(async () => { pending[0]({ status: 'valid', grantedRooms: [] }); });
+  expect(stored().sheets.map(candidate => candidate.panes[0])).toEqual([null, null]);
+  expect(screen.getAllByText('화면 선택이 취소되었습니다')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+});
+
+it.each(['minimized board', 'new session'] as const)('drops a pending choice quietly on a %s', async change => {
+  const { pending } = pendingBoardDefaults();
+  await chooseForEmptyPane('베타');
+  if (change === 'minimized board') {
+    fireEvent.click(screen.getByRole('button', { name: '최소화' }));
+    await settle();
+  } else {
+    session = testSession(['platform:view']);
+    act(() => { listeners.forEach(listener => listener()); });
+  }
+  await act(async () => { pending[0]({ status: 'valid', grantedRooms: [] }); });
+  expect(stored().sheets[0].panes[0]).toBeNull();
+  expect(screen.queryByText('화면 선택이 취소되었습니다')).toBeNull();
+  expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
 });
 
 it.each([0, 1])('keeps the latest confirmed choice for a slot when request %i settles first', async first => {
@@ -1069,4 +1099,5 @@ it.each([0, 1])('keeps the latest confirmed choice for a slot when request %i se
   await act(async () => { pending[1 - first](approved); });
   expect(stored().sheets[0].panes[0]?.menuId).toBe('beta');
   expect(validateScope.mock.calls[0][1]?.aborted).toBe(true);
+  expect(screen.queryByText('화면 선택이 취소되었습니다')).toBeNull();
 });

@@ -2,11 +2,41 @@ import { buildQuery, type EquipmentAxisDescriptor, ContractError, emptyGlobal, f
 import { labelledCondition, type MenuEntry, type Registry, type ReturnContextKey } from '@ap/kernel';
 import { hasDotSegment, withPaneContext, type PaneScreen } from '@ap/kernel/host';
 import { scopeAllowsCopy } from './boardCopySource';
-import { canMountPaneScreen } from './boardMenus';
-import { screens, type PaneEdit, type Sheet } from './boardModel';
+import { admitPaneScreen, canMountPaneScreen } from './boardMenus';
+import { indexOfPane, samePane, type Board, type PaneEdit, type Sheet } from './boardModel';
+import { MAX_TABS } from './boardTypes';
+import type { BoardText } from './text';
 
 type CanOpen = (menuId: string) => boolean;
-export type ReadPaneCopySource = (sheet: Sheet, slot: Sheet['panes'][number]) => GlobalContext | null;
+type SourceFailure = 'unavailable' | 'unreadable' | 'unverified';
+export type PaneSource = { ok: true; global: GlobalContext } | { ok: false; why: 'empty' | SourceFailure };
+export type ReadPaneCopySource = (sheet: Sheet, slot: Sheet['panes'][number]) => PaneSource;
+
+type SlotAction = { sheetId: string; slotId: string; number: number };
+export type PaneAction =
+  | (SlotAction & { kind: 'apply'; before: PaneScreen | null })
+  | { kind: 'copy'; sheetId: string; targetId: string; targetName: string }
+  | (SlotAction & { kind: 'duplicate'; before: PaneScreen | null; canGrow: boolean; hadEmptySlot?: boolean })
+  | (SlotAction & { kind: 'replace'; menu: MenuEntry; before: PaneScreen })
+  | (SlotAction & { kind: 'insert'; menu: MenuEntry; source: 'default' | 'current'; remembered: readonly string[] });
+type ActionOf<K extends PaneAction['kind']> = Extract<PaneAction, { kind: K }>;
+type Access = { registry: Registry; canOpen: CanOpen };
+type Refusal = 'changed' | SourceFailure | 'full' | 'denied';
+type Omissions = { skipped: number[]; unavailableSources?: number[]; unreadableSources?: number[]; skippedRecipients?: number[] };
+type Applied = { kind: 'done'; edits: PaneEdit[]; grown?: true; carried: boolean } & Omissions;
+type Unchanged = { kind: 'nothing'; why: 'same' | 'noPair' } & Omissions;
+export type PaneActionOutcome =
+  | Applied
+  | Unchanged
+  | { kind: 'refused'; why: Refusal }
+  | { kind: 'needsDefault' };
+export type PaneActionAttempt = { kind: 'initial' } | { kind: 'default'; query: string };
+
+const refused = (why: Refusal): PaneActionOutcome => ({ kind: 'refused', why });
+const sourceRefusal = (why: Extract<PaneSource, { ok: false }>['why']) => refused(why === 'empty' ? 'changed' : why);
+const done = (edits: PaneEdit[], carried: boolean, skipped: number[] = []): Applied => ({ kind: 'done', edits, skipped, carried });
+const findSheet = (board: Board, id: string) => board.sheets.find(sheet => sheet.id === id);
+const unreachable = (value: never): never => { throw new Error(`Unexpected pane action: ${String(value)}`); };
 
 /** The analysis-Context keys in the order a pane header and its popover list them (Scope counts as a key, docs/16 §4). */
 const KEY_ORDER: readonly ReturnContextKey[] = ['scope', 'time', 'roomNames', 'line', 'prcGroup', 'condition', 'selection', 'lot', 'ppid', 'recipe', 'metric'];
@@ -135,49 +165,232 @@ function withContext(menu: MenuEntry, query: string, global: GlobalContext): str
   }
 }
 
-/** `이 조건을 시트의 모든 칸에 적용`: edits for the other content panes whose Context changes. Null if the source cannot be copied. */
-export function applyContextToSheet(registry: Registry, canOpen: CanOpen, sheet: Sheet, sourceIndex: number, readSource: ReadPaneCopySource): PaneEdit[] | null {
-  const source = readSource(sheet, sheet.panes[sourceIndex]);
-  if (!source) return null;
-  const panes = screens(sheet);
-  const globals = participants(registry, canOpen, panes);
-  const edits: PaneEdit[] = [];
-  panes.forEach((pane, index) => {
-    const global = globals[index];
-    if (index === sourceIndex || pane === null || global === null) return;
-    const menu = menuOf(registry, pane);
-    if (menu === null) return;
-    if (sameGlobal(global, source)) return;
-    const query = withContext(menu, pane.query, source);
-    if (query !== null) edits.push({ index, paneId: sheet.panes[index].id, before: pane, after: { ...pane, query } });
-  });
-  return edits;
+/** A recipient must be mountable and have an address the Kernel can update. */
+function recipient({ registry, canOpen }: Access, pane: PaneScreen) {
+  if (!canMountPaneScreen(registry, canOpen, pane)) return null;
+  const menu = menuOf(registry, pane);
+  const global = paneGlobal(registry, pane);
+  return menu && global ? { menu, global } : null;
 }
 
-/** `이 시트 조건을 다른 시트에 복사`: pane i of `from` onto pane i of `to`, only where both hold content the role can mount. */
-export function copyContextToSheet(registry: Registry, canOpen: CanOpen, from: Sheet, to: Sheet, readSource: ReadPaneCopySource): PaneEdit[] {
-  const target = participants(registry, canOpen, screens(to));
+function contextEdits(pairs: { index: number; paneId: string; pane: PaneScreen; to: NonNullable<ReturnType<typeof recipient>>; global: GlobalContext }[], skipped: number[]): Applied | Unchanged {
   const edits: PaneEdit[] = [];
-  screens(to).forEach((pane, index) => {
-    const source = from.panes[index];
-    const globalTarget = target[index];
-    if (!source || pane === null || globalTarget === null) return;
-    const global = readSource(from, source);
-    if (global === null || sameGlobal(globalTarget, global)) return;
-    const menu = menuOf(registry, pane);
-    if (menu === null) return;
-    const query = withContext(menu, pane.query, global);
-    if (query !== null) edits.push({ index, paneId: to.panes[index].id, before: pane, after: { ...pane, query } });
-  });
-  return edits;
+  for (const { index, paneId, pane, to, global } of pairs) {
+    if (sameGlobal(to.global, global)) continue;
+    const query = withContext(to.menu, pane.query, global);
+    if (query === null) skipped.push(index);
+    else edits.push({ index, paneId, before: pane, after: { ...pane, query } });
+  }
+  if (edits.length) return done(edits, true, skipped);
+  return { kind: 'nothing', why: pairs.length ? 'same' : 'noPair', skipped };
 }
 
-/**
- * The screen a pane gets when `menu` replaces what it held. It starts with the old pane's Context and nothing else, but only when the
- * role can mount the old screen; a denied or unavailable pane's saved Context is never read, and the new screen starts from `freshQuery`.
- */
-export function replacementScreen(menu: MenuEntry, global: GlobalContext | null, freshQuery: string): PaneScreen {
-  return { menuId: menu.id, params: {}, query: global === null ? freshQuery : withContext(menu, '', global) ?? freshQuery };
+function planApply(sheet: Sheet, action: ActionOf<'apply'>, access: Access, readSource: ReadPaneCopySource): PaneActionOutcome {
+  const slot = sheet.panes[indexOfPane(sheet, action.slotId)];
+  if (!slot?.screen || !samePane(slot.screen, action.before)) return refused('changed');
+  const source = readSource(sheet, slot);
+  if (!source.ok) return sourceRefusal(source.why);
+
+  const skipped: number[] = [];
+  const pairs = sheet.panes.flatMap(({ id, screen }, index) => {
+    if (id === slot.id || screen === null) return [];
+    const to = recipient(access, screen);
+    if (!to) { skipped.push(index); return []; }
+    return [{ index, paneId: id, pane: screen, to, global: source.global }];
+  });
+  return contextEdits(pairs, skipped);
+}
+
+function planCopy(board: Board, from: Sheet, action: ActionOf<'copy'>, access: Access, readSource: ReadPaneCopySource): PaneActionOutcome {
+  const target = findSheet(board, action.targetId);
+  if (!target) return refused('changed');
+
+  const skipped: number[] = [];
+  const unavailableSources: number[] = [];
+  const unreadableSources: number[] = [];
+  const skippedRecipients: number[] = [];
+  const pairs = target.panes.flatMap(({ id, screen }, index) => {
+    const slot = from.panes[index];
+    if (!slot?.screen || screen === null) return [];
+    const to = recipient(access, screen);
+    if (!to) {
+      skipped.push(index);
+      skippedRecipients.push(index);
+      return [];
+    }
+    const source = readSource(from, slot);
+    if (!source.ok) {
+      skipped.push(index);
+      if (source.why === 'unavailable') unavailableSources.push(index);
+      if (source.why === 'unreadable') unreadableSources.push(index);
+      return [];
+    }
+    return [{ index, paneId: id, pane: screen, to, global: source.global }];
+  });
+  const outcome = contextEdits(pairs, skipped);
+  return {
+    ...outcome,
+    ...(unavailableSources.length ? { unavailableSources } : {}),
+    ...(unreadableSources.length ? { unreadableSources } : {}),
+    ...(skippedRecipients.length ? { skippedRecipients } : {}),
+  };
 }
 
 export const firstEmptyPane = (sheet: Sheet): number => sheet.panes.findIndex(p => p.screen === null);
+
+function planDuplicate(sheet: Sheet, action: ActionOf<'duplicate'>, readSource: ReadPaneCopySource): PaneActionOutcome {
+  const slot = sheet.panes[indexOfPane(sheet, action.slotId)];
+  if (!slot?.screen || !samePane(slot.screen, action.before)) return refused('changed');
+  const to = firstEmptyPane(sheet);
+  const canGrow = action.canGrow && sheet.panes.length < MAX_TABS;
+  if (action.hadEmptySlot && to < 0 && !canGrow) return refused('changed');
+  const source = readSource(sheet, slot);
+  if (!source.ok) return sourceRefusal(source.why);
+  const after = { ...slot.screen, params: { ...slot.screen.params } };
+  if (to >= 0) return done([{ index: to, paneId: sheet.panes[to].id, before: null, after, fresh: true }], true);
+  if (!canGrow) return refused('full');
+  // The runner allocates the slot ID only when committing the edit.
+  return { kind: 'done', edits: [{ index: sheet.panes.length, before: null, after, fresh: true }], grown: true, skipped: [], carried: true };
+}
+
+function destination(access: Access, menu: MenuEntry): PaneScreen | Extract<PaneActionOutcome, { kind: 'refused' }> {
+  const screen = { menuId: menu.id, params: {}, query: '' };
+  if (!admitPaneScreen(access.registry, screen)) return { kind: 'refused', why: 'unavailable' };
+  if (!access.canOpen(menu.id)) return { kind: 'refused', why: 'denied' };
+  return screen;
+}
+
+function planReplace(sheet: Sheet, action: ActionOf<'replace'>, access: Access, readSource: ReadPaneCopySource, attempt: PaneActionAttempt): PaneActionOutcome {
+  const index = indexOfPane(sheet, action.slotId);
+  const slot = sheet.panes[index];
+  if (!slot || !samePane(slot.screen, action.before)) return refused('changed');
+  const screen = destination(access, action.menu);
+  if ('kind' in screen) return screen;
+  const source = readSource(sheet, slot);
+  const carriedQuery = source.ok ? withContext(action.menu, '', source.global) : null;
+  if (carriedQuery === null && attempt.kind === 'initial') return { kind: 'needsDefault' };
+  const query = carriedQuery ?? (attempt.kind === 'default' ? attempt.query : '');
+  return done([{ index, paneId: slot.id, before: action.before, after: { ...screen, query }, fresh: true }], carriedQuery !== null);
+}
+
+function planInsert(sheet: Sheet, action: ActionOf<'insert'>, access: Access, readSource: ReadPaneCopySource, attempt: PaneActionAttempt): PaneActionOutcome {
+  const index = indexOfPane(sheet, action.slotId);
+  const slot = sheet.panes[index];
+  if (!slot || slot.screen !== null) return refused('changed');
+  const screen = destination(access, action.menu);
+  if ('kind' in screen) return screen;
+
+  const skipped: number[] = [];
+  if (action.source === 'current') {
+    const candidates = new Set([...action.remembered, ...sheet.panes.map(pane => pane.id)]);
+    for (const id of candidates) {
+      const at = indexOfPane(sheet, id);
+      const candidate = sheet.panes[at];
+      if (!candidate?.screen) continue;
+      const source = readSource(sheet, candidate);
+      if (source.ok) {
+        const after = { ...screen, query: buildQuery(source.global) };
+        return done([{ index, paneId: slot.id, before: null, after, fresh: true }], true);
+      }
+      skipped.push(at);
+    }
+  }
+  if (attempt.kind === 'initial') return { kind: 'needsDefault' };
+  return done([{ index, paneId: slot.id, before: null, after: { ...screen, query: attempt.query }, fresh: true }], false, skipped);
+}
+
+export function planPaneAction(board: Board, action: PaneAction, access: Access, readSource: ReadPaneCopySource, attempt: PaneActionAttempt = { kind: 'initial' }): PaneActionOutcome {
+  const sheet = findSheet(board, action.sheetId);
+  if (!sheet) return refused('changed');
+  switch (action.kind) {
+    case 'apply': return planApply(sheet, action, access, readSource);
+    case 'copy': return planCopy(board, sheet, action, access, readSource);
+    case 'duplicate': return planDuplicate(sheet, action, readSource);
+    case 'replace': return planReplace(sheet, action, access, readSource, attempt);
+    case 'insert': return planInsert(sheet, action, access, readSource, attempt);
+    default: return unreachable(action);
+  }
+}
+
+function refusalNotice(action: PaneAction, why: Refusal, text: BoardText): string {
+  switch (why) {
+    case 'changed': return text.boardChanged;
+    case 'unavailable': return action.kind === 'insert' || action.kind === 'replace' ? text.groupAddUnavailable : text.paneUnavailable;
+    case 'unreadable': return text.paneAddressUnreadable;
+    case 'unverified': return text.paneNotReady;
+    case 'full': return text.noEmptyPane;
+    case 'denied': return text.groupAddUnavailable;
+    default: return unreachable(why);
+  }
+}
+
+function copyNotice(action: ActionOf<'copy'>, outcome: Applied | Unchanged, text: BoardText): string {
+  const unavailable = outcome.unavailableSources ?? [];
+  const unreadable = outcome.unreadableSources ?? [];
+  const recipients = outcome.skippedRecipients ?? [];
+  const otherSkips = new Set([...unavailable, ...unreadable, ...recipients]);
+  const unverified = outcome.skipped.filter(index => !otherSkips.has(index));
+  const messages: string[] = [];
+  if (outcome.kind === 'done') {
+    messages.push(text.copied(paneNumbers(outcome.edits.map(edit => edit.index)), action.targetName));
+    if (unverified.length) messages.push(text.copySkipped(paneNumbers(unverified)));
+  } else if (unverified.length) {
+    messages.push(text.copiedNone(action.targetName, paneNumbers(unverified)));
+  } else if (otherSkips.size) {
+    messages.push(text.copyNoEdits(action.targetName));
+  } else {
+    messages.push(text.copiedNothing(action.targetName));
+  }
+  if (unavailable.length) messages.push(text.copyUnavailable(paneNumbers(unavailable)));
+  if (unreadable.length) messages.push(text.copyUnreadable(paneNumbers(unreadable)));
+  if (recipients.length) messages.push(text.copyRecipientsSkipped(paneNumbers(recipients)));
+  return messages.join('. ');
+}
+
+function applyNotice(message: string, skipped: number[], text: BoardText): string {
+  return skipped.length ? `${message}. ${text.applySkipped(paneNumbers(skipped))}` : message;
+}
+
+function nothingNotice(action: PaneAction, outcome: Unchanged, text: BoardText): string {
+  if (action.kind === 'copy') {
+    return copyNotice(action, outcome, text);
+  }
+  const why = outcome.why;
+  switch (why) {
+    case 'same': return applyNotice(text.appliedNothing, outcome.skipped, text);
+    case 'noPair': return applyNotice(text.boardChanged, outcome.skipped, text);
+    default: return unreachable(why);
+  }
+}
+
+function doneNotice(action: PaneAction, outcome: Applied, text: BoardText): string | null {
+  switch (action.kind) {
+    case 'apply': {
+      const applied = text.applied(action.number, paneNumbers(outcome.edits.map(edit => edit.index)));
+      return applyNotice(applied, outcome.skipped, text);
+    }
+    case 'copy': return copyNotice(action, outcome, text);
+    case 'duplicate': return text.duplicated(action.number, outcome.edits[0].index + 1);
+    case 'replace': {
+      const replaced = text.replaced(action.number);
+      return outcome.carried ? replaced : `${replaced}. ${text.conditionsNotCarried}`;
+    }
+    case 'insert': return action.source === 'current' && !outcome.carried ? `${text.inserted(action.number)}. ${text.conditionsNotCarried}` : null;
+    default: return unreachable(action);
+  }
+}
+
+export function outcomeNotice(action: PaneAction, outcome: PaneActionOutcome, text: BoardText): string | null {
+  switch (outcome.kind) {
+    case 'done': return doneNotice(action, outcome, text);
+    case 'nothing': return nothingNotice(action, outcome, text);
+    case 'refused': return refusalNotice(action, outcome.why, text);
+    case 'needsDefault': return null;
+    default: return unreachable(outcome);
+  }
+}
+
+export function paneActionOff(action: PaneAction, outcome: PaneActionOutcome, text: BoardText): string | null {
+  if (outcome.kind === 'refused') return outcomeNotice(action, outcome, text);
+  return action.kind === 'apply' && outcome.kind === 'nothing' && outcome.why === 'noPair' ? text.applyToAllNone : null;
+}

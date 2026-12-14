@@ -1,12 +1,13 @@
 import { admitPaneScreen, canMountPaneScreen } from '../boardMenus';
 import { House } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
-import { parseQuery, groupId, spaceId } from '@ap/contracts';
+import { emptyGlobal, parseQuery, groupId, spaceId } from '@ap/contracts';
 import { createRegistry } from '@ap/kernel';
 import { type PaneScreen } from '@ap/kernel/host';
 import { noContext, testAdapter, testSpace } from '@ap/kernel/testing';
 import { matchesCopySource } from '../boardCopySource';
-import { applyContextToSheet, contextValues, defaultQuery, copyContextToSheet, paneGlobal, paneSignals, replacementScreen, type ReadPaneCopySource } from '../paneActions';
+import type { Board, Sheet } from '../boardModel';
+import { contextValues, defaultQuery, outcomeNotice, paneGlobal, paneSignals, planPaneAction, type PaneAction, type PaneSource, type ReadPaneCopySource } from '../paneActions';
 import { boardText, hasFinalConsonant } from '../text';
 import { v2Sheet } from '../__fixtures__/legacyBoard';
 
@@ -27,11 +28,17 @@ const registry = createRegistry({
   ],
 });
 const canOpen = (menuId: string) => menuId !== 'locked';
-const sourceFor = (registry: ReturnType<typeof createRegistry>): ReadPaneCopySource => (_sheet, { screen }) =>
-  screen && canMountPaneScreen(registry, canOpen, screen) ? paneGlobal(registry, screen) : null;
+const sourceFor = (registry: ReturnType<typeof createRegistry>): ReadPaneCopySource => (_sheet, { screen }) => {
+  if (screen === null) return { ok: false, why: 'empty' };
+  const global = canMountPaneScreen(registry, canOpen, screen) ? paneGlobal(registry, screen) : null;
+  return global === null ? { ok: false, why: 'unavailable' } : { ok: true, global };
+};
 const readSource = sourceFor(registry);
 const pane = (query: string, menuId = 'alpha') => ({ menuId, params: {}, query });
 const sheet = (panes: (PaneScreen | null)[]) => v2Sheet('s', { layout: '1x2', panes });
+const boardOf = (from: Sheet, ...others: Sheet[]): Board => ({ v: 2, activeSheetId: from.id, sheets: [from, ...others] });
+const slotAt = (from: Sheet, index: number) => ({ sheetId: from.id, slotId: from.panes[index].id, number: index + 1, before: from.panes[index].screen });
+const copyTo = (from: Sheet, to: Sheet) => ({ kind: 'copy' as const, sheetId: from.id, targetId: to.id, targetName: to.name });
 const condition = (axis: string) => `?equipmentGroup=${encodeURIComponent(JSON.stringify({ axis, id: 'X' }))}`;
 const differing = (panes: (PaneScreen | null)[]) => paneSignals(registry, canOpen, panes, '없음').map(signal => signal?.differing.map(row => row.key) ?? null);
 
@@ -74,21 +81,29 @@ describe('Context is inherited only from a pane the role can mount', () => {
 
   it('a denied pane\'s saved Context never reaches the replacing screen; a fresh screen takes the given default instead', () => {
     const old = sheet([pane(secret, 'locked'), null]);
-    const replaced = replacementScreen(beta, readSource(old, old.panes[0]), '?from=2026-01-01T00:00:00&to=2026-01-02T00:00:00');
+    const plan = planPaneAction(boardOf(old), { ...slotAt(old, 0), kind: 'replace', before: old.panes[0].screen!, menu: beta },
+      { registry, canOpen }, readSource, { kind: 'default', query: '?from=2026-01-01T00:00:00&to=2026-01-02T00:00:00' });
+    expect(plan.kind).toBe('done');
+    if (plan.kind !== 'done') return;
+    const replaced = plan.edits[0].after!;
     expect(replaced.query).not.toContain('SECRET');
     expect(parseQuery(replaced.query, []).global.from).toBe('2026-01-01T00:00:00');
   });
 
   it('a mountable pane still hands its Context to the replacing screen', () => {
     const old = sheet([pane(secret), null]);
-    const replaced = replacementScreen(beta, readSource(old, old.panes[0]), '');
+    const plan = planPaneAction(boardOf(old), { ...slotAt(old, 0), kind: 'replace', before: old.panes[0].screen!, menu: beta }, { registry, canOpen }, readSource);
+    expect(plan.kind).toBe('done');
+    if (plan.kind !== 'done') return;
+    const replaced = plan.edits[0].after!;
     expect(parseQuery(replaced.query, []).global.lotIds).toEqual(['SECRET']);
   });
 
   it('a denied pane is neither a source for apply-to-all nor for the sheet copy', () => {
     const denied = sheet([pane(secret, 'locked'), pane('?from=2026-08-01T00:00:00&to=2026-08-02T00:00:00')]);
-    expect(applyContextToSheet(registry, canOpen, denied, 0, readSource)).toBeNull();
-    expect(copyContextToSheet(registry, canOpen, denied, sheet([pane('?from=2026-08-01T00:00:00&to=2026-08-02T00:00:00'), pane('?from=2026-08-01T00:00:00&to=2026-08-02T00:00:00')]), readSource)).toEqual([]);
+    const to = v2Sheet('target', { layout: '1x2', panes: [pane('?from=2026-08-01T00:00:00&to=2026-08-02T00:00:00'), pane('?from=2026-08-01T00:00:00&to=2026-08-02T00:00:00')] });
+    expect(planPaneAction(boardOf(denied), { ...slotAt(denied, 0), kind: 'apply' }, { registry, canOpen }, readSource)).toEqual({ kind: 'refused', why: 'unavailable' });
+    expect(planPaneAction(boardOf(denied, to), copyTo(denied, to), { registry, canOpen }, readSource)).toEqual({ kind: 'nothing', why: 'same', skipped: [0], unavailableSources: [0] });
   });
 });
 
@@ -146,7 +161,10 @@ describe('Condition basis and global Line/PRC copy (#552)', () => {
   it('copies the complete map, basis and site-bound sets without changing Selection', () => {
     const source = pane(`?equipmentGroup=${encodeURIComponent(JSON.stringify({ alpha: ['A', 'B'], beta: ['C'] }))}&membershipBasis=asOf&lineNames=L&prcGroups=P&selectedEquipmentIds=E`);
     const s = sheet([source, pane('?selectedEquipmentIds=OTHER')]);
-    const edits = applyContextToSheet(registry, canOpen, s, 0, readSource)!;
+    const plan = planPaneAction(boardOf(s), { ...slotAt(s, 0), kind: 'apply' }, { registry, canOpen }, readSource);
+    expect(plan.kind).toBe('done');
+    if (plan.kind !== 'done') return;
+    const { edits } = plan;
     expect(edits).toHaveLength(1);
     const copied = parseQuery(edits[0].after!.query).global;
     expect(copied).toMatchObject({ condition: { alpha: ['A', 'B'], beta: ['C'] }, membershipBasis: 'asOf', lineNames: ['L'], prcGroups: ['P'], selection: ['E'] });
@@ -167,10 +185,105 @@ describe('repeated page keys in board Context actions (F4)', () => {
     const source = pane('?lotIds=LOT&tag=b&tag=a');
     const other = pane('?lotIds=OTHER&tag=y&tag=x', 'beta');
     expect(paneSignals(repeating, canOpen, [source, other], '없음').every(signal => signal !== null)).toBe(true);
-    const applied = applyContextToSheet(repeating, canOpen, sheet([source, other]), 0, sourceFor(repeating))!;
+    const from = sheet([source, other]);
+    const access = { registry: repeating, canOpen };
+    const apply = planPaneAction(boardOf(from), { ...slotAt(from, 0), kind: 'apply' }, access, sourceFor(repeating));
+    expect(apply.kind).toBe('done');
+    if (apply.kind !== 'done') return;
+    const applied = apply.edits;
     expect(applied).toHaveLength(1);
     expect(parseQuery(applied[0].after!.query, ['tag'], { repeated: ['tag'] })).toMatchObject({ global: { lotIds: ['LOT'] }, page: [['tag', 'y'], ['tag', 'x']] });
-    const copied = copyContextToSheet(repeating, canOpen, sheet([source, null]), sheet([other, null]), sourceFor(repeating));
+    const target = v2Sheet('target', { layout: '1x2', panes: [other, null] });
+    const copy = planPaneAction(boardOf(from, target), copyTo(from, target), access, sourceFor(repeating));
+    expect(copy.kind).toBe('done');
+    if (copy.kind !== 'done') return;
+    const copied = copy.edits;
     expect(parseQuery(copied[0].after!.query, ['tag'], { repeated: ['tag'] }).page).toEqual([['tag', 'y'], ['tag', 'x']]);
+  });
+});
+
+describe('pane action plans', () => {
+  const source = pane('?lotIds=SOURCE');
+  const peer = pane('?lotIds=PEER');
+  const beta = registry.matchRoute('/beta')!.menu;
+  const locked = registry.matchRoute('/locked')!.menu;
+  const fixture = (screens: (PaneScreen | null)[] = [source, peer], targets: (PaneScreen | null)[] = [peer, null]) => {
+    const from = v2Sheet('from', { layout: '1x2', panes: screens });
+    const to = v2Sheet('to', { layout: '1x2', panes: targets });
+    return { v: 2 as const, activeSheetId: from.id, sheets: [from, to] };
+  };
+  const states = {
+    empty: { ok: false, why: 'empty' },
+    unavailable: { ok: false, why: 'unavailable' },
+    unverified: { ok: false, why: 'unverified' },
+    verified: { ok: true, global: { ...emptyGlobal, lotIds: ['SOURCE'] } },
+  } satisfies Record<string, PaneSource>;
+  const actionFor = (kind: PaneAction['kind'], board = fixture()): PaneAction => {
+    const [from, to] = board.sheets;
+    const slot = slotAt(from, 0);
+    switch (kind) {
+      case 'apply': return { ...slot, kind };
+      case 'copy': return { kind, sheetId: from.id, targetId: to.id, targetName: 'B' };
+      case 'duplicate': return { ...slot, kind, canGrow: false };
+      case 'replace': return { ...slot, kind, before: source, menu: beta };
+      case 'insert': return { ...slot, kind, menu: beta, source: 'current', remembered: [] };
+    }
+  };
+
+  it.each([
+    { sourceState: 'empty', apply: 'changed', copy: 'noPair', duplicate: 'changed', replace: 'changed', insert: 'needsDefault' },
+    { sourceState: 'unavailable', apply: 'unavailable', copy: 'noPair', duplicate: 'unavailable', replace: 'needsDefault', insert: 'needsDefault' },
+    { sourceState: 'unverified', apply: 'unverified', copy: 'noPair', duplicate: 'unverified', replace: 'needsDefault', insert: 'needsDefault' },
+    { sourceState: 'verified', apply: 'done', copy: 'done', duplicate: 'done', replace: 'done', insert: 'done' },
+  ] as const)('classifies all five actions with a $sourceState source', ({ sourceState, ...expected }) => {
+    const at = sourceState === 'empty' ? null : source;
+    const run = (kind: PaneAction['kind']) => {
+      const board = fixture(kind === 'insert' ? [null, at] : [at, kind === 'duplicate' ? null : peer]);
+      const read: ReadPaneCopySource = (_sheet, slot) => slot.screen?.query === source.query ? states[sourceState] : states.empty;
+      const result = planPaneAction(board, actionFor(kind, board), { registry, canOpen }, read);
+      return 'why' in result ? result.why : result.kind;
+    };
+    expect({ apply: run('apply'), copy: run('copy'), duplicate: run('duplicate'), replace: run('replace'), insert: run('insert') }).toEqual(expected);
+  });
+
+  it.each([
+    { kind: 'apply', change: 'source cleared', expected: { kind: 'refused', why: 'changed' } },
+    { kind: 'apply', change: 'no recipient', expected: { kind: 'nothing', why: 'noPair' } },
+    { kind: 'apply', change: 'same conditions', expected: { kind: 'nothing', why: 'same' } },
+    { kind: 'copy', change: 'target sheet removed', expected: { kind: 'refused', why: 'changed' } },
+    { kind: 'copy', change: 'no recipient', expected: { kind: 'nothing', why: 'noPair' } },
+    { kind: 'duplicate', change: 'no capacity', expected: { kind: 'refused', why: 'full' } },
+    { kind: 'duplicate', change: 'source cleared', expected: { kind: 'refused', why: 'changed' } },
+    { kind: 'replace', change: 'slot changed', expected: { kind: 'refused', why: 'changed' } },
+    { kind: 'replace', change: 'destination denied', expected: { kind: 'refused', why: 'denied' } },
+    { kind: 'insert', change: 'slot changed', expected: { kind: 'refused', why: 'changed' } },
+    { kind: 'insert', change: 'destination denied', expected: { kind: 'refused', why: 'denied' } },
+  ] as const)('classifies $kind when $change', ({ kind, change, expected }) => {
+    const board = fixture(kind === 'insert' ? [null, peer] : undefined);
+    const action = actionFor(kind, board);
+    const [from, to] = board.sheets;
+    switch (change) {
+      case 'source cleared': from.panes[0].screen = null; break;
+      case 'no recipient': (kind === 'copy' ? to.panes[0] : from.panes[1]).screen = null; break;
+      case 'same conditions': from.panes[1].screen = source; break;
+      case 'target sheet removed': board.sheets.pop(); break;
+      case 'slot changed': from.panes[0].screen = peer; break;
+      case 'destination denied': if (action.kind === 'insert' || action.kind === 'replace') action.menu = locked; break;
+    }
+    expect(planPaneAction(board, action, { registry, canOpen }, () => states.verified)).toMatchObject(expected);
+  });
+
+  it.each(['en', 'ko'] as const)('gives each refusal and no-op a notice in %s', lang => {
+    const text = boardText(lang);
+    const action = actionFor('apply');
+    const refusal = ['changed', 'unavailable', 'unverified', 'full', 'denied'] as const;
+    expect(refusal.map(why => outcomeNotice(action, { kind: 'refused', why }, text))).toEqual([
+      text.boardChanged, text.paneUnavailable, text.paneNotReady, text.noEmptyPane, text.groupAddUnavailable,
+    ]);
+    expect(outcomeNotice(action, { kind: 'nothing', why: 'same', skipped: [] }, text)).toBe(text.appliedNothing);
+    expect(outcomeNotice(action, { kind: 'nothing', why: 'noPair', skipped: [] }, text)).toBe(text.boardChanged);
+    expect(outcomeNotice(action, { kind: 'needsDefault' }, text)).toBeNull();
+    expect(outcomeNotice(actionFor('copy'), { kind: 'nothing', why: 'noPair', skipped: [0], unavailableSources: [0] }, text))
+      .toBe(`${text.copyNoEdits('B')}. ${text.copyUnavailable('1')}`);
   });
 });
