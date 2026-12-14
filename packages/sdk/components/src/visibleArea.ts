@@ -229,10 +229,17 @@ export type FollowEnd = { reason: 'reached' | 'gaveWay' | 'expired' | 'input' | 
  * the follow goes on as the room grows. `onEnd` runs once when the follow ends by itself, with the reason (`FollowEnd`); never after the
  * returned stop.
  */
-export function followScrollOffset(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', waitWhile, keepInView, onEnd }: {
-  until: FollowLimit; takeOverFrom?: 'start' | 'frame'; waitWhile?: () => boolean; keepInView?: () => HTMLElement | null;
+type ScrollFollowOptions = {
+  until: FollowLimit; takeOverFrom?: 'start' | 'frame' | 'owner'; canWrite?: () => boolean; waitWhile?: () => boolean; keepInView?: () => HTMLElement | null;
   onEnd?: (end: FollowEnd) => void;
-}): () => void {
+};
+
+export function followScrollOffset(element: HTMLElement, offset: number, options: ScrollFollowOptions): () => void {
+  return startScrollFollow(element, offset, options).stop;
+}
+
+/** A composed restore can leave and re-enter layout without spending its follow window while hidden. */
+export function startScrollFollow(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', canWrite, waitWhile, keepInView, onEnd }: ScrollFollowOptions) {
   let frame = 0;
   let done = false;
   let listening = false;
@@ -240,7 +247,9 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   let elapsed = 0;
   let previous: number | null = null;
   let waitedOut = false;
-  const waitDeadline = performance.now() + MAX_WAIT_MS;
+  let waitDeadline = performance.now() + MAX_WAIT_MS;
+  let pausedAt: number | null = null;
+  let hiddenSince: number | null = null;
   const stop = () => {
     done = true;
     if (frame) cancelAnimationFrame(frame);
@@ -281,7 +290,17 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   const step = (now: number) => {
     frame = 0;
     if (!element.isConnected) return end('detached');
-    if (!listening) listen();
+    if (canWrite?.() === false) {
+      hiddenSince ??= previous ?? now;
+      frame = requestAnimationFrame(step);
+      return;
+    }
+    if (hiddenSince !== null) {
+      waitDeadline += now - hiddenSince;
+      hiddenSince = null;
+      previous = null;
+    }
+    if (!listening && takeOverFrom !== 'owner') listen();
     // Reached only when the place held through a whole frame since the last write: a write that reaches it now is followed for one more
     // frame, which sees a layout change or a late focus after it.
     const heldThrough = holds();
@@ -298,11 +317,28 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   write();
   if (takeOverFrom === 'start') listen();
   frame = requestAnimationFrame(step);
-  return stop;
+  return {
+    stop,
+    pause() {
+      if (done || pausedAt !== null) return;
+      pausedAt = hiddenSince ?? performance.now();
+      hiddenSince = null;
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    },
+    resume() {
+      if (done || pausedAt === null) return;
+      waitDeadline += performance.now() - pausedAt;
+      pausedAt = null;
+      previous = null;
+      write();
+      frame = requestAnimationFrame(step);
+    },
+  };
 }
 
 /** How many animation frames a scroll restore keeps trying while the page is still shorter than the saved offset. */
-const RESTORE_FRAMES = 12;
+export const RESTORE_FRAMES = 12;
 
 /**
  * Puts `container` back at `offset` after a layout change that shrank it (the maximize box): the dock engine re-fits its rows after the

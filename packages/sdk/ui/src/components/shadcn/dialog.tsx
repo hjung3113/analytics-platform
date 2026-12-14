@@ -8,7 +8,7 @@ import { cn } from '../../utils/cn.js';
 import { DIALOG_CONTENT_MOTION, SCRIM_MOTION } from '../../utils/motion.js';
 import { isToastTarget } from '../../utils/toast-target.js';
 
-export const Dialog: React.FC<DialogPrimitive.DialogProps> = withScopedOverlay(DialogPrimitive.Root);
+export const Dialog: React.FC<DialogPrimitive.DialogProps> = withScopedOverlay(DialogPrimitive.Root, 'modal');
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogPortal = DialogPrimitive.Portal;
 export const DialogClose = DialogPrimitive.Close;
@@ -46,7 +46,7 @@ export const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
 >(({ className, children, closeLabel = '닫기', onInteractOutside, scrim = 'modal', ...props }, ref) => {
-  const visible = useOverlayVisible();
+  const visible = useOverlayVisible('modal');
   const returnFocus = useDialogReturnFocus(props);
   return visible ? (
   <DialogPortal {...(props.forceMount ? { forceMount: true } : {})}>
@@ -106,7 +106,7 @@ export const DialogContentBare = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> &
     VariantProps<typeof dialogContentBareVariants>
 >(({ children, className, variant, ...props }, ref) => {
-  const visible = useOverlayVisible();
+  const visible = useOverlayVisible('modal');
   const returnFocus = useDialogReturnFocus(props);
   return visible ? (
   <DialogPortal>

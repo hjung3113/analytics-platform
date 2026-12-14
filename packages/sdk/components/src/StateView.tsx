@@ -12,7 +12,8 @@ import { useContext, useId, useState, type ReactNode } from 'react';
 import { queryMissingSentence, type QueryState, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from './messages';
 import type { ApiResponse } from '@ap/contracts';
-import { Button, cn, Skeleton } from '@ap/ui';
+import { Button, cn } from '@ap/ui';
+import { LoadingSkeletonLines } from './state/LoadingSkeletonLines';
 
 type WidgetStateProps = { grouped?: boolean; bannerId?: string; statusLabel?: string; outcomeKind?: ReturnType<typeof classifyOutcome>; widgetName?: string; hideWidgetName?: boolean };
 
@@ -98,8 +99,7 @@ export function LoadingBlock({ rows = 3, height = 96, className }: { rows?: numb
   // eslint-disable-next-line shadcn/no-inline-styles -- block height comes from the height prop at runtime
   return <div role="status" aria-busy className={cn('space-y-2', className)} style={{ minHeight: height }}>
     <span className="sr-only">{t('loading')}</span>
-    {/* eslint-disable-next-line shadcn/no-inline-styles -- skeleton widths are per-row percentages computed at runtime */}
-    {Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-5" style={{ width: `${90 - i * 12}%` }} />)}
+    <LoadingSkeletonLines rows={rows} />
   </div>;
 }
 

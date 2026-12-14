@@ -1,4 +1,4 @@
-import { Component, createContext, useContext, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { Component, createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type Row, type Table } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
@@ -8,7 +8,8 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { MATRIX_TONE_CLASS } from '../matrix/tones';
 import { SCROLLPORT_LABEL } from '../scrollportLabel';
 import { itemAt } from '../itemAt';
-import { followScrollOffset, restoreScrollOffset } from '../visibleArea';
+import { HeldScrollContext, ScrollOwner } from '../heldScroll';
+import { followScrollOffset, RESTORE_FRAMES, restoreScrollOffset } from '../visibleArea';
 import type { PlatformColumn, PlatformDataTableProps, TableCell } from './PlatformDataTable';
 import { useColumnResize } from './useColumnResize';
 import { VirtualRows, type VirtualRowsHandle } from './VirtualRows';
@@ -71,22 +72,38 @@ type TableHoldSnapshot = {
   focused: Element | null;
 };
 
-/** Measure before React removes the data rows, including any row pinned in the header. */
-class TableHoldGeometry extends Component<{
-  hold: TableHold;
+type TableHoldGeometryProps = {
+  hold?: TableHold;
+  result: object | null;
+  contextIdentity: string;
+  owner: ScrollOwner | null;
   viewport: RefObject<HTMLDivElement | null>;
   headerRef: RefObject<HTMLDivElement | null>;
   bodyRef: RefObject<HTMLDivElement | null>;
   placeholderRef: RefObject<HTMLDivElement | null>;
   skeletonRef: RefObject<HTMLDivElement | null>;
-  children: ReactNode;
-}> {
+  children?: ReactNode;
+};
+
+/** Measure before React removes the data rows, including any row pinned in the header. */
+class TableHoldGeometry extends Component<TableHoldGeometryProps> {
   private held: TableHoldSnapshot['geometry'] = null;
   private stopFollow: (() => void) | undefined;
 
   override getSnapshotBeforeUpdate(prev: this['props']): TableHoldSnapshot | null {
-    const { hold, viewport, bodyRef, headerRef } = this.props;
-    if (!hold.withholding || prev.hold.withholding) return null;
+    const { hold, owner, result, contextIdentity, viewport, bodyRef, headerRef } = this.props;
+    const entering = hold?.withholding === true && !prev.hold?.withholding;
+    const settling = !hold?.withholding && prev.hold?.withholding === true;
+    if (owner) {
+      owner.connect();
+      owner.held = hold?.withholding === true;
+      const sameScope = hold?.scope === prev.hold?.scope && contextIdentity === prev.contextIdentity;
+      const keepsShownResult = entering && hold.keepBody;
+      if (!sameScope || settling || !keepsShownResult && result !== prev.result) {
+        owner.settleViewport({ keepRequest: sameScope && settling && hold?.reveal === true });
+      }
+    }
+    if (!entering) return null;
 
     const active = viewport.current?.ownerDocument.activeElement ?? null;
     const focused = active === hold.focus.current ? active : null;
@@ -95,30 +112,38 @@ class TableHoldGeometry extends Component<{
     const body = bodyRef.current;
     const bodyHeight = body?.getBoundingClientRect().height || parseFloat(body?.style.height ?? '') || 0;
     const pinnedHeight = headerRef.current?.querySelector('[data-row-id]')?.getBoundingClientRect().height ?? 0;
-    return { geometry: { height: bodyHeight + pinnedHeight, scrollTop: viewport.current?.scrollTop ?? 0 }, focused };
+    const current = viewport.current;
+    const scrollTop = current?.scrollTop ?? 0;
+    if (owner && current) owner.capture(current, { offset: scrollTop });
+    return { geometry: { height: bodyHeight + pinnedHeight, scrollTop }, focused };
   }
 
   override componentDidUpdate(prev: this['props'], _state: unknown, snapshot: TableHoldSnapshot | null) {
-    const { hold, viewport, placeholderRef, skeletonRef, headerRef } = this.props;
+    const { hold, owner, viewport, placeholderRef, skeletonRef, headerRef } = this.props;
     const current = viewport.current;
-    const sameScope = prev.hold.scope === hold.scope;
-    if (!sameScope || prev.hold.result !== hold.result || prev.hold.withholding !== hold.withholding) this.cancelFollow();
+    if (!hold) {
+      owner?.update();
+      return;
+    }
+    const sameScope = prev.hold?.scope === hold.scope;
+    if (!sameScope || prev.hold?.result !== hold.result || prev.hold?.withholding !== hold.withholding) this.cancelFollow();
 
     if (snapshot?.geometry && current && placeholderRef.current && skeletonRef.current) {
       const { height, scrollTop } = snapshot.geometry;
       this.held = snapshot.geometry;
       if (height > 0) placeholderRef.current.style.height = `${height}px`;
       skeletonRef.current.style.top = `${headerRef.current?.getBoundingClientRect().height ?? 0}px`;
-      if (scrollTop > 0) this.stopFollow = followScrollOffset(current, scrollTop, { until: { frames: 2 } });
+      if (!owner && scrollTop > 0) this.stopFollow = followScrollOffset(current, scrollTop, { until: { frames: 2 } });
     } else if (!hold.keepBody) {
       const saved = this.held;
       this.held = null;
-      if (sameScope && hold.reveal && saved && current && saved.scrollTop > 0) {
+      if (!owner && sameScope && hold.reveal && saved && current && saved.scrollTop > 0) {
         this.stopFollow = restoreScrollOffset(current, saved.scrollTop);
       }
     }
 
-    if (snapshot?.focused && current) {
+    owner?.update();
+    if (snapshot?.focused && current && (!owner || !current.closest('[hidden]'))) {
       const active = current.ownerDocument.activeElement;
       // A child, a native click or Tab may already have moved focus to a valid destination.
       if (active === current.ownerDocument.body || (active === snapshot.focused && active.matches(':disabled'))) {
@@ -132,13 +157,29 @@ class TableHoldGeometry extends Component<{
     this.stopFollow = undefined;
   }
 
+  override componentDidMount() {
+    const { owner, hold } = this.props;
+    if (!owner) return;
+    owner.options = () => ({ until: { frames: RESTORE_FRAMES } });
+    owner.held = hold?.withholding === true;
+    owner.connect();
+  }
+
   override componentWillUnmount() {
+    this.props.owner?.disconnect();
     this.cancelFollow();
   }
 
   override render() {
     return this.props.children;
   }
+}
+
+/** In a hold, the existing viewport ref attaches before this layout effect. On updates
+ * the leading keeper dispatches before the grid's child layout can move focus. */
+function ComposedTableViewport({ children, owner, ...geometry }: TableHoldGeometryProps & { owner: ScrollOwner }) {
+  useLayoutEffect(() => { owner.connect(); }, [owner]);
+  return <><TableHoldGeometry {...geometry} owner={owner} />{children}</>;
 }
 
 type TableBodyProps<T> = {
@@ -177,7 +218,8 @@ type TableBodyProps<T> = {
   total: number;
   loading: boolean;
   pageReady: boolean;
-  shownResult: boolean;
+  visibleResult: object | null;
+  contextIdentity: string;
   hold?: TableHold;
   showOutcome: boolean;
   outcomeContent: ReactNode;
@@ -192,7 +234,7 @@ export function TableBody<T>({
   p, table, onColumnSizingChange, columnGroups, columnLayout, tableSize, widthScale, rowHeight, viewport, viewportRef, rowsHandle, chainWheel,
   fitCap, fade, updateFade, columnPrefsId, declarations, actionCompact, selectable, grid, hasOutputs,
   cellNavigation, tabStopsFor, onGridLayout, pinnedRow, items, groupedItems, toggleGroup, highlightedRows, uniformBadges, shownPage,
-  pageSize, total, loading, pageReady, shownResult, hold, showOutcome, outcomeContent, groupResize, setGroupWidth,
+  pageSize, total, loading, pageReady, visibleResult, contextIdentity, hold, showOutcome, outcomeContent, groupResize, setGroupWidth,
   filterFields, columnFilters, droppedNote,
 }: TableBodyProps<T>) {
   const headerRef = useRef<HTMLDivElement | null>(null);
@@ -344,7 +386,7 @@ export function TableBody<T>({
   const withholding = hold?.withholding ?? false;
   const rowCount = groupedItems || p.externalPagination || withholding ? -1 : total + headerRowCount;
   const loadingBars = withholding ? Math.min(DEFAULT_LOADING_BARS, pageSize) : DEFAULT_LOADING_BARS;
-  const skeleton = shownResult ? undefined : <div ref={keepBody ? skeletonRef : undefined} data-table-held-loader={keepBody || undefined}
+  const skeleton = visibleResult !== null ? undefined : <div ref={keepBody ? skeletonRef : undefined} data-table-held-loader={keepBody || undefined}
     className={cn('space-y-2 p-3', keepBody && 'sticky')} aria-hidden>
     {Array.from({ length: loadingBars }, (_, i) => <Skeleton key={i} className="h-5" />)}
   </div>;
@@ -398,7 +440,13 @@ export function TableBody<T>({
         </div>}
       </div>}
     </div>;
-  return hold ? <TableHoldGeometry hold={hold} viewport={viewport} headerRef={headerRef} bodyRef={bodyRef} placeholderRef={placeholderRef} skeletonRef={skeletonRef}>
-    {content}
-  </TableHoldGeometry> : content;
+  const parent = useContext(HeldScrollContext);
+  const owner = useMemo(() => parent ? new ScrollOwner(viewport, parent, 'viewport') : null, [viewport, parent]);
+  if (!hold && !owner) return content;
+  const geometry = {
+    hold, result: hold?.result ?? visibleResult, contextIdentity, viewport,
+    headerRef, bodyRef, placeholderRef, skeletonRef,
+  };
+  if (owner) return <ComposedTableViewport {...geometry} owner={owner}>{content}</ComposedTableViewport>;
+  return <TableHoldGeometry {...geometry} owner={null}>{content}</TableHoldGeometry>;
 }

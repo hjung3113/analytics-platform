@@ -38,6 +38,6 @@ export function useDialogReturnFocus(props: {
       const active = document.activeElement;
       if (opener.isConnected && (active === null || active === document.body)) opener.focus();
     });
-  });
+  }, 'modal');
   return { onOpenAutoFocus, onCloseAutoFocus };
 }

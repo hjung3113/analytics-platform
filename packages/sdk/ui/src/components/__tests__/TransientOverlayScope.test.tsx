@@ -1,7 +1,15 @@
-import { useState } from 'react';
+import { createRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Dialog, DialogContent, DialogTitle, DialogTrigger, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope } from '../../index';
+import {
+  AlertDialog, AlertDialogContent, AlertDialogTitle,
+  Dialog, DialogContent, DialogContentBare, DialogTitle, DialogTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  FocusTooltip, Popover, PopoverContent, PopoverTrigger,
+  Sheet, SheetContent, SheetTitle,
+  Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
+  TransientOverlayScope,
+} from '../../index';
 
 afterEach(cleanup);
 describe('retained owner transient portals', () => {
@@ -55,4 +63,121 @@ it('requests close once on hide while a controlled caller keeps open and rerende
   view.rerender(<Fixture active={false} tick={3} />);
   expect(requests).toEqual([false]);
   expect(screen.queryByText('overlay')).toBeNull();
+});
+
+describe('keepModals option for reading passes', () => {
+  it.each(['popover', 'menu', 'tooltip', 'focus-tooltip'] as const)('closes %s when inactive even with keepModals', kind => {
+    function Fixture({ active }: { active: boolean }) {
+      return <TransientOverlayScope active={active} keepModals>
+        {kind === 'popover' && <Popover defaultOpen><PopoverTrigger>pop</PopoverTrigger><PopoverContent>pop-content</PopoverContent></Popover>}
+        {kind === 'menu' && <DropdownMenu defaultOpen><DropdownMenuTrigger>menu</DropdownMenuTrigger><DropdownMenuContent><DropdownMenuItem>menu-item</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
+        {kind === 'tooltip' && <TooltipProvider><Tooltip defaultOpen><TooltipTrigger>tip</TooltipTrigger><TooltipContent portal>tip-content</TooltipContent></Tooltip></TooltipProvider>}
+        {kind === 'focus-tooltip' && <FocusTooltip label="focus-tip"><button type="button" data-focus-btn>focus-btn</button></FocusTooltip>}
+      </TransientOverlayScope>;
+    }
+
+    const expected = kind === 'popover' ? 'pop-content' : kind === 'menu' ? 'menu-item' : kind === 'tooltip' ? 'tip-content' : 'focus-tip';
+    const view = render(<Fixture active />);
+    if (kind === 'focus-tooltip') {
+      const focusBtn = document.querySelector<HTMLButtonElement>('button[data-focus-btn]')!;
+      act(() => { focusBtn.focus(); });
+    }
+    expect(screen.getAllByText(expected).length).toBeGreaterThan(0);
+
+    view.rerender(<Fixture active={false} />);
+    expect(screen.queryByText(expected)).toBeNull();
+  });
+
+  it('keeps dialog and alert-dialog open and mounted with typed input when keepModals is true', () => {
+    function Fixture({ active }: { active: boolean }) {
+      const [reason, setReason] = useState('');
+      return <TransientOverlayScope active={active} keepModals>
+        <Dialog defaultOpen>
+          <DialogContent>
+            <DialogTitle>kept-dialog</DialogTitle>
+            <input aria-label="dialog-input" value={reason} onChange={e => setReason(e.target.value)} />
+          </DialogContent>
+        </Dialog>
+        <AlertDialog defaultOpen>
+          <AlertDialogContent><AlertDialogTitle>kept-alert</AlertDialogTitle></AlertDialogContent>
+        </AlertDialog>
+      </TransientOverlayScope>;
+    }
+
+    const view = render(<Fixture active />);
+    const input = screen.getByLabelText<HTMLInputElement>('dialog-input');
+    fireEvent.change(input, { target: { value: 'draft text' } });
+
+    view.rerender(<Fixture active={false} />);
+    const keptInput = screen.getByLabelText<HTMLInputElement>('dialog-input');
+    expect(keptInput).toBe(input);
+    expect(keptInput.value).toBe('draft text');
+    expect(screen.getByText('kept-alert')).toBeInTheDocument();
+  });
+
+  it('preserves the same open Sheet and input during a soft hold', () => {
+    const fixture = (active: boolean) => <TransientOverlayScope active={active} keepModals>
+      <Sheet defaultOpen>
+        <SheetContent>
+          <SheetTitle>Draft sheet</SheetTitle>
+          <input aria-label="Sheet draft" />
+        </SheetContent>
+      </Sheet>
+    </TransientOverlayScope>;
+    const view = render(fixture(true));
+    const panel = screen.getByRole('dialog', { name: 'Draft sheet' });
+    const field = screen.getByRole('textbox', { name: 'Sheet draft' });
+    fireEvent.change(field, { target: { value: 'Draft stays here' } });
+    view.rerender(fixture(false));
+    expect(screen.getByRole('dialog', { name: 'Draft sheet' })).toBe(panel);
+    expect(screen.getByRole('textbox', { name: 'Sheet draft' })).toBe(field);
+    expect(field).toHaveValue('Draft stays here');
+  });
+
+  it('still closes a kept dialog when an enclosing surface scope hides everything without keepModals', () => {
+    function Fixture({ outerActive, innerActive }: { outerActive: boolean; innerActive: boolean }) {
+      return <TransientOverlayScope active={outerActive}>
+        <TransientOverlayScope active={innerActive} keepModals>
+          <Dialog defaultOpen>
+            <DialogContent><DialogTitle>nested-dialog</DialogTitle></DialogContent>
+          </Dialog>
+        </TransientOverlayScope>
+      </TransientOverlayScope>;
+    }
+
+    const view = render(<Fixture outerActive innerActive />);
+    expect(screen.getByText('nested-dialog')).toBeInTheDocument();
+    view.rerender(<Fixture outerActive innerActive={false} />);
+    expect(screen.getByText('nested-dialog')).toBeInTheDocument();
+    view.rerender(<Fixture outerActive={false} innerActive={false} />);
+    expect(screen.queryByText('nested-dialog')).toBeNull();
+  });
+});
+
+it.each(['tooltip', 'focus-tooltip'] as const)('preserves %s under a legacy inactive scope', kind => {
+  function Fixture({ active }: { active: boolean }) {
+    return <TransientOverlayScope active={active}>
+      {kind === 'tooltip'
+        ? <TooltipProvider><Tooltip defaultOpen><TooltipTrigger>trigger</TooltipTrigger><TooltipContent portal>legacy tip</TooltipContent></Tooltip></TooltipProvider>
+        : <FocusTooltip label="legacy tip"><button type="button">trigger</button></FocusTooltip>}
+    </TransientOverlayScope>;
+  }
+  const view = render(<Fixture active />);
+  const trigger = screen.getByRole('button', { name: 'trigger' });
+  if (kind === 'focus-tooltip') act(() => trigger.focus());
+  expect(screen.getByRole('tooltip')).toHaveTextContent('legacy tip');
+  view.rerender(<Fixture active={false} />);
+  expect(screen.getByRole('tooltip')).toHaveTextContent('legacy tip');
+});
+
+it.each(['bare', 'alert'] as const)('forwards the Radix semantics and ref to the %s asChild host', kind => {
+  const host = createRef<HTMLDivElement>();
+  const child = <div data-testid="dialog-host"><DialogTitle>Slotted dialog</DialogTitle></div>;
+  render(kind === 'bare'
+    ? <Dialog defaultOpen><DialogContentBare asChild ref={host}>{child}</DialogContentBare></Dialog>
+    : <AlertDialog defaultOpen><AlertDialogContent asChild ref={host}>{child}</AlertDialogContent></AlertDialog>);
+  const content = screen.getByTestId('dialog-host');
+  expect(content).toHaveAttribute('role', kind === 'alert' ? 'alertdialog' : 'dialog');
+  expect(content).toHaveAccessibleName('Slotted dialog');
+  expect(host.current).toBe(content);
 });

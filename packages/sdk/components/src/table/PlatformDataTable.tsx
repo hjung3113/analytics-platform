@@ -750,7 +750,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       onGridLayout={grid ? () => cellNavigation.reconcileFocus({ reset: tableContext.getScopeChange() !== 'none' }) : undefined}
       pinnedRow={pinnedRow} items={items} groupedItems={!!groupedItems} toggleGroup={toggleGroup} highlightedRows={highlightedRows}
       uniformBadges={uniformBadges} shownPage={shownPage} pageSize={pageSize} total={data.total} loading={loading}
-      pageReady={pageReady} shownResult={shown !== null}
+      pageReady={pageReady} visibleResult={shown} contextIdentity={tableContext.contextIdentity}
       hold={holdScope === null ? undefined : {
         scope: holdScope, result: pageResult.shown, withholding, keepBody,
         reveal: pageReady && data.rows.length > 0, focus: tableFocus,

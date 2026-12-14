@@ -7,7 +7,7 @@ import { DIALOG_CONTENT_MOTION, SCRIM_MOTION } from '../../utils/motion.js';
 import { isToastTarget } from '../../utils/toast-target.js';
 import { buttonVariants } from '../Button.js';
 
-export const AlertDialog: React.FC<AlertDialogPrimitive.DialogProps> = withScopedOverlay(AlertDialogPrimitive.Root);
+export const AlertDialog: React.FC<AlertDialogPrimitive.DialogProps> = withScopedOverlay(AlertDialogPrimitive.Root, 'modal');
 export const AlertDialogTrigger = AlertDialogPrimitive.Trigger;
 export const AlertDialogPortal = AlertDialogPrimitive.Portal;
 
@@ -30,7 +30,7 @@ export const AlertDialogContent = React.forwardRef<
     above?: boolean;
   }
 >(({ className, onInteractOutside, above = false, ...props }, ref) => {
-  const visible = useOverlayVisible();
+  const visible = useOverlayVisible('modal');
   const returnFocus = useDialogReturnFocus(props);
   return visible ? (
   <AlertDialogPortal>

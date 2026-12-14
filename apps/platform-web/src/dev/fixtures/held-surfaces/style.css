@@ -1,0 +1,4 @@
+@import "tailwindcss" source(none);
+@import "@ap/ui/styles.css";
+@import "@ap/components/styles.css";
+@source "./main.tsx";

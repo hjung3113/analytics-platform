@@ -1,8 +1,13 @@
-import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformOptional } from '@ap/kernel/host';
-import { cn, TransientOverlayScope } from '@ap/ui';
+import { cn, TransientOverlayScope, useSurfacePaused } from '@ap/ui';
+import { createPortal } from 'react-dom';
+import { PageHeldStatusContext } from '../archetypes/pageHeldStatus';
+import { HeldScrollContext, ScrollOwner } from '../heldScroll';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { LoadingSkeletonLines } from '../state/LoadingSkeletonLines';
+import { HeldRegionGeometry } from './HeldRegionGeometry';
 import { followScrollOffset, isScrollable, scrollContainerOf, useVisibleAreaHeight, type FollowEnd } from '../visibleArea';
 
 /** Menus declare content; the SDK owns its width-dependent placement. */
@@ -29,14 +34,21 @@ export interface DetailDrawerRegions {
 }
 
 const DetailReadingContext = createContext(false);
+// Null outside the opt-in page form. Legacy reading never conceals a drawer rendered in its regions.
+const PageHoldContext = createContext(false);
+
+export function usePageHold(): boolean {
+  return useContext(PageHoldContext);
+}
 
 /**
- * True while the drawer keeps the detail regions around the caller behind a `reading` pass: mounted, but hidden and inert, so the browser
+ * True while the page or drawer keeps the regions around the caller behind a `reading` pass: mounted, but hidden and inert, so the browser
  * has moved focus out of them. Content whose own state learned an answer meanwhile (a write it owns) and that would move focus does it when
  * this turns false. False outside detail regions and outside a pass.
  */
 export function useDetailReading(): boolean {
-  return useContext(DetailReadingContext);
+  const legacyReading = useContext(DetailReadingContext);
+  return usePageHold() || legacyReading;
 }
 
 /**
@@ -56,7 +68,92 @@ function useHeldRegions<R extends Pick<DetailDrawerRegions, 'reading'>>(regions:
  * with the page's scroll container as the body and activity scroll. The drawer form (`DrawerRegions`) stays internal: it needs the
  * `detail-panel` container and bounded height only `DetailDrawer` provides.
  */
-type DetailRegionsProps = { regions: Omit<DetailDrawerRegions, 'navigation'> & { navigation?: never } };
+type PageRegionsProps = { regions: Omit<DetailDrawerRegions, 'navigation'> & { navigation?: never } };
+
+type PageSingleRegionProps = {
+  regions?: never;
+  /** During a read, show a stand-in and retain the last answer for this identity. */
+  reading?: boolean;
+  /** Drop the earlier answer and its geometry, and render children as a fresh outcome. Takes precedence over reading. */
+  terminal?: boolean;
+  /** Visual stand-in. The region provides the accessible loading status. */
+  standIn?: ReactNode;
+  /** Change with the subject to discard its rendered output and geometry immediately. */
+  identity?: string | number;
+  className?: string;
+  children: ReactNode;
+};
+
+export type DetailRegionsProps = (PageRegionsProps & {
+  reading?: never;
+  terminal?: never;
+  standIn?: never;
+  identity?: never;
+  className?: never;
+  children?: never;
+}) | PageSingleRegionProps;
+
+export function DetailRegions(props: DetailRegionsProps) {
+  return props.regions === undefined ? <PageSingleRegion {...props} /> : <PageRegions regions={props.regions} />;
+}
+
+function PageSingleRegion({ reading = false, terminal = false, standIn, identity, className, children }: PageSingleRegionProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const answerKey = identity === undefined ? undefined : `${typeof identity}:${identity}`;
+  return <div ref={root} data-detail-region-root className={className}>
+    {terminal ? children : <PageRegionAnswer key={answerKey} root={root} identity={identity} reading={reading} standIn={standIn}>{children}</PageRegionAnswer>}
+  </div>;
+}
+
+function PageRegionAnswer({ root, identity, reading, standIn, children }: {
+  root: RefObject<HTMLDivElement | null>;
+  identity: string | number | undefined;
+  reading: boolean;
+  standIn: ReactNode;
+  children: ReactNode;
+}) {
+  const covered = usePageHold();
+  const parent = useContext(HeldScrollContext);
+  const owner = useMemo(() => new ScrollOwner(root, parent, 'region', identity), [root, parent, identity]);
+  useEffect(() => { owner.connect(); }, [owner]);
+  const statusHost = useContext(PageHeldStatusContext);
+  const paused = useSurfacePaused();
+  const { t } = useI18n();
+  const platform = useHostPlatformOptional();
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const parts = useLoadingParts();
+  const [answer, setAnswer] = useState<ReactNode>(reading ? null : children);
+  if (!reading && answer !== children) setAnswer(children);
+  const holding = reading && declared(answer);
+  useDetailPartLoading(holding && !covered);
+  const [destination, setDestination] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const inertBody = root.current?.closest('[data-platform-page-body][inert]');
+    setDestination(inertBody && statusHost && !statusHost.closest('[inert], [hidden], [aria-hidden="true"]') ? statusHost : null);
+  }, [root, statusHost, paused]);
+  const status = reading && !covered && !paused && <span role="status" className="sr-only">{t('loading')}</span>;
+  const relocate = destination !== null && statusHost === destination;
+
+  return <>
+    <HeldRegionGeometry owner={owner} holding={holding} paused={paused} preserveBlockSize
+      waitWhile={() => parts.size > 0} onGaveUp={() => platform?.toast(m('detailPlaceNotRestored'))} />
+    {reading && <div data-detail-reading-stand-in className={holding ? 'sticky top-[var(--page-sticky-offset,0px)]' : undefined}>
+      {relocate ? createPortal(status, destination) : status}
+      <div aria-hidden="true" inert className={standIn == null ? 'space-y-2' : undefined}>
+        {standIn ?? <LoadingSkeletonLines rows={3} />}
+      </div>
+    </div>}
+    {(holding || !reading) && <DetailPartsContext.Provider value={parts}>
+      <HeldScrollContext.Provider value={owner}>
+        <PageHoldContext.Provider value={covered || holding}>
+          <TransientOverlayScope active={!holding} keepModals>
+            <div data-detail-held-body hidden={holding || undefined} inert={holding || undefined}>{holding ? answer : children}</div>
+          </TransientOverlayScope>
+        </PageHoldContext.Provider>
+      </HeldScrollContext.Provider>
+    </DetailPartsContext.Provider>}
+  </>;
+}
 
 type RegionClasses = { grid: string; body: string; properties: string; activity: string };
 
@@ -86,7 +183,7 @@ const declared = (node: ReactNode) => node !== undefined && node !== null && nod
  * `detail-panel` container the properties take an 18rem right track that sticks and scrolls on its own, without reparenting or a second copy.
  * The page scrolls the left track under its sticky head; the properties cap is what the user sees of the page's scroll container below that chrome.
  */
-export function DetailRegions({ regions }: DetailRegionsProps) {
+function PageRegions({ regions }: PageRegionsProps) {
   const root = useRef<HTMLDivElement>(null);
   const visible = useVisibleAreaHeight(root, declared(regions.properties));
   const parts = useLoadingParts();
@@ -105,14 +202,14 @@ const ownScroll = (regionsRoot: HTMLElement) => regionsRoot;
  * The main scrollport carries the left track; the properties track sticks inside it and scrolls independently. Size containment supplies its
  * available block size in cqh without geometry observers.
  */
-export function DrawerRegions({ regions }: { regions: DetailDrawerRegions }) {
+export function DrawerRegions({ regions, concealed = false }: { regions: DetailDrawerRegions; concealed?: boolean }) {
   const { t } = useI18n();
   const scrollRoot = useRef<HTMLDivElement | null>(null);
   const parts = useLoadingParts();
   // No token covers size containment or a 100cqh cap: properties use this scrollport's height, not the viewport's.
   return <>
-    {regions.navigation && <DeclaredNavigation render={regions.navigation} scrollRoot={scrollRoot} />}
-    <div className="min-h-0 flex-1 [container-type:size]">
+    {regions.navigation && <DeclaredNavigation render={regions.navigation} scrollRoot={scrollRoot} concealed={concealed} />}
+    <div hidden={concealed || undefined} inert={concealed || undefined} className="min-h-0 flex-1 [container-type:size]">
     <div ref={scrollRoot} role="region" aria-label={t('detailBodyActivity')} tabIndex={0} data-detail-main-scroll
       className="h-full scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0">
       <ReadingScrollKeeper regionsRoot={scrollRoot} mainOf={ownScroll} parts={parts} reading={regions.reading === true} />
@@ -195,14 +292,32 @@ function useLoadingParts(): LoadingParts {
  * where the control was. But a place that, as the browser lands it (clamped to the room there is), hides the focused element of that area
  * entirely gives way: the area goes to the nearest offset that shows it and stops there. While the focus shows, the follow goes on. At two columns a focus in the properties column is kept in view there, and the main scroll goes on.
  */
-function ReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: {
+function ReadingScrollKeeper(props: ReadingScrollProps) {
+  const parent = useContext(HeldScrollContext);
+  return parent ? <ComposedReadingScrollKeeper {...props} parent={parent} /> : <LegacyReadingScrollKeeper {...props} />;
+}
+
+function ComposedReadingScrollKeeper({ regionsRoot, mainOf, parts, reading, parent }: ReadingScrollProps & { parent: ScrollOwner }) {
+  const owner = useMemo(() => new ScrollOwner(regionsRoot, parent, 'region'), [regionsRoot, parent]);
+  const platform = useHostPlatformOptional();
+  const m = useMessages(COMPONENTS_MESSAGES);
+  useEffect(() => { owner.connect(); }, [owner]);
+  return <HeldRegionGeometry owner={owner} holding={reading}
+    areas={root => AREAS.map(area => areaOf(root, area, mainOf))}
+    focusWithin={(element, root) => focusedIn(element === propertiesOf(root) ? 'properties' : 'main', element, root)}
+    waitWhile={() => parts.size > 0} onGaveUp={() => platform?.toast(m('detailPlaceNotRestored'))} />;
+}
+
+type ReadingScrollProps = {
   /** The element whose grids hold the regions: the drawer's scroll root, or the page form's container. */
   regionsRoot: RefObject<HTMLElement | null>;
   /** The body and activity scroll: the drawer's own scroll root, or the page's scroll container (`null` when only the window scrolls). */
   mainOf: MainOf;
   parts: LoadingParts;
   reading: boolean;
-}) {
+};
+
+function LegacyReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: ReadingScrollProps) {
   const place = useRef<Offsets>({ main: 0, properties: 0 });
   const phase = useRef<Phase>({ kind: 'tracking' });
   const platform = useHostPlatformOptional();
@@ -314,7 +429,7 @@ function RegionGrid({ regions, classes, propertiesHeight = null, held = false }:
   </div>;
 }
 
-function DeclaredNavigation({ render, scrollRoot }: { render: NonNullable<DetailDrawerRegions['navigation']>; scrollRoot: RefObject<HTMLElement | null> }) {
+function DeclaredNavigation({ render, scrollRoot, concealed }: { render: NonNullable<DetailDrawerRegions['navigation']>; scrollRoot: RefObject<HTMLElement | null>; concealed: boolean }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const [generation, setGeneration] = useState(0);
   // CSS hides this at two columns, but a menu it opened lives in a portal. Remounting closes it.
@@ -323,6 +438,7 @@ function DeclaredNavigation({ render, scrollRoot }: { render: NonNullable<Detail
     if (!element || typeof ResizeObserver === 'undefined') return;
     let shown = true;
     const observer = new ResizeObserver(entries => {
+      if (element.hidden) return;
       const nowShown = (entries[0]?.contentRect.width ?? 0) > 0;
       if (shown && !nowShown) setGeneration(value => value + 1);
       shown = nowShown;
@@ -330,5 +446,5 @@ function DeclaredNavigation({ render, scrollRoot }: { render: NonNullable<Detail
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return <div ref={wrapper} data-detail-navigation className="@[60rem]/detail-panel:hidden"><Fragment key={generation}>{render(scrollRoot)}</Fragment></div>;
+  return <div ref={wrapper} data-detail-navigation hidden={concealed || undefined} inert={concealed || undefined} className="@[60rem]/detail-panel:hidden"><Fragment key={generation}>{render(scrollRoot)}</Fragment></div>;
 }

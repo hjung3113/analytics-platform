@@ -18,7 +18,7 @@
 //     (it would become a regex filter)                    → all
 //   packages/sdk/components/src/{chart,dock,drawer}/ source → also contract-chart, log-lifecycle and menu-depths (#4044)
 //   packages/sdk/components/src/dock/ and packages/sdk/shell/src/board/ source → also contract-board
-//   the held-table fixture and its SDK source/export owners → also sdk-held-table-geometry
+//   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
 //     (neither rule counts __tests__/, __fixtures__/, *.test.* or *.md)
 //   every other path (product code, helpers, config, docs) → needs nothing; main push runs every spec after the merge
 // A PR selection's shard count comes from its estimated test time (#3471): test calls counted statically in each spec × that file's seconds a test
@@ -43,6 +43,8 @@ const SPEC_DIR = 'apps/platform-e2e/tests';
 const SPEC = /^apps\/platform-e2e\/tests\/([^/]+\.spec\.ts)$/;
 const BASE_PATH_SPEC = 'base-path.spec.ts';
 const HELD_TABLE_SPEC = 'sdk-held-table-geometry.spec.ts';
+const HELD_SURFACES_SPEC = 'sdk-held-surfaces-geometry.spec.ts';
+const HELD_SURFACES_FIXTURE = 'apps/platform-web/src/dev/fixtures/held-surfaces';
 const HELD_TABLE_FIXTURE = 'apps/platform-web/src/dev/fixtures/held-table';
 // Any file the main config could collect (testDir `./tests`, recursive, Playwright's default testMatch). Only a top-level `.spec.ts` can be named
 // as a filter, so any other test file there runs the full suite.
@@ -53,14 +55,15 @@ const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.spec\.ts$/;
 // #4044: main went red after chart, dock and drawer merges, because a PR that changes only product code ran no spec.
 // A PR that changes this SDK code also runs these specs. Tests, fixtures and documents beside the code cannot change what a browser shows.
 const sdkSource = (folders) => new RegExp(`^packages/sdk/(?:${folders})/(?!(?:.*/)?__(?:tests|fixtures)__/)(?!.*(?:\\.test\\.[cm]?[jt]sx?|\\.md)$)`);
-const heldTableOwners = '(?:components|ui|kernel|contracts)';
+const heldGeometryOwners = '(?:components|ui|kernel|contracts)';
 const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
   // The longest spec by far, so only for the code it exercises: the board and the dock it is drawn with.
   { path: sdkSource('components/src/dock|shell/src/board'), specs: ['contract-board.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
-  { path: sdkSource(`${heldTableOwners}/src`), specs: [HELD_TABLE_SPEC] },
-  { path: new RegExp(`^packages/sdk/${heldTableOwners}/package\\.json$`), specs: [HELD_TABLE_SPEC] },
+  { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC] },
+  { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
+  { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
 ];
 // The Storybook suite checks table and detail rendering, including the shared theme and typography CSS.
 const STORYBOOK_INPUTS = [
@@ -258,8 +261,17 @@ function selfTest() {
   ].filter(path => !closure.has(path)), []);
   const missing = [...closure].filter(path => !pr([path], all).e2e.split(' ').includes(HELD_TABLE_SPEC));
   check('watch: every held table import selects its spec (count and first paths)', [missing.length, ...missing.slice(0, 10)], [0]);
-  for (const f of [`${C}chart/EChartImpl.tsx`, `${C}drawer/DetailDrawer.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_TABLE_SPEC}`));
-  for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_TABLE_SPEC}`));
+  const surfaces = fixtureImportClosure(repo, `${HELD_SURFACES_FIXTURE}/index.html`);
+  check('watch: held-surfaces closure reaches direct and transitive owners', [
+    `${HELD_SURFACES_FIXTURE}/index.html`, `${HELD_SURFACES_FIXTURE}/main.tsx`, `${HELD_SURFACES_FIXTURE}/style.css`,
+    `${C}drawer/DetailDrawer.tsx`, `${C}heldScroll.ts`, `${C}visibleArea.ts`,
+    'packages/sdk/ui/src/styles/compat.css', 'packages/sdk/kernel/package.json',
+    'packages/sdk/contracts/src/index.ts',
+  ].filter(file => !surfaces.has(file)), []);
+  const missingSurfaces = [...surfaces].filter(file => !pr([file], all).e2e.split(' ').includes(HELD_SURFACES_SPEC));
+  check('watch: every held-surfaces import selects its spec', [missingSurfaces.length, ...missingSurfaces.slice(0, 10)], [0]);
+  for (const f of [`${C}chart/EChartImpl.tsx`, `${C}drawer/DetailDrawer.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec only`, pr([f], all), sub('contract-board.spec.ts'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,
     `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`, `${B}__tests__/BoardDock.test.tsx`, `${B}__fixtures__/a.ts`,
@@ -267,7 +279,7 @@ function selfTest() {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
   check('watch: with a changed spec → union, sorted, deduplicated', pr([`${C}dock/DockEngine.tsx`, `${C}chart/EChartImpl.tsx`, `${T}hw-time.spec.ts`, `${T}menu-depths.spec.ts`], all),
-    sub(`contract-board.spec.ts contract-chart.spec.ts hw-time.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_TABLE_SPEC}`));
+    sub(`contract-board.spec.ts contract-chart.spec.ts hw-time.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: a watched spec missing from the checkout is not named', pr([`${C}dock/DockEngine.tsx`]), sub('contract-board.spec.ts'));
   check('watch: every watched spec exists in this repository',
     WATCHED.flatMap((rule) => rule.specs).filter((n) => !existsSync(fileURLToPath(new URL(`../../${SPEC_DIR}/${n}`, import.meta.url)))), []);
