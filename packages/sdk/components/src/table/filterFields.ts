@@ -30,6 +30,8 @@ export type InstantEntry = {
 export type ExactTextFilterChoices = {
   /** Secondary text identifies a choice in the editor. The applied chip only uses its label. */
   options: readonly { value: string; label: string; detail?: string }[];
+  /** Verified labels for exact values absent from the editor options. These labels are only shown on the applied chip. */
+  chipLabels?: ReadonlyMap<string, string>;
   exactId?: boolean;
   exactIdHint?: string;
   fallbackLabel?: string;

@@ -23,7 +23,7 @@ const INSET_CLASSES = {
 
 const LAYOUT_CLASSES = {
   default: '',
-  property: 'grid grid-cols-[120px_1fr] items-start gap-3 px-0 text-sm [&>div]:text-left',
+  property: 'grid grid-cols-[min(120px,25%)_minmax(0,1fr)] items-start gap-3 px-0 [&>div]:text-left',
 } as const;
 
 // A long technical key folds at camelCase word boundaries instead of dropping its last character. <wbr> is a break opportunity only —
@@ -84,11 +84,11 @@ export function FieldRow({
         className,
       )}
     >
-      <Label className="text-text-muted shrink-0">{label}</Label>
+      <Label className={cn('text-text-muted shrink-0', layout === 'property' && 'break-keep wrap-anywhere')}>{label}</Label>
       <Value className={cn(
-        'text-text-primary',
+        'min-w-0 break-keep wrap-anywhere text-text-primary',
         layout === 'default' ? [
-          'min-w-0 break-keep wrap-anywhere text-left',
+          'text-left',
           // Short stack items hug the row end. Items that wrap fill the available width and keep their left alignment.
           // A column drops the margin; the align-self keeps the same content width there instead of stretching.
           '[&>:is(div,span).flex-col>*,&>:is(ul,ol)>li,&>div:has(+div),&>div+div]:[margin-inline-start:var(--field-stack-margin,auto)]',

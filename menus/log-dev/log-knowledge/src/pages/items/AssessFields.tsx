@@ -29,7 +29,8 @@ function AssessFields({ api, refusal }: { api: StatusChangeFields; refusal: stri
   const { lang, tx } = useI18n();
   const value = api.values[RATIONALE] ?? '';
   const error = api.errors[RATIONALE] ? itemErrorText(refusal ?? '', lang) : undefined;
-  return <FormField label={tx(itemMessages.reason)} required error={error} hint={tx(itemMessages.rationaleHint(ITEM_LIMITS.rationale))}>
+  // Leave room for the Textarea focus ring at the scrollable property column's edge.
+  return <FormField className="me-1" label={tx(itemMessages.reason)} required error={error} hint={tx(itemMessages.rationaleHint(ITEM_LIMITS.rationale))}>
     {control => <Textarea {...control} value={value} disabled={api.disabled} onChange={event => api.setValue(RATIONALE, event.target.value)} />}
   </FormField>;
 }

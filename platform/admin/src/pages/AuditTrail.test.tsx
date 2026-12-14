@@ -36,7 +36,18 @@ const session = testSession(['console:access', 'platform:view'], { user: { id: '
 const FROM = '2026-09-26T02:00:00.000Z';
 const TO = '2026-09-26T03:00:00.000Z';
 
-function fixture(items: AuditEvent[] = [], options?: { filterWindow?: boolean }) {
+type FixtureOptions = {
+  filterWindow?: boolean;
+  readExactActor?: (actor: string) => Promise<AuditEvent[]>;
+};
+
+function holdActorRead() {
+  let resolve!: (rows: AuditEvent[]) => void;
+  const promise = new Promise<AuditEvent[]>(settle => { resolve = settle; });
+  return { promise, resolve };
+}
+
+function fixture(items: AuditEvent[] = [], options?: FixtureOptions) {
   const calls: AuditTrailQuery[] = [];
   const rowsFor = (query: AuditTrailQuery): AuditEvent[] => {
     if (!options?.filterWindow) return items;
@@ -51,9 +62,12 @@ function fixture(items: AuditEvent[] = [], options?: { filterWindow?: boolean })
     session: () => session,
     auditTrail: async (query: AuditTrailQuery) => {
       calls.push(query);
-      const rows = rowsFor(query);
+      const exactRead = query.actor ? options?.readExactActor?.(query.actor) : undefined;
+      const rows = exactRead ? await exactRead : rowsFor(query);
+      const empty = exactRead !== undefined && rows.length === 0;
       const response: ApiResponse<AuditTrailPage> = {
-        outcome: 'ok', data: { items: rows, total: rows.length }, assessments: [], trust: null, correlationId: 'fixture',
+        outcome: empty ? 'empty' : 'ok', data: empty ? null : { items: rows, total: rows.length },
+        assessments: [], trust: null, correlationId: 'fixture',
       };
       return response;
     },
@@ -61,7 +75,7 @@ function fixture(items: AuditEvent[] = [], options?: { filterWindow?: boolean })
   return { adapter, calls };
 }
 
-function renderAudit(path: string, items: AuditEvent[] = [], options?: { filterWindow?: boolean }) {
+function renderAudit(path: string, items: AuditEvent[] = [], options?: FixtureOptions) {
   window.history.replaceState(null, '', path);
   const f = fixture(items, options);
   render(<I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={f.adapter} registry={registry}><AuditTrail /></PlatformProvider></I18nProvider>);
@@ -220,6 +234,41 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     } finally {
       offsetHeight.mockRestore();
     }
+  });
+
+  it('Keeps the known actor name on the active chip while the exact-ID read is pending', async () => {
+    const items = duplicateActors(['user', 'user']);
+    const selected = items[1]!;
+    const read = holdActorRead();
+    const f = renderAudit('/admin/audit', items, { readExactActor: () => read.promise });
+    await screen.findByText(/^2건 ·/);
+
+    await applyText('actor', selected.actor);
+    await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: selected.actor }));
+    expect(chip('actor')?.textContent).toBe('행위자 김민서');
+
+    read.resolve([{ ...selected, actorLabel: '김민서 새 이름' }]);
+    await waitFor(() => expect(chip('actor')?.textContent).toBe('행위자 김민서 새 이름'));
+    expect(f.calls.at(-1)?.actor).toBe(selected.actor);
+  });
+
+  const unverifiedActor = 'unverified-id';
+  it.each([actorIds[1]!, unverifiedActor])('Keeps raw fallback for unverified exact IDs and clears the exact filter (%s)', async selectedId => {
+    const read = holdActorRead();
+    const f = renderAudit('/admin/audit', duplicateActors(['user', 'user']), { readExactActor: () => read.promise });
+    await screen.findByText(/^2건 ·/);
+
+    await applyText('actor', selectedId);
+    await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: selectedId }));
+    if (selectedId === unverifiedActor) expect(chip('actor')?.textContent).toBe(`행위자 ${selectedId}`);
+
+    read.resolve([]);
+    await screen.findByRole('button', { name: '필터 초기화' });
+    expect(chip('actor')?.textContent).toBe(`행위자 ${selectedId}`);
+    fireEvent.click(screen.getByRole('button', { name: '행위자 필터 지우기' }));
+    await waitFor(() => expect(f.calls.at(-1)?.actor).toBeUndefined());
+    expect(url().has('filter')).toBe(false);
+    expect(chip('actor')).toBeNull();
   });
 
   it.each(actorIds)('selects the exact ID for colliding unnamed Audit people (%s)', async selectedId => {
