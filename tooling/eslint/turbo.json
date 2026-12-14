@@ -20,7 +20,6 @@
         "$TURBO_ROOT$/apps/platform-api/src/modules/log-lifecycle/vf-followup-admission.ts",
         "$TURBO_ROOT$/menus/log-dev/log-knowledge/src/pages/items/AssessFields.tsx",
         "$TURBO_ROOT$/menus/log-dev/log-knowledge/src/pages/items/ItemActivity.tsx",
-        "$TURBO_ROOT$/menus/log-dev/log-knowledge/src/pages/spec/conceptModel.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/index.ts",
         "$TURBO_ROOT$/packages/sdk/components/src/chart/analysisChartShared.ts",
         "$TURBO_ROOT$/menus/*/*/package.json",
