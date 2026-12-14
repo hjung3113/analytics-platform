@@ -155,7 +155,7 @@ it('T7 restores the starting address on story revisit', async () => {
 
 it.each([
   { id: 'table-view-initial-unknown', value: '90 s', destination: 'A' },
-  { id: 'table-view-updated-unknown', value: '미확인', destination: 'B' },
+  { id: 'table-view-updated-unknown', value: '미측정', destination: 'B' },
 ])('T8 reaches $id with an ordered value update and the original execution target', async ({ id, value, destination }) => {
   render(<I18nProvider><HeatmapStateCollection /></I18nProvider>);
   await launch(id);

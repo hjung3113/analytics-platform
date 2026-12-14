@@ -817,24 +817,31 @@ test.describe('HW Time workspace layout — stack track gaps (#3531)', () => {
   }
 });
 
-// #3655: «표로 보기» follows the SDK table primitives' narrow-width rule (cell spacing, one line per cell, sideways
-// scroll), so cell texts do not touch in a ~270px panel with the detail drawer open.
+// #3655: In the narrow «표로 보기» panel, short columns stay on one line, long reasons can wrap,
+// and sideways scrolling keeps neighbouring texts apart.
 test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
   const MIN_CELL_GAP_PX = 8;
   const MAX_LINE_HEIGHT_PX = 24;
   const FIRST_ROWS = 3;
   const SAME_LINE_PX = 4;
   const NARROW_PANEL_PX = 320;
+  const RECIPE_UNSPLIT_REASON = 'Recipe·PPID별 통계가 아직 없어 HTM과 비교할 수 없습니다.';
   const centre = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
   type Box = { left: number; right: number; top: number; bottom: number };
-  type RowBoxes = { texts: Box[]; controls: Box[] };
+  type RowBoxes = { data: { text: Box; cell: Box }[]; controls: Box[] };
+  const hasArea = (box: Box) => box.right > box.left && box.bottom > box.top;
   // Per data row: the text box of each cell, and the boxes of the selection controls in the last cell.
   const measure = (rows: Locator) => rows.evaluateAll((trs): RowBoxes[] => trs.map(tr => {
-    const box = (node: Node) => { const range = document.createRange(); range.selectNodeContents(node); const rect = range.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; };
+    const box = ({ left, right, top, bottom }: DOMRect): Box => ({ left, right, top, bottom });
     const cells = Array.from(tr.querySelectorAll('td'));
+    const data = cells.slice(0, -1).map(cell => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return { text: box(range.getBoundingClientRect()), cell: box(cell.getBoundingClientRect()) };
+    });
     // Controls differ in height (checkbox vs. toolbar button), so they are compared by their element boxes' centres.
-    const controls = Array.from(cells.at(-1)!.querySelectorAll('button, [role="checkbox"]')).filter((el, _, all) => !all.some(other => other !== el && other.contains(el))).map(el => { const rect = el.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; });
-    return { texts: cells.slice(0, -1).map(box), controls };
+    const controls = Array.from(cells.at(-1)!.querySelectorAll('button, [role="checkbox"]')).filter((el, _, all) => !all.some(other => other !== el && other.contains(el))).map(el => box(el.getBoundingClientRect()));
+    return { data, controls };
   }));
 
   test('keeps neighbouring cell texts apart and the selection controls on one line', async ({ page }, testInfo) => {
@@ -846,18 +853,45 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
     // The heatmap shares a dock group with other panels; its tab is not the selected one on entry.
     await workspace(page).getByRole('tab', { name: /^설비 × Module 히트맵/ }).click();
     await heat.getByRole('button', { name: '표로 보기', exact: true }).click();
-    await expect(table.locator('tbody tr').nth(FIRST_ROWS - 1)).toBeAttached();
+    const firstRows = table.locator(`tbody tr:nth-child(-n+${FIRST_ROWS})`);
+    await expect(firstRows).toHaveCount(FIRST_ROWS);
     // Reproduction conditions first: the detail drawer is open and the table sits in a narrow panel (~270px).
     const scroller = table.locator('..');
     await expect(page.getByRole('complementary', { name: '상세 패널' }).getByRole('dialog')).toBeVisible();
     await expect.poll(() => scroller.evaluate(el => el.clientWidth)).toBeLessThanOrEqual(NARROW_PANEL_PX);
 
-    const problems = await measure(table.locator(`tbody tr:nth-child(-n+${FIRST_ROWS})`)).then((rows: RowBoxes[]) => rows.flatMap(({ texts }, index) => [
-      ...texts.slice(1).flatMap((text, i) => text.left - texts[i].right < MIN_CELL_GAP_PX ? [`row ${index}: cells ${i} and ${i + 1} touch`] : []),
-      ...texts.filter(box => box.bottom - box.top > MAX_LINE_HEIGHT_PX).map(() => `row ${index}: a cell wraps`),
-    ]));
-    expect(problems).toEqual([]);
-    // Instead of wrapping, the table scrolls sideways in the narrow panel.
+    const statusColumn = await table.getByRole('columnheader', { name: '상태', exact: true })
+      .evaluate(header => (header as HTMLTableCellElement).cellIndex);
+    expect(statusColumn).toBeGreaterThan(0);
+    for (let row = 0; row < FIRST_ROWS; row += 1) {
+      const reason = firstRows.nth(row).getByRole('cell').nth(statusColumn);
+      await expect(reason).toBeVisible();
+      await expect(reason, `row ${row}: full Recipe-unsplit explanation`).toHaveText(RECIPE_UNSPLIT_REASON);
+    }
+
+    const rows = await measure(firstRows);
+    expect(rows).toHaveLength(FIRST_ROWS);
+    for (const [row, { data }] of rows.entries()) {
+      const { text, cell } = data[statusColumn]!;
+      expect(hasArea(text), `row ${row}: status text has bounds`).toBe(true);
+      expect(hasArea(data[statusColumn - 1]!.text), `row ${row}: text before status has bounds`).toBe(true);
+      expect(text.left, `row ${row}: status text fits at left`).toBeGreaterThanOrEqual(cell.left);
+      expect(text.right, `row ${row}: status text fits at right`).toBeLessThanOrEqual(cell.right);
+      expect(text.top, `row ${row}: status text fits at top`).toBeGreaterThanOrEqual(cell.top);
+      expect(text.bottom, `row ${row}: status text fits at bottom`).toBeLessThanOrEqual(cell.bottom);
+
+      for (const [column, { text }] of data.entries()) {
+        if (!hasArea(text)) continue;
+        const previous = data[column - 1]?.text;
+        if (previous && hasArea(previous)) {
+          expect(text.left - previous.right, `row ${row}: cells ${column - 1} and ${column} gap`).toBeGreaterThanOrEqual(MIN_CELL_GAP_PX);
+        }
+        if (column !== statusColumn) {
+          expect(text.bottom - text.top, `row ${row}: cell ${column} height`).toBeLessThanOrEqual(MAX_LINE_HEIGHT_PX);
+        }
+      }
+    }
+    // The short columns retain their width, and the narrow panel scrolls sideways.
     expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
 
     // The alignment is judged on a row that has both controls (an observed cell); none found fails the test instead of skipping.

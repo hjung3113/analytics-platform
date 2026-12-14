@@ -102,7 +102,7 @@ it.each([null, { x: 'B', y: 'Row', label: 'Controlled B' }])('activates the heat
   await screen.findByRole('img');
   const summary = screen.getByRole('region', { name: '선택 요약' });
   const activate = within(summary).getByRole('button', { name: '선택 지점 실행' });
-  const fallback = selectedCell ? 'Controlled B · 1칸 선택' : '선택 없음';
+  const fallback = selectedCell ? 'Controlled B · 미측정 · 1칸 선택' : '선택 없음';
   expect(summary).toHaveTextContent(fallback);
 
   await user.click(screen.getByRole('button', { name: '표로 보기' }));
@@ -221,14 +221,14 @@ it.each([undefined, 'standard'] as const)('uses category fills and legend with %
   expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter()).toContain('15 s');
   expect(itemAt(itemAt(option().series, 0)?.data, 0).label?.formatter()).toContain('◆');
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('A · Row: 15 s · 정상 · ◆ Check · Review');
-  expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('B · Row: 미확인 · 초과');
+  expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('B · Row: 미측정 · 초과');
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['x', 'y', '값', '범주', '상태', '선택']);
   fireEvent.click(screen.getByRole('checkbox', { name: '선택 Row · A · 정상' }));
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('Row · A · 정상');
   fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-  expect(downloadChartCsv).toHaveBeenCalledWith(expect.anything(), ['x', 'y', '값 (s)', '범주', '상태', '사유'], [['A', 'Row', 15, '정상', 'Check', 'Review'], ['B', 'Row', '미확인', '초과', '', '']]);
+  expect(downloadChartCsv).toHaveBeenCalledWith(expect.anything(), ['x', 'y', '값 (s)', '범주', '상태', '사유'], [['A', 'Row', 15, '정상', 'Check', 'Review'], ['B', 'Row', '미측정', '초과', '', '']]);
 });
 
 it('uses translated category labels and treats missing or unknown category ids as unknown, preserving values', async () => {
@@ -242,7 +242,7 @@ it('uses translated category labels and treats missing or unknown category ids a
   expect(screen.getByRole('checkbox', { name: 'Select Row · A · Unknown' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Export' }));
   fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
-  expect(downloadChartCsv).toHaveBeenCalledWith(expect.anything(), ['x', 'y', 'Value (s)', 'Category'], [['A', 'Row', 15, 'Unknown'], ['B', 'Row', 'Unknown', 'Unknown']]);
+  expect(downloadChartCsv).toHaveBeenCalledWith(expect.anything(), ['x', 'y', 'Value (s)', 'Category'], [['A', 'Row', 15, 'Unknown'], ['B', 'Row', 'Not measured', 'Unknown']]);
 });
 
 it.each([

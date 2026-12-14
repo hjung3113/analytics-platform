@@ -97,7 +97,7 @@ export const heatmapSharedMeanings = {
   focus:
     '캔버스는 키보드 정지점이 아니며 minRowHeight 스크롤 영역만 tabIndex={0}이고 캔버스 클릭은 preventDefault()로 원치 않는 초점 링을 막는다. 키보드 초점은 «표로 보기» 체크박스와 요약·실행 버튼이 소유한다.',
   valuePreservation:
-    '셀 채움은 불투명(opacity: 1)으로 범례와 일치시키고 0·null(«미확인»)·좌표 빈자리를 구분한다. 끌기·호버·선택만으로 데이터 값·전역 Context·실행을 바꾸지 않는다.',
+    '셀 채움은 불투명(opacity: 1)으로 범례와 일치시키고 0·null(«미측정»)·좌표 빈자리를 구분한다. 끌기·호버·선택만으로 데이터 값·전역 Context·실행을 바꾸지 않는다.',
 } as const;
 
 const SEQUENTIAL_DOMAIN: [number, number] = [0, 100];
@@ -183,7 +183,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
   },
   unknown: {
     label: '비선택 결측 (null)',
-    expected: '오늘 동작: value: null 셀은 chart-no-data 채움, 셀 크기에 맞춰 heatmapUnknownWidth 이하로 조정한 chart-no-data-pattern 점선 테두리, «미확인» 라벨·툴팁·표로 표시된다. 후속 결정: «미확인»/«미측정» 용어 통일과 빗금 전환은 별도 단계.',
+    expected: 'value: null 셀은 chart-no-data 채움, 셀 크기에 맞춰 heatmapUnknownWidth 이하로 조정한 chart-no-data-pattern 점선 테두리, «미측정» 라벨·툴팁·표로 표시된다.',
     marks: ['heatmapUnknownWidth', 'heatmapRadius'],
     tokens: ['chart-no-data', 'chart-no-data-pattern'],
     sample: {
@@ -203,7 +203,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
   },
   'verdict-marker': {
     label: '비선택 판정 (marker 기본)',
-    expected: '오늘 동작: statusDisplay 기본값(marker)은 안쪽 상태 테두리(__statusOutline, 대비와 셀 크기에 따라 surface-card 또는 전경색 __statusBacking)와 셀 안 {status|■} 배지(heatmapStatusLabelGap)를 함께 그린다. 후속 결정: 셀 사유 읽기 문구 정리는 별도 단계.',
+    expected: 'statusDisplay 기본값(marker)은 안쪽 상태 테두리(__statusOutline, 대비와 셀 크기에 따라 surface-card 또는 전경색 __statusBacking)와 셀 안 {status|■} 배지(heatmapStatusLabelGap)를 함께 그린다. reading은 툴팁·선택 요약·체크박스 접근 이름·표에 판정과 사유를 더한다.',
     marks: ['heatmapStatusLabelGap', 'heatmapRadius'],
     tokens: ['chart-heat-seq-1', 'chart-status-critical', 'surface-card'],
     sample: {
@@ -427,7 +427,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
   },
   'cell-label-overflow': {
     label: '좁은 셀 라벨 숨김',
-    expected: '셀 폭이 heatmapLabelPadding 포함 텍스트 폭보다 좁으면 내부 «미확인» 라벨을 비우고(__missingOutline과 툴팁 «미확인»은 유지), 충분한 폭에서 다시 표시한다.',
+    expected: '셀 폭이 heatmapLabelPadding 포함 텍스트 폭보다 좁으면 내부 «미측정» 라벨을 비우고(__missingOutline과 툴팁 «미측정»은 유지), 충분한 폭에서 다시 표시한다.',
     marks: ['heatmapLabelPadding', 'heatmapUnknownWidth'],
     tokens: ['chart-no-data', 'chart-no-data-pattern'],
     sample: {

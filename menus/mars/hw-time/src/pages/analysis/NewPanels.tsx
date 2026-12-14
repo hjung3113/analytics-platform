@@ -6,7 +6,7 @@ import { HTM_STATUSES, HW_TIME_UNIT, hwTimeOverview, verdictCodec, type HtmStatu
 import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
 import { formatSeconds } from '../../shared/format';
 import type { FilterExclusion, HwTimeFilter } from '../../shared/useHwTimeFilter';
-import { hiddenMatrixPopulation, paretoItems, VERDICT_CATEGORIES, verdictCounts, verdictEmphasis } from './newPanelData';
+import { heatmapVerdict, hiddenMatrixPopulation, paretoItems, VERDICT_CATEGORIES, verdictCounts } from './newPanelData';
 import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice } from './PanelNotice';
 import { runColor } from './runScatterData';
 
@@ -72,7 +72,7 @@ export function EquipmentDaysPanel({ input, verdict, date, title, exclusions, ma
     {exclusions ? <FilteredPanelNotice exclusions={exclusions} /> :
       <QueryView fill query={query}>{data => <AnalysisChart chartId="hw-equipment-days" emptyContent={<EmptyPanelNotice />} title={title ? title[lang] : m('equipmentDays')} unit={HW_TIME_UNIT[lang]} size="fill" markSelection={markSelection}
         spec={{ kind: 'heatmap', minRowHeight: 24, statusDisplay: 'border', categories: VERDICT_CATEGORIES, xLabels: [...new Set(data.rows.map(row => row.date))].sort(), yLabels: [...new Set(data.rows.map(row => row.equipmentId))],
-          cells: data.rows.map(row => ({ x: row.date, y: row.equipmentId, value: row.judgement.value, category: row.judgement.status, status: verdictEmphasis(row.judgement, verdict, lang) })),
+          cells: data.rows.map(row => ({ x: row.date, y: row.equipmentId, value: row.judgement.value, ...heatmapVerdict(row.judgement, verdict, lang) })),
           valueFormat: value => formatSeconds(value, lang), cellActivation: { on: 'click', onActivate: next => setPage({ date: next === date ? null : next }) } }} />}</QueryView>}
   </div>;
 }

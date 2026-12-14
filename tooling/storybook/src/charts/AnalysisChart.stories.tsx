@@ -18,7 +18,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** 설비 × 일 가동률 히트맵. EQ0207의 11-04는 미확인(null) 칸이고, EQ0604의 11-03 칸을 고른 상태다. */
+/** 설비 × 일 가동률 히트맵. EQ0207의 11-04는 미측정(null) 칸이고, EQ0604의 11-03 칸을 고른 상태다. */
 export const Heatmap: Story = { args: { chartId: 'sb-heat', title: '설비별 일 가동률', unit: '%', spec: {
   kind: 'heatmap', xLabels: DAYS.slice(0, 7).map(d => d.slice(5, 10)), yLabels: EQUIPMENT.map(e => e.id), cells: HEAT_CELLS, selectedCell: { x: '11-03', y: 'EQ0604' }, scale: { type: 'sequential' },
 } } };

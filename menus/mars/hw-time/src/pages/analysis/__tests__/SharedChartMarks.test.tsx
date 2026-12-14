@@ -484,7 +484,7 @@ it('keeps the equipment-by-date heatmap unjudgeable when its checked Motion has 
     } }] } };
   });
   const row = (await table(panel)).getByRole('row', { name: /SYNTH001/ });
-  expect(within(row).getByRole('cell', { name: '미확인' }).textContent).toBe('미확인');
+  expect(within(row).getByRole('cell', { name: '미측정' }).textContent).toBe('미측정');
   expect(within(row).getByRole('cell', { name: '판정 불가' }).textContent).toBe('판정 불가');
 });
 
@@ -500,9 +500,10 @@ it('shows equipment-by-date cell as unjudgeable (not normal) for a partly measur
     return { ...response, data: { rows: [{ equipmentId: 'SYNTH001', date, judgement: partlyDay }] } };
   });
   const row = (await table(panel)).getByRole('row', { name: /SYNTH001/ });
-  expect(within(row).getByRole('cell', { name: '미확인' }).textContent).toBe('미확인');
+  expect(within(row).getByRole('cell', { name: '미측정' }).textContent).toBe('미측정');
   expect(within(row).getByRole('cell', { name: '판정 불가' }).textContent).toBe('판정 불가');
-  expect(within(row).getByRole('cell', { name: /일부 미측정 — 판정 불가/ }).textContent).toContain('일부 Motion이 미측정 상태여서');
+  expect(within(row).getByRole('cell', { name: '일부 Motion이 미측정 상태여서 HTM과 비교할 수 없습니다.' })).toBeTruthy();
+  expect(within(row).getByRole('checkbox', { name: /일부 미측정 — 판정 불가/ })).toBeTruthy();
   expect(row.textContent).not.toContain('정상');
   expect(row.textContent).not.toContain('미등록');
 });
