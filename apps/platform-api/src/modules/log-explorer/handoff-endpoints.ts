@@ -3,7 +3,7 @@ import type { SourceSampleSet } from '@ap/contract-schemas';
 import type { Tx } from '../../db/tx.js';
 import { isUuid } from '../../lib/input/fields.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import type { EndpointResult } from '../menu-dispatch/handler-results.js';
+import type { EndpointResult } from '../menu-dispatch/index.js';
 import { markTypedHandler, MenuActionInvalidError, type EndpointHandlerArgs, type MenuEndpointDeclaration, type ParamsJudgment, type UntypedEndpointResult } from '../menu-dispatch/types.js';
 import { currentPlatformActor, holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { InvestigationDeps } from './deps.js';
