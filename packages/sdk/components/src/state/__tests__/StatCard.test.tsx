@@ -112,7 +112,8 @@ it.each([
   for (const text of [value, secondary]) {
     const number = screen.getByText(text);
     expect(number).not.toHaveClass('truncate');
-    expect(number).toHaveClass('min-w-0', 'whitespace-nowrap', 'overflow-x-auto');
+    expect(number).toHaveClass('min-w-0', 'whitespace-nowrap');
+    expect(number).not.toHaveClass('overflow-x-auto');
   }
 });
 
@@ -120,8 +121,35 @@ it('compact tile: a long unit stays on its own unbroken line (#4037)', () => {
   render(<I18nProvider><StatCard label="누적" value="12" secondary="34" unit="아주 긴 단위 문구 아주 긴 단위 문구" comparison={comparison} /></I18nProvider>);
   const unit = screen.getByText('아주 긴 단위 문구 아주 긴 단위 문구');
   expect(unit).not.toHaveClass('truncate');
-  expect(unit).toHaveClass('min-w-0', 'whitespace-nowrap', 'overflow-x-auto');
+  expect(unit).toHaveClass('min-w-0', 'whitespace-nowrap');
+  expect(unit).not.toHaveClass('overflow-x-auto');
   expect(unit.parentElement).toHaveClass('max-w-full', 'min-w-0', 'flex-wrap');
+});
+
+it('fits the execution count in 86px and keeps the default size for a shorter count (#4037 C1)', () => {
+  const available = 86;
+  const normalSize = 28;
+  const countWidth = { '16,713': 95, '521': 53 };
+  const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(available);
+  const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    const natural = countWidth[this.textContent as keyof typeof countWidth] ?? 0;
+    return Math.round(natural * (parseFloat(this.style.fontSize) || normalSize) / normalSize);
+  });
+  const tile = (value: string) => <><style>{':root { font-size: 16px; } .t-stat { font-size: 28px; }'}</style><StatCard label="실행" value={value} /></>;
+  try {
+    const { rerender } = render(tile('16,713'));
+    const count = screen.getByText('16,713');
+    expect(count.scrollWidth).toBeLessThanOrEqual(available);
+    expect(parseFloat(count.style.fontSize)).toBeGreaterThanOrEqual(12);
+    expect(parseFloat(count.style.fontSize)).toBeLessThan(normalSize);
+
+    rerender(tile('521'));
+    expect(count).toHaveTextContent('521');
+    expect(count.style.fontSize).toBe('');
+  } finally {
+    clientWidth.mockRestore();
+    scrollWidth.mockRestore();
+  }
 });
 
 it('includes the boundary in the neutral no-change band', () => {

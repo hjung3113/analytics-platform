@@ -621,6 +621,51 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     ]);
   });
 
+  test('overlong KPI values fit at the narrowest dock pane (#4037 C1)', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
+    await dockReady(page, 2);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const metrics = page.getByRole('group', { name: '칸 1', exact: true }).getByRole('region', { name: '지표 요약', exact: true });
+    const card = metrics.getByRole('button').filter({ hasText: '사이클타임 P50 / P95' });
+    const pieces = card.locator('.t-stat, .t-stat-2, .t-stat-2 + span');
+    await expect(pieces).toHaveCount(3);
+    await expect(pieces.nth(1)).toHaveText(/\d/);
+    const forced = ['1,234,567', '9,876,543', 'milliseconds/Job'];
+    const normalSizes = await pieces.evaluateAll((nodes, text) => nodes.map((node, index) => {
+      const size = parseFloat(getComputedStyle(node).fontSize);
+      node.textContent = text[index]!;
+      return size;
+    }), forced);
+
+    const separator = page.getByRole('separator', { name: '칸 1과 칸 2 너비 조절' });
+    await separator.press('Home');
+    await expect.poll(async () => {
+      const limit = await separator.getAttribute('aria-valuemin');
+      return Math.abs(Number(await separator.getAttribute('aria-valuenow')) - Number(limit));
+    }).toBeLessThan(1);
+    await expect(pieces).toHaveText(forced);
+    await expect.poll(() => pieces.evaluateAll(nodes => nodes.flatMap(node => {
+      const cardBounds = node.closest('button')!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = Array.from(range.getClientRects());
+      const enclosed = rects.every(rect => rect.left >= cardBounds.left && rect.right <= cardBounds.right
+        && rect.top >= cardBounds.top && rect.bottom <= cardBounds.bottom);
+      const { overflowX } = getComputedStyle(node);
+      return rects.length === 1 && enclosed && node.scrollWidth <= node.clientWidth && overflowX === 'visible' ? [] : [node.textContent];
+    }))).toEqual([]);
+    const narrowSizes = await pieces.evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)));
+    for (const index of [0, 1]) {
+      expect(narrowSizes[index]).toBeLessThan(normalSizes[index]!);
+      expect(narrowSizes[index]).toBeGreaterThanOrEqual(12);
+    }
+    await evidence(page, testInfo, 'overlong-kpi-values-narrow-dock');
+
+    await separator.press('End');
+    await expect.poll(() => pieces.evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)))).toEqual(normalSizes);
+  });
+
   test('최대화는 칸 머리의 토글로 하고 Esc로 풀리며 포커스는 토글로 돌아온다', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
