@@ -562,6 +562,52 @@ test('every setup-node step reads .nvmrc', () => {
   }
 });
 
+test('every resolved @types/node dependency in pnpm-lock.yaml matches the .nvmrc major version', () => {
+  const nvmrc = readFileSync(new URL('../../.nvmrc', import.meta.url), 'utf8').trim();
+  const nvmrcMajor = /^v?(\d+)(?:\.\d+(?:\.\d+)?)?$/.exec(nvmrc)?.[1];
+  assert.ok(nvmrcMajor, `.nvmrc must declare a Node version, got ${JSON.stringify(nvmrc)}`);
+
+  const lockfile = parse(readFileSync(new URL('../../pnpm-lock.yaml', import.meta.url), 'utf8'));
+  const importers = lockfile?.importers;
+  assert.ok(
+    importers && typeof importers === 'object' && !Array.isArray(importers) && Object.keys(importers).length > 0,
+    'pnpm-lock.yaml must declare importers',
+  );
+
+  const depFields = ['dependencies', 'devDependencies', 'optionalDependencies'];
+  let checked = 0;
+  const offending = [];
+
+  for (const [importer, fields] of Object.entries(importers)) {
+    if (!fields || typeof fields !== 'object') continue;
+    for (const field of depFields) {
+      const deps = fields[field];
+      if (!deps || typeof deps !== 'object') continue;
+      for (const [key, entry] of Object.entries(deps)) {
+        const version = typeof entry?.version === 'string' ? entry.version : '';
+        const resolved = version.startsWith('@types/node@')
+          ? version.slice('@types/node@'.length)
+          : key === '@types/node'
+            ? version
+            : null;
+        if (resolved === null) continue;
+        checked++;
+        const major = /^(\d+)\./.exec(resolved)?.[1];
+        if (major !== nvmrcMajor) {
+          offending.push(`${importer} (${field}.${key}): ${JSON.stringify(entry?.version)}`);
+        }
+      }
+    }
+  }
+
+  assert.ok(checked > 0, 'expected at least one resolved @types/node importer dependency in pnpm-lock.yaml');
+  assert.deepEqual(
+    offending,
+    [],
+    `resolved @types/node in pnpm-lock.yaml must match .nvmrc major ${nvmrcMajor} (${nvmrc}):\n${offending.join('\n')}`,
+  );
+});
+
 // #1951: typecheck is its own job beside Platform static, and the required aggregate fails when it does.
 test('typecheck runs in its own job, not in Platform static', () => {
   const staticJob = workflow.split('  platform-static:\n')[1].split('  platform-typecheck:\n')[0];
