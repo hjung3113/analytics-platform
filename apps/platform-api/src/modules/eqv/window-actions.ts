@@ -8,11 +8,12 @@ import { buildInventory } from '@eqv/core';
 import type { Tx } from '../../db/tx.js';
 import { type AttachmentsService, PLATFORM_FILE_MAX_BYTES } from '../attachments/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { equipmentSubjectId, recordEquipmentRegistered, recordWindowImported, recordWindowReplaced, recordWindowRetired } from './audit.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
+import { actionInput, type ImportWindowWire, type RawActionInput, type WindowActionWire } from './domain/action-input.js';
 import { isEquipmentId, isUuid } from './domain/mapping-checks.js';
-import { checkWindowFile, isWindowHex, parseUploadJson, registerErrors, windowHashOf } from './domain/window-checks.js';
+import { checkWindowFile, isWindowHex, parseUploadJson, registerErrors, type RegisterInput, windowHashOf } from './domain/window-checks.js';
 import { EQV_ONBOARDING_MENU_ID, EQV_WINDOW_IMPORT_CAPABILITY, EQV_WINDOW_IMPORT_PERMISSION } from './menu.js';
 import { equipmentScope, type ModelLookup } from './onboarding-scope.js';
 import { lockOnboarding } from './repositories/onboarding-write.js';
@@ -27,11 +28,12 @@ export const SAMPLE_WINDOW_MAX_BYTES = PLATFORM_FILE_MAX_BYTES;
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 const WINDOW_INVALIDATES = ['eqv.sampleWindows', 'eqv.observedInventory', 'eqv.fleet'] as const;
 
-export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; uploads: UploadReader }): MenuActionDeclaration[] {
+export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; uploads: UploadReader }) {
   const canImport = eqvAuthorize(deps, EQV_WINDOW_IMPORT_CAPABILITY);
   const O = EQV_ONBOARDING_MENU_ID;
-  const spec = (id: string, inputKeys: readonly string[], invalidates: readonly string[]) =>
-    ({ id, menuId: O, inputKeys, permission: EQV_WINDOW_IMPORT_PERMISSION, requiresScope: false, concurrency: 'none', invalidates }) as const;
+  const spec = <Id extends string, InputSpec extends { inputKeys: readonly string[] }>(id: Id, input: InputSpec, invalidates: readonly string[]) =>
+    ({ id, menuId: O, ...input, permission: EQV_WINDOW_IMPORT_PERMISSION, requiresScope: false, concurrency: 'none', invalidates }) as const;
+  const windowInput = actionInput<WindowActionWire>()(['equipmentId', 'windowHash']);
 
   /** Locks the equipment, judges the right again (the lock wait came after the dispatcher's last check) and resolves the addressable equipment. */
   async function enter(tx: Tx, actor: Parameters<typeof canImport>[0], equipmentId: string) {
@@ -39,12 +41,12 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
     if (!(await canImport(actor, tx))) throw new MenuActionForbiddenError();
     if (!(await equipmentScope(tx, deps.knowledgeLookup, actor, equipmentId))) throw invalid({ path: ['equipmentId'], code: 'not_found' });
   }
-  const windowInputErrors = (input: Record<string, unknown>): FieldError[] => [
+  const windowInputErrors = (input: RawActionInput<WindowActionWire>): FieldError[] => [
     ...(isEquipmentId(input.equipmentId) ? [] : [{ path: ['equipmentId'], code: 'invalid' }]),
     ...(isWindowHex(input.windowHash) ? [] : [{ path: ['windowHash'], code: 'invalid' }]),
   ];
 
-  const importWindow: MenuActionDeclaration = {
+  const importWindow = markTypedHandler({
     receiptPaths: {
       fixed: ['counterpart', 'from', 'hash', 'state', 'to'],
       metadata: {
@@ -52,14 +54,14 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
         timeDomain: 'Opaque source time domain of the uploaded window.',
       },
     },
-    replayTargets: (input) => replayTargetsOf(['eqv.equipment', input.equipmentId]),
-    spec: spec('eqv.importSampleWindow', ['equipmentId', 'uploadId'], WINDOW_INVALIDATES),
+    replayTargets: (input: RawActionInput<ImportWindowWire>) => replayTargetsOf(['eqv.equipment', input.equipmentId]),
+    spec: spec('eqv.importSampleWindow', actionInput<ImportWindowWire>()(['equipmentId', 'uploadId']), WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
-    validate: (input) => [
+    validate: (input: RawActionInput<ImportWindowWire>) => [
       ...(isEquipmentId(input.equipmentId) ? [] : [{ path: ['equipmentId'], code: 'invalid' }]),
       ...(isUuid(input.uploadId) ? [] : [{ path: ['uploadId'], code: 'invalid' }]),
     ],
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<ImportWindowWire>) {
       const ws = actor.workspace_id;
       const equipmentId = String(input.equipmentId);
       await enter(tx, actor, equipmentId);
@@ -92,7 +94,7 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
         if (!(error instanceof RangeError)) throw error;
         throw invalid({ path: ['file'], code: 'invalid' });
       }
-      const state = active ? 'staged' : 'active';
+      const state = active ? 'staged' as const : 'active' as const;
       const counterpartHash = active?.hash ?? null;
       const stored = await write.insertWindow(tx, {
         workspaceId: ws, equipmentId, hash: summary.hash, from: summary.from, to: summary.to, dataGeneration: summary.dataGeneration,
@@ -109,18 +111,18 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
         version: null,
       };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const replaceWindow: MenuActionDeclaration = {
+  const replaceWindow = markTypedHandler({
     receiptPaths: { fixed: ['activeHash', 'equipmentId', 'replacedHash'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<WindowActionWire>, receipt) => replayTargetsOf(
       ['eqv.equipment', input.equipmentId],
       ['eqv.equipment', replayField(receipt, 'equipmentId')],
     ),
-    spec: spec('eqv.replaceSampleWindow', ['equipmentId', 'windowHash'], WINDOW_INVALIDATES),
+    spec: spec('eqv.replaceSampleWindow', windowInput, WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
     validate: windowInputErrors,
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<WindowActionWire>) {
       const ws = actor.workspace_id;
       const equipmentId = String(input.equipmentId);
       await enter(tx, actor, equipmentId);
@@ -136,18 +138,18 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
       });
       return { data: { equipmentId, activeHash: staged.hash, replacedHash: replaced?.hash ?? '' }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const retireWindow: MenuActionDeclaration = {
+  const retireWindow = markTypedHandler({
     receiptPaths: { fixed: ['equipmentId', 'retiredHash'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<WindowActionWire>, receipt) => replayTargetsOf(
       ['eqv.equipment', input.equipmentId],
       ['eqv.equipment', replayField(receipt, 'equipmentId')],
     ),
-    spec: spec('eqv.retireSampleWindow', ['equipmentId', 'windowHash'], WINDOW_INVALIDATES),
+    spec: spec('eqv.retireSampleWindow', windowInput, WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
     validate: windowInputErrors,
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<WindowActionWire>) {
       const ws = actor.workspace_id;
       const equipmentId = String(input.equipmentId);
       await enter(tx, actor, equipmentId);
@@ -157,20 +159,20 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
       await recordWindowRetired({ tx, actor, subjectId: retired.id, equipmentId, windowHash: window.hash, summary: `Sample Window retired for ${equipmentId}` });
       return { data: { equipmentId, retiredHash: window.hash }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const register: MenuActionDeclaration = {
+  const register = markTypedHandler({
     receiptPaths: { fixed: ['equipmentId'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<RegisterInput>, receipt) => replayTargetsOf(
       ['knowledge.vendor', input.vendorId],
       ['knowledge.model', input.modelId],
       ['eqv.equipment', input.equipmentId],
       ['eqv.equipment', replayField(receipt, 'equipmentId')],
     ),
-    spec: spec('eqv.registerEquipment', ['equipmentId', 'label', 'vendorId', 'modelId'], ['eqv.fleet', 'eqv.equipmentScopes']),
+    spec: spec('eqv.registerEquipment', actionInput<RegisterInput>()(['equipmentId', 'label', 'vendorId', 'modelId']), ['eqv.fleet', 'eqv.equipmentScopes']),
     authorize: (actor, tx) => canImport(actor, tx),
     validate: registerErrors,
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<RegisterInput>) {
       const ws = actor.workspace_id;
       const equipmentId = String(input.equipmentId);
       const vendorId = String(input.vendorId).toLowerCase();
@@ -189,8 +191,8 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
       });
       return { data: { equipmentId }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // The menu declares them in this order (`onboarding-menu-drift.test.ts` compares).
-  return [replaceWindow, retireWindow, importWindow, register];
+  return [replaceWindow, retireWindow, importWindow, register] as const;
 }

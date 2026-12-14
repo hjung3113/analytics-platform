@@ -65,6 +65,33 @@ const ACCUMULATING_SPREAD = [
   `${REDUCE_CALLBACK} ReturnStatement > :matches(ObjectExpression, ArrayExpression) > SpreadElement`,
 ].map((selector) => ({ selector, message: 'Spread inside a reduce callback copies the accumulator on every step (old Biome performance/noAccumulatingSpread); mutate a local accumulator or build once.' }));
 
+// Base restricted syntax selectors shared across feature presets; server presets extend this list rather than replacing it.
+const BASE_RESTRICTED_SYNTAX = [
+  // Biome performance/noDelete skips `delete obj[name]` with a computed non-literal key (measured on 1.9.4). Engine-policy
+  // difference: `delete process.env.X` is allowed, because assigning undefined to process.env stores the string "undefined".
+  {
+    selector: "UnaryExpression[operator='delete'][argument.type='MemberExpression']:not([argument.computed=true][argument.property.type='Identifier']):not([argument.object.type='MemberExpression'][argument.object.object.name='process'][argument.object.property.name='env'])",
+    message: 'delete reshapes the object (old Biome performance/noDelete); assign undefined or rebuild the object.',
+  },
+  // Biome complexity/noForEach reports an inline callback with at most one parameter; `forEach(fn)` and a callback that
+  // takes the index are not reported (measured on 1.9.4).
+  {
+    selector: "CallExpression[callee.property.name='forEach'][arguments.0.type=/^(ArrowFunctionExpression|FunctionExpression)$/][arguments.0.params.length<2]",
+    message: 'Use for...of instead of forEach with an inline callback (old Biome complexity/noForEach).',
+  },
+  // Biome complexity/useFlatMap: `.map(...).flat()` is `.flatMap(...)`.
+  {
+    selector: "CallExpression[callee.property.name='flat'][arguments.length=0][callee.object.callee.property.name='map']",
+    message: 'Use .flatMap(...) instead of .map(...).flat() (old Biome complexity/useFlatMap).',
+  },
+  // Biome suspicious/noConstEnum: a const enum is erased and cannot be used across isolated modules.
+  { selector: 'TSEnumDeclaration[const=true]', message: 'Use a regular enum or a const object (old Biome suspicious/noConstEnum).' },
+  // Biome suspicious/useIsArray: `x instanceof Array` is false across realms.
+  { selector: "BinaryExpression[operator='instanceof'][right.name='Array']", message: 'Use Array.isArray (old Biome suspicious/useIsArray).' },
+  ...FOCUSED_TESTS,
+  ...ACCUMULATING_SPREAD,
+];
+
 // Rules with an exact or near counterpart for an enabled Biome rule (the table in the guide names each pair).
 const CORRECTNESS_RULES = {
   'no-unused-vars': 'off',
@@ -78,32 +105,7 @@ const CORRECTNESS_RULES = {
   '@typescript-eslint/no-invalid-void-type': 'error',
   eqeqeq: ['error', 'always', { null: 'ignore' }],
   'no-console': ['warn', { allow: ['warn', 'error', 'info', 'debug', 'trace', 'table', 'group', 'groupEnd', 'time', 'timeEnd', 'assert', 'dir'] }],
-  'no-restricted-syntax': [
-    'error',
-    // Biome performance/noDelete skips `delete obj[name]` with a computed non-literal key (measured on 1.9.4). Engine-policy
-    // difference: `delete process.env.X` is allowed, because assigning undefined to process.env stores the string "undefined".
-    {
-      selector: "UnaryExpression[operator='delete'][argument.type='MemberExpression']:not([argument.computed=true][argument.property.type='Identifier']):not([argument.object.type='MemberExpression'][argument.object.object.name='process'][argument.object.property.name='env'])",
-      message: 'delete reshapes the object (old Biome performance/noDelete); assign undefined or rebuild the object.',
-    },
-    // Biome complexity/noForEach reports an inline callback with at most one parameter; `forEach(fn)` and a callback that
-    // takes the index are not reported (measured on 1.9.4).
-    {
-      selector: "CallExpression[callee.property.name='forEach'][arguments.0.type=/^(ArrowFunctionExpression|FunctionExpression)$/][arguments.0.params.length<2]",
-      message: 'Use for...of instead of forEach with an inline callback (old Biome complexity/noForEach).',
-    },
-    // Biome complexity/useFlatMap: `.map(...).flat()` is `.flatMap(...)`.
-    {
-      selector: "CallExpression[callee.property.name='flat'][arguments.length=0][callee.object.callee.property.name='map']",
-      message: 'Use .flatMap(...) instead of .map(...).flat() (old Biome complexity/useFlatMap).',
-    },
-    // Biome suspicious/noConstEnum: a const enum is erased and cannot be used across isolated modules.
-    { selector: 'TSEnumDeclaration[const=true]', message: 'Use a regular enum or a const object (old Biome suspicious/noConstEnum).' },
-    // Biome suspicious/useIsArray: `x instanceof Array` is false across realms.
-    { selector: "BinaryExpression[operator='instanceof'][right.name='Array']", message: 'Use Array.isArray (old Biome suspicious/useIsArray).' },
-    ...FOCUSED_TESTS,
-    ...ACCUMULATING_SPREAD,
-  ],
+  'no-restricted-syntax': ['error', ...BASE_RESTRICTED_SYNTAX],
   // typescript-eslint's recommended preset turns this off because tsc reports it, but tsc only does so with
   // allowUnreachableCode:false (unset here: measured, no error), so the ESLint rule stays on (old Biome noUnreachable).
   'no-unreachable': 'error',
@@ -249,6 +251,38 @@ const typedServerConfig = () => (
   }
 );
 
+// Object.assign hides property overwrites from WireDrift (both expression intersections and statement mutations).
+// Error decoration (`Object.assign(new Error(...), ...)`) stays allowed; legacy sites below may only shrink.
+export const OBJECT_ASSIGN_SELECTOR =
+  "CallExpression[callee.object.name='Object'][callee.property.name='assign']:not([arguments.0.type='NewExpression'])";
+
+export const OBJECT_ASSIGN_LEGACY_COUNTS = {
+  'src/lib/job-log.ts': 1,
+  'src/modules/menu-dispatch/replay-targets.ts': 1,
+  'src/modules/platform-port/preferences.ts': 1,
+  'src/modules/voc/cluster-suggestions/service.ts': 3,
+};
+
+const SERVER_OBJECT_ASSIGN_BAN = {
+  files: ['src/**/*.ts'],
+  ignores: [
+    'src/**/__tests__/**',
+    'src/**/*.test.ts',
+    'src/test-support/**',
+    ...Object.keys(OBJECT_ASSIGN_LEGACY_COUNTS),
+  ],
+  rules: {
+    'no-restricted-syntax': [
+      'error',
+      ...BASE_RESTRICTED_SYNTAX,
+      {
+        selector: OBJECT_ASSIGN_SELECTOR,
+        message: 'Object.assign hides property overwrites from TypeScript and WireDrift; use object spread or explicit property assignment.',
+      },
+    ],
+  },
+};
+
 /**
  * platform-api: Node server, no browser or React. `typed: false` leaves out the type-aware block, for probes that lint
  * text under a path that does not exist (the project service cannot open it).
@@ -256,6 +290,7 @@ const typedServerConfig = () => (
  */
 export const featureServer = ({ typed = true } = {}) => [
   ...baseConfigs(),
+  SERVER_OBJECT_ASSIGN_BAN,
   ...(typed ? [typedServerConfig()] : []),
 ];
 

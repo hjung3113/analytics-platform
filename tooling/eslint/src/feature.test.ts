@@ -1,12 +1,14 @@
+import tsParser from '@typescript-eslint/parser';
 import { ESLint } from 'eslint';
 import type { Linter } from 'eslint';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
+import { OBJECT_ASSIGN_LEGACY_COUNTS, OBJECT_ASSIGN_SELECTOR } from './feature.js';
 import { contracts, featureScreensPreset, featureServerPreset, featureServerUntypedPreset, featureSharedPreset } from './index.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -490,5 +492,68 @@ describe('feature screen request paths', () => {
 
   it('preserves existing correctness selectors', async () => {
     expect(await lint(SCREENS, 'src/features/probe.ts', 'export const enum E { A }')).toContain('no-restricted-syntax');
+  });
+});
+
+describe('server preset: Object.assign ban (#4130)', () => {
+  it.each([
+    ['expression form', "export const f = (a: { x: string }) => Object.assign({ id: 'a' }, a);\n"],
+    ['statement form', 'export function f(d: { id: string }) {\n  Object.assign(d, { legacyId: 1 });\n  return d;\n}\n'],
+  ])('reports %s in server source', async (_label, code) => {
+    expect(await lint(SERVER, 'src/modules/eqv/probe.ts', code)).toContain('no-restricted-syntax');
+  });
+
+  it('allows error decoration with new Error(...)', async () => {
+    const code = "export function f(): never {\n  throw Object.assign(new Error('x'), { code: 'y' });\n}\n";
+    expect(await lint(SERVER, 'src/modules/eqv/probe.ts', code)).toEqual([]);
+  });
+
+  it('allows object spread, tests, and test-support', async () => {
+    const spread = "export const f = (a: { x: string }) => ({ id: 'a', ...a });\n";
+    const stmt = 'export function f(d: { id: string }) {\n  Object.assign(d, { legacyId: 1 });\n  return d;\n}\n';
+    expect(await lint(SERVER, 'src/modules/eqv/probe.ts', spread)).toEqual([]);
+    expect(await lint(SERVER, 'src/modules/eqv/__tests__/probe.test.ts', stmt)).toEqual([]);
+    expect(await lint(SERVER, 'src/probe.test.ts', stmt)).toEqual([]);
+    expect(await lint(SERVER, 'src/test-support/probe.ts', stmt)).toEqual([]);
+  });
+
+  it('preserves base no-restricted-syntax selectors in server source', async () => {
+    expect(await lint(SERVER, 'src/modules/eqv/probe.ts', 'export const enum E {\n  A,\n}\n')).toContain('no-restricted-syntax');
+  });
+
+  it('legacy exemption list may only shrink and drops files with zero remaining sites', async () => {
+    const frozenCeiling: Record<string, number> = {
+      'src/lib/job-log.ts': 1,
+      'src/modules/menu-dispatch/replay-targets.ts': 1,
+      'src/modules/platform-port/preferences.ts': 1,
+      'src/modules/voc/cluster-suggestions/service.ts': 3,
+    };
+    const cwd = path.join(REPO_ROOT, SERVER);
+    const eslint = new ESLint({
+      cwd,
+      overrideConfigFile: true,
+      overrideConfig: [
+        {
+          files: ['src/**/*.ts'],
+          languageOptions: { parser: tsParser, ecmaVersion: 'latest', sourceType: 'module' },
+          linterOptions: { reportUnusedDisableDirectives: 'off' },
+          rules: { 'no-restricted-syntax': ['error', { selector: OBJECT_ASSIGN_SELECTOR, message: 'legacy Object.assign site' }] },
+        },
+      ],
+    });
+    let total = 0;
+    for (const [relFile, ceiling] of Object.entries(OBJECT_ASSIGN_LEGACY_COUNTS)) {
+      const maxAllowed = frozenCeiling[relFile];
+      expect(maxAllowed, `${relFile} is not in the frozen legacy set`).toBeDefined();
+      if (maxAllowed === undefined) continue;
+      expect(ceiling, `${relFile} ceiling increased`).toBeLessThanOrEqual(maxAllowed);
+      const filePath = path.join(cwd, relFile);
+      const [result] = await eslint.lintText(readFileSync(filePath, 'utf8'), { filePath });
+      const reported = (result?.messages ?? []).filter((m) => m.ruleId === 'no-restricted-syntax').length;
+      expect(reported, `${relFile} has zero sites left — remove it from OBJECT_ASSIGN_LEGACY_COUNTS`).toBeGreaterThan(0);
+      expect(reported, `${relFile} has ${reported} Object.assign sites, ceiling is ${ceiling}`).toBeLessThanOrEqual(ceiling);
+      total += reported;
+    }
+    expect(total).toBeLessThanOrEqual(6);
   });
 });

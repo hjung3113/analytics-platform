@@ -4,6 +4,7 @@
 import { checkSampleWindowImport, type SampleWindowImportCheck } from '@eqv/core';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
+import type { RawActionInput } from './action-input.js';
 import { isEquipmentId, isUuid } from './mapping-checks.js';
 
 const ISSUES_MAX = 20;
@@ -41,7 +42,7 @@ export async function checkWindowFile(raw: unknown, equipmentId: string, existin
 export type RegisterInput = { equipmentId: string; label: string; vendorId: string; modelId: string };
 
 /** The shape of a registration; existence of the ids is judged in the action against the Hub and the table. */
-export function registerErrors(input: Record<string, unknown>): FieldError[] {
+export function registerErrors(input: RawActionInput<RegisterInput>): FieldError[] {
   const errors: FieldError[] = [];
   if (!isEquipmentId(input.equipmentId)) errors.push({ path: ['equipmentId'], code: 'invalid' });
   const label = typeof input.label === 'string' ? input.label.trim() : '';
