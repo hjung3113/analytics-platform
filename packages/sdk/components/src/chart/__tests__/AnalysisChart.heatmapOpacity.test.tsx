@@ -1178,6 +1178,113 @@ it.each([
   }
 });
 
+const pinnedRows = ['Bottom', 'Middle', 'Top'];
+const pinnedSpec: HeatmapSpec = {
+  kind: 'heatmap', xLabels: ['A'], yLabels: pinnedRows, minRowHeight: 80,
+  cells: pinnedRows.map(y => ({ x: 'A', y, value: 12 })),
+};
+
+async function mountPinnedHeatmap() {
+  const view = mount(pinnedSpec, { title: 'Heat', unit: 's', height: 160, spec: pinnedSpec });
+  const img = await screen.findByRole('img');
+  const viewport = img.closest<HTMLElement>('[tabindex="0"]')!;
+  const viewportHeight = vi.spyOn(viewport, 'clientHeight', 'get').mockReturnValue(160);
+  const source = img.appendChild(document.createElement('canvas'));
+  source.width = 320;
+  source.height = 300;
+  const isDisposed = vi.fn(() => false);
+  const engine = {
+    isDisposed, getDom: () => img, getHeight: () => 300,
+    getModel: () => ({ getComponent: () => ({ coordinateSystem: { getRect: () => ({ y: 16, width: 264, height: 248 }) } }) }),
+    convertToPixel: (_finder: unknown, row: string) => ({ Top: 58, Middle: 140, Bottom: 222 }[row]),
+  } as unknown as echarts.ECharts;
+  let copiedDrawing: string | undefined;
+  const drawImage = vi.fn((layer: HTMLCanvasElement) => { copiedDrawing = layer.dataset.drawing; });
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({ drawImage, clearRect: vi.fn() } as never);
+  act(() => plot.onReady?.(engine));
+  const axis = () => view.container.querySelector<HTMLCanvasElement>('[data-heatmap-column-axis]:not([hidden])');
+  expect(axis()).toBeVisible();
+  vi.spyOn(axis()!, 'offsetHeight', 'get').mockReturnValue(36);
+  return { ...view, axis, viewport, viewportHeight, engine, source, drawImage, isDisposed, copiedDrawing: () => copiedDrawing };
+}
+
+it('finishes Brush across the pinned strip using only row centers in the visible window', async () => {
+  const { engine, viewport } = await mountPinnedHeatmap();
+  const drag = (scrollTop: number, dataIndex: number[]) => {
+    viewport.scrollTop = scrollTop;
+    act(() => {
+      plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex }] }] }, engine);
+      plot.onEvents?.brushEnd?.({}, engine);
+    });
+  };
+  drag(0, [0, 1, 2]);
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+  expect(summary).toHaveTextContent('Top · A');
+  expect(summary).not.toHaveTextContent(/Middle|Bottom/);
+  drag(140, [0, 1, 2]);
+  expect(summary).toHaveTextContent('Bottom · A');
+  expect(summary).toHaveTextContent('Middle · A');
+  expect(summary).not.toHaveTextContent('Top');
+});
+
+it('leaves the replacement heatmap unclipped when its first draw fails', async () => {
+  const { axis, update, viewport, source, isDisposed } = await mountPinnedHeatmap();
+  const oldPlot = source.parentElement;
+  isDisposed.mockReturnValue(true);
+  update({ ...pinnedSpec, cells: [] });
+  expect(viewport).not.toBeInTheDocument();
+  update(pinnedSpec);
+  const next = await screen.findByRole('img');
+  expect(next).not.toBe(oldPlot);
+  // A first-draw failure never calls onReady or finished.
+  expect(axis()).toBeNull();
+  expect(clipHeight).toBeUndefined();
+});
+
+it('copies the latest axis across same-size data, theme, panel resize, and overflow round trip in one chart', async () => {
+  const { axis, update, source, engine, drawImage, viewportHeight, copiedDrawing } = await mountPinnedHeatmap();
+  const original = axis();
+  const redraw = () => act(() => plot.onEvents?.finished?.({}, engine));
+  const expectCopy = (drawing: string, width: number) => {
+    expect(axis()).toBe(original);
+    expect(axis()).toBeVisible();
+    expect(drawImage).toHaveBeenLastCalledWith(source, 0, 264, width, 36, 0, 0, width, 36);
+    expect(copiedDrawing()).toBe(drawing);
+  };
+
+  drawImage.mockClear();
+  update({ ...pinnedSpec, xLabels: ['B'], cells: pinnedRows.map(y => ({ x: 'B', y, value: 12 })) });
+  expect(plot.option.xAxis).toMatchObject({ data: ['B'] });
+  source.dataset.drawing = 'column B';
+  redraw();
+  expectCopy('column B', 320);
+
+  drawImage.mockClear();
+  const beforeTheme = plot.option;
+  await act(async () => { document.documentElement.dataset.theme = 'dark'; });
+  expect(plot.option).not.toBe(beforeTheme);
+  source.dataset.drawing = 'dark column B';
+  redraw();
+  expectCopy('dark column B', 320);
+
+  drawImage.mockClear();
+  source.width = 240;
+  source.dataset.drawing = 'narrow dark column B';
+  act(() => plot.onResize?.(240));
+  expectCopy('narrow dark column B', 240);
+  expect(original?.width).toBe(240);
+
+  viewportHeight.mockReturnValue(300);
+  act(() => plot.onResize?.(240));
+  expect(axis()).toBeNull();
+  expect(clipHeight).toBeUndefined();
+  viewportHeight.mockReturnValue(160);
+  source.dataset.drawing = 'overflowing dark column B';
+  drawImage.mockClear();
+  act(() => plot.onResize?.(240));
+  expectCopy('overflowing dark column B', 240);
+});
+
 it.each([100, 600])('draws selection last over all cell borders in a %spx-wide plot', async width => {
   mount({
     kind: 'heatmap', xLabels: ['A', 'B', 'C', ...Array.from({ length: 17 }, (_, i) => `M${i}`)], yLabels: ['SYN'],

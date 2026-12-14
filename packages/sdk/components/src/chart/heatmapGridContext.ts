@@ -22,6 +22,30 @@ export function isHeatmapSizedByEngine(instance: ECharts | null): boolean {
   return Boolean(dom && heatmapGridByDom.get(dom)?.measured);
 }
 
+/** The scroll window in engine coordinates, available only while a copied axis is displayed. */
+export function visibleHeatmapRows(axis: HTMLCanvasElement | null) {
+  const viewport = axis?.parentElement;
+  if (!axis || axis.hidden || !viewport) return;
+  const top = viewport.scrollTop;
+  const viewportBottom = top + viewport.clientHeight;
+  return { top, bottom: viewportBottom - axis.offsetHeight, viewportBottom };
+}
+
+/** Match ECharts' pointer offset while fitting the HTML tooltip into the scrollport, including the pinned strip. */
+export function heatmapTooltipPosition(
+  axis: HTMLCanvasElement | null, [x, y]: number[], { viewSize, contentSize }: { viewSize: number[]; contentSize: number[] },
+): [number, number] | undefined {
+  const window = visibleHeatmapRows(axis);
+  if (!window || x === undefined || y === undefined) return;
+  const [width = 0, height = 0] = contentSize;
+  const { top, viewportBottom } = window;
+  const gap = 20; // ECharts' default distance from the pointer.
+  return [
+    x + width + gap + 2 > (viewSize[0] ?? 0) ? x - width - gap : x + gap,
+    Math.max(top, Math.min(viewportBottom - height, y + gap + height > viewportBottom ? y - height - gap : y + gap)),
+  ];
+}
+
 /** Copy the engine's bottom gutter at its native pixel ratio. The live plot and full-image export keep their original geometry. */
 export function copyHeatmapColumnAxis(instance: ECharts, axis: HTMLCanvasElement, gridBottom: number): number {
   const viewportHeight = axis.parentElement?.clientHeight;

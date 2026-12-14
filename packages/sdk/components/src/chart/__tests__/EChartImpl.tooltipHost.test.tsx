@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import EChartImpl from '../EChartImpl';
 import { EChart } from '../../host';
+import { HeatmapClipHeightContext } from '../heatmapGridContext';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
 echarts.use([BarChart, GridComponent, TooltipComponent, SVGRenderer]);
@@ -168,6 +169,21 @@ const mountAndHover = async (tooltip: TooltipOption) => {
   });
   return { plot, tip: shown!, host: plot.nextElementSibling as HTMLElement };
 };
+
+it('keeps the HTML tooltip outside the pinned heatmap stage clip', async () => {
+  render(<HeatmapClipHeightContext.Provider value={160}>
+    <EChartImpl ariaLabel="Pinned" height={CHART_HEIGHT} option={barOption({})} />
+  </HeatmapClipHeightContext.Provider>);
+  const plot = await screen.findByRole('img', { name: 'Pinned' });
+  const chart = state.charts[0]!;
+  const [x, y] = chart.convertToPixel('grid', BAR_POINT);
+  act(() => { chart.getZr().handler.dispatch('mousemove', { zrX: x, zrY: y, offsetX: x, offsetY: y }); });
+  const tip = await screen.findByText(BAR_TEXT);
+  expect(tip.closest('[data-chart-tooltip]')).toBeTruthy();
+  expect(tip.closest('.overflow-clip')).toBeNull();
+  expect(plot).toHaveStyle({ clipPath: 'inset(0 0 80px)' });
+  expect(plot.parentElement).toHaveStyle({ height: '240px' });
+});
 
 describe('an explicit tooltip destination is kept (#3498 review 2, C4)', () => {
   it.each(DESTINATIONS)('tooltip object with appendTo as a $where: the tooltip lands there, not in the chart', async ({ appendTo }) => {
