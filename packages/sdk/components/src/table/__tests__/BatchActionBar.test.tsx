@@ -84,8 +84,8 @@ describe('BatchActionBar', () => {
 
   it.each([
     { lang: 'ko', name: '사유', placeholder: '사유 (필수)', required: '필수', error: '사유를 입력해 주세요.' },
-    { lang: 'en', name: 'Reason', placeholder: 'Reason (req.)', required: 'Required', error: 'Enter a reason.' },
-  ])('keeps the compact $lang reason name visible after an empty submit', ({ lang, name, placeholder, required, error }) => {
+    { lang: 'en', name: 'Reason', placeholder: 'Reason *', required: 'Required', error: 'Enter a reason.' },
+  ])('keeps the compact $lang reason name visible when the draft is whitespace only', ({ lang, name, placeholder, required, error }) => {
     localStorage.setItem('platform:lang', lang);
     const run = vi.fn<Run>();
     render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id}
@@ -93,7 +93,10 @@ describe('BatchActionBar', () => {
       onRowsSucceeded={vi.fn()} renderToolbar={controls => controls} />, { wrapper: I18nProvider });
     const field = screen.getByRole<HTMLInputElement>('textbox', { name });
     const label = field.labels?.[0];
+    reason('   ');
+    expect(field).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    expect(field).toHaveValue('');
     expect(field).toHaveAttribute('placeholder', placeholder);
     expect(field).toHaveAccessibleName(name);
     expect(field).toHaveAccessibleDescription(error);
@@ -104,8 +107,10 @@ describe('BatchActionBar', () => {
     expect(label).toHaveClass('@max-xl/batch:sr-only');
     expect(label?.parentElement).not.toHaveClass('@max-xl/batch:flex-col');
     expect(screen.getByText(required)).toHaveClass('@max-xl/batch:hidden');
-    expect(screen.getByText(error)).toHaveClass('@max-xl/batch:sr-only');
     expect(run).not.toHaveBeenCalled();
+    reason(' ');
+    expect(field).toHaveValue('');
+    expect(field).toHaveAttribute('aria-invalid', 'true');
     reason('Annual review');
     expect(field).not.toHaveAttribute('aria-invalid');
     expect(field).toHaveAttribute('placeholder', placeholder);
@@ -116,14 +121,28 @@ describe('BatchActionBar', () => {
       getRowLabel={row => row.name} actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(vi.fn()) }]}
       onRowsSucceeded={vi.fn()} onClear={vi.fn()} renderToolbar={controls => controls} />, { wrapper: I18nProvider });
     const controls = screen.getByRole('group', { name: '1개 선택' });
+    const error = controls.lastElementChild;
+    expect(error).toBeEmptyDOMElement();
+    expect(error).toHaveAttribute('aria-live', 'polite');
+    expect(error).toHaveClass('min-w-0', 'flex-1', 'truncate', '@max-3xl/batch:sr-only');
     fireEvent.click(within(controls).getByRole('button', { name: 'Revoke' }));
 
     const field = within(controls).getByRole('textbox', { name: '사유' });
-    const error = within(controls).getByText('사유를 입력해 주세요.');
     expect(error).toBe(controls.lastElementChild);
-    expect(error).toHaveClass('min-w-0', 'flex-1', 'truncate', '@max-xl/batch:sr-only');
-    expect(error).toHaveAttribute('aria-live', 'polite');
-    expect(field).toHaveAttribute('aria-describedby', error.id);
+    expect(error).toHaveTextContent('사유를 입력해 주세요.');
+    expect(field).toHaveAttribute('aria-describedby', error?.id);
+  });
+
+  it('keeps spaces around toolbar reason text until sending', async () => {
+    const run = vi.fn<Run>().mockResolvedValue(ok);
+    render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id}
+      getRowLabel={row => row.name} actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(run) }]}
+      onRowsSucceeded={vi.fn()} renderToolbar={controls => controls} />, { wrapper: I18nProvider });
+    reason();
+    expect(screen.getByRole('textbox')).toHaveValue('  Annual review  ');
+    submit();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1'));
+    expect(run).toHaveBeenCalledExactlyOnceWith(rows[0], 'Annual review');
   });
 
   it('runs the three selected rows with one shared reason and reports one success', async () => {
@@ -180,6 +199,7 @@ describe('BatchActionBar', () => {
     const { run } = renderBar();
     reason('   ');
     submit();
+    expect(screen.getByRole('textbox')).toHaveValue('   ');
     expect(run).not.toHaveBeenCalled();
   });
 
