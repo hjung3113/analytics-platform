@@ -1,1 +1,1 @@
-export { PERSON_NAME_UNAVAILABLE, personFallbackLabel, personLoginId } from '@ap/contracts';
+export { personFallbackLabel, personLoginId } from '@ap/contracts';

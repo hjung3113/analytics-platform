@@ -965,7 +965,8 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     // Another person with the contribute grant: the session change remounts and the drawer is restored from `issue`.
     t.switchActor(B);
     await waitForEditableComment();
-    expect(dialog().textContent).toContain('사용자 aaaaaaaa');
+    await waitFor(() => expect(dialog().textContent).toContain('이름 확인 불가'));
+    expect(dialog().textContent).not.toContain('aaaaaaaa');
     pasteComment('다른 사람 첫 댓글');
     click(button('댓글 남기기', dialog()));
     const activityHas = (body: string) => text(body, element('[data-detail-region="activity"] ol', dialog()));

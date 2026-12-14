@@ -1,25 +1,29 @@
-import { createContext, createElement, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, createElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { personFallbackLabel, type PlatformAdapter } from '@ap/contracts';
 import { useI18n } from '../i18n';
 import { usePlatform } from '../platform/hooks';
 import { lookupPeopleNames } from './lookupPeopleNames';
 
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
+const NO_SETTLED: ReadonlySet<string> = new Set();
 /** The key of an empty id set: nothing to ask. */
 const NO_IDS = '[]';
 
-type Answer = { adapter: PlatformAdapter; revision: number; userId: string; names: ReadonlyMap<string, string> };
+type PeopleState = { names: ReadonlyMap<string, string>; settled: ReadonlySet<string> };
+type Answer = PeopleState & { adapter: PlatformAdapter; revision: number; userId: string };
 /** Adds (a list) or withdraws (`null`) one caller's ids in the nearest scope. */
 type Declare = (owner: string, ids: readonly string[] | null) => void;
 
+const EMPTY_STATE: PeopleState = { names: NO_NAMES, settled: NO_SETTLED };
 const ScopeDeclare = createContext<Declare | null>(null);
 const ScopeNames = createContext<ReadonlyMap<string, string>>(NO_NAMES);
+const ScopeSettled = createContext<ReadonlySet<string>>(NO_SETTLED);
 
 /** One key per id set: sorted and without repeats, so order and duplicates never ask again. */
 const idSetKey = (ids: Iterable<string>) => JSON.stringify([...new Set(ids)].sort());
 
 /** The lookup itself, keyed by an id-set key and the session. */
-function useNamesOf(key: string): ReadonlyMap<string, string> {
+function useNamesOf(key: string): PeopleState {
   const { adapter, revision, user } = usePlatform();
   const userId = user.id;
   const [answer, setAnswer] = useState<Answer>();
@@ -28,11 +32,28 @@ function useNamesOf(key: string): ReadonlyMap<string, string> {
     if (wanted.length === 0) return;
     const controller = new AbortController();
     void lookupPeopleNames(adapter, wanted, controller.signal).then(names => {
-      if (!controller.signal.aborted) setAnswer({ adapter, revision, userId, names });
+      if (!controller.signal.aborted) setAnswer({ adapter, revision, userId, names, settled: new Set(wanted) });
     });
     return () => controller.abort();
   }, [adapter, revision, userId, key]);
-  return answer?.adapter === adapter && answer.revision === revision && answer.userId === userId ? answer.names : NO_NAMES;
+  return answer?.adapter === adapter && answer.revision === revision && answer.userId === userId
+    ? { names: answer.names, settled: answer.settled }
+    : EMPTY_STATE;
+}
+
+function usePeopleState(ids: readonly string[]): PeopleState {
+  const declare = useContext(ScopeDeclare);
+  const scopedNames = useContext(ScopeNames);
+  const scopedSettled = useContext(ScopeSettled);
+  const owner = useId();
+  const key = idSetKey(ids);
+  useEffect(() => {
+    if (!declare) return;
+    declare(owner, JSON.parse(key) as string[]);
+    return () => declare(owner, null);
+  }, [declare, owner, key]);
+  const own = useNamesOf(declare ? NO_IDS : key);
+  return declare ? { names: scopedNames, settled: scopedSettled } : own;
 }
 
 /**
@@ -45,17 +66,7 @@ function useNamesOf(key: string): ReadonlyMap<string, string> {
  * scope's map, so every caller of the scope shows one person the same way.
  */
 export function usePeopleNames(ids: readonly string[]): ReadonlyMap<string, string> {
-  const declare = useContext(ScopeDeclare);
-  const scoped = useContext(ScopeNames);
-  const owner = useId();
-  const key = idSetKey(ids);
-  useEffect(() => {
-    if (!declare) return;
-    declare(owner, JSON.parse(key) as string[]);
-    return () => declare(owner, null);
-  }, [declare, owner, key]);
-  const own = useNamesOf(declare ? NO_IDS : key);
-  return declare ? scoped : own;
+  return usePeopleState(ids).names;
 }
 
 type ScopeLookup = { want(ids: readonly string[]): void };
@@ -66,7 +77,7 @@ type ScopeLookup = { want(ids: readonly string[]): void };
  * flight (a microtask): React commits an update raised while committing (a portal host or a ref that mounts more callers)
  * first, so one request covers every caller the cascade mounted. A session change or unmount aborts what is in flight.
  */
-function useScopeNames(key: string): ReadonlyMap<string, string> {
+function useScopeNames(key: string): PeopleState {
   const { adapter, revision, user } = usePlatform();
   const userId = user.id;
   const [answer, setAnswer] = useState<Answer>();
@@ -74,7 +85,9 @@ function useScopeNames(key: string): ReadonlyMap<string, string> {
   useEffect(() => {
     const controller = new AbortController();
     const asked = new Set<string>();
+    const settled = new Set<string>();
     const names = new Map<string, string>();
+    let currentNames: ReadonlyMap<string, string> = NO_NAMES;
     let wanted: readonly string[] = [];
     let queued = false;
     const ask = () => {
@@ -83,9 +96,13 @@ function useScopeNames(key: string): ReadonlyMap<string, string> {
       if (controller.signal.aborted || missing.length === 0) return;
       for (const id of missing) asked.add(id);
       void lookupPeopleNames(adapter, missing, controller.signal).then(found => {
-        if (controller.signal.aborted || found.size === 0) return;
-        for (const [id, name] of found) names.set(id, name);
-        setAnswer({ adapter, revision, userId, names: new Map(names) });
+        if (controller.signal.aborted) return;
+        if (found.size > 0) {
+          for (const [id, name] of found) names.set(id, name);
+          currentNames = new Map(names);
+        }
+        for (const id of missing) settled.add(id);
+        setAnswer({ adapter, revision, userId, names: currentNames, settled: new Set(settled) });
       });
     };
     lookup.current = { want: ids => {
@@ -97,7 +114,9 @@ function useScopeNames(key: string): ReadonlyMap<string, string> {
     return () => { controller.abort(); lookup.current = null; };
   }, [adapter, revision, userId]);
   useEffect(() => { lookup.current?.want(JSON.parse(key) as string[]); }, [adapter, revision, userId, key]);
-  return answer?.adapter === adapter && answer.revision === revision && answer.userId === userId ? answer.names : NO_NAMES;
+  return answer?.adapter === adapter && answer.revision === revision && answer.userId === userId
+    ? { names: answer.names, settled: answer.settled }
+    : EMPTY_STATE;
 }
 
 /**
@@ -115,27 +134,34 @@ export function PeopleNamesScope({ children }: { children: ReactNode }) {
     else owners.current.delete(owner);
     setKey(idSetKey([...owners.current.values()].flat()));
   }, []);
-  const names = useScopeNames(outer ? NO_IDS : key);
+  const { names, settled } = useScopeNames(outer ? NO_IDS : key);
   if (outer) return children;
-  return createElement(ScopeDeclare.Provider, { value: declare }, createElement(ScopeNames.Provider, { value: names }, children));
+  return createElement(
+    ScopeDeclare.Provider,
+    { value: declare },
+    createElement(ScopeNames.Provider, { value: names }, createElement(ScopeSettled.Provider, { value: settled }, children)),
+  );
 }
 
 /**
  * A person's label for each of the given ids: the looked-up name (`usePeopleNames`, so inside a `PeopleNamesScope` it joins the
- * scope's one lookup), else «나» for the session user, else «이름 확인 불가». Every screen that names
- * people uses this one rule, so one person reads the same on every screen.
+ * scope's one lookup), else «나» for the session user, else «…» while that id's lookup is pending, else «이름 확인 불가».
+ * Every screen that names people uses this one rule, so one person reads the same on every screen.
  */
 export function useActorLabels(ids: readonly string[]): (id: string) => string {
-  const names = usePeopleNames(ids);
+  const { names, settled } = usePeopleState(ids);
+  const key = idSetKey(ids);
+  const wanted = useMemo(() => new Set(JSON.parse(key) as string[]), [key]);
   const { user } = usePlatform();
   const { t } = useI18n();
   const me = user.id;
   return useCallback(
     (id: string) => {
       const resolved = names.get(id);
-      if (id === me) return resolved ?? t('personSelf');
-      return personFallbackLabel({ id, displayName: resolved, unavailableText: t('personUnnamed') });
+      if (id === me) return personFallbackLabel({ id, displayName: resolved, unavailableText: t('personSelf') });
+      const pending = wanted.has(id) && !settled.has(id);
+      return personFallbackLabel({ id, displayName: resolved, pending, unavailableText: t('personUnnamed') });
     },
-    [names, me, t],
+    [names, settled, wanted, me, t],
   );
 }

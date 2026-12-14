@@ -213,3 +213,121 @@ it.each([1, 2])('closes and returns focus to main after delete confirmation desp
   await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
   expectClosedAndFocused();
 });
+
+it('adds no workspace-actors request when opening, closing and reopening grant or deny detail, and clears login IDs on a refused refresh', async () => {
+  const grant = {
+    id: ID, actor_id: ACTOR, capability: 'workspace.read', managed_system_id: null,
+    granted_by_actor_id: GROUP, granted_at: CREATED, expires_at: null,
+  };
+  const deny = {
+    id: '55555555-5555-4555-8555-555555555555', actor_id: ACTOR, capability: 'finding.manage',
+    managed_system_id: null, reason: '외부 공유 차단', created_by_actor_id: GROUP, created_at: CREATED,
+  };
+  let actorCalls = 0;
+  let refuseActors = false;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input), 'http://localhost');
+    if (pathname.endsWith('/me/permissions/check')) return Response.json({ state: 'approved', decision: { allow: true } });
+    if (pathname.endsWith('/permissions/grants')) return Response.json({ items: [grant] });
+    if (pathname.endsWith('/permissions/denies')) return Response.json({ items: [deny] });
+    if (pathname.endsWith('/actors')) {
+      actorCalls += 1;
+      if (refuseActors) return Response.json({ code: 'permission.denied', message: 'denied' }, { status: 403 });
+      return Response.json({
+        actors: [
+          { id: ACTOR, display_name: '김대상', email: 'target.kim@example.com', role_level: 'user', actor_type: 'internal_member' },
+          { id: GROUP, display_name: '', email: 'grantor.only@example.com', role_level: 'admin', actor_type: 'internal_member' },
+        ],
+      });
+    }
+    return Response.json({ items: [] });
+  }));
+  mount('/operations/permission-grants');
+
+  const list = await screen.findByTestId('permission-grants-list', undefined, LAZY_MOUNT_WAIT);
+  const row = await within(list).findByRole('button', { name: /김대상/ });
+  expect(actorCalls).toBe(1);
+
+  act(() => row.click());
+  const firstDialog = within(await screen.findByRole('dialog'));
+  expect(firstDialog.getByText('target.kim')).toBeTruthy();
+  expect(firstDialog.getByText('grantor.only')).toBeTruthy();
+  expect(actorCalls).toBe(1);
+
+  act(() => firstDialog.getByRole('button', { name: '상세 닫기' }).click());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  act(() => row.click());
+  const reopenedDialog = within(await screen.findByRole('dialog'));
+  expect(reopenedDialog.getByText('target.kim')).toBeTruthy();
+  expect(actorCalls).toBe(1);
+
+  refuseActors = true;
+  await act(() => featureQueryClient.refetchQueries({ queryKey: ['actors', 'workspace', 'current'] }));
+  expect(actorCalls).toBe(2);
+  await waitFor(() => {
+    expect(reopenedDialog.queryByText('target.kim')).toBeNull();
+    expect(reopenedDialog.queryByText('grantor.only')).toBeNull();
+    expect(reopenedDialog.getAllByText('이름 확인 불가').length).toBeGreaterThanOrEqual(2);
+  });
+
+  refuseActors = false;
+  await act(() => featureQueryClient.refetchQueries({ queryKey: ['actors', 'workspace', 'current'] }));
+  expect(actorCalls).toBe(3);
+
+  act(() => reopenedDialog.getByRole('button', { name: '상세 닫기' }).click());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  act(() => screen.getByRole('tab', { name: /차단/ }).click());
+  const denyRow = await within(list).findByRole('button', { name: /김대상/ });
+  act(() => denyRow.click());
+  const denyDialog = within(await screen.findByRole('dialog'));
+  expect(denyDialog.getByText('target.kim')).toBeTruthy();
+  expect(denyDialog.getByText('grantor.only')).toBeTruthy();
+  expect(actorCalls).toBe(3);
+  act(() => denyDialog.getByRole('button', { name: '상세 닫기' }).click());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  act(() => denyRow.click());
+  await screen.findByRole('dialog');
+  expect(actorCalls).toBe(3);
+});
+
+it('shows «…» in the grant detail while the initial workspace-actors read is pending and resolves without a second request', async () => {
+  const grant = {
+    id: ID, actor_id: ACTOR, capability: 'workspace.read', managed_system_id: null,
+    granted_by_actor_id: GROUP, granted_at: CREATED, expires_at: null,
+  };
+  let actorCalls = 0;
+  let releaseActors!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input), 'http://localhost');
+    if (pathname.endsWith('/me/permissions/check')) return Response.json({ state: 'approved', decision: { allow: true } });
+    if (pathname.endsWith('/permissions/grants')) return Response.json({ items: [grant] });
+    if (pathname.endsWith('/actors')) {
+      actorCalls += 1;
+      return new Promise<Response>(resolve => { releaseActors = resolve; });
+    }
+    return Response.json({ items: [] });
+  }));
+  mount(`/operations/permission-grants?focus=${ID}`);
+
+  const dialog = within(await screen.findByRole('dialog', undefined, LAZY_MOUNT_WAIT));
+  expect(dialog.getAllByText('…').length).toBeGreaterThanOrEqual(2);
+  expect(dialog.queryByText('이름 확인 불가')).toBeNull();
+  expect(actorCalls).toBe(1);
+
+  await act(async () => {
+    releaseActors(Response.json({
+      actors: [
+        { id: ACTOR, display_name: '김대상', email: 'target.kim@example.com', role_level: 'user', actor_type: 'internal_member' },
+        { id: GROUP, display_name: '', email: 'grantor.only@example.com', role_level: 'admin', actor_type: 'internal_member' },
+      ],
+    }));
+  });
+
+  await waitFor(() => {
+    expect(dialog.getByText('김대상')).toBeTruthy();
+    expect(dialog.getByText('target.kim')).toBeTruthy();
+    expect(dialog.getByText('grantor.only')).toBeTruthy();
+  });
+  expect(actorCalls).toBe(1);
+});

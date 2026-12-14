@@ -1,6 +1,7 @@
 import { isUuid } from './uuid-shape.js';
 
-export const PERSON_NAME_UNAVAILABLE = '이름 확인 불가';
+const PERSON_NAME_UNAVAILABLE = '이름 확인 불가';
+const PERSON_NAME_PENDING = '…';
 
 /**
  * Extracts the viewer-facing login ID from an actor's email address when available.
@@ -29,18 +30,20 @@ function readableDisplayName(value: string | null | undefined, id?: string | nul
 
 /**
  * Resolves a person's label without printing any piece of an internal UUID:
- * readable display name, else visible login ID, else «이름 확인 불가» (or caller-localized text).
+ * readable display name, else visible login ID, else «…» while pending or «이름 확인 불가» (or caller-localized text).
  */
 export function personFallbackLabel({
   id,
   displayName,
   email,
+  pending = false,
   unavailableText = PERSON_NAME_UNAVAILABLE,
 }: {
   id?: string | null | undefined;
   displayName?: string | null | undefined;
   email?: string | null | undefined;
+  pending?: boolean | undefined;
   unavailableText?: string | undefined;
 }): string {
-  return readableDisplayName(displayName, id) ?? personLoginId(email) ?? unavailableText;
+  return readableDisplayName(displayName, id) ?? personLoginId(email) ?? (pending ? PERSON_NAME_PENDING : unavailableText);
 }

@@ -1,4 +1,4 @@
-import { fetchTaskRequests } from '../../../../lib/api';
+import { fetchTaskRequests, resolveActors } from '../../../../lib/api';
 import * as barrel from '../../../../lib/api';
 import { ApiError } from '../../../../lib/api/types';
 import { useMe } from '../../../../lib/auth/useMe';
@@ -7,7 +7,7 @@ import { taskRequestPage } from '../../../../test/task-request-pages';
 import type { ListTaskRequestsQuery } from '@ap/feature-shared';
 import type { TaskRequestDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type * as React from 'react';
 import { useLayoutEffect, useSyncExternalStore } from 'react';
@@ -390,6 +390,45 @@ describe('TaskRequestsRoute display ids', () => {
     fireEvent.click(screen.getByRole('button', { name: '필터 초기화' }));
     expect(await screen.findByRole('button', { name: /REQ-42/ })).toBeInTheDocument();
     expect(screen.queryByText('현재 조건에 맞는 Task 요청이 없습니다')).not.toBeInTheDocument();
+  });
+
+  it('shows «…» while requester lookup is pending and settles to login ID or «이름 확인 불가» on empty, failed or refused reads', async () => {
+    const originalImpl = vi.mocked(resolveActors).getMockImplementation();
+    try {
+      let release!: (value: Awaited<ReturnType<typeof resolveActors>>) => void;
+      vi.mocked(resolveActors).mockImplementation(
+        () => new Promise((resolve) => { release = resolve; }),
+      );
+
+      const first = renderWithClient(<TaskRequestsRoute />);
+      const row = await screen.findByRole('button', { name: /REQ-42/ });
+      expect(row).toHaveTextContent('요청자 …');
+      expect(row).not.toHaveTextContent('이름 확인 불가');
+
+      await act(async () => {
+        release({
+          actors: [{ id: taskRequest.requester_actor_id, display_name: '', email: 'req.login@example.test' }],
+          teams: [],
+        });
+      });
+      await waitFor(() => expect(row).toHaveTextContent('요청자 req.login'));
+      first.unmount();
+
+      vi.mocked(resolveActors).mockResolvedValue({ actors: [], teams: [] });
+      const missing = renderWithClient(<TaskRequestsRoute />);
+      const missingRow = await screen.findByRole('button', { name: /REQ-42/ });
+      await waitFor(() => expect(missingRow).toHaveTextContent('요청자 이름 확인 불가'));
+      missing.unmount();
+
+      vi.mocked(resolveActors).mockRejectedValue(new Error('403 forbidden'));
+      const refused = renderWithClient(<TaskRequestsRoute />);
+      const refusedRow = await screen.findByRole('button', { name: /REQ-42/ });
+      await waitFor(() => expect(refusedRow).toHaveTextContent('요청자 이름 확인 불가'));
+      refused.unmount();
+    } finally {
+      vi.mocked(resolveActors).mockReset();
+      if (originalImpl) vi.mocked(resolveActors).mockImplementation(originalImpl);
+    }
   });
 });
 

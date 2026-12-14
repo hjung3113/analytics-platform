@@ -188,11 +188,13 @@ export function LinksScreen() {
 
   const actorsById = React.useMemo(() => {
     const out: Record<string, { display_name: string; email?: string | undefined }> = {};
+    if (actorsQuery.isError) return out;
     for (const actor of actorsQuery.data?.actors ?? []) {
       out[actor.id] = { display_name: actor.display_name, email: actor.email };
     }
     return out;
-  }, [actorsQuery.data]);
+  }, [actorsQuery.data, actorsQuery.isError]);
+  const actorsPending = actorIds.length > 0 && actorsQuery.isPending;
 
   const statusTabs = React.useMemo<ListToolbarTab[]>(() => {
     // #706 — counts are unknown until the counts read succeeds (covers
@@ -336,6 +338,7 @@ export function LinksScreen() {
         error={tableError ?? null}
         managedSystemsById={managedSystemsById}
         actorsById={actorsById}
+        actorsPending={actorsPending}
         onRetry={retryTable}
         unfilteredItemsCount={
           unfilteredInventory.data?.pages.flatMap((page) => page.items).length ?? 0

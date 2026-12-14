@@ -547,14 +547,16 @@ describe('people on the model spec', () => {
     expectPlainName(earlier);
   });
 
-  it('names each change author, and one without a name as «사용자 xxxxxxxx»', async () => {
+  it('names each change author, and one without a name as «이름 확인 불가»', async () => {
     people = { [AUTHOR]: '윤도현' };
     extraChanges = [{ ...change, id: '00000007-0000-4000-8000-000000000005', createdBy: AUTHOR }, { ...change, id: '00000007-0000-4000-8000-000000000006', createdBy: UNNAMED }];
     mount('&tab=changes');
     const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
     expectPlainName(await within(changes).findByText('윤도현'));
-    expectPlainName(await within(changes).findByText('사용자 bbbbbbbb'));
-    for (const id of [AUTHOR, UNNAMED]) expect(changes.textContent).not.toContain(id);
+    const unnamed = await within(changes).findAllByText('이름 확인 불가');
+    expect(unnamed.length).toBeGreaterThan(0);
+    unnamed.forEach(expectPlainName);
+    for (const id of [AUTHOR, UNNAMED, 'bbbbbbbb']) expect(changes.textContent).not.toContain(id);
   });
 
   it('renders repeated change author names as plain text (#3764)', async () => {
@@ -565,6 +567,8 @@ describe('people on the model spec', () => {
     const names = await within(changes).findAllByText('윤도현');
     expect(names).toHaveLength(2);
     names.forEach(expectPlainName);
-    expectPlainName(within(changes).getByText('사용자 bbbbbbbb'));
+    const unnamed = await within(changes).findAllByText('이름 확인 불가');
+    expect(unnamed.length).toBeGreaterThan(0);
+    unnamed.forEach(expectPlainName);
   });
 });

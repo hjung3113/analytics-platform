@@ -24,7 +24,7 @@
 
 ### 3. 사람 조회는 정확한 id 일괄 조회다
 
-`lookupPeople(ids)`는 불투명 id 목록(최대 200, 중복 없음)을 받아 `readonly GroupMember[]`(`{ userId, displayName, affiliation }`, 저장된 뷰의 기존 어휘)를 돌려준다. 새 `{id, name}` DTO를 만들지 않고 콘솔 역할·부여 데이터를 싣지 않는다. 서버는 세션 사용자가 볼 수 있는 사람만 걸러 답하며, 없거나 볼 수 없는 id는 단지 빠진다(비공개 데이터 유출 없음). 호출자는 id 대체 표기를 유지한다. 정확 조회를 이름 검색의 상한으로 대체하지 않는다. 입력 오류(목록 형식·상한)만 `PortError('invalid_input')`다. 화면 연결은 #1105 몫이다.
+`lookupPeople(ids)`는 불투명 id 목록(최대 200, 중복 없음)을 받아 `readonly GroupMember[]`(`{ userId, displayName, affiliation }`, 저장된 뷰의 기존 어휘)를 돌려준다. 새 `{id, name}` DTO를 만들지 않고 콘솔 역할·부여 데이터를 싣지 않는다. 서버는 세션 사용자가 볼 수 있는 사람만 걸러 답하며, 없거나 볼 수 없는 id는 단지 빠진다(비공개 데이터 유출 없음). 호출자는 id 대체 표기를 유지한다. (이 절의 id 대체 표기는 #4085에서 대체됐다. 현행 사람 표시 규칙은 [Kernel §4](../contract/kernel/04-platform-kernel-responsibilities.md#4-platform-kernel-responsibilities)를 따른다.) 정확 조회를 이름 검색의 상한으로 대체하지 않는다. 입력 오류(목록 형식·상한)만 `PortError('invalid_input')`다. 화면 연결은 #1105 몫이다.
 
 ### 4. 공지 포트는 플랫폼 서비스다 (일반 규칙의 예외)
 

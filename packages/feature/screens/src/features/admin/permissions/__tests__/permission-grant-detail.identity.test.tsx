@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
 
 const actorsState = vi.hoisted(() => ({
+  isPending: false,
+  isError: false,
   actors: [] as Array<{
     id: string;
     display_name: string;
@@ -13,7 +15,11 @@ const actorsState = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({ isPending: false, isError: false, actors: actorsState.actors }),
+  useWorkspaceActors: () => ({
+    isPending: actorsState.isPending,
+    isError: actorsState.isError,
+    actors: actorsState.actors,
+  }),
 }));
 vi.mock('../permission-grant-action-form.js', () => ({
   PermissionGrantActionForm: () => null,
@@ -54,6 +60,8 @@ function rowValue(label: string) {
 
 describe('PermissionGrantDetail identity', () => {
   beforeEach(() => {
+    actorsState.isPending = false;
+    actorsState.isError = false;
     actorsState.actors = [];
   });
 
@@ -145,5 +153,106 @@ describe('PermissionGrantDetail identity', () => {
 
     expect(rowValue('차단자').textContent).toBe('이름 확인 불가');
     expect(rowValue('차단자')).not.toHaveTextContent('22222222');
+  });
+
+  it('shows login-only target and denier once without duplicating the second line', () => {
+    actorsState.actors = [
+      { id: TARGET_ID, display_name: '', email: 'target.only@example.com', role_level: 'user', actor_type: 'internal_member' },
+      { id: DENIER_ID, display_name: '', email: 'denier.only@example.com', role_level: 'admin', actor_type: 'internal_member' },
+    ];
+
+    render(
+      <PermissionGrantDetail
+        permission={{ kind: 'denies', item: DENY }}
+        actorNames={{}}
+        managedSystemNames={{}}
+        scopeTarget={null}
+        permissionName="Finding 관리"
+        onClose={() => undefined}
+        onGrantRevoked={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    const target = rowValue('대상자');
+    expect(target.textContent).toBe('target.only');
+    expect(within(target).getAllByText('target.only')).toHaveLength(1);
+    expect(target).not.toHaveTextContent('aaaaaaaa');
+    expect(rowValue('차단자').textContent).toBe('denier.only');
+    expect(rowValue('차단자')).not.toHaveTextContent('22222222');
+  });
+
+  it.each([
+    ['UUID-valued name', TARGET_ID],
+    ['name equal to login ID', 'target.kim'],
+  ] as const)('omits the duplicate second line when the target has a %s', (_label, rawName) => {
+    actorsState.actors = [
+      { id: TARGET_ID, display_name: rawName, email: 'target.kim@example.com', role_level: 'user', actor_type: 'internal_member' },
+    ];
+
+    render(
+      <PermissionGrantDetail
+        permission={{ kind: 'grants', item: GRANT }}
+        actorNames={{ [TARGET_ID]: rawName }}
+        managedSystemNames={{}}
+        scopeTarget={null}
+        permissionName="VOC 분류"
+        onClose={() => undefined}
+        onGrantRevoked={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    const target = rowValue('대상자');
+    expect(target.textContent).toBe('target.kim');
+    expect(within(target).getAllByText('target.kim')).toHaveLength(1);
+    expect(target).not.toHaveTextContent('aaaaaaaa');
+  });
+
+  it('shows «…» while workspace actors are pending and drops cached login IDs on a failed or refused read', () => {
+    actorsState.isPending = true;
+    actorsState.actors = [];
+
+    const view = render(
+      <PermissionGrantDetail
+        permission={{ kind: 'grants', item: GRANT }}
+        actorNames={{ [GRANTOR_ID]: '이미 아는 부여자' }}
+        managedSystemNames={{}}
+        scopeTarget={null}
+        permissionName="VOC 분류"
+        onClose={() => undefined}
+        onGrantRevoked={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    expect(rowValue('대상자').textContent).toBe('…');
+    expect(rowValue('부여자').textContent).toBe('이미 아는 부여자');
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+
+    actorsState.isPending = false;
+    actorsState.isError = true;
+    actorsState.actors = [
+      { id: TARGET_ID, display_name: '김대상', email: 'stale.target@example.com', role_level: 'user', actor_type: 'internal_member' },
+      { id: GRANTOR_ID, display_name: '이부여', email: 'stale.grantor@example.com', role_level: 'admin', actor_type: 'internal_member' },
+    ];
+
+    view.rerender(
+      <PermissionGrantDetail
+        permission={{ kind: 'grants', item: GRANT }}
+        actorNames={{ [TARGET_ID]: '김대상', [GRANTOR_ID]: '이부여' }}
+        managedSystemNames={{}}
+        scopeTarget={null}
+        permissionName="VOC 분류"
+        onClose={() => undefined}
+        onGrantRevoked={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    expect(rowValue('대상자').textContent).toBe('이름 확인 불가');
+    expect(rowValue('부여자').textContent).toBe('이름 확인 불가');
+    expect(screen.queryByText('stale.target')).not.toBeInTheDocument();
+    expect(screen.queryByText('stale.grantor')).not.toBeInTheDocument();
   });
 });

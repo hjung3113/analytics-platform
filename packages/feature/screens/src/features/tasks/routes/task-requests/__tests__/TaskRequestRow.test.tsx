@@ -84,6 +84,41 @@ describe('TaskRequestRow identity', () => {
     expect(screen.queryByText('20000000')).not.toBeInTheDocument();
   });
 
+  it('shows «…» while actor lookup is pending and preserves an already-known requester name', () => {
+    const view = render(
+      <TaskRequestRow
+        item={REQUEST}
+        selected={false}
+        names={{ actorsById: {}, managedSystemsById: {}, actorsPending: true }}
+        onSelect={() => undefined}
+      />,
+    );
+
+    expect(screen.getByText('…')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+
+    view.rerender(
+      <TaskRequestRow
+        item={REQUEST}
+        selected={false}
+        names={{
+          actorsById: {
+            [REQUEST.requester_actor_id]: {
+              id: REQUEST.requester_actor_id,
+              display_name: '이미 아는 요청자',
+            },
+          },
+          managedSystemsById: {},
+          actorsPending: true,
+        }}
+        onSelect={() => undefined}
+      />,
+    );
+
+    expect(screen.getByText('이미 아는 요청자')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+  });
+
   it('shows the Finding display id and actual evidence count', () => {
     const item = {
       ...REQUEST,

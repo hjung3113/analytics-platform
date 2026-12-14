@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import * as contracts from '@ap/contracts';
 import { shortId, shortUuidsIn, personFallbackLabel, personLoginId, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
 
 const UUID = 'ABCDEF12-3456-7890-ABCD-EF1234567890';
@@ -471,5 +472,14 @@ describe('personLoginId and personFallbackLabel', () => {
     expect(personFallbackLabel({ id: PERSON_ID, displayName: '', email: '' })).toBe('이름 확인 불가');
     expect(personFallbackLabel({ id: PERSON_ID })).toBe('이름 확인 불가');
     expect(personFallbackLabel({ id: PERSON_ID, unavailableText: 'Name unavailable' })).toBe('Name unavailable');
+  });
+
+  it('shows the neutral placeholder «…» while pending and keeps an already-known display name', () => {
+    expect(personFallbackLabel({ id: PERSON_ID, pending: true })).toBe('…');
+    expect(personFallbackLabel({ id: PERSON_ID, displayName: '홍길동', pending: true })).toBe('홍길동');
+  });
+
+  it('keeps PERSON_NAME_UNAVAILABLE private and omits it from @ap/contracts exports', () => {
+    expect('PERSON_NAME_UNAVAILABLE' in contracts).toBe(false);
   });
 });

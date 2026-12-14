@@ -26,6 +26,7 @@ export interface EntityLinksInventoryTableProps {
   error?: Error | null;
   managedSystemsById?: Record<string, ManagedSystemPresentation>;
   actorsById?: Record<string, ActorPresentation>;
+  actorsPending?: boolean | undefined;
   onRetry?: () => void;
   unfilteredItemsCount?: number;
   filterDescription?: string | undefined;
@@ -42,6 +43,7 @@ export function EntityLinksInventoryTable({
   error,
   managedSystemsById = {},
   actorsById = {},
+  actorsPending = false,
   onRetry,
   unfilteredItemsCount = 0,
   filterDescription,
@@ -171,6 +173,7 @@ export function EntityLinksInventoryTable({
                         id: link.created_by,
                         displayName: actor?.display_name,
                         email: actor?.email,
+                        pending: actorsPending,
                       })}
                     </span>
                   </span>

@@ -87,6 +87,29 @@ describe('EntityLinksInventoryTable identity', () => {
     expect(screen.queryByText('50000000')).not.toBeInTheDocument();
   });
 
+  it('shows «…» while creator lookup is pending and keeps an already-known creator name', () => {
+    const view = render(
+      <EntityLinksInventoryTable
+        items={[ALLOWED_LINK]}
+        actorsPending
+      />,
+    );
+
+    expect(screen.getByText('…')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+
+    view.rerender(
+      <EntityLinksInventoryTable
+        items={[ALLOWED_LINK]}
+        actorsById={{ [ALLOWED_LINK.created_by]: { display_name: '알려진 생성자' } }}
+        actorsPending
+      />,
+    );
+
+    expect(screen.getByText('알려진 생성자')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+  });
+
   it('has no row checkbox: the list offers no selection or bulk action (#1368)', () => {
     render(<EntityLinksInventoryTable items={[ALLOWED_LINK]} />);
 

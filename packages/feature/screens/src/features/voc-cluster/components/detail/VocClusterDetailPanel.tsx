@@ -36,7 +36,8 @@ import {
 } from '../../../../lib/copy/enum-labels';
 import { VOC_CLUSTER_GROUPING_REASON_LABEL } from '../../../../lib/copy/voc-cluster';
 import { useManagedSystem } from '../../../../lib/cross-system/useManagedSystem';
-import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
+import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirectoryState';
+import { type WorkspaceActor, useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { DetailParts } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
@@ -94,9 +95,11 @@ export function useClusterDetailParts({
   const managedSystem = useManagedSystem(data?.primary_managed_system_id);
   const { data: me } = useMeBridge();
   const workspaceActors = useWorkspaceActors({ retry: false, staleTime: 0 });
-  const actorsById = Object.fromEntries(
-    (workspaceActors.actors ?? []).map((actor) => [actor.id, actor]),
-  );
+  const actorsState = classifyActorDirectory(workspaceActors);
+  const actorsById = React.useMemo<Record<string, WorkspaceActor>>(() => {
+    if (actorsState !== 'ready') return {};
+    return Object.fromEntries((workspaceActors.actors ?? []).map((actor) => [actor.id, actor]));
+  }, [actorsState, workspaceActors.actors]);
   const ownerActor = data?.owner_user_id ? actorsById[data.owner_user_id] : undefined;
   const confirmerActor = data?.confirmed_by ? actorsById[data.confirmed_by] : undefined;
   const canMutate = me?.actor.role_level === 'admin' || me?.actor.role_level === 'developer';
@@ -456,6 +459,7 @@ export function useClusterDetailParts({
                         id: data.owner_user_id,
                         displayName: ownerActor?.display_name,
                         email: ownerActor?.email,
+                        pending: actorsState === 'pending',
                       })
                     ) : (
                       <UnassignedBadge />
@@ -469,6 +473,7 @@ export function useClusterDetailParts({
                           id: data.confirmed_by,
                           displayName: confirmerActor?.display_name,
                           email: confirmerActor?.email,
+                          pending: actorsState === 'pending',
                         })
                       : '대기 중'}
                   </span>

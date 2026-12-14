@@ -47,10 +47,11 @@ describe('confirmed A visual content', () => {
     expect(meta!.querySelectorAll('dt')).toHaveLength(6);
     expect(within(meta!).getByText('r4', { exact: true }).tagName).toBe('DD');
     expect(within(meta!).getByText('2.1', { exact: true }).tagName).toBe('DD');
-    const publisher = within(meta!).getByText(lang === 'ko' ? '사용자 specific' : 'User specific', { exact: true });
+    const publisher = await within(meta!).findByText(lang === 'ko' ? '이름 확인 불가' : 'Name unavailable', { exact: true });
     expect(publisher.hasAttribute('title')).toBe(false);
     expect(publisher.parentElement?.tagName).toBe('DD');
-    expect(publisher.textContent).toBe(lang === 'ko' ? '사용자 specific' : 'User specific');
+    expect(publisher.textContent).toBe(lang === 'ko' ? '이름 확인 불가' : 'Name unavailable');
+    expect(meta!.textContent).not.toContain('specification-owner');
     const releaseTerm = within(meta!).getByText(releaseLabel, { exact: true });
     expect(releaseTerm.tagName).toBe('DT');
     expect(releaseTerm.nextElementSibling?.tagName).toBe('DD');

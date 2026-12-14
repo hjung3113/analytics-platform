@@ -625,13 +625,14 @@ describe('지식 Item 상세 frame (#3808)', () => {
     mount();
     await loaded();
     const rows = within(detailSection('첨부')).getAllByRole('listitem');
-    for (const [index, label] of ['사용자 actor-bb', '사용자 actor-aa', '사용자 actor-bb'].entries()) {
+    for (const [index, label] of ['이름 확인 불가', '이름 확인 불가', '이름 확인 불가'].entries()) {
       const row = rows[index]!;
-      const name = within(row).getByText(label);
+      const name = await within(row).findByText(label);
       expect(name.hasAttribute('tabindex')).toBe(false);
       expect(name.hasAttribute('title')).toBe(false);
       expect(name.hasAttribute('aria-describedby')).toBe(false);
       expect(row.textContent).not.toContain(index === 1 ? FILE_B.uploadedBy : FILE_A.uploadedBy);
+      expect(row.textContent).not.toContain(index === 1 ? 'actor-aa' : 'actor-bb');
     }
   });
 
@@ -643,7 +644,8 @@ describe('지식 Item 상세 frame (#3808)', () => {
     expect(files.querySelector('h3')!.textContent).toBe('첨부2');
     const rows = within(files).getAllByRole('listitem');
     expect(rows.map(row => row.querySelector('[title]')?.textContent)).toEqual([FILE_A.fileName, FILE_B.fileName]);
-    expect(within(rows[0]!).getByText('사용자 actor-bb').hasAttribute('title')).toBe(false);
+    expect((await within(rows[0]!).findByText('이름 확인 불가')).hasAttribute('title')).toBe(false);
+    expect(rows[0]!.textContent).not.toContain('actor-bb');
     expect(rows[0]!.textContent).toMatch(/\d/);
     expect(detailSection('근거').compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(files.compareDocumentPosition(detailSection('대상')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

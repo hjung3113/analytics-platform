@@ -32,6 +32,7 @@ export function dot() {
 export interface NameMaps {
   teamsById?: Record<string, { name: string }>;
   actorsById: Record<string, { id: string; display_name: string; email?: string }>;
+  actorsPending?: boolean | undefined;
   managedSystemsById: Record<
     string,
     {
@@ -154,6 +155,7 @@ export function TaskRequestRow({ item, selected, names, onSelect, rowRef }: Task
                 id: item.requester_actor_id,
                 displayName: requester?.display_name,
                 email: requester?.email,
+                pending: names.actorsPending,
               })}
             </span>
           </span>

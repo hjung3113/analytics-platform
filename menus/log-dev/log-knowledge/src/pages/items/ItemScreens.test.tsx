@@ -304,16 +304,19 @@ describe('기술 Item detail', () => {
     mountDetail(idOf(1));
     await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
     const list = await findDetailSection('리비전');
-    const button = within(list).getByRole('button', { name: /r3.*사용자 actor-aa/ });
+    const button = await within(list).findByRole('button', { name: /r3.*이름 확인 불가/ });
     expect(button.hasAttribute('aria-describedby')).toBe(false);
     const activity = document.querySelector<HTMLElement>('[data-detail-region="activity"]')!;
-    await waitFor(() => expect(within(activity).getAllByText('사용자 actor-aa').length).toBeGreaterThan(1));
-    for (const name of [...within(list).getAllByText('사용자 actor-aa'), ...within(activity).getAllByText('사용자 actor-aa')]) {
+    await waitFor(() => expect(within(activity).getAllByText('이름 확인 불가').length).toBeGreaterThan(1));
+    for (const name of [...within(list).getAllByText('이름 확인 불가'), ...within(activity).getAllByText('이름 확인 불가')]) {
       expect(name.hasAttribute('tabindex')).toBe(false);
       expect(name.hasAttribute('title')).toBe(false);
       expect(name.hasAttribute('aria-describedby')).toBe(false);
     }
-    for (const region of [list, activity]) expect(region.textContent).not.toContain('actor-aaaa-1111');
+    for (const region of [list, activity]) {
+      expect(region.textContent).not.toContain('actor-aaaa-1111');
+      expect(region.textContent).not.toContain('actor-aa');
+    }
   });
 
   it('selecting a revision writes ?rev= and marks the current one', async () => {
@@ -422,7 +425,7 @@ describe('기술 Item 상세 keeps the previous revision while another loads (#1
 });
 
 describe('기술 Item detail names people (3763i Q44)', () => {
-  it('names the creator, revision publishers and activity actors from one people lookup, «나» for the viewer and «사용자 xxxxxxxx» otherwise', async () => {
+  it('names the creator, revision publishers and activity actors from one people lookup, «나» for the viewer and «이름 확인 불가» otherwise', async () => {
     const asked: { ids: readonly string[]; signal: AbortSignal | undefined }[] = [];
     const named = testAdapter({
       menuQuery: async (req: MenuQuery) => {
@@ -456,9 +459,9 @@ describe('기술 Item detail names people (3763i Q44)', () => {
       const activity = activityEntries();
       const expected = [
         ['r1', '김개발'], ['r2', '김개발'], ['r3', '김개발'],
-        ['현장 로그에서 같은 현상을 확인', '사용자 actor-bb'],
-        ['두 번째 설비에서도 재현', '사용자 actor-bb'],
-        ['정비 이력과 맞지 않는다는 이견', '사용자 actor-bb'],
+        ['현장 로그에서 같은 현상을 확인', '이름 확인 불가'],
+        ['두 번째 설비에서도 재현', '이름 확인 불가'],
+        ['정비 이력과 맞지 않는다는 이견', '이름 확인 불가'],
         ['원인 조사 시작', '나'],
       ] as const;
       expect(activity).toHaveLength(expected.length);

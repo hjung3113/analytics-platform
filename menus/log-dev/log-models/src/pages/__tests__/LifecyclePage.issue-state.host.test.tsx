@@ -754,7 +754,8 @@ describe('people names and the assignee picker (3763i)', () => {
     const cells = (title: string) => [...table().querySelectorAll('[role="row"]')].map(row => [...row.querySelectorAll('[role="cell"], [role="gridcell"]')].map(cell => cell.textContent?.trim()))
       .find(row => row.some(c => c?.includes(title)))!;
     await waitFor(() => expect(cells('이름 있는 담당')).toContain('강민서'));
-    expect(cells('이름 없는 담당')).toContain('사용자 dddddddd');
+    await waitFor(() => expect(cells('이름 없는 담당')).toContain('이름 확인 불가'));
+    expect(cells('이름 없는 담당')).not.toContain('사용자 dddddddd');
   });
 });
 

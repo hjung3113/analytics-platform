@@ -58,6 +58,20 @@ it('uses «이름 확인 불가» when the lookup has no name and never exposes 
   expect(document.body.textContent).not.toContain('abcdef12');
 });
 
+it('shows «…» while a lookup is pending and settles to the resolved name or «이름 확인 불가»', async () => {
+  let resolveLookup!: (members: GroupMember[]) => void;
+  const pending = new Promise<GroupMember[]>(resolve => { resolveLookup = resolve; });
+  mount(<PeopleNamesScope><ActorName id={KNOWN} /><ActorName id={UNNAMED} /></PeopleNamesScope>, () => pending);
+
+  expect(screen.getAllByText('…')).toHaveLength(2);
+  expect(screen.queryByText('이름 확인 불가')).toBeNull();
+
+  resolveLookup([person(KNOWN, '김개발')]);
+  await flush();
+  expect(screen.getByText('김개발')).toBeInTheDocument();
+  expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
+});
+
 it.each([
   ['exact', KNOWN, KNOWN, '이름 확인 불가'],
   ['padded', KNOWN, ` ${KNOWN} `, '이름 확인 불가'],
@@ -65,7 +79,7 @@ it.each([
   ['padded display', KNOWN, ' 김개발 ', '김개발'],
   ['case-sensitive opaque id', 'opaque', 'OPAQUE', 'OPAQUE'],
   ['opaque id padded on both sides', 'opa-42 ', 'opa-42 ', '이름 확인 불가'],
-  ['opaque id padded, the name is its Kernel fallback', 'opa-42 ', '이름 확인 불가', '이름 확인 불가'],
+  ['different bare UUID', 'opa-42 ', UNNAMED, '이름 확인 불가'],
 ])('normalises %s text from both the read and the directory', async (_case, id, name, expected) => {
   const mountLookup = mount(<>
     <button type="button">읽기 <ActorName id={id} name={name} /></button>
