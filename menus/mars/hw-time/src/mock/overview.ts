@@ -90,7 +90,7 @@ function runValues(equipmentId: string, params: HwTimeRunParams): number[] {
   });
 }
 
-function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
+export function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
   const values = ids.flatMap(id => runValues(id, params));
   const average = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
   return judge(params.moduleType, params.drillMotion, average);

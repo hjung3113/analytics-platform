@@ -166,14 +166,15 @@ export type PanelWorkspaceProps = {
   /**
    * Brings `panelId` to the front of its tab group when `seq` changes (a menu counts up: `{ panelId: 'trend', seq: n + 1 }`). Only the active tab
    * changes for an existing panel: a hidden panel stays hidden, another panel's maximize is kept (it is a no-op, not queued)
-   * and focus never moves. A panel added with the reveal request becomes active, ending maximize if it joins a different group.
+   * and focus stays where it is by default. A panel added with the reveal request becomes active, ending maximize if it joins a different group.
    * An explicit user action can opt into `restoreHidden` to show a hidden panel, ending another panel's maximize so the restored
    * panel is visible. Use `exitMaximize` to end another panel's maximize for an already placed target. A restored panel
    * uses its declared placement when it has no preset sibling to rejoin. Collapsed and
-   * floating panels keep their placement. An unknown `panelId`, a repeated `seq` and `null` do nothing. A request present on
+   * floating panels keep their placement. Pass `focus: true` for an explicit open action to focus the tab and scroll its row into view.
+   * An unknown `panelId`, a repeated `seq` and `null` do nothing. A request present on
    * mount is not applied.
    */
-  revealRequest?: { panelId: string; seq: number; restoreHidden?: boolean; exitMaximize?: boolean } | null;
+  revealRequest?: { panelId: string; seq: number; restoreHidden?: boolean; exitMaximize?: boolean; focus?: boolean } | null;
   /**
    * Panels permanently removed by the consumer (for example a bulk reset dropping un-pinned extra panels) when a finite `seq` changes.
    * Clears kept dock places (`departures`, `marked`, `receivers`, and per-panel intents, including records already normalised out of memory)
@@ -356,6 +357,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   const ctx: Ctx = { spec, viewport };
   const read = (after: PreferenceWrite | null) => keys ? readWorkspacePreference(keys, storageTarget, after) : null;
   const [session, setSession] = useState(() => openScope(persistenceScope, ctx, read, null));
+  const [focusReveal, setFocusReveal] = useState<{ panelId: string } | null>(null);
   const [local, setLocal] = useState<{ state: WorkspaceState; edit: LocalEdit | null; caps: RowCaps | null }>(
     () => ({ state: session.opened.state, edit: null, caps: null }),
   );
@@ -404,6 +406,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
       writable: keys !== null && !readOnly,
     });
     setSession(next);
+    setFocusReveal(null);
     setLocal({ state: next.opened.state, edit: null, caps: null });
     setSeenPanels(declaration);
     setSeenRemovedSeq(removedSeq);
@@ -566,6 +569,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   const revealId = revealRequest?.panelId;
   const restoreHidden = revealRequest?.restoreHidden;
   const exitMaximize = revealRequest?.exitMaximize;
+  const revealFocus = revealRequest?.focus;
   const previouslyCommittedPanels = useRef(seenPanels.ids);
   const [dockReveal, setDockReveal] = useState<{ panelId: string; seq: number } | null>(null);
   useEffect(() => {
@@ -588,8 +592,14 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     if (restoring) dispatch({ type: 'show', panelId: revealId }, activation);
     else if (targetGroup) dispatch(activation);
     // The one-group narrow display has its own selection.
-    if (restoring || targetGroup) setDockReveal({ panelId: revealId, seq: revealSeq });
-  }, [revealSeq, revealId, restoreHidden, exitMaximize, knownIds, maximizedId, state, docked, dispatch]);
+    if (restoring || targetGroup) {
+      setDockReveal({ panelId: revealId, seq: revealSeq });
+      if (revealFocus) setFocusReveal({ panelId: revealId });
+    }
+  }, [revealSeq, revealId, restoreHidden, exitMaximize, revealFocus, knownIds, maximizedId, state, docked, dispatch]);
+  useEffect(() => {
+    if (focusReveal) return focusTabSoon(() => root.current, focusReveal.panelId, { scrollToRow: true });
+  }, [focusReveal]);
   useEffect(() => { previouslyCommittedPanels.current = seenPanels.ids; }, [seenPanels.ids]);
   const setMode = useCallback((mode: 'fit' | 'stack') => {
     if (live.current.narrow) return;

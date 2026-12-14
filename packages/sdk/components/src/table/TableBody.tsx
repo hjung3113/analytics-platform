@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, type ReactNode, type RefObject } from 'react';
 import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type Row, type Table } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { cn, RowSelectionBar, Skeleton } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -55,7 +55,7 @@ function SelectableDataRow({ rowId, tabStops, render }: {
 }
 
 type TableBodyProps<T> = {
-  p: Pick<PlatformDataTableProps<T>, 'activeRowId' | 'isRowMuted' | 'onSelectCell' | 'rowAction' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
+  p: Pick<PlatformDataTableProps<T>, 'activeRowId' | 'isRowMuted' | 'onSelectCell' | 'rowAction' | 'showRowActionOverflowCue' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
   table: Table<T>;
   onColumnSizingChange: OnChangeFn<ColumnSizingState>;
   columnGroups: ColumnGroupModel;
@@ -235,6 +235,10 @@ export function TableBody<T>({
         const field = filterFields.find(f => f.origin === 'column' && f.id === h.column.id);
         return field ? <HeaderFunnel field={field} lang={lang} limit={columnFilters.limit} check={fieldCheck(field, columnFilters.filters, filterFields, p.urlState?.validate)} active={columnFilters.filters.find(f => f.id === field.id)} onApply={next => droppedNote.change(field, next)} /> : null;
       })()}
+      {h.column.id === '_action' && p.showRowActionOverflowCue && fade.right &&
+        <span data-table-more-right="" aria-hidden className="pointer-events-none absolute right-full top-1/2 -translate-y-1/2 rounded-sm bg-surface-sunken text-text-secondary">
+          <ChevronRight className="size-4" />
+        </span>}
       {/* #239: an always-visible 1px divider with an 8px grab area; double-click restores the default width. */}
       {h.column.getCanResize() && <div ref={resize.handleRef} aria-hidden data-column-resizer onPointerDown={resize.recordPointer} onMouseDown={event => resize.start(h, event)} onTouchStart={event => resize.start(h, event)} onDoubleClick={event => { event.preventDefault(); h.column.resetSize(); }} className="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
         <span className={cn('h-full w-px', resize.activeColumn === h.column.id ? 'bg-accent-primary' : 'bg-border-subtle group-hover/resize:bg-accent-primary')} />

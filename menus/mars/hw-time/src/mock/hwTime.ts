@@ -7,6 +7,7 @@ import {
   type HwTimeBlock, type HwTimeDrill, type HwTimeRow, type HwTimeSeries, type HwTimeTableFilter, type HwTimeTableRow,
 } from '../endpoints';
 import { judge, rollUp } from './htm';
+import { motionAverage } from './overview';
 import { equipmentNumber as numberOf, syntheticEquipmentIds } from './syntheticEquipment';
 
 type HwTimeModuleType = typeof MOCK_MODULE_TYPES[number];
@@ -38,16 +39,19 @@ function hasRecords(module: string, motion: string): boolean {
   return !(module === 'PM4' && motion === 'Vent');
 }
 
-function motionValue(equipmentNumber: number, subItemIndex: number, module: string, motionIndex: number, type: HwTimeModuleType): number | null {
-  const seed = equipmentNumber * 4 + subItemIndex;
-  if (module === 'PM3' && (seed + motionIndex) % 19 === 0) return null;
-  const moduleIndex = (type.modules as readonly string[]).indexOf(module);
-  return seconds(seed, moduleIndex * 113 + motionIndex * 29);
+function moduleMotions(equipmentId: string, module: string, type: HwTimeModuleType) {
+  return type.motions.flatMap((motion, index) => hasRecords(module, motion)
+    ? [{ motion, index, judgement: motionAverage([equipmentId], { moduleType: type.id, drillModule: module, drillMotion: motion }) }]
+    : []);
 }
 
-function moduleValue(equipmentNumber: number, module: string, type: HwTimeModuleType): number | null {
-  return completeSum(SUB_ITEM_IDS.flatMap((_, subItemIndex) =>
-    type.motions.flatMap((motion, motionIndex) => hasRecords(module, motion) ? [motionValue(equipmentNumber, subItemIndex, module, motionIndex, type)] : [])));
+function subItemJudgements(equipmentId: string, module: string, type: HwTimeModuleType) {
+  const motions = moduleMotions(equipmentId, module, type);
+  // The mock's H1–H4 rows share the equipment-level Motion mean wherever the sub-item has a measurement.
+  const equipmentSeed = numberOf(equipmentId) * SUB_ITEM_IDS.length;
+  return SUB_ITEM_IDS.map((_, subIndex) => Object.fromEntries(motions.map(({ motion, index, judgement }) => [
+    motion, module === 'PM3' && (equipmentSeed + subIndex + index) % 19 === 0 ? judge(type.id, motion, null) : judgement,
+  ])));
 }
 
 function aggregate(rows: HwTimeRow[], series: HwTimeSeries[]): HwTimeBlock {
@@ -65,35 +69,32 @@ function aggregate(rows: HwTimeRow[], series: HwTimeSeries[]): HwTimeBlock {
 
 function equipmentRows(equipmentIds: readonly string[], type: HwTimeModuleType): HwTimeRow[] {
   return equipmentIds.map(equipmentId => {
-    const equipmentNumber = numberOf(equipmentId);
-    const values = Object.fromEntries(type.modules.map(module => [module, moduleValue(equipmentNumber, module, type)]));
     const judgements = Object.fromEntries(type.modules.map(module => {
-      const motions = SUB_ITEM_IDS.flatMap((_, subIndex) => type.motions.flatMap((motion, motionIndex) => hasRecords(module, motion)
-        ? [judge(type.id, motion, motionValue(equipmentNumber, subIndex, module, motionIndex, type))] : []));
-      return [module, rollUp(values[module] ?? null, motions)];
+      const motions = subItemJudgements(equipmentId, module, type).flatMap(Object.values);
+      return [module, rollUp(completeSum(motions.map(motion => motion.value)), motions)];
     }));
+    const values = Object.fromEntries(Object.entries(judgements).map(([module, judgement]) => [module, judgement.value]));
     return { id: equipmentId, equipmentId, values, total: totalOf(values), judgements };
   });
 }
 
 function moduleRows(equipmentIds: readonly string[], module: string, includeMeg: boolean, type: HwTimeModuleType): HwTimeRow[] {
   return equipmentIds.flatMap(equipmentId => {
-    const equipmentNumber = numberOf(equipmentId);
-    const rows: HwTimeRow[] = SUB_ITEM_IDS.map((subItem, subItemIndex) => {
-      const values = Object.fromEntries(type.motions.flatMap((motion, motionIndex) => hasRecords(module, motion)
-        ? [[motion, motionValue(equipmentNumber, subItemIndex, module, motionIndex, type)]] : []));
+    const rows: HwTimeRow[] = subItemJudgements(equipmentId, module, type).map((judgements, subItemIndex) => {
+      const subItem = SUB_ITEM_IDS[subItemIndex]!;
+      const values = Object.fromEntries(Object.entries(judgements).map(([motion, judgement]) => [motion, judgement.value]));
       return {
         id: `${equipmentId}.${subItem}`,
         equipmentId,
         subItem,
         values,
         total: totalOf(values),
-        judgements: Object.fromEntries(Object.entries(values).map(([motion, value]) => [motion, judge(type.id, motion, value)])),
+        judgements,
       } satisfies HwTimeRow;
     });
     if (includeMeg) {
       const moduleIndex = (type.modules as readonly string[]).indexOf(module);
-      const label = String(seconds(equipmentNumber * 4, 251 + moduleIndex));
+      const label = String(seconds(numberOf(equipmentId) * 4, 251 + moduleIndex));
       rows.push({ id: `${equipmentId}.MEG`, equipmentId, auxiliary: { kind: 'MEG', label }, values: {}, total: null });
     }
     return rows;
@@ -172,11 +173,7 @@ function validateTrend(rowIds: string[]): string | null {
  * A sub-item's daily total over all Modules and Motions: the latest day equals its L1 total (the measured values summed, as the
  * table shows them per Module), earlier days vary deterministically within ±15% so a trend reads next to the table value.
  */
-function subItemTrend(equipmentNumber: number, subItem: number, type: HwTimeModuleType, days: number): number[] {
-  const seed = equipmentNumber * 4 + subItem - 1;
-  const subItemIndex = subItem - 1;
-  const total = type.modules.reduce((sum, module) => sum + type.motions.reduce((inner, motion, motionIndex) =>
-    inner + (hasRecords(module, motion) ? motionValue(equipmentNumber, subItemIndex, module, motionIndex, type) ?? 0 : 0), 0), 0);
+function subItemTrend(seed: number, total: number, days: number): number[] {
   // Anchor the existing sample values to the end of the period, even when earlier days are added.
   const originalLastDayIndex = 7;
   const variationSteps = 301;
@@ -191,9 +188,14 @@ function subItemTrend(equipmentNumber: number, subItem: number, type: HwTimeModu
 /** A sub-item id gives its own daily values; an equipment id gives their per-day sum over H1–H4. */
 function trendValues(id: string, type: HwTimeModuleType, days: number): number[] {
   const [equipmentId, subItem] = id.split('.H');
-  const equipmentNumber = numberOf(equipmentId!);
-  if (subItem !== undefined) return subItemTrend(equipmentNumber, Number(subItem), type, days);
-  const items = [1, 2, 3, 4].map(item => subItemTrend(equipmentNumber, item, type, days));
+  const equipmentSeed = numberOf(equipmentId!) * SUB_ITEM_IDS.length;
+  const modules = type.modules.map(module => subItemJudgements(equipmentId!, module, type));
+  const indices = subItem === undefined ? SUB_ITEM_IDS.map((_, index) => index) : [Number(subItem) - 1];
+  const items = indices.map(index => {
+    const measured = modules.flatMap(judgements => Object.values(judgements[index]!));
+    const total = measured.reduce((sum, motion) => sum + (motion.value ?? 0), 0);
+    return subItemTrend(equipmentSeed + index, total, days);
+  });
   return items[0]!.map((_, dayIndex) => items.reduce((sum, item) => sum + item[dayIndex]!, 0));
 }
 

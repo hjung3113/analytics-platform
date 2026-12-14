@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { evidence, query, signInAs } from './support';
+import { evidence, nextFrames, query, signInAs } from './support';
 
 const queryPath = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00';
 const drillPath = queryPath + '&moduleType=PM&drillMotion=Pump&drillModule=PM1';
@@ -58,13 +58,16 @@ test('uses the accepted dock after a live drill and restores the classic panels 
   }
   await visibleAnswers(page);
   await expect(pane(page, 'distribution')).toHaveCount(0);
-  for (const [a, b] of [['tree', 'previous'], ['motion-breakdown', 'current'], ['motion-distribution', 'table']] as const) {
+  for (const [a, b] of [['tree', 'previous'], ['motion-breakdown', 'current']] as const) {
     const tabs = tab(page, a).locator('xpath=ancestor::*[@role="tablist"][1]');
     await expect(tabs.locator(tab(page, b))).toHaveCount(1);
   }
   const bottom = (await trend(page).boundingBox())!;
   const top = (await pane(page, 'motion-breakdown').boundingBox())!;
   expect(bottom.y).toBeGreaterThan(top.y + top.height);
+  await expect(pane(page, 'table')).toBeVisible();
+  const table = (await pane(page, 'table').boundingBox())!;
+  expect(table.y).toBeGreaterThan(bottom.y + bottom.height);
   await page.getByRole('button', { name: '패널 추가', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '패널 추가', exact: true });
   await expect(picker.getByRole('button', { name: /추세|히스토그램/ })).toHaveCount(0);
@@ -259,7 +262,7 @@ for (const intent of ['docked', 'hidden', 'floating'] as const) {
     await expect(tab(page, 'distribution')).toBeVisible();
     if (intent === 'docked') {
       await layoutMenu(page).click();
-      await page.getByRole('menuitemradio', { name: '아래로 쌓기' }).click();
+      await page.getByRole('menuitemradio', { name: '화면 맞춤' }).click();
     } else {
       await tab(page, 'distribution').press('Shift+F10');
       await page.getByRole('menuitem', { name: intent === 'hidden' ? '숨기기' : '띄우기', exact: true }).click();
@@ -353,4 +356,126 @@ test('an in-flight range edit continues in the current answers after a verdict l
     await expect(pane(page, id).getByRole('group', { name: '전체 기간', exact: true }))
       .toHaveText('전체 기간PM1 · Pump · 설비 10대 · 240건');
   }
+});
+
+test.describe('raw table placement and reveal', () => {
+  const raw = (page: Page) => pane(page, 'table');
+  const rawTab = (page: Page) => tab(page, 'table');
+  const main = (page: Page) => page.locator('#platform-main');
+  const scrollTop = (page: Page) => main(page).evaluate(node => node.scrollTop);
+  const add = (page: Page) => page.getByRole('button', { name: '패널 추가', exact: true });
+  const choice = (page: Page) => page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: '원본 표', exact: true });
+
+  async function expectRow(page: Page) {
+    const tableBox = (await raw(page).boundingBox())!;
+    const trendBox = (await trend(page).boundingBox())!;
+    expect(tableBox.y).toBeGreaterThan(trendBox.y + trendBox.height - 1);
+    expect(tableBox.x).toBeCloseTo(trendBox.x, 0);
+    expect(tableBox.width).toBeCloseTo(trendBox.width, 0);
+  }
+
+  test('opens an existing pin link in a full-width row without moving focus or scrolling on load or reload', async ({ page }) => {
+    await page.goto(drillPath + pins);
+    for (const load of ['initial', 'reload'] as const) {
+      if (load === 'reload') await page.reload();
+      await visibleAnswers(page);
+      await expect(raw(page)).toBeVisible();
+      await expectRow(page);
+      await nextFrames(page);
+      expect(await scrollTop(page)).toBe(0);
+      await expect(rawTab(page)).not.toBeFocused();
+    }
+  });
+
+  for (const input of ['mouse', 'keyboard'] as const) {
+    test(`reveals a newly added table by ${input}`, async ({ page }, testInfo) => {
+      await page.emulateMedia({ reducedMotion: input === 'keyboard' ? 'reduce' : 'no-preference' });
+      await page.goto(drillPath);
+      await visibleAnswers(page);
+      await main(page).evaluate(node => {
+        const scroll = node.scrollTo.bind(node);
+        Object.defineProperty(node, 'scrollTo', { value: (options: ScrollToOptions) => {
+          if (options.behavior) node.dataset.testScrollBehavior = options.behavior;
+          scroll(options);
+        } });
+      });
+      await add(page).click();
+      if (input === 'mouse') await choice(page).click();
+      else await choice(page).press('Enter');
+      await expect(rawTab(page)).toBeFocused();
+      await expectRow(page);
+      await expect(rawTab(page)).toBeInViewport();
+      expect(await scrollTop(page)).toBeGreaterThan(0);
+      await expect(main(page)).toHaveAttribute('data-test-scroll-behavior', input === 'keyboard' ? 'instant' : 'smooth');
+      await evidence(page, testInfo, `raw-table-open-${input}`);
+    });
+  }
+
+  test('opens the same row from a chart selection action', async ({ page }) => {
+    await page.goto(drillPath + '&motionEquipment=PHOTO0105');
+    await visibleAnswers(page);
+    await tab(page, 'current').click();
+    await page.getByRole('group', { name: '다음 분석' }).getByRole('button', { name: '새 패널', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('button', { name: '원본 표', exact: true }).click();
+    await expect(rawTab(page)).toBeFocused();
+    await expectRow(page);
+  });
+
+  test('keeps an older stored layout with the raw table tabbed above the trend', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        layout: { mode: 'fit', root: { type: 'branch', dir: 'column', sizes: [60, 40], children: [
+          { type: 'branch', dir: 'row', sizes: [20, 28, 23, 29], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution', 'table'], active: 'table' },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] },
+          { type: 'group', panels: ['default-trend'] },
+        ] } },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await expect(raw(page)).toBeVisible();
+    const tableBox = (await raw(page).boundingBox())!;
+    const trendBox = (await trend(page).boundingBox())!;
+    expect(tableBox.y + tableBox.height).toBeLessThan(trendBox.y);
+    await expect(rawTab(page)).not.toBeFocused();
+    expect(await scrollTop(page)).toBe(0);
+  });
+
+  test('fits the last equipment-list column at 1280 pixels', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(drillPath);
+    const equipment = pane(page, 'motion-equipment').getByRole('table');
+    await expect(equipment).toBeVisible();
+    await expect.poll(() => equipment.evaluate(table => table.parentElement!.scrollWidth - table.parentElement!.clientWidth)).toBe(0);
+  });
+
+  test('shows the raw-table overflow cue only while more columns remain to the right', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(drillPath + pins);
+    await rawTab(page).click();
+    const viewport = raw(page).getByLabel('스크롤 가능한 행 영역');
+    await expect(viewport.getByRole('columnheader').last()).toBeVisible();
+    // Widen two columns through the table's resize handles to force overflow in a full-width row.
+    for (const index of [1, 2]) {
+      const resize = viewport.locator('[data-column-resizer]').nth(index);
+      await resize.scrollIntoViewIfNeeded();
+      const handle = (await resize.boundingBox())!;
+      const x = handle.x + handle.width - 2;
+      const y = handle.y + handle.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(1160, y, { steps: 8 });
+      await page.mouse.up();
+    }
+    await viewport.evaluate(node => { node.scrollLeft = 0; });
+    await expect.poll(() => viewport.evaluate(node => node.scrollWidth - node.clientWidth)).toBeGreaterThan(0);
+    const cue = raw(page).locator('[data-table-more-right]');
+    await expect(cue).toBeVisible();
+    await viewport.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+    await expect(cue).toHaveCount(0);
+  });
 });

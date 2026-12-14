@@ -179,11 +179,13 @@ export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOM
 }
 
 /** Scrolls the workspace's scroll container so `element` sits directly under the sticky page chrome (a new row's header, the workspace top on maximize). Reads layout. */
-export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElement): void {
+export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElement, behavior?: ScrollBehavior): void {
   const container = scrollContainerOf(workspaceRoot);
   if (!container) return;
   const top = container.getBoundingClientRect().top + stickyChromeHeight(workspaceRoot.closest('[data-platform-page]'));
-  container.scrollTop += element.getBoundingClientRect().top - top;
+  const next = container.scrollTop + element.getBoundingClientRect().top - top;
+  if (behavior) container.scrollTo({ top: next, behavior });
+  else container.scrollTop = next;
 }
 
 /** The presses that mean the user has taken over a scroll area: a scroll follow ends on any of them inside the area. */

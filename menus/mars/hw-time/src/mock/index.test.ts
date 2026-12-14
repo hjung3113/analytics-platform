@@ -211,7 +211,7 @@ describe('HW Time trends and table endpoints', () => {
     expect(exported.map(row => row.equipmentId)).toEqual(motionEquipment);
   });
 
-  it('returns daily points in the period whose values differ for adjacent rows', async () => {
+  it('varies earlier synthetic trend points while anchoring the last day to the shared Motion means', async () => {
     const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: ['PHOTO0103.H1', 'PHOTO0103.H2'] });
     expect(result.rows).toHaveLength(2);
     expect(result.limits.maxRows).toBe(8);
@@ -220,8 +220,8 @@ describe('HW Time trends and table endpoints', () => {
     expect(result.rows[0]?.points.map(point => point.at)).toEqual([
       '2026-09-25', '2026-09-26',
     ]);
-    expect(result.rows[0]?.points.map(point => point.value)).not.toEqual(result.rows[1]?.points.map(point => point.value));
-    expect(result.rows[0]?.points.every((point, i) => point.value !== result.rows[1]?.points[i]?.value)).toBe(true);
+    expect(result.rows[0]?.points[0]?.value).not.toEqual(result.rows[1]?.points[0]?.value);
+    expect(result.rows[0]?.points.at(-1)?.value).toEqual(result.rows[1]?.points.at(-1)?.value);
   });
 
   it('scales a sub-item trend to the table: the latest day is its measured L1 total and earlier days stay within ±15%', async () => {
@@ -471,7 +471,9 @@ describe('HW Time Module types and server judgements (#2328)', () => {
     expect(judgements.some(j => j.status === 'under')).toBe(true);
     expect(judgements.every(j => j.lower !== null && j.upper !== null)).toBe(true);
     const level = await data<HwTimeLevelData>(hwTime.levelRows.id, { moduleType: 'LK' });
-    expect(level.rows.every(row => row.judgements?.LK1?.status === 'over')).toBe(true);
+    const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType: 'LK' });
+    const heatmap = new Map(matrix.cells.filter(cell => cell.moduleId === 'LK1').map(cell => [cell.equipmentId, cell.module.status]));
+    expect(level.rows.map(row => row.judgements?.LK1?.status)).toEqual(level.rows.map(row => heatmap.get(row.equipmentId)));
   });
   it.each(['PM', 'TR'])('keeps %s unjudgeable with the shared reason', async moduleType => {
     const result = await data<HwTimeLevelData>(hwTime.levelRows.id, { moduleType });
@@ -570,4 +572,17 @@ describe('HW Time exact compared-equipment run query', () => {
     const response = await query('hwTime.runs', { ...params, equipmentIds: requested }, { ...applied, selection: requested });
     expect(response.outcome).toBe('forbidden');
   });
+});
+
+it('uses the heatmap Motion values and verdicts for raw table sub-items', async () => {
+  const moduleType = 'LK';
+  const drillModule = 'LK1';
+  const drillMotion = 'Pump';
+  const applied = { roomNames: ['PHOTO'] };
+  const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType }, applied);
+  const { rows } = await data<HwTimeTableData>(hwTime.tableRows.id, { moduleType, drillModule, drillMotion, page: 0, pageSize: 200, sorting: [] }, applied);
+  const expected = rows.map(row => matrix.cells.find(cell => cell.equipmentId === row.equipmentId && cell.moduleId === drillModule)!.motions[drillMotion]!);
+  expect(new Set(expected.map(judgement => judgement.status))).toEqual(new Set(['normal', 'over', 'under']));
+  expect(rows.map(row => row.judgements?.[drillMotion]?.status)).toEqual(expected.map(judgement => judgement.status));
+  expect(rows.map(row => row.values[drillMotion])).toEqual(expected.map(judgement => judgement.value));
 });
