@@ -263,6 +263,7 @@ export async function resolveInBatches(run: ResolveRun, jobId: string, rowNos: r
 export type ApplyEnd =
   | { kind: 'done'; status: 'completed' | 'partial_failure'; planVersion: number; counts: ImportApplyCounts }
   | { kind: 'conflict'; reason: 'plan_version' | 'state' }
+  | { kind: 'forbidden' }
   | { kind: 'not_found' }
   | { kind: 'busy' }
   | { kind: 'failed'; status?: ImportJobStatus }
@@ -289,6 +290,8 @@ export async function runApplyLoop(input: {
     if (input.shouldStop?.()) return { kind: 'aborted' };
     let res = await input.step(planVersion);
     for (let tries = 0; (res.outcome === 'error' || res.outcome === 'unknown') && res.retry && tries < RETRY_LIMIT; tries += 1) res = await res.retry();
+    if (res.outcome === 'forbidden') return { kind: 'forbidden' };
+    if (res.outcome === 'not_found') return { kind: 'not_found' };
     if (res.outcome !== 'ok' || !res.data) return { kind: 'failed' };
     const data = res.data;
     if (data.outcome === 'not_found') return { kind: 'not_found' };
@@ -310,6 +313,7 @@ export async function runApplyLoop(input: {
 export const APPLY_END_TEXT = {
   conflict_plan_version: importMessages.planVersionConflict,
   conflict_state: importMessages.stateConflict,
+  forbidden: catalogMessages.forbidden,
   not_found: importMessages.jobNotFound,
   busy: importMessages.applyBusy,
   failed: importMessages.applyNoResponse,

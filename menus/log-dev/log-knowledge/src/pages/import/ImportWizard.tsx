@@ -242,6 +242,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
         if (before.phase === 'stopped') { setEnd(before.end); setPhase('stopped'); } else setPhase('ready');
         return;
       }
+      setResult(null);
       const outcome = await runApplyLoop({
         step: expectedPlanVersion => apply.run({ jobId: plan.detail.job.id, expectedPlanVersion }) as Promise<ActionResult<ImportApplyResult>>,
         planVersion: fresh.detail.job.planVersion, onProgress: next => { if (mounted.current) setProgress(next); }, shouldStop: () => !mounted.current,
@@ -252,7 +253,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       if (after.outcome === 'ok' && after.data) setResult(after.data); else if (outcome.kind === 'done') setResult(null);
       // Only a job that cannot change any more ends the wizard; a loop that merely stopped keeps its recovery and its cancellation.
       const status = after.outcome === 'ok' && after.data ? after.data.job.status : null;
-      const terminal = outcome.kind === 'done' || outcome.kind === 'not_found' || (status !== null && TERMINAL.includes(status));
+      const terminal = outcome.kind === 'done' || outcome.kind === 'forbidden' || outcome.kind === 'not_found' || (status !== null && TERMINAL.includes(status));
       setEnd(outcome); setPhase(terminal ? 'finished' : 'stopped'); setRevision(n => n + 1);
     } catch {
       // The SDK rejects with AbortError when the screen goes away or the session changes; only a still-mounted wizard needs an end state.
@@ -419,7 +420,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     </div>;
   } else if (step === 4 && job && plan) {
     const doneEnd = end?.kind === 'done' ? end : null;
-    const live: ImportApplyCounts | null = result?.applyCounts ?? doneEnd?.counts ?? progress?.counts ?? null;
+    const live: ImportApplyCounts | null = result?.applyCounts ?? doneEnd?.counts ?? progress?.counts ?? (job.status === 'applying' ? plan.detail.applyCounts : null);
     const total = planRows.length;
     const doneRows = progress ? total - progress.remaining : 0;
     const status = result?.job.status ?? doneEnd?.status ?? job.status;
@@ -442,14 +443,15 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       {finished && end?.kind === 'done' && <Notice tone={end.status === 'completed' ? 'emerald' : 'amber'} title={end.status === 'completed' ? tx(importMessages.didApply) : tx(importMessages.someFailed)}>
         {end.status === 'completed' ? tx(importMessages.catalogUpdated) : tx(importMessages.retryOnlyFailures)}</Notice>}
       {(phase !== 'ready') && live && <Counts items={[[tx(importMessages.applied), live.applied, 'success'], [tx(importMessages.unchanged), live.unchanged, 'neutral'], [tx(importMessages.skipped), live.skipped, 'neutral'], [tx(importMessages.excluded), live.excluded, 'neutral'], [tx(importMessages.failed), live.failed, live.failed > 0 ? 'danger' : 'neutral'],
-        ...(live.unresolved > 0 ? [[tx(importMessages.unresolved), live.unresolved, 'warning'] as const] : [])]} />}
+        ...(live.unresolved > 0 ? [[tx(importMessages.unresolved), live.unresolved, 'warning'] as const] : []),
+        ...(live.remaining > 0 ? [[tx(importMessages.remaining), live.remaining, 'warning'] as const] : [])]} />}
       {ended && <p className="t-caption text-text-muted">{tx(importMessages.jobStatus)} {tx(JOB_STATUS_COPY[status])}</p>}
       {ended && <ImportRowsTable key={`result:${revision}`} mode="result" title={tx(importMessages.resultRows)} jobId={job.id} mapping={job.mapping} fetchDetail={fetchDetail} onDetail={() => undefined} />}
     </div>;
   } else body = <p className="text-sm text-text-muted">{t('loading')}</p>;
 
   // The loop's own terminal status stands in when re-reading the job failed, so the retry button is never lost.
-  const partial = finished && (result?.job.status ?? (end?.kind === 'done' ? end.status : job?.status)) === 'partial_failure';
+  const partial = finished && end?.kind !== 'forbidden' && end?.kind !== 'not_found' && (result?.job.status ?? (end?.kind === 'done' ? end.status : job?.status)) === 'partial_failure';
   const footer = <footer className="@container flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-card elevation-panel px-4 py-2.5">
     <div className="flex gap-2">
       {step === 2 && <Button type="button" variant="secondary" disabled={busy} onClick={() => { setStep(1); }}>{tx(importMessages.pasteAgain)}</Button>}

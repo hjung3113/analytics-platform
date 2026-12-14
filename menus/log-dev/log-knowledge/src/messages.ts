@@ -919,6 +919,7 @@ export const importMessages = {
   excluded: { ko: '제외', en: 'Excluded' },
   failed: { ko: '실패', en: 'Failed' },
   unresolved: { ko: '정리 안 됨', en: 'Unresolved' },
+  remaining: { ko: '남음', en: 'Remaining' },
   resultRows: { ko: '적용 결과 행', en: 'Applied rows' },
   pasteAgain: { ko: '다시 붙여넣기', en: 'Paste again' },
   previous: { ko: '이전', en: 'Back' },
