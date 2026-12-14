@@ -1,8 +1,7 @@
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { TasksRouteView } from '../../../../test/screen-host/routes/_authed/tasks';
 import { type TaskDto, listTasksQuerySchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -55,6 +54,8 @@ vi.mock('../../../../test/host-adapters/features/tasks/components/TaskDetailPane
   TaskDetailPanel: () => null,
 }));
 
+const ASSIGNEE_ID = '20000000-0000-0000-0000-000000000002';
+
 const task: TaskDto = {
   id: '10000000-0000-0000-0000-000000000001',
   workspace_id: '90000000-0000-0000-0000-000000000009',
@@ -63,7 +64,7 @@ const task: TaskDto = {
   title: '매출 리포트 쿼리 플랜 개선',
   status: 'backlog',
   priority: 'high',
-  assignee_actor_id: '20000000-0000-0000-0000-000000000002',
+  assignee_actor_id: ASSIGNEE_ID,
   assignee_team_id: null,
   due_date: null,
   milestone_id: null,
@@ -163,18 +164,32 @@ describe('TaskListRoute My Tasks view', () => {
     expect(queries.map((query) => query.cursor)).toContain('next');
   });
 
-  it.each([
-    { view: 'my' as const, showsAssignee: false },
-    { view: 'backlog' as const, showsAssignee: true },
-  ])('shows assignee metadata only in the $view view', async ({ view, showsAssignee }) => {
-    renderWithClient(<TasksRouteView search={{ view }} />);
+  it.each(['my', 'backlog'] as const)(
+    'shows the unavailable assignee label for an assigned row in %s',
+    async (view) => {
+      renderWithClient(<TasksRouteView search={{ view }} />);
 
-    expect(await screen.findByText(task.title)).toBeInTheDocument();
-    if (showsAssignee) {
-      expect(screen.getByText(GLOSSARY.unknownUser)).toBeInTheDocument();
-    } else {
-      expect(screen.queryByText(GLOSSARY.unknownUser)).not.toBeInTheDocument();
-    }
+      const title = await screen.findByText(task.title);
+      const row = title.closest<HTMLElement>('[data-list-row]');
+      if (!row) throw new Error('Task row is missing');
+      expect(within(row).getByText('이름 확인 불가', { exact: true })).toBeInTheDocument();
+      expect(within(row).queryByText('알 수 없는 사용자', { exact: true })).not.toBeInTheDocument();
+      expect(row).not.toHaveTextContent(ASSIGNEE_ID.slice(0, 8));
+    },
+  );
+
+  it('omits assignee metadata for an unassigned My Tasks row', async () => {
+    apiClientMock.mockResolvedValueOnce({
+      status: 200,
+      data: { items: [{ ...task, assignee_actor_id: null }], page: { total: 1, has_more: false } },
+    });
+    renderWithClient(<TasksRouteView search={{ view: 'my' }} />);
+
+    const title = await screen.findByText(task.title);
+    const row = title.closest<HTMLElement>('[data-list-row]');
+    if (!row) throw new Error('Task row is missing');
+    expect(within(row).queryByText('이름 확인 불가', { exact: true })).not.toBeInTheDocument();
+    expect(within(row).queryByText('담당자 없음', { exact: true })).not.toBeInTheDocument();
   });
 
   it.each([

@@ -15,6 +15,7 @@ const fetchTaskRequestsMock = vi.hoisted(() => vi.fn(async () => ({ items: [] })
 const readActorsError = vi.hoisted(() => vi.fn<() => Error | undefined>());
 const workspaceActors = vi.hoisted(() => ({
   actors: [] as Array<{ id: string; display_name: string }>,
+  isPending: false,
 }));
 const findingSourceType = vi.hoisted(() => ({
   value: 'manual' as 'voc' | 'voc_cluster' | 'survey' | 'survey_response' | 'manual',
@@ -108,7 +109,7 @@ vi.mock('../../../../voc-cluster/hooks/useVocClusterDetail', () => ({
 }));
 
 vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({ actors: workspaceActors.actors, error: readActorsError() }),
+  useWorkspaceActors: () => ({ ...workspaceActors, error: readActorsError() }),
 }));
 
 vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
@@ -194,6 +195,12 @@ const mediumFinding: FindingDto = {
   source: null,
 };
 
+function getCreatorRow(): HTMLElement {
+  const row = screen.getByText('생성자', { selector: 'dt' }).parentElement;
+  if (!row) throw new Error('Finding creator row is missing');
+  return row;
+}
+
 describe('FindingDetailPanel', () => {
   it.each([
     {
@@ -232,6 +239,7 @@ describe('FindingDetailPanel', () => {
 
   afterEach(() => {
     globalThis.fetch = ORIGINAL_FETCH;
+    workspaceActors.isPending = false;
     vi.restoreAllMocks();
   });
 
@@ -244,11 +252,11 @@ describe('FindingDetailPanel', () => {
 
   // #679 FIX2: an unresolvable creator is unknown, not absent — the fallback must
   // not imply the Finding has no creator.
-  it('falls back to 알 수 없는 사용자 when the creator is missing from actorsById', () => {
+  it('falls back to 이름 확인 불가 when the creator is missing from actorsById', () => {
     workspaceActors.actors = [];
     renderWithClient(<FullFindingDetail finding={mediumFinding} />);
 
-    expect(screen.getByText('알 수 없는 사용자')).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
   });
 
   it('shows the rate-limit wait when the Finding assignee lookup returns 429', () => {
@@ -258,6 +266,61 @@ describe('FindingDetailPanel', () => {
     renderWithClient(<FullFindingDetail finding={{ ...mediumFinding, owner_actor_id: 'unresolved-actor' }} />);
     expect(screen.getByTestId('finding-owner-field')).toHaveTextContent('요청이 너무 많습니다. 7초 후 다시 시도해 주세요.');
   });
+
+  it('shows the rate-limit wait in the Finding creator chip when the lookup returns 429', () => {
+    readActorsError.mockReturnValueOnce(new ApiError(429, {
+      code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 7 },
+    }));
+    const creatorId = '40000000-0000-0000-0000-000000000099';
+    renderWithClient(<FullFindingDetail finding={{
+      ...mediumFinding,
+      owner_actor_id: mediumFinding.created_by,
+      created_by: creatorId,
+    }} />);
+
+    const creatorRow = getCreatorRow();
+    const retryMessage = '요청이 너무 많습니다. 7초 후 다시 시도해 주세요.';
+    expect(within(creatorRow).getByText(retryMessage, { exact: true })).toBeVisible();
+    expect(creatorRow.querySelector('[aria-hidden="true"].border-dashed')).toBeInTheDocument();
+    expect(creatorRow).not.toHaveTextContent(creatorId.slice(0, 8));
+    const owner = within(screen.getByTestId('finding-owner-field'));
+    expect(owner.getByText('분석가', { exact: true })).toBeVisible();
+    expect(owner.queryByText(retryMessage, { exact: true })).not.toBeInTheDocument();
+  });
+
+  it('keeps the resolved Finding creator name when the directory returns 429', () => {
+    readActorsError.mockReturnValueOnce(new ApiError(429, {
+      code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 7 },
+    }));
+    renderWithClient(<FullFindingDetail finding={mediumFinding} />);
+
+    const creator = within(getCreatorRow());
+    expect(creator.getByText('분석가', { exact: true })).toBeVisible();
+    expect(creator.queryByText('요청이 너무 많습니다. 7초 후 다시 시도해 주세요.', { exact: true }))
+      .not.toBeInTheDocument();
+  });
+
+  it.each([
+    { state: 'pending', isPending: true, error: undefined, label: '…' },
+    { state: 'an ordinary error', isPending: false, error: new Error('directory unavailable'), label: '이름 확인 불가' },
+  ])(
+    'keeps the unresolved Finding assignee and creator labels with $state',
+    ({ isPending, error, label }) => {
+      workspaceActors.actors = [];
+      workspaceActors.isPending = isPending;
+      readActorsError.mockReturnValueOnce(error);
+      renderWithClient(<FullFindingDetail finding={{
+        ...mediumFinding,
+        owner_actor_id: mediumFinding.created_by,
+      }} />);
+
+      for (const row of [getCreatorRow(), screen.getByTestId('finding-owner-field')]) {
+        expect(within(row).getByText(label, { exact: true })).toBeVisible();
+        expect(row).not.toHaveTextContent(mediumFinding.created_by.slice(0, 8));
+        expect(row).not.toHaveTextContent('directory unavailable');
+      }
+    },
+  );
 
   it.each([
     ['voc', 'VOC'],

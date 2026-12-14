@@ -2,12 +2,14 @@
 // Detail and execution state live in their Finding-owned section controllers.
 
 import { ProgressNotesSection } from '../../../cross-system/progress-notes/ProgressNotesSection';
+import { isRateLimited } from '../../../../lib/api/types';
 import {
   FINDING_CONFIDENCE_LABELS,
   FINDING_SOURCE_TYPE_LABELS,
   FINDING_STATUS_LABELS,
 } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
+import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
 import { shortId } from '../../../../lib/identity';
@@ -23,6 +25,7 @@ import {
   type SeverityEnum,
   SkeletonBlocks,
   UserChip,
+  personFallbackLabel,
 } from '@ap/ui';
 import { Lock } from 'lucide-react';
 import type * as React from 'react';
@@ -67,6 +70,7 @@ export function FullFindingDetail({
     linkTaskOpen,
     setLinkTaskOpen,
     actorsById,
+    actorsError,
     actorsPending,
     eligibleOwners,
     managedSystemsById,
@@ -82,6 +86,8 @@ export function FullFindingDetail({
     notActionableHistory,
   } = useFindingDetailController(finding);
   const creatorName = actorsById.get(finding.created_by);
+  const creatorRateLimited = !creatorName && isRateLimited(actorsError);
+  const creatorUnavailableLabel = personFallbackLabel({});
   const executionController = useFindingExecutionSection(finding);
   const evidenceVocs = useFindingEvidenceVocs(finding.id);
   const { canLink } = useHostSeam();
@@ -164,6 +170,7 @@ export function FullFindingDetail({
               finding={finding}
               canManage={canManage}
               actorsById={actorsById}
+              actorsError={actorsError}
               actorsPending={actorsPending}
               eligibleOwners={eligibleOwners}
             />
@@ -171,7 +178,10 @@ export function FullFindingDetail({
               <FieldRow label="생성자" inset="none">
                 <UserChip
                   user={creatorName ? { display_name: creatorName } : null}
-                  pending={actorsPending}
+                  pending={actorsPending && !creatorRateLimited}
+                  unavailableLabel={creatorRateLimited
+                    ? readErrorMessage(actorsError, creatorUnavailableLabel)
+                    : creatorUnavailableLabel}
                   size="sm"
                 />
               </FieldRow>

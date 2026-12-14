@@ -7,6 +7,7 @@ import { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { FINDING_RESPONSIBILITY_COPY as COPY } from '../../../../lib/copy/finding-responsibility';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
+import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { shortId } from '../../../../lib/identity';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import { type FindingDto, patchFindingResponseSchema } from '@ap/feature-shared';
@@ -42,12 +43,14 @@ export function FindingOwnerField({
   finding,
   canManage,
   actorsById,
+  actorsError,
   actorsPending = false,
   eligibleOwners,
 }: {
   finding: FindingDto;
   canManage: boolean;
   actorsById: Map<string, string>;
+  actorsError?: unknown;
   actorsPending?: boolean;
   eligibleOwners: ReadonlyArray<{ id: string; name: string }>;
 }) {
@@ -77,8 +80,15 @@ export function FindingOwnerField({
     retry: false,
   });
   const teamLabel = team.data?.teams?.[0]?.name ?? `${COPY.team} · ${shortId(teamId ?? '')}`;
+  const ownerName = finding.owner_actor_id
+    ? personFallbackLabel({
+        id: finding.owner_actor_id,
+        displayName: actorsById.get(finding.owner_actor_id),
+        unavailableText: '',
+      })
+    : '';
   const label = finding.owner_actor_id
-    ? personFallbackLabel({ id: finding.owner_actor_id, displayName: actorsById.get(finding.owner_actor_id), pending: actorsPending })
+    ? ownerName || readErrorMessage(actorsError, personFallbackLabel({ pending: actorsPending }))
     : teamId
       ? teamLabel
       : GLOSSARY.unassigned;
