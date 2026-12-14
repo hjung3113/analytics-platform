@@ -10,8 +10,10 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   outputDir: './test-results/storybook',
+  reporter: [['list'], ['html', { outputFolder: './playwright-report-storybook', open: 'never' }]],
   use: {
     baseURL,
+    browserName: 'chromium',
     viewport: { width: 1440, height: 900 },
     locale: 'ko-KR',
     trace: 'retain-on-failure',

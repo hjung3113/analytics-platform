@@ -1,34 +1,47 @@
 #!/usr/bin/env bash
 # Verdict of the required `Platform contracts (E2E)` check (#1019): which E2E result it needs, and the one-line summary of what ran.
 # The check never reports Skipped; it passes from real results only:
-#   docs-only run (CODE=false) or nothing selected (E2E=none) → pass, no shard was needed
+#   docs-only run (CODE=false) or nothing selected (E2E=none and E2E_STORYBOOK not true) → pass, no shard was needed
 #   everything else (all, a spec list, base-path-only, or empty because `changes` failed → everything ran) → the shard job result must be exactly `success`
 #
-#   CODE=<code output> E2E=<e2e output> E2E_BASE_PATH=<output> SHARD_RESULT=<needs result> .github/scripts/e2e-verdict.sh   exit 0 = pass; prints the summary line (also appended to $GITHUB_STEP_SUMMARY)
+#   CODE=<code output> E2E=<e2e output> E2E_BASE_PATH=<output> E2E_STORYBOOK=<output> SHARD_RESULT=<needs result> .github/scripts/e2e-verdict.sh
+#   exit 0 = pass; prints the summary line (also appended to $GITHUB_STEP_SUMMARY)
 #   .github/scripts/e2e-verdict.sh --self-test
 set -u
 
-summary_line() { # <code> <e2e> <base_path>
-  local code="$1" e2e="$2" base="$3"
-  if [ "$code" = false ] || [ "$e2e" = none ]; then echo "E2E skipped: no affected spec"
-  elif [ "$e2e" = all ] || [ -z "$e2e" ]; then echo "E2E: all"
-  elif [ "$e2e" = base-path-only ]; then echo "E2E: base-path only (selection)"
-  elif [ "$base" = true ]; then echo "E2E: $e2e + base-path (selection)"
-  else echo "E2E: $e2e (selection)"
+no_shard_needed() { # <code> <e2e> <storybook>
+  [ "$1" = false ] || { [ "$2" = none ] && [ "$3" != true ]; }
+}
+
+summary_line() { # <code> <e2e> <base_path> <storybook>
+  local code="$1" e2e="$2" base="$3" storybook="$4" suffix="" selection
+  if [ "$storybook" = true ]; then suffix=" + Storybook"; fi
+  if no_shard_needed "$code" "$e2e" "$storybook"; then echo "E2E skipped: no affected spec"
+  elif [ "$e2e" = all ] || [ -z "$e2e" ]; then echo "E2E: all$suffix"
+  else
+    case "$e2e" in
+      none) selection="Storybook only" ;;
+      base-path-only) selection="base-path${suffix:- only}" ;;
+      *)
+        selection="$e2e"
+        if [ "$base" = true ]; then selection="$selection + base-path"; fi
+        selection="$selection$suffix"
+        ;;
+    esac
+    echo "E2E: $selection (selection)"
   fi
 }
 
-verdict() { # <code> <e2e> <shard result>
-  if [ "$1" = false ] || [ "$2" = none ]; then return 0; fi
-  [ "$3" = success ]
+verdict() { # <code> <e2e> <storybook> <shard result>
+  no_shard_needed "$1" "$2" "$3" || [ "$4" = success ]
 }
 
 if [ "${1:-}" = "--self-test" ]; then
   bad=0
-  expect() { # <name> <want exit> <want line> <code> <e2e> <base> <shard>
-    local name="$1" want="$2" line="$3" code="$4" e2e="$5" base="$6" shard="$7" got out
-    verdict "$code" "$e2e" "$shard"; got=$?
-    out="$(summary_line "$code" "$e2e" "$base")"
+  expect() { # <name> <want exit> <want line> <code> <e2e> <base> <shard> [storybook]
+    local name="$1" want="$2" line="$3" code="$4" e2e="$5" base="$6" shard="$7" storybook="${8:-}" got out
+    verdict "$code" "$e2e" "$storybook" "$shard"; got=$?
+    out="$(summary_line "$code" "$e2e" "$base" "$storybook")"
     if [ "$got" -eq "$want" ] && [ "$out" = "$line" ]; then echo "ok   $name"; else echo "FAIL $name → exit $got '$out', want $want '$line'"; bad=1; fi
   }
   A="E2E: all"; S="E2E skipped: no affected spec"
@@ -57,12 +70,19 @@ if [ "${1:-}" = "--self-test" ]; then
   expect "changes failed, shard skipped" 1 "$A"                                     ""     ""                   ""     skipped
   expect "changes failed, shard cancelled" 1 "$A"                                   ""     ""                   ""     cancelled
   expect "e2e output lost only"   1 "$A"                                            true   ""                   ""     skipped
+  expect "pr Storybook-only ok"   0 "E2E: Storybook only (selection)"                true   none                 false  success true
+  expect "pr Storybook-only fails" 1 "E2E: Storybook only (selection)"               true   none                 false  failure true
+  expect "pr Storybook-only skipped" 1 "E2E: Storybook only (selection)"             true   none                 false  skipped true
+  expect "pr base-path and Storybook" 0 "E2E: base-path + Storybook (selection)"     true   base-path-only       true   success true
+  expect "pr specs, base-path and Storybook" 1 "E2E: a.spec.ts + base-path + Storybook (selection)" true a.spec.ts true failure true
+  expect "push with Storybook"    0 "E2E: all + Storybook"                           true   all                  true   success true
+  expect "docs-only overrides Storybook" 0 "$S"                                     false  none                 false  skipped true
   [ "$bad" -eq 0 ] && echo "e2e-verdict self-test passed"
   exit "$bad"
 fi
 
-code="${CODE:-}"; e2e="${E2E:-}"; base="${E2E_BASE_PATH:-}"; shard="${SHARD_RESULT:-}"
-line="$(summary_line "$code" "$e2e" "$base")"
-echo "$line (code=${code:-<empty>} e2e=${e2e:-<empty>} shards=${shard:-<empty>})"
+code="${CODE:-}"; e2e="${E2E:-}"; base="${E2E_BASE_PATH:-}"; storybook="${E2E_STORYBOOK:-}"; shard="${SHARD_RESULT:-}"
+line="$(summary_line "$code" "$e2e" "$base" "$storybook")"
+echo "$line (code=${code:-<empty>} e2e=${e2e:-<empty>} storybook=${storybook:-<empty>} shards=${shard:-<empty>})"
 [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
-verdict "$code" "$e2e" "$shard"
+verdict "$code" "$e2e" "$storybook" "$shard"

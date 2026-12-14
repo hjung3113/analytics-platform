@@ -37,6 +37,7 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 - CI sharding (#666):
   - To reproduce one shard run `pnpm e2e --shard=2/8`; never put `--` before the argument (Playwright reads it as a file filter).
   - Re-measure the weights from a merged report when a spec grows or a new slow spec lands.
+- Storybook table CI: `pnpm --filter @ap/platform-e2e run e2e:storybook`. HTML and screenshots go to `playwright-report-storybook/`. See `.github/scripts/select-e2e.mjs` for PR triggers.
 
 ## Start-kit browser check (#1702)
 
@@ -47,7 +48,7 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 
 ## Real-server contract E2E (#593)
 
-CI runs the default mock E2E config only; no CI job executes real specs or the real assembly browser flow. A PR changing only `tests-real/**` or `playwright.real*.config.ts` is not run by CI; run the changed spec with `e2e:real` before pushing. Covered contracts and the unavailable-on-real table: [`real-server-checklist.md`](../../docs/integration/real-server-checklist.md).
+CI's platform-app browser checks use the mock assembly. Run changed real-server specs with `e2e:real` before pushing. See [`real-server-checklist.md`](../../docs/integration/real-server-checklist.md) for coverage and the flows unavailable on the real server.
 
 - Use an isolated `platform_<name>` DB from `verify-db.sh`, with `platform_app` and `platform_migrate` on port 5439. Use core seed. Guard the URLs before any reset. Use SQL only for rate-limit cleanup and fixtures with no HTTP surface.
 - For bridge coverage, register the expected GET before navigation, require 2xx, then assert loaded rows or an explicit empty state. Poll the authenticated usage-summary GET for persisted deltas.

@@ -1,10 +1,11 @@
 // CI `changes` job (#1019, #3355): picks the E2E specs for PR feedback; main pushes and manual runs always run the full suite. Node builtins only (no setup-node, no install).
 //
 //   e2e            'all'            every spec (non-PR events and PR fail-safes below)
-//                  'none'           nothing to run (the shard job is skipped, the required check passes from this value)
+//                  'none'           no main-config or base-path specs (Storybook can still select one shard)
 //                  'base-path-only' only the base-path run (its spec changed); the main-config run is skipped
 //                  '<a.spec.ts> …'  space-separated spec file names under apps/platform-e2e/tests/ (all exist; never base-path.spec.ts)
 //   e2e_base_path  'true' | 'false'  whether the base-path run (`pnpm e2e:base-path`) runs
+//   e2e_storybook  'true' | 'false'  whether shard 1 runs the Storybook browser suite
 //   e2e_shards     JSON matrix: 8 for 'all'; for a PR spec selection one shard per SHARD_BUDGET_SECONDS of estimated test time (1..8, #3471)
 //   e2e_total      number of shards in the matrix
 //   e2e_kit        'true' on push and dispatch; kit browser checks are release-only
@@ -61,6 +62,19 @@ const WATCHED = [
   { path: sdkSource(`${heldTableOwners}/src`), specs: [HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldTableOwners}/package\\.json$`), specs: [HELD_TABLE_SPEC] },
 ];
+// The Storybook suite checks table rendering, including the shared theme and typography CSS.
+const STORYBOOK_INPUTS = [
+  sdkSource('components/src/table'),
+  /^packages\/sdk\/(?:components\/src\/styles\.css|ui\/src\/styles\/[^/]+\.css)$/,
+  /^tooling\/storybook\//,
+  /^apps\/platform-e2e\/(?:tests-storybook\/|(?:package\.json|playwright\.storybook\.config\.ts|tests\/(?:origin-guard|support)\.ts|tests-real\/port\.ts)$)/,
+  /^\.github\/(?:workflows\/ci\.yml|scripts\/(?:classify-changes\.mjs|select-e2e\.mjs|e2e-verdict\.sh))$/,
+];
+const storybookInput = (file) => {
+  // Git can quote the path. The watched prefixes use ASCII.
+  const path = file.startsWith('"') && file.endsWith('"') ? file.slice(1, -1) : file;
+  return !path.endsWith('.md') && STORYBOOK_INPUTS.some(pattern => pattern.test(path));
+};
 // A static count of matching call sites in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`; two on one line
 // count two, and a literal `test.each(...)` counts none. Calibrated on the observed suite, not exact: a loop that registers many tests at one
 // call site counts once, and nothing bounds that
@@ -192,7 +206,8 @@ export function main({ env = process.env, cwd = process.cwd(), stdout = process.
   if (files) stdout.write(`changed files:\n${files.join('\n')}\n`);
   const isPr = env.EVENT === 'pull_request';
   const limits = matrixParallel({ isPr, server: env.SERVER, e2e: result.e2e, total: Number(result.e2e_total) });
-  const text = Object.entries({ ...result, ...limits, e2e_kit: String(!isPr) }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+  const storybook = !isPr || env.FULL_INPUT === 'true' || !files?.length || files.some(storybookInput);
+  const text = Object.entries({ ...result, ...limits, e2e_kit: String(!isPr), e2e_storybook: String(storybook) }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
   stdout.write(text);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, text);
 }
@@ -458,6 +473,44 @@ function selfTest() {
       `@import url("${specifier}");`,
     ].join('\n'));
     check('watch: follows a quoted CSS import URL and ignores CSS prose and comments', [...fixtureImportClosure(dir, 'fixture.css')], ['fixture.css', extra]);
+
+    const story = 'tooling/storybook/src/states/PlatformDataTableStateSample.tsx';
+    const held = `${T}${HELD_TABLE_SPEC}`;
+    const storyBase = commit('Storybook selection baseline', [story, held, weights], [], { [weights]: WEIGHTS });
+    const storyCommit = commit('Storybook fixture only', [story]);
+    const storyPr = { EVENT: 'pull_request', BASE: storyBase, HEAD: storyCommit };
+    const readStorySelection = env => cli(env).out.match(/^e2e_storybook=(.*)$/m)?.[1];
+    check('storybook: real Storybook-only PR selects one shard and no main/base-path specs',
+      cli(storyPr).out.match(/^e2e(?:_base_path|_shards|_total|_storybook)?=.*$/gm)?.sort(),
+      ['e2e=none', 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
+    const tableCommit = commit('SDK table body', [`${C}table/TableBody.tsx`]);
+    check('storybook: table PR retains held-table spec selection', cli({ EVENT: 'pull_request', BASE: storyCommit, HEAD: tableCommit }).out
+      .match(/^e2e(?:_storybook)?=.*$/gm), [`e2e=${HELD_TABLE_SPEC}`, 'e2e_storybook=true']);
+    check('storybook: unrelated PR', readStorySelection({ EVENT: 'pull_request', BASE: spec, HEAD: code }), 'false');
+    check('storybook: main push', readStorySelection({ EVENT: 'push' }), 'true');
+    check('storybook: manual full', readStorySelection({ EVENT: 'workflow_dispatch', FULL_INPUT: 'true' }), 'true');
+    check('storybook: unknown PR diff', readStorySelection({ EVENT: 'pull_request' }), 'true');
+    const basePathCommit = commit('base-path spec and Storybook fixture', [`${T}${BASE_PATH_SPEC}`, story]);
+    check('storybook: base-path and Storybook use the same shard',
+      cli({ EVENT: 'pull_request', BASE: tableCommit, HEAD: basePathCommit }).out
+        .match(/^e2e(?:_base_path|_shards|_total|_storybook)?=.*$/gm)?.sort(),
+      ['e2e=base-path-only', 'e2e_base_path=true', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
+    for (const [path, wanted] of [
+      ['apps/platform-e2e/tests-storybook/platform-data-table-states.spec.ts', true],
+      ['apps/platform-e2e/playwright.storybook.config.ts', true],
+      ['apps/platform-e2e/package.json', true],
+      ['.github/workflows/ci.yml', true],
+      ['.github/scripts/select-e2e.mjs', true],
+      ['.github/scripts/e2e-verdict.sh', true],
+      ['packages/sdk/ui/src/styles/index.css', true],
+      ['apps/platform-e2e/playwright.config.ts', false],
+      ['.github/scripts/last-green-main-sha.mjs', false],
+      ['packages/sdk/components/src/chart/EChartImpl.tsx', false],
+    ]) check(`storybook input: ${path}`, storybookInput(path), wanted);
+    const estimateFailure = commit('main spec with missing weights', [`${T}hw-time.spec.ts`], [weights]);
+    check('storybook: unrelated PR with a failed main estimate keeps Storybook off',
+      cli({ EVENT: 'pull_request', BASE: basePathCommit, HEAD: estimateFailure }).out.match(/^e2e(?:_storybook)?=.*$/gm),
+      ['e2e=all', 'e2e_storybook=false']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

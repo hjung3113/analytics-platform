@@ -7,6 +7,7 @@ __pycache__/
 # Playwright outputs (apps/platform-e2e)
 test-results/
 playwright-report/
+playwright-report-storybook/
 contract-report/
 contract-report-real/
 blob-report/

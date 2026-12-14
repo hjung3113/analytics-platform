@@ -34,6 +34,7 @@ concurrency:
 # `Platform workspace (pnpm monorepo)`는 병렬 Job(Platform static·Platform test 조각 4개, #1680)의 모음 Job이고, 하위 결과가 모두 정확히 success일 때만 통과한다.
 # PR은 직접 바꾼 E2E spec만 실행하되, 예상 소요 시간에 따라 여러 shard로 나눈다(#3355, #3471). 제품 코드만 바꾼 PR은 E2E를 돌리지 않는다. 예외(#4044): `packages/sdk/components/src/{chart,dock,drawer}/` 소스를 바꾼 PR은 `menu-depths`·`log-lifecycle`·`contract-chart`도, `components/src/dock/`·`packages/sdk/shell/src/board/` 소스를 바꾼 PR은 `contract-board`도 실행한다.
 # main push와 수동 실행은 전체 E2E를 실행한다. main 실패 요약은 마지막 green main SHA 이후의 배치 PR과 실패한 검사를 보여 준다(#3082).
+# 표 Storybook 브라우저 검사는 전체 실행과 select-e2e.mjs가 고른 PR에서 shard 1이 실행한다(#4132).
 # 기능 패키지는 서브모듈이 아니라 일반 디렉터리(apps/platform-api·packages/feature/*·docs/{product,design,user-guide}/features·docs/architecture/platform-api)라 checkout 옵션이 따로 없다(기능 게이트도 ci.yml이 소유).
 
 # 새 검사 배치는 .agents/conductor/addenda/lens-quality.md의 Pre-go-live를 따른다.
@@ -60,6 +61,7 @@ jobs:
       baseline: ${{ steps.baseline.outputs.sha }}
       e2e: ${{ steps.e2e.outputs.e2e }}
       e2e_base_path: ${{ steps.e2e.outputs.e2e_base_path }}
+      e2e_storybook: ${{ steps.e2e.outputs.e2e_storybook }}
       e2e_shards: ${{ steps.e2e.outputs.e2e_shards }}
       e2e_total: ${{ steps.e2e.outputs.e2e_total }}
       e2e_kit: ${{ steps.e2e.outputs.e2e_kit }}
@@ -737,12 +739,12 @@ jobs:
 
   # #666: each Playwright shard starts a dev server and runs with one worker. The full suite uses eight shards.
   # A PR runs the specs `select-e2e.mjs` picked, split by their estimated test time (#3355, #3471). #2182 balances full runs by test time.
-  # Empty outputs (`changes` failed) fall back to the whole run: 8 shards, no spec list, base-path run; kit runs only outside PRs (#1931).
+  # Empty outputs (`changes` failed) fall back to the whole run: 8 shards, no spec list, base-path and Storybook runs; kit runs only outside PRs (#1931).
   platform-contracts-e2e-shard:
     name: Platform contracts (E2E shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_total || '8' }})
     needs: changes
-    # Not a required check, so skipping it is safe (the aggregate below reads `e2e == 'none'` for the verdict); runs when `changes` failed (no output).
-    if: ${{ !cancelled() && (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'none' }}
+    # The required aggregate uses the same selection to decide whether a successful shard is needed.
+    if: ${{ !cancelled() && (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && ((needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'none' || (needs.changes.result == 'success' && needs.changes.outputs.e2e_storybook || '') == 'true') }}
     runs-on: ubuntu-latest
     # #669: the shard time was never the test slices (≈220–250 s each, balanced) but `playwright install --with-deps`,
     # whose apt download of fonts/libnss3 from the runner mirror sometimes took 700+ s on one shard. The official image
@@ -769,6 +771,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The image tag above and @playwright/test must move together; fail loudly instead of drifting.
       - name: Playwright image matches @playwright/test
+        id: playwright-image
         run: |
           want="$(node -p "require('./apps/platform-e2e/node_modules/@playwright/test/package.json').version")"
           test "$want" = "1.66.0" || { echo "::error::@playwright/test is $want but the E2E container is mcr.microsoft.com/playwright:v1.66.0-noble — bump both"; exit 1; }
@@ -797,7 +800,7 @@ jobs:
       # A spec selection (#1019) is appended as positional paths relative to apps/platform-e2e; 'all' and empty (`changes` failed) run every spec.
       # (A container job's default shell is `sh`: POSIX only.)
       - name: Run contracts
-        if: ${{ (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'base-path-only' }}
+        if: ${{ (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'base-path-only' && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'none' }}
         env:
           E2E: ${{ needs.changes.result == 'success' && needs.changes.outputs.e2e || '' }}
         run: |
@@ -818,7 +821,7 @@ jobs:
       - if: ${{ matrix.shard == fromJSON(needs.changes.result == 'success' && needs.changes.outputs.e2e_total || '8') && (needs.changes.result == 'success' && needs.changes.outputs.e2e_base_path || '') != 'false' && !cancelled() }}
         run: pnpm e2e:base-path
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'base-path-only' }}
+        if: ${{ !cancelled() && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'base-path-only' && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'none' }}
         with:
           name: platform-e2e-blob-${{ matrix.shard }}
           path: apps/platform-e2e/blob-report/
@@ -829,6 +832,18 @@ jobs:
           name: platform-e2e-base-path-report
           path: apps/platform-e2e/contract-report/base-path/
           retention-days: 1
+      # Run independently of the other browser suites once the browser image and installation are ready.
+      - name: Run Storybook table states
+        id: storybook
+        if: ${{ !cancelled() && steps.playwright-image.outcome == 'success' && matrix.shard == 1 && ((needs.changes.result == 'success' && needs.changes.outputs.e2e_storybook || '') == 'true' || (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') == '') }}
+        run: CI=true pnpm --filter @ap/platform-e2e run e2e:storybook
+      - name: Upload Storybook table evidence
+        if: ${{ !cancelled() && (steps.storybook.outcome == 'success' || steps.storybook.outcome == 'failure') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: platform-storybook-table-browser-report
+          path: apps/platform-e2e/playwright-report-storybook/
+          retention-days: 14
 
   # One job under the old name: it merges the shard blobs into the single per-item report and carries the verdict, so a
   # required status check keeps naming `Platform contracts (E2E)` however the shards change.
@@ -836,9 +851,9 @@ jobs:
     name: Platform contracts (E2E)
     # Reuses the typecheck runner slot if E2E finishes first or is deliberately skipped on a PR.
     needs: [changes, platform-typecheck, platform-contracts-e2e-shard, sdk-upgrade-gate, sdk-upgrade-gate-selftest]
-    # Required check: always runs, never Skipped. A Markdown-only run or a run with no affected spec (e2e == 'none') only runs the verdict and passes;
-    # otherwise it also runs when a shard failed. MERGE_REPORT is 'false' only when there are no blobs to merge (nothing selected, or the base-path run alone);
-    # BASE_ONLY is the base-path run alone: no pnpm, only the base-path report is downloaded, summarised in one line and published. Empty outputs (`changes` failed) → the whole run.
+    # Required check: always runs, including after shard failure. MERGE_REPORT is true when main-config specs produce blobs.
+    # BASE_ONLY downloads and publishes the base-path report without a merge. Storybook publishes from shard 1.
+    # Empty outputs (`changes` failed) → the whole run.
     if: ${{ !cancelled() }}
     env:
       MERGE_REPORT: ${{ (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'none' && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'base-path-only' }}
@@ -876,7 +891,7 @@ jobs:
         with:
           name: platform-e2e-base-path-report
           path: apps/platform-e2e/contract-report/base-path
-      # Base-path run alone: nothing to merge, but its report is still published (same artifact name as the merged run).
+      # When only base-path produces a contract report, publish it under the same artifact name as the merged run.
       - uses: actions/download-artifact@v8
         if: ${{ env.BASE_ONLY == 'true' && !cancelled() }}
         continue-on-error: true
@@ -907,7 +922,7 @@ jobs:
             apps/platform-e2e/playwright-report/
           retention-days: 14
       # The merge succeeds even when contracts failed; the verdict is the shards' result (failure, or skipped/cancelled when a shard never ran),
-      # except when nothing needed to run (docs-only, or e2e == 'none'). Table-tested in e2e-verdict.sh --self-test; writes the one-line "E2E: …" summary.
+      # except when nothing needed to run. Table-tested in e2e-verdict.sh --self-test; writes the one-line "E2E: …" summary.
       - name: SDK upgrade verdict
         if: ${{ !cancelled() }}
         env:
@@ -923,6 +938,7 @@ jobs:
           CODE: ${{ needs.changes.result == 'success' && needs.changes.outputs.code || '' }}
           E2E: ${{ needs.changes.result == 'success' && needs.changes.outputs.e2e || '' }}
           E2E_BASE_PATH: ${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_base_path || '' }}
+          E2E_STORYBOOK: ${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_storybook || '' }}
           SHARD_RESULT: ${{ needs.platform-contracts-e2e-shard.result }}
         run: .github/scripts/e2e-verdict.sh
 
