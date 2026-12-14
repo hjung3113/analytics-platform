@@ -138,13 +138,13 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
     </DialogHeader>
     <SegmentedRadio label={word('shareMode', lang)} value={draft.mode} options={(['private', 'people', 'groups', 'official'] as const).map(value => ({ value, label: word(value === 'private' ? 'private' : value === 'people' ? 'peopleMode' : value === 'groups' ? 'groupsMode' : 'officialMode', lang) }))} onChange={mode => setDraft(d => ({ ...d, mode }))} />
 
-    {draft.mode === 'people' && <div className="grid gap-2">
+    {draft.mode === 'people' && <div className="grid min-w-0 grid-cols-1 gap-2">
       <ul className="flex flex-wrap gap-1" aria-label={word('selectedPeople', lang)}>
         {selected.map(notation => {
           const { member: p, text } = notation;
           return <li key={p.userId} className="min-w-0 max-w-full"><Badge variant="secondary" className="max-w-full">
             <div className="flex min-w-0 items-center gap-1">
-              <PersonNotationText notation={notation} />
+              <PersonNotationText notation={notation} place="chip" />
               <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
             </div>
           </Badge></li>;
@@ -157,12 +157,12 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
         {people.status === 'error' && <p role="alert" className="text-xs text-text-danger-label">{word('searchFailed', lang)} <Button type="button" variant="link" size="sm" onClick={people.retry}>{word('retry', lang)}</Button></p>}
         {people.status === 'ready' && people.results.length === 0 && <p className="text-xs text-text-secondary">{word('searchEmpty', lang)}</p>}
       </div>
-      <ul className="grid max-h-40 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
+      <ul className="grid max-h-40 grid-cols-1 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
         {results.map(notation => {
           const { member: p, text } = notation;
           return <li key={p.userId}><label className="flex items-center gap-2 text-sm">
             <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))} aria-label={text} />
-            <PersonNotationText notation={notation} />
+            <PersonNotationText notation={notation} place="row" />
           </label></li>;
         })}
       </ul>

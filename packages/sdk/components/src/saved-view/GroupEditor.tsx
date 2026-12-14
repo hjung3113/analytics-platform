@@ -100,19 +100,19 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
       {!editing && !iAmMember && word('creatorRole', lang)}
     </p>
     {editing && entry.group.kind === 'org-team' && <p className="text-xs text-text-secondary">{word('orgMembersLocked', lang)}</p>}
-    <ul className="flex flex-wrap gap-1" aria-label={word('selectedMembers', lang)}>
+    <ul className="flex min-w-0 flex-wrap gap-1" aria-label={word('selectedMembers', lang)}>
       {selected.map(notation => {
         const { member, text } = notation;
         return <li key={member.userId} className="min-w-0 max-w-full"><Badge variant="secondary" className="max-w-full">
           <div className="flex min-w-0 items-center gap-1">
-            <PersonNotationText notation={notation} />
+            <PersonNotationText notation={notation} place="chip" />
             {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setMembers(list => toggleMember(list, member))}><X className="h-3 w-3" aria-hidden="true" /></Button>}
           </div>
         </Badge></li>;
       })}
       {members.length === 0 && <li className="text-xs text-text-secondary">{word('membersEmpty', lang)}</li>}
     </ul>
-    {!readOnlyMembers && <div className="grid gap-1">
+    {!readOnlyMembers && <div className="grid min-w-0 grid-cols-1 gap-1">
       <label htmlFor={searchId} className="text-xs font-semibold">{word('memberSearch', lang)}</label>
       <Input id={searchId} value={query} placeholder={word('peoplePlaceholder', lang)} onChange={event => setQuery(event.target.value)} />
       <div aria-live="polite">
@@ -120,12 +120,12 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
         {search.status === 'error' && <p role="alert" className="text-xs text-text-danger-label">{word('searchFailed', lang)} <Button type="button" variant="link" size="sm" onClick={search.retry}>{word('retry', lang)}</Button></p>}
         {search.status === 'ready' && search.results.length === 0 && <p className="text-xs text-text-secondary">{word('searchEmpty', lang)}</p>}
       </div>
-      <ul className="grid max-h-40 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
+      <ul className="grid max-h-40 grid-cols-1 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
         {results.map(notation => {
           const { member: person, text } = notation;
           return <li key={person.userId}><label className="flex items-center gap-2 text-sm">
             <Checkbox checked={members.some(member => member.userId === person.userId)} onCheckedChange={() => setMembers(list => toggleMember(list, person))} aria-label={text} />
-            <PersonNotationText notation={notation} />
+            <PersonNotationText notation={notation} place="row" />
           </label></li>;
         })}
       </ul>

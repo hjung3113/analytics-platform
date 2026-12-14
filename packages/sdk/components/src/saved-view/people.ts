@@ -8,7 +8,8 @@ export function toggleMember(list: readonly GroupMember[], member: GroupMember):
 export type PersonNotation = {
   member: GroupMember;
   text: string;
-  parts: readonly [primary: string, muted?: string];
+  parts: readonly [name: string, remainder: string];
+  suffixed: boolean;
 };
 
 export function personNotations(
@@ -20,7 +21,7 @@ export function personNotations(
     const name = personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: unavailableName });
     const affiliation = personFallbackLabel({ id: member.userId, displayName: member.affiliation, unavailableText: '' });
     const text = affiliation ? `${name} ${affiliation}` : name;
-    return { member, text, mutedFrom: name.length, isResult: index >= selected.length };
+    return { member, text, nameEnd: name.length, isResult: index >= selected.length };
   });
 
   // A current search result supplies the shared notation for a stale selected snapshot.
@@ -32,19 +33,16 @@ export function personNotations(
       preferredById.set(id, entry);
       continue;
     }
-    const earlier = entry.text < current.text || (entry.text === current.text && entry.mutedFrom < current.mutedFrom);
+    const earlier = entry.text < current.text || (entry.text === current.text && entry.nameEnd < current.nameEnd);
     if (entry.isResult === current.isResult ? earlier : entry.isResult) preferredById.set(id, entry);
   }
 
   const choices = entries.map(entry => ({ member: entry.member, preferred: preferredById.get(entry.member.userId) ?? entry }));
   const labels = disambiguateLabels(choices.map(({ member, preferred }) => ({ id: member.userId, text: preferred.text })));
-  const notations = choices.map(({ member, preferred: { text: base, mutedFrom } }, index): PersonNotation => {
+  const notations = choices.map(({ member, preferred: { text: base, nameEnd } }, index): PersonNotation => {
     const text = labels[index];
     if (text === undefined) throw new Error('Expected a label for each person choice');
-    const parts: PersonNotation['parts'] = text === base
-      ? [text.slice(0, mutedFrom), text.slice(mutedFrom)]
-      : [text];
-    return { member, text, parts };
+    return { member, text, parts: [text.slice(0, nameEnd), text.slice(nameEnd)], suffixed: text !== base };
   });
 
   return { selected: notations.slice(0, selected.length), results: notations.slice(selected.length) };

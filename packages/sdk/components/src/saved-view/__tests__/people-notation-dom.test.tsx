@@ -77,10 +77,13 @@ function choices(listName: string, members: GroupMember[], role: 'checkbox' | 'b
   const items = within(screen.getByRole('list', { name: listName })).getAllByRole('listitem');
   expect(items).toHaveLength(members.length);
   return items.map((item, index) => {
-    const name = accessibleName(item, role);
+    let name = accessibleName(item, role);
     const text = item.textContent ?? '';
-    if (role === 'button') expect(name).toMatch(/ 제거$/);
-    return { id: members[index]!.userId, text, name: name.replace(/ 제거$/, ''), item };
+    if (role === 'button') {
+      expect(name).toMatch(/ 제거$/);
+      name = name.replace(/ 제거$/, '');
+    }
+    return { id: members[index]!.userId, text, name, item };
   });
 }
 

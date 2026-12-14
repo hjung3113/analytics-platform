@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { PERIOD } from './contract-helpers';
 import { expect, test } from './origin-guard';
 import { evidence, expandQueryBar, queryEditor, signInAs } from './support';
@@ -191,13 +191,35 @@ test('starts short and clamped Select values at the content left edge', async ({
   await evidence(page, testInfo, 'clamped-recipient');
 });
 
-test('wraps the labels of choices whose text becomes equal inside both people dialogs', async ({ page }, testInfo) => {
-  const name = 'SampleMember'.repeat(10);
-  const affiliation = 'StudioTeam'.repeat(10);
-  const isolated = { userId: 'sample-riley', displayName: 'Riley Chen', affiliation: 'Independent Team' };
-  const id = `sample-${'identifier'.repeat(12)}`;
-  const directory = ['a', 'b'].map(suffix => ({ userId: id + suffix, displayName: name, affiliation }));
-  directory.push(isolated);
+const PERSON_NAME_CASES = [
+  { kind: 'short Korean', names: ['김민수', '정미나', '박하늘', '강민서', '윤도현', '이수현'] },
+  { kind: 'long Korean', names: ['김', '정', '박', '강', '윤', '이'].map(prefix => prefix + '나래다솜하늘가람한울보람한결다온') },
+  { kind: 'long unbroken Latin', names: ['A', 'B', 'C', 'D', 'E', 'F'].map(prefix => prefix + 'SampleMember'.repeat(7)) },
+];
+const PERSON_AFFILIATIONS = [
+  { kind: 'none', text: '' },
+  { kind: 'short', text: 'Independent Team' },
+  { kind: 'long', text: 'Research and Development Studio '.repeat(4).trim() },
+];
+const CHOICE_TEXTS = ['distinct', 'equal'] as const;
+const PERSON_CASES = PERSON_NAME_CASES.flatMap(({ kind, names }, nameIndex) =>
+  PERSON_AFFILIATIONS.flatMap((affiliation, index) => CHOICE_TEXTS.map((textMatch, choice) => {
+    const displayName = names[index * CHOICE_TEXTS.length + choice]!;
+    const id = `sample-${nameIndex}-${index}-${choice}` + (kind === 'long unbroken Latin' ? '-' + 'identifier'.repeat(7) : '');
+    const caseName = `${kind} / ${affiliation.kind} affiliation / ${textMatch} choice text`;
+    const ids = textMatch === 'equal' ? [id + '-a', id + '-b'] : [id];
+    const choices = ids.map(userId => ({ userId, displayName, affiliation: affiliation.text }));
+    return { caseName, displayName, choices };
+  })),
+);
+const PERSON_DIALOG_WIDTHS = [
+  { kind: 'normal', viewport: 1440, share: 512, group: 448 },
+  // DialogContent uses w-full up to max-w-lg / max-w-md, with no CSS minimum.
+  { kind: 'viewport-limited', viewport: 320, share: 320, group: 320 },
+] as const;
+
+test('keeps names and choices whose text becomes equal inside both people dialogs', async ({ page }, testInfo) => {
+  const directory = PERSON_CASES.flatMap(({ choices }) => choices);
   await signInAs(page, 'engineer');
   await page.route('**/src/dev/mock-assembly.tsx*', async route => {
     const response = await route.fetch();
@@ -222,79 +244,145 @@ test('wraps the labels of choices whose text becomes equal inside both people di
 
   const sharing = page.getByRole('dialog', { name: '공유 대상' });
   await sharing.getByRole('radio', { name: '사람 지정' }).click();
-  const longChoices = ['a', 'b'].map(suffix => `${name} ${affiliation} · ${id}${suffix}`);
-  await expectPersonChoicesFit(sharing, '사람 검색', '선택한 사람', isolated, name, longChoices);
-  await evidence(page, testInfo, 'share-picker-wrapped-people');
+  await page.evaluate(async () => { await document.fonts.ready; });
+  await expectPersonChoicesFit(sharing, '사람 검색', '선택한 사람', 'share', testInfo);
 
   await sharing.getByRole('radio', { name: '그룹', exact: true }).click();
   await sharing.getByRole('button', { name: '새 그룹 만들기' }).click();
   const group = page.getByRole('dialog', { name: '새 그룹 만들기' });
-  await expectPersonChoicesFit(group, '멤버 검색', '선택한 멤버', isolated, name, longChoices);
-  await evidence(page, testInfo, 'group-editor-wrapped-people');
+  await expectPersonChoicesFit(group, '멤버 검색', '선택한 멤버', 'group', testInfo);
 });
 
 async function expectPersonChoicesFit(
   dialog: Locator,
   searchName: string,
   selectedName: string,
-  isolated: { displayName: string; affiliation: string },
-  query: string,
-  longChoices: string[],
+  panel: 'share' | 'group',
+  testInfo: TestInfo,
 ) {
+  const page = dialog.page();
   const search = dialog.getByLabel(searchName);
-  await search.fill(isolated.displayName);
-  const shortChoice = `${isolated.displayName} ${isolated.affiliation}`;
-  await dialog.getByRole('checkbox', { name: shortChoice, exact: true }).check();
-  await search.fill(query);
-  for (const text of longChoices) {
-    await expectWrappedLabel(dialog, text);
-    await dialog.getByRole('checkbox', { name: text, exact: true }).check();
-  }
-
+  const results = dialog.getByRole('list', { name: '검색 결과' });
   const selected = dialog.getByRole('list', { name: selectedName });
-  await expect(selected.getByRole('listitem')).toHaveCount(longChoices.length + 1);
-  await expect(selected.getByRole('button', { name: `${shortChoice} 제거`, exact: true })).toBeVisible();
-  await expect.poll(() => selected.evaluate(list => {
-    const dialogBounds = list.closest('[role=dialog]')!.getBoundingClientRect();
-    const fits = (rect: DOMRect) => rect.left >= dialogBounds.left && rect.right <= dialogBounds.right &&
-      rect.top >= dialogBounds.top && rect.bottom <= dialogBounds.bottom;
-    return [...list.children].every(item => fits(item.firstElementChild!.getBoundingClientRect()));
-  })).toBe(true);
 
-  for (const text of longChoices) {
-    const remove = selected.getByRole('button', { name: `${text} 제거`, exact: true });
-    const label = remove.locator('..').getByText(text, { exact: true });
-    await expect(label).toBeVisible();
-    await expect.poll(() => label.evaluate(element => {
-      const chip = element.closest('li')!;
-      const bounds = chip.getBoundingClientRect();
-      const button = chip.querySelector('button')!.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      const lines = [...range.getClientRects()];
-      return {
-        wraps: new Set(lines.map(rect => rect.top)).size > 1,
-        fits: lines.every(rect => rect.left >= bounds.left && rect.right <= button.left &&
-          rect.top >= bounds.top && rect.bottom <= bounds.bottom),
-      };
-    })).toEqual({ wraps: true, fits: true });
+  for (const width of PERSON_DIALOG_WIDTHS) {
+    await page.setViewportSize({ width: width.viewport, height: 900 });
+    const panelWidth = width[panel];
+    await expect.poll(() => dialog.evaluate(element => Math.round(element.getBoundingClientRect().width))).toBe(panelWidth);
+    for (const person of PERSON_CASES) {
+      const { caseName, displayName, choices } = person;
+      const description = `${searchName} / ${width.kind} (${panelWidth}px) / ${caseName}`;
+      await test.step(description, async () => {
+        await search.fill(displayName);
+        const labels = choices.map(({ affiliation, userId }) => {
+          const base = affiliation ? `${displayName} ${affiliation}` : displayName;
+          const suffix = choices.length > 1 ? ` · ${userId}` : '';
+          return { text: base + suffix, suffix };
+        });
+        for (const { text, suffix } of labels) {
+          const row = results.getByRole('checkbox', { name: text, exact: true });
+          await expectPersonNotation(row, displayName, text, suffix, `${description} / search row`);
+          await row.press('Space');
+          const remove = selected.getByRole('button', { name: `${text} 제거`, exact: true });
+          await expectPersonNotation(remove, displayName, text, suffix, `${description} / selected chip`);
+        }
+        if (width.kind === 'normal' && person === PERSON_CASES.at(-1)) {
+          await evidence(page, testInfo, `${panel}-wrapped-people`);
+        }
+        for (const { text } of labels) {
+          await selected.getByRole('button', { name: `${text} 제거`, exact: true }).press('Enter');
+        }
+      });
+    }
   }
+  await page.setViewportSize({ width: PERSON_DIALOG_WIDTHS[0].viewport, height: 900 });
 }
 
-async function expectWrappedLabel(dialog: Locator, text: string) {
-  const list = dialog.getByRole('list', { name: '검색 결과' });
-  const label = list.getByText(text, { exact: true });
-  await expect(label).toBeVisible();
-  await expect.poll(() => label.evaluate(element => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const lineRects = [...range.getClientRects()];
-    const bounds = element.closest('ul')!.getBoundingClientRect();
-    return {
-      wraps: new Set(lineRects.map(rect => rect.top)).size > 1,
-      fits: lineRects.every(rect => rect.left >= bounds.left && rect.right <= bounds.right),
+async function expectPersonNotation(
+  control: Locator,
+  name: string,
+  text: string,
+  suffix: string,
+  description: string,
+) {
+  const geometry = await control.evaluate((button, { name, text, suffix, tolerance }) => {
+    const line = button.parentElement!;
+    const item = line.closest('li')!;
+    const list = item.parentElement!;
+    const lineBounds = line.getBoundingClientRect();
+    const itemBounds = item.getBoundingClientRect();
+    const listBounds = list.getBoundingClientRect();
+    const dialogBounds = list.closest('[role=dialog]')!.getBoundingClientRect();
+    const buttonBounds = button.getBoundingClientRect();
+    const buttonFirst = button === line.firstElementChild;
+    const gap = parseFloat(getComputedStyle(line).columnGap);
+    const textLeft = buttonFirst ? buttonBounds.right + gap : lineBounds.left;
+    const textRight = buttonFirst ? lineBounds.right : buttonBounds.left - gap;
+    const inside = (inner: DOMRect, outer: DOMRect) =>
+      inner.left >= outer.left - tolerance && inner.right <= outer.right + tolerance &&
+      inner.top >= outer.top - tolerance && inner.bottom <= outer.bottom + tolerance;
+
+    const fragments: { node: Text; start: number; end: number }[] = [];
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let value = '';
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      if (button.contains(node) || !node.length) continue;
+      const start = value.length;
+      value += node.data;
+      fragments.push({ node, start, end: value.length });
+    }
+
+    const nameStyle = getComputedStyle(fragments[0]!.node.parentElement!);
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute; visibility:hidden; white-space:nowrap';
+    probe.style.font = nameStyle.font;
+    probe.style.letterSpacing = nameStyle.letterSpacing;
+    probe.textContent = name;
+    line.append(probe);
+    const available = list.clientWidth - (itemBounds.width - lineBounds.width) - buttonBounds.width - gap;
+    const fitsByItself = probe.getBoundingClientRect().width <= available + tolerance;
+    probe.remove();
+
+    const slice = (from: number, to: number) => fragments.flatMap(({ node, start, end }) => {
+      if (from >= end || to <= start) return [];
+      const range = document.createRange();
+      range.setStart(node, Math.max(0, from - start));
+      range.setEnd(node, Math.min(end, to) - start);
+      return [...range.getClientRects()].filter(rect => rect.width > 0).map(rect => ({ rect, node }));
+    });
+
+    const fitsTextBox = ({ rect, node }: ReturnType<typeof slice>[number]) => {
+      for (let parent = node.parentElement!; parent !== line; parent = parent.parentElement!) {
+        if (getComputedStyle(parent).overflowX !== 'visible' && !inside(rect, parent.getBoundingClientRect())) return false;
+      }
+      return rect.left >= textLeft - tolerance && rect.right <= textRight + tolerance &&
+        rect.top >= lineBounds.top - tolerance && rect.bottom <= lineBounds.bottom + tolerance;
     };
-  })).toEqual({ wraps: true, fits: true });
+
+    const nameRects = slice(0, name.length);
+    const distinguishingRects = slice(text.length - suffix.length, text.length);
+    return {
+      text: value,
+      fitsByItself,
+      nameLines: new Set(nameRects.map(({ rect }) => rect.top)).size,
+      nameVisible: nameRects.length > 0 && nameRects.every(fitsTextBox),
+      suffixVisible: !suffix || (distinguishingRects.length > 0 && distinguishingRects.every(fitsTextBox)),
+      restContained: slice(name.length, text.length).every(fitsTextBox),
+      contained: inside(buttonBounds, lineBounds) && inside(lineBounds, itemBounds) &&
+        itemBounds.left >= listBounds.left - tolerance && itemBounds.right <= listBounds.right + tolerance &&
+        listBounds.left >= dialogBounds.left - tolerance && listBounds.right <= dialogBounds.right + tolerance &&
+        line.scrollWidth <= line.clientWidth + tolerance &&
+        list.scrollWidth <= list.clientWidth + tolerance,
+    };
+  }, { name, text, suffix, tolerance: PX_TOLERANCE });
+
+  expect.soft(geometry.text, `${description}: uses the complete notation`).toBe(text);
+  if (geometry.fitsByItself) {
+    expect.soft(geometry.nameLines, `${description}: name fits by itself and stays on one line`).toBe(1);
+    expect.soft(geometry.nameVisible, `${description}: name fits by itself and is fully visible`).toBe(true);
+  }
+  expect.soft(geometry.suffixVisible, `${description}: distinguishing text stays visible`).toBe(true);
+  expect.soft(geometry.restContained && geometry.contained, `${description}: stays inside its box`).toBe(true);
 }
 
 test('keeps the small fallback chip centered in the VOC timeline', async ({ page }, testInfo) => {

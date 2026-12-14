@@ -19,11 +19,11 @@ it('visibly distinguishes choices whose text becomes equal and preserves the oth
   const results = within(screen.getByRole('list', { name: '검색 결과' }));
   expect(await results.findByText('Riley')).toBeVisible();
   expect(results.getByText('Lab')).toHaveClass('text-text-secondary');
-  expect(results.getByText('Alex Studio · sample-a')).toBeVisible();
-  expect(results.getByText('Alex Studio · sample-b')).toBeVisible();
+  expect(results.getByText((_, item) => item?.textContent === 'Alex Studio · sample-a', { selector: 'li' })).toBeVisible();
+  expect(results.getByText((_, item) => item?.textContent === 'Alex Studio · sample-b', { selector: 'li' })).toBeVisible();
 });
 
-it('shows distinct row text when a name and affiliation read like another choice', async () => {
+it('shows distinct row text for choices whose text becomes equal', async () => {
   const people: GroupMember[] = [
     { userId: 'sample-a', displayName: 'Alex', affiliation: 'Studio' },
     { userId: 'sample-b', displayName: 'Alex Studio', affiliation: '' },
@@ -33,8 +33,8 @@ it('shows distinct row text when a name and affiliation read like another choice
   await userEvent.type(screen.getByLabelText('사람 검색'), 'a');
 
   const results = within(screen.getByRole('list', { name: '검색 결과' }));
-  expect(await results.findByText('Alex Studio · sample-a')).toBeVisible();
-  expect(results.getByText('Alex Studio · sample-b')).toBeVisible();
+  expect(await results.findByText((_, item) => item?.textContent === 'Alex Studio · sample-a', { selector: 'li' })).toBeVisible();
+  expect(results.getByText((_, item) => item?.textContent === 'Alex Studio · sample-b', { selector: 'li' })).toBeVisible();
   expect(results.getByRole('checkbox', { name: 'Alex Studio · sample-a' })).toBeChecked();
   expect(screen.getByRole('button', { name: 'Alex Studio · sample-a 제거' })).toBeVisible();
 });
@@ -406,7 +406,7 @@ it.each([
 const uuidA = '11111111-1111-4111-8111-111111111111';
 const uuidB = '22222222-2222-4222-8222-222222222222';
 
-it('distinguishes two people with the same name and affiliation by userId and saves the chosen id on submit', async () => {
+it('distinguishes choices whose text becomes equal and saves the chosen id on submit', async () => {
   const user = userEvent.setup();
   const onConfirm = vi.fn();
   const personA: GroupMember = { userId: uuidA, displayName: '김민수', affiliation: '포토 1공정' };
@@ -419,7 +419,7 @@ it('distinguishes two people with the same name and affiliation by userId and sa
   await user.click(checkboxB);
 
   const selectedList = screen.getByRole('list', { name: '선택한 사람' });
-  expect(within(selectedList).getByText(`김민수 포토 1공정 · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByText((_, item) => item?.textContent === `김민수 포토 1공정 · ${uuidB}`, { selector: 'li' })).toBeTruthy();
   expect(within(selectedList).getByRole('button', { name: `김민수 포토 1공정 · ${uuidB} 제거` })).toBeTruthy();
 
   await user.click(screen.getByRole('button', { name: '공유 대상 저장' }));
@@ -427,7 +427,7 @@ it('distinguishes two people with the same name and affiliation by userId and sa
   expect(onConfirm.mock.calls[0]?.[0]).toMatchObject({ mode: 'people', people: [personB] });
 });
 
-it('distinguishes two unnamed people with the same affiliation and saves the chosen id, while one alone shows no id', async () => {
+it('distinguishes unnamed choices whose text becomes equal and saves the chosen id, while one alone shows no id', async () => {
   const user = userEvent.setup();
   const onConfirm = vi.fn();
   const alone: GroupMember = { userId: uuidA, displayName: '', affiliation: '포토 1공정' };
@@ -452,7 +452,7 @@ it('distinguishes two unnamed people with the same affiliation and saves the cho
   await user.click(boxB);
 
   const selectedList = screen.getByRole('list', { name: '선택한 사람' });
-  expect(within(selectedList).getByText(`이름 확인 불가 포토 1공정 · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByText((_, item) => item?.textContent === `이름 확인 불가 포토 1공정 · ${uuidB}`, { selector: 'li' })).toBeTruthy();
   expect(within(selectedList).getByRole('button', { name: `이름 확인 불가 포토 1공정 · ${uuidB} 제거` })).toBeTruthy();
 
   await user.click(screen.getByRole('button', { name: '공유 대상 저장' }));

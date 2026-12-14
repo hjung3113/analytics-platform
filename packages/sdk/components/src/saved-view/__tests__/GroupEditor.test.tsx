@@ -19,8 +19,8 @@ it('visibly distinguishes choices whose text becomes equal and preserves the oth
   const results = within(screen.getByRole('list', { name: '검색 결과' }));
   expect(await results.findByText('Riley')).toBeVisible();
   expect(results.getByText('Lab')).toHaveClass('text-text-secondary');
-  expect(results.getByText('Alex Studio · sample-a')).toBeVisible();
-  expect(results.getByText('Alex Studio · sample-b')).toBeVisible();
+  expect(results.getByText((_, item) => item?.textContent === 'Alex Studio · sample-a', { selector: 'li' })).toBeVisible();
+  expect(results.getByText((_, item) => item?.textContent === 'Alex Studio · sample-b', { selector: 'li' })).toBeVisible();
 });
 
 const kim1: GroupMember = { userId: 'u1', displayName: '김민수', affiliation: '포토 1공정' };
@@ -32,7 +32,7 @@ const entryOf = (name: string, members: GroupMember[], kind: 'custom' | 'org-tea
   capabilities: { canView: true, canEditMembers: kind === 'custom', canRename: kind === 'custom', canDelete: kind === 'custom' },
 });
 
-it('shows distinct row text when a name and affiliation read like another choice', async () => {
+it('shows distinct row text for choices whose text becomes equal', async () => {
   const people: GroupMember[] = [
     { userId: 'sample-a', displayName: 'Alex', affiliation: 'Studio' },
     { userId: 'sample-b', displayName: 'Alex Studio', affiliation: '' },
@@ -42,8 +42,8 @@ it('shows distinct row text when a name and affiliation read like another choice
   await userEvent.type(screen.getByLabelText('멤버 검색'), 'a');
 
   const results = within(screen.getByRole('list', { name: '검색 결과' }));
-  expect(await results.findByText('Alex Studio · sample-a')).toBeVisible();
-  expect(results.getByText('Alex Studio · sample-b')).toBeVisible();
+  expect(await results.findByText((_, item) => item?.textContent === 'Alex Studio · sample-a', { selector: 'li' })).toBeVisible();
+  expect(results.getByText((_, item) => item?.textContent === 'Alex Studio · sample-b', { selector: 'li' })).toBeVisible();
   expect(results.getByRole('checkbox', { name: 'Alex Studio · sample-a' })).toBeChecked();
   expect(screen.getByRole('button', { name: 'Alex Studio · sample-a 제거' })).toBeVisible();
 });
@@ -172,7 +172,7 @@ it.each([
 const uuidA = '11111111-1111-4111-8111-111111111111';
 const uuidB = '22222222-2222-4222-8222-222222222222';
 
-it('distinguishes two people with the same name and affiliation by userId and saves the chosen member id', async () => {
+it('distinguishes choices whose text becomes equal and saves the chosen member id', async () => {
   const user = userEvent.setup();
   const onCreate = vi.fn(async (input: { name: string; memberIds: string[] }) => ({ ok: true as const, value: entryOf(input.name, []) }));
   const personA: GroupMember = { userId: uuidA, displayName: '김민수', affiliation: '포토 1공정' };
@@ -185,7 +185,7 @@ it('distinguishes two people with the same name and affiliation by userId and sa
   await user.click(checkboxB);
 
   const selectedList = screen.getByRole('list', { name: '선택한 멤버' });
-  expect(within(selectedList).getByText(`김민수 포토 1공정 · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByText((_, item) => item?.textContent === `김민수 포토 1공정 · ${uuidB}`, { selector: 'li' })).toBeTruthy();
   expect(within(selectedList).getByRole('button', { name: `김민수 포토 1공정 · ${uuidB} 제거` })).toBeTruthy();
 
   await user.type(screen.getByLabelText('그룹 이름'), '동명이인조');
@@ -193,7 +193,7 @@ it('distinguishes two people with the same name and affiliation by userId and sa
   await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: '동명이인조', memberIds: [uuidB] }));
 });
 
-it('distinguishes two unnamed people with the same affiliation and saves the chosen member id, while one alone shows no id', async () => {
+it('distinguishes unnamed choices whose text becomes equal and saves the chosen member id, while one alone shows no id', async () => {
   const user = userEvent.setup();
   const onCreate = vi.fn(async (input: { name: string; memberIds: string[] }) => ({ ok: true as const, value: entryOf(input.name, []) }));
   const alone: GroupMember = { userId: uuidA, displayName: '김민수', affiliation: '포토 1공정' };
@@ -213,7 +213,7 @@ it('distinguishes two unnamed people with the same affiliation and saves the cho
   await user.click(checkboxB);
 
   const selectedList = screen.getByRole('list', { name: '선택한 멤버' });
-  expect(within(selectedList).getByText(`이름 확인 불가 포토 1공정 · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByText((_, item) => item?.textContent === `이름 확인 불가 포토 1공정 · ${uuidB}`, { selector: 'li' })).toBeTruthy();
   expect(within(selectedList).getByRole('button', { name: `이름 확인 불가 포토 1공정 · ${uuidB} 제거` })).toBeTruthy();
 
   await user.type(screen.getByLabelText('그룹 이름'), '미확인조');
