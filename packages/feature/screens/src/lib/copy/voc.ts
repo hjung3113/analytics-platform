@@ -17,6 +17,7 @@ export const VOC_CREATE_COPY = {
   descriptionField: '상세 설명',
   managedSystemField: '시스템',
   analyticsAreaField: '분석 영역',
+  selectSystemFirst: '시스템을 먼저 선택하세요.',
   proxyReportHint: '타인 대신 보고는 다른 팀원이나 고객의 경험을 대신 등록하는 경우입니다.',
   analyticsAreaHint: '분석 영역은 VOC를 분석할 때 함께 볼 주제에 맞춰 선택하세요.',
   requiredFieldsPrefix: '필수 항목: ',

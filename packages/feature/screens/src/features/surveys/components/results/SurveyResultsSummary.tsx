@@ -285,6 +285,7 @@ function NextActions({
 
 export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyResultsSummaryProps) {
   const { canLink } = useHostSeam();
+  const here = useHostHere();
   // The aggregate DTO has no outcome score or poor-result flag. Keep this
   // annotation tied to backend-provided follow-up availability rather than
   // deriving a poor outcome from response distributions.
@@ -293,6 +294,14 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
     (followUpRead === undefined
       ? results.next_actions.length > 0
       : followUpRead?.follow_up_needed === true);
+  const showFollowUpPersonalRequest =
+    hasOutcomeFollowUp &&
+    followUpRead !== undefined &&
+    followUpRead?.personal_access !== true &&
+    results.personal_response_access !== 'blocked';
+  const showPersonalAccessCallout =
+    results.personal_response_access === 'requestable' ||
+    results.personal_response_access === 'blocked';
   // The route renders SurveyResultHeader above this component for every survey type and always
   // passes followUpRead (null when not applicable). `undefined` only happens in direct-render
   // tests, which keep the in-body title below.
@@ -319,6 +328,24 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
               {SURVEY_RESULTS_COPY.responseTotal(results.response_count)}
             </p>
           )}
+          {showPersonalAccessCallout && (
+            <div
+              className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-card p-3 text-sm text-text-secondary"
+              data-testid="survey-personal-access-callout"
+            >
+              <p>{SURVEY_RESULTS_COPY.personalResponseAccessNotice}</p>
+              {results.personal_response_access === 'requestable' &&
+                !showFollowUpPersonalRequest && (
+                  <div className="shrink-0">
+                    <RequestAccessButton
+                      capability="survey.read_personal_responses"
+                      managedSystemId={survey.primary_managed_system_id}
+                      returnRouteIntent={here}
+                    />
+                  </div>
+                )}
+            </div>
+          )}
           {hasOutcomeFollowUp &&
             (followUpRead === undefined ? (
               // Legacy direct-render branch keeps the develop-era Summary test green.
@@ -338,6 +365,15 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
                     </p>
                   )}
                 </div>
+                {showFollowUpPersonalRequest && (
+                  <div className="shrink-0">
+                    <RequestAccessButton
+                      capability="survey.read_personal_responses"
+                      managedSystemId={survey.primary_managed_system_id}
+                      returnRouteIntent={here}
+                    />
+                  </div>
+                )}
                 {followUpRead?.personal_access === true &&
                   canLink(`/surveys/${survey.id}/follow-up`) && (
                     <HostLink

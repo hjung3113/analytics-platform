@@ -133,6 +133,12 @@ describe('Survey 관리 through the feature bridge', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(new URLSearchParams(window.location.search).has('focus')).toBe(false);
   });
+
+  it('omits the ambiguous management-URL copy button from the Survey drawer header (#4037 7-04)', async () => {
+    mountAt(`${LIST}?focus=${SURVEY_A}`);
+    const dialog = await within(await screen.findByRole('complementary', { name: '상세 패널' })).findByRole('dialog');
+    expect(within(dialog).queryByRole('button', { name: '링크 복사' })).toBeNull();
+  });
 });
 
 const REJECTED = [['status', 'closed'], ['follow_up', 'x'], ['area', 'x'], ['managedSystem', 'x'], ['focus', 'not-a-uuid']] as const;

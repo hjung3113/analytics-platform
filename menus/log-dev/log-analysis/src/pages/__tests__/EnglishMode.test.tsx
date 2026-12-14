@@ -339,4 +339,20 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Hand off to knowledge draft' })).toBeNull());
     expect(write).not.toHaveBeenCalled();
   });
+
+  it('renders read-only empty state in English without create CTA or Hangul (#4037 6-01)', async () => {
+    read.mockImplementationOnce(async () => ok({ rows: [], total: 0 }));
+    const registry = createRegistry({
+      permissions: [menuPermission('explorer:investigate'), menuPermission('explorer:handoff')],
+      spaces: [{ id: spaceId('log-dev'), label: { ko: '로그', en: 'Logs' }, description: { ko: '조사', en: 'Investigations' }, homeMenuId: 'log-explorer' }],
+      groups: [{ id: groupId('logAnalysis'), label: { ko: '로그 분석', en: 'Log analysis' }, icon: ScrollText, space: spaceId('log-dev') }],
+      menus: manifests,
+    });
+    const readOnlySession = testSession(['platform:view']);
+    const adapter = testAdapter({ session: () => readOnlySession, menuQuery: read, menuAction: write });
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><LogExplorer params={{}} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+    expect(await screen.findByText('You can only open your own investigations. Investigation write permission is required to create one.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'New investigation' })).toBeNull();
+    assertNoHangulInTextOrAccessibleNames();
+  });
 });

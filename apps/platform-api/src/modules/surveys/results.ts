@@ -1,4 +1,5 @@
 import {
+  type SurveyPersonalResponseAccess,
   type SurveyResultDto,
   getRatingBandForValue,
   surveyResultDtoSchema,
@@ -26,6 +27,14 @@ type ResultExcerptRow = {
   redacted_excerpt: string;
   response_id?: string;
 };
+
+function resolvePersonalResponseAccess(
+  decision: Awaited<ReturnType<typeof checkSurveyPersonalResponseRead>>,
+): SurveyPersonalResponseAccess {
+  if (decision.allow) return 'allowed';
+  if (decision.requestable !== null) return 'requestable';
+  return 'blocked';
+}
 
 export function createSurveyResults(deps: SurveysServiceDeps) {
   async function getSurveyResults(actor: SurveysActor, id: string): Promise<SurveyResultDto> {
@@ -146,6 +155,7 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
         survey_id: survey.id,
         status: survey.status,
         identity_protected: survey.responses_identity_protected,
+        personal_response_access: resolvePersonalResponseAccess(personal),
         ...(!survey.responses_identity_protected ? { response_count: responseCount } : {}),
         response_state: responseState,
         anonymity_threshold: anonymityThreshold,

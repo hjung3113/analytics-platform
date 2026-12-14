@@ -38,12 +38,12 @@ function Parts({ surveyId, onClose }: { surveyId: string; onClose: () => void })
   );
 }
 
-function mount(surveyId: string, onClose = vi.fn()) {
+function mount(surveyId: string, onClose = vi.fn(), seamOverrides: Partial<HostSeam> = {}) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <HostSeamProvider value={seam}>
+      <HostSeamProvider value={{ ...seam, ...seamOverrides }}>
         <Parts surveyId={surveyId} onClose={onClose} />
       </HostSeamProvider>
     </QueryClientProvider>,
@@ -210,4 +210,56 @@ describe('useSurveyDetailParts', () => {
     fireEvent.click(close);
     expect(await screen.findByTestId('survey-close-confirmation')).toBeInTheDocument();
   });
+
+  it('offers an explicit respondent link copy action for open surveys using host absoluteHref (#4037 7-04)', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const originalSecureContext = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const notifySuccess = vi.fn();
+    const notifyError = vi.fn();
+    const absoluteHref = vi.fn((to: string) => `https://platform.example/app${to}`);
+    try {
+      mount(S1_ID, vi.fn(), { absoluteHref, notifySuccess, notifyError });
+      const copyButton = await screen.findByRole('button', { name: '응답 링크 복사' });
+      fireEvent.click(copyButton);
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith(
+          `https://platform.example/app/surveys/${S1_ID}/respond`,
+        ),
+      );
+      expect(notifySuccess).toHaveBeenCalledWith('응답 링크가 복사되었습니다.');
+      expect(notifyError).not.toHaveBeenCalled();
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (originalSecureContext) {
+        Object.defineProperty(window, 'isSecureContext', originalSecureContext);
+      }
+    }
+  });
+
+  it.each(['draft', 'closed'] as const)(
+    'hides respondent link copy for %s surveys (#4037 7-04)',
+    async (status) => {
+      const fetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (new URL(String(input), 'http://localhost').pathname === `/surveys/${S1_ID}`) {
+          return new Response(JSON.stringify({ ...S1, status }), {
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return fetch(input, init);
+      });
+      mount(S1_ID, vi.fn(), {
+        absoluteHref: (to) => `https://platform.example${to}`,
+      });
+      await waitFor(() => expect(screen.getByTestId('view')).toHaveTextContent('full'));
+      expect(screen.queryByRole('button', { name: '응답 링크 복사' })).toBeNull();
+    },
+  );
 });

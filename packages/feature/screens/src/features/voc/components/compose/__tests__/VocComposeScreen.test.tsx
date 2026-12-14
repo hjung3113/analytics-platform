@@ -101,7 +101,11 @@ function installFetch(post: Response = json({ id: VOC_ID, display_id: 'VOC-7' },
   }) as typeof fetch;
 }
 
-function mount(over: Partial<VocComposeScreenProps> = {}, host: Partial<HostSeam> = {}) {
+function mount(
+  over: Partial<VocComposeScreenProps> = {},
+  host: Partial<HostSeam> = {},
+  existingClient?: QueryClient,
+) {
   const seam = {
     canLink: () => false,
     Link: () => null,
@@ -117,9 +121,11 @@ function mount(over: Partial<VocComposeScreenProps> = {}, host: Partial<HostSeam
     onDirtyChange: vi.fn(),
     ...over,
   };
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client =
+    existingClient ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
   const tree = (p: VocComposeScreenProps): React.ReactElement => (
     <QueryClientProvider client={client}>
       <HostSeamProvider value={seam}>
@@ -597,5 +603,54 @@ describe('<VocComposeScreen> attachment errors block the submit (migrated from V
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'VOC 제출' })).not.toBeDisabled(),
     );
+  });
+});
+
+describe('<VocComposeScreen> analytics area cache isolation (#4037 5-07)', () => {
+  it('hides cached cross-system areas until a system is selected and then shows only that system’s areas', async () => {
+    const sharedAreaName = '리포트';
+    const areaA = { ...AA_ITEM, id: AA_ID, managed_system_id: MS_ID, name: sharedAreaName };
+    const areaB = {
+      ...AA_ITEM,
+      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbc',
+      managed_system_id: MS_OTHER,
+      name: sharedAreaName,
+    };
+    const otherSystem = { ...MS_ITEM, id: MS_OTHER, slug: 'other', name: 'Other MS' };
+    installFetch();
+    const base = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const parsed = new URL(String(input), 'http://x');
+      if (parsed.pathname === '/api/features/managed-systems') {
+        return json({ items: [MS_ITEM, otherSystem], total: 2 });
+      }
+      if (parsed.pathname === '/api/features/analytics-areas') {
+        const ms = parsed.searchParams.get('managed_system_id');
+        const items = ms === MS_ID ? [areaA] : ms === MS_OTHER ? [areaB] : [areaA, areaB];
+        return json({ items, total: items.length });
+      }
+      return base(input, init);
+    }) as typeof fetch;
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    // Simulate VOC Inbox having populated the cross-system analytics-areas catalog cache.
+    client.setQueryData(['analytics-areas', 'catalog', 'all'], {
+      items: [areaA, areaB],
+      total: 2,
+    });
+
+    mount({ initialManagedSystemId: null }, {}, client);
+    await screen.findByRole('radio', { name: 'Analytics MS' });
+
+    expect(screen.queryAllByRole('radio', { name: sharedAreaName })).toHaveLength(0);
+    expect(screen.getByText('시스템을 먼저 선택하세요.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Analytics MS' }));
+    await waitFor(() =>
+      expect(screen.getAllByRole('radio', { name: sharedAreaName })).toHaveLength(1),
+    );
+    expect(screen.queryByText('시스템을 먼저 선택하세요.')).not.toBeInTheDocument();
   });
 });

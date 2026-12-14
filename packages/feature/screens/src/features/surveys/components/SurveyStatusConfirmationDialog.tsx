@@ -52,7 +52,7 @@ export function SurveyStatusConfirmationDialog({
         </DialogHeader>
         <p className="text-sm text-text-muted">
           {launch
-            ? '설문 시작 시 응답 수집이 시작됩니다.'
+            ? '설문을 시작하면 워크스페이스의 모든 구성원에게 공개되어 응답 수집이 시작됩니다.'
             : '설문 종료 후에는 응답을 받을 수 없으며 다시 열 수 없습니다.'}
         </p>
         {errorMessage && (

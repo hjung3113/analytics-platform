@@ -4,7 +4,7 @@ import { isAnswered, readQueryRecovery, type ApiResponse, type PageResult } from
 import { errorGuidance, useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useScopeValidationId, type Lang, type PageProps } from '@ap/kernel';
 import { HeaderOverflowItem, OrderedIntervalTrack, OutcomeView, PageKeyWarning, Panel, PlatformDataTable, PlatformPage, RowAction, StateMessage, useHeaderOverflowDialog, usePageKeyRules, type PlatformColumn } from '@ap/components';
 import { Button, FormField, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, SearchInput, Skeleton, StatusBadge, Tabs, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
-import { investigationsEndpoint, investigationDetailEndpoint, investigationUpdate, isUuid, periodsEndpoint, recordsEndpoint, type Investigation, type InvestigationFilters, type SampleSet, type SourceRow } from '../endpoints';
+import { investigationCreate, investigationsEndpoint, investigationDetailEndpoint, investigationUpdate, isUuid, periodsEndpoint, recordsEndpoint, type Investigation, type InvestigationFilters, type SampleSet, type SourceRow } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 import { BasketDrawer, ExportDialog, RecordDrawer, RoundStartButton, SampleDialog, SourceNotice, useRoundInvestigationStart } from './ExplorerPanels';
 import { periodSelectionOf, queryFrom, selectionOf, sequenceData, sourceReadable } from './explorerModel';
@@ -44,7 +44,7 @@ function Loading({ onCancel }: { onCancel?: () => void }) {
   return <Panel><div aria-busy="true" className="flex flex-col gap-3"><p role="status" className="text-sm text-text-secondary">{kt('loading')}</p><Skeleton className="h-20" />{onCancel && <Button variant="secondary" size="toolbar" onClick={onCancel}>{t('cancelQuery')}</Button>}</div></Panel>;
 }
 export default function LogExplorer({ params }: PageProps) {
-  const { navigate, linkTo, user, session, adapter, revision, global } = usePlatform();
+  const { navigate, linkTo, user, session, adapter, revision, global, can } = usePlatform();
   const scopeValidation = useScopeValidationId();
   const t = useMessages(EXPLORER_MESSAGES);
   const [sampleRequest, setSampleRequest] = useState<{ id: string | undefined; needsDetail: boolean } | null>(null);
@@ -97,23 +97,24 @@ export default function LogExplorer({ params }: PageProps) {
     && (!sampleRequest.needsDetail || !!investigation);
   if (sampleRequest && !sampleOpen) setSampleRequest(null);
   const setSampleOpen = (open: boolean) => setSampleRequest(open ? { id, needsDetail: !!investigation } : null);
-  const create = <Button variant="secondary" size="toolbar" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button>;
+  const canCreate = can(investigationCreate.permission);
+  const create = canCreate ? <Button variant="secondary" size="toolbar" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button> : undefined;
   // One line with the tags and basket beside it (#2305): the select shrinks, the button never wraps.
   const picker = <div className="flex min-w-0 items-center gap-2 break-keep">
     {recentRefusal ? <OutcomeView response={recentRefusal} onRetry={list.refetch} compact>{() => null}</OutcomeView> : <Select value={id ?? ''} onValueChange={investigationId => navigate(linkTo('log-explorer-view', { params: { investigationId } }))}><SelectTrigger density="compact" aria-label={t('sampleSetAria')} className="w-64 min-w-0"><SelectValue placeholder={t('selectInvestigationPlaceholder')} /></SelectTrigger><SelectContent><SelectGroup>{list.response?.data?.rows.map(row => <SelectItem key={row.id} value={row.id}>{row.title}</SelectItem>)}</SelectGroup></SelectContent></Select>}
-    <Button variant="secondary" size="toolbar" className="shrink-0 whitespace-nowrap" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button>
+    {canCreate && <Button variant="secondary" size="toolbar" className="shrink-0 whitespace-nowrap" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button>}
     {list.response?.data && list.response.data.total > 200 && <p className="max-w-48 min-w-0 truncate whitespace-nowrap text-xs text-text-secondary">{t('recentInvestigationsCap')}</p>}
   </div>;
   let detailState;
   if (list.status === 'loading' || (!!id && detail.status === 'loading')) detailState = <Loading />;
   else if (selected && !isAnswered(selected.outcome)) detailState = <OutcomeView response={selected} onRetry={detail.refetch}>{() => null}</OutcomeView>;
-  else if (!recentRefusal) detailState = <StateMessage icon={<Info className="size-4" aria-hidden />} title={id ? t('investigationNotFound') : t('noSavedInvestigations')} body={t('noInvestigationBody')} action={create} />;
+  else if (!recentRefusal) detailState = <StateMessage icon={<Info className="size-4" aria-hidden />} title={id ? t('investigationNotFound') : t('noSavedInvestigations')} body={t(canCreate ? 'noInvestigationBody' : 'noInvestigationBodyReadOnly')} action={create} />;
   if (!valid) return <PlatformPage><StateMessage icon={<Info className="size-4" aria-hidden />} title={t('invalidInvestigationUrl')} /></PlatformPage>;
   return <InvestigationDetailRetryContext.Provider value={retry}>
     {investigation ? <InvestigationScreen key={generation} investigation={investigation} picker={picker} refreshDetail={refreshDetailOnDraftOpen} detailRefreshing={needsFollowUp || detailStatus === 'refreshing'} /> : <PlatformPage layout="fill">
       <div className="flex flex-col gap-3">{picker}{detailState}</div>
     </PlatformPage>}
-    <SampleDialog open={sampleOpen} onOpenChange={setSampleOpen} />
+    <SampleDialog open={sampleOpen && canCreate} onOpenChange={setSampleOpen} />
   </InvestigationDetailRetryContext.Provider>;
 }
 

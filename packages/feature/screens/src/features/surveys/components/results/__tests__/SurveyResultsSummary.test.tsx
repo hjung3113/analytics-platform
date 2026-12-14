@@ -1310,4 +1310,72 @@ describe('SurveyResultsSummary', () => {
     expect(screen.queryByRole('region', { name: 'Task 요청 초안' })).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Finding을 불러오지 못했습니다.');
   });
+
+  it('discloses approved-excerpts-only access and offers a personal-response request button when requestable (#4037 7-10)', () => {
+    render(
+      <SurveyResultsSummary
+        survey={survey}
+        results={{ ...results, personal_response_access: 'requestable' }}
+      />,
+    );
+
+    const callout = screen.getByTestId('survey-personal-access-callout');
+    expect(callout).toHaveTextContent(
+      '서술형 결과는 승인된 발췌만 표시됩니다. 개별 응답 열람은 관리자도 별도의 개인 응답 조회 권한이 필요합니다.',
+    );
+    expect(
+      within(callout).getByTestId('request-access-survey.read_personal_responses'),
+    ).toHaveAttribute('data-managed-system-id', ids.system);
+  });
+
+  it('discloses approved-excerpts-only access without a request button when personal access is blocked (#4037 7-10)', () => {
+    render(
+      <SurveyResultsSummary
+        survey={survey}
+        results={{ ...results, personal_response_access: 'blocked' }}
+      />,
+    );
+
+    const callout = screen.getByTestId('survey-personal-access-callout');
+    expect(callout).toHaveTextContent('승인된 발췌만 표시됩니다.');
+    expect(
+      within(callout).queryByTestId('request-access-survey.read_personal_responses'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('omits the personal-response notice when personal access is already allowed (#4037 7-10)', () => {
+    render(
+      <SurveyResultsSummary
+        survey={survey}
+        results={{ ...results, personal_response_access: 'allowed' }}
+      />,
+    );
+
+    expect(screen.queryByTestId('survey-personal-access-callout')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('request-access-survey.read_personal_responses'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders a single personal-response request button inside outcome follow-up callout when personal access is missing (#4037 7-10)', () => {
+    render(
+      <SurveyResultsSummary
+        survey={{ ...survey, type: 'outcome' }}
+        results={{ ...results, personal_response_access: 'requestable' }}
+        followUpRead={{
+          survey_id: ids.survey,
+          classifiable: true,
+          follow_up_needed: true,
+          personal_access: false,
+          items: null,
+        }}
+      />,
+    );
+
+    const followUpCallout = screen.getByTestId('outcome-follow-up-callout');
+    expect(
+      within(followUpCallout).getByTestId('request-access-survey.read_personal_responses'),
+    ).toHaveAttribute('data-managed-system-id', ids.system);
+    expect(screen.getAllByTestId('request-access-survey.read_personal_responses')).toHaveLength(1);
+  });
 });

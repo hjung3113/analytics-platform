@@ -60,6 +60,7 @@ type ConversionSubmission = {
 export const TASK_PRIORITIES: readonly TaskPriority[] = taskPrioritySchema.options;
 
 export interface UseTaskRequestConversionResult {
+  managedSystemId: string;
   open: boolean;
   setOpen: React.Dispatch<React.SetStateAction<boolean>>;
   title: string;
@@ -93,7 +94,7 @@ export interface UseTaskRequestConversionResult {
   analyticsAreaSelection: AnalyticsAreaSelection;
   analyticsAreaUnresolvedReason: 'source-unavailable' | 'selection-unavailable' | null;
   setAnalyticsAreaId: (value: string) => void;
-  analyticsAreas: Array<{ id: string; name: string }> | undefined;
+  analyticsAreas: Array<{ id: string; name: string; owner_team_id?: string | null }> | undefined;
   isPending: boolean;
   /** Last conversion mutation's settled result, independent of toast state. */
   result: TaskDto | null;
@@ -412,6 +413,7 @@ export function useTaskRequestConversion({
   }
 
   return {
+    managedSystemId: item.primary_managed_system_id,
     open: convertOpen,
     setOpen: setConvertOpen,
     title: convertTitle,
@@ -459,7 +461,11 @@ export function useTaskRequestConversion({
     },
     analyticsAreas: analyticsAreasQuery.isError
       ? undefined
-      : activeAnalyticsAreaOptions?.map(({ id, name }) => ({ id, name })),
+      : activeAnalyticsAreaOptions?.map(({ id, name, owner_team_id }) => ({
+          id,
+          name,
+          owner_team_id,
+        })),
     isPending: convertMutation.isPending,
     result: convertMutation.data ?? null,
     error: convertMutation.error ?? null,

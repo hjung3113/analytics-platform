@@ -237,6 +237,22 @@ describe('SurveyResultDto privacy boundary', () => {
     walk(surveyResultDtoSchema.parse(maximalValidResult()));
     expect(seen.filter((key) => forbidden.test(key))).toEqual([]);
   });
+
+  it.each(['allowed', 'requestable', 'blocked'] as const)(
+    'accepts personal_response_access=%s and rejects unknown values (#4037 7-10)',
+    (personal_response_access) => {
+      expect(
+        surveyResultDtoSchema.parse({ ...maximalValidResult(), personal_response_access })
+          .personal_response_access,
+      ).toBe(personal_response_access);
+      expect(() =>
+        surveyResultDtoSchema.parse({
+          ...maximalValidResult(),
+          personal_response_access: 'admin_bypass',
+        }),
+      ).toThrow();
+    },
+  );
 });
 
 describe('SurveyResultNextAction closed union', () => {

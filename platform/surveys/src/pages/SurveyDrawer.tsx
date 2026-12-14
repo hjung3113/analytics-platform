@@ -7,5 +7,6 @@ import { useSurveyDetailParts } from '@ap/feature-screens/operator-screens/surve
  */
 export function SurveyDetailDrawer({ surveyId, onClose }: { surveyId: string; onClose: () => void }) {
   const parts = useSurveyDetailParts({ surveyId, onClose });
-  return <FeatureDetailDrawer parts={parts} onClose={onClose} />;
+  // Disable the generic header link-copy button (copies management URL); open surveys offer an explicit respondent-link copy action in the detail body (#4037 7-04).
+  return <FeatureDetailDrawer parts={parts} copyPage={null} onClose={onClose} />;
 }

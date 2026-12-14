@@ -1,4 +1,5 @@
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
+import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { MILESTONE_LABEL, RESPONSIBILITY_COPY, TASK_MILESTONE_COPY } from '../../../../lib/copy/tasks';
 import { shortId } from '../../../../lib/identity';
@@ -33,6 +34,81 @@ function CandidateTeamOptions({ ids, names }: { ids: readonly string[]; names: N
       {identity.teamName(id) ?? names.teamsById?.[id]?.name ?? `팀 ${shortId(id)}`}
     </SelectItem>
   ));
+}
+
+type AutomaticTarget =
+  | { kind: 'actor'; id: string }
+  | { kind: 'team'; id: string; source: 'managed_system' | 'analytics_area' }
+  | { kind: 'unassigned' }
+  | { kind: 'unknown' };
+
+function resolveAutomaticTarget(
+  conversion: UseTaskRequestConversionResult,
+  names: NameMaps,
+): AutomaticTarget {
+  const system = names.managedSystemsById[conversion.managedSystemId];
+  if (!system) return { kind: 'unknown' };
+  const hasOwnerActor = Boolean(system.defaultOwnerActorId);
+  const hasOwnerTeam = Boolean(system.defaultOwnerTeamId);
+  // Matches server resolveTaskResponsibility(workflow='task'): Managed System owner (exclusive actor or team) → Analytics Area owner team → unassigned.
+  if (hasOwnerActor !== hasOwnerTeam) {
+    if (system.defaultOwnerActorId) return { kind: 'actor', id: system.defaultOwnerActorId };
+    if (system.defaultOwnerTeamId) {
+      return { kind: 'team', id: system.defaultOwnerTeamId, source: 'managed_system' };
+    }
+  }
+  if (conversion.analyticsAreaSelection.kind === 'active') {
+    if (conversion.analyticsAreas === undefined) return { kind: 'unknown' };
+    const activeAreaId = conversion.analyticsAreaSelection.id;
+    const area = conversion.analyticsAreas.find((candidate) => candidate.id === activeAreaId);
+    if (area?.owner_team_id) {
+      return { kind: 'team', id: area.owner_team_id, source: 'analytics_area' };
+    }
+  }
+  return { kind: 'unassigned' };
+}
+
+function AutomaticAssigneePreview({
+  conversion,
+  names,
+}: {
+  conversion: UseTaskRequestConversionResult;
+  names: NameMaps;
+}) {
+  const target = resolveAutomaticTarget(conversion, names);
+  const identity = useResponsibilityIdentityNames(
+    target.kind === 'actor' ? target.id : null,
+    target.kind === 'team' ? [target.id] : [],
+  );
+  if (target.kind === 'unknown') return null;
+
+  let text: string;
+  switch (target.kind) {
+    case 'actor': {
+      const name =
+        identity.actorName(target.id) ?? names.actorsById[target.id]?.display_name ?? GLOSSARY.unknownUser;
+      text = TASK_REQUEST_COPY.automaticTargetActor(name);
+      break;
+    }
+    case 'team': {
+      const name =
+        identity.teamName(target.id) ?? names.teamsById?.[target.id]?.name ?? TASK_REQUEST_COPY.unknownTeam;
+      text =
+        target.source === 'managed_system'
+          ? TASK_REQUEST_COPY.automaticTargetSystemTeam(name)
+          : TASK_REQUEST_COPY.automaticTargetAreaTeam(name);
+      break;
+    }
+    case 'unassigned':
+      text = TASK_REQUEST_COPY.automaticTargetUnassigned;
+      break;
+  }
+
+  return (
+    <p className="text-xs text-text-secondary" data-testid="task-request-convert-automatic-target">
+      {text}
+    </p>
+  );
 }
 
 function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionResult }) {
@@ -251,7 +327,10 @@ export function TaskRequestConversionForm({
           </SelectContent>
         </Select>
         {conversion.responsibilityMode === 'automatic' && (
-          <p className="text-xs text-text-muted">{TASK_REQUEST_COPY.automaticNote}</p>
+          <>
+            <p className="text-xs text-text-muted">{TASK_REQUEST_COPY.automaticNote}</p>
+            <AutomaticAssigneePreview conversion={conversion} names={names} />
+          </>
         )}
         {conversion.responsibilityMode === 'actor' && <AssigneePicker conversion={conversion} />}
         {conversion.responsibilityMode === 'actor' &&

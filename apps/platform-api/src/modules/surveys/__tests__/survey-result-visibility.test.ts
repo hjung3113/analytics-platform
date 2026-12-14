@@ -213,4 +213,27 @@ describe('Survey result visibility', () => {
     vi.mocked(checkSurveyRead).mockResolvedValue(decision(false));
     await expect(getSurvey(actor, surveyId)).rejects.toMatchObject({ code: 'not_found.record' });
   });
+
+  it.each([
+    ['allowed', { allow: true, via: 'direct_grant' } as Decision],
+    [
+      'requestable',
+      {
+        allow: false,
+        reason: 'no_grant',
+        requestable: [{ workspace_id: actor.workspace_id }],
+      } as Decision,
+    ],
+    ['blocked', { allow: false, reason: 'explicit_deny', requestable: null } as Decision],
+  ] as const)(
+    'reports personal_response_access=%s from the personal-response decision (#4037 7-10)',
+    async (expected, personalDecision) => {
+      seed('open', false, 1);
+      vi.mocked(checkSurveyPersonalResponseRead).mockResolvedValue(personalDecision);
+      vi.mocked(readSurveyResultAggregates).mockResolvedValue([]);
+      vi.mocked(readApprovedResultExcerpts).mockResolvedValue([]);
+      const result = await getSurveyResults(actor, surveyId);
+      expect(result.personal_response_access).toBe(expected);
+    },
+  );
 });

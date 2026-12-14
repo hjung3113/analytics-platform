@@ -1433,3 +1433,91 @@ it.each(['stay at Retry', 'tab away'])('preserves keyboard focus when candidates
   const picker = await screen.findByRole('combobox', { name: '담당 사용자' });
   expect(action === 'stay at Retry' ? picker : nextControl).toHaveFocus();
 });
+
+describe('TaskRequestConversionForm automatic assignee preview (#4037 6-03)', () => {
+  const DEFAULT_ACTOR_ID = '70000000-0000-4000-8000-000000000071';
+  const MS_TEAM_ID = '70000000-0000-4000-8000-000000000072';
+  const AREA_TEAM_ID = '70000000-0000-4000-8000-000000000073';
+  const AREA_ID = '70000000-0000-4000-8000-000000000074';
+
+  it.each([
+    {
+      label: 'Managed System default owner actor',
+      system: { default_owner_actor_id: DEFAULT_ACTOR_ID, default_owner_team_id: null },
+      selectArea: false,
+      expected: '예상 배정: 기본 담당자 (시스템 기본 담당자)',
+    },
+    {
+      label: 'Managed System default owner team',
+      system: { default_owner_actor_id: null, default_owner_team_id: MS_TEAM_ID },
+      selectArea: false,
+      expected: '예상 배정: 팀 · 시스템 담당 팀 (시스템 기본 담당 팀)',
+    },
+    {
+      label: 'Analytics Area owner team fallback when system has no default owner',
+      system: { default_owner_actor_id: null, default_owner_team_id: null },
+      selectArea: true,
+      expected: '예상 배정: 팀 · 영역 담당 팀 (분석 영역 기본 담당 팀)',
+    },
+    {
+      label: 'unassigned fallback when neither system nor area sets a default owner',
+      system: { default_owner_actor_id: null, default_owner_team_id: null },
+      selectArea: false,
+      expected: '기본 담당자가 설정되지 않아 담당자 없음으로 전환됩니다.',
+    },
+  ])('previews $label under automatic assignment', async ({ system, selectArea, expected }) => {
+    vi.mocked(fetchManagedSystems).mockResolvedValue({
+      items: [
+        {
+          id: taskRequest.primary_managed_system_id,
+          workspace_id: taskRequest.workspace_id,
+          slug: 'billing-ops',
+          name: 'Billing Ops',
+          external_key: null,
+          default_owner_actor_id: system.default_owner_actor_id,
+          default_owner_team_id: system.default_owner_team_id,
+          default_reviewer_actor_id: null,
+          default_reviewer_team_id: null,
+          archived_at: null,
+          archived_by_actor_id: null,
+          created_at: '2026-07-10T00:00:00.000Z',
+          updated_at: '2026-07-10T00:00:00.000Z',
+        },
+      ],
+      total: 1,
+    });
+    api.fetchAnalyticsAreas.mockResolvedValue({
+      items: [
+        {
+          id: AREA_ID,
+          workspace_id: taskRequest.workspace_id,
+          managed_system_id: taskRequest.primary_managed_system_id,
+          slug: 'billing-area',
+          name: '정산 분석',
+          owner_team_id: AREA_TEAM_ID,
+          archived_at: null,
+          archived_by_actor_id: null,
+          created_at: '2026-07-10T00:00:00.000Z',
+          updated_at: '2026-07-10T00:00:00.000Z',
+        },
+      ],
+      total: 1,
+    });
+    vi.mocked(resolveActors).mockResolvedValue({
+      actors: [{ id: DEFAULT_ACTOR_ID, display_name: '기본 담당자', email: 'owner@example.com' }],
+      teams: [
+        { id: MS_TEAM_ID, name: '시스템 담당 팀' },
+        { id: AREA_TEAM_ID, name: '영역 담당 팀' },
+      ],
+    });
+
+    await openConvertForm();
+    if (selectArea) {
+      await chooseOption('분석 영역', '정산 분석');
+    }
+
+    expect(
+      await screen.findByTestId('task-request-convert-automatic-target'),
+    ).toHaveTextContent(expected);
+  });
+});

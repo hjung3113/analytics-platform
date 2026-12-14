@@ -23,6 +23,10 @@ export const TASK_REQUEST_COPY = {
   assigneesLoadFailed: '담당자 후보를 불러오지 못했습니다.',
   retry: '다시 시도',
   automaticNote: '자동 배정은 설정된 기본값을 사용합니다.',
+  automaticTargetActor: (name: string) => `예상 배정: ${name} (시스템 기본 담당자)`,
+  automaticTargetSystemTeam: (name: string) => `예상 배정: 팀 · ${name} (시스템 기본 담당 팀)`,
+  automaticTargetAreaTeam: (name: string) => `예상 배정: 팀 · ${name} (분석 영역 기본 담당 팀)`,
+  automaticTargetUnassigned: '기본 담당자가 설정되지 않아 담당자 없음으로 전환됩니다.',
   converted: (displayId: string, assignee: string) =>
     `Task ${displayId}${/[036]$/.test(displayId) ? '으로' : '로'} 전환했습니다. 담당자: ${assignee}`,
   convertToTask: 'Task로 전환',
