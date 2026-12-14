@@ -283,10 +283,13 @@ as the other surfaces.
   Cancel/Escape keep
   opener restoration; newer openings, selections, and manual tabs own focus.
   Action-specific success copy names the decision; approval explains that Task
-  conversion is a separate next step. Automatic conversion explains configured
-  defaults and reports the returned Task's actual actor/team/unassigned recipient
-  with a Task link. Finding request registration keeps a persistent, dismissible
-  toast with an action to `/tasks?view=requests&param=:requestId`.
+  conversion is a separate next step. Automatic conversion uses successful reads
+  from the current automatic opening for the Managed System, Analytics Areas, and
+  any needed assignee candidates. It previews an eligible default actor or expected
+  unassignment. Otherwise it says the assignee will be determined during conversion.
+  The preview does not gate submission. The success notice reports the returned Task's
+  actual actor/team/unassigned recipient with a Task link. Finding request registration
+  keeps a persistent, dismissible toast with an action to `/tasks?view=requests&param=:requestId`.
   The `본인 승인` property describes actual self/peer approval for approved or
   converted requests; other statuses use a neutral not-yet-approved value.
   Pending dialog submit controls stay focusable with `aria-disabled` and keep their loading

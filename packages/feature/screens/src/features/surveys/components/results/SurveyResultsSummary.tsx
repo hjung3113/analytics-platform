@@ -17,6 +17,35 @@ export interface SurveyResultsSummaryProps {
   followUpRead?: OutcomeFollowUpReadDto | null | undefined;
 }
 
+function SurveyResultsAccessRequest({
+  capability,
+  managedSystemId,
+}: {
+  capability: keyof typeof SURVEY_RESULTS_COPY.requestAccess;
+  managedSystemId: string;
+}) {
+  const { lang = 'ko' } = useHostSeam();
+  const here = useHostHere();
+  return (
+    <RequestAccessButton
+      capability={capability}
+      managedSystemId={managedSystemId}
+      returnRouteIntent={here}
+      renderTrigger={(open) => (
+        <Button
+          className="h-auto min-h-10 max-w-full whitespace-normal"
+          onClick={open}
+          size="md"
+          type="button"
+          variant="primary"
+        >
+          {SURVEY_RESULTS_COPY.requestAccess[capability][lang]}
+        </Button>
+      )}
+    />
+  );
+}
+
 function questionPrompt(survey: Survey, questionId: string): string {
   return survey.questions?.find((question) => question.id === questionId)?.prompt ?? '질문';
 }
@@ -141,7 +170,6 @@ function NextActions({
   surveyId: string;
 }) {
   const { notify } = useHostNotice();
-  const here = useHostHere();
   const [draftOpen, setDraftOpen] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [readyFindingId, setReadyFindingId] = useState<string | null>(null);
@@ -192,10 +220,9 @@ function NextActions({
             }
             return (
               <div data-action-id={action.id} key={actionKey}>
-                <RequestAccessButton
+                <SurveyResultsAccessRequest
                   capability={action.requestable_permission.permission}
                   managedSystemId={action.requestable_permission.managed_system_id}
-                  returnRouteIntent={here}
                 />
               </div>
             );
@@ -293,6 +320,14 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
     (followUpRead === undefined
       ? results.next_actions.length > 0
       : followUpRead?.follow_up_needed === true);
+  const showFollowUpPersonalRequest =
+    hasOutcomeFollowUp &&
+    followUpRead !== undefined &&
+    followUpRead?.personal_access !== true &&
+    results.personal_response_access === 'requestable';
+  const showPersonalAccessCallout =
+    results.personal_response_access === 'requestable' ||
+    results.personal_response_access === 'blocked';
   // The route renders SurveyResultHeader above this component for every survey type and always
   // passes followUpRead (null when not applicable). `undefined` only happens in direct-render
   // tests, which keep the in-body title below.
@@ -319,6 +354,26 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
               {SURVEY_RESULTS_COPY.responseTotal(results.response_count)}
             </p>
           )}
+          {showPersonalAccessCallout && (
+            <div
+              className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-card p-3 text-sm text-text-secondary"
+              data-testid="survey-personal-access-callout"
+            >
+              <p>
+                {SURVEY_RESULTS_COPY.approvedExcerptsOnly}
+                {!hasOutcomeFollowUp && (
+                  <> {SURVEY_RESULTS_COPY.personalResponseAccessNotice}</>
+                )}
+              </p>
+              {results.personal_response_access === 'requestable' &&
+                !showFollowUpPersonalRequest && (
+                  <SurveyResultsAccessRequest
+                    capability="survey.read_personal_responses"
+                    managedSystemId={survey.primary_managed_system_id}
+                  />
+                )}
+            </div>
+          )}
           {hasOutcomeFollowUp &&
             (followUpRead === undefined ? (
               // Legacy direct-render branch keeps the develop-era Summary test green.
@@ -338,6 +393,12 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
                     </p>
                   )}
                 </div>
+                {showFollowUpPersonalRequest && (
+                  <SurveyResultsAccessRequest
+                    capability="survey.read_personal_responses"
+                    managedSystemId={survey.primary_managed_system_id}
+                  />
+                )}
                 {followUpRead?.personal_access === true &&
                   canLink(`/surveys/${survey.id}/follow-up`) && (
                     <HostLink

@@ -6,6 +6,7 @@
 //
 // Gate: DATABASE_URL env must be set (app role is enough; table is SELECT-only).
 
+import { REPORTER_FACING_STATUSES } from '@ap/feature-shared/enums';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -47,10 +48,29 @@ describe.skipIf(!runIntegration)('nextReporterStates()', () => {
     expect(result.forbidden['resolved']).toMatch(/이미 종료된/);
   });
 
-  it('resolved → allowed=[closed,reopened] sorted, forbidden={}', async () => {
+  it('resolved → allowed=[closed,reopened] sorted, every disallowed target carries a reason (#4037 5-06)', async () => {
     const result = await nextReporterStates('resolved', handle.db);
 
     expect([...result.allowed].sort()).toEqual(['closed', 'reopened']);
-    expect(result.forbidden).toEqual({});
+    expect(Object.keys(result.forbidden).sort()).toEqual([
+      'assigned',
+      'prep',
+      'progress',
+      'received',
+      'reviewing',
+    ]);
+    for (const reason of Object.values(result.forbidden)) {
+      expect(reason?.trim().length ?? 0).toBeGreaterThan(0);
+    }
+  });
+
+  it('every non-self disallowed status pair carries a non-empty forbidden reason (#4037 5-06)', async () => {
+    for (const from of REPORTER_FACING_STATUSES) {
+      const result = await nextReporterStates(from, handle.db);
+      for (const to of REPORTER_FACING_STATUSES) {
+        if (to === from || result.allowed.includes(to)) continue;
+        expect(result.forbidden[to]?.trim().length ?? 0, `${from} -> ${to}`).toBeGreaterThan(0);
+      }
+    }
   });
 });

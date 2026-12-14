@@ -1,4 +1,5 @@
 import {
+  type SurveyPersonalResponseAccess,
   type SurveyResultDto,
   getRatingBandForValue,
   surveyResultDtoSchema,
@@ -9,6 +10,7 @@ import {
   checkFindingManage,
   isFindingInReadScope,
 } from '../findings/authorization.js';
+import { checkPermissionRequestTarget } from '../permissions/read-projections.js';
 import { checkSurveyPersonalResponseRead, checkSurveyRead } from './authorization.js';
 import {
   listDerivedFindingsForSurvey,
@@ -27,6 +29,21 @@ type ResultExcerptRow = {
   response_id?: string;
 };
 
+async function resolvePersonalResponseAccess(
+  deps: SurveysServiceDeps,
+  actor: SurveysActor,
+  managedSystemId: string,
+  decision: Awaited<ReturnType<typeof checkSurveyPersonalResponseRead>>,
+): Promise<SurveyPersonalResponseAccess> {
+  if (decision.allow) return 'allowed';
+  if (!decision.requestable?.length) return 'blocked';
+  const { requestAvailability } = await checkPermissionRequestTarget(
+    deps.db, deps.checkService, actor, 'survey.read_personal_responses',
+    { workspace_id: actor.workspace_id, managed_system_id: managedSystemId },
+  );
+  return requestAvailability === 'requestable' ? 'requestable' : 'blocked';
+}
+
 export function createSurveyResults(deps: SurveysServiceDeps) {
   async function getSurveyResults(actor: SurveysActor, id: string): Promise<SurveyResultDto> {
     const survey = await findSurvey(deps.db, actor.workspace_id, id);
@@ -41,6 +58,9 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
     if (survey.status === 'draft')
       throw new HttpError('conflict.survey_results_unavailable', 'survey results unavailable');
     const holder = personal.allow;
+    const personalResponseAccess = await resolvePersonalResponseAccess(
+      deps, actor, survey.primary_managed_system_id, personal,
+    );
     return deps.db.transaction(async (tx) => {
       const workspaceSettings = await deps.resolveWorkspaceSettings(tx, actor.workspace_id);
       const anonymityThreshold = workspaceSettings.survey_anonymity_threshold;
@@ -146,6 +166,7 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
         survey_id: survey.id,
         status: survey.status,
         identity_protected: survey.responses_identity_protected,
+        personal_response_access: personalResponseAccess,
         ...(!survey.responses_identity_protected ? { response_count: responseCount } : {}),
         response_state: responseState,
         anonymity_threshold: anonymityThreshold,

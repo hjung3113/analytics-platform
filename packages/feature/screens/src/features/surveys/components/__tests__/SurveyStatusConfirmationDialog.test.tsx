@@ -50,4 +50,14 @@ describe('SurveyStatusConfirmationDialog error copy (#561)', () => {
       '설문 시작 전에 질문을 하나 이상 추가해야 합니다.',
     );
   });
+
+  it('discloses before launch that all workspace members receive the survey (#4037 7-03)', () => {
+    renderDialog(null);
+
+    expect(
+      screen.getByText(
+        '설문을 시작하면 워크스페이스의 모든 구성원에게 공개되어 응답 수집이 시작됩니다.',
+      ),
+    ).toBeInTheDocument();
+  });
 });

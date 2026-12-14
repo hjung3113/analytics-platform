@@ -72,6 +72,7 @@ describe.skipIf(!runIntegration)('survey result read route (#186)', () => {
     const surveys = `select id from survey.surveys where workspace_id=$1 and primary_managed_system_id in (${systems})`;
     const responses = `select id from survey.survey_responses where survey_id in (${surveys})`;
     const findings = `select finding_id from survey.finding_response_bindings where response_id in (${responses})`;
+    const requests = `select id from permission.permission_requests where workspace_id=$1 and requested_managed_system_id in (${systems})`;
     await migrateHandle.pool.query(
       `delete from core.audit_log where subject_id in (${surveys}) or subject_id in (${responses}) or subject_id in (${findings}) or detail->>'source_survey_response_id' in (select id::text from survey.survey_responses where survey_id in (${surveys}))`,
       [WORKSPACE_ID, `${SLUG}%`],
@@ -123,6 +124,18 @@ describe.skipIf(!runIntegration)('survey result read route (#186)', () => {
     await migrateHandle.pool.query(
       'delete from permission.permission_denies where workspace_id=$1 and actor_id in (select id from core.actors where workspace_id=$1 and external_id like $2)',
       [WORKSPACE_ID, `${SLUG}-%`],
+    );
+    await migrateHandle.pool.query(
+      `delete from core.audit_log where workspace_id=$1 and subject_id in (${requests})`,
+      [WORKSPACE_ID, `${SLUG}%`],
+    );
+    await migrateHandle.pool.query(
+      `delete from core.notifications where workspace_id=$1 and subject_id in (${requests})`,
+      [WORKSPACE_ID, `${SLUG}%`],
+    );
+    await migrateHandle.pool.query(
+      `delete from permission.permission_requests where workspace_id=$1 and requested_managed_system_id in (${systems})`,
+      [WORKSPACE_ID, `${SLUG}%`],
     );
     await migrateHandle.pool.query(
       'delete from core.responsibility_default_failures where managed_system_id in (select id from core.managed_systems where workspace_id=$1 and slug like $2)',
@@ -320,6 +333,39 @@ describe.skipIf(!runIntegration)('survey result read route (#186)', () => {
       rating: 3,
       text: 'private body',
     }));
+
+  it.each([
+    ['active', 'requestable'],
+    ['archived', 'blocked'],
+    ['explicit deny', 'blocked'],
+    ['pending request', 'blocked'],
+  ] as const)('reports personal response request availability for %s', async (state, expected) => {
+    const survey = await seed([]);
+    const reader = await dev();
+    const capability = 'survey.read_personal_responses';
+    await grant(reader.id, 'survey.read', survey.msId);
+    if (state === 'archived') {
+      await migrateHandle.pool.query(
+        'update core.managed_systems set archived_at=now(), archived_by_actor_id=$2 where id=$1',
+        [survey.msId, adminId],
+      );
+    }
+    if (state === 'explicit deny') await deny(reader.id, capability, survey.msId);
+    const request = () => app.inject({
+      method: 'POST',
+      url: '/permission-requests',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${reader.cookie}` },
+      payload: {
+        requested_capability: capability,
+        requested_managed_system_id: survey.msId,
+        reason: 'Review responses for this Survey',
+      },
+    });
+    if (state === 'pending request') expect((await request()).statusCode).toBe(201);
+    expect(parse2xx(await get(survey.id, reader.cookie)).personal_response_access).toBe(expected);
+    if (state === 'active') expect((await request()).statusCode).toBe(201);
+    if (state === 'archived') expect((await request()).statusCode).toBe(422);
+  });
 
   it('AC-1 returns an allowed create_finding action and holder-only response_id', async () => {
     const survey = await seed(full(5));

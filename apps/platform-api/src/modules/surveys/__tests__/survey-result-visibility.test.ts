@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { surveyDetailDtoSchema } from '@ap/feature-shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Decision } from '../../permissions/check-service.js';
+import { checkPermissionRequestTarget } from '../../permissions/read-projections.js';
 import { createSurveyAuthoring } from '../authoring.js';
 import { checkSurveyPersonalResponseRead, checkSurveyRead } from '../authorization.js';
 import { listDerivedFindingsForSurvey, readApprovedResultExcerpts } from '../repo-evidence.js';
@@ -10,6 +11,7 @@ import { readSurveyResultAggregates, readSurveyResultResponseCount } from '../re
 import { createSurveyResults } from '../results.js';
 import type { SurveysActor, SurveysServiceDeps } from '../service.js';
 
+vi.mock('../../permissions/read-projections.js', () => ({ checkPermissionRequestTarget: vi.fn() }));
 vi.mock('../../findings/authorization.js', () => ({
   actorFindingReadScope: vi.fn(),
   checkFindingManage: vi.fn(async () => ({ allow: false, requestable: null })),
@@ -103,6 +105,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(checkSurveyRead).mockResolvedValue(decision(true));
   vi.mocked(checkSurveyPersonalResponseRead).mockResolvedValue(decision(false));
+  vi.mocked(checkPermissionRequestTarget).mockResolvedValue({
+    decision: decision(false),
+    state: 'request_access',
+    requestAvailability: 'requestable',
+  });
   vi.mocked(listQuestions).mockResolvedValue(questions);
   vi.mocked(listDerivedFindingsForSurvey).mockResolvedValue([]);
 });
@@ -212,5 +219,51 @@ describe('Survey result visibility', () => {
     seed('open', false, 1);
     vi.mocked(checkSurveyRead).mockResolvedValue(decision(false));
     await expect(getSurvey(actor, surveyId)).rejects.toMatchObject({ code: 'not_found.record' });
+  });
+
+  it.each([
+    ['allowed', { allow: true, via: 'direct_grant' } as Decision],
+    [
+      'requestable',
+      {
+        allow: false,
+        reason: 'no_grant',
+        requestable: [{ workspace_id: actor.workspace_id }],
+      } as Decision,
+    ],
+    ['blocked', { allow: false, reason: 'explicit_deny', requestable: null } as Decision],
+  ] as const)(
+    'reports personal_response_access=%s from the personal-response decision (#4037 7-10)',
+    async (expected, personalDecision) => {
+      seed('open', false, 1);
+      vi.mocked(checkSurveyPersonalResponseRead).mockResolvedValue(personalDecision);
+      vi.mocked(readSurveyResultAggregates).mockResolvedValue([]);
+      vi.mocked(readApprovedResultExcerpts).mockResolvedValue([]);
+      const result = await getSurveyResults(actor, surveyId);
+      expect(result.personal_response_access).toBe(expected);
+    },
+  );
+
+  it.each([
+    ['active', 'request_access', 'requestable', 'requestable'],
+    ['archived', 'blocked_non_requestable', 'none', 'blocked'],
+    ['pending', 'pending_request', 'pending', 'blocked'],
+  ] as const)('reports whether a request can be made for a %s target', async (target, state, requestAvailability, expected) => {
+    seed('open', false, 1);
+    const requestableDecision = {
+      allow: false,
+      reason: 'no_grant',
+      requestable: [{ workspace_id: actor.workspace_id }],
+    } as const;
+    vi.mocked(checkSurveyPersonalResponseRead).mockResolvedValue({ ...requestableDecision, requestable: [...requestableDecision.requestable] });
+    vi.mocked(checkPermissionRequestTarget).mockResolvedValue({
+      decision: target === 'archived' ? decision(false) : { ...requestableDecision, requestable: [...requestableDecision.requestable] },
+      state,
+      requestAvailability,
+    });
+    vi.mocked(readSurveyResultAggregates).mockResolvedValue([]);
+    vi.mocked(readApprovedResultExcerpts).mockResolvedValue([]);
+
+    expect((await getSurveyResults(actor, surveyId)).personal_response_access).toBe(expected);
   });
 });
