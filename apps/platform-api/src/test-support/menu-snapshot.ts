@@ -39,6 +39,8 @@ export function menuSnapshotFor(bundle: unknown): MenuDeclarationSnapshot {
     ...(Array.isArray(row.requiredAnyContext) ? { requiredAnyContext: strings(row.requiredAnyContext) as MenuDeclarationSnapshot['endpoints'][number]['requiredAnyContext'] } : {}),
     kinds: strings(row.kinds) as MenuDeclarationSnapshot['endpoints'][number]['kinds'],
     mergeTimeDomain: row.mergeTimeDomain === true,
+    // The one limit a menu declares; the others are deployment-owned.
+    ...(typeof (row.limits as Row | undefined)?.maxEquipment === 'number' ? { limits: { maxEquipment: (row.limits as Row).maxEquipment as number } } : {}),
   })));
   const actions = firstById(rows(source.actions).filter((row) => typeof row.id === 'string' && typeof row.menuId === 'string').map((row) => ({
     id: row.id as string,

@@ -222,6 +222,67 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
         });
       }
     }
+    const { maxEquipment } = spec.limits ?? {};
+    const overId = name('one equipment over the declared maxEquipment → too_large with no data');
+    if (maxEquipment === undefined && c.equipmentLimit) {
+      checks.push({
+        id: name('equipmentLimit given but the endpoint declares no maxEquipment'),
+        mode: 'granted',
+        uses: ['menuQuery'],
+        run: async () => 'the case carries equipment limit samples, but the declaration has no limits.maxEquipment to judge them against',
+      });
+    }
+    if (maxEquipment !== undefined && !c.equipmentLimit) {
+      checks.push({
+        id: name('declares maxEquipment but has no equipmentLimit sample — equipment limit checks not run'),
+        baseId: overId,
+        mode: 'skipped',
+        uses: ['menuQuery'],
+        run: async () => null,
+      });
+    }
+    if (maxEquipment !== undefined && c.equipmentLimit) {
+      const { atLimit, overLimit, overSelected } = c.equipmentLimit;
+      const resolved = (sample: Partial<GlobalContext>) => harness.adapter.menuQuery(baseRequest(harness, { ...c, context: { ...c.context, ...sample } }));
+      checks.push({
+        id: name('equipment resolved to the declared maxEquipment → ok or empty'),
+        mode: 'granted',
+        uses: ['menuQuery'],
+        run: async () => {
+          const r = await resolved(atLimit);
+          return isAnswered(r.outcome) ? null : `expected ok or empty for ${maxEquipment} equipment, got ${describeResponse(r)}`;
+        },
+      });
+      const refused = async (sample: Partial<GlobalContext>, count: number) => {
+        const r = await resolved(sample);
+        const expected = `fixed_equipment_limit: ${count}/${maxEquipment}`;
+        if (r.outcome !== 'too_large' || r.message !== expected) return `expected too_large (${expected}), got ${describeResponse(r)}`;
+        if (r.data !== null) return 'a too_large answer carries no data';
+        return null;
+      };
+      checks.push({ id: overId, mode: 'granted', uses: ['menuQuery'], run: () => refused(overLimit, maxEquipment + 1) });
+      const namedId = name('a named Selection over the declared maxEquipment → too_large even when narrowed within it');
+      if (overSelected) {
+        checks.push({
+          id: namedId,
+          mode: 'granted',
+          uses: ['menuQuery'],
+          run: async () => {
+            const named = overSelected.selection?.length ?? 0;
+            if (named <= maxEquipment) return `equipmentLimit.overSelected.selection needs more than ${maxEquipment} equipment, has ${named}`;
+            return refused(overSelected, named);
+          },
+        });
+      } else if (spec.context.selection === 'apply') {
+        checks.push({
+          id: name('equipmentLimit has no overSelected sample — named Selection check not run'),
+          baseId: namedId,
+          mode: 'skipped',
+          uses: ['menuQuery'],
+          run: async () => null,
+        });
+      }
+    }
     checks.push({
       id: name(`without ${spec.permission} → forbidden`),
       mode: 'permission',

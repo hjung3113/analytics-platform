@@ -164,6 +164,8 @@ export type ServeOptions<T> = {
   maxRows?: number;
   /** @internal Engine-only; menu handlers declare maxFixedEquipment on their endpoint. */
   maxFixedEquipment?: number;
+  /** @internal The declaration's `limits.maxEquipment`: the named Selection and the resolved equipment must both be within it. */
+  maxEquipment?: number;
   latency?: number;
   signal?: AbortSignal;
   metricVersion?: string;
@@ -343,6 +345,12 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
       ...base, outcome: 'too_large',
       message: fixedEquipmentLimitMessage(selectedCount, maxFixedEquipment),
     };
+  }
+  // Unlike the fixed cap above, this also counts what the request resolves to, whether or not a Selection names it (#4057).
+  // The named count goes first and before narrowing, as the Platform core judges it: the core cannot resolve a condition.
+  if (o.maxEquipment !== undefined) {
+    const over = selectedCount > o.maxEquipment ? selectedCount : resolved.rows.length;
+    if (over > o.maxEquipment) return { ...base, outcome: 'too_large', message: fixedEquipmentLimitMessage(over, o.maxEquipment) };
   }
   const hours = periodHours(o.global);
   if ((mart && s === 'too_large') || (o.maxHours && hours !== null && hours > o.maxHours && (o.global.selection === null || o.global.selection.length > 40))) {

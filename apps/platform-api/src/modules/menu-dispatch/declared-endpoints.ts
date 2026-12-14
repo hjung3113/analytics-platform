@@ -8,7 +8,7 @@ import {
   declaredCapabilityProblems,
 } from '../permissions/check-service.js';
 import { holdsPlatformPermission, PLATFORM_PERMISSION_TABLE } from '../platform-port/permissions.js';
-import { DeclarationBundleError, validateDeclarationBundle, type DeclarationBundle, type DeclarationBundleInput } from './declarations-file.js';
+import { legacyLimits, DeclarationBundleError, validateDeclarationBundle, type DeclarationBundle, type DeclarationBundleInput } from './declarations-file.js';
 import type { MenuForwarder } from './forwarder.js';
 import { connectorFactories as defaultFactories } from './connectors/index.js';
 import type { ConnectorFactories, RoutingLog } from './connectors/types.js';
@@ -103,7 +103,7 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
           ...spec,
           ...(requiredContext === undefined ? {} : { requiredContext }),
           ...(requiredAnyContext === undefined ? {} : { requiredAnyContext }),
-          ...(routed ? (limits === undefined ? {} : { limits: { ...(limits.maxHours === undefined ? {} : { maxHours: limits.maxHours }), ...(limits.maxRows === undefined ? {} : { maxRows: limits.maxRows }) } }) : (limits?.maxHours === undefined ? {} : { limits: { maxHours: limits.maxHours } })),
+          ...(limits === undefined ? {} : { limits: { ...legacyLimits(limits), ...(routed && limits.maxRows !== undefined ? { maxRows: limits.maxRows } : {}) } }),
         },
         ...(routed ? { upstreamTimeoutMs: timeoutMs } : {}),
         authorize: (actor, tx, reads) => holdsPlatformPermission(checkService, actor, spec.permission, { ...(tx ? { tx } : {}), ...(reads ? { reads } : {}), menuPermissions: permissions }),
@@ -112,7 +112,8 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
         handle: (args) => {
           if (typeof path !== 'string') return handleRouted({ ...spec, ...(limits ? { limits } : {}) }, path, bundle, { connectorFactories, timeoutMs, ...(forwarder ? { forwarder } : {}), ...(targetSecrets ? { targetSecrets } : {}), ...(log ? { log } : {}) }, args);
           if (!forwarder) throw new DeclarationBundleError(['declared endpoints require a forwarder']);
-          return forwarder.forward({ endpointId: spec.id, path, args });
+          const maxEquipment = limits?.maxEquipment;
+          return forwarder.forward({ endpointId: spec.id, path, args, ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }) });
         },
       };
     }),

@@ -100,13 +100,15 @@ const base = {
   menuId: 'configuration', permission: menuPermission('analytics:view'), requiresScope: true,
   context: CONFIGURATION_CONTEXT, requiredAnyContext: CONFIGURATION_TARGET_KEYS,
   kinds: ['collection', 'coverage'] as const, mergeTimeDomain: false,
+  // Every endpoint refuses a wider population: the mock engine and the upstream judge the resolved equipment (#4057).
+  limits: { maxEquipment: MAX_EQUIPMENT },
 };
 const conditions = { mode: true, ref: true, status: true, q: true, asOf: true, coreOnly: true, filters: true, levels: true } as const;
 export const configurationPivotEndpoint = defineEndpoint<PivotParams, PivotResult>({ ...base, id: 'configuration.pivot', paramKeys: conditions });
 export const configurationTreeEndpoint = defineEndpoint<TreeParams, TreePage>({ ...base, id: 'configuration.tree', paramKeys: { ...conditions, expanded: true, offset: true, limit: true } });
 export const configurationTreeNavigationEndpoint = defineEndpoint<TreeNavigationParams, TreeNavigation>({ ...base, id: 'configuration.tree-navigation', paramKeys: { ...configurationTreeEndpoint.paramKeys, focus: true, direction: true } });
 export const configurationDetailEndpoint = defineEndpoint<TreeParams & { focus: string }, ConfigRow>({ ...base, id: 'configuration.detail', paramKeys: { ...configurationTreeEndpoint.paramKeys, focus: true } });
-export const configurationExportEndpoint = defineEndpoint<TreeParams, ConfigRow[]>({ ...base, id: 'configuration.export', paramKeys: configurationTreeEndpoint.paramKeys, limits: { maxRows: EXPORT_LIMIT } });
+export const configurationExportEndpoint = defineEndpoint<TreeParams, ConfigRow[]>({ ...base, id: 'configuration.export', paramKeys: configurationTreeEndpoint.paramKeys, limits: { ...base.limits, maxRows: EXPORT_LIMIT } });
 
 export type HistoryParams = { itemId: string; equipment: string[] };
 export type HistoryPoint = { at: string; value: number | string | null };

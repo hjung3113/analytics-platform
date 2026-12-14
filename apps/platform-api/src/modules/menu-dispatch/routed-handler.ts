@@ -172,7 +172,8 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
   const call = routeCall(owner, chosen.route);
   if (target?.kind === 'http' && 'mode' in call && call.mode === 'envelope') {
     if (!deps.forwarder) throw new MenuUpstreamError('unavailable');
-    return deps.forwarder.forward({ endpointId: endpoint.id, path: '', args, routed: { baseUrl: target.baseUrl, ...(target.aud ? { aud: target.aud } : {}), site, rooms: chosen.rooms } });
+    const maxEquipment = endpoint.limits?.maxEquipment;
+    return deps.forwarder.forward({ endpointId: endpoint.id, path: '', args, routed: { baseUrl: target.baseUrl, ...(target.aud ? { aud: target.aud } : {}), site, rooms: chosen.rooms }, ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }) });
   }
   const factory = target && deps.connectorFactories[target.kind];
   if (!target || !factory) throw new MenuUpstreamError('unavailable');

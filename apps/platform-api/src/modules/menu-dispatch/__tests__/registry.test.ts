@@ -48,6 +48,9 @@ describe('menu dispatch registration validation', () => {
     ['maxRows fraction', () => registryOf([testEndpoint({ limits: { maxRows: 1.5 } }).declaration]), /positive integer/],
     ['maxRows on a paged endpoint', () => registryOf([testEndpoint({ paramKeys: ['page', 'pageSize'], limits: { maxRows: 10 } }).declaration]), /paged endpoint/],
     ['maxRows on a cursor endpoint', () => registryOf([testEndpoint({ paramKeys: ['cursor'], limits: { maxRows: 10 } }).declaration]), /paged endpoint/],
+    ['maxEquipment zero', () => registryOf([testEndpoint({ requiresScope: true, limits: { maxEquipment: 0 } }).declaration]), /maxEquipment must be a positive integer/],
+    ['maxEquipment fraction', () => registryOf([testEndpoint({ requiresScope: true, limits: { maxEquipment: 1.5 } }).declaration]), /maxEquipment must be a positive integer/],
+    ['maxEquipment without Scope', () => registryOf([testEndpoint({ limits: { maxEquipment: 5 } }).declaration]), /maxEquipment needs requiresScope/],
     ['maxHours without time', () => registryOf([testEndpoint({ limits: { maxHours: 24 } }).declaration]), /context\.time/],
     ...(['roomNames', 'line', 'prcGroup', 'condition', 'selection', 'lot', 'recipe', 'ppid'] as const).map(
       (key): [string, () => unknown, RegExp] => [

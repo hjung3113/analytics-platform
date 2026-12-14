@@ -21,6 +21,12 @@ it.each(['syn-audience', undefined])('routed envelope token limits scopes to its
   expect(JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString())).toMatchObject({ scopes: ['{"site":"S1","rooms":["R1"]}'], aud: aud ?? 'analytics', htm: 'POST', htu: '/query' });
   expect(init?.body).toBe('{"endpoint":"syn.rows","context":{"scopeId":"S1","roomNames":null},"params":{}}');
 });
+it('writes limits.maxEquipment into the envelope body only when the endpoint has one (#4057)', async () => {
+  const fetchImpl = vi.fn<MenuUpstreamFetch>(async () => new Response(JSON.stringify({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'syn-cid' })));
+  const forwarder = createMenuForwarder({ baseUrl: 'https://legacy.test', timeoutMs: 1000, signer: signer(), fetch: fetchImpl });
+  await forwarder.forward({ endpointId: 'syn.rows', path: '/query', args, limits: { maxEquipment: 20 } });
+  expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({ endpoint: 'syn.rows', context: args.context, params: {}, limits: { maxEquipment: 20 } });
+});
 it('string-row forwarding retains the exact original token claims and signature', async () => {
   const tokenSigner = signer();
   const fetchImpl = vi.fn<MenuUpstreamFetch>(async () => new Response(JSON.stringify({ outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'syn-cid' })));
@@ -38,6 +44,9 @@ it('routes an envelope through its target URL and only its selected rooms', asyn
   const forward = vi.fn<MenuForwarder['forward']>(async () => ({ outcome: 'ok', data: [1], assessments: [], trust: null }));
   const result = await handleRouted(defined(bundle.endpoints[0]), routing, bundle, { timeoutMs: 3000, connectorFactories: {}, forwarder: { forward } }, args);
   expect(result).toMatchObject({ outcome: 'ok', data: [1] });
+  expect(forward.mock.calls[0]?.[0]).not.toHaveProperty('limits');
+  await handleRouted({ ...defined(bundle.endpoints[0]), limits: { maxEquipment: 3 } }, routing, bundle, { timeoutMs: 3000, connectorFactories: {}, forwarder: { forward } }, args);
+  expect(forward.mock.calls[1]?.[0]).toMatchObject({ limits: { maxEquipment: 3 } });
   expect(forward.mock.calls[0]?.[0]).toMatchObject({ args, endpointId: 'syn.rows', routed: { baseUrl: 'https://synthetic.test/query', aud: 'syn-audience', site: 'S1', rooms: ['R1'] } });
 });
 

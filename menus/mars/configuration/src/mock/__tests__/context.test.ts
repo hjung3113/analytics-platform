@@ -152,8 +152,8 @@ describe('Context-driven Configuration mock handlers (#3485)', () => {
   const MANY_COUNT = sortedIds(row => row.site === 'MEM' && ['PHOTO', 'ETCH'].includes(row.room)).length;
   /** Each population with an ID inside the granted Site but outside that population. */
   const populations = [
-    { context: ONE_UNIT, outside: 'PHOTO0105' },
-    { context: MANY_UNITS, outside: sortedIds(row => row.site === 'MEM' && !['PHOTO', 'ETCH'].includes(row.room))[0] },
+    { context: ONE_UNIT, outside: 'PHOTO0105', outcome: 'error', message: null },
+    { context: MANY_UNITS, outside: sortedIds(row => row.site === 'MEM' && !['PHOTO', 'ETCH'].includes(row.room))[0], outcome: 'too_large', message: `fixed_equipment_limit: ${MANY_COUNT}/${MAX_EQUIPMENT}` },
   ];
   const WINDOW = { expanded: ['collapsed'], offset: 0, limit: TREE_WINDOW };
   const keyed: [string, string, Record<string, unknown>][] = [
@@ -178,22 +178,22 @@ describe('Context-driven Configuration mock handlers (#3485)', () => {
     expect(many.message).toBe(`fixed_equipment_limit: ${MANY_COUNT}/${MAX_EQUIPMENT}`);
   });
 
-  // Refusal order at the population gate: page keys → population → comparison.
-  it.each(keyed)('reports an out-of-set ref before the population exit on %s', async (_name, endpoint, extra) => {
+  // Refusal order: the declared equipment limit, then page keys, then the fewer-than-two exit (#4057).
+  it.each(keyed)('reports an out-of-set ref before the empty exit, after the equipment limit, on %s', async (_name, endpoint, extra) => {
     const adapter = createAdapter();
-    for (const { context, outside } of populations) {
+    for (const { context, outside, outcome, message } of populations) {
       const res = await adapter.menuQuery(request(endpoint, context, extra, { mode: 'reference', ref: outside }));
-      expect(res.outcome, `${endpoint} selection=${JSON.stringify(context.selection)} ${res.message}`).toBe('error');
-      expect(res.message).toBe(REF_OUTSIDE_CONTEXT);
+      expect(res.outcome, `${endpoint} selection=${JSON.stringify(context.selection)} ${res.message}`).toBe(outcome);
+      expect(res.message).toBe(message ?? REF_OUTSIDE_CONTEXT);
     }
   });
 
-  it.each(keyed)('reports an out-of-set value filter before the population exit on %s', async (_name, endpoint, extra) => {
+  it.each(keyed)('reports an out-of-set value filter before the empty exit, after the equipment limit, on %s', async (_name, endpoint, extra) => {
     const adapter = createAdapter();
-    for (const { context, outside } of populations) {
+    for (const { context, outside, outcome, message } of populations) {
       const res = await adapter.menuQuery(request(endpoint, context, extra, { filters: [{ id: `value.${outside}.number`, op: 'gt', value: 0 }] }));
-      expect(res.outcome, `${endpoint} selection=${JSON.stringify(context.selection)} ${res.message}`).toBe('error');
-      expect(res.message).toBe(FILTER_OUTSIDE_CONTEXT);
+      expect(res.outcome, `${endpoint} selection=${JSON.stringify(context.selection)} ${res.message}`).toBe(outcome);
+      expect(res.message).toBe(message ?? FILTER_OUTSIDE_CONTEXT);
     }
   });
 
@@ -202,6 +202,22 @@ describe('Context-driven Configuration mock handlers (#3485)', () => {
     const one = await adapter.menuQuery(request(endpoint, ONE_UNIT, extra, {}));
     const many = await adapter.menuQuery(request(endpoint, MANY_UNITS, extra, {}));
     expect(many.outcome, many.message).toBe('too_large');
+  });
+
+  // #4057: above the limit the count is named first; the wrong page key is reported once the condition is narrowed.
+  it.each(keyed)('refuses the width before a wrong ref or filter and names the key after narrowing, on %s', async (_name, endpoint, extra) => {
+    const adapter = createAdapter();
+    const outside = sortedIds(row => row.site === 'MEM' && !['PHOTO', 'ETCH'].includes(row.room))[0];
+    const narrowed = { ...ONE_UNIT, selection: ['PHOTO0103', 'PHOTO0105'] };
+    for (const [conditions, recovery] of [
+      [{ mode: 'reference', ref: outside }, REF_OUTSIDE_CONTEXT],
+      [{ filters: [{ id: `value.${outside}.number`, op: 'gt', value: 0 }] }, FILTER_OUTSIDE_CONTEXT],
+    ] as const) {
+      const wide = await adapter.menuQuery(request(endpoint, MANY_UNITS, extra, conditions));
+      expect(wide, wide.message).toMatchObject({ outcome: 'too_large', data: null, message: `fixed_equipment_limit: ${MANY_COUNT}/${MAX_EQUIPMENT}` });
+      const after = await adapter.menuQuery(request(endpoint, narrowed, extra, conditions));
+      expect(after, after.message).toMatchObject({ outcome: 'error', data: null, message: recovery });
+    }
   });
 
   it('applies the same population gate to configuration.lending', async () => {
