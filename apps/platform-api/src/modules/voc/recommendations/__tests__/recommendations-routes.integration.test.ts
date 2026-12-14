@@ -139,7 +139,10 @@ describe.skipIf(!runIntegration)('VOC recommendation HTTP routes (#168)', () => 
     // raises `operator does not exist: text = uuid`, and cleanup runs in both
     // beforeEach and afterAll, so that takes every test in the file down.
     await ops.pool.query(
-      `delete from core.audit_log where workspace_id = $1 and detail->>'source_voc_id' in (${fixtureVocs('id::text')})`,
+      `delete from core.audit_log where workspace_id = $1
+         and (detail->>'source_voc_id' in (${fixtureVocs('id::text')})
+              or subject_id in (select id from voc_cluster.voc_clusters where workspace_id = $1 and primary_managed_system_id in
+                (select id from core.managed_systems where workspace_id = $1 and slug like $2)))`,
       [WORKSPACE_ID, `${PREFIX}%`],
     );
     await ops.pool.query(
@@ -313,12 +316,6 @@ describe.skipIf(!runIntegration)('VOC recommendation HTTP routes (#168)', () => 
       blocker.release();
       probe.release();
       await Promise.allSettled(confirm ? [confirm] : []);
-      await ops.pool.query(
-        `delete from core.audit_log where workspace_id=$1 and subject_type='voc_cluster'
-          and subject_id in (select id from voc_cluster.voc_clusters
-            where workspace_id=$1 and primary_managed_system_id=$2)`,
-        [WORKSPACE_ID, managedSystemId],
-      );
       await cleanup();
     }
   });

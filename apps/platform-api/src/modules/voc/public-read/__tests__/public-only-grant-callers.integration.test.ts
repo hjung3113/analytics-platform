@@ -68,6 +68,8 @@ describe.skipIf(!runIntegration)('public-only voc.read_public grant vs protected
   const ours = `(select id from core.managed_systems where slug like $1)`;
   async function cleanFixtures(): Promise<void> {
     const run = (sql: string) => w.migrate.pool.query(sql, [`${TAG}-%`]);
+    // Audit rows first: they are found through the fixture's VOCs and clusters.
+    await run(`delete from core.audit_log where workspace_id = '${WORKSPACE_ID}' and subject_id in (select id from voc.vocs where primary_managed_system_id in ${ours} union all select id from voc_cluster.voc_clusters where primary_managed_system_id in ${ours})`);
     await run(`delete from core.entity_links where workspace_id = '${WORKSPACE_ID}' and (source_id in (select id from voc.vocs where primary_managed_system_id in ${ours}) or target_id in (select id from voc.vocs where primary_managed_system_id in ${ours}))`);
     await run(`delete from core.entity_links where workspace_id = '${WORKSPACE_ID}' and (source_id in (select id from finding.findings where primary_managed_system_id in ${ours}) or target_id in (select id from finding.findings where primary_managed_system_id in ${ours}))`);
     await run(`delete from core.notifications where subject_id in (select id from voc.vocs where primary_managed_system_id in ${ours})`);
