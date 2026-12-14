@@ -214,3 +214,78 @@ test.describe('Grant selection toolbar geometry (#4037)', () => {
     });
   }
 });
+
+test.describe('Grant action with sidebar and docked detail (#4037)', () => {
+  const cases = [
+    { copy: locales[0], width: 1024, scrolls: false },
+    { copy: locales[1], width: 1024, scrolls: true },
+    { copy: locales[1], width: 1280, scrolls: false },
+  ];
+  for (const { copy, width, scrolls } of cases) {
+    test(`${copy.lang}: ${scrolls ? 'reveals the grant action on Tab' : 'fits the grant action without scrolling'} at ${width}px`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await signInAs(page, 'admin');
+      await page.addInitScript(({ language, sidebarKey }) => {
+        localStorage.setItem('platform:lang', language);
+        localStorage.setItem(sidebarKey, 'false');
+      }, { language: copy.lang, sidebarKey: browserPreferenceKey('sidebar-collapsed', '', 'admin') });
+      await page.goto('/operations/permission-grants');
+      const list = page.getByTestId('permission-grants-list');
+      await expect(list.getByRole('checkbox')).toHaveCount(4);
+      await list.getByRole('row').filter({ has: page.getByRole('checkbox') }).first().getByRole('button').click();
+      const sidebar = page.getByRole('navigation', { name: copy.sidebar });
+      const detail = page.getByRole('complementary', { name: copy.detail });
+      await expect(sidebar.locator('a[aria-current="page"]')).toBeVisible();
+      await expect(detail.getByRole('dialog')).toBeVisible();
+      await expect(detail).toHaveAttribute('data-expanded', 'false');
+      await page.evaluate(async () => { await document.fonts.ready; });
+
+      const header = page.locator('[data-page-sticky-header] header').filter({ has: page.getByRole('heading', { level: 1 }) });
+      const actionName = copy.lang === 'ko' ? '권한 부여' : 'Grant permission';
+      const action = header.getByRole('button', { name: actionName, exact: true });
+      await expect(action).toBeVisible();
+      const headerScroll = () => header.evaluate(el => ({ overflow: el.scrollWidth - el.clientWidth, scrollLeft: el.scrollLeft }));
+      if (scrolls) {
+        await expect.poll(async () => (await headerScroll()).overflow).toBeGreaterThan(0);
+        await testInfo.attach('header-overflow-px', { body: JSON.stringify(await headerScroll()), contentType: 'application/json' });
+        await header.getByRole('heading', { level: 1 }).focus();
+        const tabLimit = 300;
+        for (let i = 0; i < tabLimit && !await action.evaluate(el => el === document.activeElement); i++) {
+          await page.keyboard.press('Tab');
+        }
+        await expect(action).toBeFocused();
+      } else {
+        await expect.poll(headerScroll).toEqual({ overflow: 0, scrollLeft: 0 });
+      }
+
+      await expect.poll(async () => {
+        const sidebarBox = await box(sidebar);
+        const actionBox = await box(action);
+        const detailBox = await box(detail);
+        const headerBox = await box(header);
+        const left = Math.max(headerBox.x, sidebarBox.x + sidebarBox.width);
+        const right = Math.min(headerBox.x + headerBox.width, detailBox.x);
+        return actionBox.x >= left && actionBox.x + actionBox.width <= right;
+      }).toBe(true);
+      const controls = [action];
+      if (copy.lang === 'ko') {
+        controls.push(
+          header.getByRole('button', { name: /즐겨찾기/ }),
+          header.getByRole('button', { name: '활성 권한·명시적 거부 조회 · 권한 회수·거부 해제', exact: true }),
+        );
+      }
+      await expect.poll(async () => {
+        const hits = await Promise.all(controls.map(control => control.evaluate(el => {
+          const { left, right, top, bottom } = el.getBoundingClientRect();
+          const y = (top + bottom) / 2;
+          return [left + 1, right - 1].every(x => el.contains(document.elementFromPoint(x, y)));
+        })));
+        return hits.every(Boolean);
+      }).toBe(true);
+      await evidence(page, testInfo, `${copy.lang}-${width}-grant-action`);
+      if (scrolls) await page.keyboard.press('Enter');
+      else await action.click();
+      await expect(page.getByRole('dialog', { name: actionName })).toBeVisible();
+    });
+  }
+});

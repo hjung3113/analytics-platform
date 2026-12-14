@@ -55,7 +55,7 @@ const PANEL_STATES = [
 ] as const;
 
 type PanelState = (typeof PANEL_STATES)[number];
-type ResultingState = PanelState | 'narrowDockedInactive';
+type ResultingState = PanelState;
 
 const ACTIONS = [
   'clickTabOrChip',
@@ -217,7 +217,7 @@ const STATE_ACTION_TABLE: Record<PanelState, Record<Action, Expected>> = {
     selectionDrop:     { kind: 'notOffered', next: 'narrowProjected',      localState: 'unmounted', absentControl: 'dropTarget' },
     selectionMenuHold: { kind: 'notOffered', next: 'narrowProjected',      localState: 'unmounted', absentControl: 'panelMenu' },
     collapse:          { kind: 'notOffered', next: 'narrowProjected',      localState: 'unmounted', absentControl: 'collapseControl' },
-    expand:            { kind: 'effect',     next: 'narrowDockedInactive', localState: 'freshMount', clearsFloatOnWiden: true },
+    expand:            { kind: 'effect',     next: 'narrowDocked',         localState: 'freshMount', clearsFloatOnWiden: true },
     outsideClick:      { kind: 'effect',     next: 'narrowProjected',      localState: 'unmounted' },
     escape:            { kind: 'effect',     next: 'narrowProjected',      localState: 'unmounted' },
   },
@@ -508,7 +508,6 @@ const STATE_SHAPES: Record<ResultingState, StateShape> = {
   floating:             { narrow: 'false', body: 'visible',   tab: 'selected',   floating: 'persistent', edge: null,                          hiddenCount: 0 },
   hidden:               { narrow: 'false', body: 'unmounted', tab: 'absent',     floating: 'none',       edge: null,                          hiddenCount: 1 },
   narrowDocked:         { narrow: 'true',  body: 'visible',   tab: 'selected',   floating: 'none',       edge: null,                          hiddenCount: 0 },
-  narrowDockedInactive: { narrow: 'true',  body: 'inert',     tab: 'unselected', floating: 'none',       edge: null,                          hiddenCount: 0 },
   narrowProjected:      { narrow: 'true',  body: 'unmounted', tab: 'absent',     floating: 'none',       edge: null,                          hiddenCount: 1 },
 };
 

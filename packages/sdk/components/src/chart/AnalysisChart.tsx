@@ -20,7 +20,7 @@ import { safeFileName } from '../table/download';
 import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, type ChartRow } from './analysisChartData';
 import { KindLegend } from './analysisChartKinds';
 import { heatmapMinCanvasHeight, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
-import { HeatmapGridContext, heatmapHoverByDom, heatmapSizeByGrid, isHeatmapSizedByEngine } from './heatmapGridContext';
+import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapSizeByGrid, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS, chartFontFamily, selectionRing } from './chartMarks';
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
@@ -44,7 +44,8 @@ import { addsToSelection, useCtrlPrimaryPress, type PointerGesture } from '../se
 
 /** ECharts series mouse event; `event.event` is the native event. */
 type PlotEvent = { componentType?: string; seriesIndex: number; dataIndex: number; event?: { event?: PointerGesture & { preventDefault?: () => void } } };
-type PendingBrush = { kind: 'idle' | 'invalidated' } | { kind: 'pending'; keys: string[] };
+type BrushMark = { key: string; y?: string };
+type PendingBrush = { kind: 'idle' | 'invalidated' } | { kind: 'pending'; marks: BrushMark[] };
 type TablePick =
   | { kind: 'none' }
   | { kind: 'pending' }
@@ -346,12 +347,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
     return colors;
   }, [statusLegend, themeRevision]);
   // `fill`: the plot box takes the height its container leaves; a top-N bar keeps its row-count height only until that is measured.
-  const fill = useElementSize(size === 'fill');
+  const rowFloor = spec.kind === 'heatmap' && Number.isFinite(spec.minRowHeight) && spec.minRowHeight! > 0 ? spec.minRowHeight : undefined;
+  const fill = useElementSize(size === 'fill' || rowFloor !== undefined);
   const fittedDonut = spec.kind === 'donut' && size === 'fill' && chrome === 'standard';
   const donutMinimumHeight = 112;
   const measuredFillHeight = chrome === 'standard' ? Math.max(0, fill.height ?? 0) : fillChartHeight(fill.height);
   const height = p.height ?? (size === 'fill' && fill.height !== null ? measuredFillHeight : spec.kind === 'topNBar' ? Math.max(120, rows.length * CHART_HEIGHTS.rowPitch + 24) : analysisChartHeight(size, CHART_HEIGHTS.regular));
-  const rowFloor = spec.kind === 'heatmap' && Number.isFinite(spec.minRowHeight) && spec.minRowHeight! > 0 ? spec.minRowHeight : undefined;
   let canvasHeight = height;
   if (rowFloor && spec.kind === 'heatmap') canvasHeight = Math.max(height, heatmapMinCanvasHeight(spec.yLabels.length, rowFloor));
   if (fittedDonut) canvasHeight = Math.max(donutMinimumHeight, height);
@@ -480,6 +481,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
     const [low, lowMiddle, middle, highMiddle, high] = diverging;
     return heatmapRampScale(symmetric, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging);
   }, [spec, scale, validThreshold, cells]);
+  const positionTooltip = useCallback((point: number[], _params: unknown, _element: unknown, _rect: unknown,
+    size: { viewSize: number[]; contentSize: number[] }) => heatmapTooltipPosition(chart.current, point, size), []);
   const { builtOption, formatTooltip } = useMemo(() => {
     void themeRevision;
     const theme = chartTheme();
@@ -604,18 +607,17 @@ export function AnalysisChart(p: AnalysisChartProps) {
     };
     // Each kind builds this single tooltip through kindItemTooltip.
     const tooltip = option.tooltip as { formatter: (params: unknown) => string };
-    const builtOption = { ...option, tooltip: { ...tooltip, formatter: (params: unknown) => liveTooltip.current?.(params) ?? '' } };
+    const builtOption = { ...option, tooltip: {
+      ...tooltip,
+      ...(rowFloor && { position: positionTooltip, hideDelay: 0, displayTransition: false }),
+      formatter: (params: unknown) => liveTooltip.current?.(params) ?? '',
+    } };
     return { builtOption, formatTooltip: tooltip.formatter };
   // `size`, `height` and `lang` are deliberate re-run triggers: a new option object makes ECharts re-lay out the plot for the new size/language.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, height, lang, rowFloor, themeRevision, heatmapGrid, scale, validThreshold, ramp]);
+  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, height, lang, rowFloor, themeRevision, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
-  /** The grid ECharts laid out (its runtime model, not in the public TS surface): `undefined` before the first draw. */
-  const gridRect = useCallback((instance: ECharts | null) => {
-    const grid = (instance as unknown as { getModel?: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { width: number; height: number } } } | undefined } }).getModel?.().getComponent('grid');
-    return grid?.coordinateSystem?.getRect();
-  }, []);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
   const measureGrid = useCallback((instance: ECharts | null) => {
     // A hidden panel still has the grid from its last draw. Measure after the held option is drawn on reveal.
@@ -623,15 +625,15 @@ export function AnalysisChart(p: AnalysisChartProps) {
     if (topN) {
       const width = instance.getWidth();
       if (width <= 0 || width === topNTicks.width) return;
-      const rect = gridRect(instance);
+      const rect = chartGridRect(instance);
       setTopNTicks({ width, split: rect ? fittedSplit(rect.width) : null });
       return;
     }
     if (spec.kind === 'heatmap' && isHeatmapSizedByEngine(instance)) return;
-    const rect = spec.kind === 'heatmap' ? gridRect(instance) : undefined;
+    const rect = spec.kind === 'heatmap' ? chartGridRect(instance) : undefined;
     if (!rect) return;
     setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
-  }, [panelVisible, spec.kind, topN, topNTicks.width, gridRect]);
+  }, [panelVisible, spec.kind, topN, topNTicks.width]);
   // New rows can change the drawn plot at the same width: the next `finished` must be allowed to measure again (the tick setting stays until it does).
   useEffect(() => {
     if (topN) setTopNTicks(old => old.width === 0 ? old : { width: 0, split: old.split });
@@ -834,8 +836,14 @@ export function AnalysisChart(p: AnalysisChartProps) {
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
       <ChartLegendLayout enabled={showLegend && chrome === 'standard'} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={p.legendCaption}>
       {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
+        onScroll={rowFloor ? () => {
+          const instance = chart.current;
+          if (instance && !instance.isDisposed()) instance.dispatchAction({ type: 'hideTip' });
+        } : undefined}
         onPointerDownCapture={bound && brushMode ? event => {
-          if (event.button === 0) brush.current = { kind: 'pending', keys: [] };
+          if (event.button === 0 && !(event.target as Element).closest('[data-heatmap-column-axis]')) {
+            brush.current = { kind: 'pending', marks: [] };
+          }
         } : undefined}
         aria-label={canDrill ? m('chartPointsGroup') : undefined} aria-labelledby={rowFloor && !canDrill ? titleId : undefined}
         tabIndex={rowFloor || canDrill ? 0 : undefined} onMouseDown={spec.kind === 'heatmap' && rowFloor ? event => {
@@ -848,7 +856,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
             lastSelected.drill();
           }
         } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', fittedDonut && 'min-h-28')}>
-        <HeatmapGridContext.Provider value={heatmapGrid}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <HeatmapGridContext.Provider value={heatmapGrid}>
+        <HeatmapColumnAxisContext.Provider value={rowFloor ? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           ...(spec.kind === 'heatmap' && {
@@ -882,16 +891,17 @@ export function AnalysisChart(p: AnalysisChartProps) {
           brushselected: params => {
             if (!brushable || brush.current.kind === 'invalidated') return;
             const selections: { seriesIndex: number; dataIndex: number[] }[] = params.batch?.[0]?.selected ?? [];
-            const keys = selections.flatMap(({ seriesIndex, dataIndex }) => {
-              if (!extended && seriesIndex !== 0) return [];
-              return dataIndex.flatMap(index => {
+            const marks = new Map<string, BrushMark>();
+            for (const { seriesIndex, dataIndex } of selections) {
+              if (!extended && seriesIndex !== 0) continue;
+              for (const index of dataIndex) {
                 const key = plotKey(seriesIndex, index);
-                return key ? [key] : [];
-              });
-            });
-            brush.current = { kind: 'pending', keys: [...new Set(keys)] };
+                if (key) marks.set(key, { key, y: spec.kind === 'heatmap' ? rows[index]?.y : undefined });
+              }
+            }
+            brush.current = { kind: 'pending', marks: [...marks.values()] };
           },
-          brushEnd: () => {
+          brushEnd: (_, instance) => {
             if (!brushable) return;
             const pending = brush.current;
             if (bound) {
@@ -899,12 +909,25 @@ export function AnalysisChart(p: AnalysisChartProps) {
               if (pending.kind === 'invalidated') clearBrush(chart.current, { silent: true });
               if (pending.kind !== 'pending') return;
             }
-            const next = pending.kind === 'pending' ? pending.keys.filter(key => markKeys.has(key)) : [];
+            const window = visibleHeatmapRows(instance);
+            const visibleByRow = new Map<string, boolean>();
+            const next = pending.kind === 'pending' ? pending.marks.flatMap(({ key, y }) => {
+              if (!markKeys.has(key)) return [];
+              if (!window || y === undefined) return [key];
+              // ECharts Brush selects mark centers. Check both scroll edges when the drag ends.
+              let visible = visibleByRow.get(y);
+              if (visible === undefined) {
+                const center = Number(instance.convertToPixel('yAxis', y));
+                visible = center >= window.top && center < window.bottom;
+                visibleByRow.set(y, visible);
+              }
+              return visible ? [key] : [];
+            }) : [];
             const nextSet = new Set(next);
             if (spec.kind === 'heatmap') setTablePick(TABLE_PICK_NONE);
             changeSelection(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
           },
-        }} /></HeatmapGridContext.Provider>
+        }} /></HeatmapColumnAxisContext.Provider></HeatmapGridContext.Provider>
         {spec.kind === 'donut' && <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center text-xs text-text-secondary">
           <p>{selectedRows[0]?.label ?? spec.centerLabel ?? m('chartTotal')}</p>
           <p className="t-card-title">{valueText(selectedRows[0]?.value ?? total)}</p>

@@ -18,3 +18,44 @@ export function isHeatmapSizedByEngine(instance: ECharts | null): boolean {
   const dom = instance?.getDom?.();
   return Boolean(dom && heatmapGridByDom.get(dom)?.measured);
 }
+
+/** Opts a row-floor plot into pinning its column axis when it overflows. */
+export const HeatmapColumnAxisContext = createContext<number | null>(null);
+
+/** The strip host marks the scroll viewport even when the axis renderer is unavailable. */
+export const heatmapColumnAxisHostByDom = new WeakMap<HTMLElement, HTMLElement>();
+
+export function visibleHeatmapRows(instance: ECharts | null) {
+  if (!instance) return;
+  const dom = instance.getDom?.();
+  const axis = dom && heatmapColumnAxisHostByDom.get(dom);
+  const viewport = axis?.parentElement;
+  if (!axis || !viewport) return;
+  const height = viewport.clientHeight;
+  if (!height || height >= instance.getHeight()) return;
+  const top = viewport.scrollTop;
+  const viewportBottom = top + height;
+  return { top, bottom: viewportBottom - (axis.hidden ? 0 : axis.offsetHeight), viewportBottom };
+}
+
+const TOOLTIP_POINTER_GAP = 20; // ECharts' default distance from the pointer.
+
+export function heatmapTooltipPosition(
+  instance: ECharts | null, [x, y]: number[], { viewSize, contentSize }: { viewSize: number[]; contentSize: number[] },
+): [number, number] | undefined {
+  const window = visibleHeatmapRows(instance);
+  if (!window || x === undefined || y === undefined) return;
+  const [width = 0, height = 0] = contentSize;
+  const { top, viewportBottom } = window;
+  const gap = TOOLTIP_POINTER_GAP;
+  const preferredTop = y + gap + height > viewportBottom ? y - height - gap : y + gap;
+  const fittedTop = Math.max(top, Math.min(viewportBottom - height, preferredTop));
+  return [x + width + gap + 2 > (viewSize[0] ?? 0) ? x - width - gap : x + gap, fittedTop];
+}
+
+/** ECharts' laid-out grid is available on the runtime model after option application. */
+export function chartGridRect(instance: ECharts | null) {
+  type Grid = { coordinateSystem?: { getRect: () => { x: number; y: number; width: number; height: number } } };
+  const model = (instance as unknown as { getModel?: () => { getComponent: (name: string) => Grid | undefined } })?.getModel?.();
+  return model?.getComponent('grid')?.coordinateSystem?.getRect();
+}

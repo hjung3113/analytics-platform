@@ -251,7 +251,12 @@ export function TaskRequestConversionForm({
           </SelectContent>
         </Select>
         {conversion.responsibilityMode === 'automatic' && (
-          <p className="text-xs text-text-muted">{TASK_REQUEST_COPY.automaticNote}</p>
+          <>
+            <p className="text-xs text-text-muted">{TASK_REQUEST_COPY.automaticNote}</p>
+            <p className="text-xs text-text-secondary" data-testid="task-request-convert-automatic-target">
+              {conversion.automaticAssigneePreview}
+            </p>
+          </>
         )}
         {conversion.responsibilityMode === 'actor' && <AssigneePicker conversion={conversion} />}
         {conversion.responsibilityMode === 'actor' &&

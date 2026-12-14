@@ -206,8 +206,8 @@ it('uses the English revoke label with a long reason and the detail open', async
     vi.stubGlobal('localStorage', storage);
     return mountAt(url);
   });
-  fireEvent.click(list.getByRole('button', { name: /VOC 조회/ }));
-  await screen.findByRole('dialog', { name: /VOC 조회/ });
+  fireEvent.click(list.getByRole('button', { name: /View VOC/ }));
+  await screen.findByRole('dialog', { name: /View VOC/ });
   fireEvent.click(boxes[0]!);
   fireEvent.click(boxes[1]!);
   const value = 'Review access. '.repeat(120);
@@ -215,6 +215,19 @@ it('uses the English revoke label with a long reason and the detail open', async
   fireEvent.change(reason, { target: { value } });
   expect(reason.value).toBe(value);
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Revoke 2 grants' }).disabled).toBe(false);
+  expect(screen.getByRole('columnheader', { name: 'Select row' })).toBeTruthy();
+  expect(screen.getByRole('columnheader', { name: 'Recipient · Permission' })).toBeTruthy();
+  expect(boxes[0]!.getAttribute('aria-label')).toMatch(/^Select /);
+  for (const el of document.body.querySelectorAll('*')) {
+    const text = [...el.childNodes].filter(node => node instanceof Text).map(node => node.textContent).join('');
+    expect(text).not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
+    for (const attr of ['aria-label', 'placeholder', 'title', 'alt']) {
+      // FeatureBridgeTestHost (`@ap/feature-bridge/testing`) mounts a test slot aside with `aria-label="상세 패널"`;
+      // the real shell localizes it via `@ap/sdk/shell` `detailPanel`.
+      if (attr === 'aria-label' && el.tagName === 'ASIDE' && el.getAttribute(attr) === '상세 패널') continue;
+      expect(el.getAttribute(attr) ?? '').not.toMatch(/[\uAC00-\uD7A3\u3131-\u318E]/);
+    }
+  }
 });
 
 it('returns focus to a previously selected row when clearing selection', async () => {

@@ -147,6 +147,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('PermissionRequestsScreen over the host seam', () => {
+  it('explains rejection and explicit deny before either option is selected', async () => {
+    mount({ selected: R1 }, () => <PermissionRequestsScreen autoSelect={false} renderDetail={({ body }) => body} />);
+    const reject = await screen.findByRole('radio', { name: '거절' });
+    const deny = screen.getByRole('radio', { name: '명시적 거부' });
+    expect(reject).not.toBeChecked();
+    expect(deny).not.toBeChecked();
+    expect(screen.getByText(/거절은 이번 요청만 닫습니다/)).toBeVisible();
+    expect(screen.getByText(/명시적 거부는 해제할 때까지 같은 권한과 겹치는 범위의 요청을 막습니다/)).toBeVisible();
+  });
+
   it('labels the pending queue and puts request identifiers under Original', async () => {
     mount({ selected: R1 }, () => (
       <PermissionRequestsScreen autoSelect={false} renderDetail={parts => (
@@ -252,6 +262,40 @@ describe('PermissionRequestsScreen over the host seam', () => {
 });
 
 describe('PermissionGrantsScreen over the host seam', () => {
+  it('localizes the grant action, tabs and selected grant detail in English', async () => {
+    mount({ selected: R1 }, () => (
+      <PermissionGrantsScreen autoSelect={false} renderDetail={({ subtitle, body }) => <section>{subtitle}{body}</section>} />
+    ), { hostOwnsTitle: true, lang: 'en' });
+    expect(await screen.findByRole('button', { name: 'Grant permission' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Grants/ })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Denies/ })).toBeVisible();
+    expect(screen.getByText('Active permissions')).toBeVisible();
+    expect(screen.getByText('Grant details')).toBeVisible();
+    expect(screen.getByText('Actions')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Reason · Required' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Revoke permission' })).toBeVisible();
+  });
+
+  it('localizes the direct grant dialog in English', async () => {
+    mount({ selected: R1 }, () => (
+      <PermissionGrantsScreen autoSelect={false} renderDetail={({ subtitle, body }) => <section>{subtitle}{body}</section>} />
+    ), { hostOwnsTitle: true, lang: 'en' });
+    fireEvent.click(await screen.findByRole('button', { name: /^(Grant permission|권한 부여)$/ }));
+    expect(await screen.findByRole('dialog', { name: 'Grant permission' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Recipient' })).toBeVisible();
+  });
+
+  it('localizes the revocation confirmation dialog in English', async () => {
+    mount({ selected: R1 }, () => (
+      <PermissionGrantsScreen autoSelect={false} renderDetail={({ body }) => body} />
+    ), { lang: 'en' });
+    await screen.findByRole('button', { name: 'Revoke permission' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Reason · Required' }), { target: { value: 'Access ended' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke permission' }));
+    expect(await screen.findByRole('alertdialog', { name: 'Confirm revocation' })).toBeVisible();
+    expect(screen.getByText(/Revoking this permission removes the access it provides/)).toBeVisible();
+  });
+
   it('gives the batch renderer a selection slot in the tab row', async () => {
     function BatchProbe({ toolbar }: PermissionGrantBatchParts) {
       return <>

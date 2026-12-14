@@ -8,18 +8,24 @@ import { useDeleteDepartmentRule } from '../../../lib/api/department-rules';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { usePermissionGroups } from '../../../lib/api/permission-groups';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
-import { DEPARTMENT_RULE_COPY as COPY } from '../../../lib/copy/department-rules';
+import { DEPARTMENT_RULE_TEXT } from '../../../lib/copy/department-rules';
 import { groupPermissionItems } from '../../../lib/copy/permission-selection';
 import { scopeTargetLabelOf } from '../../../lib/copy/permission-scope';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
+import { useHostLang } from '../../../lib/host/host-seam';
 
 export type DrawerProps = {
   onClose: () => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
 };
 
-export function departmentRuleScopeLabel(rule: DepartmentRuleItem, systems: ReadonlyMap<string, string>) {
+export function departmentRuleScopeLabel(
+  rule: DepartmentRuleItem,
+  systems: ReadonlyMap<string, string>,
+  lang: keyof typeof DEPARTMENT_RULE_TEXT = 'ko',
+) {
+  const COPY = DEPARTMENT_RULE_TEXT[lang];
   const labels = [];
   if (rule.includes_managed_system) {
     if (rule.managed_system_id === null) labels.push(COPY.scopeSystem(COPY.none));
@@ -28,7 +34,7 @@ export function departmentRuleScopeLabel(rule: DepartmentRuleItem, systems: Read
       labels.push(name ? COPY.scopeSystem(name) : COPY.systemUnavailable);
     }
   }
-  const target = scopeTargetLabelOf(rule);
+  const target = scopeTargetLabelOf(rule, lang);
   if (target) labels.push(target);
   return labels.join(' · ');
 }
@@ -37,14 +43,16 @@ export function DepartmentRuleCapabilities({ capabilities, declared }: {
   capabilities: readonly string[];
   declared: readonly DeclaredCapabilityItem[];
 }) {
+  const lang = useHostLang();
+  const COPY = DEPARTMENT_RULE_TEXT[lang];
   const known = capabilities.flatMap(capability => {
     if (!isCapability(capability) && !isDeclaredCapabilityId(capability)) return [];
-    return [{ id: capability, capability, label: getCapabilityDisplayLabel(capability, declared) }];
+    return [{ id: capability, capability, label: getCapabilityDisplayLabel(capability, declared, lang) }];
   });
   const unknown = capabilities.filter(capability => !known.some(item => item.id === capability));
   return <section className="flex flex-col gap-2">
     <PanelSectionTitle>{COPY.capabilities}</PanelSectionTitle>
-    {groupPermissionItems(known).map(group => <div key={group.id}>
+    {groupPermissionItems(known, lang).map(group => <div key={group.id}>
       <h3 className="text-xs text-text-secondary">{group.label}</h3>
       <ul className="text-sm">{group.items.map(item => <li key={item.id}>{item.label}</li>)}</ul>
     </div>)}
@@ -60,6 +68,8 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
   failed: boolean;
   denied: boolean;
 }) {
+  const lang = useHostLang();
+  const COPY = DEPARTMENT_RULE_TEXT[lang];
   const client = useQueryClient();
   const { data, isPending, isError, refetch } = usePermissionGroups({ kind: 'operator' }, rule !== undefined);
   const declared = useDeclaredCapabilities(rule !== undefined);
@@ -96,7 +106,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
     {isPending ? <p role="status">{COPY.groupLoading}</p> : null}
     {isError || (!isPending && !group) ? <div role="alert">{COPY.groupError} <Button size="sm" variant="secondary" onClick={() => void refetch()}>{COPY.retry}</Button></div> : null}
     {!isError && group ? <DepartmentRuleCapabilities capabilities={group.capabilities} declared={declared} /> : null}
-    {writes.isError ? <p role="alert" className="text-sm text-text-danger-label">{mapUnknownError(writes.error).message}</p> : null}
+    {writes.isError ? <p role="alert" className="text-sm text-text-danger-label">{mapUnknownError(writes.error, { lang }).message}</p> : null}
   </div>;
   const footer = <div className="flex flex-col gap-2">
     <p className="text-xs text-text-secondary">{COPY.removeNote}</p>

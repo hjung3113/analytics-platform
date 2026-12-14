@@ -31,7 +31,7 @@ import {
   personFallbackLabel,
   type PersonLabelOption,
 } from '@ap/ui';
-import { GroupedSelectionList } from '@ap/ui';
+import { GROUPED_SELECTION_MESSAGES, GroupedSelectionList } from '@ap/ui';
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
@@ -45,12 +45,10 @@ import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../..
 import { ApiError } from '../../../lib/api/types';
 import { rejectedPermissionItem } from '../../../lib/api/permission-batch-error';
 import { usePermissionGroups } from '../../../lib/api/permission-groups';
-import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
-import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
+import { GRANT_DATE_MESSAGES, PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
-import { SCOPE_SELECTOR_COPY } from '../../../lib/copy/managed-system-scope';
 import {
-  PERMISSION_SCOPE_COPY,
+  GRANT_SCOPE_TEXT,
   formatPermissionScopeTarget,
 } from '../../../lib/copy/permission-scope';
 import {
@@ -58,7 +56,7 @@ import {
   scopeTargetMissing,
 } from '../../../components/PermissionScopeTargetFields';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
-import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
+import { HostLink, useHostLang, useHostSeam } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
 
 import { useDirectPermissionGrant, useDirectPermissionGrantBatch } from './useDirectPermissionGrant.js';
@@ -83,7 +81,8 @@ export type DirectGrantReadFollowUp = {
   expirationDate: string;
 };
 
-const DIRECT_GRANT_COPY = ADMIN_PERMISSIONS_COPY.directGrant;
+type GrantLang = keyof typeof PERMISSION_GRANTS_COPY;
+type GrantCopy = (typeof PERMISSION_GRANTS_COPY)[GrantLang];
 
 function candidateKey(candidate: DirectGrantCandidate): string {
   return `${candidate.capability}|${candidate.managed_system_id ?? 'workspace'}`;
@@ -108,11 +107,13 @@ type ActorOption = {
 
 function buildRecipientOptionLabels(
   allActors: readonly ActorOption[],
+  copy: GrantCopy,
 ): ReadonlyMap<string, string> {
+  const unavailableText = copy.personNameUnavailable;
   const entries: PersonLabelOption[] = allActors.map((actor) =>
     actor.actor_type === 'system'
-      ? { id: actor.id, text: `${actor.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}` }
-      : { id: actor.id, displayName: actor.display_name, email: actor.email },
+      ? { id: actor.id, text: `${actor.display_name} · ${copy.directGrant.systemActorTag}` }
+      : { id: actor.id, displayName: actor.display_name, email: actor.email, unavailableText },
   );
   const resolved = disambiguatePersonLabels(entries);
   const labels = new Map<string, string>();
@@ -126,16 +127,18 @@ function buildRecipientOptionLabels(
 function actorOptionLabel(
   actor: ActorOption,
   recipientLabels: ReadonlyMap<string, string>,
+  copy: GrantCopy,
 ): string {
   const resolved = recipientLabels.get(actor.id);
   if (resolved !== undefined) return resolved;
   if (actor.actor_type === 'system') {
-    return `${actor.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}`;
+    return `${actor.display_name} · ${copy.directGrant.systemActorTag}`;
   }
   return personFallbackLabel({
     id: actor.id,
     displayName: actor.display_name,
     email: actor.email,
+    unavailableText: copy.personNameUnavailable,
   });
 }
 
@@ -144,14 +147,16 @@ function formatRecipientSummary({
   directoryActor,
   directoryPending,
   actorType,
+  copy,
 }: {
   recipient: PermissionGrantOptions['recipient'];
   directoryActor: { display_name: string; email: string } | undefined;
   directoryPending: boolean;
   actorType: 'internal_member' | 'system' | undefined;
+  copy: GrantCopy;
 }): string {
   if (actorType === 'system') {
-    return `${recipient.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}`;
+    return `${recipient.display_name} · ${copy.directGrant.systemActorTag}`;
   }
   const ownName = personFallbackLabel({
     id: recipient.id,
@@ -163,6 +168,7 @@ function formatRecipientSummary({
     displayName: ownName || directoryActor?.display_name,
     email: directoryActor?.email,
     pending: directoryPending,
+    unavailableText: copy.personNameUnavailable,
   });
   // Recipient type not yet confirmed by the workspace actor list: claim neither person nor system.
   if (actorType === undefined) return name;
@@ -171,13 +177,15 @@ function formatRecipientSummary({
 function candidateLabel(
   candidate: DirectGrantCandidate,
   managedSystemNames: Record<string, string>,
-  declared: readonly DeclaredCapabilityItem[] = [],
+  declared: readonly DeclaredCapabilityItem[],
+  lang: GrantLang,
 ): string {
+  const copy = PERMISSION_GRANTS_COPY[lang];
   const scope = candidate.managed_system_id
     ? (managedSystemNames[candidate.managed_system_id] ??
-      `시스템 · ${shortId(candidate.managed_system_id)}`)
-    : SCOPE_SELECTOR_COPY.workspaceAll;
-  return `${getCapabilityDisplayLabel(candidate.capability, declared)} · ${scope}`;
+      `${copy.directGrant.system} · ${shortId(candidate.managed_system_id)}`)
+    : copy.workspaceAll;
+  return `${getCapabilityDisplayLabel(candidate.capability, declared, lang)} · ${scope}`;
 }
 
 function toFutureExpiration(value: string): string | undefined {
@@ -204,6 +212,7 @@ function minimumExpirationDate(): string {
 
 function conflictDestination(
   error: unknown,
+  copy: GrantCopy['directGrant'],
 ): { href: string; label: string; closesDialog: boolean } | null {
   if (!(error instanceof ApiError) || !error.detail) return null;
   if (
@@ -212,7 +221,7 @@ function conflictDestination(
   ) {
     return {
       href: error.detail.review_route,
-      label: DIRECT_GRANT_COPY.reviewLink,
+      label: copy.reviewLink,
       closesDialog: false,
     };
   }
@@ -222,7 +231,7 @@ function conflictDestination(
   ) {
     return {
       href: error.detail.lift_route,
-      label: DIRECT_GRANT_COPY.denyLink,
+      label: copy.denyLink,
       closesDialog: true,
     };
   }
@@ -252,6 +261,8 @@ export function PermissionDirectGrantForm({
     followUp: DirectGrantReadFollowUp | null,
   ) => void;
 }) {
+  const copy = PERMISSION_GRANTS_COPY[useHostLang()];
+  const directGrant = copy.directGrant;
   const actors = useWorkspaceActors({ retry: false });
   const [actorId, setActorId] = React.useState('');
   const [recipientKind, setRecipientKind] = React.useState<'person' | 'system'>('person');
@@ -293,8 +304,8 @@ export function PermissionDirectGrantForm({
       : undefined;
   const optionsUnconfirmed = grantOptionsQuery.isFetching || grantOptionsQuery.isError;
   const recipientOptionLabels = React.useMemo(
-    () => buildRecipientOptionLabels(actors.actors ?? []),
-    [actors.actors],
+    () => buildRecipientOptionLabels(actors.actors ?? [], copy),
+    [actors.actors, copy],
   );
   const recipientActors = React.useMemo(
     () =>
@@ -349,19 +360,19 @@ export function PermissionDirectGrantForm({
       {open ? (
         <DialogContent
           className="flex max-h-screen flex-col break-keep"
-          closeLabel={DIRECT_GRANT_COPY.cancel}
+          closeLabel={directGrant.cancel}
           data-testid="permission-direct-grant-dialog"
         >
           <DialogHeader className="shrink-0">
-            <DialogTitle>{DIRECT_GRANT_COPY.title}</DialogTitle>
-            <DialogDescription>{DIRECT_GRANT_COPY.description}</DialogDescription>
+            <DialogTitle>{directGrant.title}</DialogTitle>
+            <DialogDescription>{directGrant.description}</DialogDescription>
           </DialogHeader>
           <div className="flex shrink-0 flex-col gap-4">
             <label
               className="flex flex-col gap-2 text-sm text-text-secondary"
               htmlFor={recipientKindSelectId}
             >
-              {DIRECT_GRANT_COPY.recipientKindLabel}
+              {directGrant.recipientKindLabel}
               <Select
                 value={recipientKind}
                 onValueChange={handleRecipientKindChange}
@@ -369,17 +380,17 @@ export function PermissionDirectGrantForm({
               >
                 <SelectTrigger
                   id={recipientKindSelectId}
-                  aria-label={DIRECT_GRANT_COPY.recipientKindLabel}
+                  aria-label={directGrant.recipientKindLabel}
                 >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
                     <SelectItem value="person">
-                      {DIRECT_GRANT_COPY.recipientKindPerson}
+                      {directGrant.recipientKindPerson}
                     </SelectItem>
                     <SelectItem value="system">
-                      {DIRECT_GRANT_COPY.recipientKindSystem}
+                      {directGrant.recipientKindSystem}
                     </SelectItem>
                   </SelectGroup>
                 </SelectContent>
@@ -389,18 +400,18 @@ export function PermissionDirectGrantForm({
               className="flex flex-col gap-2 text-sm text-text-secondary"
               htmlFor={actorSelectId}
             >
-              {DIRECT_GRANT_COPY.actorLabel}
+              {directGrant.actorLabel}
               <Select value={actorId} onValueChange={handleActorChange} disabled={busy}>
-                <SelectTrigger id={actorSelectId} aria-label={DIRECT_GRANT_COPY.actorLabel}>
-                  <SelectValue placeholder={DIRECT_GRANT_COPY.actorPlaceholder}>
-                    {selectedActor ? actorOptionLabel(selectedActor, recipientOptionLabels) : undefined}
+                <SelectTrigger id={actorSelectId} aria-label={directGrant.actorLabel}>
+                  <SelectValue placeholder={directGrant.actorPlaceholder}>
+                    {selectedActor ? actorOptionLabel(selectedActor, recipientOptionLabels, copy) : undefined}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
                     {recipientActors.map((actor) => (
                       <SelectItem key={actor.id} value={actor.id}>
-                        {actorOptionLabel(actor, recipientOptionLabels)}
+                        {actorOptionLabel(actor, recipientOptionLabels, copy)}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -415,36 +426,36 @@ export function PermissionDirectGrantForm({
                 className="text-xs text-text-muted"
                 data-testid="direct-grant-system-actor-note"
               >
-                {DIRECT_GRANT_COPY.systemActorNote}
+                {directGrant.systemActorNote}
               </p>
             ) : null}
             {actors.isPending ? (
-              <p className="text-xs text-text-muted">{DIRECT_GRANT_COPY.actorLoading}</p>
+              <p className="text-xs text-text-muted">{directGrant.actorLoading}</p>
             ) : null}
             {actors.isError ? (
               <div className="flex items-center gap-2 text-xs text-text-danger-label">
-                <p>{DIRECT_GRANT_COPY.actorError}</p>
+                <p>{directGrant.actorError}</p>
                 <Button type="button" size="sm" variant="ghost" onClick={retryActors}>
-                  {DIRECT_GRANT_COPY.retry}
+                  {directGrant.retry}
                 </Button>
               </div>
             ) : null}
             {!actors.isPending && !actors.isError && recipientActors.length === 0 ? (
-              <p className="text-xs text-text-muted">{DIRECT_GRANT_COPY.actorEmpty}</p>
+              <p className="text-xs text-text-muted">{directGrant.actorEmpty}</p>
             ) : null}
             {actorId !== '' && grantOptionsQuery.isPending ? (
-              <p className="text-xs text-text-muted">{DIRECT_GRANT_COPY.optionLoading}</p>
+              <p className="text-xs text-text-muted">{directGrant.optionLoading}</p>
             ) : null}
             {actorId !== '' && grantOptionsQuery.isError ? (
               <div className="flex items-center gap-2 text-xs text-text-danger-label">
-                <p>{DIRECT_GRANT_COPY.optionError}</p>
+                <p>{directGrant.optionError}</p>
                 <Button type="button" size="sm" variant="ghost" onClick={retryGrantOptions}>
-                  {DIRECT_GRANT_COPY.retry}
+                  {directGrant.retry}
                 </Button>
               </div>
             ) : null}
             {grantOptions && grantOptions.candidates.length === 0 ? (
-              <p className="text-xs text-text-muted">{DIRECT_GRANT_COPY.optionEmpty}</p>
+              <p className="text-xs text-text-muted">{directGrant.optionEmpty}</p>
             ) : null}
           </div>
           {grantOptions && grantOptions.candidates.length > 0 ? (
@@ -474,7 +485,7 @@ export function PermissionDirectGrantForm({
           ) : (
             <DialogFooter className="shrink-0">
               <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
-                {DIRECT_GRANT_COPY.cancel}
+                {directGrant.cancel}
               </Button>
             </DialogFooter>
           )}
@@ -526,7 +537,10 @@ function DirectGrantFields({
 }) {
   const client = useQueryClient();
   const me = useMeBridge();
-  const { canLink } = useHostSeam();
+  const { canLink, lang = 'ko' } = useHostSeam();
+  const copy = PERMISSION_GRANTS_COPY[lang];
+  const directGrant = copy.directGrant;
+  const scopeCopy = GRANT_SCOPE_TEXT[lang];
   const actorId = me.data?.actor.id ?? null;
   const [selectedCandidateKeys, setSelectedCandidateKeys] = React.useState<string[]>(initialCandidateKey ? [initialCandidateKey] : []);
   const [submittedCandidates, setSubmittedCandidates] = React.useState<DirectGrantCandidate[]>([]);
@@ -576,6 +590,13 @@ function DirectGrantFields({
     return candidate ? [candidate] : [];
   });
   const selectedCandidate = selectedCandidates[0];
+  const labelOf = (candidate: DirectGrantCandidate) => candidateLabel(candidate, managedSystemNames, declared, lang);
+  let selectedSummary: string | null = null;
+  if (scopeDraft && scopeReady) {
+    selectedSummary = `${getCapabilityDisplayLabel('scope.read', [], lang)} · ${formatPermissionScopeTarget(scopeDraft.kind, scopeDraft.site, scopeDraft.room, lang)}`;
+  } else if (!scopeDraft && selectedCandidate) {
+    selectedSummary = selectedCandidates.map(labelOf).join(', ');
+  }
   // The Admin role satisfies a capability only where a module bypass says so (`CAPABILITY_META.adminModuleBypass`);
   // elsewhere the grant changes what the Admin holds, so the note covers the chosen targets only when all are bypassed.
   const adminAlreadyHolds = options.recipient.role_level === 'admin'
@@ -620,17 +641,17 @@ function DirectGrantFields({
   const preflightBlocked = selectedCandidates.some(candidate => candidate.preflight.state !== 'available');
   const sessionReady = actorId !== null;
   const reasonReady = reason.trim().length > 0 && reason.trim().length <= 2000;
-  const blocked = DIRECT_GRANT_COPY.blocked;
+  const blocked = directGrant.blocked;
   // The one source of «권한 부여» being disabled: every blocking condition names itself, so a new condition cannot disable the
   // button without a reason (#2574). Order follows the form, top to bottom.
   const blockers: readonly [boolean, string][] = [
-    [!sessionReady, DIRECT_GRANT_COPY.sessionLoading],
-    [optionsUnconfirmed, DIRECT_GRANT_COPY.optionLoading],
+    [!sessionReady, directGrant.sessionLoading],
+    [optionsUnconfirmed, directGrant.optionLoading],
     [selectedCandidate === undefined || selectedCandidates.length !== selectedCandidateKeys.length || !scopeReady, blocked.select],
-    [overLimit, DIRECT_GRANT_COPY.batchLimit(PERMISSION_BATCH_MAX_ITEMS)],
+    [overLimit, directGrant.batchLimit(PERMISSION_BATCH_MAX_ITEMS)],
     [preflightBlocked, blocked.preflight],
-    [selfGrantForbidden, DIRECT_GRANT_COPY.selfForbidden],
-    [selfPolicyUnconfirmed, DIRECT_GRANT_COPY.selfPolicyUnavailable],
+    [selfGrantForbidden, directGrant.selfForbidden],
+    [selfPolicyUnconfirmed, directGrant.selfPolicyUnavailable],
     [!reasonReady, blocked.reason],
     [!expirationReady || expirationInvalid, blocked.expiration],
     [!selfEnvelopeReady, blocked.selfEnvelope],
@@ -640,8 +661,8 @@ function DirectGrantFields({
   const submitBlockedReason = blockers.find(([blocking]) => blocking)?.[1];
   const canSubmit = submitBlockedReason === undefined;
   const submitError = batchMutation.error ?? mutation.error;
-  const submitErrorDestination = conflictDestination(submitError);
-  const mappedError = submitError ? mapUnknownError(submitError).message : null;
+  const submitErrorDestination = conflictDestination(submitError, directGrant);
+  const mappedError = submitError ? mapUnknownError(submitError, { lang }).message : null;
 
   function clearErrorAndUpdate(update: () => void) {
     mutation.reset();
@@ -734,21 +755,22 @@ function DirectGrantFields({
             directoryActor: recipientDirectoryActor,
             directoryPending: recipientActorPending,
             actorType: recipientActorType,
+            copy,
           })}
         </p>
         {adminAlreadyHolds ? (
           <p className="text-sm text-text-secondary" data-testid="direct-grant-admin-note">
-            {DIRECT_GRANT_COPY.adminRoleNote}
+            {directGrant.adminRoleNote}
           </p>
         ) : null}
         {scopeCandidate ? (
           <PermissionGrantScopeSelect<GrantScopeKind>
-            label={PERMISSION_SCOPE_COPY.kind}
+            label={scopeCopy.kind}
             value={grantScopeKind}
             choices={[
-              { value: 'managed_system', label: PERMISSION_SCOPE_COPY.kindSystem },
-              { value: 'site', label: PERMISSION_SCOPE_COPY.kindSite },
-              { value: 'site_room', label: PERMISSION_SCOPE_COPY.kindSiteRoom },
+              { value: 'managed_system', label: scopeCopy.kindSystem },
+              { value: 'site', label: scopeCopy.kindSite },
+              { value: 'site_room', label: scopeCopy.kindSiteRoom },
             ]}
             onChange={kind => clearErrorAndUpdate(() => {
               setGrantScopeKind(kind);
@@ -777,13 +799,13 @@ function DirectGrantFields({
           />
         ) : (
         <div className="flex flex-col gap-3">
-        {groups.isError ? <p role="status">{PERMISSION_GROUP_COPY.error}</p> : null}
+        {groups.isError ? <p role="status">{directGrant.groupReadError}</p> : null}
         {presetOrigin ? <PermissionGrantScopeSelect
-          label={PERMISSION_GROUP_COPY.grantSystem}
+          label={directGrant.groupSystem}
           value={presetSystem}
           choices={[...new Set(systemCandidates.map(candidate => candidate.managed_system_id ?? 'workspace'))].map(id => ({
             value: id,
-            label: id === 'workspace' ? SCOPE_SELECTOR_COPY.workspaceAll : managedSystemNames[id] ?? PERMISSION_GROUP_COPY.system,
+            label: id === 'workspace' ? copy.workspaceAll : managedSystemNames[id] ?? directGrant.system,
           }))}
           onChange={system => {
             setPresetSystem(system);
@@ -793,26 +815,26 @@ function DirectGrantFields({
             setSelectedCandidateKeys(previous => [...new Set([...previous.filter(key => !group.capabilities.some(capability => key.startsWith(`${capability}|`))), ...keys])]);
           }}
           disabled={pending}
-          placeholder={PERMISSION_GROUP_COPY.selectSystem}
+          placeholder={directGrant.systemPlaceholder}
         /> : null}
         <GroupedSelectionList mode="multiple" density="compact" hideDisabled selectionSummary="chips"
           presets={(groups.data ?? []).map(group => {
             const candidates = presetScopeCandidates(systemCandidates, group.capabilities, presetSystem);
             const missing = group.capabilities.filter(capability => !candidates.some(candidate => candidate.capability === capability));
-            return { id: group.id, label: group.name, description: !presetSystem ? PERMISSION_GROUP_COPY.pickSystemFirst : missing.length ? `${PERMISSION_GROUP_COPY.grantMissing}: ${missing.map(capability => getCapabilityDisplayLabel(capability, declared)).join(', ')}` : group.description ?? PERMISSION_GROUP_COPY.kind.operator, itemIds: candidates.map(candidateKey), onApply: () => setPresetOrigin(group.id) };
+            return { id: group.id, label: group.name, description: !presetSystem ? directGrant.pickSystemFirst : missing.length ? `${directGrant.groupMissing}: ${missing.map(capability => getCapabilityDisplayLabel(capability, declared, lang)).join(', ')}` : group.description ?? directGrant.operatorGroup, itemIds: candidates.map(candidateKey), onApply: () => setPresetOrigin(group.id) };
           })}
           // The preview counts rows for the chosen system; before one is chosen it would read as «nothing to add».
           presetPreview={Boolean(presetSystem)}
-          messages={{ hiddenItems: DIRECT_GRANT_COPY.hiddenItems }}
-          aria-label={DIRECT_GRANT_COPY.optionLabel} searchPlaceholder={PERMISSION_GROUP_COPY.searchCapabilities}
+          messages={{ ...GROUPED_SELECTION_MESSAGES[lang], hiddenItems: directGrant.hiddenItems }}
+          aria-label={directGrant.optionLabel} searchPlaceholder={directGrant.searchCapabilities}
           groups={groupPermissionItems([...CAPABILITIES, ...declaredCandidateIds].flatMap(capability => {
-            const item = isDeclaredCapabilityId(capability) ? declaredSelectionItem(capability, declared) : permissionSelectionItem(capability);
+            const item = isDeclaredCapabilityId(capability) ? declaredSelectionItem(capability, declared, lang) : permissionSelectionItem(capability, lang);
             const candidates = systemCandidates.filter(candidate => candidate.capability === capability);
-            if (candidates.length === 0) return [{ ...item, capability, disabledReason: PERMISSION_GROUP_COPY.noGrantCandidate }];
-            return candidates.map(candidate => ({ ...item, capability, id: candidateKey(candidate), label: candidateLabel(candidate, managedSystemNames, declared),
-              ...(rejectedCandidate && candidateKey(rejectedCandidate) === candidateKey(candidate) ? { badge: { label: DIRECT_GRANT_COPY.rejected, tone: 'danger' as const } } : {}),
-              ...(heldEntries.some(entry => entry.candidate === candidate) ? { disabledReason: DIRECT_GRANT_COPY.alreadyGranted } : {}) }));
-          }))}
+            if (candidates.length === 0) return [{ ...item, capability, disabledReason: directGrant.noGrantCandidate }];
+            return candidates.map(candidate => ({ ...item, capability, id: candidateKey(candidate), label: labelOf(candidate),
+              ...(rejectedCandidate && candidateKey(rejectedCandidate) === candidateKey(candidate) ? { badge: { label: directGrant.rejected, tone: 'danger' as const } } : {}),
+              ...(heldEntries.some(entry => entry.candidate === candidate) ? { disabledReason: directGrant.alreadyGranted } : {}) }));
+          }), lang)}
           value={selectedCandidateKeys} onChange={value => { if (!pending) clearErrorAndUpdate(() => {
             setPresetOrigin(null);
             setSelectedCandidateKeys(value);
@@ -823,20 +845,20 @@ function DirectGrantFields({
           {presetSystem ? (groups.data ?? []).map(group => {
             const candidates = presetScopeCandidates(systemCandidates, group.capabilities, presetSystem);
             const missing = group.capabilities.filter(capability => !candidates.some(candidate => candidate.capability === capability));
-            return missing.length ? <p key={group.id} className="text-xs text-text-secondary">{group.name}: {PERMISSION_GROUP_COPY.grantMissing}: {missing.map(capability => getCapabilityDisplayLabel(capability, declared)).join(', ')}</p> : null;
+            return missing.length ? <p key={group.id} className="text-xs text-text-secondary">{group.name}: {directGrant.groupMissing}: {missing.map(capability => getCapabilityDisplayLabel(capability, declared, lang)).join(', ')}</p> : null;
           }) : null}
         </div>
         )}
-        {overLimit ? <p role="alert" className="text-sm text-text-danger-label">{DIRECT_GRANT_COPY.batchLimit(PERMISSION_BATCH_MAX_ITEMS)}</p> : null}
+        {overLimit ? <p role="alert" className="text-sm text-text-danger-label">{directGrant.batchLimit(PERMISSION_BATCH_MAX_ITEMS)}</p> : null}
         {rejectedCandidate && mappedError ? <div role="alert" className="flex flex-col gap-1 text-sm text-text-danger-label">
-          <p>{candidateLabel(rejectedCandidate, managedSystemNames, declared)}: {mappedError}</p>
+          <p>{labelOf(rejectedCandidate)}: {mappedError}</p>
           {/* A row refused for an open request or a deny keeps the same recovery link the single grant shows. */}
           {submitErrorDestination && canLink(submitErrorDestination.href) ? <HostLink className="w-fit text-accent-primary underline underline-offset-2"
             to={submitErrorDestination.href} {...(submitErrorDestination.closesDialog ? { onClick: onClose } : {})}>{submitErrorDestination.label}</HostLink> : null}
         </div> : null}
         {selectedCandidate && isCapability(selectedCandidate.capability) && isTokenOnlyCapability(selectedCandidate.capability) ? (
           <p className="text-xs text-text-secondary" data-testid="direct-grant-token-only-hint">
-            {DIRECT_GRANT_COPY.tokenOnlyHint}
+            {directGrant.tokenOnlyHint}
           </p>
         ) : null}
         {heldEntries.length > 0 || excludedRuleEntries.length > 0 ? (
@@ -844,11 +866,11 @@ function DirectGrantFields({
             className="flex flex-col gap-1 text-sm text-text-secondary"
             data-testid="direct-grant-held"
           >
-            {heldEntries.length > 0 ? <p>{DIRECT_GRANT_COPY.alreadyGrantedNote}</p> : null}
-            {excludedRuleEntries.length > 0 ? <p>{DIRECT_GRANT_COPY.excludedRuleNote}</p> : null}
+            {heldEntries.length > 0 ? <p>{directGrant.alreadyGrantedNote}</p> : null}
+            {excludedRuleEntries.length > 0 ? <p>{directGrant.excludedRuleNote}</p> : null}
             {[
-              ...heldEntries.map(entry => ({ ...entry, label: DIRECT_GRANT_COPY.alreadyGrantedLink })),
-              ...excludedRuleEntries.map(entry => ({ ...entry, label: DIRECT_GRANT_COPY.excludedRuleGrant })),
+              ...heldEntries.map(entry => ({ ...entry, label: directGrant.alreadyGrantedLink })),
+              ...excludedRuleEntries.map(entry => ({ ...entry, label: directGrant.excludedRuleGrant })),
             ].map(({ grant, candidate, label }) => {
               const to = `/admin/permissions/grants?selected=${grant.id}`;
               return canLink(to) ? (
@@ -858,7 +880,7 @@ function DirectGrantFields({
                   to={to}
                   onClick={onClose}
                 >
-                  {candidateLabel(candidate, managedSystemNames, declared)} · {label}
+                  {labelOf(candidate)} · {label}
                 </HostLink>
               ) : null;
             })}
@@ -874,46 +896,48 @@ function DirectGrantFields({
           const readLift = matchingRead?.preflight;
           let guidance: string | undefined;
           let destination: string | undefined;
-          let linkLabel: string = DIRECT_GRANT_COPY.denyLink;
+          let linkLabel: string = directGrant.denyLink;
           let closesDialog = true;
           if (preflight.state === 'request_review') {
-            guidance = DIRECT_GRANT_COPY.preflightReview;
+            guidance = directGrant.preflightReview;
             destination = preflight.review_route;
-            linkLabel = DIRECT_GRANT_COPY.reviewLink;
+            linkLabel = directGrant.reviewLink;
             closesDialog = false;
           } else if (preflight.state === 'deny_lift') {
-            guidance = DIRECT_GRANT_COPY.preflightDeny;
+            guidance = directGrant.preflightDeny;
             destination = preflight.lift_route;
           } else if (read?.state === 'denied') {
-            guidance = DIRECT_GRANT_COPY.deniedReadPrerequisite;
+            guidance = directGrant.deniedReadPrerequisite;
             destination = readLift?.state === 'deny_lift' ? readLift.lift_route : '/admin/permissions/grants?tab=denies';
           }
           return <div key={candidateKey(candidate)} className="flex flex-col gap-1 text-sm text-text-secondary">
-            {guidance ? <p>{candidateLabel(candidate, managedSystemNames, declared)}: <span>{guidance}</span></p> : null}
+            {guidance ? <p>{labelOf(candidate)}: <span>{guidance}</span></p> : null}
             {destination && canLink(destination) ? <HostLink className="w-fit text-accent-primary underline underline-offset-2"
               to={destination} {...(closesDialog ? { onClick: onClose } : {})}>{linkLabel}</HostLink> : null}
-            {read?.state === 'missing' ? <p>{candidateLabel(candidate, managedSystemNames, declared)}: <span>{DIRECT_GRANT_COPY.missingReadPrerequisite}</span></p> : null}
+            {read?.state === 'missing' ? <p>{labelOf(candidate)}: <span>{directGrant.missingReadPrerequisite}</span></p> : null}
             {canAddRead && matchingRead ? <Button type="button" variant="ghost" size="sm" disabled={pending}
               onClick={() => clearErrorAndUpdate(() => setSelectedCandidateKeys(keys => [...keys, candidateKey(matchingRead)]))}>
-              {DIRECT_GRANT_COPY.selectRead}</Button> : null}
+              {directGrant.selectRead}</Button> : null}
           </div>;
         })}
         <label className="flex flex-col gap-2 text-sm text-text-secondary" htmlFor={reasonId}>
-          {DIRECT_GRANT_COPY.reasonLabel}
+          {directGrant.reasonLabel}
           <Textarea
             id={reasonId}
             maxLength={2000}
             value={reason}
             onChange={(event) => clearErrorAndUpdate(() => setReason(event.target.value))}
-            placeholder={DIRECT_GRANT_COPY.reasonPlaceholder}
+            placeholder={directGrant.reasonPlaceholder}
             disabled={pending}
           />
         </label>
         <label className="flex flex-col gap-2 text-sm text-text-secondary" htmlFor={expirationId}>
-          {DIRECT_GRANT_COPY.expirationLabel}
+          {directGrant.expirationLabel}
           <DatePicker
+            locale={lang}
+            messages={GRANT_DATE_MESSAGES[lang]}
             id={expirationId}
-            aria-label={DIRECT_GRANT_COPY.expirationLabel}
+            aria-label={directGrant.expirationLabel}
             value={expirationDate}
             onChange={(value) => clearErrorAndUpdate(() => setExpirationDate(value ?? ''))}
             onValidityChange={setExpirationDraftValid}
@@ -922,13 +946,13 @@ function DirectGrantFields({
             aria-invalid={expirationInvalid}
             disabled={pending}
           />
-          <span className="text-xs text-text-muted">{DIRECT_GRANT_COPY.expirationHelp}</span>
-          <span className="text-xs text-text-muted">{DIRECT_GRANT_COPY.reissueHelp}</span>
+          <span className="text-xs text-text-muted">{directGrant.expirationHelp}</span>
+          <span className="text-xs text-text-muted">{directGrant.reissueHelp}</span>
         </label>
         {governanceRequired ? (
           <section className="flex flex-col gap-3 rounded-md border border-border-selected bg-surface-field p-3">
             <p className="text-xs leading-5 text-text-secondary">
-              {DIRECT_GRANT_COPY.governanceDescription}
+              {directGrant.governanceDescription}
             </p>
             <div className="flex items-start gap-2 text-sm text-text-secondary">
               <Checkbox
@@ -940,27 +964,27 @@ function DirectGrantFields({
                 disabled={pending}
               />
               <label htmlFor={governanceId} className="cursor-pointer">
-                {DIRECT_GRANT_COPY.governanceConfirm}
+                {directGrant.governanceConfirm}
               </label>
             </div>
           </section>
         ) : null}
         {selfGrantForbidden ? (
-          <p className="text-sm text-text-danger-label">{DIRECT_GRANT_COPY.selfForbidden}</p>
+          <p className="text-sm text-text-danger-label">{directGrant.selfForbidden}</p>
         ) : null}
         {selfPolicyUnconfirmed ? (
-          <p className="text-sm text-text-danger-label">{DIRECT_GRANT_COPY.selfPolicyUnavailable}</p>
+          <p className="text-sm text-text-danger-label">{directGrant.selfPolicyUnavailable}</p>
         ) : null}
         {selfEnvelopeRequired ? (
           <section className="flex flex-col gap-3 rounded-md border border-border-selected bg-surface-field p-3">
             <p className="text-xs font-semibold text-text-primary">
-              {DIRECT_GRANT_COPY.selfEnvelopeTitle}
+              {directGrant.selfEnvelopeTitle}
             </p>
             <label
               className="flex flex-col gap-2 text-sm text-text-secondary"
               htmlFor={policyCitationId}
             >
-              {DIRECT_GRANT_COPY.policyCitationLabel}
+              {directGrant.policyCitationLabel}
               <Input
                 id={policyCitationId}
                 value={policyCitation}
@@ -974,7 +998,7 @@ function DirectGrantFields({
               className="flex flex-col gap-2 text-sm text-text-secondary"
               htmlFor={peerReviewerAbsenceId}
             >
-              {DIRECT_GRANT_COPY.peerReviewerAbsenceLabel}
+              {directGrant.peerReviewerAbsenceLabel}
               <Textarea
                 id={peerReviewerAbsenceId}
                 value={peerReviewerAbsence}
@@ -988,7 +1012,7 @@ function DirectGrantFields({
           </section>
         ) : null}
         {actorId === null ? (
-          <p className="text-xs text-text-muted">{DIRECT_GRANT_COPY.sessionLoading}</p>
+          <p className="text-xs text-text-muted">{directGrant.sessionLoading}</p>
         ) : null}
         {mappedError && !rejectedCandidate ? (
           <div role="alert" className="flex flex-col gap-1 text-sm text-text-danger-label">
@@ -1007,17 +1031,11 @@ function DirectGrantFields({
       </section>
       {/* Outside the scroll area: the chosen permission stays in view while the reason and audit fields below the list are filled (#1842 M2). */}
       <p className="shrink-0 break-keep text-xs text-text-secondary" data-testid="direct-grant-selected">
-        {scopeDraft !== null
-          ? scopeReady
-            ? `선택: ${getCapabilityDisplayLabel('scope.read')} · ${formatPermissionScopeTarget(scopeDraft.kind, scopeDraft.site, scopeDraft.room)}`
-            : '선택한 권한 없음'
-          : selectedCandidate
-            ? `선택: ${selectedCandidates.map(candidate => candidateLabel(candidate, managedSystemNames, declared)).join(', ')}`
-            : '선택한 권한 없음'}
+        {selectedSummary === null ? directGrant.noneSelected : directGrant.selected(selectedSummary)}
       </p>
       <DialogFooter className="shrink-0">
         <Button type="button" variant="secondary" onClick={onClose}>
-          {DIRECT_GRANT_COPY.cancel}
+          {directGrant.cancel}
         </Button>
         <Button
           type="button"
@@ -1027,7 +1045,7 @@ function DirectGrantFields({
           disabledReason={submitBlockedReason}
           data-testid="direct-grant-submit"
         >
-          {DIRECT_GRANT_COPY.submit}
+          {directGrant.submit}
         </Button>
       </DialogFooter>
     </>

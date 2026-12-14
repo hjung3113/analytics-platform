@@ -77,10 +77,14 @@ export function AssessControl({ axis, item, disabledReason, reloading, onConflic
         const errors = mapItemErrors(result.fieldErrors, KNOWN, 0, lang);
         return { fieldErrors: { [RATIONALE]: errors[RATIONALE] ?? '' }, targetError: errors['newState'] ?? errors['dimension'] ?? errors['form'] };
       }
+      case 'forbidden':
+        return { fieldErrors: {}, targetError: tx(catalogMessages.forbidden) };
+      case 'not_found':
+        return { fieldErrors: {}, targetError: tx(itemMessages.itemNotFound) };
+      case 'error':
+        return { fieldErrors: {}, targetError: tx(catalogMessages.couldNotSaveRetry) };
       case 'unknown':
         return { fieldErrors: {}, targetError: tx(itemMessages.assessmentUnknown) };
-      default:
-        return { fieldErrors: {}, targetError: tx(catalogMessages.couldNotSaveRetry) };
     }
   }
 

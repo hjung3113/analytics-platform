@@ -36,7 +36,7 @@ export interface NameMaps {
     string,
     {
       name: string;
-      /** Default reviewer/owner team ids (FO ADR-0067), for team pickers' known candidates. */
+      /** Default team ids for picker options (FO ADR-0067). */
       defaultReviewerTeamId?: string;
       defaultOwnerTeamId?: string;
     }

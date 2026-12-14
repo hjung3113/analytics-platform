@@ -213,17 +213,20 @@ export function useVocComposeController({
   }, [managedSystems, initialManagedSystemId, selectedMs, form]);
 
   // Same cache entry as the admin catalog (`analyticsAreasCatalogQuery`), read through `registry-reads` (bridge-safe).
+  // Never subscribe to the cross-system `'all'` key while no system is selected, or cached areas from Inbox leak into compose (#4037 5-07).
   const aaQuery = useQuery({
-    queryKey: ['analytics-areas', 'catalog', selectedMs || 'all'] as const,
+    queryKey: ['analytics-areas', 'catalog', selectedMs || 'unselected'] as const,
     queryFn: ({ signal }) =>
       walkAnalyticsAreaPages(fetchAnalyticsAreas, {
         signal,
         includeArchived: true,
-        ...(selectedMs ? { managedSystemId: selectedMs } : {}),
+        managedSystemId: selectedMs,
       }),
     select: (catalog) => ({
       ...catalog,
-      items: catalog.items.filter((area) => area.archived_at === null),
+      items: catalog.items.filter(
+        (area) => area.archived_at === null && area.managed_system_id === selectedMs,
+      ),
     }),
     staleTime: 10 * 60 * 1000,
     enabled: Boolean(selectedMs),
@@ -299,11 +302,13 @@ export function useVocComposeController({
   }, [deniedSubmit, selectedMs, recovered]);
   const showCreateDenied = selectedDenied || (selectedMs !== '' && deniedSubmit?.systemId === selectedMs && !recovered);
   const hasDeniedOption = deniedIds.size > 0;
-  const aaOptions = (aaQuery.data?.items ?? []).map((aa) => ({
-    id: aa.id,
-    label: aa.name,
-    archived: aa.archived_at !== null,
-  }));
+  const aaOptions = selectedMs
+    ? (aaQuery.data?.items ?? []).map((aa) => ({
+        id: aa.id,
+        label: aa.name,
+        archived: aa.archived_at !== null,
+      }))
+    : [];
 
   // `contextBlock` is read when the form is submitted, so a chip removed after typing leaves the typed values alone.
   function handleSubmit(body: CreateVocRequest): void {

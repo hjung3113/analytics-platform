@@ -294,18 +294,15 @@ export function useTaskRequestsQueue({
 
   const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
 
-  const actorIds = React.useMemo(
-    () => [
-      ...new Set(
-        [...items, ...(selected ? [selected] : [])].flatMap((item) =>
-          [item.requester_actor_id, item.reviewer_actor_id, item.assigned_reviewer_actor_id].filter(
-            (id): id is string => id !== null,
-          ),
-        ),
-      ),
-    ],
-    [items, selected],
-  );
+  const actorIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of [...items, ...(selected ? [selected] : [])]) {
+      if (item.requester_actor_id) ids.add(item.requester_actor_id);
+      if (item.reviewer_actor_id) ids.add(item.reviewer_actor_id);
+      if (item.assigned_reviewer_actor_id) ids.add(item.assigned_reviewer_actor_id);
+    }
+    return [...ids];
+  }, [items, selected]);
   const teamIds = React.useMemo(() => {
     const ids = new Set<string>();
     for (const item of [...items, ...(selected ? [selected] : [])]) {
@@ -320,6 +317,12 @@ export function useTaskRequestsQueue({
         : undefined;
     if (scoped?.default_reviewer_team_id) ids.add(scoped.default_reviewer_team_id);
     if (scoped?.default_owner_team_id) ids.add(scoped.default_owner_team_id);
+    const selectedSystem = selected
+      ? managedSystemsQuery.data?.items.find(
+          (system) => system.id === selected.primary_managed_system_id,
+        )
+      : undefined;
+    if (selectedSystem?.default_owner_team_id) ids.add(selectedSystem.default_owner_team_id);
     return [...ids];
   }, [items, selected, reviewerTeam, managedSystem, managedSystemsQuery.data?.items]);
   const actorsQuery = useQuery({

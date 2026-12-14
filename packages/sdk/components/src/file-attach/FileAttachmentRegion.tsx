@@ -34,7 +34,7 @@ export function FileAttachmentRegion<T extends AttachmentFileRow>({
   const { t, tx } = useI18n();
   const card = appearance === 'card';
   const busy = !!disabledReason || link.pending;
-  if (!canAttach && !files.length && !status) return null;
+  if (!canAttach && !files.length && !status && !link.failures.length) return null;
 
   function region(button?: ReactNode, uploadRows?: ReactNode) {
     return <section aria-label={tx(attachmentMessages.region)}
@@ -47,9 +47,13 @@ export function FileAttachmentRegion<T extends AttachmentFileRow>({
         {button}
       </div>
       {uploadRows}
-      {link.failures.map(({ file, retry }) => <div key={file.id} className="flex flex-wrap items-center gap-2">
-        <p role="alert" className="t-caption text-text-danger-label">{file.name} · {tx(linkFailed)}</p>
-        <Button type="button" size="sm" variant="outline" disabled={!canAttach || busy} onClick={retry}>{t('retry')}</Button>
+      {link.failures.map(failure => <div key={failure.file.id} className="flex flex-wrap items-center gap-2">
+        <p role="alert" className="t-caption break-keep wrap-anywhere text-text-danger-label">
+          {failure.file.name} · {tx(linkFailed)}{failure.kind === 'refused' ? ` ${tx(failure.reason)}` : ''}
+        </p>
+        {failure.kind === 'retryable' && (
+          <Button type="button" size="sm" variant="outline" disabled={!canAttach || busy} onClick={failure.retry}>{t('retry')}</Button>
+        )}
       </div>)}
       {files.length > 0 && <ul className="grid min-w-0 gap-2">
         {files.map(file => <li key={file.id} className="grid min-w-0 gap-0.5 text-sm">

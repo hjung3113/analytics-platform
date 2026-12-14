@@ -12,11 +12,9 @@ import { canReadAdminLists } from '../../../lib/api/admin-read-denial';
 import { useBatchRevokePermission } from './useRevokePermission';
 
 import { type DeclaredCapabilityItem, useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
-import { ADMIN_PERMISSIONS_COPY, BATCH_REVOKE_ACTION_COPY } from '../../../lib/copy/admin-permissions';
-import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
-import { UNDECLARED_CAPABILITY_LABEL, getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
-import { GLOSSARY } from '../../../lib/copy/glossary';
-import { SCOPE_SELECTOR_COPY } from '../../../lib/copy/managed-system-scope';
+import { type ADMIN_PERMISSIONS_COPY, PERMISSION_BATCH_REVOKE_COPY } from '../../../lib/copy/admin-permissions';
+import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
+import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { PERMISSION_SCOPE_COPY, scopeTargetLabelOf } from '../../../lib/copy/permission-scope';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { formatDateOnly } from '../../../lib/format/datetime';
@@ -40,7 +38,16 @@ const PERMISSION_GRANTS_PANEL_ID = 'permission-grants-list-panel';
 const REVOKE_REASON_MAX_LENGTH = 2_000;
 
 export type PermissionGrantBatchParts = ReturnType<typeof useBatchRevokePermission> & {
-  copy: typeof ADMIN_PERMISSIONS_COPY.batchRevoke;
+  copy: {
+    action: (count: number) => string;
+    select: (name: string) => string;
+    heading: string;
+    selectColumn: string;
+    denied: string;
+    reasonInvalid: string;
+    inactive: string;
+    success: (count: number) => string;
+  };
   reasonMaxLength: number;
   rows: readonly { id: string; label: string; content: React.ReactNode }[];
   onSuccess(count: number): void;
@@ -65,6 +72,7 @@ export function PermissionGrantsScreen({
   spaceName,
 }: PermissionGrantsScreenProps = {}) {
   const { hostOwnsTitle, lang = 'ko' } = useHostSeam();
+  const copy = PERMISSION_GRANTS_COPY[lang];
   const client = useQueryClient();
   const { notify } = useHostNotice();
   const {
@@ -232,13 +240,13 @@ export function PermissionGrantsScreen({
       ? readFollowUp
       : null;
 
-  const tabs: ListToolbarTab[] = permissionGrantTabs.map((tab) => ({
-    value: tab.value,
-    label: tab.label,
-    id: `permission-grant-tab-${tab.value}`,
+  const tabs: ListToolbarTab[] = permissionGrantTabs.map((value) => ({
+    value,
+    label: value === 'grants' ? copy.grantsTab : copy.deniesTab,
+    id: `permission-grant-tab-${value}`,
     controlsId: PERMISSION_GRANTS_PANEL_ID,
-    ...(tab.value === 'grants' && grantCountKnown ? { badgeCount: grants.length } : {}),
-    ...(tab.value === 'denies' && denyCountKnown ? { badgeCount: denies.length } : {}),
+    ...(value === 'grants' && grantCountKnown ? { badgeCount: grants.length } : {}),
+    ...(value === 'denies' && denyCountKnown ? { badgeCount: denies.length } : {}),
   }));
 
   function scopeTarget(permission: ActivePermission): string | null {
@@ -248,7 +256,7 @@ export function PermissionGrantsScreen({
       const name = item.scope_space ? spaceName?.(item.scope_space) : undefined;
       return name || PERMISSION_SCOPE_COPY.unknownSpace[lang];
     }
-    return scopeTargetLabelOf(item);
+    return scopeTargetLabelOf(item, lang);
   }
 
   const detail = selected ? (
@@ -257,7 +265,7 @@ export function PermissionGrantsScreen({
       actorNames={actorNames}
       managedSystemNames={managedSystemNames}
       scopeTarget={scopeTarget(selected)}
-      permissionName={permissionDisplayName(selected.item, declared)}
+      permissionName={permissionDisplayName(selected.item, declared, lang)}
       onClose={handleClose}
       onGrantRevoked={discardReturnedGrant}
       onSuccess={handleClose}
@@ -282,11 +290,11 @@ export function PermissionGrantsScreen({
   const rows = visiblePermissions.map(permission => {
     const { item } = permission;
     const actorName = resolveActorName(item.actor_id);
-    const permissionName = permissionDisplayName(item, declared);
+    const permissionName = permissionDisplayName(item, declared, lang);
     const target = scopeTarget(permission);
     const scopeName = target ?? (item.managed_system_id
-      ? (managedSystemNames[item.managed_system_id] ?? GLOSSARY.managedSystem)
-      : SCOPE_SELECTOR_COPY.workspaceAll);
+      ? (managedSystemNames[item.managed_system_id] ?? copy.managedSystem)
+      : copy.workspaceAll);
     const title = `${actorName} · ${permissionName}`;
     return {
       id: item.id,
@@ -294,6 +302,7 @@ export function PermissionGrantsScreen({
       content: <ActivePermissionRow
         key={item.id}
         permission={permission}
+        copy={copy}
         title={title}
         scopeName={scopeName}
         hasScopeTarget={target !== null}
@@ -302,10 +311,10 @@ export function PermissionGrantsScreen({
       />,
     };
   });
-  const batchCopy = ADMIN_PERMISSIONS_COPY.batchRevoke;
+  const batchCopy = PERMISSION_BATCH_REVOKE_COPY[lang];
   const batch = renderBatch && activeTab === 'grants' && admin.allowed ? renderBatch({
     rows,
-    copy: { ...batchCopy, action: BATCH_REVOKE_ACTION_COPY[lang] },
+    copy: batchCopy,
     reasonMaxLength: REVOKE_REASON_MAX_LENGTH,
     ...batchRevoke,
     toolbar: {
@@ -317,7 +326,7 @@ export function PermissionGrantsScreen({
       queueMicrotask(() => {
         if (!canReadAdminLists(client)) return;
         const description = failures.map(({ label, reason }) => `${label} · ${reason}`).join(' / ');
-        notify({ tone: failures.length ? 'warning' : 'success', message: batchCopy.interrupted[lang](succeeded, failures.length), description });
+        notify({ tone: failures.length ? 'warning' : 'success', message: batchCopy.interrupted(succeeded, failures.length), description });
       });
     },
   }) : null;
@@ -327,7 +336,7 @@ export function PermissionGrantsScreen({
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={(next) => handleTabChange(next as typeof activeTab)}
-      ariaLabel={ADMIN_PERMISSIONS_COPY.tabLabel}
+      ariaLabel={copy.tabLabel}
     />
   );
   const shell = (
@@ -336,8 +345,8 @@ export function PermissionGrantsScreen({
         ...(hostOwnsTitle
           ? {}
           : {
-              title: ADMIN_PERMISSIONS_COPY.activeTitle,
-              subtitle: ADMIN_PERMISSIONS_COPY.listSubtitle,
+              title: copy.activeTitle,
+              subtitle: copy.listSubtitle,
             }),
         actions: !admin.allowed ? null : (
           <>
@@ -351,7 +360,7 @@ export function PermissionGrantsScreen({
                   setDirectGrantOpen(true);
                 }}
               >
-                {ADMIN_PERMISSIONS_COPY.directGrant.action}
+                {copy.directGrant.action}
               </Button>
             </HostPrimaryAction>
             <PermissionDirectGrantForm
@@ -384,12 +393,12 @@ export function PermissionGrantsScreen({
         >
           {grantNotice !== null && (
             <div role="status" className="p-4">
-              <Callout tone="amber" size="compact" action={<Button type="button" size="sm" variant="ghost" onClick={() => setGrantNotice(null)}>{ADMIN_PERMISSIONS_COPY.directGrant.prefillDismiss}</Button>}>
-                {ADMIN_PERMISSIONS_COPY.directGrant.prefill[grantNotice]}
+              <Callout tone="amber" size="compact" action={<Button type="button" size="sm" variant="ghost" onClick={() => setGrantNotice(null)}>{copy.directGrant.prefillDismiss}</Button>}>
+                {copy.directGrant.prefill[grantNotice]}
               </Callout>
             </div>
           )}
-          <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={ADMIN_PERMISSIONS_COPY} />
+          <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={copy} />
           {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}
         </section>
       }
@@ -407,14 +416,19 @@ export function PermissionGrantsScreen({
   );
 }
 
-function permissionDisplayName(item: ActivePermission['item'], declared: readonly DeclaredCapabilityItem[]) {
-  if (!isDeclaredCapabilityId(item.capability)) return getCapabilityDisplayLabel(item.capability);
+function permissionDisplayName(
+  item: ActivePermission['item'],
+  declared: readonly DeclaredCapabilityItem[],
+  lang: keyof typeof PERMISSION_GRANTS_COPY,
+) {
+  if (!isDeclaredCapabilityId(item.capability)) return getCapabilityDisplayLabel(item.capability, declared, lang);
   const name = declared.find(entry => entry.id === item.capability)?.display_name;
-  return name && name !== item.capability && item.in_declarations !== false ? name : ADMIN_PERMISSIONS_COPY.permission;
+  return name && name !== item.capability && item.in_declarations !== false ? name : PERMISSION_GRANTS_COPY[lang].permission;
 }
 
 function ActivePermissionRow({
   permission,
+  copy,
   title,
   scopeName,
   hasScopeTarget,
@@ -422,6 +436,7 @@ function ActivePermissionRow({
   onSelect,
 }: {
   permission: ActivePermission;
+  copy: typeof PERMISSION_GRANTS_COPY[keyof typeof PERMISSION_GRANTS_COPY];
   title: string;
   scopeName: string;
   hasScopeTarget: boolean;
@@ -445,8 +460,8 @@ function ActivePermissionRow({
         ? {
             badges: (
               <>
-                {outOfCatalog ? <OutlineBadge>{PERMISSION_SCOPE_COPY.notInCatalog}</OutlineBadge> : null}
-                {undeclared ? <OutlineBadge>{UNDECLARED_CAPABILITY_LABEL}</OutlineBadge> : null}
+                {outOfCatalog ? <OutlineBadge>{copy.notInCatalog}</OutlineBadge> : null}
+                {undeclared ? <OutlineBadge>{copy.undeclared}</OutlineBadge> : null}
               </>
             ),
           }
@@ -462,11 +477,11 @@ function ActivePermissionRow({
             <>
               <span>·</span>
               <span>
-                {ADMIN_PERMISSIONS_COPY.expiration} {formatDateOnly(expiration.slice(0, 10))}
+                {copy.expiration} {formatDateOnly(expiration.slice(0, 10))}
               </span>
             </>
           ) : null}
-          {'permission_group' in item && item.permission_group ? <><span>·</span><span>{PERMISSION_GROUP_COPY.origin(item.permission_group.name)}</span></> : null}
+          {'permission_group' in item && item.permission_group ? <><span>·</span><span>{copy.grantOrigin(item.permission_group.name)}</span></> : null}
         </>
       }
     />

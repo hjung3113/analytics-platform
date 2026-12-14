@@ -256,7 +256,7 @@ describe('catalog import wizard', () => {
     refuseCancel = true;
     fireEvent.click(screen.getByRole('button', { name: '다시 붙여넣기' }));
     fireEvent.click(await screen.findByRole('button', { name: '검사' }, slow));
-    await screen.findByText(/취소하지 못해 새로 검사하지 않았습니다/, {}, slow);
+    await screen.findByText('이 작업을 할 권한이 없습니다.', {}, slow);
     expect(actions().filter(a => a === 'importPaste')).toHaveLength(1);
   });
 

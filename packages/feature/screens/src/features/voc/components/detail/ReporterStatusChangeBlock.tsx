@@ -81,7 +81,9 @@ import {
   RichContentRenderer,
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
   type TipTapDoc,
@@ -89,6 +91,7 @@ import {
   personFallbackLabel,
 } from '@ap/ui';
 import { Check, Megaphone, ShieldCheck, User } from 'lucide-react';
+import { useId, useState } from 'react';
 import type * as React from 'react';
 
 // ── Props ─────────────────────────────────────────────────────────────────────
@@ -125,14 +128,20 @@ export function ReporterStatusChangeBlock({
 }: ReporterStatusChangeBlockProps): React.ReactElement {
   const { allowed, forbidden, gate } = useReporterStatusTransitions(voc);
   const currentStatus = voc.reporter_facing_status;
+  const [statusBlock, setStatusBlock] = useState<HTMLDivElement | null>(null);
+  const reasonId = useId();
 
-  // Picker order: current first, then allowed, then all others (forbidden/disabled)
-  // Prototype line :531: [voc.reporterStatus, ...allowedNext, ...allKeys.filter(k => k !== current && !allowedNext.includes(k))]
-  const pickerOrder: ReporterFacingStatusEnum[] = [
-    currentStatus,
-    ...allowed.filter((s) => s !== currentStatus),
-    ...REPORTER_FACING_STATUS_ALL.filter((s) => s !== currentStatus && !allowed.includes(s)),
-  ];
+  const selectableStatuses = [currentStatus, ...allowed.filter((status) => status !== currentStatus)];
+  const blockedStatuses = REPORTER_FACING_STATUS_ALL.filter(
+    (status) => !selectableStatuses.includes(status),
+  );
+  const blockedByReason = new Map<string | undefined, ReporterFacingStatusEnum[]>();
+  for (const status of blockedStatuses) {
+    const reason = forbidden[status];
+    const statuses = blockedByReason.get(reason) ?? [];
+    statuses.push(status);
+    blockedByReason.set(reason, statuses);
+  }
 
   const isStaged = nextStatus !== currentStatus;
   const isForbiddenSelected = isForbiddenTransition({ allowed }, currentStatus, nextStatus);
@@ -150,6 +159,7 @@ export function ReporterStatusChangeBlock({
 
   return (
     <div
+      ref={setStatusBlock}
       className="mt-2.5 rounded-md p-3 bg-accent-primary/4 ring-1 ring-inset ring-accent-primary/18"
       data-testid="reporter-status-change-block"
     >
@@ -183,23 +193,46 @@ export function ReporterStatusChangeBlock({
             }
             aria-label="다음 공개 상태 선택"
           >
-            <SelectValue />
+            <SelectValue>
+              {REPORTER_STATUS_LABELS[nextStatus]}
+              {nextStatus === currentStatus && ' (현재)'}
+            </SelectValue>
           </SelectTrigger>
-          <SelectContent>
-            {pickerOrder.map((key) => {
-              const isCurrent = key === currentStatus;
-              const isAllowed = isCurrent || allowed.includes(key);
-              const label = REPORTER_STATUS_LABELS[key];
-              const suffix = isCurrent
-                ? ' (현재)'
-                : !isAllowed
-                  ? ` · ${forbidden[key] ?? '차단됨'}`
-                  : '';
+          <SelectContent
+            // Width follows the status block. Height follows the viewport: a collision boundary on
+            // the block would also bound the height and push the last options off screen.
+            style={{ '--status-block-width': `${statusBlock?.clientWidth ?? 0}px` } as React.CSSProperties}
+            className="max-h-[min(24rem,var(--radix-select-content-available-height))] max-w-(--status-block-width) min-w-0 whitespace-normal wrap-anywhere"
+          >
+            {selectableStatuses.map((status) => (
+              <SelectItem key={status} value={status}>
+                {REPORTER_STATUS_LABELS[status]}
+                {status === currentStatus && ' (현재)'}
+              </SelectItem>
+            ))}
+            {[...blockedByReason].map(([reason, statuses]) => {
+              const shared = reason !== undefined && statuses.length > 1;
+              const sharedId = `${reasonId}-${statuses[0]}`;
+              const options = statuses.map((status) => {
+                const descriptionId = shared ? sharedId : `${reasonId}-${status}`;
+                return (
+                  <SelectItem key={status} value={status} disabled aria-describedby={descriptionId}>
+                    {REPORTER_STATUS_LABELS[status]}
+                    {!shared && (
+                      <span aria-hidden="true">
+                        {' · '}
+                        <span id={descriptionId}>{reason ?? '차단됨'}</span>
+                      </span>
+                    )}
+                  </SelectItem>
+                );
+              });
+              if (!shared) return options;
               return (
-                <SelectItem key={key} value={key} disabled={!isAllowed}>
-                  {label}
-                  {suffix}
-                </SelectItem>
+                <SelectGroup key={sharedId} aria-labelledby={sharedId}>
+                  <SelectLabel id={sharedId}>{reason}</SelectLabel>
+                  {options}
+                </SelectGroup>
               );
             })}
           </SelectContent>

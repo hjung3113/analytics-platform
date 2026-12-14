@@ -94,3 +94,43 @@ it('R3-2 keeps a shared pair automatic through a same-transition split', () => {
   expect(expected).toMatchObject({ sizes: [500_000, 500_000], children: [leaf('a'), leaf('b')] });
   expect(actual).toMatchObject({ sizes: [150_000, 350_000, 500_000], children: [leaf('x'), leaf('a'), leaf('b')] });
 });
+
+describe('preserveStackRowHeight', () => {
+  it('keeps an existing stored row height when preferredHeight grows, still clamps to minimum, and sizes new rows from preferredHeight', () => {
+    const saved: WorkspaceState = {
+      version: 2,
+      preset: 'base',
+      preferredSeen: { trend: 405 },
+      layout: {
+        mode: 'stack',
+        rows: [{ node: leaf('trend'), px: 420 }],
+      },
+    };
+    const withoutOptIn = context(['raw'], {
+      initialMode: 'stack',
+      sharedRows: [{ id: 'table-pair', panels: ['raw'] }],
+      preferredHeights: new Map([['trend', 640], ['raw', 530]]),
+      rowPreferred: row => row.type === 'group' && row.active === 'trend' ? 680 : 570,
+    });
+    const raised = applyCommand(saved, { type: 'stage' }, withoutOptIn);
+    expect(heights(raised.layout)).toEqual([680, 570]);
+
+    const withOptIn = context(['raw'], {
+      initialMode: 'stack',
+      sharedRows: [{ id: 'table-pair', panels: ['raw'] }],
+      preferredHeights: new Map([['trend', 640], ['raw', 530]]),
+      preserveStackRowHeight: new Set(['trend', 'raw']),
+      rowPreferred: row => row.type === 'group' && row.active === 'trend' ? 680 : 570,
+    });
+    const preserved = applyCommand(saved, { type: 'stage' }, withOptIn);
+    expect(heights(preserved.layout)).toEqual([420, 570]);
+
+    // Existing row below its minimum is still clamped up to rowMinimum.
+    const tooShort: WorkspaceState = {
+      ...saved,
+      layout: { mode: 'stack', rows: [{ node: leaf('trend'), px: 120 }] },
+    };
+    const clamped = applyCommand(tooShort, { type: 'stage' }, withOptIn);
+    expect(heights(clamped.layout)).toEqual([200, 570]);
+  });
+});

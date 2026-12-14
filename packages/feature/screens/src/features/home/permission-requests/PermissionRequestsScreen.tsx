@@ -6,7 +6,7 @@
 
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { PermissionGroupCatalog } from './PermissionGroupCatalog';
-import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
+import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { submitMoreInfoPermissionRequestBatch } from '../../../lib/api/permission-groups';
 import { PermissionScopeTargetFields, evaluateScopeTarget } from '../../../components/PermissionScopeTargetFields';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
@@ -30,11 +30,11 @@ import { rejectedPermissionItem } from '../../../lib/api/permission-batch-error'
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
-import { permissionRequestStatusLabel } from '../../../lib/copy/enum-labels';
-import { HOME_PERMISSION_COPY } from '../../../lib/copy/home';
-import { PERMISSION_REQUESTS_PAGE_COPY as COPY } from '../../../lib/copy/permission-requests';
+import { permissionRequestStatusText } from '../../../lib/copy/enum-labels';
+import { HOME_PERMISSION_TEXT } from '../../../lib/copy/home';
+import { PERMISSION_REQUESTS_PAGE_TEXT } from '../../../lib/copy/permission-requests';
 import {
-  PERMISSION_SCOPE_COPY,
+  GRANT_SCOPE_TEXT,
   type PermissionScopeTargetKind,
   requestedScopeTargetLabel,
 } from '../../../lib/copy/permission-scope';
@@ -42,7 +42,7 @@ import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities'
 import { permissionCheckQueryKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { managedSystemLabels } from '../../../lib/format/managed-system-label';
-import { useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
+import { useHostLang, useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
 import {
   CAPABILITIES,
   type MinePermissionRequestRow,
@@ -86,7 +86,6 @@ const managedSystemScope = (capability: string) => (isCapability(capability) ? (
 const WORKSPACE_WIDE = '__workspace__';
 const REASON_MAX = 2000;
 const SKELETON_KEYS = ['skeleton-0', 'skeleton-1', 'skeleton-2'];
-const SELECTION_COPY = GROUPED_SELECTION_MESSAGES.ko;
 const REFUSAL_REASON_ROWS = 5;
 // The request target kind: a feature capability (today's form) or a Site·공정 `scope.read` target (ADR-0154).
 type TargetKind = 'capability' | PermissionScopeTargetKind;
@@ -103,6 +102,8 @@ type PermissionRequestsProps = {
 };
 
 export function PermissionRequestsScreen(props: PermissionRequestsProps = {}): React.ReactElement {
+  const lang = useHostLang();
+  const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
@@ -123,7 +124,10 @@ function useManagedSystemsQuery() {
 }
 
 function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo }: PermissionRequestsProps): React.ReactElement {
-  const { notifySuccess } = useHostSeam();
+  const { notifySuccess, lang = 'ko' } = useHostSeam();
+  const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
+  const scopeCopy = GRANT_SCOPE_TEXT[lang];
+  const SELECTION_COPY = GROUPED_SELECTION_MESSAGES[lang];
   const roleLevel = useMeBridge().data?.actor.role_level;
   const isRoleLevel = (value: string | undefined): value is RoleLevel =>
     (ROLE_LEVEL_VALUES as readonly (string | undefined)[]).includes(value);
@@ -241,7 +245,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     onError: (error, items) => {
       // A 401 already retired the bridge session; the host shows the expiry state, not a toast.
       if (error instanceof ApiError && error.status === 401) return;
-      const message = mapUnknownError(error).message;
+      const message = mapUnknownError(error, { lang }).message;
       const rejected = rejectedPermissionItem(error, items.map(item => item.requested_capability));
       if (rejected !== undefined) {
         setBatchError({ capability: rejected, message });
@@ -261,7 +265,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     if (sent) capabilityRef.current?.focus();
   }, [sent]);
 
-  const scopeState = scopeKind ? evaluateScopeTarget(scopeCandidates, { kind: scopeKind, site: scopeSite, room: scopeRoom }, 'request') : null;
+  const scopeState = scopeKind ? evaluateScopeTarget(scopeCandidates, { kind: scopeKind, site: scopeSite, room: scopeRoom }, 'request', { copy: scopeCopy }) : null;
   const scopeUnavailable = scopeState !== null && ['loading', 'error', 'no-sites', 'no-rooms'].includes(scopeState.kind);
   const validation = {
     capability: !isScope && capabilities.length === 0 ? COPY.capabilityMissing : '',
@@ -371,9 +375,9 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
-              <SelectItem value="capability">{PERMISSION_SCOPE_COPY.kindCapability}</SelectItem>
-              <SelectItem value="site">{PERMISSION_SCOPE_COPY.kindSite}</SelectItem>
-              <SelectItem value="site_room">{PERMISSION_SCOPE_COPY.kindSiteRoom}</SelectItem>
+              <SelectItem value="capability">{scopeCopy.kindCapability}</SelectItem>
+              <SelectItem value="site">{scopeCopy.kindSite}</SelectItem>
+              <SelectItem value="site_room">{scopeCopy.kindSiteRoom}</SelectItem>
             </SelectGroup>
           </SelectContent>
         </Select>
@@ -424,19 +428,20 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       </div>
       <div className="rounded-md border border-border-subtle p-4 [--grouped-selection-sticky-top:var(--page-sticky-offset,0px)]">
         <GroupedSelectionList mode="multiple" density="comfortable" selectionSummary="count"
+          messages={SELECTION_COPY}
           aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
           value={capabilities} onChange={onManualCapabilityChange}
           groups={groupPermissionItems([
             ...requestablePlatform.map(capability => {
-              const item = permissionSelectionItem(capability);
+              const item = permissionSelectionItem(capability, lang);
               return requiresScreenRole(capability)
                 ? { ...item, capability, description: `${item.description} ${COPY.findingRoleRequired}` }
                 : { ...item, capability };
             }),
-            ...requestableDeclared.map(item => ({ ...declaredSelectionItem(item.id, declared), capability: item.id as `ext.${string}` })),
+            ...requestableDeclared.map(item => ({ ...declaredSelectionItem(item.id, declared, lang), capability: item.id as `ext.${string}` })),
           ].map(item => ({ ...item,
             ...(batchError?.capability === item.id ? { badge: { label: COPY.rejected, tone: 'danger' as const } } : {}),
-          })))} />
+          })), lang)} />
       </div>
     </div>
   );
@@ -450,7 +455,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
         <Skeleton className="h-10 w-full" />
       ) : managedSystems.isError ? (
         <p className="text-sm text-text-danger">
-          {mapUnknownError(managedSystems.error).message}
+          {mapUnknownError(managedSystems.error, { lang }).message}
         </p>
       ) : (
         <>
@@ -546,7 +551,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       ) : (
         <div className="flex max-h-60 shrink-0 flex-wrap gap-2 overflow-y-auto p-1" role="group" aria-label={SELECTION_COPY.selectedCount(capabilities.length)}>
           {capabilities.map(capability => {
-            const label = getCapabilityDisplayLabel(capability, declared);
+            const label = getCapabilityDisplayLabel(capability, declared, lang);
             return (
               <Button
                 key={capability}
@@ -580,7 +585,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       {reasonField}
       {findingRoleNote}
       {overLimit && <p id={limitMessageId} role="alert" className="text-xs text-text-danger">{COPY.batchLimit(PERMISSION_BATCH_MAX_ITEMS)}</p>}
-      {batchError ? <p role="alert" className="text-xs text-text-danger">{getCapabilityDisplayLabel(batchError.capability, declared)}: {batchError.message}</p> : null}
+      {batchError ? <p role="alert" className="text-xs text-text-danger">{getCapabilityDisplayLabel(batchError.capability, declared, lang)}: {batchError.message}</p> : null}
     </>
   );
 
@@ -609,7 +614,10 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
 }
 
 function MyRequests(): React.ReactElement {
-  const { notifyError, notifySuccess } = useHostSeam();
+  const { notifyError, notifySuccess, lang = 'ko' } = useHostSeam();
+  const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
+  const homeCopy = HOME_PERMISSION_TEXT[lang];
+  const groupCopy = PERMISSION_GROUP_TEXT[lang];
   const resolveReturn = useHostPermissionRequestReturn();
   const declared = useDeclaredCapabilities();
   const queryClient = useQueryClient();
@@ -652,7 +660,7 @@ function MyRequests(): React.ReactElement {
     mutationFn: (row: MinePermissionRequestRow) =>
       withdrawPermissionRequest(row.id, { expected_revision: row.revision }, mintIdempotencyKey()),
     onSuccess: async (_data, row) => {
-      notifySuccess(HOME_PERMISSION_COPY.withdrawn);
+      notifySuccess(homeCopy.withdrawn);
       await refetch();
       setConfirmingId(null);
       setFocusTarget({ kind: 'row', id: row.id });
@@ -666,7 +674,7 @@ function MyRequests(): React.ReactElement {
       notifyError(
         error instanceof ApiError && error.code === 'conflict.stale_write'
           ? COPY.staleWrite
-          : mapUnknownError(error).message,
+          : mapUnknownError(error, { lang }).message,
       );
       await refetch();
       closeConfirm(row.id);
@@ -686,10 +694,10 @@ function MyRequests(): React.ReactElement {
         id="permission-request-mine-title"
         className="text-base font-semibold text-text-primary"
       >
-        {HOME_PERMISSION_COPY.title}
+        {homeCopy.title}
       </h2>
       {list.isPending ? (
-        <output className="flex flex-col gap-2" aria-label={HOME_PERMISSION_COPY.loading}>
+        <output className="flex flex-col gap-2" aria-label={homeCopy.loading}>
           {SKELETON_KEYS.map((k) => (
             <Skeleton key={k} className="h-16 w-full" />
           ))}
@@ -697,8 +705,8 @@ function MyRequests(): React.ReactElement {
       ) : list.isError ? (
         <ListStateMessage
           variant="error"
-          title={HOME_PERMISSION_COPY.loadError}
-          action={{ label: HOME_PERMISSION_COPY.retry, onClick: () => void list.refetch() }}
+          title={homeCopy.loadError}
+          action={{ label: homeCopy.retry, onClick: () => void list.refetch() }}
         />
       ) : list.data.requests.length === 0 ? (
         <ListStateMessage variant="empty" title={COPY.empty} />
@@ -717,18 +725,18 @@ function MyRequests(): React.ReactElement {
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-sm font-medium text-text-primary">
-                  {requestedScopeTargetLabel(row) ?? getCapabilityDisplayLabel(row.requested_capability, declared)}
+                  {requestedScopeTargetLabel(row, lang) ?? getCapabilityDisplayLabel(row.requested_capability, declared, lang)}
                 </span>
                 <span className="text-xs text-text-secondary">
-                  {permissionRequestStatusLabel[row.status]}
+                  {permissionRequestStatusText[row.status][lang]}
                 </span>
               </div>
               <p className="text-xs text-text-muted">
-                {requestedScopeTargetLabel(row) !== null
-                  ? getCapabilityDisplayLabel(row.requested_capability, declared)
+                {requestedScopeTargetLabel(row, lang) !== null
+                  ? getCapabilityDisplayLabel(row.requested_capability, declared, lang)
                   : systemName(row.requested_managed_system_id)}{' '}
                 · <FeatureTimestamp at={row.created_at} notation="list" />
-                {row.permission_group ? ` · ${PERMISSION_GROUP_COPY.origin(row.permission_group.name)}` : null}
+                {row.permission_group ? ` · ${groupCopy.origin(row.permission_group.name)}` : null}
               </p>
               <p className="line-clamp-2 text-sm text-text-primary">{row.reason}</p>
               {row.batch_id && row.status === 'needs_more_info' ? <BatchMoreInfo batchId={row.batch_id} rowId={row.id} /> : null}
@@ -737,13 +745,13 @@ function MyRequests(): React.ReactElement {
                 <RefusalNote
                   id={row.id}
                   eager={refusedEager.has(row.id)}
-                  label={requestedScopeTargetLabel(row) ?? `${getCapabilityDisplayLabel(row.requested_capability, declared)} · ${systemName(row.requested_managed_system_id)}`}
+                  label={requestedScopeTargetLabel(row, lang) ?? `${getCapabilityDisplayLabel(row.requested_capability, declared, lang)} · ${systemName(row.requested_managed_system_id)}`}
                 />
               )}
               {returnAction ? (
                 <div className="pt-1" data-row-actions="">
                   <Button type="button" variant="secondary" size="sm" onClick={returnAction}>
-                    {HOME_PERMISSION_COPY.returnToScreen}
+                    {homeCopy.returnToScreen}
                   </Button>
                 </div>
               ) : null}
@@ -760,7 +768,7 @@ function MyRequests(): React.ReactElement {
                     }}
                   >
                     <span className="text-sm text-text-primary">
-                      {HOME_PERMISSION_COPY.withdrawConfirm}
+                      {homeCopy.withdrawConfirm}
                     </span>
                     <Button
                       type="button"
@@ -779,7 +787,7 @@ function MyRequests(): React.ReactElement {
                       disabled={withdraw.isPending}
                       onClick={() => closeConfirm(row.id)}
                     >
-                      {HOME_PERMISSION_COPY.cancel}
+                      {homeCopy.cancel}
                     </Button>
                   </div>
                 ) : (
@@ -792,13 +800,13 @@ function MyRequests(): React.ReactElement {
                       type="button"
                       variant="secondary"
                       size="sm"
-                      aria-label={`${HOME_PERMISSION_COPY.withdraw}: ${requestedScopeTargetLabel(row) ?? `${getCapabilityDisplayLabel(row.requested_capability, declared)} · ${systemName(row.requested_managed_system_id)}`}`}
+                      aria-label={`${homeCopy.withdraw}: ${requestedScopeTargetLabel(row, lang) ?? `${getCapabilityDisplayLabel(row.requested_capability, declared, lang)} · ${systemName(row.requested_managed_system_id)}`}`}
                       onClick={() => {
                         setConfirmingId(row.id);
                         setFocusTarget({ kind: 'cancel' });
                       }}
                     >
-                      {HOME_PERMISSION_COPY.withdraw}
+                      {homeCopy.withdraw}
                     </Button>
                   </div>
                 ))}
@@ -813,13 +821,15 @@ function MyRequests(): React.ReactElement {
 function BatchMoreInfo({ batchId, rowId }: { batchId: string; rowId: string }) {
   const [note, setNote] = React.useState('');
   const client = useQueryClient();
-  const { notifySuccess } = useHostSeam();
+  const { notifySuccess, lang = 'ko' } = useHostSeam();
+  const homeCopy = HOME_PERMISSION_TEXT[lang];
+  const groupCopy = PERMISSION_GROUP_TEXT[lang];
   const membership = useQuery({ queryKey: [...permissionRequestsMineKey, { status: 'open' }], queryFn: ({ signal }) => fetchPermissionRequestsMine({ signal }), retry: false });
   const rows = (membership.data?.requests ?? []).filter(row => row.batch_id === batchId && row.status === 'needs_more_info');
   const ready = !membership.isFetching && !membership.isError && rows.some(row => row.id === rowId);
   const { key } = useIdempotencyKey(JSON.stringify({ batchId, rows: rows.map(row => [row.id, row.revision]), note }));
-  const mutation = useMutation({ mutationFn: () => submitMoreInfoPermissionRequestBatch(batchId, { note: note.trim(), expected_revisions: Object.fromEntries(rows.map(row => [row.id, row.revision])) }, key), onSuccess: async () => { setNote(''); notifySuccess(PERMISSION_GROUP_COPY.answered); await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); await client.invalidateQueries({ queryKey: ['permission-requests'] }); }, onError: async error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); } });
-  return <div className="flex flex-col gap-2"><Label htmlFor={`batch-answer-${rowId}`}>{PERMISSION_GROUP_COPY.answer}</Label><Textarea id={`batch-answer-${rowId}`} value={note} maxLength={REASON_MAX} disabled={mutation.isPending} onChange={event => setNote(event.target.value)} /><Button disabled={mutation.isPending || !note.trim() || !ready} onClick={() => { if (ready) mutation.mutate(); }}>{PERMISSION_GROUP_COPY.batchAnswer}</Button>{membership.isError ? <p role="alert">{HOME_PERMISSION_COPY.loadError}<Button onClick={() => void membership.refetch()}>{HOME_PERMISSION_COPY.retry}</Button></p> : null}{mutation.isError ? <p role="alert">{mapUnknownError(mutation.error).message}</p> : null}</div>;
+  const mutation = useMutation({ mutationFn: () => submitMoreInfoPermissionRequestBatch(batchId, { note: note.trim(), expected_revisions: Object.fromEntries(rows.map(row => [row.id, row.revision])) }, key), onSuccess: async () => { setNote(''); notifySuccess(groupCopy.answered); await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); await client.invalidateQueries({ queryKey: ['permission-requests'] }); }, onError: async error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); } });
+  return <div className="flex flex-col gap-2"><Label htmlFor={`batch-answer-${rowId}`}>{groupCopy.answer}</Label><Textarea id={`batch-answer-${rowId}`} value={note} maxLength={REASON_MAX} disabled={mutation.isPending} onChange={event => setNote(event.target.value)} /><Button disabled={mutation.isPending || !note.trim() || !ready} onClick={() => { if (ready) mutation.mutate(); }}>{groupCopy.batchAnswer}</Button>{membership.isError ? <p role="alert">{homeCopy.loadError}<Button onClick={() => void membership.refetch()}>{homeCopy.retry}</Button></p> : null}{mutation.isError ? <p role="alert">{mapUnknownError(mutation.error, { lang }).message}</p> : null}</div>;
 }
 
 // The latest admin question comes from the owner detail, fetched only for a row that asks for more information.
@@ -830,6 +840,8 @@ function BatchMoreInfo({ batchId, rowId }: { batchId: string; rowId: string }) {
  * costs no extra reads, and a failed read can be retried.
  */
 function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: string }): React.ReactElement | null {
+  const lang = useHostLang();
+  const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const [revealed, setRevealed] = React.useState(false);
   const detail = useQuery({
     queryKey: permissionRequestOwnerDetailKey(id),
@@ -853,6 +865,8 @@ function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: 
 }
 
 function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.ReactElement {
+  const lang = useHostLang();
+  const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const detail = useQuery({
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),

@@ -21,4 +21,9 @@ export const attachmentMessages = {
   referenceTooLong: (max: number) => ({ ko: `인용 하나에 ${max}행까지 넣을 수 있습니다.`, en: `A citation can include up to ${max} rows.` }),
   referenceLimit: (max: number) => ({ ko: `댓글 하나에 인용을 ${max}개까지 넣을 수 있습니다.`, en: `A comment can include up to ${max} citations.` }),
   referenceInvalid: { ko: '인용한 행을 다시 선택해 주세요.', en: 'Select the cited rows again.' },
+  linkForbidden: { ko: '첨부할 권한이 없습니다.', en: 'You do not have permission to attach files.' },
+  linkTargetMissing: { ko: '첨부할 대상을 찾을 수 없습니다.', en: 'The target item was not found.' },
+  linkTargetArchived: { ko: '보관된 항목에는 첨부할 수 없습니다.', en: 'Files cannot be attached to an archived item.' },
+  linkFileRejected: { ko: '이 파일은 첨부할 수 없습니다. 파일을 다시 올려 주세요.', en: 'This file cannot be attached. Upload the file again.' },
+  linkRefused: { ko: '서버가 첨부를 거절했습니다.', en: 'The server rejected the attachment.' },
 } as const;

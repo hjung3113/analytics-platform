@@ -141,6 +141,7 @@ export function TaskRequestPanelBody({
     onDecisionComplete?.(result);
   }, [decision.result, onDecisionComplete, fullscreen]);
 
+  const system = names.managedSystemsById[item.primary_managed_system_id];
   const { sourceFindingQuery, conversion, link, resultingTask, taskForOutcome } =
     useTaskRequestPanelController({ item, currentRole });
   const showDecisionSummary = item.status === 'converted' || item.status === 'rejected';
@@ -149,8 +150,8 @@ export function TaskRequestPanelBody({
   const conversionTeamCandidates = [
     ...new Set(
       [
-        names.managedSystemsById[item.primary_managed_system_id]?.defaultReviewerTeamId,
-        names.managedSystemsById[item.primary_managed_system_id]?.defaultOwnerTeamId,
+        system?.defaultReviewerTeamId,
+        system?.defaultOwnerTeamId,
         ...Object.keys(names.teamsById ?? {}),
       ].filter((id): id is string => id !== undefined),
     ),

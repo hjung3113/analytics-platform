@@ -5,7 +5,7 @@
 // Prototype ref: docs/design/history/feedbackops-prototype/screen-voc.jsx:537-655
 
 import type { VocDetailEnvelope } from '@ap/feature-shared';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ReporterStatusChangeBlock } from '../ReporterStatusChangeBlock';
 
@@ -109,6 +109,61 @@ describe('ReporterStatusChangeBlock', () => {
     expect(disabled).toHaveLength(5);
     // Without an API reason the generic suffix remains; with one it is replaced.
     expect(disabled.filter((option) => option.textContent?.includes('차단됨'))).toHaveLength(4);
+  });
+
+  it.each([
+    [
+      'ko',
+      '이미 종료된 건입니다. 다시 작업하려면 먼저 다시 처리 중으로 전환하세요.',
+      '이미 종료된 건입니다. 다시 해결됨으로 되돌리려면 먼저 다시 처리 중으로 전환하세요.',
+    ],
+    [
+      'en',
+      'This item has already been closed. To resume work, first change its status to Reopened.',
+      'This item has already been closed. To change its status back to Resolved, first change its status to Reopened.',
+    ],
+  ])('shows the shared server reason once and describes each blocked option in %s', async (_lang, sharedReason, longestReason) => {
+    const voc: VocDetailEnvelope = {
+      ...BASE_VOC,
+      reporter_facing_status: 'closed',
+      next_reporter_states: {
+        allowed: ['reopened'],
+        forbidden: {
+          received: 'Return to Received is unavailable.',
+          resolved: longestReason,
+          reviewing: sharedReason,
+          assigned: sharedReason,
+          progress: sharedReason,
+          prep: sharedReason,
+        },
+      },
+    };
+    render(
+      <ReporterStatusChangeBlock
+        voc={voc}
+        nextStatus="closed"
+        onChangeStatus={vi.fn()}
+        draftDoc={null}
+        owner={OWNER}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('combobox'));
+    const list = await screen.findByRole('listbox');
+    const reason = within(list).getByText(sharedReason, { exact: false });
+    const options = within(list).getAllByRole('option');
+    const blocked = options.filter((option) => option.getAttribute('aria-disabled') === 'true');
+    expect(blocked).toHaveLength(6);
+    const resolved = within(list).getByRole('option', { name: '해결됨' });
+    expect(resolved).toHaveTextContent(longestReason);
+    expect(resolved).toHaveAccessibleDescription(longestReason);
+    const received = within(list).getByRole('option', { name: '접수됨' });
+    expect(received).toHaveAccessibleDescription('Return to Received is unavailable.');
+    for (const option of blocked.filter((option) => option !== resolved && option !== received)) {
+      expect(option).toHaveAccessibleDescription(sharedReason);
+      expect(option).not.toHaveTextContent(sharedReason);
+      expect(reason.compareDocumentPosition(option) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 
   it('emits the selected allowed status through the shared picker', async () => {
@@ -245,5 +300,22 @@ describe('ReporterStatusChangeBlock', () => {
 
     // 변경 예정 chip appears when staged (nextStatus !== voc.reporter_facing_status) and no gate
     expect(screen.getByText('변경 예정')).toBeInTheDocument();
+  });
+
+  it('keeps the status list within the height the viewport offers, so its last reason stays reachable', async () => {
+    render(
+      <ReporterStatusChangeBlock
+        voc={BASE_VOC}
+        nextStatus="reviewing"
+        onChangeStatus={vi.fn()}
+        draftDoc={null}
+        owner={OWNER}
+      />,
+    );
+    fireEvent.click(screen.getByRole('combobox'));
+    // jsdom has no layout: pin the cap on Radix's available height.
+    expect(await screen.findByRole('listbox')).toHaveClass(
+      'max-h-[min(24rem,var(--radix-select-content-available-height))]',
+    );
   });
 });

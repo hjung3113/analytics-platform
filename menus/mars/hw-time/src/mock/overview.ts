@@ -1,4 +1,4 @@
-import { equipmentWithType, moduleTypesOf, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
+import { applicableModulesFor, applicableMotionsFor, equipmentWithType, hasModuleMotion, moduleTypesOf, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
 /** Deterministic server-side synthetic averages and runs, never real equipment names or observations. */
 import { formatDateTime, isEquipmentId, normalizeSet, parseDateTime, type GlobalContext } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
@@ -44,10 +44,14 @@ function hierarchy(ids: readonly string[]): HwTimeModuleType[] {
   for (const equipmentId of ids) {
     for (const type of moduleTypesOf(equipmentId)) {
       if (types.has(type.id)) continue;
-      // The synthetic equipment of a given type all have the same complete membership.
       const modules = [...new Set(type.modules)];
       const motions = [...new Set(type.motions)];
-      types.set(type.id, { id: type.id, modules, motions, modulesByMotion: Object.fromEntries(motions.map(motion => [motion, modules])) });
+      types.set(type.id, {
+        id: type.id,
+        modules,
+        motions,
+        modulesByMotion: Object.fromEntries(motions.map(motion => [motion, applicableModulesFor(type, motion)])),
+      });
     }
   }
   return [...types.values()];
@@ -65,6 +69,7 @@ function validate(params: HwTimeMatrixParams & Partial<HwTimeRunParams>, drill: 
 
 /** Caption: LK demonstrates future Recipe-split HTM judgement (over and weaker under); other types remain Recipe-unsplit. */
 function runValues(equipmentId: string, params: HwTimeRunParams): number[] {
+  if (!hasModuleMotion(params.moduleType, params.drillModule, params.drillMotion)) return [];
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   const motionIndex = (type.motions as readonly string[]).indexOf(params.drillMotion);
   const moduleIndex = (type.modules as readonly string[]).indexOf(params.drillModule);
@@ -90,7 +95,7 @@ function runValues(equipmentId: string, params: HwTimeRunParams): number[] {
   });
 }
 
-function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
+export function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
   const values = ids.flatMap(id => runValues(id, params));
   const average = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
   return judge(params.moduleType, params.drillMotion, average);
@@ -102,7 +107,8 @@ function matrix(ids: string[], params: HwTimeMatrixParams): HwTimeMatrix {
     equipment: ids, modules: [...type.modules],
     motions: type.motions.map(id => ({ id, color: MOCK_MOTION_COLORS[id]! })),
     cells: ids.flatMap(equipmentId => type.modules.map(moduleId => {
-      const motions = Object.fromEntries(type.motions.map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
+      const motions = Object.fromEntries(applicableMotionsFor(type, moduleId)
+        .map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
       const values = Object.values(motions);
       const total = values.some(j => j.value === null) ? null : values.reduce((sum, j) => sum + j.value!, 0);
       return { equipmentId, moduleId, motions, module: rollUp(total, values) };
@@ -113,7 +119,7 @@ function matrix(ids: string[], params: HwTimeMatrixParams): HwTimeMatrix {
 
 function motionStats(ids: string[], params: HwTimeMotionParams): HwTimeMotionStats {
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
-  return { rows: ids.length ? type.motions.map(motion => ({ motion, judgement: motionAverage(ids, { ...params, drillMotion: motion }) })) : [] };
+  return { rows: ids.length ? applicableMotionsFor(type, params.drillModule).map(motion => ({ motion, judgement: motionAverage(ids, { ...params, drillMotion: motion }) })) : [] };
 }
 
 /** Daily means come from all observations, never the biased outlier-preserving scatter sample. */
@@ -141,11 +147,13 @@ function dailyMeans(points: readonly HwTimeRunObservation[], params: HwTimeRunPa
 }
 
 function runPopulation(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext): HwTimeRunObservation[] {
+  if (!hasModuleMotion(params.moduleType, params.drillModule, params.drillMotion)) return [];
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   const from = parseDateTime(context.from!, 'from').getTime();
   const span = parseDateTime(context.to!, 'to').getTime() - from;
+  const observed = applicableMotionsFor(type, params.drillModule);
   const source: HwTimeRunObservation[] = ids.flatMap(equipmentId => {
-    const vectors = type.motions.map(motion => ({ motion, values: runValues(equipmentId, { ...params, drillMotion: motion }) }));
+    const vectors = observed.map(motion => ({ motion, values: runValues(equipmentId, { ...params, drillMotion: motion }) }));
     return Array.from({ length: RUNS_PER_EQUIPMENT }, (_, run) => {
       const motions = Object.fromEntries(vectors.map(({ motion, values }) => [motion, judge(params.moduleType, motion, values[run]!)]));
       const judgement = motions[params.drillMotion]!;

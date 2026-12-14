@@ -1,6 +1,6 @@
 import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '../../messages';
 import { useEffect, useId, useLayoutEffect, useState } from 'react';
-import type { ActionResult, FieldError, Text } from '@ap/contracts';
+import type { ActionOutcome, ActionResult, FieldError, Text } from '@ap/contracts';
 import { useI18n, useMenuAction, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
 import { DetailDrawer } from '@ap/components';
 import { Button, Callout, FieldLabel, FormField, Input, RadioGroup, RadioGroupItem, Textarea, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
@@ -20,7 +20,18 @@ import {
 const sameInput = (value: unknown, initial: unknown) => JSON.stringify(value) === JSON.stringify(initial);
 const CONTENT_FIELDS = ['typeCode', 'title', 'observation', 'expected', 'analysisOpinion', 'improvement', 'changeNote'] as const;
 type Banner = { kind: 'conflict' } | { kind: 'failed'; text: Text; retry?: () => void };
-const failureText = (outcome: string) => (outcome === 'unknown' ? itemMessages.checkSave : outcome === 'forbidden' ? catalogMessages.forbidden : catalogMessages.couldNotSaveRetry);
+function failureText(outcome: ActionOutcome): Text {
+  switch (outcome) {
+    case 'unknown': return itemMessages.checkSave;
+    case 'forbidden': return catalogMessages.forbidden;
+    case 'not_found': return itemMessages.itemNotFound;
+    case 'ok':
+    case 'invalid':
+    case 'conflict':
+    case 'error':
+      return catalogMessages.couldNotSaveRetry;
+  }
+}
 
 export type ItemWriteTarget =
   | { mode: 'create'; ownerModelId: string }

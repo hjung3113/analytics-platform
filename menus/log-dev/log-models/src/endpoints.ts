@@ -113,6 +113,7 @@ for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineA
 export const validationIssueAttachFiles = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.validationIssueAttachFiles', menuId: 'log-models', permission: ISSUE_CONTRIBUTE, requiresScope: false,
   concurrency: 'none', inputKeys: keys(['issueId', 'attachmentIds']), invalidates: issueReads,
+  invalidatesOnRefusal: { outcomes: ['not_found'] },
 });
 export const validationIssueDeleteFile = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.validationIssueDeleteFile', menuId: 'log-models', permission: 'console:access', requiresScope: false,

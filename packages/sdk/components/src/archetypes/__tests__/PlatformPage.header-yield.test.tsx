@@ -367,6 +367,28 @@ describe('page header yield order (#303)', () => {
     expect(header.contains(more)).toBe(true);
   });
 
+  it.each([
+    { slot: 'empty', showChip: false },
+    { slot: 'populated', showChip: true },
+  ])('sets up the Scope chip reservation when the title lead is $slot (#4037)', async ({ showChip }) => {
+    headerWidths();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    function ScopeChip() {
+      return showChip ? <button type="button">MEM · 메모리</button> : null;
+    }
+    const view = render(<PlatformPageTitleLead.Provider value={<ScopeChip />}>
+      {page(vi.fn())}
+    </PlatformPageTitleLead.Provider>);
+    await screen.findByText('page body');
+
+    const left = view.container.querySelector('header')!.firstElementChild as HTMLElement;
+    const lead = left.querySelector('[data-title-lead]')!;
+    expect(lead.hasChildNodes()).toBe(showChip);
+    // jsdom does not apply the generated Tailwind styles. The browser spec checks the resulting width.
+    expect(left.style.getPropertyValue('--header-left-min')).toBe('calc(7rem + 1.5rem + 1.5rem + var(--header-lead-reserve))');
+    expect(left).toHaveClass('[--header-lead-reserve:0rem]', 'has-[>[data-title-lead]:not(:empty)]:[--header-lead-reserve:4.375rem]');
+  });
+
   it('yields description to fit the title lead without hiding trust badges (#3764, #4036)', async () => {
     const widths = headerWidths();
     const constrainedWidth = 1150; // Above every fixed threshold.

@@ -59,20 +59,21 @@ import {
   evaluateScopeTarget,
 } from './PermissionScopeTargetFields';
 import { permissionCardExitAction } from './permission-card-actions';
-import { PERMISSION_REQUEST_FLOW_COPY, PERMISSION_REQUESTS_PAGE_COPY } from '../lib/copy/permission-requests';
+import { PERMISSION_REQUEST_FLOW_COPY, PERMISSION_REQUESTS_PAGE_TEXT, REQUEST_ACCESS_DIALOG_TEXT } from '../lib/copy/permission-requests';
 import { getCapabilityDisplayLabel } from '../lib/copy/capabilities';
-import { GLOSSARY } from '../lib/copy/glossary';
+import { GRANT_DATE_MESSAGES } from '../lib/copy/permission-grants';
 import {
-  PERMISSION_SCOPE_COPY,
+  GRANT_SCOPE_TEXT,
   type PermissionScopeTargetKind,
   formatPermissionScopeTarget,
+  scopeTargetLabelOf,
 } from '../lib/copy/permission-scope';
 import { HostLink, useFollowHostHref, useHostPermissionLinks, useHostSeam, type HostSeam } from '../lib/host/host-seam';
 import { HostHrefLink } from './HostHrefLink';
 import { useManagedSystemNames } from '../lib/cross-system/useManagedSystemNames';
 import { permissionCheckQueryKey } from '../lib/cross-system/usePermissionCheckBridge';
 import { draftRecord, draftString, useFormDraftAcrossExpiry } from '../lib/session-draft/useFormDraftAcrossExpiry';
-import { permissionRequestStatusLabel } from '../lib/copy/enum-labels';
+import { permissionRequestStatusText } from '../lib/copy/enum-labels';
 
 /** A blocked Site or 공정 (ADR-0154 decision 6). A Site target lets the user pick the scope kind. */
 export type RequestAccessScopeTarget =
@@ -115,7 +116,6 @@ const SCOPE_CAPABILITY = 'scope.read';
 interface PermissionRequestSubmission {
   body: CreatePermissionRequestBody;
   idempotencyKey: string;
-  scopeTargetLabel: string | null;
 }
 
 /** The user's own requests (내 활동 › 권한 요청); the duplicate message points there. */
@@ -197,7 +197,7 @@ function RequestAccessLink({ capability, managedSystemId, pending, requestEligib
     approvedPartial: progress === 'approved-partial',
   }, { lang, kind: 'link', container });
   const { href } = request;
-  const missing = { permission: getCapabilityDisplayLabel(capability), ...(system ? { system } : {}) };
+  const missing = { permission: getCapabilityDisplayLabel(capability, [], lang), ...(system ? { system } : {}) };
   const follow = useFollowHostHref();
   const followLink = () => { if (href && !follow(href)) window.location.assign(href); };
   let action: ReactNode = null;
@@ -246,6 +246,9 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { canLink, lang = 'ko' } = useHostSeam();
   const copy = PERMISSION_REQUEST_FLOW_COPY[lang];
+  const dialogCopy = REQUEST_ACCESS_DIALOG_TEXT[lang];
+  const pageCopy = PERMISSION_REQUESTS_PAGE_TEXT[lang];
+  const scopeCopy = GRANT_SCOPE_TEXT[lang];
   const tracksEligibility = props.requestEligibility !== undefined;
   const holdId = useId();
   const holdReason = {
@@ -273,7 +276,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
   const scopeRoom = exactTarget ? initialScopeRoom : draftScopeRoom;
   const scopeTargetLabel =
     scopeTarget && scopeKind !== ''
-      ? formatPermissionScopeTarget(scopeKind, scopeTarget.site, scopeRoom)
+      ? formatPermissionScopeTarget(scopeKind, scopeTarget.site, scopeRoom, lang)
       : null;
   const [submitted, setSubmitted] = useState<{
     id: string;
@@ -281,8 +284,9 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
     createdAt: string;
     reason: string;
     expiration?: string;
-    scopeTargetLabel: string | null;
+    scope: Parameters<typeof scopeTargetLabelOf>[0];
   } | null>(null);
+  const submittedScopeLabel = submitted ? scopeTargetLabelOf(submitted.scope, lang) : null;
   // Bumping `attempt` rotates the memoized Idempotency-Key, which we do
   // only after a successful submit (a new logical intent). Concurrent
   // clicks / TanStack Query retries within one intent share the same key.
@@ -365,8 +369,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
           }),
         });
 
-  // The submitted body and its labels travel as mutation variables: a field edited while the POST is in flight
-  // must change neither the request nor the completion step that names it.
+  // The submitted body travels as a mutation variable so edits during the POST cannot change the receipt.
   const mutation = useMutation<CreatePermissionRequestSuccess, unknown, PermissionRequestSubmission>({
     // Disable React Query's silent retries on this mutation — server-side
     // idempotency reconciliation is the only retry path we honor, and the
@@ -388,7 +391,11 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
           ...(submission.body.requested_expiration
             ? { expiration: submission.body.requested_expiration }
             : {}),
-          scopeTargetLabel: submission.scopeTargetLabel,
+          scope: {
+            scope_kind: submission.body.requested_scope_kind,
+            scope_site: submission.body.requested_scope_site,
+            scope_room: submission.body.requested_scope_room,
+          },
         });
       };
       if (!card || tracksEligibility) showReceipt();
@@ -411,8 +418,8 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
         const duplicate = err.envelope.code === 'conflict.permission_request_duplicate';
         setConflict({
           message: duplicate
-            ? PERMISSION_REQUESTS_PAGE_COPY.duplicateInReview
-            : mapUnknownError(err).message,
+            ? pageCopy.duplicateInReview
+            : mapUnknownError(err, { lang }).message,
           duplicate,
         });
         await Promise.all([
@@ -422,10 +429,10 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
         return;
       }
       if (err instanceof ApiError) {
-        setErrorMessage(mapUnknownError(err).message);
+        setErrorMessage(mapUnknownError(err, { lang }).message);
         return;
       }
-      setErrorMessage(mapUnknownError(err).message);
+      setErrorMessage(mapUnknownError(err, { lang }).message);
     },
   });
   useLayoutEffect(() => {
@@ -443,6 +450,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
         scopeCandidates,
         { kind: scopeKind, site: scopeTarget.site, room: scopeKind === 'site_room' ? scopeRoom : '' },
         'request',
+        { copy: scopeCopy },
       );
     }
   }
@@ -477,7 +485,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
   let scopeFields: ReactNode = null;
   if (inlineScopeReadStatus) {
     scopeFields = (
-      <PermissionScopeCandidatesStatus id={scopeStatusId} candidates={scopeCandidates} />
+      <PermissionScopeCandidatesStatus id={scopeStatusId} candidates={scopeCandidates} copy={scopeCopy} />
     );
   } else if (scopeTarget && !exactTarget && scopeKind === 'site_room') {
     scopeFields = (
@@ -497,7 +505,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
 
   const dialog = (
       <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : closeDialog())}>
-        <DialogContent data-testid="permission-request-dialog" onCloseAutoFocus={event => {
+        <DialogContent data-testid="permission-request-dialog" closeLabel={dialogCopy.close} onCloseAutoFocus={event => {
           if (!card || (!submitted && holdReason === undefined)) return;
           const current = cardHost.current?.querySelector('[data-request-status]')
             ?? (tracksEligibility ? cardHost.current : null);
@@ -512,24 +520,24 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
           {submitted ? (
             <>
               <DialogHeader>
-                <DialogTitle>권한 요청 완료</DialogTitle>
-                <DialogDescription>요청이 접수되어 관리자 검토를 기다립니다.</DialogDescription>
+                <DialogTitle>{dialogCopy.submittedTitle}</DialogTitle>
+                <DialogDescription>{dialogCopy.submittedDescription}</DialogDescription>
               </DialogHeader>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
-                <dt className="text-text-muted">요청 ID</dt>
+                <dt className="text-text-muted">{dialogCopy.requestId}</dt>
                 <dd className="font-mono text-text-primary" data-testid="permission-request-id">
                   {submitted.id}
                 </dd>
-                {submitted.scopeTargetLabel !== null ? (
+                {submittedScopeLabel !== null ? (
                   <>
-                    <dt className="text-text-muted">{PERMISSION_SCOPE_COPY.target}</dt>
-                    <dd className="text-text-primary">{submitted.scopeTargetLabel}</dd>
+                    <dt className="text-text-muted">{scopeCopy.target}</dt>
+                    <dd className="text-text-primary">{submittedScopeLabel}</dd>
                   </>
                 ) : (
                   <>
-                    <dt className="text-text-muted">권한</dt>
-                    <dd className="text-text-primary">{getCapabilityDisplayLabel(capability)}</dd>
-                    <dt className="text-text-muted">시스템</dt>
+                    <dt className="text-text-muted">{dialogCopy.permission}</dt>
+                    <dd className="text-text-primary">{getCapabilityDisplayLabel(capability, [], lang)}</dd>
+                    <dt className="text-text-muted">{dialogCopy.system}</dt>
                     <dd
                       className={
                         props.managedSystemId && !managedSystemName
@@ -538,22 +546,22 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                       }
                     >
                       {props.managedSystemId === undefined
-                        ? '전체'
+                        ? dialogCopy.all
                         : (managedSystemName ?? props.managedSystemId)}
                     </dd>
                   </>
                 )}
-                <dt className="text-text-muted">사유</dt>
+                <dt className="text-text-muted">{dialogCopy.reason}</dt>
                 <dd className="text-text-primary">{submitted.reason}</dd>
-                <dt className="text-text-muted">상태</dt>
+                <dt className="text-text-muted">{dialogCopy.status}</dt>
                 <dd className="text-text-primary">
-                  {permissionRequestStatusLabel[submitted.status]}
+                  {permissionRequestStatusText[submitted.status][lang]}
                 </dd>
-                <dt className="text-text-muted">요청일</dt>
+                <dt className="text-text-muted">{dialogCopy.requestedAt}</dt>
                 <dd className="text-text-primary"><FeatureTimestamp at={submitted.createdAt} notation="summary" /></dd>
                 {submitted.expiration ? (
                   <>
-                    <dt className="text-text-muted">만료일</dt>
+                    <dt className="text-text-muted">{dialogCopy.expiration}</dt>
                     <dd className="text-text-primary">{submitted.expiration}</dd>
                   </>
                 ) : null}
@@ -576,20 +584,20 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                     setScopeRoom(initialScopeRoom);
                   }}
                 >
-                  다른 권한 요청
+                  {dialogCopy.requestAnother}
                 </Button>
                 <Button ref={receiptConfirm} type="button" onClick={closeDialog}>
-                  확인
+                  {dialogCopy.confirm}
                 </Button>
               </DialogFooter>
             </>
           ) : (
             <>
               <DialogHeader>
-                <DialogTitle>권한 요청</DialogTitle>
+                <DialogTitle>{dialogCopy.dialogTitle}</DialogTitle>
                 {/* eslint-disable-next-line shadcn/no-restyle -- the multi-clause permission instruction wraps at natural phrase boundaries */}
                 <DialogDescription className="text-pretty">
-                  권한을 확인하고, 필요한 최소 범위의 사유를 입력하세요.
+                  {dialogCopy.dialogDescription}
                 </DialogDescription>
               </DialogHeader>
               <form
@@ -603,7 +611,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                   if (submitHeld || mutation.isPending) return;
                   if (scopeReadState && scopeReadState.kind !== 'ready') return;
                   if (scopeTarget && scopeKind === '') {
-                    setErrorMessage(PERMISSION_SCOPE_COPY.kindMissing);
+                    setErrorMessage(scopeCopy.kindMissing);
                     return;
                   }
                   if (scopeTargetState && scopeTargetState.kind !== 'ready') {
@@ -613,11 +621,11 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                     return;
                   }
                   if (scopeTarget && scopeKind === 'site_room' && scopeRoom === '') {
-                    setErrorMessage(PERMISSION_SCOPE_COPY.roomMissing);
+                    setErrorMessage(scopeCopy.roomMissing);
                     return;
                   }
                   if (!reason.trim()) {
-                    setErrorMessage('사유는 필수입니다.');
+                    setErrorMessage(dialogCopy.reasonMissing);
                     return;
                   }
                   setErrorMessage(null);
@@ -640,19 +648,18 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                       return_route_intent: props.returnRouteIntent,
                     },
                     idempotencyKey,
-                    scopeTargetLabel,
                   });
                 }}
               >
                 {scopeTarget ? (
                   <>
                     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 rounded-md border border-border-subtle bg-surface-card p-3 text-sm">
-                      <dt className="text-text-muted">{PERMISSION_SCOPE_COPY.target}</dt>
+                      <dt className="text-text-muted">{scopeCopy.target}</dt>
                       <dd className="text-text-primary">{exactTarget ? scopeTargetLabel : `Site ${scopeTarget.site}`}</dd>
                     </dl>
                     {!exactTarget && <div className="space-y-1">
                       <Label htmlFor="permission-request-scope-kind">
-                        {PERMISSION_SCOPE_COPY.kind}
+                        {scopeCopy.kind}
                       </Label>
                       <Select
                         value={scopeKind}
@@ -664,15 +671,15 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                       >
                         <SelectTrigger
                           id="permission-request-scope-kind"
-                          aria-label={PERMISSION_SCOPE_COPY.kind}
+                          aria-label={scopeCopy.kind}
                         >
-                          <SelectValue placeholder={PERMISSION_SCOPE_COPY.kindPlaceholder} />
+                          <SelectValue placeholder={scopeCopy.kindPlaceholder} />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
-                            <SelectItem value="site">{PERMISSION_SCOPE_COPY.kindSite}</SelectItem>
+                            <SelectItem value="site">{scopeCopy.kindSite}</SelectItem>
                             <SelectItem value="site_room">
-                              {PERMISSION_SCOPE_COPY.kindSiteRoom}
+                              {scopeCopy.kindSiteRoom}
                             </SelectItem>
                           </SelectGroup>
                         </SelectContent>
@@ -682,11 +689,11 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                   </>
                 ) : (
                   <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 rounded-md border border-border-subtle bg-surface-card p-3 text-sm">
-                    <dt className="text-text-muted">권한</dt>
+                    <dt className="text-text-muted">{dialogCopy.permission}</dt>
                     <dd className="text-text-primary">
-                      {getCapabilityDisplayLabel(capability)}
+                      {getCapabilityDisplayLabel(capability, [], lang)}
                     </dd>
-                    <dt className="text-text-muted">시스템</dt>
+                    <dt className="text-text-muted">{dialogCopy.system}</dt>
                     <dd
                       className={
                         props.managedSystemId && !managedSystemName
@@ -695,13 +702,13 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                       }
                     >
                       {props.managedSystemId === undefined
-                        ? '전체'
+                        ? dialogCopy.all
                         : (managedSystemName ?? props.managedSystemId)}
                     </dd>
                   </dl>
                 )}
                 <div className="space-y-1">
-                  <Label htmlFor="permission-request-reason">사유 · 필수</Label>
+                  <Label htmlFor="permission-request-reason">{dialogCopy.reasonRequiredLabel}</Label>
                   <Textarea
                     id="permission-request-reason"
                     maxLength={2000}
@@ -711,10 +718,12 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="permission-request-expiration">만료일 · 선택</Label>
+                  <Label htmlFor="permission-request-expiration">{dialogCopy.expirationOptionalLabel}</Label>
                   <DatePicker
+                    locale={lang}
+                    messages={GRANT_DATE_MESSAGES[lang]}
                     id="permission-request-expiration"
-                    aria-label="만료일 · 선택"
+                    aria-label={dialogCopy.expirationOptionalLabel}
                     value={expiration}
                     onChange={(value) => setExpiration(value ?? '')}
                     data-testid="permission-request-expiration"
@@ -731,7 +740,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                             to={REQUEST_STATUS_ROUTE}
                             onClick={() => setOpen(false)}
                           >
-                            {PERMISSION_REQUESTS_PAGE_COPY.duplicateStatusLink}
+                            {pageCopy.duplicateStatusLink}
                           </HostLink>
                         ) : undefined
                       }
@@ -748,7 +757,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                 {submitHoldNotice}
                 <DialogFooter>
                   <Button type="button" variant="secondary" onClick={closeDialog}>
-                    {GLOSSARY.cancel}
+                    {dialogCopy.cancel}
                   </Button>
                   <Button
                     type="submit"
@@ -757,7 +766,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                     aria-describedby={submitHoldDescription}
                     className="aria-disabled:opacity-50"
                   >
-                    요청 제출
+                    {dialogCopy.submit}
                   </Button>
                 </DialogFooter>
               </form>
@@ -795,7 +804,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
       lang,
       requestStatus: hasPending ? 'pending' : 'none',
       ...(hasPending ? { description: copy.pendingExplanation } : {}),
-      missing: { permission: getCapabilityDisplayLabel(capability), ...(managedSystemName ? { system: managedSystemName } : {}) },
+      missing: { permission: getCapabilityDisplayLabel(capability, [], lang), ...(managedSystemName ? { system: managedSystemName } : {}) },
       requestAction,
       exitAction: permissionCardExitAction(permissionHomeHref, lang),
     };
@@ -806,7 +815,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
         props.renderTrigger(openDialog, panel)
       ) : (
         <Button variant="primary" size="md" onClick={() => setOpen(true)}>
-          권한 요청
+          {copy.request}
         </Button>
       )}
       {dialog}

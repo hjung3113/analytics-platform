@@ -13,8 +13,9 @@ import { errorMapper, mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { fetchPermissionGrants, revokePermission } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
-import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
-import { useHostNotice } from '../../../lib/host/host-seam';
+import { PERMISSION_BATCH_REVOKE_COPY } from '../../../lib/copy/admin-permissions';
+import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
+import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
 import type { PermissionGrantAdminItem, RevokePermissionResult } from '@ap/feature-shared';
 import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 
@@ -99,6 +100,8 @@ export function useRevokePermission(
 ): UseMutationResult<RevokePermissionResult, ApiError, RevokePermissionArgs, object> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
+  const lang = useHostLang();
+  const copy = PERMISSION_GRANTS_COPY[lang];
 
   return useMutation({
     mutationFn: ({ kind, id, reason, idempotencyKey, beforeSend, signal }: RevokePermissionArgs) =>
@@ -115,8 +118,8 @@ export function useRevokePermission(
         tone: 'success',
         message:
           args.kind === 'grants'
-            ? ADMIN_PERMISSIONS_COPY.revokeSuccess
-            : ADMIN_PERMISSIONS_COPY.liftSuccess,
+            ? copy.revokeSuccess
+            : copy.liftSuccess,
       });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }),
@@ -129,7 +132,7 @@ export function useRevokePermission(
       if (error instanceof CancelledError || args.signal?.aborted) return;
       if (!isCurrentAdminData(queryClient, boundary)) return;
       adminWriteDenied(queryClient, args.kind === 'grants' ? permissionGrantsListKey : permissionDeniesListKey, error);
-      if (feedback === 'toast') notify({ tone: 'error', message: errorMapper(error.envelope).message });
+      if (feedback === 'toast') notify({ tone: 'error', message: errorMapper(error.envelope, { lang }).message });
       if (error.code === 'conflict.permission_not_active' || error.code === 'not_found.record') {
         if (args.kind === 'grants') {
           dropReturnedGrant(queryClient, args.id);
@@ -155,7 +158,8 @@ type BatchRevokeRequest = {
 export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, reasonMaxLength: number) {
   const client = useQueryClient();
   const revoke = useRevokePermission(onGrantRevoked, { feedback: 'inline' });
-  const copy = ADMIN_PERMISSIONS_COPY.batchRevoke;
+  const lang = useHostLang();
+  const copy = PERMISSION_BATCH_REVOKE_COPY[lang];
 
   function canSend(id: string): string | null {
     if (!canReadAdminLists(client)) return copy.denied;
@@ -194,7 +198,7 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
       if (error instanceof RevokeSendRefused) {
         return error.refusal === 'gone' ? { kind: 'gone' } as const : blocked(error.refusal);
       }
-      const message = mapUnknownError(error).message;
+      const message = mapUnknownError(error, { lang }).message;
       if (!sent) return blocked(message);
       if (isRateLimited(error)) {
         if (!canWrite()) return blocked(copy.denied);

@@ -29,10 +29,27 @@ export function EventConceptProposer({ modelId, identity, rows, reload, open, on
     if (conceptId === 'new' && !label.trim()) { setErrors({ label: specMessages.nameTheNewConcept }); return; }
     try {
       const result = await actions.propose({ modelId, targetKind: 'event', target: targetBodyOf('event', identity), ...(conceptId === 'new' ? { canonicalLabel: label.trim() } : { conceptId }), relationKind: relation });
-      if (result.outcome === 'ok') { setMessage(specMessages.proposalAdded); setErrors({}); onClose(); setLabel(''); reload(); }
-      else if (result.outcome === 'conflict') setConflict(true);
-      else if (result.outcome === 'invalid') { setErrors(conceptFieldErrors(result.fieldErrors)); }
-      else setErrors({ form: result.outcome === 'forbidden' ? specMessages.specWriteDenied : specMessages.proposalWriteFailed });
+      switch (result.outcome) {
+        case 'ok':
+          setMessage(specMessages.proposalAdded); setErrors({}); onClose(); setLabel(''); reload();
+          break;
+        case 'conflict':
+          setConflict(true);
+          break;
+        case 'invalid':
+          setErrors(conceptFieldErrors(result.fieldErrors));
+          break;
+        case 'forbidden':
+          setErrors({ form: specMessages.specWriteDenied });
+          break;
+        case 'not_found':
+          setErrors({ form: specMessages.notFound });
+          break;
+        case 'error':
+        case 'unknown':
+          setErrors({ form: specMessages.proposalWriteFailed });
+          break;
+      }
     } catch { setErrors({ form: specMessages.proposalResultUnknown }); }
   }
   return <div className="grid gap-2">

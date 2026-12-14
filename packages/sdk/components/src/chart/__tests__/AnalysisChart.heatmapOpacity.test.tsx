@@ -1081,6 +1081,61 @@ it('keeps the legend accessible while hiding labels that would overlap at a narr
   expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
 });
 
+it.each([
+  { width: 168, placement: 'hidden', outerVisible: false },
+  { width: 176, placement: 'shifted', outerVisible: false },
+  { width: 224, placement: 'shifted', outerVisible: false },
+  { width: 320, placement: 'centered', outerVisible: true },
+])('keeps only threshold cuts eligible to shift at $width px ($placement)', async ({ width, placement, outerVisible }) => {
+  const textWidth = 28;
+  const endpointWidth = 18;
+  const minimumGap = 8;
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.textContent === '-16 s' || this.textContent === '16 s' ? endpointWidth : textWidth;
+  });
+  mount({
+    kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 0 }],
+    scale: { type: 'diverging', domain: [-16, 16], pivot: 0, pivotLabel: 'Baseline' },
+  });
+  await screen.findByRole('img');
+  const legend = screen.getByRole('group', { name: /-16 s.*-4 s.*4 s.*16 s.*Baseline/ });
+  for (const name of ['-16 s', '16 s', 'Baseline']) expect(within(legend).getByText(name)).toBeVisible();
+  for (const name of ['-12 s', '12 s']) {
+    const label = within(legend).getByText(name).parentElement!;
+    expect(label.style.transform).toBe('');
+    if (outerVisible) expect(label).toBeVisible();
+    else expect(label).toHaveClass('invisible');
+  }
+  const baselineLeft = width / 2 - textWidth / 2;
+  const baselineRight = baselineLeft + textWidth;
+  for (const { name, cut, side } of [
+    { name: '-4 s', cut: width * 3 / 8, side: 'left' },
+    { name: '4 s', cut: width * 5 / 8, side: 'right' },
+  ]) {
+    const label = within(legend).getByText(name).parentElement!;
+    if (placement === 'hidden') {
+      expect(label).toHaveClass('invisible');
+      continue;
+    }
+    expect(label).not.toHaveClass('invisible');
+    const shift = Number(label.style.transform.match(/^translateX\((.+)px\)$/)?.[1] ?? 0);
+    const left = cut + shift - textWidth / 2;
+    const right = left + textWidth;
+    if (placement === 'shifted') expect(Math.abs(shift)).toBeGreaterThan(0);
+    else expect(shift).toBe(0);
+    expect(left).toBeLessThanOrEqual(cut);
+    expect(right).toBeGreaterThanOrEqual(cut);
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(width);
+    const baselineGap = side === 'left' ? baselineLeft - right : left - baselineRight;
+    if (placement === 'shifted') expect(baselineGap).toBe(minimumGap);
+    else expect(baselineGap).toBeGreaterThanOrEqual(minimumGap);
+    const neighborRight = outerVisible ? width / 8 + textWidth / 2 : endpointWidth;
+    expect(side === 'left' ? left - neighborRight : width - neighborRight - right).toBeGreaterThanOrEqual(minimumGap);
+  }
+});
+
 it.each([100, 600])('draws selection last over all cell borders in a %spx-wide plot', async width => {
   mount({
     kind: 'heatmap', xLabels: ['A', 'B', 'C', ...Array.from({ length: 17 }, (_, i) => `M${i}`)], yLabels: ['SYN'],

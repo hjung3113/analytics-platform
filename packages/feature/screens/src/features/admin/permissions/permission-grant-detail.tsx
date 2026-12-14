@@ -3,12 +3,9 @@ import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionT
 import * as React from 'react';
 import type { ReactNode } from 'react';
 
-import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
-import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
-import { UNDECLARED_CAPABILITY_LABEL, getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
-import { GLOSSARY } from '../../../lib/copy/glossary';
-import { SCOPE_SELECTOR_COPY } from '../../../lib/copy/managed-system-scope';
-import { PERMISSION_SCOPE_COPY } from '../../../lib/copy/permission-scope';
+import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
+import { useHostSeam } from '../../../lib/host/host-seam';
+import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { formatDateOnly } from '../../../lib/format/datetime';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
@@ -27,17 +24,19 @@ function resolveDetailActorLabel(
     actorNames,
     directoryActorsById,
     directoryState,
+    unavailableText,
   }: {
     actorNames: Record<string, string>;
     directoryActorsById: Record<string, WorkspaceActor>;
     directoryState: ActorDirectoryState;
+    unavailableText: string;
   },
 ): string {
   switch (directoryState) {
     case 'failed':
-      return personFallbackLabel({ id });
+      return personFallbackLabel({ id, unavailableText });
     case 'pending':
-      return personFallbackLabel({ id, displayName: actorNames[id], pending: true });
+      return personFallbackLabel({ id, displayName: actorNames[id], pending: true, unavailableText });
     case 'ready': {
       const actor = directoryActorsById[id];
       const carriedName = personFallbackLabel({
@@ -49,10 +48,13 @@ function resolveDetailActorLabel(
         id,
         displayName: carriedName || actor?.display_name,
         email: actor?.email,
+        unavailableText,
       });
     }
   }
 }
+
+type GrantCopy = typeof PERMISSION_GRANTS_COPY[keyof typeof PERMISSION_GRANTS_COPY];
 
 export function PermissionGrantDetail({
   permission,
@@ -78,6 +80,8 @@ export function PermissionGrantDetail({
   /** Absent = the standalone panel. Present = the host draws the parts (its own header, close and fullscreen). */
   renderDetail?: (parts: ClosableDetailParts) => ReactNode;
 }) {
+  const { lang = 'ko' } = useHostSeam();
+  const copy = PERMISSION_GRANTS_COPY[lang];
   const { kind, item } = permission;
   // Passive cache observer: the parent console owns the workspace-actors fetch, so opening or reopening detail adds no request.
   const workspaceActors = useWorkspaceActors({ enabled: false });
@@ -90,6 +94,7 @@ export function PermissionGrantDetail({
     actorNames,
     directoryActorsById,
     directoryState,
+    unavailableText: copy.personNameUnavailable,
   });
   const targetLoginId =
     directoryState === 'ready'
@@ -98,11 +103,11 @@ export function PermissionGrantDetail({
   const targetSecondaryLoginId =
     targetLoginId && targetLoginId !== actorName ? targetLoginId : undefined;
   const systemName = item.managed_system_id ? managedSystemNames[item.managed_system_id] : undefined;
-  const systemScope = systemName === undefined ? GLOSSARY.managedSystem : `${GLOSSARY.managedSystem} ${systemName}`;
+  const systemScope = systemName === undefined ? copy.managedSystem : `${copy.managedSystem} ${systemName}`;
   const revokeScope = scopeTarget ?? (item.managed_system_id
     ? systemScope
-    : ADMIN_PERMISSIONS_COPY.revokeScopeAll);
-  const revokeImpact = ADMIN_PERMISSIONS_COPY.revokeImpact(
+    : copy.revokeScopeAll);
+  const revokeImpact = copy.revokeImpact(
     actorName,
     revokeScope,
     permissionName,
@@ -112,10 +117,10 @@ export function PermissionGrantDetail({
     <div className="flex flex-col gap-5">
       <section className="flex flex-col gap-2">
         <PanelSectionTitle>
-          {kind === 'grants' ? ADMIN_PERMISSIONS_COPY.grantInfo : ADMIN_PERMISSIONS_COPY.denyInfo}
+          {kind === 'grants' ? copy.grantInfo : copy.denyInfo}
         </PanelSectionTitle>
         <FieldList>
-          <FieldRow label={ADMIN_PERMISSIONS_COPY.target} inset="none">
+          <FieldRow label={copy.target} inset="none">
             <span className="flex flex-col gap-0.5">
               <span>{actorName}</span>
               {targetSecondaryLoginId ? (
@@ -123,31 +128,32 @@ export function PermissionGrantDetail({
               ) : null}
             </span>
           </FieldRow>
-          <FieldRow label={ADMIN_PERMISSIONS_COPY.permission} inset="none">
+          <FieldRow label={copy.permission} inset="none">
             <span className="flex flex-col gap-0.5">
               {isDeclaredCapabilityId(item.capability) ? (
                 <DeclaredCapabilityName id={item.capability} />
               ) : (
-                <span>{getCapabilityDisplayLabel(item.capability)}</span>
+                <span>{getCapabilityDisplayLabel(item.capability, [], lang)}</span>
               )}
               <span className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs text-text-muted">{item.capability}</span>
-                {item.in_declarations === false ? <OutlineBadge>{UNDECLARED_CAPABILITY_LABEL}</OutlineBadge> : null}
+                {item.in_declarations === false ? <OutlineBadge>{copy.undeclared}</OutlineBadge> : null}
               </span>
             </span>
           </FieldRow>
-          <FieldRow label={ADMIN_PERMISSIONS_COPY.scope} inset="none">
+          <FieldRow label={copy.scope} inset="none">
             {kind === 'grants' && scopeTarget !== null ? (
               <span className="flex flex-wrap items-center gap-2">
                 <span>{scopeTarget}</span>
                 {item.in_catalog === false ? (
-                  <OutlineBadge>{PERMISSION_SCOPE_COPY.notInCatalog}</OutlineBadge>
+                  <OutlineBadge>{copy.notInCatalog}</OutlineBadge>
                 ) : null}
               </span>
             ) : (
               <PermissionScope
                 id={item.managed_system_id}
                 name={systemName}
+                copy={copy}
               />
             )}
           </FieldRow>
@@ -157,6 +163,7 @@ export function PermissionGrantDetail({
               actorNames={actorNames}
               directoryActorsById={directoryActorsById}
               directoryState={directoryState}
+              copy={copy}
             />
           ) : (
             <DenyFields
@@ -164,16 +171,17 @@ export function PermissionGrantDetail({
               actorNames={actorNames}
               directoryActorsById={directoryActorsById}
               directoryState={directoryState}
+              copy={copy}
             />
           )}
-          <FieldRow label={ADMIN_PERMISSIONS_COPY.id} inset="none">
+          <FieldRow label={copy.id} inset="none">
             <span className="font-mono text-xs text-text-muted">{shortId(item.id)}</span>
           </FieldRow>
         </FieldList>
       </section>
       {kind === 'grants' && onGrantReadFollowUp ? (
         <Button type="button" variant="secondary" onClick={onGrantReadFollowUp}>
-          {ADMIN_PERMISSIONS_COPY.directGrant.grantReadFollowUp}
+          {copy.directGrant.grantReadFollowUp}
         </Button>
       ) : null}
       <PermissionGrantActionForm
@@ -188,7 +196,7 @@ export function PermissionGrantDetail({
     </div>
   );
   const heading =
-    kind === 'grants' ? ADMIN_PERMISSIONS_COPY.activeTitle : ADMIN_PERMISSIONS_COPY.deniesTab;
+    kind === 'grants' ? copy.activeTitle : copy.deniesTab;
   const title = `${actorName} · ${permissionName}`;
 
   if (renderDetail) {
@@ -208,15 +216,15 @@ export function PermissionGrantDetail({
           </p>
         </div>
         <div className="flex items-center gap-1">
-          <DetailPanelFullscreenToggle />
+          <DetailPanelFullscreenToggle expandLabel={copy.expandPanel} collapseLabel={copy.collapsePanel} />
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={onClose}
-            aria-label={ADMIN_PERMISSIONS_COPY.closePanel}
+            aria-label={copy.closePanel}
           >
-            {ADMIN_PERMISSIONS_COPY.close}
+            {copy.close}
           </Button>
         </div>
       </header>
@@ -225,11 +233,11 @@ export function PermissionGrantDetail({
   );
 }
 
-function PermissionScope({ id, name }: { id: string | null; name?: string | undefined }) {
-  if (!id) return <span>{SCOPE_SELECTOR_COPY.workspaceAll}</span>;
+function PermissionScope({ id, name, copy }: { id: string | null; name?: string | undefined; copy: GrantCopy }) {
+  if (!id) return <span>{copy.workspaceAll}</span>;
   return (
     <span className="flex flex-col gap-0.5">
-      <span>{name ?? GLOSSARY.managedSystem}</span>
+      <span>{name ?? copy.managedSystem}</span>
       {!name ? <span className="font-mono text-xs text-text-muted">{shortId(id)}</span> : null}
     </span>
   );
@@ -240,31 +248,34 @@ function GrantFields({
   actorNames,
   directoryActorsById,
   directoryState,
+  copy,
 }: {
   item: PermissionGrantAdminItem;
   actorNames: Record<string, string>;
   directoryActorsById: Record<string, WorkspaceActor>;
   directoryState: ActorDirectoryState;
+  copy: GrantCopy;
 }) {
   return (
     <>
-      {item.permission_group ? <FieldRow label={PERMISSION_GROUP_COPY.source} inset="none">{PERMISSION_GROUP_COPY.origin(item.permission_group.name)}</FieldRow> : null}
-      <FieldRow label={ADMIN_PERMISSIONS_COPY.grantor} inset="none">
+      {item.permission_group ? <FieldRow label={copy.grantSource} inset="none">{copy.grantOrigin(item.permission_group.name)}</FieldRow> : null}
+      <FieldRow label={copy.grantor} inset="none">
         <ActorValue
           id={item.granted_by_actor_id}
           actorNames={actorNames}
           directoryActorsById={directoryActorsById}
           directoryState={directoryState}
+          unavailableText={copy.personNameUnavailable}
         />
       </FieldRow>
-      <FieldRow label={ADMIN_PERMISSIONS_COPY.grantedAt} inset="none">
+      <FieldRow label={copy.grantedAt} inset="none">
         <FeatureTimestamp at={item.granted_at} notation="summary" />
       </FieldRow>
-      <FieldRow label={ADMIN_PERMISSIONS_COPY.expiration} inset="none">
+      <FieldRow label={copy.expiration} inset="none">
         <span>
           {item.expires_at
             ? formatDateOnly(item.expires_at.slice(0, 10))
-            : ADMIN_PERMISSIONS_COPY.noExpiration}
+            : copy.noExpiration}
         </span>
       </FieldRow>
     </>
@@ -276,26 +287,29 @@ function DenyFields({
   actorNames,
   directoryActorsById,
   directoryState,
+  copy,
 }: {
   item: PermissionDenyAdminItem;
   actorNames: Record<string, string>;
   directoryActorsById: Record<string, WorkspaceActor>;
   directoryState: ActorDirectoryState;
+  copy: GrantCopy;
 }) {
   return (
     <>
-      <FieldRow label={ADMIN_PERMISSIONS_COPY.denier} inset="none">
+      <FieldRow label={copy.denier} inset="none">
         <ActorValue
           id={item.created_by_actor_id}
           actorNames={actorNames}
           directoryActorsById={directoryActorsById}
           directoryState={directoryState}
+          unavailableText={copy.personNameUnavailable}
         />
       </FieldRow>
-      <FieldRow label={ADMIN_PERMISSIONS_COPY.deniedAt} inset="none">
+      <FieldRow label={copy.deniedAt} inset="none">
         <FeatureTimestamp at={item.created_at} notation="summary" />
       </FieldRow>
-      <FieldRow label={ADMIN_PERMISSIONS_COPY.denyReason} inset="none" wide>
+      <FieldRow label={copy.denyReason} inset="none" wide>
         <span className="whitespace-pre-wrap">{item.reason}</span>
       </FieldRow>
     </>
@@ -307,11 +321,13 @@ function ActorValue({
   actorNames,
   directoryActorsById,
   directoryState,
+  unavailableText,
 }: {
   id: string;
   actorNames: Record<string, string>;
   directoryActorsById: Record<string, WorkspaceActor>;
   directoryState: ActorDirectoryState;
+  unavailableText: string;
 }) {
   return (
     <span>
@@ -319,6 +335,7 @@ function ActorValue({
         actorNames,
         directoryActorsById,
         directoryState,
+        unavailableText,
       })}
     </span>
   );

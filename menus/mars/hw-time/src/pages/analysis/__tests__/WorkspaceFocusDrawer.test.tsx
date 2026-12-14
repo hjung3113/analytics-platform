@@ -241,6 +241,15 @@ it('lets the user clear a well-formed equipment ID missing from the focused read
 });
 
 it('opens heatmap detail with the raw table hidden behind its tab', async () => {
+  const storage = memoryStorage();
+  storage.setItem('platform:workspace:v2:u1:hw-time:hw-time-v2', JSON.stringify({
+    version: 2, preset: 'step',
+    layout: { mode: 'fit', root: { type: 'branch', dir: 'row', sizes: [1, 2], children: [
+      { type: 'group', panels: ['tree', 'previous', 'current', 'default-trend'] },
+      { type: 'group', panels: ['heatmap', 'table'], active: 'heatmap' },
+    ] } },
+  }));
+  vi.stubGlobal('localStorage', storage);
   await renderOverview(heatmapLink + '&trend=PM2/Pump&pins=table', respond, {
     realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix',
   });

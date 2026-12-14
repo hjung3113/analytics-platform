@@ -233,7 +233,9 @@ export function VocComposeScreen({
           >
             {VOC_CREATE_COPY.analyticsAreaField}
           </FieldLabel>
-          {selectedMs && aaQuery.isLoading ? (
+          {!selectedMs ? (
+            <p className="text-sm text-text-muted">{VOC_CREATE_COPY.selectSystemFirst}</p>
+          ) : aaQuery.isLoading ? (
             <div className="flex flex-wrap gap-2">
               <Skeleton className="h-8 w-24" />
               <Skeleton className="h-8 w-32" />
@@ -247,7 +249,6 @@ export function VocComposeScreen({
                   options={aaOptions}
                   value={field.value ?? null}
                   onChange={(id) => field.onChange(id ?? undefined)}
-                  disabled={!selectedMs}
                   placeholder="분석 영역 선택"
                   testId="aa-picker"
                 />

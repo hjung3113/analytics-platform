@@ -15,8 +15,8 @@ import type { DetailParts } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { HostLink, useHostSeam, useHostTitle } from '../../../../lib/host/host-seam';
 import type { SurveyDetailDto } from '@ap/feature-shared';
-import { Button, EmptyState, PermissionBlockedPanel, SkeletonBlocks } from '@ap/ui';
-import { ArrowRight } from 'lucide-react';
+import { Button, EmptyState, PermissionBlockedPanel, SkeletonBlocks, copyText } from '@ap/ui';
+import { ArrowRight, Link2 } from 'lucide-react';
 import * as React from 'react';
 import { useCloseSurvey } from '../../hooks/useSurveys';
 import type { Survey } from '../../types';
@@ -87,6 +87,9 @@ export function surveyDetailPieces({
   survey,
   canManage,
   canLink,
+  absoluteHref,
+  notifySuccess,
+  notifyError,
   closing,
   managedSystemNamesById,
   actorNamesById,
@@ -94,6 +97,9 @@ export function surveyDetailPieces({
   survey: Survey & Pick<SurveyDetailDto, 'result_availability'>;
   canManage: boolean;
   canLink: (to: string) => boolean;
+  absoluteHref?: (to: string) => string | null;
+  notifySuccess?: (message: string) => void;
+  notifyError?: (message: string) => void;
   closing: SurveyClosing;
   managedSystemNamesById: NamesById;
   actorNamesById: NamesById;
@@ -128,16 +134,37 @@ export function surveyDetailPieces({
     </>
   );
   const operatorLine = <p className="px-5 text-xs text-text-muted">담당자 · {operatorName}</p>;
+  const respondUrl =
+    survey.status === 'open' ? (absoluteHref?.(`/surveys/${survey.id}/respond`) ?? null) : null;
+  const showOpenActions = (canManage && survey.status === 'open') || respondUrl !== null;
   const intro = (
     <>
       <p className="mt-2 px-5 text-sm text-text-muted">
         {survey.description || '설명이 없습니다.'}
       </p>
-      {canManage && survey.status === 'open' && (
-        <div className="mt-3 px-5">
-          <Button variant="secondary" size="sm" onClick={() => closing.setOpen(true)}>
-            설문 종료
-          </Button>
+      {showOpenActions && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 px-5">
+          {respondUrl !== null && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void copyText(respondUrl).then((copied) => {
+                  if (copied) notifySuccess?.(SURVEY_RESULTS_COPY.respondLinkCopied);
+                  else notifyError?.(SURVEY_RESULTS_COPY.respondLinkCopyFailed);
+                });
+              }}
+            >
+              <Link2 className="h-4 w-4" aria-hidden />
+              {SURVEY_RESULTS_COPY.copyRespondLink}
+            </Button>
+          )}
+          {canManage && survey.status === 'open' && (
+            <Button variant="secondary" size="sm" onClick={() => closing.setOpen(true)}>
+              설문 종료
+            </Button>
+          )}
         </div>
       )}
     </>
@@ -302,7 +329,7 @@ export function useSurveyDetailParts({
   surveyId,
   onClose,
 }: UseSurveyDetailPartsArgs): SurveyDetailParts {
-  const { canLink } = useHostSeam();
+  const { canLink, absoluteHref, notifySuccess, notifyError } = useHostSeam();
   const { data, isLoading, isError, isSuccess, isFetching, error } = useSurvey(surveyId);
   const gate = useSurveyManageGate(data?.primary_managed_system_id);
   const { managedSystemNamesById, actorNamesById } = useSurveyDetailNames();
@@ -363,6 +390,9 @@ export function useSurveyDetailParts({
     survey: data,
     canManage: gate.canManage,
     canLink,
+    ...(absoluteHref ? { absoluteHref } : {}),
+    notifySuccess,
+    notifyError,
     closing,
     managedSystemNamesById,
     actorNamesById,

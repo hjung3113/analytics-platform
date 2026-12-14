@@ -56,6 +56,7 @@ export const EXPLORER_MESSAGES = {
   investigationNotFound: { ko: '조사를 찾을 수 없습니다.', en: 'Investigation not found.' },
   noSavedInvestigations: { ko: '저장한 조사가 없습니다.', en: 'No saved investigations.' },
   noInvestigationBody: { ko: '자신의 조사만 열 수 있습니다. 조사 만들기로 새 조사를 시작하세요.', en: 'You can only open your own investigations. Start one with New investigation.' },
+  noInvestigationBodyReadOnly: { ko: '자신의 조사만 열 수 있습니다. 새 조사를 만들려면 조사 쓰기 권한이 필요합니다.', en: 'You can only open your own investigations. Investigation write permission is required to create one.' },
   syntheticData: { ko: '합성 데이터', en: 'Synthetic data' },
   evidenceBasketCount: { ko: '근거 위치 바구니 · {count}', en: 'Evidence basket · {count}' },
   sourceAbsentTitle: { ko: '원본 없음', en: 'No source' },

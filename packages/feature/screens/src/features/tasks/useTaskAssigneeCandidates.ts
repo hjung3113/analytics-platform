@@ -10,6 +10,10 @@ export type TaskAssigneeCandidates =
 
 export type RefreshTaskAssigneeCandidates = () => boolean;
 
+export function taskAssigneeCandidatesQueryKey(workspaceId: string, managedSystemId: string) {
+  return ['task-assignee-candidates', workspaceId, managedSystemId] as const;
+}
+
 export function isIneligibleTaskResponsibilityActor(error: unknown): boolean {
   return (
     error instanceof ApiError &&
@@ -36,7 +40,7 @@ export function useTaskAssigneeCandidates({
   const client = useQueryClient();
   // The host clears the feature QueryClient when the session generation changes.
   const options = queryOptions({
-    queryKey: ['task-assignee-candidates', workspaceId, managedSystemId] as const,
+    queryKey: taskAssigneeCandidatesQueryKey(workspaceId, managedSystemId),
     queryFn: ({ signal }) => listTaskAssigneeCandidates(managedSystemId, signal),
     staleTime: 0,
     retry: false,
@@ -72,5 +76,5 @@ export function useTaskAssigneeCandidates({
     };
   }
 
-  return { candidates, captureRefresh };
+  return { candidates, dataUpdatedAt: query.dataUpdatedAt, captureRefresh };
 }

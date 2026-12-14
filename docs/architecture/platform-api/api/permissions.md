@@ -828,9 +828,12 @@ POST   /permission-requests/batch/:batch_id/submit-more-info
 - `name` 1–80 characters after trim, unique among non-archived groups of the same
   kind and owner (`operator` groups: unique in the workspace) →
   `409 conflict.permission_group_name_taken`. `description` ≤ 500.
-- `capabilities`: 1–50 distinct known capability names. A personal group rejects a
-  sensitive capability or `workspace.admin` with `422 validation.failed` and
-  `fields: [{ path: ['capabilities', i], code: 'custom' }]`.
+- `capabilities`: 1–50 distinct known capability names. On create or when adding
+  a member during an update, a personal group rejects sensitive, token-only, or
+  non-ordinarily requestable capabilities with `422 validation.failed` and
+  `fields: [{ path: ['capabilities', i], code: 'custom' }]`. Request `scope.read`
+  through a Site or process target. Operator groups can still include it.
+  An update may keep stored members that no longer meet personal group eligibility.
 - An unknown, archived or invisible group id returns `404 not_found.record`
   (never `403`, so ids do not leak).
 

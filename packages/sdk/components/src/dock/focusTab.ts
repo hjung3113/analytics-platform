@@ -1,4 +1,5 @@
-import { revealInScrollContainer } from '../visibleArea';
+import { prefersReducedMotion } from '@ap/ui';
+import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT } from '../visibleArea';
 import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
 
 /** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome (`revealInScrollContainer`). */
@@ -21,15 +22,20 @@ const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HT
  * Focuses what `find` returns once the engine or host has drawn it and it is visible: a changed tree is laid out a moment later, and a tab
  * may be rebuilt or moved to another group meanwhile. Retries every 30 ms for about 300 ms while `alive`, then gives up.
  */
-function focusWhenDrawn(find: () => HTMLElement | null | undefined, focus: (element: HTMLElement) => void, alive: () => boolean = () => true): void {
+function focusWhenDrawn(find: () => HTMLElement | null | undefined, focus: (element: HTMLElement) => void, alive: () => boolean = () => true, done?: () => void): () => void {
   let tries = 0;
+  let timer: ReturnType<typeof setTimeout>;
   const attempt = () => {
-    if (!alive()) return;
+    if (!alive()) { done?.(); return; }
     const element = find();
-    if (element?.isConnected && !element.closest('[inert], [hidden]')) { programmaticFocus(() => { focus(element); }); return; }
-    if (++tries < 10) setTimeout(attempt, 30);
+    if (element?.isConnected && !element.closest('[inert], [hidden]')) {
+      programmaticFocus(() => { focus(element); });
+      done?.();
+    } else if (++tries < 10) timer = setTimeout(attempt, 30);
+    else done?.();
   };
-  setTimeout(attempt, 0);
+  timer = setTimeout(attempt, 0);
+  return () => clearTimeout(timer);
 }
 
 /**
@@ -37,8 +43,8 @@ function focusWhenDrawn(find: () => HTMLElement | null | undefined, focus: (elem
  * moved to another group, so it retries for about 300 ms. Same retry as the board's `focusTabSoon`; the board keeps its own copy because the
  * dependency direction forbids `@ap/shell` importing it from here.
  */
-export function focusTabSoon(root: () => HTMLElement | null | undefined, panelId: string): void {
-  focusWhenDrawn(() => workspaceTab(root(), panelId), tab => {
+export function focusTabSoon(root: () => HTMLElement | null | undefined, panelId: string): () => void {
+  return focusWhenDrawn(() => workspaceTab(root(), panelId), tab => {
     const element = root();
     focusRevealing(tab, element, element?.dataset.workspaceMode === 'stack');
   }, () => root()?.isConnected === true);
@@ -55,6 +61,37 @@ const shown = (element: Element | null | undefined): element is HTMLElement =>
 
 /** The watch of the latest panel addition; there is one keyboard focus, so one watch at a time. */
 let activeWatch: (() => void) | null = null;
+
+/** A focused reveal takes over the chart addition's fallback watch, and only focuses the settled active tab. */
+export function focusRevealedTab(root: HTMLElement, panelId: string, done: () => void): () => void {
+  activeWatch?.();
+  let cancelRetry: (() => void) | undefined;
+  const stop = () => {
+    if (activeWatch !== stop) return;
+    activeWatch = null;
+    cancelRetry?.();
+    document.removeEventListener('focusin', onFocus, true);
+    USER_SCROLL_INPUT.forEach(type => document.removeEventListener(type, stop, true));
+    done();
+  };
+  function onFocus() {
+    if (!isProgrammaticFocus()) stop();
+  }
+  activeWatch = stop;
+  document.addEventListener('focusin', onFocus, true);
+  USER_SCROLL_INPUT.forEach(type => document.addEventListener(type, stop, { capture: true, passive: true }));
+  cancelRetry = focusWhenDrawn(() => {
+    const tab = workspaceTab(root, panelId);
+    return tab?.getAttribute('aria-selected') === 'true' && shown(tab) ? tab : null;
+  }, tab => {
+    tab.focus({ preventScroll: true });
+    const row = tab.closest<HTMLElement>('.dv-groupview');
+    if (row && root.dataset.workspaceMode === 'stack') {
+      alignUnderChrome(row, root, prefersReducedMotion() ? 'instant' : 'smooth');
+    }
+  }, () => root.isConnected, stop);
+  return stop;
+}
 
 /**
  * Keeps focus on a menu trigger inside a workspace panel after its menu added panel `panelId`. The engine lays the addition out a moment

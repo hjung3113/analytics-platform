@@ -1,15 +1,14 @@
-import { ROLE_LEVEL_DISPLAY_LABELS } from '../../../lib/copy/enum-labels';
+import { ROLE_LEVEL_DISPLAY_TEXT, permissionRequestStatusText } from '../../../lib/copy/enum-labels';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { OriginalDisclosure } from '../../../components/OriginalDisclosure';
-import { useHostSeam } from '../../../lib/host/host-seam';
-import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
+import { useHostLang, useHostSeam } from '../../../lib/host/host-seam';
+import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 
 import { OutlineBadge } from '../../../ui/index';
 import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionTitle, cn } from '@ap/ui';
 import * as React from 'react';
 
-import { ADMIN_PERMISSIONS_COPY, PERMISSION_REVIEW_TEXT as COPY } from '../../../lib/copy/admin-permissions';
-import { UNDECLARED_CAPABILITY_LABEL } from '../../../lib/copy/capabilities';
+import { PERMISSION_REVIEW_TEXT as COPY, PERMISSION_RISK_REVIEW_TEXT } from '../../../lib/copy/admin-permissions';
 import { grantedScopeTargetLabel, requestedScopeTargetLabel } from '../../../lib/copy/permission-scope';
 import { formatDateOnly } from '../../../lib/format/datetime';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
@@ -18,7 +17,6 @@ import { type PermissionRequestAdminDetail, grantOpensScreensFor } from '@ap/fea
 import { ReviewCapabilityName } from './declared-capability-name.js';
 import { hasPermissionDecisionActions } from './permission-decision-actions';
 import { PermissionRequestDecisionForm, type SystemNamesRead } from './permission-request-decision-form.js';
-import { permissionRequestStatusText } from '../../../lib/copy/enum-labels';
 
 const REVIEW_LIST_ITEM_INSET = 'border-l-2 border-border-subtle pl-3';
 
@@ -57,10 +55,11 @@ export function PermissionRequestDetail({
   renderDetail?: (parts: ClosableDetailParts) => React.ReactNode;
 }) {
   const { lang = 'ko' } = useHostSeam();
+  const groupCopy = PERMISSION_GROUP_TEXT[lang];
   const names = { ...managedSystemNames };
   if (request.requested_managed_system_id && managedSystemName) names[request.requested_managed_system_id] = managedSystemName;
   const requester = actorName || COPY.unknownName[lang];
-  const scope = requestedScopeTargetLabel(request) ??
+  const scope = requestedScopeTargetLabel(request, lang) ??
     (request.requested_managed_system_id ? (managedSystemName ?? COPY.system[lang]) : COPY.all[lang]);
   const staleAlertRef = React.useRef<HTMLParagraphElement>(null);
   const [decisionFooter, setDecisionFooter] = React.useState<HTMLDivElement | null>(null);
@@ -85,7 +84,7 @@ export function PermissionRequestDetail({
           className="text-sm text-text-danger-label outline-hidden"
           data-testid="permission-request-stale-alert"
         >
-          {ADMIN_PERMISSIONS_COPY.reviewAgain}
+          {COPY.reviewAgain[lang]}
         </p>
       ) : null}
       {/* A batch shares requester, reason and expiry, so its review notes show once (#2408); held rows show in the checklist. */}
@@ -99,7 +98,7 @@ export function PermissionRequestDetail({
             </React.Fragment>)}</span> :
               <span className="flex flex-wrap items-center gap-2">
                 <ReviewCapabilityName id={request.requested_capability} />
-                {request.in_declarations === false ? <OutlineBadge>{UNDECLARED_CAPABILITY_LABEL}</OutlineBadge> : null}
+                {request.in_declarations === false ? <OutlineBadge>{COPY.undeclared[lang]}</OutlineBadge> : null}
               </span>}
           </FieldRow>
           <FieldRow label={COPY.scope[lang]} inset="none">{scope}</FieldRow>
@@ -136,7 +135,7 @@ export function PermissionRequestDetail({
         {...(batch ? { items: batch.items } : {})}
         managedSystemNames={names}
       />
-      {batch && batchDecided ? <section className="flex flex-col gap-2"><PanelSectionTitle>{PERMISSION_GROUP_COPY.count(batch.items.length)}</PanelSectionTitle><ul>{batch.items.map(item => <li key={item.id}><ReviewCapabilityName id={item.requested_capability} /> · {permissionRequestStatusText[item.status][lang]}</li>)}</ul><p>{PERMISSION_GROUP_COPY.outcome(batch.items.filter(item => item.status === 'approved').length, batch.items.filter(item => item.status === 'rejected').length)}</p></section> : null}
+      {batch && batchDecided ? <section className="flex flex-col gap-2"><PanelSectionTitle>{groupCopy.count(batch.items.length)}</PanelSectionTitle><ul>{batch.items.map(item => <li key={item.id}><ReviewCapabilityName id={item.requested_capability} /> · {permissionRequestStatusText[item.status][lang]}</li>)}</ul><p>{groupCopy.outcome(batch.items.filter(item => item.status === 'approved').length, batch.items.filter(item => item.status === 'rejected').length)}</p></section> : null}
       <PermissionRequestDecisionForm
         scopeRadios={renderDetail !== undefined}
         key={`${request.id}:${request.revision}:${reviewEpoch}`}
@@ -188,7 +187,7 @@ export function PermissionRequestDetail({
         </div>
         <OutlineBadge>{permissionRequestStatusText[request.status][lang]}</OutlineBadge>
         <div className="flex items-center gap-1">
-          <DetailPanelFullscreenToggle />
+          <DetailPanelFullscreenToggle expandLabel={COPY.expandPanel[lang]} collapseLabel={COPY.collapsePanel[lang]} />
           <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label={COPY.closePanel[lang]}>
             {COPY.close[lang]}
           </Button>
@@ -208,7 +207,8 @@ function PermissionRequestRiskReview({
   managedSystemNames: Record<string, string>;
   items?: PermissionRequestAdminDetail[];
 }) {
-  const copy = ADMIN_PERMISSIONS_COPY.riskReview;
+  const lang = useHostLang();
+  const copy = PERMISSION_RISK_REVIEW_TEXT[lang];
   const headingId = React.useId();
   const noExpiration = items?.flatMap((item) => item.risk_indicators)
     .find((indicator) => indicator.code === 'no_expiration');
@@ -240,7 +240,7 @@ function PermissionRequestRiskReview({
       <PermissionMemberRiskReview request={request} managedSystemNames={managedSystemNames} />
     )}
     <FieldList>
-      <FieldRow label={copy.requesterRole} inset="none">{ROLE_LEVEL_DISPLAY_LABELS[request.requester.role_level]}</FieldRow>
+      <FieldRow label={copy.requesterRole} inset="none">{ROLE_LEVEL_DISPLAY_TEXT[lang][request.requester.role_level]}</FieldRow>
       <FieldRow label={copy.reviewAuthority} inset="none">
         <ReviewCapabilityName id={request.administrative_authority.capability} /> · {request.administrative_authority.allowed ? copy.allowed : copy.forbidden}
       </FieldRow>
@@ -257,7 +257,8 @@ function PermissionMemberRiskReview({ request, managedSystemNames, borderedIndic
   managedSystemNames: Record<string, string>;
   borderedIndicators?: boolean;
 }) {
-  const copy = ADMIN_PERMISSIONS_COPY.riskReview;
+  const lang = useHostLang();
+  const copy = PERMISSION_RISK_REVIEW_TEXT[lang];
   const { role_level: requesterRole } = request.requester;
   const roleRequired = !grantOpensScreensFor(request.requested_capability, requesterRole);
   const accessDecision = request.effective_access.decision;
@@ -301,17 +302,18 @@ function PermissionMemberRiskReview({ request, managedSystemNames, borderedIndic
             <>
               {' · '}
               {copy.effectiveScope}:{' '}
-              {formatEffectiveScope(request.effective_access.scope, managedSystemNames)}
+              {formatEffectiveScope(request.effective_access.scope, managedSystemNames, lang)}
             </>
           ) : null}
           {accessDecision.allow && accessDecision.via === 'direct_grant' ? (
             <>
               {' · '}
               {copy.effectiveGrantScope}:{' '}
-              {grantedScopeTargetLabel(request.effective_access) ??
+              {grantedScopeTargetLabel(request.effective_access, lang) ??
                 formatManagedSystemScope(
                   request.effective_access.granted_managed_system_id,
                   managedSystemNames,
+                  lang,
                 )}
             </>
           ) : null}
@@ -336,7 +338,8 @@ function PermissionRiskIndicatorItem({
   indicator: PermissionRequestAdminDetail['risk_indicators'][number];
   managedSystemNames: Record<string, string>;
 }) {
-  const copy = ADMIN_PERMISSIONS_COPY.riskReview;
+  const lang = useHostLang();
+  const copy = PERMISSION_RISK_REVIEW_TEXT[lang];
   switch (indicator.code) {
     case 'sensitive_capability':
       return (
@@ -351,10 +354,12 @@ function PermissionRiskIndicatorItem({
     case 'active_deny':
       return (
         <p className="text-sm font-medium text-text-primary">
-          {copy.activeDeny} {indicator.evidence.denies.length}건 ·{' '}
-          {indicator.evidence.denies
-            .map((deny) => formatManagedSystemScope(deny.managed_system_id, managedSystemNames))
-            .join(' · ')}
+          {copy.activeDenySummary(
+            indicator.evidence.denies.length,
+            indicator.evidence.denies
+              .map((deny) => formatManagedSystemScope(deny.managed_system_id, managedSystemNames, lang))
+              .join(' · '),
+          )}
         </p>
       );
   }
@@ -363,19 +368,22 @@ function PermissionRiskIndicatorItem({
 function formatManagedSystemScope(
   managedSystemId: string | null,
   managedSystemNames: Record<string, string>,
+  lang: 'ko' | 'en',
 ): string {
-  if (managedSystemId === null) return ADMIN_PERMISSIONS_COPY.riskReview.allScope;
+  if (managedSystemId === null) return PERMISSION_RISK_REVIEW_TEXT[lang].allScope;
   const name = managedSystemNames[managedSystemId];
-  return name ?? PERMISSION_GROUP_COPY.system;
+  return name ?? PERMISSION_GROUP_TEXT[lang].system;
 }
 
 function formatEffectiveScope(
   scope: PermissionRequestAdminDetail['effective_access']['scope'],
   managedSystemNames: Record<string, string>,
+  lang: 'ko' | 'en',
 ): string {
-  if (scope.kind === 'all') return ADMIN_PERMISSIONS_COPY.riskReview.allScope;
-  if (scope.managed_system_ids.length === 0) return ADMIN_PERMISSIONS_COPY.riskReview.noScope;
+  const riskCopy = PERMISSION_RISK_REVIEW_TEXT[lang];
+  if (scope.kind === 'all') return riskCopy.allScope;
+  if (scope.managed_system_ids.length === 0) return riskCopy.noScope;
   return scope.managed_system_ids
-    .map((managedSystemId) => formatManagedSystemScope(managedSystemId, managedSystemNames))
+    .map((managedSystemId) => formatManagedSystemScope(managedSystemId, managedSystemNames, lang))
     .join(' · ');
 }

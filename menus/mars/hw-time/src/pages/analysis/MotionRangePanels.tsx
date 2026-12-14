@@ -23,7 +23,7 @@ export function motionLayout(extras: readonly string[], { compact }: { compact: 
       { type: 'group', panels: [BREAKDOWN, DISTRIBUTION, 'tree'] },
       { type: 'group', panels: [EQUIPMENT, 'previous', 'current', ...tabs] },
     ] }
-    : { type: 'branch', dir: 'row', sizes: [20, 28, 23, 29], children: [
+    : { type: 'branch', dir: 'row', sizes: [20, 25, 23, 32], children: [
       { type: 'group', panels: ['tree', 'previous'] },
       { type: 'group', panels: [BREAKDOWN, 'current'] },
       { type: 'group', panels: [DISTRIBUTION, ...tabs] },

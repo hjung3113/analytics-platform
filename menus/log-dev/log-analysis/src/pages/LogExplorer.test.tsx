@@ -2757,3 +2757,13 @@ it('reports an unknown basket write as unconfirmed rather than failed (#2056)', 
   fireEvent.click((await screen.findAllByRole('button', { name: '빼기' }))[0]!);
   await waitFor(() => expect(screen.getByRole('status').textContent).toContain('응답을 받지 못했습니다. 근거 위치 삭제 여부를 다시 확인하세요.'));
 });
+
+it.each(['empty list', 'missing investigation'])('hides create investigation CTA and explains write permission for %s without explorer:investigate (#4037 6-01)', async state => {
+  read.mockImplementationOnce(async () => ok({ rows: state === 'empty list' ? [] : [{ ...investigation, evidenceCount: 0 }], total: state === 'empty list' ? 0 : 1 }));
+  if (state === 'missing investigation') read.mockImplementationOnce(async () => ok(null));
+  mountWithoutInvestigationPermission(<LogExplorer params={{}} />);
+  expect(await screen.findByText(state === 'empty list' ? '저장한 조사가 없습니다.' : '조사를 찾을 수 없습니다.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '조사 만들기' })).toBeNull();
+  expect(screen.getByText('자신의 조사만 열 수 있습니다. 새 조사를 만들려면 조사 쓰기 권한이 필요합니다.')).toBeTruthy();
+  expect(screen.queryByText(/조사 만들기로 새 조사를 시작하세요/)).toBeNull();
+});
