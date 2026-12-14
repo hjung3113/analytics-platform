@@ -165,7 +165,6 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     ),
     spec: { ...base('roundOpen', 'none'), invalidates: [...INVALIDATES, 'logLifecycle.roundLogInspect', 'logLifecycle.roundLogFiles', 'logLifecycle.projectEvents', 'logLifecycle.roundWorkspace'] },
     authorize,
-    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('roundOpen', input),
     async handle(tx, actor, input) {
       const parsed = parseRoundOpen(input);
@@ -179,7 +178,6 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     replayTargets: (input) => replayTargetsOf(['lifecycle.round', input.id]),
     spec: base('roundClose', 'version'),
     authorize,
-    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('roundClose', input),
     async currentVersion(tx, actor, input) {
       const row = await lockRound(tx, actor.workspace_id, input.id as string, viewerOf(actor));
@@ -263,7 +261,6 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.round', input.roundId], ['lifecycle.round', replayField(receipt, 'roundId')]),
     spec: base('roundEvidenceAttach', 'none'),
     authorize,
-    authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('roundEvidenceAttach', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;

@@ -98,7 +98,6 @@ export function itemDeleteFileAction(deps: ItemActionDeps): MenuActionDeclaratio
       invalidates: [ITEM_ACTIVITY_ID, 'logKnowledge.itemDetail'],
     },
     authorize,
-    authorizeAtCommit: authorize,
     validate(input) {
       const parsed = deleteFields.safeParse(input);
       return parsed.success ? [] : parsed.error.issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));

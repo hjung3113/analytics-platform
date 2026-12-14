@@ -37,6 +37,7 @@ it.each(['match', 'mismatch'] as const)('judges a %s receipt under the key lock 
     db: db as never,
     registry: registryOf([], [declaration]),
     currentActor: async (_tx, actor) => { trace.push('actor refresh'); return actor; },
+    tokenIsActive: async () => true,
   });
   const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as never;
   const result = await engine.run(actor, base, 'receipt');
@@ -98,7 +99,7 @@ it.each([
   });
   const db = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }) };
   lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved' } } });
-  const engine = createMenuActionEngine({ db: db as never, registry, currentActor: async (_tx, actor) => actor });
+  const engine = createMenuActionEngine({ db: db as never, registry, currentActor: async (_tx, actor) => actor, tokenIsActive: async () => true });
   const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
   expect(await engine.run(actor, base, 'corr-replay')).toMatchObject({ outcome, data: null, replayed: false });
   expect(seen).toEqual(['first', 'second']);
@@ -134,7 +135,7 @@ it('throws on an unregistered replay target kind', async () => {
   declaration.replayTargets = () => [{ kind: 'test.unregistered', id: 'saved' }];
   lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved' } } });
   const db = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }) };
-  const engine = createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]) });
+  const engine = createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]), tokenIsActive: async () => true });
   const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
   await expect(engine.run(actor, base, 'corr-replay')).rejects.toThrow('test.unregistered');
 });
@@ -151,7 +152,12 @@ it.each([
   const { declaration } = testAction({}, { write: { data: { unexpected }, version: null } });
   lookup.mockResolvedValueOnce({ kind: 'miss' });
   record.mockClear();
-  const engine = createMenuActionEngine({ db: receiptDb as never, registry: registryOf([], [declaration]) });
+  const engine = createMenuActionEngine({
+    db: receiptDb as never,
+    registry: registryOf([], [declaration]),
+    currentActor: async (_tx, actor) => actor,
+    tokenIsActive: async () => true,
+  });
 
   await expect(engine.run(receiptActor, base, 'receipt')).rejects.toThrow('action test.save: receipt path receipt.unexpected is not declared');
   expect(record).not.toHaveBeenCalled();
@@ -183,6 +189,7 @@ it('rejects an undeclared stored receipt before judging targets or returning sto
     db: receiptDb as never,
     registry: registryOf([], [declaration], { 'test.target': judge }),
     currentActor: async (_tx, actor) => actor,
+    tokenIsActive: async () => true,
   });
 
   await expect(engine.run(receiptActor, base, 'receipt')).rejects.toThrow('action test.save: receipt path receipt.unexpected is not declared');
@@ -199,6 +206,7 @@ it('rejects a literal key that aliases a declared target before any replay judgm
     db: receiptDb as never,
     registry: registryOf([], [declaration], { 'test.target': judge }),
     currentActor: async (_tx, actor) => actor,
+    tokenIsActive: async () => true,
   });
 
   await expect(engine.run(receiptActor, base, 'receipt')).rejects.toThrow('receipt["item.id"]');

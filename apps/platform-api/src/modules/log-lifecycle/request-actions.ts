@@ -102,7 +102,6 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     ),
     spec: spec('requestCreate', 'none', false),
     authorize: authorizeManage,
-    authorizeAtCommit: authorizeManage,
     validate: (input) => validateQueueInput('requestCreate', input),
     async handle(tx, actor, input, ctx): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
@@ -151,7 +150,6 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.request', input.id], ['lifecycle.request', replayField(receipt, 'requestId')]),
     spec: spec('requestCancel', 'version', false),
     authorize: authorizeManage,
-    authorizeAtCommit: authorizeManage,
     validate: (input) => validateQueueInput('requestCancel', input),
     currentVersion: roundRequestVersion,
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
@@ -182,7 +180,6 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.request', input.id], ['lifecycle.request', replayField(receipt, 'requestId')]),
     spec: spec('requestRestore', 'version', false),
     authorize: authorizeManage,
-    authorizeAtCommit: authorizeManage,
     validate: (input) => validateQueueInput('requestRestore', input),
     currentVersion: roundRequestVersion,
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
@@ -216,7 +213,6 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     replayTargets: noReplayTargets('Queue settings return only the names of changed settings.'),
     spec: spec('queueSettingsUpdate', 'none', true),
     authorize: authorizeAdmin,
-    authorizeAtCommit: authorizeAdmin,
     validate: (input) => validateQueueInput('queueSettingsUpdate', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
@@ -255,7 +251,6 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     replayTargets: noReplayTargets('The Admin command returns only the access flag for the supplied Actor and source.'),
     spec: spec('excerptAccessSet', 'none', true),
     authorize: authorizeAdmin,
-    authorizeAtCommit: authorizeAdmin,
     validate: (input) => validateQueueInput('excerptAccessSet', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
@@ -287,7 +282,6 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     ),
     spec: spec('excerptDelete', 'none', true),
     authorize: authorizeAdmin,
-    authorizeAtCommit: authorizeAdmin,
     validate: (input) => validateQueueInput('excerptDelete', input),
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;

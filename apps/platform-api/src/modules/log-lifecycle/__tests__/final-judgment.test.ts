@@ -1,7 +1,7 @@
-// #3431: every log-lifecycle write transaction ends with one authority judgment. Worker writes run through `workerWrite`
-// (token judged as the last statement); menu actions declare `authorizeAtCommit` (judged by the dispatcher after the
-// idempotency record). These tests pin the wrapper, the opt-in of every declaration, and that no worker service opens its
-// own transaction around the wrapper.
+// #3431, #4174: every log-lifecycle write transaction ends with one authority judgment. Worker writes run through `workerWrite`
+// (token judged as the last statement); menu actions are judged by the dispatcher after the idempotency record (`authorizeAtCommit ?? authorize`),
+// and actions whose post-write judgment differs from `authorize` (target visibility or distinct refusal) declare `authorizeAtCommit`.
+// These tests pin the wrapper, the distinct-hook list, and that no worker service opens its own transaction around the wrapper.
 import { readFileSync } from 'node:fs';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -96,24 +96,40 @@ describe('workerWrite (#3431)', () => {
   });
 });
 
-describe('every log-lifecycle action, suiteRun and evidenceHandoff declare authorizeAtCommit (#3431)', () => {
+describe('only actions whose post-write judgment differs from authorize declare authorizeAtCommit (#3431, #4174)', () => {
   // Contribution factories only build declarations; none touches its deps until a request runs.
   const stubDeps = { db: {}, checkService: {} } as never;
   const actionsOf = (contribution: { actions?: readonly MenuActionDeclaration[] }) => contribution.actions ?? [];
-  const lifecycle = actionsOf(logLifecycleContribution(stubDeps));
-  const opted = [
-    ...lifecycle,
-    ...actionsOf(logDatasetsContribution(stubDeps)).filter((a) => a.spec.id === 'logDataset.suiteRun'),
-    ...actionsOf(investigationContribution({ db: {}, checkService: {}, handoff: {} } as never)).filter((a) => a.spec.id === 'logExplorer.evidenceHandoff'),
+  const allActions = [
+    ...actionsOf(logLifecycleContribution(stubDeps)),
+    ...actionsOf(logDatasetsContribution(stubDeps)),
+    ...actionsOf(investigationContribution({ db: {}, checkService: {}, handoff: {} } as never)),
+  ];
+  const expectedHooked = [
+    'logExplorer.evidenceHandoff',
+    'logLifecycle.itemDecide',
+    'logLifecycle.roundDiscussionComment',
+    'logLifecycle.roundResultSend',
+    'logLifecycle.validationIssueAttachFiles',
+    'logLifecycle.validationIssueChangeState',
+    'logLifecycle.validationIssueComment',
+    'logLifecycle.validationIssueCorrect',
+    'logLifecycle.validationIssueDeleteFile',
+    'logLifecycle.validationIssueLinkEvidence',
+    'logLifecycle.validationIssueLinkOccurrence',
+    'logLifecycle.validationIssueRegister',
+    'logLifecycle.vfFollowupCancel',
+    'logLifecycle.vfFollowupCreate',
+    'logLifecycle.vfItemCreateIssue',
+    'logLifecycle.vfItemLinkIssue',
   ];
 
-  it('covers the two public-port callers', () => {
-    expect(opted.map((a) => a.spec.id)).toEqual(expect.arrayContaining(['logDataset.suiteRun', 'logExplorer.evidenceHandoff']));
-    expect(lifecycle.length).toBeGreaterThan(10);
-  });
-
-  it.each(opted.map((a) => [a.spec.id, a] as const))('%s', (_id, declaration) => {
-    expect(typeof declaration.authorizeAtCommit).toBe('function');
+  it('pins the exact set of distinct pre-commit hooks', () => {
+    const actualHooked = allActions
+      .filter((a) => typeof a.authorizeAtCommit === 'function')
+      .map((a) => a.spec.id)
+      .sort();
+    expect(actualHooked).toEqual(expectedHooked);
   });
 });
 
