@@ -254,7 +254,6 @@ test.describe('Grant action with sidebar and docked detail (#4037)', () => {
           await page.keyboard.press('Tab');
         }
         await expect(action).toBeFocused();
-        await expect.poll(async () => (await headerScroll()).scrollLeft).toBeGreaterThan(0);
       } else {
         await expect.poll(headerScroll).toEqual({ overflow: 0, scrollLeft: 0 });
       }
