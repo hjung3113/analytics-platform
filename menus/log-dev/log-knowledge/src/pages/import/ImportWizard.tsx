@@ -220,7 +220,12 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     try {
       const out = await resolveInBatches(resolve.run, plan.detail.job.id, rowNos, String(plan.detail.job.rowVersion));
       await read(plan.detail.job.id);
-      if (!out.ok) setError({ text: out.outcome === 'conflict' ? importMessages.jobChanged : importMessages.skipSaveFailed });
+      if (!out.ok) {
+        let text: Text = importMessages.skipSaveFailed;
+        if (out.outcome === 'conflict') text = importMessages.jobChanged;
+        else if (out.outcome === 'forbidden' || out.outcome === 'not_found') text = actionFailureCopy(out.outcome);
+        setError({ text });
+      }
     } finally { setWorking(null); }
   };
 
