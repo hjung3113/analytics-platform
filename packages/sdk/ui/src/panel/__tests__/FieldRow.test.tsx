@@ -90,6 +90,16 @@ describe('FieldRow', () => {
 });
 
 describe('FieldList columns (#4085)', () => {
+  it.each([undefined, 'detail'] as const)('uses the classed dl as the root with row layout %s (U1)', layout => {
+    const { container } = render(
+      <FieldList className="field-list">
+        <FieldRow label="담당자" {...(layout && { layout })}>Alice</FieldRow>
+      </FieldList>,
+    );
+    expect(container.firstElementChild?.tagName).toBe('DL');
+    expect(container.firstElementChild).toHaveClass('field-list');
+  });
+
   it('keeps one dl with dt/dd groups and consumes the layout props', () => {
     const { container } = render(
       <FieldList className="field-list">

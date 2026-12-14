@@ -1,5 +1,6 @@
 import { DetailDrawer } from '@ap/components';
 import { I18nProvider } from '@ap/kernel';
+import { type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button, DatePicker, DetailPanelSlotProvider, FieldList, FieldRow, Input, PanelSectionTitle, SeverityIndicator, StatusBadge, StatusBadgeFrame, useDetailPanelSlotHost, UserChip } from '@ap/ui';
 import '../../style.css';
@@ -126,14 +127,92 @@ function SeverityRows() {
 }
 
 // Date fields keep their whole value: these lists start columns later than text lists.
-function DateRows() {
+function DateRows({ className }: { className?: string }) {
   return (
-    <FieldList>
+    <FieldList {...(className && { className })}>
       <FieldRow label="이 마일스톤의 목적" wide>분석 대상 확대</FieldRow>
       <FieldRow label="시작일"><DatePicker aria-label="시작일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
       <FieldRow label="목표일"><DatePicker aria-label="목표일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
       <FieldRow label="완료일"><DatePicker aria-label="완료일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
     </FieldList>
+  );
+}
+
+function ShortRows({ inset = 'default', firstLabel = '설비' }: {
+  inset?: 'default' | 'none';
+  firstLabel?: ReactNode;
+}) {
+  return (
+    <>
+      <FieldRow label={firstLabel} inset={inset}>EQ0207</FieldRow>
+      <FieldRow label="공정" inset={inset}>증착</FieldRow>
+      <FieldRow label="위치" inset={inset}>서울</FieldRow>
+    </>
+  );
+}
+
+function DateToggleRow() {
+  const [showDate, setShowDate] = useState(false);
+  return (
+    <FieldRow label="검토일">
+      <Button size="sm" onClick={() => setShowDate(current => !current)}>날짜 전환</Button>
+      {showDate
+        ? <DatePicker aria-label="검토일" appearance="detail" value="2026-12-30" onChange={() => {}} />
+        : <span>미정</span>}
+    </FieldRow>
+  );
+}
+
+function ConsumerSizedLists() {
+  return (
+    <>
+      <section aria-label="목록 너비 지정" className="w-[60rem]">
+        <FieldList className="w-[20rem]"><ShortRows /></FieldList>
+        <FieldList className="w-[30rem]"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="부모를 채우는 날짜 목록" className="w-[35rem]">
+        <DateRows className="w-full" />
+      </section>
+      <section aria-label="가로 배치" className="flex w-[60rem] gap-4">
+        <p className="w-[20rem] shrink-0">안내</p>
+        <FieldList className="flex-1 min-w-0"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="격자 배치" className="grid w-[60rem] grid-cols-3 gap-4">
+        <FieldList className="col-span-2"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="여백을 상쇄하는 목록" className="w-[28rem] px-4">
+        <FieldList className="-mx-4"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="목록 여백">
+        <div className="w-[27rem]">
+          <FieldList className="px-6"><ShortRows inset="none" /></FieldList>
+        </div>
+        <div className="w-[28rem]">
+          <FieldList className="px-6"><ShortRows inset="none" /></FieldList>
+        </div>
+      </section>
+      <section aria-label="행 구분선" className="w-[20rem]">
+        {/* eslint-disable-next-line shadcn/no-restyle -- T7 exercises the caller's divider classes on the FieldList root */}
+        <FieldList className="divide-y divide-border-subtle [&>div]:py-3"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="숨긴 목록" className="grid gap-4">
+        <p>위쪽 정보</p>
+        <FieldList className="hidden"><ShortRows /></FieldList>
+        <p>아래쪽 정보</p>
+      </section>
+      <section aria-label="짧은 내용 너비" className="flex w-[60rem]">
+        <FieldList><ShortRows /></FieldList>
+      </section>
+      <section aria-label="긴 내용 너비" className="flex w-[60rem]">
+        <FieldList><ShortRows firstLabel={<span className="inline-block w-[20rem]">설비</span>} /></FieldList>
+      </section>
+      <section aria-label="나중에 추가되는 날짜" className="w-[31rem]">
+        <FieldList>
+          <DateToggleRow />
+          <ShortRows />
+        </FieldList>
+      </section>
+    </>
   );
 }
 
@@ -208,5 +287,6 @@ createRoot(root).render(
         <DateRows />
       </section>
     ))}
+    <ConsumerSizedLists />
   </main>,
 );

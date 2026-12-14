@@ -45,6 +45,8 @@ UI Primitive layer (06 §13) and the design-system CSS. It knows no platform con
 - **UI-07** · `packages/sdk/ui/src/rich-content/reader-table-copy.tsx` · editor and reader table copies preserve displayed cell text, with formula protection on reader copies · either tree walk can lose a label or blank line (T10) · check: `pnpm --filter @ap/ui test table-copy-parity.test.tsx`
 - **UI-06** · `packages/sdk/ui/src/rich-content/clipboard.ts` · Apply editor paste metadata before enforcing the document limit so the check sees the transaction after paste rules. · check: `pnpm --filter @ap/ui test paste-plan.test.tsx`
 
+- **UI-08** · `packages/sdk/ui/src/panel/FieldList.tsx` · The root `dl` owns both the caller’s class and the width used for column thresholds · check: `apps/platform-e2e/tests/contract-field-rows.spec.ts`
+
 ## Verification
 
 Check token and style changes on screen with `pnpm dev`.
