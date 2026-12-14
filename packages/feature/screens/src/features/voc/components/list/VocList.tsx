@@ -239,7 +239,7 @@ function VocListContent({
         return view === 'my' ? (
           <ReporterMyVocRow key={voc.id} {...rowProps} />
         ) : (
-          <VocRow key={voc.id} {...rowProps} />
+          <VocRow key={voc.id} {...rowProps} showIdentityColumns={view === 'inbox'} />
         );
       })}
     </div>

@@ -10,10 +10,11 @@
 
 import { ApiError } from '../../../../lib/api/types';
 import { LIST_SEARCH_PLACEHOLDER } from '../../../../lib/copy/list-search';
+import * as workspaceActors from '../../../../lib/cross-system/useWorkspaceActors';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { listVocsQuerySchema } from '@ap/feature-shared';
 import { Button, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
 import type * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -476,6 +477,71 @@ describe('InboxScreen', () => {
       expect(screen.getByText('피드백 2')).toBeInTheDocument();
       expect(screen.getByText('피드백 3')).toBeInTheDocument();
     });
+  });
+
+  it('pairs the Inbox identity roles with full person names and the unassigned status', () => {
+    const ownerName = 'A very long assignee name that exceeds its Inbox column';
+    const reporterName = '박서연';
+    const actors = vi.spyOn(workspaceActors, 'useWorkspaceActors').mockReturnValue({
+      actors: [
+        { id: 'owner', display_name: ownerName, email: '', role_level: 'developer', actor_type: 'internal_member' },
+        { id: 'u1', display_name: reporterName, email: '', role_level: 'user', actor_type: 'internal_member' },
+      ],
+      isPending: false,
+    } as workspaceActors.UseWorkspaceActorsResult);
+    try {
+      const [assigned, unassigned] = MOCK_VOC_ITEMS;
+      useVocListMock.mockReturnValue(pagesResult([
+        { ...assigned, owner_user_id: 'owner' },
+        { ...unassigned, reporter_id: 'u1' },
+      ]));
+      render(<InboxTestHarness view="inbox" />);
+
+      const assignedRow = within(screen.getByRole('row', { name: /VOC-001/ }));
+      expect(assignedRow.getAllByRole('term').map((term) => term.textContent)).toEqual(['담당자', '신고자']);
+      const owner = assignedRow.getByTitle(ownerName);
+      const reporter = assignedRow.getByTitle(reporterName);
+      expect(owner).toHaveTextContent(ownerName);
+      expect(owner.previousElementSibling).toHaveTextContent('담당자');
+      expect(reporter).toHaveTextContent(reporterName);
+      expect(reporter.previousElementSibling).toHaveTextContent('신고자');
+
+      const unassignedRow = within(screen.getByRole('row', { name: /VOC-002/ }));
+      expect(unassignedRow.getAllByRole('term').map((term) => term.textContent)).toEqual(['담당자', '신고자']);
+      expect(unassignedRow.getByText('담당자 없음')).toBeVisible();
+      expect(unassignedRow.getByText(reporterName)).toBeVisible();
+    } finally {
+      actors.mockRestore();
+    }
+  });
+
+  it.each([
+    { isPending: true, expected: '…' },
+    { isPending: false, expected: '이름 확인 불가' },
+  ])('shows both Inbox person fallbacks when actor resolution is pending=$isPending', ({ isPending, expected }) => {
+    const actors = vi.spyOn(workspaceActors, 'useWorkspaceActors').mockReturnValue({
+      actors: undefined,
+      isPending,
+    } as workspaceActors.UseWorkspaceActorsResult);
+    try {
+      useVocListMock.mockReturnValue(pagesResult([{ ...MOCK_VOC_ITEMS[0], owner_user_id: 'missing-owner' }]));
+      render(<InboxTestHarness view="inbox" />);
+
+      const row = within(screen.getByRole('row', { name: /VOC-001/ }));
+      expect(row.getAllByText(expected)).toHaveLength(2);
+      expect(row.queryByText('담당자 없음')).not.toBeInTheDocument();
+    } finally {
+      actors.mockRestore();
+    }
+  });
+
+  it('keeps the identity columns out of My VOCs', () => {
+    render(<InboxTestHarness view="my" />);
+
+    const row = within(screen.getByRole('row', { name: /VOC-001/ }));
+    expect(row.queryByText('담당자')).not.toBeInTheDocument();
+    expect(row.queryByText('신고자')).not.toBeInTheDocument();
+    expect(row.queryByText('담당자 없음')).not.toBeInTheDocument();
   });
 
   it('renders prototype inbox tab icons and native tips without synthetic counts', () => {

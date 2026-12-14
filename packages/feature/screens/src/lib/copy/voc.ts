@@ -12,6 +12,11 @@ export const VOC_DETAIL_BODY_LABEL = '본문';
 // (inbox list empty state and the Evidence VOC picker listbox).
 export const VOC_SEARCH_EMPTY_LABEL = '검색 결과가 없습니다.';
 
+export const VOC_INBOX_IDENTITY_LABELS = {
+  owner: GLOSSARY.owner,
+  reporter: '신고자',
+} as const;
+
 export const VOC_CREATE_COPY = {
   titleField: '제목',
   descriptionField: '상세 설명',
