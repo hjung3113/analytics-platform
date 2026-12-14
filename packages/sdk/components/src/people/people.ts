@@ -6,7 +6,7 @@ export type { PeopleSearch };
 
 /**
  * Name with the affiliation that tells same-named people apart. When name and affiliation are both shared with
- * someone else in `among`, a non-UUID user id is the last resort.
+ * someone else in `among`, the user id is the last resort.
  */
 export function personLabel(member: GroupMember, among: readonly GroupMember[] = []): string {
   const name = personFallbackLabel({ id: member.userId, displayName: member.displayName });
@@ -15,8 +15,7 @@ export function personLabel(member: GroupMember, among: readonly GroupMember[] =
     && personFallbackLabel({ id: other.userId, displayName: other.displayName }) === name
     && personFallbackLabel({ id: other.userId, displayName: other.affiliation, unavailableText: '' }) === affiliation);
   const base = affiliation ? `${name} (${affiliation})` : name;
-  const disambiguator = same.length > 0 ? personFallbackLabel({ displayName: member.userId, unavailableText: '' }) : '';
-  return disambiguator ? `${base} · ${disambiguator}` : base;
+  return same.length > 0 ? `${base} · ${member.userId}` : base;
 }
 
 export type PeopleSearchState = { status: 'idle' | 'loading' | 'error' | 'ready'; results: readonly GroupMember[]; retry: () => void };

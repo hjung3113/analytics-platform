@@ -370,3 +370,60 @@ it.each([
   await user.click(checkbox);
   expect(screen.getByRole('button', { name: '이름 확인 불가 (포토 1공정) 제거' })).toBeTruthy();
 });
+
+const uuidA = '11111111-1111-4111-8111-111111111111';
+const uuidB = '22222222-2222-4222-8222-222222222222';
+
+it('distinguishes two people with the same name and affiliation by userId and saves the chosen id on submit', async () => {
+  const user = userEvent.setup();
+  const onConfirm = vi.fn();
+  const personA: GroupMember = { userId: uuidA, displayName: '김민수', affiliation: '포토 1공정' };
+  const personB: GroupMember = { userId: uuidB, displayName: '김민수', affiliation: '포토 1공정' };
+  render(<Harness value={{ mode: 'people', people: [], groupIds: [] }} searchPeople={async () => [personA, personB]} onConfirm={onConfirm} />);
+  await user.type(screen.getByLabelText('사람 검색'), '김');
+
+  expect(await screen.findByRole('checkbox', { name: `김민수 (포토 1공정) · ${uuidA}` })).toBeTruthy();
+  const checkboxB = screen.getByRole('checkbox', { name: `김민수 (포토 1공정) · ${uuidB}` });
+  await user.click(checkboxB);
+
+  const selectedList = screen.getByRole('list', { name: '선택한 사람' });
+  expect(within(selectedList).getByText(`김민수 (포토 1공정) · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByRole('button', { name: `김민수 (포토 1공정) · ${uuidB} 제거` })).toBeTruthy();
+
+  await user.click(screen.getByRole('button', { name: '공유 대상 저장' }));
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+  expect(onConfirm.mock.calls[0]?.[0]).toMatchObject({ mode: 'people', people: [personB] });
+});
+
+it('distinguishes two unnamed people with the same affiliation and saves the chosen id, while one alone shows no id', async () => {
+  const user = userEvent.setup();
+  const onConfirm = vi.fn();
+  const alone: GroupMember = { userId: uuidA, displayName: '', affiliation: '포토 1공정' };
+  const unnamedB: GroupMember = { userId: uuidB, displayName: uuidB, affiliation: '포토 1공정' };
+  render(
+    <Harness
+      value={{ mode: 'people', people: [], groupIds: [] }}
+      searchPeople={async query => (query === '단독' ? [alone] : [alone, unnamedB])}
+      onConfirm={onConfirm}
+    />,
+  );
+  const search = screen.getByLabelText('사람 검색');
+  await user.type(search, '단독');
+  const aloneBox = await screen.findByRole('checkbox', { name: '이름 확인 불가 (포토 1공정)' });
+  expect(aloneBox).toBeTruthy();
+  expect(screen.queryByRole('checkbox', { name: new RegExp(uuidA) })).toBeNull();
+
+  await user.clear(search);
+  await user.type(search, '둘');
+  expect(await screen.findByRole('checkbox', { name: `이름 확인 불가 (포토 1공정) · ${uuidA}` })).toBeTruthy();
+  const boxB = screen.getByRole('checkbox', { name: `이름 확인 불가 (포토 1공정) · ${uuidB}` });
+  await user.click(boxB);
+
+  const selectedList = screen.getByRole('list', { name: '선택한 사람' });
+  expect(within(selectedList).getByText(`이름 확인 불가 (포토 1공정) · ${uuidB}`)).toBeTruthy();
+  expect(within(selectedList).getByRole('button', { name: `이름 확인 불가 (포토 1공정) · ${uuidB} 제거` })).toBeTruthy();
+
+  await user.click(screen.getByRole('button', { name: '공유 대상 저장' }));
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+  expect(onConfirm.mock.calls[0]?.[0]).toMatchObject({ mode: 'people', people: [unnamedB] });
+});
