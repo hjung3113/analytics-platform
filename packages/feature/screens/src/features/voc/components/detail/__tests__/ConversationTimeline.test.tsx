@@ -365,10 +365,16 @@ describe('deduplicated timeline rendering', () => {
     },
   );
 
-  it('does not show the load-error line when the query succeeds', () => {
-    renderTimeline(PublicTimeline, publicInline, [[]]);
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
+  it.each([
+    ['Public', PublicTimeline, publicInline],
+    ['Internal', InternalTimeline, internalInline],
+  ] as const)(
+    '%s timeline does not show the load-error line when the query succeeds',
+    (_, Component, inline) => {
+      renderTimeline(Component, inline, [[]]);
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
 
   it.each([
     [
