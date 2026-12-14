@@ -5,6 +5,7 @@ import { searchPopupSharedMeanings } from 'virtual:state-designs/search-popup-so
 export { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS } from 'virtual:state-designs/table-size-source';
 export { platformDataTableStates, tableSharedMeanings, type TableStateDesign, type TableStateSample } from 'virtual:state-designs/table-source';
 export { detailStates, detailSharedMeanings, type DetailStateDesign, type DetailSample, type DetailReadingState } from 'virtual:state-designs/detail-source';
+export { formStates, formStateExceptions, type FormStateId } from 'virtual:state-designs/form-source';
 export { CHART_MARKS } from 'virtual:state-designs/chart-marks-source';
 export { heatmapSharedMeanings, heatmapStates, type HeatmapReachStep, type HeatmapSample } from 'virtual:state-designs/heatmap-source';
 export {

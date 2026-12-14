@@ -8,6 +8,7 @@
       "virtual:state-designs/table-source": ["../../packages/sdk/components/src/table/platformDataTable.design.ts"],
       "virtual:state-designs/detail-source": ["../../packages/sdk/components/src/drawer/__fixtures__/detail.design.ts"],
       "virtual:state-designs/chart-marks-source": ["../../packages/sdk/components/src/chart/chartMarks.ts"],
+      "virtual:state-designs/form-source": ["../../packages/sdk/ui/src/forms/__fixtures__/formStates.design.ts"],
       "virtual:state-designs/search-popup-source": ["../../packages/sdk/ui/src/components/shadcn/searchPopup.design.ts"],
       "virtual:state-designs/command-palette-source": ["../../packages/sdk/shell/src/routing/commandPalette.design.ts"]
     } },
