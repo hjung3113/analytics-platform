@@ -348,14 +348,19 @@ describe('commands', () => {
   });
 
   it('showPanel puts the panel into the group of a preset sibling that is still shown, as the active tab', () => {
-    const hidden = hide(choosePreset(initial, focus), 'detail', 'trend');
+    // Switching from balanced to focus makes detail's saved place unavailable so the default rule places it.
+    const hidden = choosePreset(hide(initial, 'detail', 'trend'), focus);
     const shown = show(hidden, 'detail', 'trend', focus);
     expect(groupsOf(shown.layout)).toEqual([['trend'], ['selector', 'kpi', 'detail']]);
     expect(groupOf(shown.layout, 'detail')!.active).toBe('detail');
   });
 
   it('showPanel without a sibling goes to the first group in reading order that is not the primary\'s', () => {
-    const shown = show(hide(initial, 'detail', 'trend'), 'detail', 'trend', balanced);
+    // Move kpi before hiding detail and move it back afterward so detail's saved slot no longer matches balanced.
+    const groupedKpi = editFixture(initial, { type: 'move', panelId: 'kpi', target: { panelId: 'selector', position: 'center' } });
+    const hidden = hide(groupedKpi, 'detail', 'trend');
+    const backToBalanced = editFixture(hidden, { type: 'move', panelId: 'kpi', target: { panelId: 'trend', position: 'top' } });
+    const shown = show(backToBalanced, 'detail', 'trend', balanced);
     expect(groupsOf(shown.layout)).toEqual([['selector', 'detail'], ['kpi'], ['trend']]);
   });
 

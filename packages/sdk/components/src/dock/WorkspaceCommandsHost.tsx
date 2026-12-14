@@ -19,6 +19,8 @@ export type WorkspaceCommand = {
   /** A hidden panel that opted into `minimize` (#2359): the chip text `{title} · {summary}`. A surface may draw it as a chip that runs this command; it stays in the hidden list too. */
   chip?: string;
   run: () => void;
+  /** Focus or scroll follow-up to run once the host menu has closed (e.g. focusing a reopened panel's tab). */
+  afterClose?: () => void;
 };
 
 /** The radio commands in their groups, first-seen order (the presets, then the height mode): one exclusive set each, with its own checked item. */

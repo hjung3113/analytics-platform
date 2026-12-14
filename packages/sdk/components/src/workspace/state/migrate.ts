@@ -1,7 +1,8 @@
 import { isRecord } from '@ap/contracts';
 import type { Slot } from '../../dock/engine/edit';
+import { normalizeTree } from '../../dock/engine/normalize';
 import { CAP, UNIT } from '../../dock/engine/shares';
-import { isBranchRecord, isStackRowNode, validSizes, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { isBranchRecord, isStackRowNode, panelOrder, validSizes, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { MAX_STORED_ROW_PX } from './rows';
 import type { Box, DepartureRecord, CornerAlignment, Edge, Fraction, PanelIntent, PanelPlace, PlacementMemory, SharedRowMemory, ShellIntent, WorkspaceState } from './types';
 
@@ -266,6 +267,27 @@ function readSharedRow(raw: unknown): SharedRowMemory | undefined {
   });
 }
 
+function readHiddenLayout(raw: Record<string, unknown>, layout: Layout, panels: WorkspaceState['panels']): WorkspaceState['hiddenLayout'] {
+  try {
+    if (!Object.hasOwn(raw, 'hiddenLayout')) return undefined;
+    const value = raw.hiddenLayout;
+    if (!isRecord(value) || !arrayOf(value.hidden, isString) || !value.hidden.length) return undefined;
+    const base = readLayout(value.base, () => undefined);
+    if (!base || base !== value.base || base.mode !== layout.mode || !panels) return undefined;
+    const nodes = base.mode === 'fit' ? [base.root] : base.rows.map(row => row.node);
+    if (nodes.some(node => normalizeTree(node) !== node)) return undefined;
+    const ids = nodes.flatMap(panelOrder);
+    const baseIds = new Set(ids);
+    const hiddenIds = new Set(value.hidden);
+    if (baseIds.size !== ids.length || hiddenIds.size !== value.hidden.length
+      || !value.hidden.every(id => baseIds.has(id) && Object.hasOwn(panels, id) && panels[id]?.place.at === 'hidden')) return undefined;
+    return fields(value, { base, hidden: value.hidden });
+  } catch {
+    // This optional record can be discarded independently of the saved layout.
+    return undefined;
+  }
+}
+
 function fromV2(
   raw: Record<string, unknown>, presetLayout?: PresetLayout, defaultPreset?: string,
 ): WorkspaceState | null {
@@ -281,10 +303,12 @@ function fromV2(
   const memory = readMemory(raw.memory);
   const sharedRows = mapRecord(raw.sharedRows, readSharedRow);
   const preferredSeen = mapRecord(raw.preferredSeen, (value) => positiveInteger(value) ? value : undefined);
+  const hiddenLayout = readHiddenLayout(raw, layout, panels);
   return fields<WorkspaceState>(raw, {
     version: 2, preset, layout,
     ...(panels ? { panels } : {}), ...(shell ? { shell } : {}), ...(maximized ? { maximized } : {}),
     ...(memory ? { memory } : {}), ...(sharedRows ? { sharedRows } : {}), ...(preferredSeen ? { preferredSeen } : {}),
+    ...(hiddenLayout ? { hiddenLayout } : {}),
   });
 }
 
