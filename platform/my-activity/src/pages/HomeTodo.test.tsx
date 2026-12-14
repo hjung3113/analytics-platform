@@ -30,17 +30,20 @@ beforeEach(() => {
 afterEach(() => { cleanup(); setFeatureApi(null); vi.unstubAllGlobals(); });
 
 describe('HomeTodo page', () => {
-  it('opens the requester page without prefill from the HomeTodo queue', async () => {
+  it('opens History without prefill from the HomeTodo queue', async () => {
     window.history.replaceState(null, '', '/notices?v=1');
     try {
       stubFetch(path => path.startsWith('/api/features/permission-requests/mine')
         ? json({ requests: [request] })
         : json({ items: [], page: { has_more: false }, unread_count: 0 }));
       render(<I18nProvider><PlatformProvider adapter={switchableAdapter().adapter} registry={registry}><HomeTodo /></PlatformProvider></I18nProvider>);
-      const link = await screen.findByRole('link', { name: /검토 중/ });
-      const href = new URL(link.getAttribute('href')!, window.location.origin);
-      expect(href.pathname).toBe('/permission-requests');
-      expect(Object.fromEntries(href.searchParams)).toEqual({ v: '1' });
+      const requests = within(await screen.findByTestId('home-todo-permission-requests'));
+      const row = await requests.findByRole('link', { name: /검토 중/ });
+      for (const link of [row, requests.getByRole('link', { name: '모두 보기' })]) {
+        const href = new URL(link.getAttribute('href')!, window.location.origin);
+        expect(href.pathname).toBe('/permission-requests');
+        expect(Object.fromEntries(href.searchParams)).toEqual({ v: '1', tab: 'history' });
+      }
     } finally {
       window.history.replaceState(null, '', '/');
     }

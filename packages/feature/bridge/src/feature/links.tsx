@@ -50,9 +50,11 @@ export function hostLinksCarrying(carry: CarryTarget | null, ...targets: TargetO
   return { canLink, Link, useNavigate, targetOf };
 }
 
-/** `/permission-requests` is the requester page (ADR-0070 decision 8). */
+export const permissionRequestsHistoryPage = { tab: 'history' } as const;
+
+/** The feature route for viewing existing requests maps to the requester History tab. */
 export function permissionRequestsTarget(to: string): PlatformTarget | null {
-  return to === '/permission-requests' ? { menuId: 'permission-requests', page: { returnTo: null } } : null;
+  return to === '/permission-requests' ? { menuId: 'permission-requests', page: { ...permissionRequestsHistoryPage, returnTo: null } } : null;
 }
 
 /** `/notifications` is the notifications page (the home `내 할 일` "모두 보기" overflow target). */

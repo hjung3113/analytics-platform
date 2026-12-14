@@ -94,25 +94,29 @@ type CapabilitySelection = {
   origin: Pick<PermissionGroupItem, 'id' | 'capabilities'> | null;
   selected: string[];
 };
-type PermissionRequestsProps = {
+type NewRequestFormProps = {
   permissionGroup?: string;
   groupLink?: (id: string) => string;
   initialCapability?: string;
   initialManagedSystemId?: string;
   returnTo?: string;
 };
+type PermissionRequestsProps = NewRequestFormProps & {
+  tabs?: { active: 'request' | 'history'; onChange: (next: string) => void };
+};
 
-export function PermissionRequestsScreen(props: PermissionRequestsProps = {}): React.ReactElement {
+export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsProps = {}): React.ReactElement {
   const lang = useHostLang();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
-  const [tab, setTab] = React.useState('request');
+  const [localTab, setLocalTab] = React.useState('request');
+  const tab = tabs?.active ?? localTab;
   const id = React.useId();
   const request = { value: 'request', label: COPY.newRequest, id: `${id}-request-tab`, controlsId: `${id}-request-panel` };
   const history = { value: 'history', label: HOME_PERMISSION_TEXT[lang].title, id: `${id}-history-tab`, controlsId: `${id}-history-panel` };
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
-      <ListTabs className="break-keep" ariaLabel={PERMISSION_REQUEST_FLOW_COPY[lang].request} activeTab={tab} onTabChange={setTab} tabs={[request, history]} />
+      <ListTabs className="break-keep" ariaLabel={PERMISSION_REQUEST_FLOW_COPY[lang].request} activeTab={tab} onTabChange={tabs?.onChange ?? setLocalTab} tabs={[request, history]} />
       <div id={request.controlsId} role="tabpanel" aria-labelledby={request.id} hidden={tab !== request.value}>
         <NewRequestForm
           key={JSON.stringify([props.permissionGroup, props.initialCapability, props.initialManagedSystemId, props.returnTo])}
@@ -135,7 +139,7 @@ function useManagedSystemsQuery() {
   });
 }
 
-function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo, labelledBy }: PermissionRequestsProps & { labelledBy: string }): React.ReactElement {
+function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo, labelledBy }: NewRequestFormProps & { labelledBy: string }): React.ReactElement {
   const { notifySuccess, lang = 'ko' } = useHostSeam();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const scopeCopy = GRANT_SCOPE_TEXT[lang];

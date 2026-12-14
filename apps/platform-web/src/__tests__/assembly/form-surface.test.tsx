@@ -1,5 +1,6 @@
 import { StrictMode, Suspense } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { KernelFormSurfaceHost } from '@ap/components';
 import { featureQueryClient, setFeatureApi } from '@ap/feature-bridge';
@@ -173,6 +174,27 @@ describe('Permission request exit and draft lifecycle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }));
     expect(window.location.pathname).toBe(state === 'untouched' ? '/notifications' : '/permission-requests');
     expect(screen.queryByRole('alertdialog', { name: 'Discard draft?' }) !== null).toBe(state === 'edited');
+  });
+
+  it('keeps a dirty request across addressed tabs and still guards leaving the menu', async () => {
+    const user = userEvent.setup();
+    mountRequest('capability=voc.read');
+    await screen.findByRole('checkbox', { name: 'VOC 조회' });
+    fireEvent.change(reason(), { target: { value: 'Keep my draft' } });
+    await user.click(screen.getByRole('tab', { name: '내 권한 요청' }));
+    expect(new URLSearchParams(window.location.search).get('tab')).toBe('history');
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    await act(async () => { window.history.back(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect((reason() as HTMLTextAreaElement).value).toBe('Keep my draft');
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }));
+    expect(screen.getByRole('alertdialog', { name: 'Discard draft?' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/permission-requests');
   });
 
   it('keeps an untouched linked group clean when its server exclusions are refreshed', async () => {
