@@ -1128,6 +1128,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       ...(opts.logKnowledgeImport?.applyBudgetMs !== undefined ? { applyBudgetMs: opts.logKnowledgeImport.applyBudgetMs } : {}),
       ...(opts.logKnowledgeImport?.hooks ? { applyHooks: opts.logKnowledgeImport.hooks } : {}),
       ...(opts.logExplorer?.handoffSourceTotalMs !== undefined ? { handoffSourceTotalMs: opts.logExplorer.handoffSourceTotalMs } : {}),
+      tokenIsActive: apiTokenService.isActive,
       // The attachment service is called per request, after it has been built.
       uploads: { readUnlinkedUpload: (input) => attachmentsService.readUnlinkedUpload(input) },
       datasetSourceRead: opts.logDatasets?.sourceRead ?? opts.logExplorer?.sourceReadPort,

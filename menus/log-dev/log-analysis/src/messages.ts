@@ -136,7 +136,7 @@ export const EXPLORER_MESSAGES = {
   handoffSending: { ko: '전달 중…', en: 'Sending…' },
   roundHandoffConfirm: { ko: '참조 전달', en: 'Send references' },
   basketTitle: { ko: '근거 위치 바구니', en: 'Evidence basket' },
-  basketSubtitle: { ko: '담은 근거 위치 {count}/100', en: 'Collected {count}/100' },
+  basketSubtitle: { ko: '담은 근거 위치 {count}/{max}', en: 'Collected {count}/{max}' },
   evidenceLocation: { ko: '근거 위치', en: 'Evidence location' },
   handoffButton: { ko: '넘기기', en: 'Hand off' },
   handoffRound: { ko: '차수', en: 'Round' },

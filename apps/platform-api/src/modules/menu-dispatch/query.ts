@@ -281,9 +281,10 @@ export async function runQuery(
   signal?: AbortSignal,
   sessionVersion: () => Promise<string> = unavailableSessionVersion,
   arrivedAtMs?: number,
+  sessionActive?: () => Promise<boolean>,
 ): Promise<QueryAnswer> {
   const timeoutMs = shape.declaration.upstreamTimeoutMs;
-  if (timeoutMs === undefined) return runQuerySteps(shape, actor, correlationId, signal, sessionVersion, arrivedAtMs);
+  if (timeoutMs === undefined) return runQuerySteps(shape, actor, correlationId, signal, sessionVersion, arrivedAtMs, undefined, undefined, sessionActive);
   const deadlineAtMs = (arrivedAtMs ?? Date.now()) + timeoutMs;
   const core = new AbortController();
   const combined = AbortSignal.any([core.signal, ...(signal ? [signal] : [])]);
@@ -302,7 +303,7 @@ export async function runQuery(
       combined.addEventListener('abort', onAbort, { once: true });
       if (combined.aborted) onAbort();
     });
-    const result = await Promise.race([runQuerySteps(shape, actor, correlationId, combined, sessionVersion, arrivedAtMs, deadlineAtMs, checkActive), aborted]);
+    const result = await Promise.race([runQuerySteps(shape, actor, correlationId, combined, sessionVersion, arrivedAtMs, deadlineAtMs, checkActive, sessionActive), aborted]);
     checkActive();
     return result;
   } finally {
@@ -320,6 +321,7 @@ async function runQuerySteps(
   arrivedAtMs?: number,
   deadlineAtMs?: number,
   checkActive: () => void = () => {},
+  sessionActive?: () => Promise<boolean>,
 ): Promise<QueryAnswer> {
   const { declaration, context, params } = shape;
   const authorized = shape.reads
@@ -359,7 +361,7 @@ async function runQuerySteps(
     if (!verdict.ok) return answer('error', { message: verdict.message });
     timeDomainId = verdict.timeDomainId;
   }
-  const result = await declaration.handle({ actor, context, params, correlationId, scopes, sessionVersion, ...(timeDomainId === undefined ? {} : { timeDomainId }), ...(arrivedAtMs === undefined ? {} : { arrivedAtMs }), ...(deadlineAtMs === undefined ? {} : { deadlineAtMs }), ...(signal ? { signal } : {}) });
+  const result = await declaration.handle({ actor, context, params, correlationId, scopes, sessionVersion, ...(timeDomainId === undefined ? {} : { timeDomainId }), ...(arrivedAtMs === undefined ? {} : { arrivedAtMs }), ...(deadlineAtMs === undefined ? {} : { deadlineAtMs }), ...(signal ? { signal } : {}), ...(sessionActive ? { sessionActive } : {}) });
   const { maxRows } = declaration.spec.limits ?? {};
   if (maxRows !== undefined && (result.outcome === 'ok' || (result.outcome === 'empty' && result.rowsRead !== undefined))) {
     if (!Array.isArray(result.data)) {

@@ -46,16 +46,31 @@ function fieldGuidance(field: Answer['fieldErrors'][number], mode: 'create' | 'a
   }
   return { message: msg(field.path[0] === 'refs' ? REFS_ERROR_KEYS[field.code] ?? 'knowledgeCorrectInput' : 'knowledgeCorrectInput') };
 }
-export function KnowledgeHandoffDialog({ investigation, entry, cancelling = false, onClose, onDone, onCloseAutoFocus }: { investigation: Investigation; entry?: 'held' | 'added'; cancelling?: boolean; onClose: () => void; onDone: (message: MessageRef) => void; onCloseAutoFocus?: (event: Event) => void }) {
+type AuthorityRefusal = 'none' | 'source' | 'handoff' | 'receiver';
+
+export function KnowledgeHandoffDialog({ investigation, entry, cancelling = false, sourceDenied = false, onSourceDenied, onDiscardLeave, onClose, onDone, onCloseAutoFocus }: { investigation: Investigation; entry?: 'held' | 'added'; cancelling?: boolean; sourceDenied?: boolean; onSourceDenied?: () => void; onDiscardLeave?: () => void; onClose: () => void; onDone: (message: MessageRef) => void; onCloseAutoFocus?: (event: Event) => void }) {
   const lineDraft = entry !== undefined;
   const uid = useId();
   const t = useMessages(EXPLORER_MESSAGES);
   const { t: kt } = useI18n();
-  const { drawer } = usePageKeys();
+  const { drawer, focus } = usePageKeys();
   const send = useMenuAction(evidenceHandoff);
   const selectedRef = lineDraft ? investigation.evidence[0]?.ref : undefined;
-  const check = useSourceRead(handoffCheckEndpoint, { investigationId: investigation.id, ...(selectedRef ? { ref: { fileRef: selectedRef.fileRef, line: selectedRef.line } } : {}) });
-  const drafts = useSourceRead(handoffDraftsEndpoint, {}, !lineDraft);
+  const [refusal, setRefusal] = useState<AuthorityRefusal>('none');
+  const [modelDenied, setModelDenied] = useState(false);
+  const precheckDropped = refusal !== 'none' || sourceDenied;
+  const check = useSourceRead(handoffCheckEndpoint, { investigationId: investigation.id, ...(selectedRef ? { ref: { fileRef: selectedRef.fileRef, line: selectedRef.line } } : {}) }, !precheckDropped);
+  const checkAnswer = check.cancelled ? null : check.response;
+  const checkSourceForbidden = !precheckDropped && checkAnswer?.outcome === 'ok' && checkAnswer.data?.state === 'source_forbidden';
+  const checkHandoffForbidden = !precheckDropped && checkAnswer?.outcome === 'forbidden';
+  let effectiveRefusal: AuthorityRefusal = refusal;
+  if (effectiveRefusal === 'none') {
+    if (sourceDenied || checkSourceForbidden) effectiveRefusal = 'source';
+    else if (checkHandoffForbidden) effectiveRefusal = 'handoff';
+  }
+  const sourceRefused = effectiveRefusal === 'source';
+  const handoffOrReceiverRefused = effectiveRefusal === 'handoff' || effectiveRefusal === 'receiver';
+  const drafts = useSourceRead(handoffDraftsEndpoint, {}, !lineDraft && !handoffOrReceiverRefused);
   const [mode, setMode] = useState<'create' | 'append'>('create');
   const [edited, setForm] = useState<HandoffOwner & { title: string; observation: string }>({ ownerKind: 'model', modelId: '', softwareId: '', title: '', observation: '' });
   const [modelPicked, setModelPicked] = useState(false);
@@ -76,28 +91,41 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
   const locked = pending || again !== null;
   const closeBlocked = pending || (lineDraft && again !== null);
   const dirty = Boolean(edited.title || edited.observation || edited.modelId || edited.softwareId || draftId);
-  useUnsavedGuard(dirty || locked || entry === 'added', { leaves: { pageKeys: [drawer] }, message: t('dirtyCloseMessage'), onDiscard: entry === 'added' && !closeBlocked ? onClose : undefined });
+  let discardOnLeave: (() => void) | undefined;
+  if (!closeBlocked) {
+    if (entry === 'added') discardOnLeave = onDiscardLeave ?? onClose;
+    else if (entry === 'held') discardOnLeave = onClose;
+  }
+  useUnsavedGuard(dirty || locked || entry === 'added', { leaves: { pageKeys: [drawer, focus] }, message: t('dirtyCloseMessage'), onDiscard: discardOnLeave });
+  useEffect(() => {
+    if (sourceRefused) onSourceDenied?.();
+  }, [sourceRefused, onSourceDenied]);
+  useEffect(() => {
+    if (!checkHandoffForbidden) return;
+    setForm(previous => (previous.modelId || previous.softwareId ? { ...previous, modelId: '', softwareId: '' } : previous));
+    setModelPicked(false);
+    setDraftId('');
+  }, [checkHandoffForbidden]);
   const error = errorRefs.length ? [...new Set(errorRefs.map(ref => t(ref.key, ref.params)))].join(' · ') : '';
   useEffect(() => {
     if (pending || (errorRefs.length === 0 && !conflict)) return;
     const invalid = formRef.current?.querySelector<HTMLElement>('button[aria-invalid="true"], input[aria-invalid="true"], textarea[aria-invalid="true"]');
     (invalid ?? alertRef.current ?? conflictRef.current)?.focus();
   }, [errorRefs, pending, fieldErrors, conflict]);
-  const checkAnswer = check.cancelled ? null : check.response;
-  const checkNotice = checkAnswer && checkAnswer.outcome !== 'ok';
+  const checkNotice = !precheckDropped && Boolean(checkAnswer && checkAnswer.outcome !== 'ok');
   const draftAnswer = drafts.cancelled ? null : drafts.response;
   const draftNotice = draftAnswer && draftAnswer.outcome !== 'ok';
-  const data = checkAnswer?.outcome === 'ok' ? checkAnswer.data : null;
+  const data = precheckDropped || effectiveRefusal !== 'none' ? null : (checkAnswer?.outcome === 'ok' ? checkAnswer.data : null);
   const fromRound = investigation.origin === 'round';
   const suggested = data?.state === 'ok' ? data.roundModel : undefined;
-  const roundDefault = fromRound && !modelPicked && suggested && isUuid(suggested.id) && typeof suggested.code === 'string' && typeof suggested.name === 'string' ? suggested : undefined;
-  const form = { ...edited, modelId: roundDefault?.id ?? edited.modelId };
+  const roundDefault = !modelDenied && effectiveRefusal === 'none' && fromRound && !modelPicked && suggested && isUuid(suggested.id) && typeof suggested.code === 'string' && typeof suggested.name === 'string' ? suggested : undefined;
+  const form = { ...edited, modelId: handoffOrReceiverRefused ? '' : (roundDefault?.id ?? edited.modelId) };
   let roundHint: ExplorerMessageKey | undefined;
-  if (fromRound && !modelPicked) {
+  if (effectiveRefusal === 'none' && !modelDenied && fromRound && !modelPicked) {
     if (check.loading) roundHint = 'roundModelChecking';
     else roundHint = roundDefault ? 'roundModelSelected' : 'roundModelUnavailable';
   }
-  const rows = drafts.response?.outcome === 'ok' ? drafts.response.data?.rows ?? [] : [];
+  const rows = !handoffOrReceiverRefused && drafts.response?.outcome === 'ok' ? drafts.response.data?.rows ?? [] : [];
   const selected = rows.find(row => row.draftId === draftId);
   const statuses = new Map(data?.refs.map(ref => [`${ref.fileRef}:${ref.line}`, ref.status]));
   // A missing status is never guessed eligible (including stale or incomplete check responses).
@@ -107,16 +135,29 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
   const total = eligible.length + (mode === 'append' ? selected?.evidenceCount ?? 0 : 0);
   const certainCount = Math.max(eligible.length, mode === 'append' ? selected?.evidenceCount ?? 0 : 0);
   const required = form.title.trim() && form.observation.trim() && (form.ownerKind === 'model' ? form.modelId : form.softwareId);
-  const sourceUnavailable = !check.loading && !checkNotice && data?.state !== 'ok';
-  let sourceError = sourceUnavailable ? msg('knowledgeSourceUnavailable') : null;
-  if (data?.state === 'source_forbidden') sourceError = msg('knowledgeSourceForbidden');
-  const reason: MessageRef | null = check.loading ? msg('knowledgeChecking') : sourceError ?? (eligible.length === 0 ? msg('knowledgeNoEligible') : certainCount > 20 ? msg('knowledgeTooManyCount', { count: certainCount }) : mode === 'create' && !required ? msg('knowledgeCreateRequired') : mode === 'append' && !selected ? msg('knowledgeAppendRequired') : null);
+  const sourceUnavailable = !precheckDropped && !check.loading && !checkNotice && data?.state !== 'ok';
+  let sourceError: MessageRef | null = null;
+  if (sourceRefused) sourceError = msg('knowledgeSourceForbidden');
+  else if (!handoffOrReceiverRefused && sourceUnavailable) sourceError = msg('knowledgeSourceUnavailable');
+  let reason: MessageRef | null = null;
+  if (check.loading) reason = msg('knowledgeChecking');
+  else if (sourceError) reason = sourceError;
+  else if (handoffOrReceiverRefused) reason = msg('handoffErrForbidden');
+  else if (eligible.length === 0) reason = msg('knowledgeNoEligible');
+  else if (certainCount > 20) reason = msg('knowledgeTooManyCount', { count: certainCount });
+  else if (mode === 'create' && !required) reason = msg('knowledgeCreateRequired');
+  else if (mode === 'append' && !selected) reason = msg('knowledgeAppendRequired');
   const reasonDescription = reason && !sourceError ? `${uid}-reason` : undefined;
   const submitDescription = checkNotice ? `${uid}-check-outcome` : reasonDescription;
   const close = () => { if (closeBlocked) return; if (dirty) setAsking(true); else onClose(); };
   function edit(patch: Partial<typeof form>) {
     if (patch.modelId !== undefined) setModelPicked(true);
     setForm(previous => ({ ...previous, ...patch })); setErrorRefs([]); setFieldErrors({});
+  }
+  function clearModelSelection() {
+    setModelDenied(true);
+    setModelPicked(false);
+    setForm(previous => (previous.modelId || previous.softwareId ? { ...previous, modelId: '', softwareId: '' } : previous));
   }
   function settle(r: Answer, submittedMode: 'create' | 'append') {
     setBusy(false);
@@ -136,13 +177,32 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
     }
     setAgain(null);
     if (r.fieldErrors.some(field => field.path.join('.') === 'expectedVersion' && field.code === 'conflict')) { setConflict(true); return; }
+    if (r.fieldErrors.some(field => field.path[0] === 'refs' && field.code === 'source_forbidden')) {
+      setRefusal('source');
+      onSourceDenied?.();
+      setFieldErrors({});
+      setErrorOnFields(false);
+      setErrorRefs([]);
+      return;
+    }
+    const isReceiverForbidden = r.fieldErrors.some(field => field.path[0] === 'target' && field.code === 'forbidden');
+    if (r.outcome === 'forbidden' || isReceiverForbidden) {
+      setRefusal(r.outcome === 'forbidden' ? 'handoff' : 'receiver');
+      setForm(previous => ({ ...previous, modelId: '', softwareId: '' }));
+      setModelPicked(false);
+      setDraftId('');
+      setFieldErrors({});
+      setErrorOnFields(false);
+      setErrorRefs([msg('handoffErrForbidden')]);
+      return;
+    }
     if (r.fieldErrors.some(field => field.path[0] === 'refs' && field.code === 'unresolved')) { setErrorRefs([msg('knowledgeUnresolvedRetry')]); check.retry(); return; }
     const guidance = r.fieldErrors.map(field => fieldGuidance(field, submittedMode, form.ownerKind));
     const invalid: Partial<Record<InvalidField, MessageRef>> = {};
     for (const field of guidance) if (field.control && !invalid[field.control]) invalid[field.control] = field.message;
     setFieldErrors(invalid);
     setErrorOnFields(r.outcome === 'invalid' && guidance.length > 0 && guidance.every(field => field.control));
-    setErrorRefs(r.outcome === 'conflict' ? [msg('investigationChangedReopen')] : r.outcome === 'forbidden' ? [msg('handoffErrForbidden')] : guidance.length ? guidance.map(field => field.message) : [msg('knowledgeCorrectInput')]);
+    setErrorRefs(r.outcome === 'conflict' ? [msg('investigationChangedReopen')] : guidance.length ? guidance.map(field => field.message) : [msg('knowledgeCorrectInput')]);
   }
   function confirm() {
     if (pending || (!again && (checkNotice || reason || conflict))) return;
@@ -158,9 +218,9 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
     <div className="-m-1 grid min-h-0 gap-4 overflow-y-auto p-1">
       <section className="grid gap-2 text-xs" aria-label={t('knowledgePrecheckAria')}>
         {check.loading && <div aria-label={t('knowledgeCheckingAria')} aria-busy="true"><Skeleton className="h-4" /></div>}
-        {checkNotice && <div id={`${uid}-check-outcome`}><OutcomeView compact response={checkAnswer} onRetry={check.retry}>{() => null}</OutcomeView></div>}
+        {checkNotice && checkAnswer && <div id={`${uid}-check-outcome`}><OutcomeView compact response={checkAnswer} onRetry={check.retry}>{() => null}</OutcomeView></div>}
         {sourceError && <p role="alert" className="text-text-danger-label">{t(sourceError.key, sourceError.params)}</p>}
-        {!check.loading && !checkNotice && !sourceError && <>
+        {!check.loading && !checkNotice && !sourceError && !handoffOrReceiverRefused && <>
           <p className="font-semibold">{t('knowledgeCheckCounts', { eligible: eligible.length, excluded, mismatched })}</p>
           <p className="text-text-secondary">{t('knowledgeMismatchNote')}</p>
           <details><summary className="cursor-pointer">{t(investigation.evidence.length === 1 ? 'knowledgeCheckDetailsOne' : 'knowledgeCheckDetails', { count: investigation.evidence.length })}</summary><ul className="mt-2 grid gap-2" aria-label={t('knowledgeCheckListAria')}>{investigation.evidence.map(({ ref }) => {
@@ -172,7 +232,7 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
       <Tabs value={mode} onValueChange={next => { if (!locked) { setMode(next === 'append' ? 'append' : 'create'); setErrorRefs([]); setFieldErrors({}); } }}>
         <TabsList aria-label={t('knowledgeTargetTabsAria')}><TabsTrigger value="create" disabled={locked}>{t('knowledgeTabCreate')}</TabsTrigger>{!lineDraft && <TabsTrigger value="append" disabled={locked}>{t('knowledgeTabAppend')}</TabsTrigger>}</TabsList>
         <TabsContent value="create" forceMount hidden={mode !== 'create'}><div className="grid gap-4 text-sm">
-          <HandoffOwnerFields uid={uid} value={form} roundDefault={roundDefault} roundHint={roundHint} disabled={locked || mode !== 'create'} errors={{ model: fieldErrors.model ? t(fieldErrors.model.key, fieldErrors.model.params) : undefined, software: fieldErrors.software ? t(fieldErrors.software.key, fieldErrors.software.params) : undefined }} onChange={edit} />
+          <HandoffOwnerFields uid={uid} value={form} roundDefault={roundDefault} roundHint={roundHint} authorityRefused={handoffOrReceiverRefused} onModelForbidden={clearModelSelection} disabled={locked || mode !== 'create'} errors={{ model: fieldErrors.model ? t(fieldErrors.model.key, fieldErrors.model.params) : undefined, software: fieldErrors.software ? t(fieldErrors.software.key, fieldErrors.software.params) : undefined }} onChange={edit} />
           <div className="grid content-start gap-1.5"><FieldLabel htmlFor={`${uid}-title`} required>{t('knowledgeTitleLabel')}</FieldLabel><Input id={`${uid}-title`} required aria-required="true" aria-invalid={!!fieldErrors.title} aria-describedby={`${uid}-title-hint${fieldErrors.title ? ` ${uid}-title-error` : ''}`} maxLength={200} disabled={locked || mode !== 'create'} value={form.title} onChange={e => edit({ title: e.target.value })} placeholder={t('knowledgeTitlePlaceholder')} /><p id={`${uid}-title-hint`} className="sr-only">{t('knowledgeTitleHint')}</p>{fieldErrors.title && <p id={`${uid}-title-error`} className="text-xs text-text-danger-label">{t(fieldErrors.title.key, fieldErrors.title.params)}</p>}</div>
           <div className="grid content-start gap-1.5"><FieldLabel htmlFor={`${uid}-observation`} required>{t('knowledgeObservationLabel')}</FieldLabel><Textarea ref={observationRef} id={`${uid}-observation`} required aria-required="true" aria-invalid={!!fieldErrors.observation} aria-describedby={`${uid}-observation-hint${fieldErrors.observation ? ` ${uid}-observation-error` : ''}`} rows={3} maxLength={20000} disabled={locked || mode !== 'create'} value={form.observation} onChange={e => edit({ observation: e.target.value })} placeholder={t('knowledgeObservationPlaceholder')} /><p id={`${uid}-observation-hint`} className="sr-only">{t('knowledgeObservationHint')}</p>{fieldErrors.observation && <p id={`${uid}-observation-error`} className="text-xs text-text-danger-label">{t(fieldErrors.observation.key, fieldErrors.observation.params)}</p>}</div>
           <p className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">{t('knowledgeTypeLabel')} <StatusBadge tone="neutral">{t('knowledgeTypeNeedsCheck')}</StatusBadge><span>{t('knowledgeVisibilityNote')}</span></p>
@@ -188,8 +248,8 @@ export function KnowledgeHandoffDialog({ investigation, entry, cancelling = fals
       </Tabs>
       <div className="grid gap-2 text-xs empty:hidden">
       {mode === 'append' && selected && <p>{t('knowledgeAppendSummary', { existing: selected.evidenceCount, added: eligible.length, total })}</p>}
-      {reason && !sourceError && !checkNotice && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{t(reason.key, reason.params)}</p>}
-      {!reason && <p className="text-xs text-text-secondary">{mode === 'create' ? t(eligible.length === 1 ? 'knowledgeCreateReadyOne' : 'knowledgeCreateReady', { count: eligible.length }) : t('knowledgeAppendReady')}</p>}
+      {reason && !sourceError && !checkNotice && !handoffOrReceiverRefused && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{t(reason.key, reason.params)}</p>}
+      {!reason && !handoffOrReceiverRefused && <p className="text-xs text-text-secondary">{mode === 'create' ? t(eligible.length === 1 ? 'knowledgeCreateReadyOne' : 'knowledgeCreateReady', { count: eligible.length }) : t('knowledgeAppendReady')}</p>}
       {error && <p ref={alertRef} role="alert" tabIndex={-1} className={errorOnFields && Object.keys(fieldErrors).length > 0 ? 'sr-only' : 'text-sm text-text-danger-label'}>{error}</p>}
       {conflict && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => { drafts.retry(); setDraftId(''); setConflict(false); }}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}
       </div>

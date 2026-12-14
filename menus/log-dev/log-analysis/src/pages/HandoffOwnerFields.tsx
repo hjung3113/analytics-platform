@@ -10,14 +10,14 @@ import { useSourceRead } from './useSourceRead';
 
 export type HandoffOwner = { ownerKind: 'model' | 'software'; modelId: string; softwareId: string };
 type Option = { value: string; label: string };
-const modelOption = (row: RoundDraftModel): Option => ({ value: row.id, label: `${row.code} · ${row.name}` });
+const modelOption = (row: RoundDraftModel): Option => ({ value: row.id, label: row.code === row.name ? row.code : `${row.code} · ${row.name}` });
 function useRequiredPicker(id: string) {
   // Combobox forwards descriptions and invalid state, but has no required prop. Keep this semantic local to the form.
   useEffect(() => { document.getElementById(id)?.setAttribute('aria-required', 'true'); }, [id]);
 }
 
 /** Menu-local domain picker: mirrors ItemFormParts without importing another menu. */
-export function HandoffOwnerFields({ uid, value, onChange, disabled, errors, roundDefault, roundHint }: { uid: string; value: HandoffOwner; onChange: (patch: Partial<HandoffOwner>) => void; disabled: boolean; errors: { model?: string; software?: string }; roundDefault?: RoundDraftModel; roundHint?: ExplorerMessageKey }) {
+export function HandoffOwnerFields({ uid, value, onChange, disabled, errors, roundDefault, roundHint, authorityRefused = false, onModelForbidden }: { uid: string; value: HandoffOwner; onChange: (patch: Partial<HandoffOwner>) => void; disabled: boolean; errors: { model?: string; software?: string }; roundDefault?: RoundDraftModel; roundHint?: ExplorerMessageKey; authorityRefused?: boolean; onModelForbidden?: () => void }) {
   const t = useMessages(EXPLORER_MESSAGES);
   const { t: kt } = useI18n();
   useRequiredPicker(`${uid}-model`);
@@ -25,22 +25,31 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors, rou
   const [page, setPage] = useState(0);
   const [options, setOptions] = useState<Option[]>([]);
   const [picked, setPicked] = useState<Option | null>(null);
-  const models = useSourceRead(handoffModelsEndpoint, { q: search || null, page, pageSize: 20 });
+  const models = useSourceRead(handoffModelsEndpoint, { q: search || null, page, pageSize: 20 }, !authorityRefused);
   const answer = models.cancelled ? null : models.response;
   const data = answer?.outcome === 'ok' ? answer.data : null;
   const noModels = answer?.outcome === 'empty' || (data?.total === 0 && data.rows.length === 0);
   const emptyModelSearch = !disabled && !models.loading && search.trim() !== '' && noModels;
-  const modelForbidden = answer?.outcome === 'forbidden';
-  const selected = picked ?? (roundDefault ? modelOption(roundDefault) : null);
+  const modelForbidden = authorityRefused || answer?.outcome === 'forbidden';
+  const selected = modelForbidden ? null : (picked ?? (roundDefault ? modelOption(roundDefault) : null));
   const visibleOptions = modelForbidden ? [] : options;
   useEffect(() => {
+    if (authorityRefused) {
+      setOptions([]);
+      setPicked(null);
+      return;
+    }
     if (!data) {
-      if (answer?.outcome === 'forbidden') { setOptions([]); setPicked(null); }
+      if (answer?.outcome === 'forbidden') {
+        setOptions([]);
+        setPicked(null);
+        onModelForbidden?.();
+      }
       return;
     }
     const next = data.rows.filter(row => row.active).map(modelOption);
     setOptions(previous => page === 0 ? next : [...previous, ...next.filter(row => !previous.some(p => p.value === row.value))]);
-  }, [answer, data, page]);
+  }, [answer, authorityRefused, data, onModelForbidden, page]);
   const hasMore = data !== null && (page + 1) * 20 < data.total;
   return <div className="grid content-start gap-1.5">
     <FieldLabel htmlFor={`${uid}-model`} required>{t('ownerTargetLabel')}</FieldLabel>

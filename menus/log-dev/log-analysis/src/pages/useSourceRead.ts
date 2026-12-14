@@ -14,6 +14,7 @@ export function useSourceRead<P, T>(endpoint: EndpointSpec<P, T>, params: P, ena
   if (activation.enabled !== enabled) setActivation({ enabled, epoch });
   const key = JSON.stringify([endpoint.id, params, revision, user.id, round, enabled, epoch]);
   const [settled, setSettled] = useState<{ key: string; response: ApiResponse<T> | null; cancelled: boolean } | null>(null);
+  if (!enabled && settled !== null) setSettled(null);
   const controller = useRef<AbortController | null>(null);
   const ready = request.ready;
   useEffect(() => {

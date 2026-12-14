@@ -2,11 +2,13 @@ import { sourceRecordQuerySchema, sourceRowSchema, sourceSampleSetSchema } from 
 import type { z } from 'zod/v4';
 import { describe, expect, it } from 'vitest';
 
-import type {
-  SampleSet as MenuSampleSet,
-  SourceQuery as MenuSourceQuery,
-  SourceRow as MenuSourceRow,
+import {
+  EVIDENCE_REFS_MAX as MENU_EVIDENCE_REFS_MAX,
+  type SampleSet as MenuSampleSet,
+  type SourceQuery as MenuSourceQuery,
+  type SourceRow as MenuSourceRow,
 } from '../../../../../../menus/log-dev/log-analysis/src/endpoints.js';
+import { EVIDENCE_REFS_MAX } from '../domain/evidence-ref.js';
 
 // The menu keeps hand copies of the SourceReadPort shapes (menus/log-dev/log-analysis/src/endpoints.ts). Menu types are erased at
 // runtime, so each copy is held two ways: a compile-time identity with the server schema (typechecked by
@@ -46,5 +48,9 @@ describe('menu hand copies match the server SourceReadPort schemas', () => {
 
   it('a field the server does not know is refused (the copy cannot grow one silently)', () => {
     expect(sourceRowSchema.safeParse({ ...row, extra: 1 }).success).toBe(false);
+  });
+
+  it('shares the evidence basket capacity with the server contract (C5)', () => {
+    expect(MENU_EVIDENCE_REFS_MAX).toBe(EVIDENCE_REFS_MAX);
   });
 });

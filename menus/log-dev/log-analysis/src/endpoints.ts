@@ -7,6 +7,8 @@ export type SampleSet = { sourceOwner: string; files: { fileRef: string; order: 
 export type SourceQuery = { text?: string; logType?: string; module?: string; event?: string; context?: Record<string, string> };
 export type SourceRow = { fileRef: string; fileOrder: number; line: number; text: string; truncated: boolean; timestamp: string | null; timeReversal: boolean; synthetic: boolean };
 export type EvidenceRef = { fileRef: string; line: number; fileSha256: string; note?: string };
+/** Maximum stored evidence locations per investigation; pinned to server EVIDENCE_REFS_MAX by menu-source-row-drift.test.ts. */
+export const EVIDENCE_REFS_MAX = 100;
 export type SourceState = 'ok' | 'partial' | 'truncated' | 'unsupported' | 'permission_denied' | 'source_absent';
 export type SourceAnswer = { state: SourceState; reason: string | null; synthetic: boolean; label: string | null };
 export type RecordsPage = SourceAnswer & { rows: SourceRow[]; nextCursor: string | null; partial: boolean; truncated: boolean };

@@ -25,12 +25,15 @@ describe('handoffCheck Round model projection (#4038)', () => {
     const getRoundSourceBinding = vi.fn(async () => state === 'unreadable Round' ? null : { sampleSet, ownerModelId: model.id });
     if (state === 'Round access changed') getRoundSourceBinding.mockResolvedValueOnce({ sampleSet, ownerModelId: model.id }).mockResolvedValueOnce(null);
     const listModels = vi.fn(async () => ({ rows: state === 'hidden model' ? [] : [{ ...model, active: state !== 'inactive' }] }));
+    const getModel = vi.fn(async () => state === 'hidden model' ? null : { id: model.id, vendorId: 'v', name: model.name, active: state !== 'inactive' });
     const deps = {
       lifecycleRead: { getRoundSampleSet: async () => sampleSet, getRoundSourceBinding },
       handoff: {
         sourceReadPort: {},
+        sourceOwnerAccess: { allows: async () => true },
+        currentActor: async (_tx: unknown, who: unknown) => who,
         draftIntake: { canIntake: async () => state !== 'no intake permission' },
-        knowledgeLookup: { listModels },
+        knowledgeLookup: { listModels, getModel },
       },
     } as unknown as InvestigationDeps;
     const endpoint = defined(handoffEndpoints(deps).find(item => item.spec.id === 'logExplorer.handoffCheck'));
@@ -55,9 +58,16 @@ describe('handoffCheck for one stored line (#4038)', () => {
   it.each(['stored', 'missing'] as const)('checks a %s location without reading other stored evidence', async state => {
     const chosen = { fileRef: 'synthetic', line: 1, fileSha256: 'a'.repeat(64) };
     const sample = { ...sampleSet, files: [{ fileRef: chosen.fileRef, sha256: chosen.fileSha256, order: 1 }] };
+    vi.mocked(holdsMenuPermission).mockResolvedValue(true);
     vi.mocked(getOwned).mockResolvedValue({ origin: 'standalone', evidence: [chosen, { ...chosen, line: 2 }], sampleSet: sample } as NonNullable<Awaited<ReturnType<typeof getOwned>>>);
     vi.mocked(resolveHandoffRefs).mockResolvedValueOnce(state === 'stored' ? [true] : []);
-    const deps = { handoff: { sourceReadPort: {} } } as unknown as InvestigationDeps;
+    const deps = {
+      handoff: {
+        sourceReadPort: {},
+        sourceOwnerAccess: { allows: async () => true },
+        currentActor: async (_tx: unknown, who: unknown) => who,
+      },
+    } as unknown as InvestigationDeps;
     const endpoint = defined(handoffEndpoints(deps).find(item => item.spec.id === 'logExplorer.handoffCheck'));
     const actor = { actor_id: 'actor', workspace_id: 'workspace', role_level: 'developer' } as const;
     const ref = { fileRef: chosen.fileRef, line: state === 'stored' ? chosen.line : 3 };

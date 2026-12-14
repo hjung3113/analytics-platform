@@ -11,6 +11,8 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
 
 import type { Db } from '../../db/client.js';
+import { currentAuthContext } from '../../lib/auth-context.js';
+import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
 import { markAuthGuard } from '../../middleware/route-auth.js';
 import type { SessionService } from '../auth/session-service.js';
 import { refuseLostTokenContext } from '../api-tokens/gate.js';
@@ -81,9 +83,17 @@ export const menuQueryDispatchRoutes: FastifyPluginAsync<MenuDispatchRoutesOptio
     const sessionVersion = () => version ??= opts.sessionVersionOf
       ? opts.sessionVersionOf(loaded, reads)
       : unavailableSessionVersion();
+    const cookie = req.cookies?.[SESSION_COOKIE_NAME];
+    const sessionActive = currentAuthContext().kind === 'session'
+      ? async () => {
+          if (!cookie) return false;
+          const fresh = await opts.sessionService.loadActive(cookie);
+          return fresh !== null && fresh.session.workspaceId === opts.workspaceId && fresh.actor.id === loaded.actor.id;
+        }
+      : undefined;
     let answer;
     try {
-      answer = await runQuery(reads ? { ...shape, reads } : shape, actor, req.id, abandoned.signal, sessionVersion, arrivals.get(req));
+      answer = await runQuery(reads ? { ...shape, reads } : shape, actor, req.id, abandoned.signal, sessionVersion, arrivals.get(req), sessionActive);
     } catch (error) {
       // A forwarded endpoint's upstream failed as transport (forwarder.ts): 502/504 with the same
       // correlation id and none of the upstream's body text. Anything else keeps the 500 path.

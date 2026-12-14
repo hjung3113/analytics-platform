@@ -81,6 +81,8 @@ export interface EndpointHandlerArgs {
   timeDomainId?: string;
   /** Fires when the client abandons the request (connection closed before the answer was sent). Absent for a caller that cannot cancel. */
   signal?: AbortSignal;
+  /** Re-checks whether a cookie session is still active for this workspace and actor; absent outside HTTP or on token calls. */
+  sessionActive?: () => Promise<boolean>;
 }
 
 export interface MenuEndpointDeclaration<T = unknown> {

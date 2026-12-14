@@ -6,7 +6,7 @@ import { HeaderOverflowItem, OrderedIntervalTrack, OutcomeView, PageKeyWarning, 
 import { Button, FormField, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, SearchInput, Skeleton, StatusBadge, Tabs, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
 import { investigationsEndpoint, investigationDetailEndpoint, investigationUpdate, isUuid, periodsEndpoint, recordsEndpoint, type Investigation, type InvestigationFilters, type SampleSet, type SourceRow } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
-import { BasketDrawer, ExportDialog, RecordDrawer, RoundStartButton, SampleDialog, SourceNotice, useRoundInvestigationStart } from './ExplorerPanels';
+import { BasketDrawer, ExportDialog, RecordDrawer, RoundStartButton, SampleDialog, SourceNotice, useProvisionalLineDraft, useRoundInvestigationStart } from './ExplorerPanels';
 import { periodSelectionOf, queryFrom, selectionOf, sequenceData, sourceReadable } from './explorerModel';
 import { DEFAULT_PAGE_KEYS, PageKeysContext, type PageKeys } from './pageKeys';
 import { useSourceRead } from './useSourceRead';
@@ -125,15 +125,27 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   const [periodPaging, setPeriodPaging] = useState<{ key: string; cursors: (string | null)[]; index: number }>({ key: filterKey, cursors: [null], index: 0 });
   if (periodPaging.key !== filterKey) setPeriodPaging({ key: filterKey, cursors: [null], index: 0 });
   const periodCursor = periodPaging.key === filterKey ? periodPaging.cursors[periodPaging.index] ?? null : null;
-  const records = useSourceRead(recordsEndpoint, { sampleSet: set!, query, cursor, limit: 200 }, !!set && !keys.invalid && tab === 'raw');
-  const periods = useSourceRead(periodsEndpoint, { sampleSet: set!, query, cursor: periodCursor, limit: 200 }, !!set && !keys.invalid && tab === 'sequence');
+  const [accessDenied, setAccessDenied] = useState(false);
+  const records = useSourceRead(recordsEndpoint, { sampleSet: set!, query, cursor, limit: 200 }, !!set && !keys.invalid && tab === 'raw' && !accessDenied);
+  const periods = useSourceRead(periodsEndpoint, { sampleSet: set!, query, cursor: periodCursor, limit: 200 }, !!set && !keys.invalid && tab === 'sequence' && !accessDenied);
   const update = useMenuAction(investigationUpdate);
-  const [writeNotice, setWriteNotice] = useState<MessageRef | null>(null);
+  const [noticeState, setNoticeState] = useState<{ source: string; notice: MessageRef | null }>({ source: drawerIdentity, notice: null });
+  if (noticeState.source !== drawerIdentity) setNoticeState({ source: drawerIdentity, notice: null });
+  const writeNotice = noticeState.source === drawerIdentity ? noticeState.notice : null;
+  const setWriteNotice = (notice: MessageRef | null) => setNoticeState({ source: drawerIdentity, notice });
   const [filterOpen, setFilterOpen] = useState(false);
   const firstFilterRef = useRef<HTMLInputElement>(null);
   const narrow = useSyncExternalStore(subscribeNarrow, narrowSnapshot, () => false);
   const filterIme = useImeEnterGuard();
   const selection = set ? selectionOf(focus, set) : null;
+  const activeRecordSelection = !keys.invalid && !embedded && drawer !== 'basket' && selection && set ? selection : null;
+  const provisional = useProvisionalLineDraft({
+    investigationId: investigation.id,
+    identity: drawerIdentity,
+    activeSelection: activeRecordSelection,
+    onVersion: acceptVersion,
+    onNotice: setWriteNotice,
+  });
   const drawerOpen = drawer === 'basket' || !!selection;
   const compactColumns = narrow && drawerOpen;
   const columns = useMemo<PlatformColumn<SourceRow>[]>(() => {
@@ -149,7 +161,6 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   }, [compactColumns, drawerOpen, lang, t]);
   const data = records.response?.data;
   const periodData = periods.response?.data;
-  const [accessDenied, setAccessDenied] = useState(false);
   if ((data?.state === 'permission_denied' || periodData?.state === 'permission_denied') && !accessDenied) setAccessDenied(true);
   const synthetic = (tab === 'raw' ? data : periodData)?.synthetic;
   const active = tab === 'raw' ? records : periods;
@@ -179,7 +190,10 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
     period: { label: t('sequencePeriodState'), colorToken: 'chart-blue' as const },
     incomplete: { label: t('sequenceIncompleteState'), colorToken: 'chart-series-3' as const },
   }), [t]);
-  const closeDrawer = () => setPage({ [pageKeys.focus]: null, [pageKeys.drawer]: null });
+  const closeDrawer = () => {
+    provisional.discardForClose();
+    setPage({ [pageKeys.focus]: null, [pageKeys.drawer]: null });
+  };
   const conditions = <Popover open={filterOpen} onOpenChange={setFilterOpen}>
       <PopoverTrigger asChild>
         <Button type="button" variant="secondary" size="toolbar" className="shrink min-w-0 max-w-[min(24rem,28vw)] justify-start whitespace-nowrap">
@@ -227,8 +241,8 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
           {tab === 'sequence' && !accessDenied && track && periodData && <><div className="flex shrink-0 items-center justify-between gap-2 text-xs text-text-secondary"><span>{t(periodCount === 1 ? 'periodRangeSummaryOne' : 'periodRangeSummary', { count: periodCount })}</span><div className="flex gap-2"><Button variant="ghost" size="toolbar" disabled={periodPaging.index === 0} onClick={() => setPeriodPaging(p => ({ ...p, index: p.index - 1 }))}>{t('previousPeriodRange')}</Button><Button variant="ghost" size="toolbar" disabled={!periodData.nextCursor} onClick={() => { if (periodData.nextCursor) setPeriodPaging(p => ({ ...p, cursors: [...p.cursors.slice(0, p.index + 1), periodData.nextCursor], index: p.index + 1 })); }}>{t('nextPeriodRange')}</Button></div></div><OrderedIntervalTrack ariaLabel={t('tabSequence')} description={t('sequenceDescription')} {...track} height={Math.min(288, track.lanes.length * 28 + 56)} states={sequenceStates} axisLabel={t('sequenceAxisLabel')} selectedId={set ? periodSelectionOf(set, periodData.rows, focus) : null} onSelect={item => setPage({ [pageKeys.focus]: item?.id ?? null, [pageKeys.drawer]: item ? 'record' : null })} state={!sourceReadable(periodData.state) ? { kind: periodData.state === 'permission_denied' ? 'forbidden' : 'unsupported', title: t('sequenceUnsupportedTitle'), body: t('sequenceUnsupportedBody') } : periodData.nextCursor || periodData.state === 'partial' ? { kind: 'partial', title: t('sequencePartialTitle') } : undefined} /></>}
         </>}
       </>}
-      {!keys.invalid && !embedded && drawer === 'basket' && <BasketDrawer key={drawerIdentity} onVersion={acceptVersion} investigation={currentInvestigation} onClose={closeDrawer} />}
-      {!keys.invalid && (embedded || drawer !== 'basket') && selection && set && <RecordDrawer onVersion={acceptVersion} embedded={embedded} roundStart={roundStart} key={JSON.stringify([drawerIdentity, selection.fileRef, selection.line])} investigation={currentInvestigation} blocked={accessDenied} onDenied={() => setAccessDenied(true)} set={set} selection={selection} onClose={closeDrawer} />}
+      {!keys.invalid && !embedded && drawer === 'basket' && <BasketDrawer key={drawerIdentity} onVersion={acceptVersion} onDenied={() => setAccessDenied(true)} investigation={currentInvestigation} onClose={closeDrawer} />}
+      {!keys.invalid && (embedded || drawer !== 'basket') && selection && set && <RecordDrawer onVersion={acceptVersion} embedded={embedded} roundStart={roundStart} provisional={embedded ? undefined : provisional} key={JSON.stringify([drawerIdentity, selection.fileRef, selection.line])} investigation={currentInvestigation} blocked={accessDenied} onDenied={() => setAccessDenied(true)} set={set} selection={selection} onClose={closeDrawer} />}
     </div>
   );
   const framed = frame ? frame({ children: inner }) : <PlatformPage layout="fill" description={set ? t(fileCount === 1 ? 'pageDescriptionOne' : 'pageDescription', { count: fileCount }) : undefined} secondaryActions={set && <ExportEntry set={set} summary={summary} />}>{inner}</PlatformPage>;

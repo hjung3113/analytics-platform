@@ -1046,6 +1046,7 @@ describe('RoundSourceView, the Round tab body the app injects (#1475)', () => {
 
 describe('first-use investigation drafts (#4038)', () => {
   const baseRead = read.getMockImplementation()!;
+  const baseWrite = write.getMockImplementation()!;
   const line = { fileRef: 'source-b', line: 1, fileSha256: 'b'.repeat(64) };
   const entry = (ref: typeof line): Investigation['evidence'][number] => ({ ref, state: { code: 'available' }, sourceAccess: 'unchecked' });
   const model = { id: '40380000-0000-4000-8000-000000000001', code: 'SYN-A', name: '합성 모델 A', active: true };
@@ -1064,7 +1065,7 @@ describe('first-use investigation drafts (#4038)', () => {
       return baseRead(request, signal);
     });
   });
-  afterEach(() => read.mockImplementation(baseRead));
+  afterEach(() => { read.mockImplementation(baseRead); write.mockReset(); write.mockImplementation(baseWrite); });
 
   async function lineAction() {
     fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 상세' }));
@@ -1225,10 +1226,421 @@ describe('first-use investigation drafts (#4038)', () => {
     expect(screen.queryByDisplayValue('합성 제한 관찰')).toBeNull();
     expect(write).not.toHaveBeenCalled();
   });
+
+  it('shows a model code once when code equals name in the owner picker (Lead 1)', async () => {
+    const sameCodeName = { id: '40380000-0000-4000-8000-000000000099', code: 'MX-300', name: 'MX-300', vendorName: '합성', active: true };
+    round();
+    answer = () => checkAnswer(sameCodeName);
+    const previous = read.getMockImplementation()!;
+    read.mockImplementation(async (request, signal) => {
+      if (request.endpoint === 'logExplorer.handoffModels') return ok({ rows: [sameCodeName, alternative], total: 2 });
+      return previous(request, signal);
+    });
+    mount();
+    const dialog = await basketDraft();
+    await within(dialog).findByText('차수에 연결된 모델을 먼저 골랐습니다.');
+    expect(modelPicker(dialog).textContent).toBe('MX-300');
+    expect(modelPicker(dialog).textContent).not.toContain('MX-300 · MX-300');
+    fireEvent.click(modelPicker(dialog));
+    expect((await screen.findByRole('option', { name: 'MX-300' })).textContent).toBe('MX-300');
+    expect((await screen.findByRole('option', { name: /SYN-B/ })).textContent).toBe('SYN-B · 합성 모델 B');
+  });
+
+  it('evicts rendered raw, surrounding and parsed values on precheck source_forbidden with stable keys and ignores late replies (C2)', async () => {
+    investigation.evidence = [entry(line)];
+    let parsedCall = 0;
+    let releaseLateParsed: ((value: ApiResponse<unknown>) => void) | null = null;
+    const previous = read.getMockImplementation()!;
+    read.mockImplementation(async (request, signal) => {
+      if (request.endpoint === 'logExplorer.parsed') {
+        parsedCall += 1;
+        if (parsedCall === 1) {
+          return ok({ state: 'ok', reason: null, synthetic: true, label: '합성', extractedFields: { Equipment: 'SECRET-EQ-1' }, parserIn: 'SECRET-PARSER-IN', parserOut: 'SECRET-PARSER-OUT', truncated: false });
+        }
+        return new Promise(resolve => { releaseLateParsed = resolve; });
+      }
+      if (request.endpoint === 'logExplorer.window') {
+        return ok({
+          state: 'ok', reason: null, synthetic: true, label: '합성', truncated: false,
+          rows: [
+            { fileRef: 'source-b', fileOrder: 1, line: 1, text: 'RAW-SECRET-TARGET', truncated: false, timestamp: null, timeReversal: false, synthetic: true },
+            { fileRef: 'source-b', fileOrder: 1, line: 2, text: 'SURROUNDING-SECRET-LINE', truncated: false, timestamp: null, timeReversal: false, synthetic: true },
+          ],
+        });
+      }
+      if (request.endpoint === 'logExplorer.handoffCheck') return ok({ state: 'source_forbidden', refs: [] });
+      return previous(request, signal);
+    });
+    mount();
+    const action = await lineAction() as HTMLButtonElement;
+    await screen.findByText('RAW-SECRET-TARGET');
+    expect(screen.getByText(/SURROUNDING-SECRET-LINE/)).toBeTruthy();
+    expect(screen.getByText('SECRET-EQ-1')).toBeTruthy();
+    expect(screen.getByText('SECRET-PARSER-IN')).toBeTruthy();
+    expect(screen.getByText('SECRET-PARSER-OUT')).toBeTruthy();
+
+    fireEvent.click(action);
+    const dialog = await draft();
+    await within(dialog).findByText('원본 접근 권한이 없어 넘길 수 없습니다.');
+    expect(within(dialog).queryByText(/넘길 \d/)).toBeNull();
+    expect((within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('RAW-SECRET-TARGET')).toBeNull();
+    expect(screen.queryByText(/SURROUNDING-SECRET-LINE/)).toBeNull();
+    expect(screen.queryByText('SECRET-EQ-1')).toBeNull();
+    expect(screen.queryByText('SECRET-PARSER-IN')).toBeNull();
+    expect(screen.queryByText('SECRET-PARSER-OUT')).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull());
+    expect(screen.queryByText('RAW-SECRET-TARGET')).toBeNull();
+    expect(screen.queryByText(/SURROUNDING-SECRET-LINE/)).toBeNull();
+    expect(screen.queryByText('SECRET-EQ-1')).toBeNull();
+    expect((screen.getByRole('button', { name: '이 줄로 관찰 사실 쓰기' }) as HTMLButtonElement).disabled).toBe(true);
+
+    if (releaseLateParsed) {
+      await act(async () => {
+        releaseLateParsed!(ok({ state: 'ok', reason: null, synthetic: true, label: '합성', extractedFields: { Equipment: 'LATE-SECRET' }, parserIn: 'LATE-IN', parserOut: 'LATE-OUT', truncated: false }));
+      });
+    }
+    expect(screen.queryByText('LATE-SECRET')).toBeNull();
+    expect(screen.queryByText('RAW-SECRET-TARGET')).toBeNull();
+  });
+
+  it('evicts drawer Source values and drops precheck on save refs:source_forbidden and ignores a late older window reply (C2)', async () => {
+    investigation.evidence = [entry(line)];
+    let releaseLateParsed: ((value: ApiResponse<unknown>) => void) | null = null;
+    const previous = read.getMockImplementation()!;
+    read.mockImplementation(async (request, signal) => {
+      if (request.endpoint === 'logExplorer.window') {
+        return ok({
+          state: 'ok', reason: null, synthetic: true, label: '합성', truncated: false,
+          rows: [
+            { fileRef: 'source-b', fileOrder: 1, line: 1, text: 'RAW-SAVE-SECRET', truncated: false, timestamp: null, timeReversal: false, synthetic: true },
+            { fileRef: 'source-b', fileOrder: 1, line: 2, text: 'SURROUNDING-SAVE-SECRET', truncated: false, timestamp: null, timeReversal: false, synthetic: true },
+          ],
+        });
+      }
+      if (request.endpoint === 'logExplorer.parsed') {
+        return new Promise(resolve => { releaseLateParsed = resolve; });
+      }
+      return previous(request, signal);
+    });
+    mount();
+    const action = await lineAction() as HTMLButtonElement;
+    await screen.findByText('RAW-SAVE-SECRET');
+    await act(async () => {
+      releaseLateParsed!(ok({ state: 'ok', reason: null, synthetic: true, label: '합성', extractedFields: { Equipment: 'PARSED-SAVE-SECRET' }, parserIn: 'IN-SAVE', parserOut: 'OUT-SAVE', truncated: false }));
+    });
+    await screen.findByText('PARSED-SAVE-SECRET');
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    const dialog = await draft();
+    await within(dialog).findByText(/넘길 1 · 제외 0/);
+    await chooseAlternative(dialog);
+    fireEvent.change(within(dialog).getByLabelText(/제목/), { target: { value: '합성 제목' } });
+    fireEvent.change(within(dialog).getByLabelText(/관찰 사실/), { target: { value: '합성 관찰' } });
+    write.mockResolvedValueOnce({
+      outcome: 'invalid', data: null, version: null,
+      fieldErrors: [{ path: ['refs'], code: 'source_forbidden' }],
+      replayed: false, correlationId: 'save-source-forbidden',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }));
+    await within(dialog).findByText('원본 접근 권한이 없어 넘길 수 없습니다.');
+    expect(within(dialog).queryByText(/넘길 1/)).toBeNull();
+    expect(within(dialog).queryByText(/새 초안에 근거 위치/)).toBeNull();
+    expect((within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('RAW-SAVE-SECRET')).toBeNull();
+    expect(screen.queryByText(/SURROUNDING-SAVE-SECRET/)).toBeNull();
+    expect(screen.queryByText('PARSED-SAVE-SECRET')).toBeNull();
+  });
+
+  it.each(['save handoff forbidden', 'save receiver forbidden', 'precheck handoff forbidden'] as const)(
+    'drops suggested model, selected model and precheck on %s and ignores late replies (C2)',
+    async mode => {
+      round();
+      investigation.evidence = [entry(line)];
+      let releaseLateCheck: ((value: ApiResponse<unknown>) => void) | null = null;
+      let releaseLateModels: ((value: ApiResponse<unknown>) => void) | null = null;
+      let checkCalls = 0;
+      const previous = read.getMockImplementation()!;
+      read.mockImplementation(async (request, signal) => {
+        if (request.endpoint === 'logExplorer.handoffCheck') {
+          checkCalls += 1;
+          if (mode === 'precheck handoff forbidden') return { ...ok(null), outcome: 'forbidden' };
+          if (checkCalls === 1) return checkAnswer(model);
+          return new Promise(resolve => { releaseLateCheck = resolve; });
+        }
+        if (request.endpoint === 'logExplorer.handoffModels') {
+          if (mode === 'precheck handoff forbidden') {
+            return new Promise(resolve => { releaseLateModels = resolve; });
+          }
+          return ok({ rows: [alternative], total: 1 });
+        }
+        return previous(request, signal);
+      });
+      mount();
+      const dialog = await basketDraft();
+      if (mode === 'precheck handoff forbidden') {
+        await within(dialog).findByText('이 Scope에 접근 권한이 없습니다');
+        if (releaseLateModels) {
+          await act(async () => releaseLateModels!(ok({ rows: [model, alternative], total: 2 })));
+        }
+        expect(within(dialog).queryByText(/SYN-A/)).toBeNull();
+        expect(within(dialog).queryByText(/SYN-B/)).toBeNull();
+        expect(within(dialog).queryByText(/넘길 1/)).toBeNull();
+        expect(modelPicker(dialog).textContent).toContain('모델 선택');
+        expect((within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }) as HTMLButtonElement).disabled).toBe(true);
+        return;
+      }
+
+      await within(dialog).findByText('차수에 연결된 모델을 먼저 골랐습니다.');
+      expect(modelPicker(dialog).textContent).toContain('SYN-A');
+      await chooseAlternative(dialog);
+      expect(modelPicker(dialog).textContent).toContain('SYN-B');
+      await within(dialog).findByText(/넘길 1 · 제외 0/);
+      fireEvent.change(within(dialog).getByLabelText(/제목/), { target: { value: '합성 제목' } });
+      fireEvent.change(within(dialog).getByLabelText(/관찰 사실/), { target: { value: '합성 관찰' } });
+      write.mockResolvedValueOnce(
+        mode === 'save handoff forbidden'
+          ? { outcome: 'forbidden', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'save-handoff-forbidden' }
+          : { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['target'], code: 'forbidden' }], replayed: false, correlationId: 'save-receiver-forbidden' },
+      );
+      fireEvent.click(within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }));
+      await within(dialog).findByText('넘기기 권한이 없습니다');
+      expect(within(dialog).queryByText(/넘길 1/)).toBeNull();
+      expect(within(dialog).queryByText(/차수에 연결된 모델을 먼저 골랐습니다/)).toBeNull();
+      expect(modelPicker(dialog).textContent).not.toContain('SYN-A');
+      expect(modelPicker(dialog).textContent).not.toContain('SYN-B');
+      expect(modelPicker(dialog).textContent).toContain('모델 선택');
+      expect((within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }) as HTMLButtonElement).disabled).toBe(true);
+      if (releaseLateCheck) {
+        await act(async () => releaseLateCheck!(checkAnswer(model)));
+      }
+      expect(within(dialog).queryByText(/넘길 1/)).toBeNull();
+      expect(modelPicker(dialog).textContent).not.toContain('SYN-A');
+    },
+  );
+
+  it.each(['removed', 'retained'] as const)('reconciles a delayed add when the record drawer is closed before settlement (%s) (C4)', async rollbackOutcome => {
+    let releaseAdd: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    let releaseRemove: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    write
+      .mockImplementationOnce(() => new Promise(resolve => { releaseAdd = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { releaseRemove = resolve; }));
+    mount();
+    const action = await lineAction() as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    await waitFor(() => expect(releaseAdd).not.toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: '상세 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '이 줄로 관찰 사실 쓰기' })).toBeNull());
+
+    await act(async () => {
+      investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+      releaseAdd!({ outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'delayed-add' });
+    });
+    await waitFor(() => expect(write.mock.calls[1]?.[0]).toMatchObject({
+      action: 'logExplorer.evidenceRemove', expectedVersion: '2', input: { id, ref: { fileRef: line.fileRef, line: line.line } },
+    }));
+    expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull();
+
+    await act(async () => {
+      if (rollbackOutcome === 'removed') {
+        investigation = { ...investigation, version: '3', evidence: [] };
+        releaseRemove!({ outcome: 'ok', data: { version: '3' }, version: '3', fieldErrors: [], replayed: false, correlationId: 'delayed-remove' });
+      } else {
+        releaseRemove!({ outcome: 'conflict', data: null, version: '3', fieldErrors: [], replayed: false, correlationId: 'delayed-remove-conflict' });
+      }
+    });
+    const expectedMsg = rollbackOutcome === 'removed' ? '근거 위치를 뺐습니다.' : '담은 줄을 빼지 못했습니다. 근거 위치 바구니를 확인해 주세요.';
+    expect(await screen.findByText(expectedMsg)).toBeTruthy();
+    const expectedCount = rollbackOutcome === 'removed' ? 0 : 1;
+    await waitFor(() => expect(screen.getByRole('button', { name: `근거 위치 바구니 · ${expectedCount}` })).toBeTruthy());
+  });
+
+  it.each(['removed', 'retained'] as const)('guards and reconciles a delayed add across browser Back (%s) (C4)', async rollbackOutcome => {
+    function DiscardProbe() {
+      const request = useLeaveRequest();
+      return request?.via === 'history' ? <button type="button" data-testid="discard-pending-add" onClick={request.confirm}>변경 버리고 이동</button> : null;
+    }
+    let releaseAdd: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    let releaseRemove: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    write
+      .mockImplementationOnce(() => new Promise(resolve => { releaseAdd = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { releaseRemove = resolve; }));
+    mount(<><LogExplorer params={{}} /><DiscardProbe /></>);
+    const action = await lineAction() as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    await waitFor(() => expect(releaseAdd).not.toBeNull());
+
+    window.history.back();
+    fireEvent.click(await screen.findByTestId('discard-pending-add'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '이 줄로 관찰 사실 쓰기' })).toBeNull());
+
+    await act(async () => {
+      investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+      releaseAdd!({ outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'delayed-add-back' });
+    });
+    await waitFor(() => expect(write.mock.calls[1]?.[0]).toMatchObject({
+      action: 'logExplorer.evidenceRemove', expectedVersion: '2', input: { id, ref: { fileRef: line.fileRef, line: line.line } },
+    }));
+    await act(async () => {
+      if (rollbackOutcome === 'removed') {
+        investigation = { ...investigation, version: '3', evidence: [] };
+        releaseRemove!({ outcome: 'ok', data: { version: '3' }, version: '3', fieldErrors: [], replayed: false, correlationId: 'delayed-remove-back' });
+      } else {
+        releaseRemove!({ outcome: 'conflict', data: null, version: '3', fieldErrors: [], replayed: false, correlationId: 'delayed-remove-back-conflict' });
+      }
+    });
+    const expectedMsg = rollbackOutcome === 'removed' ? '근거 위치를 뺐습니다.' : '담은 줄을 빼지 못했습니다. 근거 위치 바구니를 확인해 주세요.';
+    expect(await screen.findByText(expectedMsg)).toBeTruthy();
+    const expectedCount = rollbackOutcome === 'removed' ? 0 : 1;
+    await waitFor(() => expect(screen.getByRole('button', { name: `근거 위치 바구니 · ${expectedCount}` })).toBeTruthy());
+  });
+
+  it.each(['removed', 'retained'] as const)('reports delayed rollback settlement after discarding an open fresh draft on browser Back (%s) (C4)', async rollbackOutcome => {
+    function DiscardProbe() {
+      const request = useLeaveRequest();
+      return request?.via === 'history' ? <button type="button" data-testid="discard-open-draft" onClick={request.confirm}>변경 버리고 이동</button> : null;
+    }
+    let releaseRemove: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    write
+      .mockImplementationOnce(async () => {
+        investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+        return { outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'add-open' };
+      })
+      .mockImplementationOnce(() => new Promise(resolve => { releaseRemove = resolve; }));
+    mount(<><LogExplorer params={{}} /><DiscardProbe /></>);
+    const action = await lineAction() as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    await draft();
+
+    window.history.back();
+    fireEvent.click(await screen.findByTestId('discard-open-draft'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull());
+    await waitFor(() => expect(write.mock.calls[1]?.[0]).toMatchObject({ action: 'logExplorer.evidenceRemove', expectedVersion: '2' }));
+
+    await act(async () => {
+      if (rollbackOutcome === 'removed') {
+        investigation = { ...investigation, version: '3', evidence: [] };
+        releaseRemove!({ outcome: 'ok', data: { version: '3' }, version: '3', fieldErrors: [], replayed: false, correlationId: 'remove-open' });
+      } else {
+        releaseRemove!({ outcome: 'conflict', data: null, version: '3', fieldErrors: [], replayed: false, correlationId: 'remove-open-conflict' });
+      }
+    });
+    const expectedMsg = rollbackOutcome === 'removed' ? '근거 위치를 뺐습니다.' : '담은 줄을 빼지 못했습니다. 근거 위치 바구니를 확인해 주세요.';
+    expect(await screen.findByText(expectedMsg)).toBeTruthy();
+    const expectedCount = rollbackOutcome === 'removed' ? 0 : 1;
+    await waitFor(() => expect(screen.getByRole('button', { name: `근거 위치 바구니 · ${expectedCount}` })).toBeTruthy());
+  });
+
+  it('never carries a pending provisional add across a Scope change (C4)', async () => {
+    let releaseAdd: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    write.mockImplementationOnce(() => new Promise(resolve => { releaseAdd = resolve; }));
+    mountWithSession(<><InvestigationScreen investigation={investigation} picker={null} /><ScopeSwitch /></>);
+    const action = await lineAction() as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    await waitFor(() => expect(releaseAdd).not.toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: '다른 Scope' }));
+    await act(async () => {
+      releaseAdd!({ outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'stale-scope-add' });
+    });
+    expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls back an open fresh draft on a hidden focus-only browser Back and shows the outcome (C4)', async () => {
+    const line2 = { ...line, line: 2 };
+    write
+      .mockImplementationOnce(async () => {
+        investigation = { ...investigation, version: '2', evidence: [entry(line2)] };
+        return { outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'add-focus' };
+      })
+      .mockImplementationOnce(async () => {
+        investigation = { ...investigation, version: '3', evidence: [] };
+        return { outcome: 'ok', data: { version: '3' }, version: '3', fieldErrors: [], replayed: false, correlationId: 'remove-focus' };
+      });
+    const previous = read.getMockImplementation()!;
+    read.mockImplementation(async (request, signal) => {
+      if (request.endpoint === 'logExplorer.records') {
+        return ok({ state: 'ok', synthetic: true, label: '합성', reason: null, rows: [row, { ...row, line: 2 }], nextCursor: null, partial: false, truncated: false });
+      }
+      if (request.endpoint === 'logExplorer.window') {
+        const lineNo = (request.params as { line: number }).line;
+        return ok({ state: 'ok', synthetic: true, label: '합성', reason: null, rows: [{ ...row, line: lineNo }], truncated: false });
+      }
+      return previous(request, signal);
+    });
+    mount(<LogExplorer params={{}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 상세' }));
+    await screen.findByText('선택 source-b:1');
+    fireEvent.click(await screen.findByRole('button', { name: 'source-b:2 상세' }));
+    await screen.findByText('선택 source-b:2');
+    const action = await screen.findByRole('button', { name: '이 줄로 관찰 사실 쓰기' }) as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    await draft();
+
+    // Browser Back changes only hidden `focus` (1:2 -> 1:1) while `drawer` remains `record`.
+    window.history.back();
+    await screen.findByText('선택 source-b:1');
+    await waitFor(() => expect(write.mock.calls[1]?.[0]).toMatchObject({ action: 'logExplorer.evidenceRemove', expectedVersion: '2', input: { id, ref: { fileRef: line2.fileRef, line: line2.line } } }));
+    expect(await screen.findByText('근거 위치를 뺐습니다.')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: '근거 위치 바구니 · 0' })).toBeTruthy());
+  });
+
+  it('keeps an in-place delayed rollback alive across browser Back without duplicating remove (C4)', async () => {
+    function DiscardProbe() {
+      const request = useLeaveRequest();
+      return request?.via === 'history' ? <button type="button" data-testid="leave-during-rollback" onClick={request.confirm}>변경 버리고 이동</button> : null;
+    }
+    let releaseRemove: ((value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void) | null = null;
+    write
+      .mockImplementationOnce(async () => {
+        investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+        return { outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'add-for-rollback' };
+      })
+      .mockImplementationOnce(() => new Promise(resolve => { releaseRemove = resolve; }));
+    mount(<><LogExplorer params={{}} /><DiscardProbe /></>);
+    const action = await lineAction() as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    const dialog = await draft();
+    fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(releaseRemove).not.toBeNull());
+
+    window.history.back();
+    fireEvent.click(await screen.findByTestId('leave-during-rollback'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull());
+
+    await act(async () => {
+      investigation = { ...investigation, version: '3', evidence: [] };
+      releaseRemove!({ outcome: 'ok', data: { version: '3' }, version: '3', fieldErrors: [], replayed: false, correlationId: 'delayed-inplace-remove' });
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('근거 위치를 뺐습니다.')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: '근거 위치 바구니 · 0' })).toBeTruthy());
+  });
+
+  it('uses the shared evidence capacity for basket counter and full-basket direct action block (C5)', async () => {
+    investigation.evidence = Array.from({ length: 100 }, (_, i) => entry({ ...line, line: i + 2 }));
+    mount();
+    const action = await lineAction() as HTMLButtonElement;
+    await waitFor(() => expect(screen.getByText('근거 위치 바구니가 가득 찼습니다.')).toBeTruthy());
+    expect(action.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '근거 위치 바구니 · 100' }));
+    expect(await screen.findByText('담은 근거 위치 100/100')).toBeTruthy();
+  });
 });
 
 describe('knowledge draft handoff (#1474c, confirmed A)', () => {
   const baseRead = read.getMockImplementation()!;
+  const baseWrite = write.getMockImplementation()!;
   const modelId = '14740000-0000-4000-8000-000000000010';
   const draftId = '14740000-0000-4000-8000-000000000020';
   const refs = [1, 2, 3].map(line => ({ fileRef: 'source-b', line, fileSha256: 'b'.repeat(64) }));
@@ -1254,7 +1666,7 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
       return baseRead(request, signal);
     });
   });
-  afterEach(() => read.mockImplementation(baseRead));
+  afterEach(() => { read.mockImplementation(baseRead); write.mockReset(); write.mockImplementation(baseWrite); });
   async function menu() { mount(); fireEvent.click(await screen.findByRole('button', { name: /근거 위치 바구니 · / })); fireEvent.keyDown(await screen.findByRole('button', { name: '넘기기' }), { key: 'Enter' }); }
   async function open() { await menu(); fireEvent.keyDown(await screen.findByRole('menuitem', { name: '지식 초안' }), { key: 'Enter' }); return screen.findByRole('dialog', { name: '지식 초안으로 넘기기' }); }
   async function fill(dialog: HTMLElement) {
