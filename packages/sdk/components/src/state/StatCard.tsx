@@ -192,15 +192,15 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
   const compactStat = hasComparison || trend !== undefined || !Icon;
   const Tag = onClick ? 'button' : 'div';
   const valueBody = useRef<HTMLSpanElement>(null);
+  const widthLabel = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const body = valueBody.current;
-    if (!body) return;
+    const labelElement = widthLabel.current;
+    if (!body || !labelElement) return;
     const pieces = body.querySelectorAll<HTMLElement>('[data-stat-value]');
     const { fonts, documentElement } = body.ownerDocument;
-    let measuredWidth: number;
-    let pendingFrame: number | undefined;
+    let measuredWidth = labelElement.getBoundingClientRect().width;
     const fit = () => {
-      measuredWidth = body.getBoundingClientRect().width;
       for (const piece of pieces) {
         piece.style.removeProperty('font-size');
         piece.removeAttribute('data-stat-wrap');
@@ -212,20 +212,19 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
     };
     fit();
 
-    // The body width is set by the card and its icon. Refitting can change its height only.
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
-      if (pendingFrame !== undefined || body.getBoundingClientRect().width === measuredWidth) return;
-      pendingFrame = requestAnimationFrame(() => {
-        pendingFrame = undefined;
-        fit();
-      });
+    // The full-width label box stays the same when the value row grows. Fit before paint.
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const width = entry.contentBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+      if (width === measuredWidth) return;
+      measuredWidth = width;
+      fit();
     });
-    observer?.observe(body);
+    observer?.observe(labelElement);
     fonts?.addEventListener('loadingdone', fit);
     return () => {
       observer?.disconnect();
       fonts?.removeEventListener('loadingdone', fit);
-      if (pendingFrame !== undefined) cancelAnimationFrame(pendingFrame);
     };
   }, [Tag, compactStat, hasComparison, value, secondary, unit]);
   const values = <>
@@ -254,7 +253,7 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
       embedded && active && 'bg-surface-row-selected hover:bg-surface-row-selected')}>
     {Icon && <span className={cn('grid size-10 shrink-0 place-items-center rounded-md', chipClass)}><Icon className="size-6" strokeWidth={1.75} aria-hidden /></span>}
     {compactStat ? <span ref={valueBody} className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] content-start gap-x-2">
-      <span className="col-span-full row-start-1 truncate text-xs font-medium text-text-secondary">{label}</span>
+      <span ref={widthLabel} className="col-span-full row-start-1 truncate text-xs font-medium text-text-secondary">{label}</span>
       {comparison
         ? <ComparisonRows comparison={comparison}>{numbers}</ComparisonRows>
         : <span className={compactValueRow}>{numbers}{deltaLabel}</span>}
@@ -263,7 +262,7 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
       {footnote && <span className={cn('t-caption col-span-full truncate text-text-muted', comparison && 'row-start-5')} title={typeof footnote === 'string' ? footnote : undefined}>{footnote}</span>}
     </span> :
     <span ref={valueBody} className="min-w-0 flex-1">
-      <span className="block text-sm font-medium text-text-secondary">{label}</span>
+      <span ref={widthLabel} className="block text-sm font-medium text-text-secondary">{label}</span>
       <span className="mt-1 flex flex-wrap items-baseline gap-x-2">
         {numbers}{deltaLabel}
       </span>

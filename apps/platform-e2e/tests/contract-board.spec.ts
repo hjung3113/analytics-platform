@@ -621,7 +621,7 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     ]);
   });
 
-  test('overlong KPI values fit at the narrowest dock pane (#4037 C1)', async ({ page }, testInfo) => {
+  async function overlongKpiFixture(page: Page) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
     await dockReady(page, 2);
@@ -631,6 +631,12 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     const pieces = card.locator('.t-stat, .t-stat-2, .t-stat-2 + span');
     await expect(pieces).toHaveCount(3);
     await expect(pieces.nth(1)).toHaveText(/\d/);
+    const separator = page.getByRole('separator', { name: '칸 1과 칸 2 너비 조절' });
+    return { metrics, pieces, separator };
+  }
+
+  test('overlong KPI values fit at the narrowest dock pane (#4037 C1)', async ({ page }, testInfo) => {
+    const { metrics, pieces, separator } = await overlongKpiFixture(page);
     const forced = ['1,234,567', '9,876,543', 'milliseconds/Job'];
     const normalSizes = await pieces.evaluateAll((nodes, text) => nodes.map((node, index) => {
       const size = parseFloat(getComputedStyle(node).fontSize);
@@ -638,32 +644,147 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
       return size;
     }), forced);
 
-    const separator = page.getByRole('separator', { name: '칸 1과 칸 2 너비 조절' });
+    const grid = metrics.locator('.query-kpi-grid');
+    const container = metrics.locator('[class~="@container/query-kpi"]');
+    const paint = await grid.evaluateHandle(element => {
+      const frames: { width: number; columns: number; sizes: string[]; outside: (string | null)[] }[] = [];
+      const witness = document.createElement('span');
+      witness.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;visibility:hidden';
+      document.body.append(witness);
+      let observer: ResizeObserver | undefined;
+      let request: number;
+      function sample() {
+        observer?.disconnect();
+        // The newest observer samples after the cards' observers, before this frame paints.
+        observer = new ResizeObserver(() => {
+          const cells = Array.from(element.children, cell => cell.getBoundingClientRect());
+          const sizes: string[] = [];
+          const outside: (string | null)[] = [];
+          const range = document.createRange();
+          // Layout APIs round widths differently. Allow one CSS pixel at each edge.
+          const tolerance = 1;
+          for (const piece of element.querySelectorAll('[data-stat-value]')) {
+            const row = piece.parentElement!.getBoundingClientRect();
+            const cardBounds = piece.closest('button')!.getBoundingClientRect();
+            range.selectNodeContents(piece);
+            const rects = Array.from(range.getClientRects());
+            if (!rects.length || rects.some(rect => rect.left < Math.max(row.left, cardBounds.left) - tolerance
+              || rect.right > Math.min(row.right, cardBounds.right) + tolerance
+              || rect.top < cardBounds.top - tolerance || rect.bottom > cardBounds.bottom + tolerance)) {
+              outside.push(piece.textContent);
+            }
+            sizes.push(getComputedStyle(piece).fontSize);
+          }
+          frames.push({
+            width: element.getBoundingClientRect().width,
+            columns: new Set(cells.map(cell => cell.left)).size,
+            sizes,
+            outside,
+          });
+        });
+        observer.observe(witness);
+        request = requestAnimationFrame(sample);
+      }
+      request = requestAnimationFrame(sample);
+      return {
+        frames,
+        stop: () => {
+          cancelAnimationFrame(request);
+          observer?.disconnect();
+          witness.remove();
+        },
+      };
+    });
+    const waitForPaintedWidth = async (columns: number, previousWidth?: number) => {
+      await expect.poll(() => paint.evaluate(({ frames }, { columns, previousWidth }) => {
+        const last = frames.at(-1);
+        return last?.columns === columns && last.width !== previousWidth && last.width === frames.at(-2)?.width;
+      }, { columns, previousWidth })).toBe(true);
+      return paint.evaluate(({ frames }) => frames.at(-1)!.width);
+    };
+
+    try {
+      const startingWidth = await waitForPaintedWidth(4);
+      await separator.press('Home');
+      await expect.poll(async () => {
+        const limit = await separator.getAttribute('aria-valuemin');
+        return Math.abs(Number(await separator.getAttribute('aria-valuenow')) - Number(limit));
+      }).toBeLessThan(1);
+      const minimumWidth = await waitForPaintedWidth(2, startingWidth);
+      await expect(pieces).toHaveText(forced);
+      await expect.poll(() => pieces.evaluateAll(nodes => nodes.flatMap(node => {
+        const cardBounds = node.closest('button')!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const rects = Array.from(range.getClientRects());
+        const enclosed = rects.every(rect => rect.left >= cardBounds.left && rect.right <= cardBounds.right
+          && rect.top >= cardBounds.top && rect.bottom <= cardBounds.bottom);
+        const { overflowX } = getComputedStyle(node);
+        return rects.length === 1 && enclosed && node.scrollWidth <= node.clientWidth && overflowX === 'visible' ? [] : [node.textContent];
+      }))).toEqual([]);
+      const narrowSizes = await pieces.evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)));
+      for (const index of [0, 1]) {
+        expect(narrowSizes[index]).toBeLessThan(normalSizes[index]!);
+        expect(narrowSizes[index]).toBeGreaterThanOrEqual(12);
+      }
+      await evidence(page, testInfo, 'overlong-kpi-values-narrow-dock');
+
+      await separator.press('End');
+      await expect.poll(() => pieces.evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)))).toEqual(normalSizes);
+      let width = await waitForPaintedWidth(4, minimumWidth);
+
+      // The dock minimum is above 16rem. Drive the live query container through
+      // both folds in both directions while the mounted StatCards observe it.
+      for (const [inlineSize, columns] of [
+        ['34.5rem', 4], ['33.5rem', 2], ['16.5rem', 2], ['15.5rem', 1],
+        ['16.5rem', 2], ['33.5rem', 2], ['34.5rem', 4],
+      ] as const) {
+        await container.evaluate((node, size) => { (node as HTMLElement).style.inlineSize = size; }, inlineSize);
+        width = await waitForPaintedWidth(columns, width);
+      }
+      await container.evaluate(node => { (node as HTMLElement).style.removeProperty('inline-size'); });
+      await waitForPaintedWidth(4, width);
+
+      const frames = await paint.evaluate(probe => probe.frames);
+      // The fixture replaces text directly. Start checking at the first resize that fits it.
+      const firstResize = frames.findIndex(frame => frame.width !== startingWidth);
+      expect(firstResize).toBeGreaterThanOrEqual(0);
+      const resizedFrames = frames.slice(firstResize);
+      const settled = new Map(resizedFrames.map(frame => [frame.width, frame.sizes]));
+      expect(resizedFrames.filter(frame => frame.outside.length > 0), 'text leaving its row or card before paint').toEqual([]);
+      expect(resizedFrames.filter(frame => frame.sizes.some((size, index) => size !== settled.get(frame.width)?.[index])),
+        'font sizes differing from the settled paint at the same width').toEqual([]);
+    } finally {
+      await paint.evaluate(probe => probe.stop());
+      await paint.dispose();
+    }
+  });
+
+  test('overlong KPI text wraps at the readable floor at the dock minimum (#4037)', async ({ page }, testInfo) => {
+    const { pieces, separator } = await overlongKpiFixture(page);
+    const floorText = '1234567890'.repeat(4);
+    const primary = pieces.first();
+    await primary.evaluate((node, text) => { node.textContent = text; }, floorText);
     await separator.press('Home');
     await expect.poll(async () => {
-      const limit = await separator.getAttribute('aria-valuemin');
-      return Math.abs(Number(await separator.getAttribute('aria-valuenow')) - Number(limit));
+      const [value, minimum] = await Promise.all([
+        separator.getAttribute('aria-valuenow'), separator.getAttribute('aria-valuemin'),
+      ]);
+      return Math.abs(Number(value) - Number(minimum));
     }).toBeLessThan(1);
-    await expect(pieces).toHaveText(forced);
-    await expect.poll(() => pieces.evaluateAll(nodes => nodes.flatMap(node => {
-      const cardBounds = node.closest('button')!.getBoundingClientRect();
+    await expect(primary).toHaveText(floorText);
+    await expect(primary).toHaveCSS('font-size', '12px');
+    await expect(primary).toHaveCSS('overflow-x', 'visible');
+    await expect.poll(() => primary.evaluate(node => {
       const range = document.createRange();
       range.selectNodeContents(node);
-      const rects = Array.from(range.getClientRects());
-      const enclosed = rects.every(rect => rect.left >= cardBounds.left && rect.right <= cardBounds.right
-        && rect.top >= cardBounds.top && rect.bottom <= cardBounds.bottom);
-      const { overflowX } = getComputedStyle(node);
-      return rects.length === 1 && enclosed && node.scrollWidth <= node.clientWidth && overflowX === 'visible' ? [] : [node.textContent];
-    }))).toEqual([]);
-    const narrowSizes = await pieces.evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)));
-    for (const index of [0, 1]) {
-      expect(narrowSizes[index]).toBeLessThan(normalSizes[index]!);
-      expect(narrowSizes[index]).toBeGreaterThanOrEqual(12);
-    }
-    await evidence(page, testInfo, 'overlong-kpi-values-narrow-dock');
-
-    await separator.press('End');
-    await expect.poll(() => pieces.evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)))).toEqual(normalSizes);
+      const lines = Array.from(range.getClientRects());
+      const bounds = node.closest('button')!.getBoundingClientRect();
+      return node.hasAttribute('data-stat-wrap') && lines.length > 1 && node.scrollWidth <= node.clientWidth
+        && lines.every(line => line.left >= bounds.left && line.right <= bounds.right
+          && line.top >= bounds.top && line.bottom <= bounds.bottom);
+    })).toBe(true);
+    await evidence(page, testInfo, 'overlong-kpi-value-at-readable-floor');
   });
 
   test('최대화는 칸 머리의 토글로 하고 Esc로 풀리며 포커스는 토글로 돌아온다', async ({ page }, testInfo) => {

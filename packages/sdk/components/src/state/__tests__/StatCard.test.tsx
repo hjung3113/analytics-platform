@@ -2,7 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { I18nProvider, useI18n } from '@ap/kernel';
 import { Timer } from 'lucide-react';
 import { useLayoutEffect } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PageDensityProvider } from '../../pageDensity';
 import { EmbeddedPane, InWorkspacePanelProvider } from '../../workspace/panelContext';
 import { WorkspaceQueryBarContext } from '../../archetypes/WorkspaceQueryBar';
@@ -150,6 +150,83 @@ it('fits the execution count in 86px and keeps the default size for a shorter co
     clientWidth.mockRestore();
     scrollWidth.mockRestore();
   }
+});
+
+describe('StatCard width observation (#4037 C2)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function stubResizeObserver() {
+    const observe = vi.fn<(target: Element) => void>();
+    let notify: (width: number) => void;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) {
+        notify = width => {
+          const target = observe.mock.lastCall![0];
+          const size = { inlineSize: width, blockSize: 16 };
+          const entry: ResizeObserverEntry = {
+            target,
+            contentBoxSize: [size],
+            borderBoxSize: [size],
+            devicePixelContentBoxSize: [size],
+            contentRect: new DOMRect(0, 0, width, 16),
+          };
+          callback([entry], this as unknown as ResizeObserver);
+        };
+      }
+      observe = observe;
+      disconnect() {}
+    });
+    return { observe, resize: (width: number) => notify(width) };
+  }
+
+  it('fits on observer delivery, skips unchanged widths and schedules no frame', () => {
+    const { resize } = stubResizeObserver();
+    const requestFrame = vi.fn<Window['requestAnimationFrame']>().mockReturnValue(1);
+    vi.stubGlobal('requestAnimationFrame', requestFrame);
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    let width = 130;
+    const normalSize = 28;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 16));
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return Math.round(95 * (parseFloat(this.style.fontSize) || normalSize) / normalSize);
+    });
+    render(<><style>{':root { font-size: 16px; } .t-stat { font-size: 28px; }'}</style><StatCard label="실행" value="16,713" /></>);
+    const count = screen.getByText('16,713');
+    expect(count.style.fontSize).toBe('');
+    scrollWidth.mockClear();
+    resize(width);
+    expect(scrollWidth).not.toHaveBeenCalled();
+
+    width = 86;
+    resize(width);
+    expect(parseFloat(count.style.fontSize)).toBeGreaterThanOrEqual(12);
+    expect(parseFloat(count.style.fontSize)).toBeLessThan(normalSize);
+    expect(count.scrollWidth).toBeLessThanOrEqual(width);
+    scrollWidth.mockClear();
+    resize(width);
+    expect(scrollWidth).not.toHaveBeenCalled();
+
+    width = 130;
+    resize(width);
+    expect(count.style.fontSize).toBe('');
+    expect(requestFrame).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { variant: 'compact', props: {} },
+    { variant: 'icon', props: { icon: Timer } },
+  ])('observes a box outside the value subtree in the $variant layout', ({ props }) => {
+    const { observe } = stubResizeObserver();
+    render(<StatCard label="실행" value="16,713" {...props} />);
+    const target = observe.mock.lastCall?.[0];
+    expect(target).toBeDefined();
+    expect(target?.contains(screen.getByText('16,713'))).toBe(false);
+  });
 });
 
 it('includes the boundary in the neutral no-change band', () => {
