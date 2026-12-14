@@ -5,6 +5,7 @@ import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import type { CreateFindingFromSurveyResponseRequest, FindingDto } from '@ap/feature-shared';
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
+import { invalidateSurveyOutcomeRead } from './useOutcomeFollowUp';
 import { surveyKeys } from './useSurveys';
 
 export interface CreateFindingFromSurveyResponseVariables {
@@ -39,7 +40,7 @@ export function useCreateFindingFromSurveyResponse(
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: ['findings'] }),
         queryClient.invalidateQueries({ queryKey: surveyKeys.results(surveyId) }),
-        queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeRead(surveyId) }),
+        invalidateSurveyOutcomeRead(queryClient, surveyId),
       ]);
     },
   });

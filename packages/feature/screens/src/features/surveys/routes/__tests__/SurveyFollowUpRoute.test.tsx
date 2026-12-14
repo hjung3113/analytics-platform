@@ -238,7 +238,7 @@ function renderSurveyRoute(read: unknown = holderRead, resultData: unknown = res
       isFetching: false,
       isError: false,
       isSuccess: true,
-      refetch: vi.fn(),
+      retry: vi.fn(),
     };
   });
 
@@ -478,6 +478,7 @@ describe('/surveys/:surveyId/follow-up route', () => {
     expect(markConsumed).toHaveBeenCalledOnce();
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ['surveys', surveyId, 'outcome-read'],
+      exact: true,
     });
   });
 
@@ -505,6 +506,7 @@ describe('/surveys/:surveyId/follow-up route', () => {
     expect(markConsumed).toHaveBeenCalledOnce();
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ['surveys', surveyId, 'outcome-read'],
+      exact: true,
     });
 
     rerenderRead({
@@ -664,6 +666,7 @@ describe('/surveys/:surveyId/follow-up route', () => {
     );
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ['surveys', surveyId, 'outcome-read'],
+      exact: true,
     });
   });
 });

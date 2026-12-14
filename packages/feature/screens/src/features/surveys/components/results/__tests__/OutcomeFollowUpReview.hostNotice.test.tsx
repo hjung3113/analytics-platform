@@ -8,6 +8,7 @@ import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { markFollowUp, reopenFollowUp } = vi.hoisted(() => ({
@@ -39,7 +40,11 @@ vi.mock('../CreateFindingDraftPanel', () => ({
 vi.mock('../../../../admin/public', () => ({ RequestAccessButton: () => null }));
 vi.mock('@tanstack/react-router', () => ({ Link: () => null }));
 
-import { OutcomeFollowUpReview } from '../OutcomeFollowUpReview';
+import {
+  type FollowUpDecisionDraft,
+  type FollowUpFindingDraft,
+  OutcomeFollowUpReview,
+} from '../OutcomeFollowUpReview';
 
 function DetailPanelHost() {
   const { ref } = useDetailPanelSlotHost();
@@ -77,6 +82,19 @@ const FOLLOW_UP_READ = {
 
 const RESULTS = {} as SurveyResultDto;
 
+function OutcomeReviewFixture() {
+  const [decision, setDecision] = useState<FollowUpDecisionDraft | null>(null);
+  const [finding, setFinding] = useState<FollowUpFindingDraft | null>(null);
+  return (
+    <OutcomeFollowUpReview
+      drafts={{ decision, setDecision, finding, setFinding }}
+      followUpRead={FOLLOW_UP_READ}
+      results={RESULTS}
+      survey={SURVEY as never}
+    />
+  );
+}
+
 function renderReview() {
   const notices: HostNotice[] = [];
   const notify = vi.fn((notice: HostNotice) => {
@@ -98,11 +116,7 @@ function renderReview() {
     <QueryClientProvider client={queryClient}>
       <HostSeamProvider value={seam}>
         <DetailPanelSlotProvider>
-          <OutcomeFollowUpReview
-            followUpRead={FOLLOW_UP_READ}
-            results={RESULTS}
-            survey={SURVEY as never}
-          />
+          <OutcomeReviewFixture />
           <DetailPanelHost />
         </DetailPanelSlotProvider>
       </HostSeamProvider>

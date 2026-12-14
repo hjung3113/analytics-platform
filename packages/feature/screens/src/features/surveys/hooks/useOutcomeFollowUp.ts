@@ -1,6 +1,6 @@
 import { apiPath } from '../../../lib/api/path';
 import { apiClient, apiRequest } from '../../../lib/api/client';
-import { ApiError, isPermissionDenied } from '../../../lib/api/types';
+import type { ApiError } from '../../../lib/api/types';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import {
   type OutcomeFollowUpMarkedResult,
@@ -13,12 +13,13 @@ import {
   surveyResultDtoSchema,
 } from '@ap/feature-shared';
 import { type QueryClient, type UseQueryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { surveyKeys } from './useSurveys';
 import {
   type SurveyRead,
   type SurveyReadDenial,
   type SurveyReadQuery,
+  classifySurveyReadDenial,
   hasCurrentSurveyReadDenial,
   hasCurrentSurveyReadDisagreement,
   nextSurveyReadOrder,
@@ -26,13 +27,23 @@ import {
   publishSurveyReadDisagreement,
   quarantinedSurveyStaleTime,
   recordSurveyReadDenialError,
+  surveyResultsReadDenialKeys,
   unwrapSurveyRead,
 } from '../policy/resultsReadDenial';
 
 export type PersonalAccessDecision = 'holder' | 'non-holder' | 'unknown';
 
+type AgreedOutcomeRead = {
+  kind: 'agreed';
+  access: 'holder' | 'non-holder';
+  results: SurveyResultDto;
+  followUp: OutcomeFollowUpReadDto;
+  followUpStartedAt: number;
+  followUpStartedOn: number;
+};
+
 export type OutcomeSurveyReadPayload =
-  | { kind: 'agreed'; access: 'holder' | 'non-holder'; results: SurveyResultDto; followUp: OutcomeFollowUpReadDto }
+  | AgreedOutcomeRead
   | { kind: 'disagreed'; results: SurveyResultDto; resultsAccess: 'holder' | 'non-holder'; followUp: OutcomeFollowUpReadDto }
   | { kind: 'unknown-access'; results: SurveyResultDto; followUp: OutcomeFollowUpReadDto }
   | { kind: 'follow-up-error'; results: SurveyResultDto; followUpError: unknown };
@@ -78,20 +89,9 @@ export function classifyOutcomeRead(
   read: SurveyReadQuery<OutcomeSurveyReadPayload> & { isFetching?: boolean },
   denial: SurveyReadDenial | null,
 ): OutcomeReadProjection {
-  const blockedByDenial = hasCurrentSurveyReadDenial(denial, read.readStartedAt);
-  const blockedByDisagreement = hasCurrentSurveyReadDisagreement(denial, read.readStartedAt);
-  const observedDenial = projectSurveyReadDenial(read.error, read.errorUpdatedAt ?? 0);
-  if ((blockedByDenial && denial?.blocked === true) || isPermissionDenied(read.error)) {
-    return { kind: 'permission-denied' };
-  }
-  if (
-    (blockedByDenial && denial?.blocked !== true) ||
-    (read.error instanceof ApiError && read.error.status === 404) ||
-    observedDenial !== undefined
-  ) {
-    return { kind: 'not-found' };
-  }
-  if (blockedByDisagreement) {
+  const denied = classifySurveyReadDenial(read, denial);
+  if (denied) return denied;
+  if (hasCurrentSurveyReadDisagreement(denial, read.readStartedAt)) {
     return read.isFetching ? { kind: 'loading' } : { kind: 'unconfirmed', reason: 'disagreed', results: null };
   }
   if (read.isLoading) return { kind: 'loading' };
@@ -152,20 +152,35 @@ function throwIfAborted(signal: AbortSignal): void {
   throw signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError');
 }
 
+const FOLLOW_UP_ENTRY_MAX_AGE_MS = 60_000;
+
+function readResults(surveyId: string, signal: AbortSignal) {
+  return apiClient<unknown>('GET', apiPath`/surveys/${surveyId}/results`, { signal })
+    .then((res) => surveyResultDtoSchema.parse(res.data));
+}
+
+function reusableOutcomeRead(queryClient: QueryClient, surveyId: string): AgreedOutcomeRead | undefined {
+  const state = queryClient.getQueryState<SurveyRead<OutcomeSurveyReadPayload>>(surveyKeys.outcomeRead(surveyId));
+  const held = state?.data?.data;
+  if (state?.status !== 'success' || state.isInvalidated || held?.kind !== 'agreed') return;
+  const denial = queryClient.getQueryData<SurveyReadDenial>(surveyResultsReadDenialKeys.bySurvey(surveyId));
+  if (
+    hasCurrentSurveyReadDenial(denial, held.followUpStartedAt) ||
+    hasCurrentSurveyReadDisagreement(denial, held.followUpStartedAt)
+  ) return;
+  return held;
+}
+
 async function fetchOutcomeAttempt(
-  queryClient: QueryClient,
   surveyId: string,
   signal: AbortSignal,
+  trackError: (error: unknown) => never,
 ): Promise<SurveyRead<OutcomeSurveyReadPayload>> {
   const readStartedAt = nextSurveyReadOrder();
-  const trackError = (error: unknown): never => {
-    if (!signal.aborted) recordSurveyReadDenialError(queryClient, surveyId, error);
-    throw error;
-  };
+  const followUpStartedAt = nextSurveyReadOrder();
+  const followUpStartedOn = Date.now();
   const [resultsSettled, followUpSettled] = await Promise.allSettled([
-    apiClient<unknown>('GET', apiPath`/surveys/${surveyId}/results`, { signal })
-      .then((res) => surveyResultDtoSchema.parse(res.data))
-      .catch(trackError),
+    readResults(surveyId, signal).catch(trackError),
     apiRequest('GET', apiPath`/surveys/${surveyId}/outcome-follow-up`, outcomeFollowUpReadDtoSchema, { signal })
       .then((res) => res.data)
       .catch(trackError),
@@ -190,9 +205,39 @@ async function fetchOutcomeAttempt(
   if (resultsAccess === 'unknown') return { readStartedAt, data: { kind: 'unknown-access', results, followUp } };
   const followUpAccess = followUp.personal_access ? 'holder' : 'non-holder';
   if (resultsAccess === followUpAccess) {
-    return { readStartedAt, data: { kind: 'agreed', access: followUpAccess, results, followUp } };
+    return {
+      readStartedAt,
+      data: { kind: 'agreed', access: followUpAccess, results, followUp, followUpStartedAt, followUpStartedOn },
+    };
   }
   return { readStartedAt, data: { kind: 'disagreed', results, resultsAccess, followUp } };
+}
+
+async function fetchOutcomeRead(queryClient: QueryClient, surveyId: string, signal: AbortSignal) {
+  // A StrictMode subscription can be abandoned before its transport starts.
+  await Promise.resolve();
+  throwIfAborted(signal);
+
+  const trackError = (error: unknown): never => {
+    if (!signal.aborted) recordSurveyReadDenialError(queryClient, surveyId, error);
+    throw error;
+  };
+  const held = reusableOutcomeRead(queryClient, surveyId);
+  if (held) {
+    const results = await readResults(surveyId, signal).catch(trackError);
+    throwIfAborted(signal);
+    if (getResultsPersonalAccess(results) === held.access) {
+      // The older endpoint still governs whether the combined payload may be shown.
+      return { readStartedAt: held.followUpStartedAt, data: { ...held, results } };
+    }
+    publishSurveyReadDisagreement(queryClient, surveyId);
+  }
+
+  const first = await fetchOutcomeAttempt(surveyId, signal, trackError);
+  if (first.data.kind !== 'disagreed') return first;
+  publishSurveyReadDisagreement(queryClient, surveyId);
+  throwIfAborted(signal);
+  return fetchOutcomeAttempt(surveyId, signal, trackError);
 }
 
 interface OutcomeFollowUpDecisionVariables {
@@ -201,13 +246,23 @@ interface OutcomeFollowUpDecisionVariables {
   idempotencyKey: string;
 }
 
+export function invalidateSurveyOutcomeRead(queryClient: QueryClient, surveyId: string) {
+  const filters = { queryKey: surveyKeys.outcomeRead(surveyId), exact: true };
+  const state = queryClient.getQueryState(filters.queryKey);
+  if (state && state.fetchStatus !== 'idle' && state.data === undefined) {
+    // With no cached data, TanStack otherwise joins the pre-write or pre-Retry read.
+    void queryClient.cancelQueries(filters);
+  }
+  return queryClient.invalidateQueries(filters);
+}
+
 function invalidateOutcomeFollowUp(
   queryClient: ReturnType<typeof useQueryClient>,
   surveyId: string,
 ) {
   return Promise.all([
     invalidateRecovery(queryClient),
-    queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeRead(surveyId) }),
+    invalidateSurveyOutcomeRead(queryClient, surveyId),
   ]);
 }
 
@@ -219,19 +274,33 @@ export function useSurveyOutcomeRead(surveyId: string, enabled = true) {
     retry: false,
   };
   const { staleTime } = queryClient.defaultQueryOptions(options);
-  return unwrapSurveyRead(
-    useQuery({
-      ...options,
-      staleTime: quarantinedSurveyStaleTime(queryClient, surveyId, staleTime),
-      queryFn: async ({ signal }) => {
-        const first = await fetchOutcomeAttempt(queryClient, surveyId, signal);
-        if (first.data.kind !== 'disagreed') return first;
-        publishSurveyReadDisagreement(queryClient, surveyId);
-        throwIfAborted(signal);
-        return fetchOutcomeAttempt(queryClient, surveyId, signal);
-      },
-    }),
-  );
+  useLayoutEffect(() => {
+    if (!enabled || !surveyId) return;
+    const held = reusableOutcomeRead(queryClient, surveyId);
+    if (!held || Date.now() - held.followUpStartedOn <= FOLLOW_UP_ENTRY_MAX_AGE_MS) return;
+    // Mark the cached pair before the new observer subscribes. If another
+    // observer has started a Results check, replace it with the required pair.
+    void queryClient.invalidateQueries({
+      queryKey: surveyKeys.outcomeRead(surveyId),
+      exact: true,
+      refetchType: queryClient.getQueryState(surveyKeys.outcomeRead(surveyId))?.fetchStatus === 'idle'
+        ? 'none'
+        : 'active',
+    });
+  }, [enabled, queryClient, surveyId]);
+  const read = unwrapSurveyRead(useQuery({
+    ...options,
+    staleTime: quarantinedSurveyStaleTime(queryClient, surveyId, staleTime),
+    queryFn: ({ signal }) => fetchOutcomeRead(queryClient, surveyId, signal),
+  }));
+  return {
+    ...read,
+    retry: () => {
+      const state = queryClient.getQueryState(options.queryKey);
+      if (state?.isInvalidated && state.fetchStatus !== 'idle') return;
+      void invalidateSurveyOutcomeRead(queryClient, surveyId);
+    },
+  };
 }
 
 export function useMarkOutcomeFollowUpNoAction(surveyId: string) {

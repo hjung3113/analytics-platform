@@ -117,7 +117,7 @@ function publishSurveyReadMarker(
 ): void {
   const key = surveyResultsReadDenialKeys.bySurvey(surveyId);
   const current = queryClient.getQueryData<SurveyReadDenial>(key) ?? null;
-  const merged = mergeSurveyReadDenials(current, [next]);
+  const merged = mergeSurveyReadDenial(current, next);
   if (merged !== current) queryClient.setQueryData(key, merged);
 }
 
@@ -152,7 +152,7 @@ export function registerSurveyQueryDefaults(queryClient: QueryClient): void {
 
 type ReadError = Pick<SurveyReadQuery<unknown>, 'error' | 'errorUpdatedAt'>;
 
-export function useSurveyReadDenial(id: string, results?: ReadError, followUp?: ReadError) {
+export function useSurveyReadDenial(id: string, read?: ReadError) {
   const queryClient = useQueryClient();
   const key = surveyResultsReadDenialKeys.bySurvey(id);
   const subscribe = useCallback((onChange: () => void) => {
@@ -168,17 +168,14 @@ export function useSurveyReadDenial(id: string, results?: ReadError, followUp?: 
   const readDenial = () => queryClient.getQueryData<SurveyReadDenial>(key) ?? null;
   const stored = useSyncExternalStore(subscribe, readDenial, readDenial);
   // Project synchronously for the first denial frame. Persist only after render.
-  const observed = [results, followUp].flatMap((read) => {
-    const denial = projectSurveyReadDenial(read?.error, read?.errorUpdatedAt ?? 0);
-    return denial ? [denial] : [];
-  });
+  const observed = projectSurveyReadDenial(read?.error, read?.errorUpdatedAt ?? 0);
   useEffect(() => {
-    if (observed.length === 0) return;
+    if (!observed) return;
     const latest = readDenial();
-    const merged = mergeSurveyReadDenials(latest, observed);
+    const merged = mergeSurveyReadDenial(latest, observed);
     if (merged !== latest) queryClient.setQueryData(key, merged);
   });
-  return mergeSurveyReadDenials(stored, observed);
+  return observed ? mergeSurveyReadDenial(stored, observed) : stored;
 }
 
 /** Only authoritative denials enter the sticky barrier; ordinary errors do not. */
@@ -197,30 +194,26 @@ export function projectSurveyReadDenial(
 }
 
 /** Keeps denial and disagreement order monotonic and preserves stronger 403 copy over 404. */
-export function mergeSurveyReadDenials(
+function mergeSurveyReadDenial(
   stored: SurveyReadDenial | null,
-  observed: SurveyReadDenial[],
+  next: SurveyReadDenial,
 ): SurveyReadDenial | null {
-  let denial = stored;
-  for (const next of observed) {
-    const denialChanged =
-      next.at !== undefined &&
-      (denial?.at === undefined || next.at > denial.at || (next.blocked === true && !denial.blocked));
-    const disagreementChanged =
-      next.disagreementAt !== undefined &&
-      (denial?.disagreementAt === undefined || next.disagreementAt > denial.disagreementAt);
-    if (!denialChanged && !disagreementChanged) continue;
-    const at = next.at !== undefined ? Math.max(denial?.at ?? next.at, next.at) : denial?.at;
-    const disagreementAt =
-      next.disagreementAt !== undefined
-        ? Math.max(denial?.disagreementAt ?? next.disagreementAt, next.disagreementAt)
-        : denial?.disagreementAt;
-    denial = {
-      ...(at !== undefined ? { at, blocked: (denial?.blocked ?? false) || next.blocked === true } : {}),
-      ...(disagreementAt !== undefined ? { disagreementAt } : {}),
-    };
-  }
-  return denial;
+  const denialChanged =
+    next.at !== undefined &&
+    (stored?.at === undefined || next.at > stored.at || (next.blocked === true && !stored.blocked));
+  const disagreementChanged =
+    next.disagreementAt !== undefined &&
+    (stored?.disagreementAt === undefined || next.disagreementAt > stored.disagreementAt);
+  if (!denialChanged && !disagreementChanged) return stored;
+  const at = next.at !== undefined ? Math.max(stored?.at ?? next.at, next.at) : stored?.at;
+  const disagreementAt =
+    next.disagreementAt !== undefined
+      ? Math.max(stored?.disagreementAt ?? next.disagreementAt, next.disagreementAt)
+      : stored?.disagreementAt;
+  return {
+    ...(at !== undefined ? { at, blocked: (stored?.blocked ?? false) || next.blocked === true } : {}),
+    ...(disagreementAt !== undefined ? { disagreementAt } : {}),
+  };
 }
 
 export interface SurveyReadQuery<T> {
@@ -230,72 +223,43 @@ export interface SurveyReadQuery<T> {
   errorUpdatedAt: number;
   isError: boolean;
   isLoading: boolean;
-  isSuccess: boolean;
 }
 
-type RetryableRead = Pick<SurveyReadQuery<unknown>, 'data' | 'isError' | 'readStartedAt'> &
-  Pick<UseQueryResult, 'refetch'>;
+type SurveyDeniedContent =
+  | { kind: 'permission-denied' }
+  | { kind: 'not-found' };
 
-export function retrySurveyReads(denial: SurveyReadDenial | null, ...reads: (RetryableRead | undefined)[]) {
-  for (const read of reads) {
-    if (read && (!read.data || read.isError || hasCurrentSurveyReadDenial(denial, read.readStartedAt))) {
-      void read.refetch({ cancelRefetch: false });
-    }
+export function classifySurveyReadDenial(
+  read: Pick<SurveyReadQuery<unknown>, 'error' | 'readStartedAt'>,
+  denial: SurveyReadDenial | null,
+): SurveyDeniedContent | undefined {
+  const blockedByDenial = hasCurrentSurveyReadDenial(denial, read.readStartedAt);
+  if ((blockedByDenial && denial?.blocked) || isPermissionDenied(read.error)) {
+    return { kind: 'permission-denied' };
   }
+  if (blockedByDenial || (read.error instanceof ApiError && read.error.status === 404)) {
+    return { kind: 'not-found' };
+  }
+  return undefined;
 }
 
 export type SurveyResultsReadContent<T> =
-  | { kind: 'permission-denied' }
-  | { kind: 'not-found' }
+  | SurveyDeniedContent
   | { kind: 'loading' }
   | { kind: 'error'; error: unknown }
   | { kind: 'ready'; results: T };
 
-/** Hides retained results until both newer required reads recover after a denial. */
-export function projectSurveyResultsRead<TResults, TFollowUp>({
-  surveyType,
+/** Hides retained Discovery results until a read started after the denial succeeds. */
+export function projectDiscoveryResultsRead<TResults>({
   denial,
   results,
-  followUpRead,
 }: {
-  surveyType: string | undefined;
   denial: SurveyReadDenial | null;
   results: SurveyReadQuery<TResults>;
-  followUpRead: SurveyReadQuery<TFollowUp>;
-}): { content: SurveyResultsReadContent<TResults>; followUp: TFollowUp | null } {
-  const activeDenial =
-    hasCurrentSurveyReadDenial(denial, results.readStartedAt) ||
-    (surveyType === 'outcome' && hasCurrentSurveyReadDenial(denial, followUpRead.readStartedAt))
-      ? denial
-      : null;
-  const observedFollowUpDenial = projectSurveyReadDenial(
-    followUpRead.error,
-    followUpRead.errorUpdatedAt ?? 0,
-  );
-  const followUpReadDenied = surveyType === 'outcome' && observedFollowUpDenial !== undefined;
-  const followUpReadNotFound =
-    followUpReadDenied &&
-    followUpRead.error instanceof ApiError &&
-    followUpRead.error.status === 404;
-  const resultsPermissionDenied =
-    activeDenial?.blocked === true ||
-    isPermissionDenied(results.error) ||
-    (followUpReadDenied && isPermissionDenied(followUpRead.error));
-  const resultsNotFound =
-    (activeDenial !== null && !activeDenial.blocked) ||
-    (results.error instanceof ApiError && results.error.status === 404) ||
-    followUpReadNotFound;
-  const resultsReadUnavailable = resultsPermissionDenied || resultsNotFound;
-  const followUp =
-    surveyType === 'outcome' && followUpRead.isSuccess && !resultsReadUnavailable
-      ? (followUpRead.data ?? null)
-      : null;
-
-  if (resultsPermissionDenied) return { content: { kind: 'permission-denied' }, followUp };
-  if (resultsNotFound) return { content: { kind: 'not-found' }, followUp };
-  if (results.isLoading) return { content: { kind: 'loading' }, followUp };
-  if (results.isError || !results.data) {
-    return { content: { kind: 'error', error: results.error }, followUp };
-  }
-  return { content: { kind: 'ready', results: results.data }, followUp };
+}): SurveyResultsReadContent<TResults> {
+  const denied = classifySurveyReadDenial(results, denial);
+  if (denied) return denied;
+  if (results.isLoading) return { kind: 'loading' };
+  if (results.isError || !results.data) return { kind: 'error', error: results.error };
+  return { kind: 'ready', results: results.data };
 }

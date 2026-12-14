@@ -59,12 +59,12 @@ const json = (body: unknown, status = 200) =>
 
 beforeEach(installSurveysFetch);
 
-it.each(['reopen', 'retry'] as const)('recovers Outcome Results on %s', async (recovery) => {
+it.each(['reopen', 'retry', 'retry-pending'] as const)('recovers Outcome Results on %s', async (recovery) => {
   const queryClient = new QueryClient();
   let authorized = false;
   let finishFollowUp!: (response: Response) => void;
   const pendingFollowUp = new Promise<Response>((resolve) => { finishFollowUp = resolve; });
-  const followUpFetch = vi.fn(async () => json(reads['outcome-follow-up'].body))
+  const followUpFetch = vi.fn(async (_init?: RequestInit) => json(reads['outcome-follow-up'].body))
     .mockImplementationOnce(() => pendingFollowUp);
   const resultsFetch = vi.fn(async () => authorized
     ? json(reads.results.body)
@@ -73,7 +73,7 @@ it.each(['reopen', 'retry'] as const)('recovers Outcome Results on %s', async (r
   globalThis.fetch = vi.fn(async (input, init) => {
     const path = new URL(String(input), 'http://localhost').pathname;
     if (path === `/surveys/${S1_ID}`) return json({ ...S1, type: 'outcome', status: 'closed' });
-    if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUpFetch();
+    if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUpFetch(init);
     if (path === `/surveys/${S1_ID}/results`) return resultsFetch();
     return fetch(input, init);
   });
@@ -88,8 +88,11 @@ it.each(['reopen', 'retry'] as const)('recovers Outcome Results on %s', async (r
   const denied = '설문 결과를 찾을 수 없습니다.';
   const ready = '질문 요약과 응답 분포입니다.';
   expect(await screen.findByText(denied)).toBeInTheDocument();
-  await act(async () => { finishFollowUp(json(reads['outcome-follow-up'].body)); });
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  const firstSignal = followUpFetch.mock.calls[0]?.[0]?.signal;
+  if (recovery !== 'retry-pending') {
+    await act(async () => { finishFollowUp(json(reads['outcome-follow-up'].body)); });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  }
   expect(screen.getByText(denied)).toBeInTheDocument();
   expect(screen.queryByText(ready)).not.toBeInTheDocument();
   expect(resultsFetch).toHaveBeenCalledTimes(1);
@@ -103,6 +106,11 @@ it.each(['reopen', 'retry'] as const)('recovers Outcome Results on %s', async (r
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
   }
   expect(await screen.findByText(ready)).toBeInTheDocument();
+  if (recovery === 'retry-pending') {
+    expect(firstSignal?.aborted).toBe(true);
+    await act(async () => { finishFollowUp(json({ code: 'permission.denied' }, 403)); });
+    expect(screen.getByText(ready)).toBeInTheDocument();
+  }
   expect(resultsFetch).toHaveBeenCalledTimes(2);
   expect(followUpFetch).toHaveBeenCalledTimes(2);
 });

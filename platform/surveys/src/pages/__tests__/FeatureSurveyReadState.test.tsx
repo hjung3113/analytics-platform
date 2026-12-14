@@ -1,8 +1,10 @@
-import { cleanup, screen, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { featureQueryClient } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
+import { addressStateId, type AddressStateStore } from '@ap/contracts';
 import { memoryStorage } from '@ap/kernel/testing';
 import { mountAt } from '../../test-support';
 
@@ -83,6 +85,39 @@ const holderResults = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+function stubSurveyReads(readResults: () => Response, readFollowUp: () => Response, getActorId = () => 'a1') {
+  vi.stubGlobal('localStorage', memoryStorage());
+  setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+  const surveyPath = `/api/features/surveys/${surveyId}`;
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), window.location.origin).pathname;
+    switch (path) {
+      case '/api/features/me':
+        return json({
+          actor: { id: getActorId(), external_id: getActorId(), email: 'a@example.test', display_name: 'Admin', role_level: 'admin' },
+          workspace_id: 'w1',
+        });
+      case '/api/features/me/permissions/check':
+        return json({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
+      case surveyPath:
+        return json(survey);
+      case `${surveyPath}/results`:
+        return readResults();
+      case `${surveyPath}/outcome-follow-up`:
+        return readFollowUp();
+      default:
+        throw new Error(`Unexpected request ${path}`);
+    }
+  });
+}
+
+const followUpPath = `/flow/survey-follow-up/${surveyId}`;
+const followUpUrl = `${followUpPath}?focus=${responseId}`;
+const nonHolderResults = { ...holderResults, personal_response_access: 'requestable', questions: [], next_actions: [] };
+const nonHolderFollowUp = { ...holderFollowUp, personal_access: false, items: null };
+const getFocus = () => new URLSearchParams(window.location.search).get('focus');
+const refreshOutcome = () => featureQueryClient.invalidateQueries({ queryKey: ['surveys', surveyId, 'outcome-read'] });
+
 function triggerTabReturn() {
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
   window.dispatchEvent(new Event('visibilitychange'));
@@ -93,6 +128,7 @@ function triggerTabReturn() {
 afterEach(() => {
   cleanup();
   setFeatureApi(null);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
 });
@@ -108,40 +144,19 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
     ['follow-up', 'outcome-follow-up', 403, 'permission.denied', '설문 결과를 볼 권한이 없습니다.'],
     ['follow-up', 'outcome-follow-up', 404, 'not_found.record', '설문 결과를 찾을 수 없습니다.'],
   ] as const)(
-    'hides retained holder data on %s bridge route after %s %i (%s) on tab return and recovers on retry',
+    'hides retained holder data on %s bridge route after %s %i (%s) and recovers on retry',
     async (route, deniedRead, status, code, expectedCopy) => {
-      vi.stubGlobal('localStorage', memoryStorage());
-      setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
-      const surveyPath = `/api/features/surveys/${surveyId}`;
       let denyNow = false;
-      vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-        const path = new URL(String(input), window.location.origin).pathname;
-        switch (path) {
-          case '/api/features/me':
-            return json({
-              actor: { id: 'a1', external_id: 'a1', email: 'a@example.test', display_name: 'Admin', role_level: 'admin' },
-              workspace_id: 'w1',
-            });
-          case '/api/features/me/permissions/check':
-            return json({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
-          case surveyPath:
-            return json(survey);
-          case `${surveyPath}/results`:
-            return denyNow && deniedRead === 'results' ? json({ code, message: 'denied' }, status) : json(holderResults);
-          case `${surveyPath}/outcome-follow-up`:
-            return denyNow && deniedRead === 'outcome-follow-up'
-              ? json({ code, message: 'denied' }, status)
-              : json(holderFollowUp);
-          default:
-            throw new Error(`Unexpected request ${path}`);
-        }
-      });
+      const deniedResponse = () => json({ code, message: 'denied' }, status);
+      const readResults = vi.fn(() => denyNow && deniedRead === 'results' ? deniedResponse() : json(holderResults));
+      const readFollowUp = vi.fn(() => denyNow && deniedRead === 'outcome-follow-up' ? deniedResponse() : json(holderFollowUp));
+      stubSurveyReads(readResults, readFollowUp);
 
       const user = userEvent.setup();
       const targetUrl =
         route === 'results'
           ? `/flow/survey-results/${surveyId}`
-          : `/flow/survey-follow-up/${surveyId}?focus=${responseId}`;
+          : followUpUrl;
       mountAt(targetUrl);
 
       if (route === 'results') {
@@ -151,15 +166,20 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
         expect(await within(drawer).findByText(`“${excerpt}”`)).toBeTruthy();
       }
 
-      // Shared query refetches both endpoints on tab return: either 403/404 hides immediately.
+      expect(readResults).toHaveBeenCalledTimes(1);
+      expect(readFollowUp).toHaveBeenCalledTimes(1);
       denyNow = true;
-      triggerTabReturn();
+      if (deniedRead === 'results') triggerTabReturn();
+      else await act(refreshOutcome);
 
       expect(await screen.findByText(expectedCopy)).toBeTruthy();
       expect(screen.queryByText(excerpt)).toBeNull();
       expect(screen.queryByText(`“${excerpt}”`)).toBeNull();
       expect(screen.queryByRole('dialog', { name: '응답 #04' })).toBeNull();
       expect(screen.queryByTestId('follow-up-row-4')).toBeNull();
+      expect(readResults).toHaveBeenCalledTimes(2);
+      const followUpReadsAfterDenial = deniedRead === 'results' ? 1 : 2;
+      expect(readFollowUp).toHaveBeenCalledTimes(followUpReadsAfterDenial);
 
       // Re-authorize and click screen-level retry.
       denyNow = false;
@@ -169,66 +189,189 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
       } else {
         const recoveredDrawer = await screen.findByRole('dialog', { name: '응답 #04' });
         expect(await within(recoveredDrawer).findByText(`“${excerpt}”`)).toBeTruthy();
-        expect(new URLSearchParams(window.location.search).get('focus')).toBe(responseId);
+        expect(getFocus()).toBe(responseId);
       }
+      expect(readResults).toHaveBeenCalledTimes(3);
+      expect(readFollowUp).toHaveBeenCalledTimes(followUpReadsAfterDenial + 1);
     },
   );
 
-  it('withholds the bridge drawer and portaled decision dialog on transient 500, preserves focus and reason across recovery, and clears focus on intentional close', async () => {
-    vi.stubGlobal('localStorage', memoryStorage());
-    setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
-    const surveyPath = `/api/features/surveys/${surveyId}`;
-    let failResults = false;
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-      const path = new URL(String(input), window.location.origin).pathname;
-      switch (path) {
-        case '/api/features/me':
-          return json({
-            actor: { id: 'a1', external_id: 'a1', email: 'a@example.test', display_name: 'Admin', role_level: 'admin' },
-            workspace_id: 'w1',
-          });
-        case '/api/features/me/permissions/check':
-          return json({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
-        case surveyPath:
-          return json(survey);
-        case `${surveyPath}/results`:
-          return failResults ? json({ code: 'internal.unexpected', message: '500' }, 500) : json(holderResults);
-        case `${surveyPath}/outcome-follow-up`:
-          return json(holderFollowUp);
-        default:
-          throw new Error(`Unexpected request ${path}`);
+  it.each([[59_000, 1], [61_000, 2]])('uses the Follow-up answer only within its entry lifetime when navigating from Results after %i ms', async (age, followUpCount) => {
+    const readResults = vi.fn(() => json(holderResults));
+    const readFollowUp = vi.fn(() => json(holderFollowUp));
+    stubSurveyReads(readResults, readFollowUp);
+    const user = userEvent.setup();
+    const now = vi.spyOn(Date, 'now');
+    const initialTime = now();
+    now.mockReturnValue(initialTime);
+    mountAt(`/flow/survey-results/${surveyId}`);
+    const tab = await screen.findByRole('link', { name: '후속 조치 · 1' }, LAZY_MOUNT_WAIT);
+    expect(readResults).toHaveBeenCalledTimes(1);
+    expect(readFollowUp).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(initialTime + age);
+    await user.click(tab);
+    await screen.findByTestId('follow-up-row-4');
+    await waitFor(() => expect(readResults).toHaveBeenCalledTimes(2));
+    expect(readFollowUp).toHaveBeenCalledTimes(followUpCount);
+  });
+
+  it.each(['revoked', 'disagreed', 'reloaded'] as const)(
+    'restores a linked response with an empty decision draft after %s withholding',
+    async scenario => {
+      let holder = true;
+      const readResults = vi.fn(() => json(holder ? holderResults : nonHolderResults));
+      const readFollowUp = vi.fn(() => json(holder || scenario === 'disagreed' ? holderFollowUp : nonHolderFollowUp));
+      stubSurveyReads(readResults, readFollowUp);
+      const user = userEvent.setup();
+      const logicalAddress = `${followUpPath}?v=1&focus=${responseId}`;
+      const addressId = addressStateId(logicalAddress);
+      const openAddress = vi.fn<AddressStateStore['open']>(async id => id === addressId
+        ? { ok: true, value: { href: logicalAddress } }
+        : { ok: false, reason: 'unavailable' });
+      const addressStates: AddressStateStore = {
+        open: openAddress,
+        put: async href => ({ ok: true, value: { id: addressStateId(href) } }),
+      };
+      const reload = scenario === 'reloaded';
+      const app = reload ? mountAt(`${followUpPath}?s=${addressId}`, { addressStates }) : mountAt(followUpUrl);
+      const expectSelected = () => expect(new URLSearchParams(window.location.search).get(reload ? 's' : 'focus'))
+        .toBe(reload ? addressId : responseId);
+      const initialDrawer = await screen.findByRole('dialog', { name: '응답 #04' }, LAZY_MOUNT_WAIT);
+      expectSelected();
+      await user.click(within(initialDrawer).getByRole('button', { name: '후속 조치 없음…' }));
+      const reason = await screen.findByRole('textbox', { name: '사유' });
+      await user.type(reason, '권한 변경 전 작성한 사유');
+      expect(document.activeElement).toBe(reason);
+      expect(readResults).toHaveBeenCalledTimes(1);
+      expect(readFollowUp).toHaveBeenCalledTimes(1);
+
+      holder = false;
+      triggerTabReturn();
+      const withheldCopy = scenario === 'disagreed' ? '개인 응답 권한 상태를 확인하지 못했습니다.' : '개인 응답 열람 권한이 필요합니다.';
+      await screen.findByText(withheldCopy);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByTestId('follow-up-row-4')).toBeNull();
+      expect(screen.queryByText(`“${excerpt}”`)).toBeNull();
+      expect(initialDrawer.contains(document.activeElement)).toBe(false);
+      expect(document.activeElement).not.toBe(reason);
+      await user.tab();
+      expect(initialDrawer.contains(document.activeElement)).toBe(false);
+      expectSelected();
+      expect(readResults).toHaveBeenCalledTimes(scenario === 'disagreed' ? 4 : 3);
+      expect(readFollowUp).toHaveBeenCalledTimes(scenario === 'disagreed' ? 3 : 2);
+
+      if (reload) {
+        const address = window.location.pathname + window.location.search;
+        app.unmount();
+        vi.stubGlobal('localStorage', memoryStorage());
+        mountAt(address, { addressStates });
+        await screen.findByText(withheldCopy);
+        expect(openAddress).toHaveBeenCalledTimes(2);
+        expect(readResults).toHaveBeenCalledTimes(4);
+        expect(readFollowUp).toHaveBeenCalledTimes(3);
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expectSelected();
       }
-    });
+
+      holder = true;
+      if (scenario === 'disagreed') await user.click(screen.getByRole('button', { name: '다시 시도' }));
+      else triggerTabReturn();
+      const recoveredDrawer = await screen.findByRole('dialog', { name: '응답 #04' });
+      expect(within(recoveredDrawer).getByText(`“${excerpt}”`)).toBeTruthy();
+      expectSelected();
+      expect(readResults).toHaveBeenCalledTimes(5 + Number(reload));
+      expect(readFollowUp).toHaveBeenCalledTimes(scenario === 'revoked' ? 3 : 4);
+      expect(screen.queryByRole('textbox', { name: '사유' })).toBeNull();
+      await user.click(within(recoveredDrawer).getByRole('button', { name: '후속 조치 없음…' }));
+      expect((screen.getByRole('textbox', { name: '사유' }) as HTMLTextAreaElement).value).toBe('');
+      await user.click(screen.getByRole('button', { name: '취소' }));
+      within(recoveredDrawer).getByRole('button', { name: '상세 닫기' }).focus();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      if (reload) expect(new URLSearchParams(window.location.search).get('s')).not.toBe(addressId);
+      else expect(getFocus()).toBeNull();
+    },
+  );
+
+  it.each([
+    ['Results', 'same'],
+    ['Follow-up', 'same'],
+    ['Follow-up', 'changed'],
+  ] as const)('restores selection after transient %s failure with a %s actor', async (endpoint, actor) => {
+    let failed = false;
+    let actorId = 'a1';
+    const serverError = () => json({ code: 'internal.unexpected', message: '500' }, 500);
+    const readResults = vi.fn(() => failed && endpoint === 'Results' ? serverError() : json(holderResults));
+    const readFollowUp = vi.fn(() => failed && endpoint === 'Follow-up' ? serverError() : json(holderFollowUp));
+    stubSurveyReads(readResults, readFollowUp, () => actorId);
 
     const user = userEvent.setup();
-    mountAt(`/flow/survey-follow-up/${surveyId}?focus=${responseId}`);
+    mountAt(followUpUrl);
 
     const drawer = await screen.findByRole('dialog', { name: '응답 #04' }, LAZY_MOUNT_WAIT);
     await user.click(within(drawer).getByRole('button', { name: '후속 조치 없음…' }));
     const reasonInput = await screen.findByTestId('follow-up-decision-reason');
     await user.type(reasonInput, '브리지 일시 오류 전 사유');
 
-    // Transient Results 500 hides both the bridge drawer portal and the decision dialog portal, preserving URL focus.
-    failResults = true;
-    triggerTabReturn();
+    failed = true;
+    if (endpoint === 'Results') triggerTabReturn();
+    else await act(refreshOutcome);
     expect(await screen.findByText('후속 검토를 불러오지 못했습니다.')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByTestId('follow-up-decision-reason')).toBeNull();
-    expect(new URLSearchParams(window.location.search).get('focus')).toBe(responseId);
+    expect(getFocus()).toBe(responseId);
+    expect(document.activeElement).not.toBe(reasonInput);
+    const followUpReadsAfterFailure = endpoint === 'Results' ? 1 : 2;
+    expect(readResults).toHaveBeenCalledTimes(2);
+    expect(readFollowUp).toHaveBeenCalledTimes(followUpReadsAfterFailure);
 
-    // Recovery restores the drawer, the decision dialog, and the user's reason.
-    failResults = false;
+    if (actor === 'changed') {
+      actorId = 'a2';
+      await act(() => featureQueryClient.invalidateQueries({ queryKey: ['me'], exact: true }));
+      expect(getFocus()).toBe(responseId);
+    }
+    failed = false;
     await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    const recoveredDrawer = await screen.findByRole('dialog', { name: '응답 #04' });
+    if (actor === 'changed') {
+      expect(screen.queryByTestId('follow-up-mark-dialog')).toBeNull();
+      await user.click(within(recoveredDrawer).getByRole('button', { name: '후속 조치 없음…' }));
+    }
     expect(await screen.findByTestId('follow-up-mark-dialog')).toBeTruthy();
     expect((screen.getByTestId('follow-up-decision-reason') as HTMLTextAreaElement).value).toBe(
-      '브리지 일시 오류 전 사유',
+      actor === 'same' ? '브리지 일시 오류 전 사유' : '',
     );
+    expect(readResults).toHaveBeenCalledTimes(3);
+    expect(readFollowUp).toHaveBeenCalledTimes(followUpReadsAfterFailure + 1);
 
     // Dismiss dialog, then intentionally close the bridge drawer -> URL focus clears via parts.requestClose.
     await user.click(screen.getByRole('button', { name: '취소' }));
-    const recoveredDrawer = await screen.findByRole('dialog', { name: '응답 #04' });
     await user.click(within(recoveredDrawer).getByRole('button', { name: '상세 닫기' }));
     expect(screen.queryByRole('dialog', { name: '응답 #04' })).toBeNull();
-    expect(new URLSearchParams(window.location.search).get('focus')).toBeNull();
+    expect(getFocus()).toBeNull();
+  });
+
+  it('keeps an addressed response through a resolution change and clears it if a valid list omits it', async () => {
+    let items = holderFollowUp.items;
+    stubSurveyReads(
+      () => json(holderResults),
+      () => json({ ...holderFollowUp, items }),
+    );
+    mountAt(followUpUrl);
+    await screen.findByRole('dialog', { name: '응답 #04' }, LAZY_MOUNT_WAIT);
+    expect(getFocus()).toBe(responseId);
+
+    items = holderFollowUp.items.map(item => ({ ...item, resolution: 'finding' }));
+    await act(refreshOutcome);
+    await waitFor(() => expect(screen.getByRole('button', { name: '해소됨 1' }).getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.getByRole('dialog', { name: '응답 #04' })).toBeTruthy();
+    expect(getFocus()).toBe(responseId);
+
+    items = [];
+    await act(refreshOutcome);
+    await screen.findByText('저조한 응답이 없습니다.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(getFocus()).toBeNull());
   });
 });

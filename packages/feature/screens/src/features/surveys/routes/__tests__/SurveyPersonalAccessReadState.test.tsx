@@ -5,9 +5,12 @@ import { HostSeamProvider, type HostSeam } from '../../../../lib/host/host-seam'
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { surveyKeys } from '../../hooks/useSurveys';
+import { recordSurveyReadDenialError } from '../../policy/resultsReadDenial';
+import { ApiError } from '../../../../lib/api/types';
+import { StrictMode } from 'react';
 import { findingDtoSchema } from '@ap/feature-shared';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { QueryClientProvider, focusManager } from '@tanstack/react-query';
+import { QueryClientProvider, focusManager, useIsFetching } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -210,6 +213,22 @@ const seam: HostSeam = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+function installOutcomeTransport(
+  results: (init?: RequestInit) => Promise<Response>,
+  followUp: () => Promise<Response>,
+  write?: () => Promise<Response>,
+) {
+  const baseFetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input, init) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+    if (path === `/surveys/${S1_ID}/results`) return results(init);
+    if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUp();
+    if (write && path === `/survey-responses/${RESPONSE_A}/mark-no-follow-up`) return write();
+    return baseFetch(input, init);
+  });
+}
+
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -259,8 +278,9 @@ function DetailPanelHost() {
 function mountScreen(
   queryClient: ReturnType<typeof createFeatureQueryClient>,
   node: React.ReactNode,
+  strict = false,
 ) {
-  return render(
+  const tree = (
     <QueryClientProvider client={queryClient}>
       <HostSeamProvider value={seam}>
         <DetailPanelSlotProvider>
@@ -268,8 +288,9 @@ function mountScreen(
           <DetailPanelHost />
         </DetailPanelSlotProvider>
       </HostSeamProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 
 beforeAll(() => {
@@ -297,7 +318,6 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     seedWarmSession(queryClient);
 
     let resultsDeferred: ReturnType<typeof createDeferred<Response>> | null = null;
-    let followUpDeferred: ReturnType<typeof createDeferred<Response>> | null = null;
     const aborts = { results: 0, followUp: 0 };
 
     const resultsFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
@@ -310,7 +330,7 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
       init?.signal?.addEventListener('abort', () => {
         aborts.followUp += 1;
       });
-      return followUpDeferred ? followUpDeferred.promise : Promise.resolve(json(holderFollowUp));
+      return Promise.resolve(json(holderFollowUp));
     });
     const baseFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(async (input, init) => {
@@ -337,11 +357,10 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
 
     // Trigger stable tab return with deferred responses: content AND draft stay visible without flicker.
     resultsDeferred = createDeferred<Response>();
-    followUpDeferred = createDeferred<Response>();
     triggerTabReturn();
     await waitFor(() => {
       expect(resultsFetch).toHaveBeenCalledTimes(2);
-      expect(followUpFetch).toHaveBeenCalledTimes(2);
+      expect(followUpFetch).toHaveBeenCalledTimes(1);
     });
     expect(screen.getByText('자주 사용')).toBeInTheDocument();
     expect(screen.getByTestId('follow-up-row-4')).toBeInTheDocument();
@@ -355,33 +374,182 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     resultsView.unmount();
     expect(aborts).toEqual({ results: 0, followUp: 0 });
     expect(resultsFetch).toHaveBeenCalledTimes(2);
-    expect(followUpFetch).toHaveBeenCalledTimes(2);
+    expect(followUpFetch).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       resultsDeferred?.resolve(json(holderResults));
-      followUpDeferred?.resolve(json(holderFollowUp));
     });
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('안정 복귀 중 입력 계속');
 
-    // Zero-observer abort & remount: start a pending refetch, unmount the last observer -> TanStack aborts both.
+    // Zero-observer abort & remount: start a pending refetch, unmount the last observer -> TanStack aborts the Results check.
     resultsDeferred = createDeferred<Response>();
-    followUpDeferred = createDeferred<Response>();
     triggerTabReturn();
     await waitFor(() => {
       expect(resultsFetch).toHaveBeenCalledTimes(3);
-      expect(followUpFetch).toHaveBeenCalledTimes(3);
+      expect(followUpFetch).toHaveBeenCalledTimes(1);
     });
     followUpView.unmount();
-    expect(aborts).toEqual({ results: 1, followUp: 1 });
+    expect(aborts).toEqual({ results: 1, followUp: 0 });
 
-    // Remount starts a clean paired fetch and renders agreed holder state.
+    // Warm remount starts a clean Results check and renders agreed holder state.
     resultsDeferred = null;
-    followUpDeferred = null;
     mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />);
     expect(await screen.findByText('자주 사용')).toBeInTheDocument();
     expect(resultsFetch).toHaveBeenCalledTimes(4);
+    expect(followUpFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks Results on either side of 60 seconds but pairs on an aged StrictMode route entry', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient);
+    const started = Date.now();
+    let elapsed = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => started + elapsed);
+    const resultsFetch = vi.fn(async () => json(holderResults));
+    const followUpFetch = vi.fn(async () => json(holderFollowUp));
+    installOutcomeTransport(resultsFetch, followUpFetch);
+
+    const initial = mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />, true);
+    await screen.findByText('비밀 개인 발췌 A1');
+    expect(resultsFetch).toHaveBeenCalledTimes(1);
+    expect(followUpFetch).toHaveBeenCalledTimes(1);
+
+    const finishRead = async (resultsCount: number, followUpCount: number) => {
+      await waitFor(() => {
+        expect(resultsFetch).toHaveBeenCalledTimes(resultsCount);
+        expect(queryClient.isFetching({ queryKey: surveyKeys.outcomeRead(S1_ID) })).toBe(0);
+      });
+      expect(followUpFetch).toHaveBeenCalledTimes(followUpCount);
+    };
+
+    elapsed = 10_000;
+    triggerTabReturn();
+    await finishRead(2, 1);
+    elapsed = 59_999;
+    initial.unmount();
+    const warm = mountScreen(queryClient, <SurveyFollowUpScreen surveyId={S1_ID} />, true);
+    await finishRead(3, 1);
+    expect(screen.getByTestId('follow-up-row-4')).toBeInTheDocument();
+
+    elapsed = 60_001;
+    triggerTabReturn();
+    await finishRead(4, 1);
+    warm.unmount();
+    mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />, true);
+    await finishRead(5, 2);
+    expect(screen.getByText('비밀 개인 발췌 A1')).toBeInTheDocument();
+  });
+
+  it('withholds a changed access immediately, runs a fresh pair, and supersedes a pending probe after a write', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient);
+
+    const probe = createDeferred<Response>();
+    const pair = createDeferred<Response>();
+    const postWrite = createDeferred<Response>();
+    const resultsFetch = vi.fn<(_init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(json(holderResults))
+      .mockResolvedValueOnce(json(nonHolderResults))
+      .mockImplementationOnce(() => pair.promise)
+      .mockResolvedValueOnce(json(holderResults))
+      .mockResolvedValueOnce(json(holderResults))
+      .mockImplementationOnce(() => probe.promise)
+      .mockImplementationOnce(() => postWrite.promise);
+    const followUpFetch = vi.fn()
+      .mockResolvedValueOnce(json(holderFollowUp))
+      .mockResolvedValueOnce(json(nonHolderFollowUp))
+      .mockResolvedValueOnce(json(holderFollowUp))
+      .mockResolvedValueOnce(json(holderFollowUp));
+    const write = vi.fn(async () => json({
+      response_id: RESPONSE_A,
+      resolution: 'no_follow_up',
+      updated_at: '2026-09-22T00:00:00.000Z',
+    }));
+    installOutcomeTransport(resultsFetch, followUpFetch, write);
+    mountScreen(queryClient, <SurveyFollowUpScreen surveyId={S1_ID} />);
+    await screen.findByTestId('follow-up-row-4');
+    expect(resultsFetch).toHaveBeenCalledTimes(1);
+    expect(followUpFetch).toHaveBeenCalledTimes(1);
+
+    triggerTabReturn();
+    await waitFor(() => expect(resultsFetch).toHaveBeenCalledTimes(3));
+    expect(followUpFetch).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryByTestId('follow-up-row-4')).not.toBeInTheDocument());
+    await act(async () => pair.resolve(json(nonHolderResults)));
+    await screen.findByText('개인 응답 열람 권한이 필요합니다.');
+
+    // Probe at regrant disagrees with the held non-holder payload.
+    triggerTabReturn();
+    await screen.findByTestId('follow-up-row-4');
+    expect(resultsFetch).toHaveBeenCalledTimes(5);
+    expect(followUpFetch).toHaveBeenCalledTimes(3);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '후속 조치 없음…' }));
+    await user.type(screen.getByTestId('follow-up-decision-reason'), '검토를 마쳤습니다.');
+    triggerTabReturn();
+    await waitFor(() => expect(resultsFetch).toHaveBeenCalledTimes(6));
+    expect(followUpFetch).toHaveBeenCalledTimes(3);
+    const pendingSignal = resultsFetch.mock.calls[5]?.[0]?.signal;
+    expect(pendingSignal?.aborted).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: '후속 조치 없음' }));
+    await waitFor(() => expect(resultsFetch).toHaveBeenCalledTimes(7));
     expect(followUpFetch).toHaveBeenCalledTimes(4);
+    expect(write).toHaveBeenCalledOnce();
+    expect(pendingSignal?.aborted).toBe(true);
+    await act(async () => {
+      probe.resolve(json(nonHolderResults));
+      postWrite.resolve(json(holderResults));
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByTestId('follow-up-row-4')).toBeInTheDocument();
+    expect(resultsFetch).toHaveBeenCalledTimes(7);
+    expect(followUpFetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps a newer denial across a pending Results-only success and coalesces repeated Retry into one fresh pair', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient);
+    const probe = createDeferred<Response>();
+    const retry = createDeferred<Response>();
+    const resultsFetch = vi.fn()
+      .mockResolvedValueOnce(json(holderResults))
+      .mockImplementationOnce(() => probe.promise)
+      .mockImplementationOnce(() => retry.promise);
+    const followUpFetch = vi.fn()
+      .mockResolvedValueOnce(json(holderFollowUp))
+      .mockResolvedValueOnce(json(holderFollowUp));
+    installOutcomeTransport(resultsFetch, followUpFetch);
+    function FetchStatus() {
+      const fetching = useIsFetching({ queryKey: surveyKeys.outcomeRead(S1_ID) });
+      return <span data-testid="outcome-transport">{fetching ? 'fetching' : 'idle'}</span>;
+    }
+    mountScreen(queryClient, <><SurveyResultsScreen surveyId={S1_ID} /><FetchStatus /></>);
+    await screen.findByText('비밀 개인 발췌 A1');
+    triggerTabReturn();
+    await waitFor(() => expect(resultsFetch).toHaveBeenCalledTimes(2));
+    expect(followUpFetch).toHaveBeenCalledTimes(1);
+
+    act(() => recordSurveyReadDenialError(
+      queryClient, S1_ID, new ApiError(403, { code: 'permission.denied', message: 'denied' }),
+    ));
+    await waitFor(() => expect(screen.getByTestId('outcome-transport')).toHaveTextContent('fetching'));
+    const button = await screen.findByRole('button', { name: '다시 시도' });
+    await act(async () => probe.resolve(json(holderResults)));
+    await waitFor(() => expect(screen.getByTestId('outcome-transport')).toHaveTextContent('idle'));
+    expect(screen.queryByText('비밀 개인 발췌 A1')).not.toBeInTheDocument();
+    expect(followUpFetch).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(resultsFetch).toHaveBeenCalledTimes(3));
+    expect(followUpFetch).toHaveBeenCalledTimes(2);
+    await act(async () => retry.resolve(json(holderResults)));
+    await screen.findByText('비밀 개인 발췌 A1');
+    expect(resultsFetch).toHaveBeenCalledTimes(3);
+    expect(followUpFetch).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -451,9 +619,9 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
         await user.type(await screen.findByTestId('follow-up-decision-reason'), '어긋남 전 사유');
       }
 
-      // First attempt disagrees while the reconciliation pair is still pending.
+      // A forced pair disagrees while the reconciliation pair is still pending.
       phase = 'refetch-mismatch';
-      triggerTabReturn();
+      act(() => { void queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeRead(S1_ID) }); });
 
       await waitFor(() => {
         expect(resultsFetch).toHaveBeenCalledTimes(3);
@@ -606,8 +774,8 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     expect(screen.queryByText('비밀 개인 발췌 A1')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Task 요청' })).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    // Unknown access is not a conflicting known decision: only 1 call each for that refetch.
-    expect(resultsFetch).toHaveBeenCalledTimes(3);
+    // Unknown access triggers a fresh pair after the probe, with no reconciliation.
+    expect(resultsFetch).toHaveBeenCalledTimes(4);
     expect(followUpFetch).toHaveBeenCalledTimes(3);
   });
 
@@ -694,7 +862,7 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
 
     // 2. Generic Follow-up 500 hides actions/draft while keeping aggregates; recovery restores draft.
     mode = 'follow-up-500';
-    triggerTabReturn();
+    act(() => { void queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeRead(S1_ID) }); });
     expect(await screen.findByTestId('survey-follow-up-unavailable-notice')).toBeInTheDocument();
     expect(screen.getByText('자주 사용')).toBeInTheDocument();
     expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
@@ -708,7 +876,7 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     // 3. First-attempt disagreement discards draft EVEN WHEN the second attempt recovers immediately!
     mode = 'transient-mismatch-recovers';
     mismatchCalls = 0;
-    triggerTabReturn();
+    act(() => { void queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeRead(S1_ID) }); });
     await waitFor(() => expect(mismatchCalls).toBe(2));
     expect(await screen.findByText('자주 사용')).toBeInTheDocument();
     expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
@@ -844,7 +1012,7 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('다시 열기 사유 유지');
 
     mode = 'mismatch';
-    triggerTabReturn();
+    act(() => { void queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeRead(S1_ID) }); });
     expect(await screen.findByText(SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle)).toBeInTheDocument();
     mode = 'holder';
     await user.click(screen.getByRole('button', { name: '다시 시도' }));

@@ -8,7 +8,6 @@ import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 import { HostLink, useHostHere, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import type {
-  FindingSeverity,
   OutcomeFollowUpItem,
   OutcomeFollowUpReadDto,
   SurveyResultDto,
@@ -41,10 +40,8 @@ import {
 } from './CreateFindingDraftPanel';
 import { SurveyResultHeader } from './SurveyResultHeader';
 
-export interface FollowUpFindingDraft {
+export interface FollowUpFindingDraft extends FindingDraftInput {
   readonly responseId: string;
-  readonly excerptIds: readonly string[];
-  readonly severity: FindingSeverity;
 }
 
 export interface FollowUpDecisionDraft {
@@ -178,9 +175,6 @@ function OutcomeFollowUpDetail({
   item,
   survey,
   results,
-  resultsError,
-  resultsLoading,
-  resultsRetryAction,
   drafts,
   onClose,
   setDecisionNotice,
@@ -188,11 +182,8 @@ function OutcomeFollowUpDetail({
 }: {
   item: OutcomeFollowUpItem;
   survey: Survey;
-  results?: SurveyResultDto | undefined;
-  resultsError: boolean;
-  resultsLoading: boolean;
-  resultsRetryAction: ReactNode;
-  drafts?: OutcomeFollowUpDrafts | undefined;
+  results: SurveyResultDto;
+  drafts: OutcomeFollowUpDrafts;
   onClose: (responseId: string) => void;
   setDecisionNotice: (notice: string | null) => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
@@ -203,23 +194,16 @@ function OutcomeFollowUpDetail({
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
   const mark = useMarkOutcomeFollowUpNoAction(survey.id);
   const reopen = useReopenOutcomeFollowUp(survey.id);
-  const [localDraftOpen, setLocalDraftOpen] = useState(false);
-  const [localDialogAction, setLocalDialogAction] = useState<DecisionAction | null>(null);
-  const [localReason, setLocalReason] = useState('');
-  const responseExcerpts = results
-    ? (excerptsByResponse(results).find((group) => group[0]?.response_id === item.response_id) ??
-      [])
-    : [];
+  const responseExcerpts =
+    excerptsByResponse(results).find((group) => group[0]?.response_id === item.response_id) ?? [];
+  const excerptsUnavailable = responseExcerpts.length === 0;
   const actions = item.next_actions;
-  const matchingFinding = drafts?.finding?.responseId === item.response_id ? drafts.finding : null;
+  const matchingFinding = drafts.finding?.responseId === item.response_id ? drafts.finding : null;
   const canCreateFinding =
-    !resultsLoading &&
-    !resultsError &&
-    responseExcerpts.length > 0 &&
+    !excerptsUnavailable &&
     actions.some((action) => action.id === 'create_finding' && action.availability === 'allowed');
-  const draftOpen = drafts ? matchingFinding !== null && canCreateFinding : localDraftOpen;
 
-  const matchingDecision = drafts?.decision?.responseId === item.response_id ? drafts.decision : null;
+  const matchingDecision = drafts.decision?.responseId === item.response_id ? drafts.decision : null;
   const decisionEligible =
     matchingDecision !== null &&
     actions.some(
@@ -227,32 +211,19 @@ function OutcomeFollowUpDetail({
         action.availability === 'allowed' &&
         action.id === (matchingDecision.action === 'mark' ? 'mark_no_follow_up' : 'reopen_follow_up'),
     );
-  const activeControlledDecision = decisionEligible ? matchingDecision : null;
-  const dialogAction = drafts ? (activeControlledDecision?.action ?? null) : localDialogAction;
-  const reason = drafts ? (activeControlledDecision?.reason ?? '') : localReason;
+  const activeDecision = decisionEligible ? matchingDecision : null;
+  const dialogAction = activeDecision?.action ?? null;
+  const reason = activeDecision?.reason ?? '';
 
-  const setFinding = drafts?.setFinding;
-  const setDecision = drafts?.setDecision;
+  const { setFinding, setDecision } = drafts;
   useEffect(() => {
-    if (setFinding && matchingFinding && !canCreateFinding) setFinding(null);
-    if (setDecision && matchingDecision && !decisionEligible) setDecision(null);
+    if (matchingFinding && !canCreateFinding) setFinding(null);
+    if (matchingDecision && !decisionEligible) setDecision(null);
   }, [canCreateFinding, decisionEligible, matchingDecision, matchingFinding, setDecision, setFinding]);
 
-  const setReasonValue = (nextReason: string) => {
-    if (drafts && dialogAction) {
-      drafts.setDecision({ responseId: item.response_id, action: dialogAction, reason: nextReason });
-    } else {
-      setLocalReason(nextReason);
-    }
-  };
   const openDecisionDialog = (action: DecisionAction) => {
     setDecisionNotice(null);
-    if (drafts) {
-      drafts.setDecision({ responseId: item.response_id, action, reason: '' });
-    } else {
-      setLocalReason('');
-      setLocalDialogAction(action);
-    }
+    setDecision({ responseId: item.response_id, action, reason: '' });
   };
 
   async function submitDecision() {
@@ -269,10 +240,6 @@ function OutcomeFollowUpDetail({
       if (dialogAction === 'mark') await mark.mutateAsync(request);
       else await reopen.mutateAsync(request);
       markConsumed();
-      if (!drafts) {
-        setLocalDialogAction(null);
-        setLocalReason('');
-      }
       notify({
         tone: 'success',
         message:
@@ -304,7 +271,6 @@ function OutcomeFollowUpDetail({
     }
   }
 
-  const excerptsUnavailable = responseExcerpts.length === 0;
   const dialogPending = mark.isPending || reopen.isPending;
 
   const body = (
@@ -355,14 +321,6 @@ function OutcomeFollowUpDetail({
         </section>
       </div>
       <footer className="flex flex-wrap gap-2 border-t border-border-subtle p-4">
-        {resultsError && (
-          <div className="flex w-full flex-wrap items-center gap-2">
-            <p className="text-sm text-text-danger" role="alert">
-              승인된 발췌를 불러오지 못했습니다.
-            </p>
-            {resultsRetryAction}
-          </div>
-        )}
         {actions.map((action) => {
           if (action.availability === 'blocked_requestable') {
             return action.requestable_permission ? (
@@ -387,41 +345,26 @@ function OutcomeFollowUpDetail({
             return (
               <div className="space-y-1" key={action.id}>
                 <Button
-                  disabled={resultsLoading || resultsError || excerptsUnavailable}
+                  disabled={excerptsUnavailable}
                   onClick={() => {
                     setDecisionNotice(null);
-                    if (drafts) {
-                      drafts.setFinding({ responseId: item.response_id, excerptIds: [], severity: 'medium' });
-                    } else {
-                      setLocalDraftOpen(true);
-                    }
+                    setFinding({ responseId: item.response_id, excerptIds: [], severity: 'medium' });
                   }}
                   type="button"
                   variant="primary"
                 >
                   Finding 생성
                 </Button>
-                {resultsLoading ? (
-                  <p className="text-sm text-text-muted">승인된 발췌를 불러오는 중…</p>
-                ) : !resultsError && excerptsUnavailable ? (
+                {excerptsUnavailable && (
                   <p className="text-sm text-text-muted">
                     접근 가능한 응답에 승인된 발췌가 없습니다.
                   </p>
-                ) : null}
-                {draftOpen && (
+                )}
+                {canCreateFinding && matchingFinding && (
                   <CreateFindingDraftPanel
-                    {...(drafts && matchingFinding
-                      ? {
-                          draft: matchingFinding,
-                          onDraftChange: (next: FindingDraftInput) =>
-                            drafts.setFinding({
-                              responseId: item.response_id,
-                              excerptIds: next.excerptIds,
-                              severity: next.severity,
-                            }),
-                        }
-                      : {})}
-                    groups={responseExcerpts.length > 0 ? [responseExcerpts] : []}
+                    draft={matchingFinding}
+                    groups={[responseExcerpts]}
+                    onDraftChange={(next) => setFinding({ ...next, responseId: item.response_id })}
                     onCreated={(finding, responseId) => {
                       notify({
                         tone: 'success',
@@ -464,14 +407,15 @@ function OutcomeFollowUpDetail({
       <DecisionReasonDialog
         action={dialogAction}
         onClose={() => {
-          if (drafts) drafts.setDecision(null);
-          else setLocalDialogAction(null);
+          setDecision(null);
           setDecisionNotice(null);
         }}
         onSubmit={() => void submitDecision()}
         pending={dialogPending}
         reason={reason}
-        setReason={setReasonValue}
+        setReason={(nextReason) => {
+          if (activeDecision) setDecision({ ...activeDecision, reason: nextReason });
+        }}
       />
     </>
   );
@@ -494,7 +438,7 @@ function EmptyReviewPage({
   title: string;
   body: string;
   followUpRead?: OutcomeFollowUpReadDto | null | undefined;
-  notice: string | null;
+  notice?: string | null;
 }) {
   const { canLink } = useHostSeam();
   const resultsHref = `/surveys/${survey.id}/results`;
@@ -502,7 +446,6 @@ function EmptyReviewPage({
     <div className="flex min-h-0 flex-1 flex-col">
       <SurveyResultHeader activeTab="follow-up" followUpRead={followUpRead} survey={survey} />
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center p-6">
-        {notice && <DecisionNotice message={notice} />}
         <EmptyState body={body} title={title} />
         {canLink(resultsHref) && (
           <HostLink
@@ -513,6 +456,7 @@ function EmptyReviewPage({
           </HostLink>
         )}
       </div>
+      {notice && <DecisionNotice message={notice} />}
     </div>
   );
 }
@@ -533,7 +477,6 @@ export function SurveyFollowUpUnavailable({ survey }: { survey: Survey }) {
   return (
     <EmptyReviewPage
       body={NOT_CLASSIFIABLE_BODY}
-      notice={null}
       survey={survey}
       title="후속 검토를 사용할 수 없습니다."
     />
@@ -544,25 +487,19 @@ export function OutcomeFollowUpReview({
   survey,
   followUpRead,
   results,
-  resultsError = false,
-  resultsLoading = false,
-  resultsRetryAction,
   drafts,
   selection,
   renderDetail,
 }: {
   survey: Survey;
   followUpRead: OutcomeFollowUpReadDto;
-  results?: SurveyResultDto | undefined;
-  resultsError?: boolean;
-  resultsLoading?: boolean;
-  resultsRetryAction?: ReactNode;
-  drafts?: OutcomeFollowUpDrafts | undefined;
+  results: SurveyResultDto;
+  drafts: OutcomeFollowUpDrafts;
   /** Controlled mode (the platform page key): nothing auto-selects, every change goes through `onSelect`. */
   selection?: OutcomeFollowUpSelection | undefined;
   renderDetail?: ((parts: ClosableDetailParts) => ReactNode) | undefined;
 }) {
-  const draftResponseId = drafts?.decision?.responseId ?? drafts?.finding?.responseId ?? null;
+  const draftResponseId = drafts.decision?.responseId ?? drafts.finding?.responseId ?? null;
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(() => {
     if (!followUpRead.personal_access) return null;
     if (draftResponseId && followUpRead.items.some((item) => item.response_id === draftResponseId)) {
@@ -598,34 +535,31 @@ export function OutcomeFollowUpReview({
       : undefined) ?? 'open',
   );
   const [decisionNotice, setDecisionNotice] = useState<string | null>(null);
-  const allItems = followUpRead.personal_access ? followUpRead.items : [];
-  // Controlled (bridge): a focus that changed from outside (history Back/Forward) and names a response of another filter moves the review to that filter, so it is
-  // not dropped as stale below. A filter switch by the user leaves the focus as it was, so it never flips the filter back; an id absent from the list changes nothing.
-  const [seenSelectedId, setSeenSelectedId] = useState(selectedResponseId);
-  if (controlled && seenSelectedId !== selectedResponseId) {
-    setSeenSelectedId(selectedResponseId);
-    const restoredFilter = allItems.find(
-      (item) => item.response_id === selectedResponseId,
-    )?.resolution;
-    if (restoredFilter !== undefined && restoredFilter !== activeFilter)
-      setActiveFilter(restoredFilter);
+  const canValidateSelection = followUpRead.personal_access && followUpRead.classifiable;
+  if (!followUpRead.personal_access && decisionNotice !== null) setDecisionNotice(null);
+  const allItems = canValidateSelection ? followUpRead.items : [];
+  // The addressed response determines its filter when a valid list is available, including after access returns.
+  const addressedItem = controlled
+    ? allItems.find((item) => item.response_id === selectedResponseId)
+    : undefined;
+  const [seenAddress, setSeenAddress] = useState({ id: addressedItem?.response_id, filter: addressedItem?.resolution });
+  if (seenAddress.id !== addressedItem?.response_id || seenAddress.filter !== addressedItem?.resolution) {
+    setSeenAddress({ id: addressedItem?.response_id, filter: addressedItem?.resolution });
+    if (addressedItem) setActiveFilter(addressedItem.resolution);
   }
   const visibleItems = allItems.filter((item) => item.resolution === activeFilter);
+  const selectionMissing = controlled
+    ? !addressedItem
+    : !visibleItems.some((item) => item.response_id === selectedResponseId);
 
   useEffect(() => {
-    if (
-      selectedResponseId &&
-      !visibleItems.some((item) => item.response_id === selectedResponseId)
-    ) {
+    if (selectedResponseId && selectionMissing && (canValidateSelection || !onSelect)) {
       if (onSelect) onSelect(null);
       else setLocalSelectedId(null);
     }
-  }, [selectedResponseId, visibleItems, onSelect]);
+  }, [canValidateSelection, onSelect, selectedResponseId, selectionMissing]);
 
-  const findingDraft = drafts?.finding ?? null;
-  const setFindingDraft = drafts?.setFinding;
-  const decisionDraft = drafts?.decision ?? null;
-  const setDecisionDraft = drafts?.setDecision;
+  const { finding: findingDraft, decision: decisionDraft, setFinding, setDecision } = drafts;
   const findingDraftStale =
     findingDraft !== null &&
     (findingDraft.responseId !== selectedResponseId ||
@@ -635,16 +569,15 @@ export function OutcomeFollowUpReview({
     (decisionDraft.responseId !== selectedResponseId ||
       !allItems.some((item) => item.response_id === decisionDraft.responseId));
   useEffect(() => {
-    if (setFindingDraft && findingDraftStale) setFindingDraft(null);
-    if (setDecisionDraft && decisionDraftStale) setDecisionDraft(null);
-  }, [decisionDraftStale, findingDraftStale, setDecisionDraft, setFindingDraft]);
+    if (findingDraftStale) setFinding(null);
+    if (decisionDraftStale) setDecision(null);
+  }, [decisionDraftStale, findingDraftStale, setDecision, setFinding]);
 
   if (!followUpRead.personal_access) {
     return (
       <EmptyReviewPage
         body="개인 응답 열람 권한이 있어야 응답별로 검토할 수 있습니다."
         followUpRead={followUpRead}
-        notice={decisionNotice}
         survey={survey}
         title="개인 응답 열람 권한이 필요합니다."
       />
@@ -668,8 +601,8 @@ export function OutcomeFollowUpReview({
 
   function selectFilter(nextFilter: ResolutionFilter) {
     setActiveFilter(nextFilter);
-    drafts?.setFinding(null);
-    drafts?.setDecision(null);
+    setFinding(null);
+    setDecision(null);
     // Controlled (bridge): a filter switch clears the selection, nothing auto-selects.
     setSelectedResponseId(
       controlled
@@ -687,16 +620,13 @@ export function OutcomeFollowUpReview({
         onClose={(responseId) => {
           if (liveSurveyId.current !== survey.id) return;
           if (latestSelectedId.current === responseId) {
-            drafts?.setFinding(null);
-            drafts?.setDecision(null);
+            setFinding(null);
+            setDecision(null);
             setSelectedResponseId(null);
           }
         }}
         renderDetail={frame}
         setDecisionNotice={setDecisionNotice}
-        resultsError={resultsError}
-        resultsLoading={resultsLoading}
-        resultsRetryAction={resultsRetryAction}
         results={results}
         survey={survey}
       />
@@ -728,8 +658,8 @@ export function OutcomeFollowUpReview({
                 onClick={() => {
                   setDecisionNotice(null);
                   if (selectedResponseId !== item.response_id) {
-                    drafts?.setFinding(null);
-                    drafts?.setDecision(null);
+                    setFinding(null);
+                    setDecision(null);
                   }
                   setSelectedResponseId(item.response_id);
                 }}
@@ -803,12 +733,6 @@ export function OutcomeFollowUpReview({
       {/* A host that frames the parts itself (the bridge drawer) gets them in place, not through the standalone detail slot. */}
       {selectedItem && renderDetail ? detail(renderDetail) : null}
       {decisionNotice && <DecisionNotice message={decisionNotice} />}
-      {resultsError && !selectedItem && (
-        <div className={resultsRetryAction ? 'flex items-center gap-2 p-4 text-sm' : 'sr-only'}>
-          <output>승인된 발췌를 불러오지 못했습니다. Finding 생성을 사용할 수 없습니다.</output>
-          {resultsRetryAction}
-        </div>
-      )}
     </div>
   );
 }

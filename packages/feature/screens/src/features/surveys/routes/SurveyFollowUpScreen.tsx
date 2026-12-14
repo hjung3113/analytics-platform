@@ -87,7 +87,7 @@ export function SurveyFollowUpScreen({
   }
 
   const retryAction = (
-    <Button onClick={() => void outcomeRead.refetch()} type="button" variant="secondary">
+    <Button onClick={outcomeRead.retry} type="button" variant="secondary">
       {SURVEY_RESULTS_COPY.retry}
     </Button>
   );

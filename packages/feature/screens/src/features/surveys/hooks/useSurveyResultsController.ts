@@ -1,32 +1,21 @@
 import { classifyOutcomeRead, useSurveyOutcomeRead } from './useOutcomeFollowUp';
 import { useSurvey, useSurveyResults } from './useSurveys';
 import {
-  type SurveyReadQuery,
   type SurveyResultsReadContent,
-  projectSurveyResultsRead,
-  retrySurveyReads,
+  hasCurrentSurveyReadDenial,
+  projectDiscoveryResultsRead,
   surveyReadSecurityEpoch,
   useSurveyReadDenial,
 } from '../policy/resultsReadDenial';
 import { useSurveyReadGate } from '../routes/SurveyPermissionGate';
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../lib/host/host-seam';
-import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared';
+import type { SurveyResultDto } from '@ap/feature-shared';
 
 export type SurveyResultsScreenContent =
   | SurveyResultsReadContent<SurveyResultDto>
   | { kind: 'follow-up-error'; results: SurveyResultDto }
   | { kind: 'unconfirmed'; reason: 'disagreed' | 'unknown-access'; results: SurveyResultDto | null };
-
-const IDLE_FOLLOW_UP: SurveyReadQuery<OutcomeFollowUpReadDto> = {
-  data: undefined,
-  readStartedAt: undefined,
-  error: null,
-  errorUpdatedAt: 0,
-  isError: false,
-  isLoading: false,
-  isSuccess: false,
-};
 
 export function useSurveyResultsController(surveyId: string) {
   const survey = useSurvey(surveyId);
@@ -44,23 +33,25 @@ export function useSurveyResultsController(surveyId: string) {
   const securityEpoch = surveyReadSecurityEpoch(denial);
 
   if (!isOutcome) {
-    const projection = projectSurveyResultsRead({
-      surveyType: survey.data?.type,
-      denial,
-      results: discoveryResults,
-      followUpRead: IDLE_FOLLOW_UP,
-    });
+    const content = projectDiscoveryResultsRead({ denial, results: discoveryResults });
     return {
       survey,
       gate,
-      content: projection.content as SurveyResultsScreenContent,
-      followUp: projection.followUp,
+      content,
+      followUp: null,
       resultsAreSuccessful: discoveryResults.isSuccess,
       canRetryDeniedReads: denial?.at !== undefined,
       securityEpoch,
-      discardDrafts: projection.content.kind === 'permission-denied' || projection.content.kind === 'not-found',
+      discardDrafts: content.kind === 'permission-denied' || content.kind === 'not-found',
       refetchResults: () => {
-        if (gate.canRead) retrySurveyReads(denial, discoveryResults);
+        if (
+          gate.canRead &&
+          (!discoveryResults.data ||
+            discoveryResults.isError ||
+            hasCurrentSurveyReadDenial(denial, discoveryResults.readStartedAt))
+        ) {
+          void discoveryResults.refetch({ cancelRefetch: false });
+        }
       },
     };
   }
@@ -89,7 +80,7 @@ export function useSurveyResultsController(surveyId: string) {
     securityEpoch,
     discardDrafts,
     refetchResults: () => {
-      if (gate.canRead) void outcomeRead.refetch();
+      if (gate.canRead) outcomeRead.retry();
     },
   };
 }

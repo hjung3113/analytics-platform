@@ -275,7 +275,7 @@ function followUpQueries(read: unknown = READ) {
     isFetching: false,
     isError: false,
     isSuccess: true,
-    refetch: vi.fn(),
+    retry: vi.fn(),
   });
 }
 
@@ -320,7 +320,7 @@ describe('SurveyFollowUpScreen states under a bare host', () => {
   });
 
   it('renders the follow-up error and retries', () => {
-    const refetch = vi.fn();
+    const retry = vi.fn();
     followUpQueries();
     useSurveyOutcomeRead.mockReturnValue({
       data: undefined,
@@ -331,12 +331,12 @@ describe('SurveyFollowUpScreen states under a bare host', () => {
       isFetching: false,
       isError: true,
       isSuccess: false,
-      refetch,
+      retry,
     });
     mount(<SurveyFollowUpScreen surveyId={SURVEY_ID} />, host().seam);
     expect(screen.getByText('후속 검토를 불러오지 못했습니다.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
-    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('renders the follow-up loading line', () => {
@@ -350,7 +350,7 @@ describe('SurveyFollowUpScreen states under a bare host', () => {
       isFetching: true,
       isError: false,
       isSuccess: false,
-      refetch: vi.fn(),
+      retry: vi.fn(),
     });
     mount(<SurveyFollowUpScreen surveyId={SURVEY_ID} />, host().seam);
     expect(screen.getByText('후속 검토를 불러오는 중…')).toBeInTheDocument();

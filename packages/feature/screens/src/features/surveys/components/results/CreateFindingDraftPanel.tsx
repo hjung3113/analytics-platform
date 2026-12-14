@@ -20,7 +20,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@ap/ui';
-import { useState } from 'react';
 import { useCreateFindingFromSurveyResponse } from '../../hooks/useCreateFindingFromSurveyResponse';
 
 export type ResponseExcerpt = { id: string; text: string; response_id: string };
@@ -56,30 +55,22 @@ export function CreateFindingDraftPanel({
   surveyId: string;
   groups: ResponseExcerpt[][];
   scopedResponseId?: string | undefined;
-  draft?: FindingDraftInput | undefined;
-  onDraftChange?: ((next: FindingDraftInput) => void) | undefined;
+  draft: FindingDraftInput;
+  onDraftChange: (next: FindingDraftInput) => void;
   onCreated?: ((finding: FindingDto, responseId: string) => void) | undefined;
 }) {
-  const [localSelection, setLocalSelection] = useState<{ responseId?: string; excerptIds: string[] }>(() => ({
-    ...(scopedResponseId ? { responseId: scopedResponseId } : {}),
-    excerptIds: [],
-  }));
-  const [localSeverity, setLocalSeverity] = useState<FindingSeverity>('medium');
-  const controlled = draft !== undefined && onDraftChange !== undefined;
-  const selection = controlled
-    ? { responseId: scopedResponseId ?? draft.responseId, excerptIds: [...draft.excerptIds] }
-    : localSelection;
-  const severity = controlled ? draft.severity : localSeverity;
-  const selectedGroup = groups.find((group) => group[0]?.response_id === selection.responseId);
-  const selectedExcerptIds = selection.excerptIds.filter((id) =>
+  const responseId = scopedResponseId ?? draft.responseId;
+  const { excerptIds, severity } = draft;
+  const selectedGroup = groups.find((group) => group[0]?.response_id === responseId);
+  const selectedExcerptIds = excerptIds.filter((id) =>
     selectedGroup?.some((excerpt) => excerpt.id === id),
   );
   // One Idempotency-Key per submission content: a retry of the same body reuses the key,
   // a changed body re-mints it, and markConsumed() after success starts a fresh key.
   const submissionContent =
-    selection.responseId === undefined
+    responseId === undefined
       ? ''
-      : `${selection.responseId}:${severity}:${[...selectedExcerptIds].sort().join(',')}`;
+      : `${responseId}:${severity}:${[...selectedExcerptIds].sort().join(',')}`;
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey(submissionContent);
   const mutation = useCreateFindingFromSurveyResponse(
     surveyId,
@@ -91,27 +82,18 @@ export function CreateFindingDraftPanel({
   );
 
   function selectResponse(nextResponseId: string) {
-    if (controlled) onDraftChange({ responseId: nextResponseId, excerptIds: [], severity });
-    else setLocalSelection({ responseId: nextResponseId, excerptIds: [] });
+    onDraftChange({ responseId: nextResponseId, excerptIds: [], severity });
   }
 
   function setExcerptSelected(id: string, checked: boolean) {
     const nextExcerptIds = checked
-      ? [...selection.excerptIds, id]
-      : selection.excerptIds.filter((excerptId) => excerptId !== id);
-    if (controlled) {
-      onDraftChange({ responseId: selection.responseId, excerptIds: nextExcerptIds, severity });
-    } else {
-      setLocalSelection((current) => ({ ...current, excerptIds: nextExcerptIds }));
-    }
+      ? [...excerptIds, id]
+      : excerptIds.filter((excerptId) => excerptId !== id);
+    onDraftChange({ ...draft, responseId, excerptIds: nextExcerptIds });
   }
 
   function updateSeverity(nextSeverity: FindingSeverity) {
-    if (controlled) {
-      onDraftChange({ responseId: selection.responseId, excerptIds: selection.excerptIds, severity: nextSeverity });
-    } else {
-      setLocalSeverity(nextSeverity);
-    }
+    onDraftChange({ ...draft, responseId, severity: nextSeverity });
   }
 
   function submit() {
@@ -140,7 +122,7 @@ export function CreateFindingDraftPanel({
           <RadioGroup
             aria-labelledby="survey-finding-response-label"
             onValueChange={selectResponse}
-            value={selection.responseId ?? ''}
+            value={responseId ?? ''}
           >
             {groups.map((group, index) => {
               const first = group[0];

@@ -142,7 +142,10 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
             testId="survey-personal-access-unconfirmed"
             title={SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle}
           />
-          <SurveyResultsSummary followUpRead={null} results={content.results} survey={survey.data} />
+          <SurveyResultsSummary
+            results={content.results}
+            survey={survey.data}
+          />
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -165,7 +168,10 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
             role="status"
             testId="survey-follow-up-unavailable-notice"
           />
-          <SurveyResultsSummary followUpRead={null} results={content.results} survey={survey.data} />
+          <SurveyResultsSummary
+            results={content.results}
+            survey={survey.data}
+          />
         </div>
       );
       break;

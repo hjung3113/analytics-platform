@@ -180,7 +180,6 @@ function NextActions({
   onFindingDraftChange?: ((next: FindingDraftInput | null) => void) | undefined;
 }) {
   const { notify } = useHostNotice();
-  const [localDraftOpen, setLocalDraftOpen] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [readyFindingId, setReadyFindingId] = useState<string | null>(null);
   const [loadErrorFindingId, setLoadErrorFindingId] = useState<string | null>(null);
@@ -188,25 +187,18 @@ function NextActions({
   const excerptsSuppressed = results.questions.some(
     (question) => 'excerpts_suppressed' in question && question.excerpts_suppressed,
   );
-  const controlledDraft = onFindingDraftChange !== undefined;
   const hasCreateFinding = actions.some(
     (action) => action.id === 'create_finding' && action.availability === 'allowed',
   );
   const draftResponseEligible =
-    findingDraft == null ||
-    findingDraft.responseId === undefined ||
+    findingDraft?.responseId === undefined ||
     groups.some((group) => group[0]?.response_id === findingDraft.responseId);
   const canRestoreDraft =
-    controlledDraft &&
-    findingDraft != null &&
-    hasCreateFinding &&
-    groups.length > 0 &&
-    draftResponseEligible;
-  const draftOpen = controlledDraft ? canRestoreDraft : localDraftOpen;
+    hasCreateFinding && groups.length > 0 && draftResponseEligible;
 
   useEffect(() => {
-    if (controlledDraft && findingDraft != null && !canRestoreDraft) onFindingDraftChange(null);
-  }, [canRestoreDraft, controlledDraft, findingDraft, onFindingDraftChange]);
+    if (findingDraft && !canRestoreDraft) onFindingDraftChange?.(null);
+  }, [canRestoreDraft, findingDraft, onFindingDraftChange]);
 
   const activeSelectedFindingId =
     selectedFindingId !== null &&
@@ -268,6 +260,7 @@ function NextActions({
             );
           }
           if (action.id === 'create_finding') {
+            if (!onFindingDraftChange) return null;
             const unavailable = groups.length === 0;
             return (
               <div
@@ -279,10 +272,7 @@ function NextActions({
                   className="w-full justify-start text-left"
                   data-action-id={action.id}
                   disabled={unavailable}
-                  onClick={() => {
-                    if (controlledDraft) onFindingDraftChange({ excerptIds: [], severity: 'medium' });
-                    else setLocalDraftOpen(true);
-                  }}
+                  onClick={() => onFindingDraftChange({ excerptIds: [], severity: 'medium' })}
                   type="button"
                   variant={unavailable ? 'secondary' : 'primary'}
                 >
@@ -296,19 +286,17 @@ function NextActions({
                       : '접근 가능한 응답에 승인된 발췌가 없습니다.'}
                   </p>
                 )}
-                {draftOpen && (
+                {canRestoreDraft && findingDraft && (
                   <CreateFindingDraftPanel
-                    {...(controlledDraft && findingDraft
-                      ? { draft: findingDraft, onDraftChange: onFindingDraftChange }
-                      : {})}
+                    draft={findingDraft}
+                    onDraftChange={onFindingDraftChange}
                     groups={groups}
                     onCreated={(finding) => {
                       notify({
                         tone: 'success',
                         message: `Finding 생성 완료: ${finding.display_id}`,
                       });
-                      if (controlledDraft) onFindingDraftChange(null);
-                      else setLocalDraftOpen(false);
+                      onFindingDraftChange(null);
                     }}
                     surveyId={surveyId}
                   />

@@ -83,7 +83,7 @@ vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => {
         errorUpdatedAt?: number;
         refetch?: () => void;
       };
-      const refetch = () => {
+      const retry = () => {
         resultsRead.refetch?.();
         followUpRead.refetch?.();
       };
@@ -111,7 +111,7 @@ vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => {
           isSuccess: false,
           error,
           errorUpdatedAt,
-          refetch,
+          retry,
         };
       }
       if (resultsRead.isLoading || followUpRead.isLoading) {
@@ -124,7 +124,7 @@ vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => {
           isSuccess: false,
           error: null,
           errorUpdatedAt: 0,
-          refetch,
+          retry,
         };
       }
       if (resultsRead.isError) {
@@ -137,7 +137,7 @@ vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => {
           isSuccess: false,
           error: resultsRead.error,
           errorUpdatedAt: resultsRead.errorUpdatedAt ?? 0,
-          refetch,
+          retry,
         };
       }
       if (followUpRead.isError) {
@@ -155,7 +155,7 @@ vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => {
             isSuccess: true,
             error: null,
             errorUpdatedAt: 0,
-            refetch,
+            retry,
           };
         }
         return {
@@ -167,7 +167,7 @@ vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => {
           isSuccess: false,
           error: followUpRead.error,
           errorUpdatedAt: followUpRead.errorUpdatedAt ?? 0,
-          refetch,
+          retry,
         };
       }
       const followUp = followUpRead.data ?? {
@@ -197,7 +197,7 @@ vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => {
         isSuccess: Boolean(resultsRead.data),
         error: null,
         errorUpdatedAt: 0,
-        refetch,
+        retry,
       };
     },
   };
