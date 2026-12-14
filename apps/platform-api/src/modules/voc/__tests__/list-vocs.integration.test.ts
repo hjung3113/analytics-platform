@@ -88,7 +88,7 @@ describe.skipIf(!runIntegration)('GET /vocs (#15 C4 — list)', () => {
     await migrateHandle?.close();
   });
 
-  it('4037: selects direct assignments in the authenticated read scope before paging', async () => {
+  it('4037: selects direct assignments in the authenticated read scope before paging', async ({ onTestFinished }) => {
     const allowed = await insertMsDirectly(dbHandle, WORKSPACE_ID, uid(SLUG_PREFIX), 'Mine allowed');
     const restricted = await insertMsDirectly(dbHandle, WORKSPACE_ID, uid(SLUG_PREFIX), 'Mine restricted');
     const actor = await insertDevActor(dbHandle, WORKSPACE_ID, uid('mine-developer'));
@@ -112,8 +112,30 @@ describe.skipIf(!runIntegration)('GET /vocs (#15 C4 — list)', () => {
     const other = await make(allowed, 'Mine match', reporterId);
     const teamOnly = await make(allowed, 'Mine match');
     const team = await insertTeamDirectly(migrateHandle, WORKSPACE_ID, uid('mine-team'));
+    onTestFinished(async () => {
+      await dbHandle.pool.query(
+        'update voc.vocs set owner_team_id=null where workspace_id=$1 and id=$2 and owner_team_id=$3',
+        [WORKSPACE_ID, teamOnly.id, team],
+      );
+      await migrateHandle.pool.query('delete from core.teams where workspace_id=$1 and id=$2', [
+        WORKSPACE_ID,
+        team,
+      ]);
+    });
     await dbHandle.pool.query('update voc.vocs set owner_team_id=$1 where id=$2', [team, teamOnly.id]);
-    const area = await createAa(app, adminCookie, { managed_system_id: allowed, slug: uid(SLUG_PREFIX), name: 'Mine Area' });
+    const areaSlug = uid(SLUG_PREFIX);
+    onTestFinished(async () => {
+      await migrateHandle.pool.query(
+        `delete from core.audit_log
+         where workspace_id=$1 and actor_id=$2 and event_type='analytics_area_registered'
+           and subject_id in (
+             select id from core.analytics_areas
+             where workspace_id=$1 and managed_system_id=$3 and slug=$4
+           )`,
+        [WORKSPACE_ID, adminActorId, allowed, areaSlug],
+      );
+    });
+    const area = await createAa(app, adminCookie, { managed_system_id: allowed, slug: areaSlug, name: 'Mine Area' });
     const sameTime = [first.id, second.id, third.id];
     await dbHandle.pool.query(
       "update voc.vocs set analytics_area_id=$1, created_at='2020-01-01' where id=any($2::uuid[])",
@@ -175,19 +197,35 @@ describe.skipIf(!runIntegration)('GET /vocs (#15 C4 — list)', () => {
     expect(resolved.json().items.map((item: { id: string }) => item.id)).toEqual([third.id]);
   });
 
-  it('4037: keeps a VOC in Mine after the operator resolves and closes it', async () => {
+  it('4037: keeps a VOC in Mine after the operator resolves and closes it', async ({ onTestFinished }) => {
     const ms = await insertMsDirectly(dbHandle, WORKSPACE_ID, uid(SLUG_PREFIX), 'Complete Mine');
     const voc = await insertVocDirectly(dbHandle, WORKSPACE_ID, ms, reporterId, 'Worked VOC', {
       triageState: 'triaged',
       ownerUserId: adminActorId,
     });
+    const idempotencyKeys: string[] = [];
+    onTestFinished(async () => {
+      // Shared read teardown scopes audit rows and receipts to synthetic actors.
+      await migrateHandle.pool.query(
+        `delete from core.audit_log
+         where workspace_id=$1 and actor_id=$2 and subject_type='voc' and subject_id=$3
+           and event_type in ('public_update_created', 'reporter_facing_status_changed')`,
+        [WORKSPACE_ID, adminActorId, voc.id],
+      );
+      await dbHandle.pool.query(
+        'delete from core.idempotency_keys where actor_id=$1 and key=any($2::uuid[])',
+        [adminActorId, idempotencyKeys],
+      );
+    });
     await dbHandle.pool.query("update voc.vocs set reporter_facing_status='progress' where id=$1", [voc.id]);
     const cookie = `${SESSION_COOKIE_NAME}=${adminCookie}`;
     for (const status of ['resolved', 'closed']) {
+      const idempotencyKey = randomUUID();
+      idempotencyKeys.push(idempotencyKey);
       const command = await app.inject({
         method: 'POST',
         url: `/vocs/${voc.id}/public-updates`,
-        headers: { cookie, 'idempotency-key': randomUUID() },
+        headers: { cookie, 'idempotency-key': idempotencyKey },
         payload: {
           skip_public_update: false,
           body_rich_content: paragraphDoc('Work complete'),
