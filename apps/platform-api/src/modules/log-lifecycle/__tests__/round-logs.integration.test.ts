@@ -232,6 +232,34 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       .toMatchObject({ outcome: 'error', data: null, message: 'preview.line_out_of_range' });
   });
 
+  it('requires a login session to preview a Round log entry', async () => {
+    const projectId = await freshProject();
+    const file = await stage('received.gz', gzipSync(log));
+    const opened = await open(projectId, file);
+    expect(opened.outcome).toBe('ok');
+    const { roundId } = opened.data as { roundId: string };
+    const params = { roundId, fileRef: `${file}#received.gz`, line: 1, limit: 1 };
+    expect(await read('roundLogEntryPreview', params)).toMatchObject({
+      outcome: 'ok', data: { rows: [{ row: 1, cells: ['first'] }] },
+    });
+
+    const cookie = `${SESSION_COOKIE_NAME}=${session}`;
+    const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie } });
+    expect(boot.statusCode).toBe(200);
+    const issued = await app.inject({
+      method: 'POST', url: '/api-tokens', headers: { cookie, 'x-csrf-token': boot.json<{ csrfToken: string }>().csrfToken },
+      payload: { name: randomUUID(), scopes: ['workspace.read'] },
+    });
+    expect(issued.statusCode).toBe(201);
+    const { token } = issued.json<{ token: string }>();
+    const response = await app.inject({
+      method: 'POST', url: '/api/v1/menu-query', headers: { authorization: `Bearer ${token}` },
+      payload: { endpoint: 'logLifecycle.roundLogEntryPreview', context: {}, params },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ outcome: 'forbidden', data: null });
+  });
+
   it('commits exactly one preview audit before the storage get and conceals a revoked Round', async () => {
     const projectId = await freshProject();
     const file = await stage('received.gz', gzipSync(log));
@@ -636,6 +664,46 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     } finally {
       await sql(`drop trigger if exists ${trigger} on ${target}`);
       await sql(`drop function log_lifecycle.${trigger}()`);
+    }
+  });
+
+  it('conceals the manifests of another uploader and another workspace during inspect', async () => {
+    const { rows } = await sql('insert into core.workspaces (name) values ($1) returning id', [randomUUID()]);
+    const foreignWorkspace = String(defined(rows[0]).id);
+    const foreignExternalId = randomUUID();
+    const foreign = await insertActorRow(db, { workspaceId: foreignWorkspace, externalId: foreignExternalId, roleLevel: 'admin' });
+    const foreignApp = await buildServer({ config: { ...loadConfig(), WORKSPACE_ID: foreignWorkspace }, dbHandle: db, storage });
+    try {
+      const otherUpload = await stage('other-uploader.gz', gzipSync(log), { uploader: deleteAdminId });
+      const foreignUpload = await stage('other-workspace.gz', gzipSync(log), { uploader: foreign.id, prefix: foreignWorkspace });
+      async function inspectAs(server: FastifyInstance, externalId: string, attachmentId: string) {
+        const cookie = `${SESSION_COOKIE_NAME}=${await loginAs(server, externalId)}`;
+        const response = await server.inject({
+          method: 'POST', url: '/api/v1/menu-query', headers: { cookie },
+          payload: { endpoint: 'logLifecycle.roundLogInspect', context: {}, params: { attachmentIds: [attachmentId] } },
+        });
+        expect(response.statusCode).toBe(200);
+        return response.json<unknown>();
+      }
+      expect(await inspectAs(app, deleteAdminExternalId, otherUpload)).toMatchObject({
+        outcome: 'ok', data: { rows: [{ attachmentId: otherUpload, ok: true, fileName: 'other-uploader.gz', entries: [expect.any(Object)] }] },
+      });
+      expect(await inspectAs(foreignApp, foreignExternalId, foreignUpload)).toMatchObject({
+        outcome: 'ok', data: { rows: [{ attachmentId: foreignUpload, ok: true, fileName: 'other-workspace.gz', entries: [expect.any(Object)] }] },
+      });
+      expect(await read('roundLogInspect', { attachmentIds: [otherUpload, foreignUpload] })).toMatchObject({
+        outcome: 'ok', data: { rows: [
+          { attachmentId: otherUpload, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null, error: { code: 'forbidden' } },
+          { attachmentId: foreignUpload, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null, error: { code: 'not_found' } },
+        ] },
+      });
+    } finally {
+      await foreignApp.close();
+      await sql('delete from voc.voc_attachments where uploaded_by_actor_id = $1', [foreign.id]);
+      await sql('delete from core.audit_log where actor_id = $1', [foreign.id]);
+      await sql('delete from core.sessions where actor_id = $1', [foreign.id]);
+      await sql('delete from core.actors where id = $1', [foreign.id]);
+      await sql('delete from core.workspaces where id = $1', [foreignWorkspace]);
     }
   });
 

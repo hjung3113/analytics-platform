@@ -64,11 +64,11 @@ describe.skipIf(!runIntegration)('log explorer reads (#1469)', () => {
     return { id, cookie: await loginAs(app, externalId) };
   }
 
-  async function read(endpoint: string, params: Record<string, unknown>, who: Person, server: FastifyInstance = app) {
+  async function read(endpoint: string, params: Record<string, unknown>, who: Person, server: FastifyInstance = app, token?: string) {
     const res = await server.inject({
       method: 'POST',
       url: '/api/v1/menu-query',
-      headers: { 'content-type': 'application/json', ...cookieHeader(who.cookie) },
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : cookieHeader(who.cookie)) },
       payload: JSON.stringify({ endpoint: `logExplorer.${endpoint}`, context: {}, params }),
     });
     expect(res.statusCode, res.body).toBe(200);
@@ -124,6 +124,7 @@ describe.skipIf(!runIntegration)('log explorer reads (#1469)', () => {
       ['core.idempotency_keys', 'actor_id'],
       ['core.audit_log', 'actor_id'],
       ['permission.permission_grants', 'actor_id'],
+      ['core.api_tokens', 'actor_id'],
       ['core.sessions', 'actor_id'],
       ['core.actors', 'id'],
     ]) {
@@ -160,6 +161,32 @@ describe.skipIf(!runIntegration)('log explorer reads (#1469)', () => {
     expect((await read('records', page(), reader2)).data).toMatchObject({ state: 'permission_denied', reason: 'source_owner_not_granted' });
     granted.set(reader2.id, new Set([owner]));
     expect((await read('records', page(), reader2)).data.state).toBe('ok');
+  });
+
+  it.each([
+    { endpoint: 'parsed', params: () => ({ sourceOwner: owner, fileRef: 'synthetic/a.log', line: 5 }), empty: { extractedFields: null, parserIn: null, parserOut: null } },
+    { endpoint: 'periods', params: () => page(), empty: { rows: [], nextCursor: null } },
+  ])('$endpoint withholds data without the capability, Source-owner grant or token scope', async ({ endpoint, params, empty }) => {
+    const input = params();
+    expect(await read(endpoint, input, reader2)).toMatchObject({ outcome: 'ok', data: { state: 'ok' } });
+    const denied = (reason: string) => ({ outcome: 'ok', data: { state: 'permission_denied', reason, ...empty } });
+    expect(await read(endpoint, input, nobody)).toMatchObject(denied('capability_not_held'));
+    granted.set(reader2.id, new Set(['elsewhere']));
+    try {
+      expect(await read(endpoint, input, reader2)).toMatchObject(denied('source_owner_not_granted'));
+    } finally {
+      granted.set(reader2.id, new Set([owner]));
+    }
+
+    const cookie = cookieHeader(reader2.cookie);
+    const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: cookie });
+    expect(boot.statusCode).toBe(200);
+    const issued = await app.inject({
+      method: 'POST', url: '/api-tokens', headers: { ...cookie, 'x-csrf-token': boot.json<{ csrfToken: string }>().csrfToken },
+      payload: { name: `${TAG}-${endpoint}`, scopes: ['workspace.read'] },
+    });
+    expect(issued.statusCode).toBe(201);
+    expect(await read(endpoint, input, reader2, app, issued.json<{ token: string }>().token)).toMatchObject(denied('capability_not_held'));
   });
 
   it('judged per request: a revoked grant answers a state on the very next call; a re-grant restores it', async () => {
