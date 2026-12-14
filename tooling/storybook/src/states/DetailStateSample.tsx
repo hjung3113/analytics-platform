@@ -9,7 +9,7 @@ import type { DetailReadingState, DetailSample } from 'virtual:state-designs';
 import { useSampleReach } from './StateCollection';
 
 type Tabs = NonNullable<ComponentProps<typeof DetailDrawer>['tabs']>;
-type Regions = ComponentProps<typeof DetailRegions>['regions'];
+type Regions = NonNullable<ComponentProps<typeof DetailRegions>['regions']>;
 type RegionSample = Extract<DetailSample, { kind: 'regions' }>;
 type ReadingSample = Extract<DetailSample, { kind: 'reading' }>;
 type Answer = 'initial' | 'ready' | 'held' | 'fresh' | 'short' | 'failed';
