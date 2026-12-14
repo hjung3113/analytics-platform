@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { House } from 'lucide-react';
 import { DetailDrawer, DetailRegions, LoadingBlock, PlatformPage, useDetailReading } from '@ap/components';
 import { groupId, spaceId } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createBrowserLocation, createRegistry, I18nProvider, PlatformProvider, type PlatformLocation } from '@ap/kernel';
 // eslint-disable-next-line no-restricted-imports -- The standalone browser fixture uses the Kernel's public test adapter.
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import {
@@ -12,16 +12,30 @@ import {
 } from '@ap/ui';
 import './style.css';
 
+const fixturePath = '/src/dev/fixtures/held-surfaces/index.html';
+const menuPath = '/mars/home';
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'home' })],
   groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
   menus: [{
     id: 'home', group: groupId('overview'), primary: true,
-    label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House,
+    label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: menuPath, icon: House,
     permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'management',
     features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [],
   }],
 });
+
+// The browser serves the HTML entry while the Kernel sees the canonical fixture menu.
+const browserLocation = createBrowserLocation();
+const fixtureHref = (url: string) => url.split('?')[0] === menuPath ? fixturePath + url.slice(menuPath.length) : url;
+const fixtureLocation: PlatformLocation = {
+  ...browserLocation,
+  read: () => window.location.pathname === fixturePath ? menuPath + window.location.search : browserLocation.read(),
+  push: (url, state) => browserLocation.push(fixtureHref(url), state),
+  replace: (url, options) => browserLocation.replace(fixtureHref(url), options),
+  href: fixtureHref,
+  absoluteUrl: url => browserLocation.absoluteUrl(fixtureHref(url)),
+};
 
 const session = testSession(['platform:view'], { user: { id: 'e2e-user' } });
 const adapter = testAdapter({ session: () => session });
@@ -206,7 +220,7 @@ const scene = new URLSearchParams(location.search).get('scene');
 createRoot(root).render(
   <StrictMode>
     <I18nProvider>
-      <PlatformProvider adapter={adapter} registry={registry}>
+      <PlatformProvider adapter={adapter} registry={registry} location={fixtureLocation}>
         <main className="p-4"><Fixture scene={scene} /></main>
       </PlatformProvider>
     </I18nProvider>
