@@ -215,16 +215,18 @@ export function CreateFindingDraftPanel({
         </SelectContent>
       </Select>
       {errorMessage && <FindingWriteError message={errorMessage} />}
-      <Button
-        data-testid="survey-create-finding-submit"
-        disabled={!canSubmit}
-        loading={writes.pending}
-        onClick={submit}
-        type="button"
-      >
-        선택한 응답으로 Finding 생성
-      </Button>
-      <Button onClick={() => onClose('cancel')} type="button" variant="secondary">취소</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          data-testid="survey-create-finding-submit"
+          disabled={!canSubmit}
+          loading={writes.pending}
+          onClick={submit}
+          type="button"
+        >
+          선택한 응답으로 Finding 생성
+        </Button>
+        <Button onClick={() => onClose('cancel')} type="button" variant="secondary">취소</Button>
+      </div>
     </section>
   );
 }
