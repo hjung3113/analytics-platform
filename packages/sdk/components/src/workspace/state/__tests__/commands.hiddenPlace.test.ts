@@ -373,5 +373,191 @@ describe.each(['fit', 'stack'] as const)('order-independent hidden reopen (%s)',
     const backUnchanged = runFrom(withoutA, { type: 'stage' });
     expect(geometryOf(backUnchanged.layout)).toEqual(geometryOf(start.layout));
   });
+
+  it('keeps another hidden panel restorable when a reopened panel is later collapsed, floated, or deleted (C1)', () => {
+    const root = split('row', [300_000, 200_000, 250_000, 250_000], group('trend'), group('a'), group('b'), group('c'));
+    const { spec, ctx, start, runFrom } = setup(['trend', 'a', 'b', 'c'], root, { features: { edges: ['left'] } });
+    const hidden = runFrom(start, { type: 'hide', panelId: 'a' }, { type: 'hide', panelId: 'b' });
+
+    // Sequence 1: reopen A then reopen B -> exact layout and sizes.
+    expect(runFrom(hidden, { type: 'show', panelId: 'a' }, { type: 'show', panelId: 'b' }).layout).toEqual(start.layout);
+
+    // Sequence 2: reopen A, collapse/float/delete A, reopen B -> B still returns between trend and c with exact proportion.
+    const reopenedA = runFrom(hidden, { type: 'show', panelId: 'a' });
+    const withoutA = runFrom(start, { type: 'hide', panelId: 'a' });
+    const departures: { name: string; command: Command }[] = [
+      { name: 'collapse', command: { type: 'collapse', panelId: 'a', edge: 'left' } },
+      { name: 'float', command: { type: 'float', panelId: 'a', box: { x: 20, y: 20, width: 320, height: 240 } } },
+      { name: 'delete', command: { type: 'delete', panelId: 'a' } },
+    ];
+    for (const { command } of departures) {
+      const departed = runFrom(reopenedA, command);
+      const reloaded = readWorkspace(preferences(departed), spec, ctx);
+      const restoredB = runFrom(reloaded, { type: 'show', panelId: 'b' });
+      expect(geometryOf(restoredB.layout)).toEqual(geometryOf(withoutA.layout));
+      expect(restoredB.panels?.b).toBeUndefined();
+    }
+  });
 });
 
+describe('hidden reopen across mixed departures and production search budget (C1, C2)', () => {
+  const viewport = { visible: 1000, fitBaseline: 900, oneRow: 500 };
+  const rowList = (layout: Layout) => layout.mode === 'stack'
+    ? layout.rows.map(({ node, px }) => ({ panels: node.type === 'group' ? [node.panels] : node.children.map(child => child.type === 'group' ? child.panels : []), px }))
+    : [];
+
+  it('Configuration stack rows: hide A, hide B, reopen A, then collapse/float/delete A leaves B at its exact row and height (C1)', () => {
+    const panelIds = ['matrix', 'hwTrend', 'configTrend', 'comparison'];
+    const spec: WorkspaceSpec = {
+      panelIds,
+      primaryId: 'matrix',
+      initialPreset: 'base',
+      initialMode: 'stack',
+      presets: [{ id: 'base', layout: group('matrix') }],
+      sharedRows: [
+        { id: 'trend', panels: ['configTrend', 'hwTrend'] },
+        { id: 'comparison', panels: ['comparison'] },
+      ],
+      features: { edges: ['left'] },
+    };
+    const ctx: Ctx = { spec, viewport };
+    const start: WorkspaceState = {
+      version: 2,
+      preset: 'base',
+      layout: {
+        mode: 'stack',
+        rows: [
+          { node: group('matrix'), px: 460 },
+          { node: group('hwTrend'), px: 480 },
+          { node: group('configTrend'), px: 500 },
+          { node: group('comparison'), px: 520 },
+        ],
+      },
+    };
+    const run = (state: WorkspaceState, ...commands: Command[]) =>
+      commands.reduce((current, command) => applyCommand(current, command, ctx), state);
+
+    const hidden = run(start, { type: 'hide', panelId: 'hwTrend' }, { type: 'hide', panelId: 'configTrend' });
+
+    // Both reopened in hide order -> exact four rows and heights.
+    const reopenedBoth = run(hidden, { type: 'show', panelId: 'hwTrend' }, { type: 'show', panelId: 'configTrend' });
+    expect(rowList(reopenedBoth.layout)).toEqual([
+      { panels: [['matrix']], px: 460 },
+      { panels: [['hwTrend']], px: 480 },
+      { panels: [['configTrend']], px: 500 },
+      { panels: [['comparison']], px: 520 },
+    ]);
+
+    const reopenedHw = run(hidden, { type: 'show', panelId: 'hwTrend' });
+
+    // Collapse hwTrend to left edge, round-trip preference, then reopen configTrend -> returns between matrix and comparison at 500 px.
+    const collapsed = run(reopenedHw, { type: 'collapse', panelId: 'hwTrend', edge: 'left' });
+    const reloaded = readWorkspace(preferences(collapsed), spec, ctx);
+    const afterCollapse = run(reloaded, { type: 'show', panelId: 'configTrend' });
+    expect(rowList(afterCollapse.layout)).toEqual([
+      { panels: [['matrix']], px: 460 },
+      { panels: [['configTrend']], px: 500 },
+      { panels: [['comparison']], px: 520 },
+    ]);
+    expect(afterCollapse.panels?.hwTrend?.place.at).toBe('edge');
+    expect(afterCollapse.panels?.configTrend).toBeUndefined();
+
+    // Float hwTrend, then reopen configTrend -> returns between matrix and comparison at 500 px.
+    const floated = run(reopenedHw, { type: 'float', panelId: 'hwTrend', box: { x: 40, y: 40, width: 360, height: 260 } });
+    const afterFloat = run(readWorkspace(preferences(floated), spec, ctx), { type: 'show', panelId: 'configTrend' });
+    expect(rowList(afterFloat.layout)).toEqual([
+      { panels: [['matrix']], px: 460 },
+      { panels: [['configTrend']], px: 500 },
+      { panels: [['comparison']], px: 520 },
+    ]);
+    expect(afterFloat.panels?.hwTrend?.place.at).toBe('float');
+
+    // Permanently delete hwTrend, then reopen configTrend -> returns between matrix and comparison at 500 px and hwTrend stays cleared.
+    const deleted = run(reopenedHw, { type: 'delete', panelId: 'hwTrend' });
+    const afterDelete = run(readWorkspace(preferences(deleted), spec, ctx), { type: 'show', panelId: 'configTrend' });
+    expect(rowList(afterDelete.layout)).toEqual([
+      { panels: [['matrix']], px: 460 },
+      { panels: [['configTrend']], px: 500 },
+      { panels: [['comparison']], px: 520 },
+    ]);
+    expect(afterDelete.panels?.hwTrend).toEqual({ place: { at: 'hidden' } });
+  });
+
+  it('HW Time 17-panel case: direct target replay succeeds within the production budget at exact 415 px row (C2)', () => {
+    const extraPairs = Array.from({ length: 6 }, (_, index) => [`p${index + 1}`, `h${index + 1}`] as const);
+    const panelIds = ['primary', 'table', 'anchor', 'other', 'aux', ...extraPairs.flat()];
+    const spec: WorkspaceSpec = {
+      panelIds,
+      primaryId: 'primary',
+      initialPreset: 'base',
+      initialMode: 'stack',
+      presets: [{ id: 'base', layout: group('primary') }],
+      sharedRows: [{ id: 'table-pair', panels: ['table'] }],
+      preserveStackRowHeight: new Set(['table']),
+    };
+    const ctx: Ctx = { spec, viewport };
+    const start: WorkspaceState = {
+      version: 2,
+      preset: 'base',
+      layout: {
+        mode: 'stack',
+        rows: [
+          { node: group('primary'), px: 460 },
+          { node: split('row', [500_000, 500_000], group('table'), group('anchor')), px: 415 },
+          { node: group('other', 'aux'), px: 360 },
+          ...extraPairs.map(([keep, hide]) => ({ node: group(keep, hide), px: 360 })),
+        ],
+      },
+    };
+    const run = (state: WorkspaceState, ...commands: Command[]) =>
+      commands.reduce((current, command) => applyCommand(current, command, ctx), state);
+
+    const beforeReopen = run(
+      start,
+      { type: 'hide', panelId: 'table' },
+      { type: 'moveBelow', panelId: 'primary' },
+      { type: 'move', panelId: 'aux', target: { panelId: 'anchor', position: 'center' } },
+      { type: 'hide', panelId: 'aux' },
+      ...extraPairs.map(([, hide]): Command => ({ type: 'hide', panelId: hide })),
+    );
+
+    const reopened = run(beforeReopen, { type: 'show', panelId: 'table' });
+    expect(reopened.layout.mode).toBe('stack');
+    if (reopened.layout.mode !== 'stack') return;
+    expect(reopened.layout.rows[0]).toEqual({
+      node: split('row', [500_000, 500_000], group('table'), group('anchor')),
+      px: 415,
+    });
+    expect(reopened.panels?.table).toBeUndefined();
+    expect(reopened.panels?.aux?.place.at).toBe('hidden');
+
+    // Even when an extra hidden standalone row links all hidden panels into one dependency component, direct target replay stays the floor.
+    const linkedIds = [...panelIds, 'bridge'];
+    const linkedCtx: Ctx = { spec: { ...spec, panelIds: linkedIds }, viewport };
+    const linkedStart: WorkspaceState = {
+      ...start,
+      layout: {
+        mode: 'stack',
+        rows: [...(start.layout.mode === 'stack' ? start.layout.rows : []), { node: group('bridge'), px: 380 }],
+      },
+    };
+    const runLinked = (state: WorkspaceState, ...commands: Command[]) =>
+      commands.reduce((current, command) => applyCommand(current, command, linkedCtx), state);
+    const linkedBeforeReopen = runLinked(
+      linkedStart,
+      { type: 'hide', panelId: 'table' },
+      { type: 'moveBelow', panelId: 'primary' },
+      { type: 'move', panelId: 'aux', target: { panelId: 'anchor', position: 'center' } },
+      { type: 'hide', panelId: 'aux' },
+      ...extraPairs.map(([, hide]): Command => ({ type: 'hide', panelId: hide })),
+      { type: 'hide', panelId: 'bridge' },
+    );
+    const linkedReopened = runLinked(linkedBeforeReopen, { type: 'show', panelId: 'table' });
+    expect(linkedReopened.layout.mode).toBe('stack');
+    if (linkedReopened.layout.mode !== 'stack') return;
+    expect(linkedReopened.layout.rows[0]).toEqual({
+      node: split('row', [500_000, 500_000], group('table'), group('anchor')),
+      px: 415,
+    });
+  });
+});

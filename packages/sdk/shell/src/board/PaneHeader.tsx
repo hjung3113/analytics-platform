@@ -340,7 +340,7 @@ export function PaneHeader(props: PaneHeaderProps) {
         </>}
         {workspaceCommands.length > 0 && <>
           {hasContentMenu && <DockMenuSeparator />}
-          <WorkspaceCommandItems commands={workspaceCommands} label={text.screenLayout} id={id} afterMenuClose={afterMenuClose} />
+          <WorkspaceCommandItems commands={workspaceCommands} label={text.screenLayout} id={id} afterMenuClose={bodyHidden ? undefined : afterMenuClose} />
         </>}
         {dock && props.dockMenu && <>
           {(hasContentMenu || workspaceCommands.length > 0) && <DockMenuSeparator />}
@@ -430,7 +430,7 @@ export function PaneHeader(props: PaneHeaderProps) {
 
 /** The workspace commands of this pane (ADR-0067 decision 3): radio groups in the dropdown, pressed-state buttons in a merged chart `⋯`. */
 function WorkspaceCommandItems({ commands, label, id, afterMenuClose }: {
-  commands: readonly WorkspaceCommand[]; label: string; id: string; afterMenuClose: RefObject<(() => void) | null>;
+  commands: readonly WorkspaceCommand[]; label: string; id: string; afterMenuClose?: RefObject<(() => void) | null>;
 }) {
   const inline = useDockMenuInline();
   // Independent radio groups (the presets, the workspace's height mode), each with its own checked item.
@@ -462,7 +462,7 @@ function WorkspaceCommandItems({ commands, label, id, afterMenuClose }: {
       </Fragment>;
     })}
     {otherCommands.map(command => <DockMenuItem key={command.id} disabled={command.disabled} onSelect={() => {
-      if (command.afterClose) afterMenuClose.current = command.afterClose;
+      if (command.afterClose && afterMenuClose) afterMenuClose.current = command.afterClose;
       command.run();
     }}>{command.description ? <span className="grid">{command.label}<span className="text-tiny text-text-muted">{command.description}</span></span> : command.label}</DockMenuItem>)}
   </>;

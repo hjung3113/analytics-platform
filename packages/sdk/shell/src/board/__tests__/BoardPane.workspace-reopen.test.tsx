@@ -258,4 +258,28 @@ describe('board pane menu keyboard reopen (C7)', () => {
       scroll.restore();
     }
   });
+
+  it('collapsed grid pane: keyboard reopen selects the tab in the retained workspace and leaves focus on the pane menu trigger (C4)', async () => {
+    modeConfig = 'fit';
+    localStorage.setItem(BOARD_LAYOUT_ENGINE_KEY, 'grid');
+    seed(boardOf([sheet('a', { layout: '2x2', panes: [pane('ws'), pane('beta'), null, null] })]));
+    mount();
+    await waitFor(() => expect(screen.getByText('trend body')).toBeInTheDocument(), { timeout: 8000 });
+    await sleep(60);
+
+    await hideDetailPanel();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '칸 1 접기' }));
+    const paneBody = workspaceRoot().closest<HTMLElement>('[data-pane-body]')!;
+    expect(paneBody).toHaveAttribute('hidden');
+    expect(paneBody).toHaveAttribute('inert');
+
+    const trigger = screen.getByRole('button', { name: '칸 1 동작' });
+    await chooseDropdownItemByKeyboard(trigger, '상세 다시 보기');
+    await sleep(350);
+
+    expect(workspaceTab('detail')).toHaveAttribute('aria-selected', 'true');
+    expect(trigger).toHaveFocus();
+  });
 });

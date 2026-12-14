@@ -104,14 +104,30 @@ export function restorePlacement(layout: Layout, record: DepartureRecord, target
   return next.layout === layout ? undefined : next;
 }
 
+function isSplitStackRowSlot(
+  slot: Slot,
+): slot is Extract<Slot, { branch: FreeBranch }> & { row: number; collapsed: FreeBranch; remaining: FreeBranch & { dir: 'column' } } {
+  return slot.row !== undefined
+    && slot.path.length === 0
+    && 'branch' in slot
+    && slot.collapsed?.dir === 'row'
+    && Boolean(slot.remaining && isColumn(slot.remaining) && slot.remaining.children.length >= 2);
+}
+
+/** Preset replacement constructs fresh stack rows, ending a hidden stack-row slot's right to regroup them. */
+export function endSplitRowRegroup(slot: Slot): Slot {
+  if (slot.row === undefined || slot.path.length !== 0 || !('branch' in slot)) return slot;
+  if (!isSplitStackRowSlot(slot) && !slot.branch.children.some(isColumn)) return slot;
+  const { row: _row, ...rest } = slot;
+  return rest;
+}
+
 function findSplitStackRow(
   layout: Layout,
   slot: Slot,
 ): { start: number; remaining: FreeBranch & { dir: 'column' } } | undefined {
-  if (layout.mode !== 'stack' || slot.row === undefined || slot.path.length !== 0) return undefined;
-  if (!('branch' in slot) || !slot.collapsed || slot.collapsed.dir !== 'row') return undefined;
+  if (layout.mode !== 'stack' || !isSplitStackRowSlot(slot)) return undefined;
   const { remaining } = slot;
-  if (!remaining || !isColumn(remaining) || remaining.children.length < 2) return undefined;
   const first = panelOrder(remaining.children[0]!)[0];
   if (first === undefined) return undefined;
   const start = locatePanel(layout, first)?.row;
@@ -222,11 +238,125 @@ function rankPending(layout: Layout, pending: ReadonlyMap<string, Slot>, left: r
     || comparePanelIds(a, b));
 }
 
+function nodeHasAny(node: FreeNode | undefined, ids: ReadonlySet<string>): boolean {
+  if (!node) return false;
+  if (node.type === 'group') return node.panels.some(panelId => ids.has(panelId));
+  return node.children.some(child => nodeHasAny(child, ids));
+}
+
+function slotHasAbsent(slot: Slot, absent: ReadonlySet<string>): boolean {
+  if (slot.rowsAfter) return slot.rowsAfter.some(row => nodeHasAny(row, absent));
+  if (nodeHasAny(slot.remaining, absent)) return true;
+  if ('branch' in slot) return nodeHasAny(slot.branch, absent) || nodeHasAny(slot.collapsed, absent);
+  if ('tab' in slot) return slot.tab.group.some(panelId => absent.has(panelId));
+  return false;
+}
+
+function expandRowWitness(node: FreeNode, absent: ReadonlySet<string>): FreeNode[] {
+  const removed = removePanels({ mode: 'fit', root: node }, absent);
+  const root = removed.layout?.mode === 'fit' ? removed.layout.root : null;
+  if (!root) return [];
+  if (isStackRowNode(root)) return [root];
+  if (isColumn(root)) return root.children.filter(isStackRowNode);
+  return [];
+}
+
+function reconstructPreHideBranch(
+  slot: Extract<Slot, { branch: FreeBranch }>,
+): { preHide: FreeBranch; pathPrefix: number[] } | undefined {
+  if (!slot.flatten) return { preHide: slot.branch, pathPrefix: slot.path };
+  const { flatten, after, flattenAt, collapsed, remaining } = slot;
+  if (!after || flattenAt === undefined || !collapsed || remaining?.type !== 'branch') return undefined;
+  const outer = flatten.before.slice(0, -collapsed.sizes.length);
+  const count = after.length - outer.length + 1;
+  if (!outer.length || count < 2 || flattenAt + count > remaining.children.length) return undefined;
+  const preHide: FreeBranch = {
+    type: 'branch',
+    dir: remaining.dir,
+    sizes: outer,
+    children: [
+      ...remaining.children.slice(0, flattenAt),
+      collapsed,
+      ...remaining.children.slice(flattenAt + count),
+    ],
+  };
+  return { preHide, pathPrefix: slot.path.slice(0, -1) };
+}
+
 /**
- * Restores a panel from its saved slot. For hidden panels (`hidden: true`), virtually restores all hidden panels with
- * readable slots in a deterministic order independent of `state.panels` key order, re-hides the non-target panels
- * (last restored first) with refreshed slots, and falls back to a surviving tab-group member when the target slot
- * cannot be replayed directly. Non-hidden returns (`edge`/`float`/`popout` under `returnTo: 'slot'`) replay the single slot.
+ * Drop witness rows/panels absent from both the current layout and pending hidden panels so a slot refreshed
+ * during another panel's reopen stays usable if that panel later collapses, floats, or is deleted.
+ */
+function projectSlot(slot: Slot, absent: ReadonlySet<string>): Slot | undefined {
+  if (!absent.size || !slotHasAbsent(slot, absent)) return slot;
+  if (slot.rowsAfter) {
+    let index = slot.index;
+    const rowsAfter: FreeNode[] = [];
+    for (const [at, node] of slot.rowsAfter.entries()) {
+      const expanded = expandRowWitness(node, absent);
+      rowsAfter.push(...expanded);
+      if (at < slot.index) index += expanded.length - 1;
+    }
+    return rowsAfter.length ? { ...slot, index, rowsAfter } : undefined;
+  }
+  if ('tab' in slot) {
+    if (slot.remaining?.type !== 'group') return undefined;
+    const panels = slot.remaining.panels.filter(panelId => !absent.has(panelId));
+    if (!panels.length) return undefined;
+    const active = panels.includes(slot.remaining.active) ? slot.remaining.active : panels[0]!;
+    const group = slot.tab.group.filter(panelId => !absent.has(panelId));
+    const at = slot.tab.group.slice(0, slot.tab.at).reduce((count, panelId) => count + Number(!absent.has(panelId)), 0);
+    return { ...slot, remaining: { type: 'group', panels, active }, tab: { group, at } };
+  }
+  if ('branch' in slot) {
+    if (slot.recipient) return undefined;
+    const reconstructed = reconstructPreHideBranch(slot);
+    if (!reconstructed) return undefined;
+    const withoutAbsent = removePanels({ mode: 'fit', root: reconstructed.preHide }, absent);
+    if (!withoutAbsent.layout) return undefined;
+    const afterOwn = removePanels(withoutAbsent.layout, new Set(slot.panels));
+    const targetId = slot.panels[0];
+    const derived = targetId === undefined ? undefined : afterOwn.slots.find(candidate => candidate.panels.includes(targetId));
+    if (!derived) return undefined;
+    const path = reconstructed.pathPrefix.concat(derived.path);
+    return slot.row === undefined ? { ...derived, path } : { ...derived, path, row: slot.row };
+  }
+  return undefined;
+}
+
+function connectedPending(pending: ReadonlyMap<string, Slot>, targetId: string): Map<string, Slot> {
+  const footprints = new Map<string, Set<string>>();
+  for (const [panelId, candidate] of pending) {
+    const set = slotMentions(candidate);
+    set.add(panelId);
+    footprints.set(panelId, set);
+  }
+  const component = new Set<string>([targetId]);
+  const reached = new Set<string>(footprints.get(targetId));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [panelId, footprint] of footprints) {
+      if (component.has(panelId)) continue;
+      let overlaps = false;
+      for (const member of footprint) {
+        if (reached.has(member)) { overlaps = true; break; }
+      }
+      if (!overlaps) continue;
+      component.add(panelId);
+      for (const member of footprint) reached.add(member);
+      grew = true;
+    }
+  }
+  return new Map([...pending].filter(([panelId]) => component.has(panelId)));
+}
+
+/**
+ * Restores a panel from its saved slot. For hidden panels (`hidden: true`), virtually restores connected hidden panels
+ * with readable slots in a deterministic order independent of `state.panels` key order, seeding the search with a
+ * direct target replay as the floor, re-hides the non-target panels (last restored first) with refreshed slots, and
+ * falls back to a surviving tab-group member when the target slot cannot be replayed directly. Non-hidden returns
+ * (`edge`/`float`/`popout` under `returnTo: 'slot'`) replay the single slot.
  */
 export function restoreHiddenPlacement(
   state: WorkspaceState,
@@ -239,24 +369,45 @@ export function restoreHiddenPlacement(
     return layout ? { ...state, layout } : undefined;
   }
 
-  const pending = new Map<string, Slot>([[id, slot]]);
+  const rawPending = new Map<string, Slot>([[id, slot]]);
   for (const [panelId, intent] of Object.entries(state.panels ?? {})) {
     if (panelId === id || intent.place.at !== 'hidden' || !intent.slot) continue;
     if (locatePanel(state.layout, panelId)) continue;
-    pending.set(panelId, intent.slot);
+    rawPending.set(panelId, intent.slot);
   }
 
+  const present = new Set(
+    state.layout.mode === 'fit'
+      ? panelOrder(state.layout.root)
+      : state.layout.rows.flatMap(({ node }) => panelOrder(node)),
+  );
+  const available = new Set([...present, ...rawPending.keys()]);
+  const pending = new Map<string, Slot>();
+  for (const [panelId, rawSlot] of rawPending) {
+    const absent = new Set<string>();
+    for (const witness of slotMentions(rawSlot)) {
+      if (!available.has(witness)) absent.add(witness);
+    }
+    pending.set(panelId, projectSlot(rawSlot, absent) ?? rawSlot);
+  }
+
+  const searchPending = connectedPending(pending, id);
+  const direct = restoreSlot(state.layout, id, searchPending.get(id)!);
   let budget = HIDDEN_RESTORE_BUDGET;
-  let best: { layout: Layout; used: string[] } | undefined;
+  let best: { layout: Layout; used: string[] } | undefined = direct ? { layout: direct, used: [id] } : undefined;
+  const visited = new Set<string>();
   const solve = (current: Layout, left: readonly string[], used: readonly string[]): { layout: Layout; used: string[] } | undefined => {
     if (used.includes(id) && (!best || used.length > best.used.length)) {
       best = { layout: current, used: [...used] };
     }
     if (!left.length) return { layout: current, used: [...used] };
-    for (const panelId of rankPending(current, pending, left)) {
+    const key = JSON.stringify(current);
+    if (visited.has(key)) return undefined;
+    visited.add(key);
+    for (const panelId of rankPending(current, searchPending, left)) {
       if (budget <= 0) return undefined;
       budget--;
-      const restored = restoreSlot(current, panelId, pending.get(panelId)!);
+      const restored = restoreSlot(current, panelId, searchPending.get(panelId)!);
       if (!restored) continue;
       const done = solve(restored, left.filter(candidate => candidate !== panelId), [...used, panelId]);
       if (done) return done;
@@ -264,7 +415,7 @@ export function restoreHiddenPlacement(
     return undefined;
   };
 
-  const solved = solve(state.layout, [...pending.keys()], []) ?? best;
+  const solved = solve(state.layout, [...searchPending.keys()], []) ?? best;
   if (solved) {
     const others = solved.used.filter(panelId => panelId !== id).reverse();
     if (!others.length) return { ...state, layout: solved.layout };

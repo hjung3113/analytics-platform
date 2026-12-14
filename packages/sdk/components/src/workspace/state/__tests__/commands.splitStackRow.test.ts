@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { isStackRowNode, panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
-import type { Command, Ctx, SharedRow, WorkspaceSpec, WorkspaceState } from '../types';
+import { readWorkspace } from '../read';
+import type { Command, Ctx, SharedRow, WorkspacePreset, WorkspaceSpec, WorkspaceState } from '../types';
 import splitCases from './splitStackRow.cases.json';
 
 type SplitCase = {
@@ -344,6 +345,174 @@ describe('split stack row reopen (#4192)', () => {
       const reopened = applyCommand(switchedToStack, { type: 'show', panelId: 'matrix' }, ctx);
       assertValidStackRows(reopened.layout);
       expect(rowsOf(reopened.layout)).toEqual(['[tree,matrix]', '[steps]']);
+    });
+
+    it('Cycle Time column preset: selecting a preset after a hide ends regrouping and keeps preset row composition and heights (C3)', () => {
+      const preferred: Record<string, number> = { summary: 360, trend: 420, distribution: 440, slow: 420 };
+      const tabStrip = 40;
+      const rowPreferred = (node: FreeNode): number | undefined => {
+        if (node.type === 'group') {
+          const declared = node.panels.map(id => preferred[id]).filter((px): px is number => px !== undefined);
+          return declared.length ? Math.max(...declared) + tabStrip : undefined;
+        }
+        const children = node.children.map(child => rowPreferred(child)).filter((px): px is number => px !== undefined);
+        if (!children.length) return undefined;
+        return node.dir === 'row' ? Math.max(...children) : children.reduce((sum, px) => sum + px, 0);
+      };
+      const presets: WorkspacePreset[] = [
+        {
+          id: 'balanced',
+          layout: split(
+            'row',
+            [68, 32],
+            group('trend'),
+            split('column', [38, 62], group('summary'), group('distribution', 'slow')),
+          ),
+        },
+        {
+          id: 'column',
+          layout: split(
+            'column',
+            [34, 33, 33],
+            group('trend'),
+            split('row', [40, 60], group('summary'), group('distribution')),
+            group('slow'),
+          ),
+        },
+      ];
+      const ctx: Ctx = {
+        spec: {
+          panelIds: ['summary', 'trend', 'distribution', 'slow'],
+          primaryId: 'trend',
+          initialPreset: 'balanced',
+          initialMode: 'stack',
+          stackPreset: 'column',
+          presets,
+          preferredHeights: new Map(Object.entries(preferred)),
+          rowPreferred,
+        },
+        viewport: { visible: 1000, fitBaseline: 900, oneRow: 500 },
+      };
+      const splitStart = split(
+        'row',
+        [500_000, 500_000],
+        split('column', [500_000, 500_000], group('trend'), group('distribution')),
+        group('summary'),
+      );
+      const start: WorkspaceState = {
+        version: 2,
+        preset: 'balanced',
+        layout: { mode: 'stack', rows: [{ node: splitStart, px: 600 }, { node: group('slow'), px: 460 }] },
+      };
+
+      // Hide Summary (splits Trend / Distribution), move Slow into Distribution, select column preset, then reopen Summary.
+      const hidden = applyCommand(start, { type: 'hide', panelId: 'summary' }, ctx);
+      const movedSlow = applyCommand(hidden, { type: 'move', panelId: 'slow', target: { panelId: 'distribution', position: 'center' } }, ctx);
+      const afterPreset = applyCommand(movedSlow, { type: 'preset', id: 'column' }, ctx);
+      assertValidStackRows(afterPreset.layout);
+      expect(rowsOf(afterPreset.layout)).toEqual(['[trend]', '[distribution]', '[slow]']);
+      expect(afterPreset.layout.rows.map(row => row.px)).toEqual([460, 480, 460]);
+
+      const reopened = applyCommand(afterPreset, { type: 'show', panelId: 'summary' }, ctx);
+      assertValidStackRows(reopened.layout);
+      // Must NOT merge Trend and Distribution into a single row; Summary joins Distribution as a tab and all three rows keep their heights.
+      expect(rowsOf(reopened.layout)).toEqual(['[trend]', '[distribution,summary]', '[slow]']);
+      expect(reopened.layout.rows.map(row => row.px)).toEqual([460, 480, 460]);
+
+      // Reloading after the preset also keeps regrouping ended.
+      const reloadedAfterPreset = readWorkspace(JSON.parse(JSON.stringify(afterPreset)) as unknown, ctx.spec, ctx);
+      const reopenedAfterReload = applyCommand(reloadedAfterPreset, { type: 'show', panelId: 'summary' }, ctx);
+      assertValidStackRows(reopenedAfterReload.layout);
+      expect(rowsOf(reopenedAfterReload.layout)).toEqual(['[trend]', '[distribution,summary]', '[slow]']);
+      expect(reopenedAfterReload.layout.rows.map(row => row.px)).toEqual([460, 480, 460]);
+    });
+
+    it('mode-triggered preset replacement ends split-row regrouping while untouched reload still regroups and ordinary slot replay stays intact (C3)', () => {
+      const presets: WorkspacePreset[] = [
+        {
+          id: 'balanced',
+          layout: split(
+            'row',
+            [68, 32],
+            group('trend'),
+            split('column', [38, 62], group('summary'), group('distribution', 'slow')),
+          ),
+        },
+        {
+          id: 'column',
+          layout: split(
+            'column',
+            [34, 33, 33],
+            group('trend'),
+            split('row', [40, 60], group('summary'), group('distribution')),
+            group('slow'),
+          ),
+        },
+      ];
+      const ctx: Ctx = {
+        spec: {
+          panelIds: ['summary', 'trend', 'distribution', 'slow'],
+          primaryId: 'trend',
+          initialPreset: 'balanced',
+          initialMode: 'stack',
+          stackPreset: 'column',
+          presets,
+        },
+        viewport: { visible: 1000, fitBaseline: 900, oneRow: 500 },
+      };
+      const splitStart = split(
+        'row',
+        [500_000, 500_000],
+        split('column', [400_000, 600_000], group('trend'), group('distribution')),
+        group('summary'),
+      );
+      const start: WorkspaceState = {
+        version: 2,
+        preset: 'balanced',
+        layout: { mode: 'stack', rows: [{ node: splitStart, px: 500 }, { node: group('slow'), px: 420 }] },
+      };
+
+      const hidden = applyCommand(start, { type: 'hide', panelId: 'summary' }, ctx);
+      assertValidStackRows(hidden.layout);
+      expect(rowsOf(hidden.layout)).toEqual(['[trend]', '[distribution]', '[slow]']);
+
+      // Reloading an untouched hidden split through readWorkspace still regroups to exact layout and heights.
+      const reloaded = readWorkspace(JSON.parse(JSON.stringify(hidden)) as unknown, ctx.spec, ctx);
+      const reopenedUntouched = applyCommand(reloaded, { type: 'show', panelId: 'summary' }, ctx);
+      assertValidStackRows(reopenedUntouched.layout);
+      expect(reopenedUntouched.layout).toEqual(start.layout);
+
+      // Switching stack -> fit triggers arrangePreset(balanced) because [trend]/[distribution]/[slow] matches column preset for shown panels;
+      // switching fit -> stack triggers arrangePreset(column). Reopening summary must NOT regroup those fresh preset rows.
+      const toFit = applyCommand(hidden, { type: 'mode', mode: 'fit' }, ctx);
+      expect(toFit.preset).toBe('balanced');
+      const backToStack = applyCommand(toFit, { type: 'mode', mode: 'stack' }, ctx);
+      assertValidStackRows(backToStack.layout);
+      expect(rowsOf(backToStack.layout)).toEqual(['[trend]', '[distribution]', '[slow]']);
+      const reopenedAfterModePreset = applyCommand(backToStack, { type: 'show', panelId: 'summary' }, ctx);
+      assertValidStackRows(reopenedAfterModePreset.layout);
+      expect(rowsOf(reopenedAfterModePreset.layout)).toEqual(['[trend]', '[distribution,summary]', '[slow]']);
+
+      // Ordinary (non-split) hidden slot replay still works across preset selection as on main.
+      const ordinaryStart: WorkspaceState = {
+        version: 2,
+        preset: 'balanced',
+        layout: {
+          mode: 'stack',
+          rows: [
+            { node: group('trend'), px: 460 },
+            { node: group('distribution', 'slow'), px: 480 },
+            { node: group('summary'), px: 400 },
+          ],
+        },
+      };
+      const hiddenSlow = applyCommand(ordinaryStart, { type: 'hide', panelId: 'slow' }, ctx);
+      const afterBalanced = applyCommand(hiddenSlow, { type: 'preset', id: 'balanced' }, ctx);
+      const reopenedSlow = applyCommand(afterBalanced, { type: 'show', panelId: 'slow' }, ctx);
+      assertValidStackRows(reopenedSlow.layout);
+      expect(rowsOf(reopenedSlow.layout)).toEqual([
+        'row([trend] column([summary] [distribution,slow]|380000,620000)|680000,320000)',
+      ]);
     });
   });
 

@@ -4,7 +4,7 @@ import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type L
 import { normalizeWorkspace, presetOf, presetRoot } from './read';
 import { allocateStackRows, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
 import { intentOf, layoutPanelOrder, singleGroup } from './stage';
-import { matchesPlacement, projectDeparturesToStack, restoreHiddenPlacement, restorePlacement, sameStructure } from './placement';
+import { endSplitRowRegroup, matchesPlacement, projectDeparturesToStack, restoreHiddenPlacement, restorePlacement, sameStructure } from './placement';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceState } from './types';
 
 const half: Share = { ofTarget: FULL / 2 };
@@ -165,6 +165,18 @@ function move(state: WorkspaceState, ids: string[], target: Target, ctx: Ctx, ta
   return mark(next, ids, recipient);
 }
 
+function clearSplitRowRegroup(panels: WorkspaceState['panels']): WorkspaceState['panels'] {
+  if (!panels) return panels;
+  let changed = false;
+  const next: Record<string, PanelIntent> = {};
+  for (const [panelId, intent] of Object.entries(panels)) {
+    const slot = intent.slot && endSplitRowRegroup(intent.slot);
+    if (slot !== intent.slot) changed = true;
+    next[panelId] = slot === intent.slot ? intent : { ...intent, slot };
+  }
+  return changed ? next : panels;
+}
+
 function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
   const { spec } = ctx;
   const preset = presetOf(spec, id);
@@ -172,7 +184,9 @@ function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], 
   const root = presetRoot(preset, shown, spec.primaryId);
   const rows = mode === 'stack' ? fitRows(root) : undefined;
   const layout: Layout = rows ? { mode: 'stack', rows } : { mode: 'fit', root };
-  const arranged = { ...restore(state), preset: preset?.id ?? id, layout };
+  const panels = clearSplitRowRegroup(state.panels);
+  const base = panels === state.panels ? state : { ...state, panels };
+  const arranged = { ...restore(base), preset: preset?.id ?? id, layout };
   const stage = normalizeWorkspace(rows ? withDeclaredPreferencesSeen(arranged, spec) : arranged, { ...ctx, viewport: null });
   return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
 }
