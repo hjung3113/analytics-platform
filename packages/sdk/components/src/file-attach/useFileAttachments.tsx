@@ -135,10 +135,10 @@ export function useFileAttachments({
   return { openFile, openReference, readChip, references, composer, submitBlockedReason, dialog, link };
 }
 
-export type DefiniteLinkRefusal = 'forbidden' | 'not_found' | 'invalid' | 'conflict';
+type DefiniteLinkRefusal = 'forbidden' | 'not_found' | 'invalid' | 'conflict';
 
 /** Exhaustive over `ActionOutcome`: refusals that a retry cannot overturn. */
-export function isDefiniteLinkRefusal(outcome: ActionOutcome): outcome is DefiniteLinkRefusal {
+function isDefiniteLinkRefusal(outcome: ActionOutcome): outcome is DefiniteLinkRefusal {
   switch (outcome) {
     case 'forbidden':
     case 'not_found':
@@ -175,7 +175,7 @@ function linkRefusalReason(outcome: DefiniteLinkRefusal, fieldErrors: readonly F
   }
 }
 
-export type LinkFailure =
+type LinkFailure =
   | { kind: 'retryable'; file: UploadedFile; retry: () => void }
   | { kind: 'refused'; file: UploadedFile; reason: Text };
 type LinkReplay = NonNullable<ActionResult<unknown>['retry']>;
