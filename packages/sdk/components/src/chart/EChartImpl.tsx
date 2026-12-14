@@ -13,7 +13,8 @@ import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_MARKS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
-import { HeatmapGridContext, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
+import { createHeatmapColumnAxis } from './heatmapColumnAxis';
+import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
 
@@ -498,6 +499,16 @@ export function applyOption(
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
 export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onInit, onReady, onResize, onMeasureWidth, brushCursor, ariaLabel, className, markContinuity }: EChartInternalProps) {
+  const axisViewport = useContext(HeatmapColumnAxisContext);
+  const frame = useRef<HTMLDivElement>(null);
+  const axisHost = useRef<HTMLDivElement>(null);
+  const columnAxis = useRef<ReturnType<typeof createHeatmapColumnAxis> | null>(null);
+  const pendingLayout = useRef<(() => void) | null>(null);
+  const completeLayout = useCallback(() => {
+    const laidOut = pendingLayout.current;
+    pendingLayout.current = null;
+    laidOut?.();
+  }, []);
   const el = useRef<HTMLDivElement>(null);
   const tooltipHost = useRef<HTMLDivElement>(null);
   const chart = useRef<{ instance: ECharts; paint: ReturnType<typeof gatePaint> } | null>(null);
@@ -509,6 +520,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const themeRevision = useThemeRevision();
   const visible = useContext(WorkspacePanelVisibleContext);
   const heatmapGrid = useContext(HeatmapGridContext);
+  useLayoutEffect(() => {
+    if (axisViewport === null || !visible) columnAxis.current?.clear();
+  }, [axisViewport, visible]);
   const pendingSize = useRef<{ width: number; height: number } | null>(null);
   const pendingResizeNotify = useRef(false);
   const pendingOption = useRef(false);
@@ -544,6 +558,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   }, []);
   // The engine cannot start where there is no canvas 2d context (jsdom): detected by the attempt, not by sniffing the environment (#1862).
   const [unavailable, setUnavailable] = useState(false);
+  const hasAxisHost = axisViewport !== null;
+  useLayoutEffect(() => {
+    const plot = el.current;
+    const host = axisHost.current;
+    if (!hasAxisHost || !visible || unavailable || !plot || !host) return;
+    heatmapColumnAxisHostByDom.set(plot, host);
+    return () => { heatmapColumnAxisHostByDom.delete(plot); };
+  }, [hasAxisHost, visible, unavailable]);
 
   const draw = useCallback(({ capture = false, flush = false } = {}) => {
     const backend = chart.current;
@@ -567,6 +589,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (resizing) paint.size(size);
     const resize = resizing ? () => instance.resize(size) : undefined;
     const previous = applied.current;
+    const reportLayout = (resolved: EChartsCoreOption) => {
+      const host = axisHost.current;
+      if (host && visible && axisViewport !== null) pendingLayout.current = () => columnAxis.current?.layout(instance, host, resolved);
+    };
     let changed = false;
     const retained = { current: false };
     if (previous?.input !== option || previous.themeRevision !== themeRevision) {
@@ -602,7 +628,11 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           cancelOptionFrame();
           pendingOption.current = false;
           if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
+          // setOption can synchronously emit its first rendered event. Publish the new axis
+          // after the main painter succeeds and before ZRender sends that event.
+          reportLayout(next);
           if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
+            pendingLayout.current = null;
             chart.current = null;
             releaseFailed.current?.();
             setUnavailable(true);
@@ -621,6 +651,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingOption.current = false;
     }
     if (!changed) {
+      if (previous) reportLayout(previous.resolved);
       if (resize) resize();
       else if (capture && hasPendingOption(instance)) instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
     }
@@ -645,6 +676,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
     paint.resume();
     if (capture || resizing) instance.getZr?.().flush();
+    // A viewport-only resize can change overflow without an engine repaint.
+    completeLayout();
     const wasReady = ready.current;
     if (!wasReady) {
       ready.current = true;
@@ -655,7 +688,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingResizeNotify.current = false;
       latest.current.onResize?.(instance.getWidth());
     }
-  }, [option, themeRevision, getTooltipHost, markContinuity, brushCursor, visible, heatmapGrid, onReady, syncEvents, cancelOptionFrame]);
+  }, [option, themeRevision, getTooltipHost, markContinuity, brushCursor, visible, heatmapGrid, onReady, syncEvents, cancelOptionFrame, axisViewport, completeLayout]);
 
   const latest = useRef({ onInit, onResize, onMeasureWidth, visible, draw });
   // ResizeObserver and image capture can run before this commit's passive effects.
@@ -666,7 +699,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
 
   useEffect(() => {
     const node = el.current;
-    if (!node) return;
+    const stage = frame.current;
+    if (!node || !stage) return;
     let instance: ECharts;
     try {
       instance = echarts.init(node, chartEChartsTheme(node), { renderer: 'canvas' });
@@ -676,7 +710,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       return;
     }
     let catchingUp = false;
-    const paint = gatePaint(instance, () => latest.current.visible || catchingUp);
+    const paint = gatePaint(instance, () => latest.current.visible || catchingUp, completeLayout);
+    columnAxis.current = createHeatmapColumnAxis(node, stage);
     chart.current = { instance, paint };
     // One silent display element for the pointer, independent of the series, Brush and option redraws.
     let hover: InstanceType<typeof echarts.graphic.Rect> | undefined;
@@ -716,6 +751,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       if (!rect) {
         if (current.visible) {
           instance.resize();
+          const host = axisHost.current;
+          const resolved = applied.current?.resolved;
+          if (host && resolved) columnAxis.current?.layout(instance, host, resolved);
           current.onResize?.(instance.getWidth());
         }
         return;
@@ -744,6 +782,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     let failed = false;
     releaseFailed.current = () => {
       failed = true;
+      columnAxis.current?.clear();
       observer?.disconnect();
       const zr = instance.getZr?.();
       // Disposing an engine whose canvas context was never acquired throws inside zrender, after it has stopped its loop but before
@@ -770,6 +809,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     latest.current.onInit?.(instance);
     return () => {
       unsubscribe();
+      pendingLayout.current = null;
+      columnAxis.current?.clear();
+      columnAxis.current = null;
       installedEvents.current?.release();
       installedEvents.current = null;
       if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
@@ -785,7 +827,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
       appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
-  }, [cancelOptionFrame]);
+  }, [cancelOptionFrame, completeLayout]);
 
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
   useEffect(() => {
@@ -805,10 +847,13 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   // CHART_TOOLTIP_FIT's `max-width: 100%` both use the plot size (#3496, #3498). It is positioned on its own: a caller class such as
   // `static` overrides the outer `relative` and would otherwise let the host span a larger positioned ancestor.
   // eslint-disable-next-line shadcn/no-inline-styles -- chart height comes from the height prop at runtime
-  return <div className={cn('relative', className, 'w-full')} style={{ height }}>
+  return <><div ref={frame} className={cn('relative', className, 'w-full')} style={{ height }}>
     <div className="relative h-full w-full [&[data-direct-range-moving]>[data-chart-tooltip]]:invisible">
       <div ref={el} role="img" aria-label={ariaLabel} className="h-full w-full" />
       <div ref={tooltipHost} data-chart-tooltip="" className="pointer-events-none absolute inset-0" />
     </div>
-  </div>;
+  </div>
+    {axisViewport !== null && <div ref={axisHost} data-heatmap-column-axis="" aria-hidden="true" hidden
+      className="sticky bottom-0 w-full bg-surface-card" />}
+  </>;
 }
