@@ -91,7 +91,7 @@ export function PermissionRequestDetail({
       {/* A batch shares requester, reason and expiry, so its review notes show once (#2408); held rows show in the checklist. */}
       <section className="flex flex-col gap-2 break-keep">
         <PanelSectionTitle>{COPY.requestInfo[lang]}</PanelSectionTitle>
-        <FieldList columns>
+        <FieldList>
           <FieldRow label={COPY.requester[lang]} inset="none">{requester}</FieldRow>
           <FieldRow label={COPY.capability[lang]} inset="none">
             {batch ? <span>{batch.items.map((item, index) => <React.Fragment key={item.id}>
@@ -239,7 +239,7 @@ function PermissionRequestRiskReview({
       // A one-permission group draws like a single request, so «요청 만료일 없음» has one look in every case (#2679).
       <PermissionMemberRiskReview request={request} managedSystemNames={managedSystemNames} />
     )}
-    <FieldList columns>
+    <FieldList>
       <FieldRow label={copy.requesterRole} inset="none">{ROLE_LEVEL_DISPLAY_LABELS[request.requester.role_level]}</FieldRow>
       <FieldRow label={copy.reviewAuthority} inset="none">
         <ReviewCapabilityName id={request.administrative_authority.capability} /> · {request.administrative_authority.allowed ? copy.allowed : copy.forbidden}
@@ -293,7 +293,7 @@ function PermissionMemberRiskReview({ request, managedSystemNames, borderedIndic
         </ul>
       ) : null}
       {roleRequired ? <p className="text-sm text-text-secondary">{copy.findingRoleRequired}</p> : null}
-      <FieldList columns>
+      <FieldList>
         <FieldRow label={copy.effectiveDecision} inset="none">
           {effectiveDecision}
           {request.effective_access.scope.kind === 'all' ||

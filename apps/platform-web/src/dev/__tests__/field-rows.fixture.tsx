@@ -1,5 +1,8 @@
+import { DetailDrawer } from '@ap/components';
+import { I18nProvider } from '@ap/kernel';
+import { type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Button, DatePicker, FieldList, FieldRow, Input, PanelSectionTitle, SeverityIndicator, StatusBadge, StatusBadgeFrame, UserChip } from '@ap/ui';
+import { Button, DatePicker, DetailPanelSlotProvider, FieldList, FieldRow, Input, PanelSectionTitle, SeverityIndicator, StatusBadge, StatusBadgeFrame, useDetailPanelSlotHost, UserChip } from '@ap/ui';
 import '../../style.css';
 
 // An empty inline box exposes the actual first baseline without affecting text wrapping.
@@ -27,9 +30,9 @@ function AlignmentRows() {
   );
 }
 
-function ColumnRows({ columns }: { columns?: boolean }) {
+function ColumnRows() {
   return (
-    <FieldList columns={columns} className="w-full">
+    <FieldList className="w-full">
       <FieldRow label="없음">—</FieldRow>
       <FieldRow label="등록 및 승인 처리를 담당하는 팀의 이름">{'longidentifier'.repeat(6)}</FieldRow>
       <FieldRow label="문서"><a className="text-text-link underline" href="#document">상세 규칙 보기</a></FieldRow>
@@ -44,9 +47,9 @@ function ColumnRows({ columns }: { columns?: boolean }) {
   );
 }
 
-function StackedRows({ columns }: { columns?: boolean }) {
+function StackedRows() {
   return (
-    <FieldList columns={columns}>
+    <FieldList>
       <FieldRow label="대상">
         <span className="flex flex-col gap-0.5">
           <span data-testid="stack-name">김지민</span>
@@ -83,14 +86,15 @@ function StackedRows({ columns }: { columns?: boolean }) {
 }
 
 // The chip nests its name and second line one level below the value.
-function ChipRows({ columns }: { columns?: boolean }) {
+function ChipRows() {
   return (
-    <FieldList columns={columns}>
+    <FieldList>
       <FieldRow label="본인 승인">
-        <UserChip user={{ display_name: '김지민' }} sub="jimin.kim@example.test" />
+        <UserChip user={{ display_name: '김지민' }} sub="jk@example.test" />
       </FieldRow>
       <FieldRow label="검토자">
-        <UserChip user={{ display_name: '이수현' }} sub={`${'reviewer.'.repeat(6)}@example.test`} />
+        {/* This address wraps in the narrow row and fits in one column after widening to 60rem. */}
+        <UserChip user={{ display_name: '이수현' }} sub="access.review@example.test" />
       </FieldRow>
     </FieldList>
   );
@@ -101,7 +105,7 @@ function PanelRows() {
   return (
     <>
       <PanelSectionTitle inset="panel">속성</PanelSectionTitle>
-      <FieldList columns>
+      <FieldList>
         <FieldRow label="시스템">설비 분석</FieldRow>
         <FieldRow label="분석 영역">품질</FieldRow>
         <FieldRow label="설명" wide>승인 이력과 권한 범위를 확인할 수 있습니다.</FieldRow>
@@ -111,9 +115,9 @@ function PanelRows() {
 }
 
 // A badge that leads with a textless indicator, beside a plain value.
-function SeverityRows({ columns }: { columns?: boolean }) {
+function SeverityRows() {
   return (
-    <FieldList columns={columns}>
+    <FieldList>
       <FieldRow label="심각도">
         <StatusBadgeFrame appearance="severity" indicator={<SeverityIndicator severity="high" decorative />}>높음</StatusBadgeFrame>
       </FieldRow>
@@ -123,14 +127,112 @@ function SeverityRows({ columns }: { columns?: boolean }) {
 }
 
 // Date fields keep their whole value: these lists start columns later than text lists.
-function DateRows() {
+function DateRows({ className }: { className?: string }) {
   return (
-    <FieldList columns>
+    <FieldList {...(className && { className })}>
       <FieldRow label="이 마일스톤의 목적" wide>분석 대상 확대</FieldRow>
       <FieldRow label="시작일"><DatePicker aria-label="시작일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
       <FieldRow label="목표일"><DatePicker aria-label="목표일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
+      <FieldRow label="완료일"><DatePicker aria-label="완료일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
     </FieldList>
   );
+}
+
+function ShortRows({ inset = 'default', firstLabel = '설비' }: {
+  inset?: 'default' | 'none';
+  firstLabel?: ReactNode;
+}) {
+  return (
+    <>
+      <FieldRow label={firstLabel} inset={inset}>EQ0207</FieldRow>
+      <FieldRow label="공정" inset={inset}>증착</FieldRow>
+      <FieldRow label="위치" inset={inset}>서울</FieldRow>
+    </>
+  );
+}
+
+function DateToggleRow() {
+  const [showDate, setShowDate] = useState(false);
+  return (
+    <FieldRow label="검토일">
+      <Button size="sm" onClick={() => setShowDate(current => !current)}>날짜 전환</Button>
+      {showDate
+        ? <DatePicker aria-label="검토일" appearance="detail" value="2026-12-30" onChange={() => {}} />
+        : <span>미정</span>}
+    </FieldRow>
+  );
+}
+
+function ConsumerSizedLists() {
+  return (
+    <>
+      <section aria-label="목록 너비 지정" className="w-[60rem]">
+        <FieldList className="w-[20rem]"><ShortRows /></FieldList>
+        <FieldList className="w-[30rem]"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="부모를 채우는 날짜 목록" className="w-[35rem]">
+        <DateRows className="w-full" />
+      </section>
+      <section aria-label="가로 배치" className="flex w-[60rem] gap-4">
+        <p className="w-[20rem] shrink-0">안내</p>
+        <FieldList className="flex-1 min-w-0"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="격자 배치" className="grid w-[60rem] grid-cols-3 gap-4">
+        <FieldList className="col-span-2"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="여백을 상쇄하는 목록" className="w-[28rem] px-4">
+        <FieldList className="-mx-4"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="목록 여백">
+        <div className="w-[27rem]">
+          <FieldList className="px-6"><ShortRows inset="none" /></FieldList>
+        </div>
+        <div className="w-[28rem]">
+          <FieldList className="px-6"><ShortRows inset="none" /></FieldList>
+        </div>
+      </section>
+      <section aria-label="행 구분선" className="w-[20rem]">
+        {/* eslint-disable-next-line shadcn/no-restyle -- T7 exercises the caller's divider classes on the FieldList root */}
+        <FieldList className="divide-y divide-border-subtle [&>div]:py-3"><ShortRows /></FieldList>
+      </section>
+      <section aria-label="숨긴 목록" className="grid gap-4">
+        <p>위쪽 정보</p>
+        <FieldList className="hidden"><ShortRows /></FieldList>
+        <p>아래쪽 정보</p>
+      </section>
+      <section aria-label="짧은 내용 너비" className="flex w-[60rem]">
+        <FieldList><ShortRows /></FieldList>
+      </section>
+      <section aria-label="긴 내용 너비" className="flex w-[60rem]">
+        <FieldList><ShortRows firstLabel={<span className="inline-block w-[20rem]">설비</span>} /></FieldList>
+      </section>
+      <section aria-label="꺾이는 라벨 내용 너비" className="flex w-[60rem]">
+        <FieldList><ShortRows firstLabel="등록된 설비 상태와 운영 이력을 함께 확인하는 담당 조직의 상세 분류 기준 이름" /></FieldList>
+      </section>
+      <section aria-label="나중에 추가되는 날짜" className="w-[31rem]">
+        <FieldList>
+          <DateToggleRow />
+          <ShortRows />
+        </FieldList>
+      </section>
+    </>
+  );
+}
+
+function FixtureDrawerHost() {
+  const slot = useDetailPanelSlotHost();
+  return <aside ref={slot.ref} className="h-48 w-[64rem]" />;
+}
+
+function RegionDrawer() {
+  return <I18nProvider>
+    <DetailPanelSlotProvider expanded>
+      <FixtureDrawerHost />
+      <DetailDrawer title="지역 상세" onClose={() => {}} tabs={[{
+        id: 'detail', label: '상세', regions: { body: <h2>본문 정보</h2>, properties: <p>속성 정보</p> },
+      }]} footer={<Button>계속</Button>} />
+    </DetailPanelSlotProvider>
+  </I18nProvider>;
 }
 
 const root = document.getElementById('fixture');
@@ -144,22 +246,32 @@ createRoot(root).render(
     </section>
     <section aria-label="열 배치" className="w-[58rem] rounded-md border border-border-subtle bg-surface-card p-3">
       <h2 className="t-section-title mb-2">권한 정보</h2>
-      <ColumnRows columns />
-    </section>
-    <section aria-label="기본 배치" className="w-[58rem] rounded-md border border-border-subtle bg-surface-card p-3">
       <ColumnRows />
     </section>
+    <section aria-label="기본 배치" className="w-[24rem] rounded-md border border-border-subtle bg-surface-card p-3">
+      <ColumnRows />
+    </section>
+    <section aria-label="행별 배치" className="w-[58rem]">
+      <FieldList className="space-y-1">
+        <FieldRow layout="detail" label="설비">EQ0207</FieldRow>
+        <FieldRow layout="detail" label="공정">증착</FieldRow>
+        <FieldRow layout="property" label="공유 범위">작업 공간</FieldRow>
+        <FieldRow layout="default" label="소유자">김지민</FieldRow>
+        <FieldRow layout="inline" label="측정">가동률</FieldRow>
+      </FieldList>
+    </section>
+    <RegionDrawer />
     <section aria-label="기본 값 묶음" className="w-[19rem]">
       <StackedRows />
     </section>
     <section aria-label="열 값 묶음" className="w-[58rem]">
-      <StackedRows columns />
+      <StackedRows />
     </section>
-    <section aria-label="기본 사용자" className="w-[19rem]">
+    <section aria-label="기본 사용자" className="w-[16rem]">
       <ChipRows />
     </section>
     <section aria-label="열 사용자" className="w-[58rem]">
-      <ChipRows columns />
+      <ChipRows />
     </section>
     <section aria-label="좁은 패널" className="w-[24rem]">
       <PanelRows />
@@ -171,12 +283,13 @@ createRoot(root).render(
       <SeverityRows />
     </section>
     <section aria-label="열 심각도" className="w-[48rem]">
-      <SeverityRows columns />
+      <SeverityRows />
     </section>
-    {([[28, 'w-[28rem]'], [31, 'w-[31rem]'], [35, 'w-[35rem]'], [48, 'w-[48rem]']] as const).map(([rem, width]) => (
+    {([[28, 'w-[28rem]'], [31, 'w-[31rem]'], [34, 'w-[34rem]'], [35, 'w-[35rem]'], [48, 'w-[48rem]'], [58, 'w-[58rem]'], [59, 'w-[59rem]']] as const).map(([rem, width]) => (
       <section key={rem} aria-label={`날짜 ${rem}rem`} className={width}>
         <DateRows />
       </section>
     ))}
+    <ConsumerSizedLists />
   </main>,
 );

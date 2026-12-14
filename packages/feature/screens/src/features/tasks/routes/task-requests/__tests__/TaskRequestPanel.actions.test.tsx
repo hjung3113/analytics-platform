@@ -581,3 +581,9 @@ describe('TaskRequestPanel slot title', () => {
     expect(screen.getAllByText(GLOSSARY.unknownUser)).toHaveLength(2);
   });
 });
+
+it('insets the Task Request summary badges with space before the next section', async () => {
+  renderInRouter(request, { titleInHeader: true });
+  const status = await screen.findByText(STATUS_LABELS[request.status]);
+  expect(status.closest('[data-anchor="overview"]')?.firstElementChild).toHaveClass('px-4', 'pb-3');
+});

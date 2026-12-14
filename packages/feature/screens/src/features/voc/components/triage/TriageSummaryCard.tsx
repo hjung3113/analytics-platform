@@ -71,7 +71,7 @@ export function TriageSummaryCard({
           {triageState === 'triaged' ? '변경 없음' : '변경 없음 — 현재 값 그대로 확정됩니다.'}
         </p>
       ) : (
-        <FieldList columns>
+        <FieldList>
           {severityChanged && (
             <DiffRow
               id="Severity"

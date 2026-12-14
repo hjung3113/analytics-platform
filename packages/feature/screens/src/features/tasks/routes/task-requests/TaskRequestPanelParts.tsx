@@ -163,7 +163,7 @@ export function TaskRequestPanelBody({
         <div data-anchor="overview">
           {titleInHeader ? (
             // The drawer header already shows `ID · requested_outcome` (#1168 C-1); keep the badges row.
-            <div className="flex flex-wrap gap-2">{overviewBadges}</div>
+            <div className="flex flex-wrap items-center gap-2 px-4 pt-4 pb-3">{overviewBadges}</div>
           ) : (
             <PanelTitleBlock title={item.requested_outcome} badges={overviewBadges} />
           )}

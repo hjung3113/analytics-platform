@@ -61,7 +61,7 @@ export function PermissionGrantDetail({
         <PanelSectionTitle>
           {kind === 'grants' ? ADMIN_PERMISSIONS_COPY.grantInfo : ADMIN_PERMISSIONS_COPY.denyInfo}
         </PanelSectionTitle>
-        <FieldList columns>
+        <FieldList>
           <FieldRow label={ADMIN_PERMISSIONS_COPY.target} inset="none">
             <span className="flex flex-col gap-0.5">
               <span>{actorName}</span>

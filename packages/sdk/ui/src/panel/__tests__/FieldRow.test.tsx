@@ -90,16 +90,27 @@ describe('FieldRow', () => {
 });
 
 describe('FieldList columns (#4085)', () => {
+  it.each([undefined, 'detail'] as const)('uses the classed dl as the root with row layout %s (U1)', layout => {
+    const { container } = render(
+      <FieldList className="field-list">
+        <FieldRow label="담당자" {...(layout && { layout })}>Alice</FieldRow>
+      </FieldList>,
+    );
+    expect(container.firstElementChild?.tagName).toBe('DL');
+    expect(container.firstElementChild).toHaveClass('field-list');
+  });
+
   it('keeps one dl with dt/dd groups and consumes the layout props', () => {
     const { container } = render(
-      <FieldList columns className="field-list">
+      <FieldList className="field-list">
         <FieldRow label="담당자">Alice</FieldRow>
         <FieldRow label="설명" wide className="narrative">검토 내역</FieldRow>
       </FieldList>,
     );
     const dl = container.querySelector('dl')!;
     expect(container.querySelectorAll('dl')).toHaveLength(1);
-    expect(dl.parentElement).toHaveClass('field-list');
+    expect(dl).toHaveClass('field-list');
+    expect(dl.parentElement).not.toHaveClass('field-list');
     expect(dl).not.toHaveAttribute('columns');
     expect(Array.from(dl.children, row => Array.from(row.children, field => field.tagName))).toEqual([
       ['DT', 'DD'], ['DT', 'DD'],
@@ -112,7 +123,7 @@ describe('FieldList columns (#4085)', () => {
 
   it('marks only the column rows that keep their default inset, so the list can take it', () => {
     const { container } = render(
-      <FieldList columns>
+      <FieldList>
         <FieldRow label="담당자">Alice</FieldRow>
         <FieldRow label="시스템" inset="none">분석</FieldRow>
         <FieldRow label="이름" layout="default">값</FieldRow>
@@ -122,16 +133,16 @@ describe('FieldList columns (#4085)', () => {
   });
 
   it.each(['default', 'property', 'detail', 'inline'] as const)('keeps an explicit %s row out of the column pairs', layout => {
-    const { container } = render(<FieldList columns><FieldRow label="이름" layout={layout}>값</FieldRow></FieldList>);
+    const { container } = render(<FieldList><FieldRow label="이름" layout={layout}>값</FieldRow></FieldList>);
     const row = container.querySelector('dl > div')!;
     expect(row).not.toHaveAttribute('data-field-column');
     expect(row.querySelector('dt')).toHaveTextContent('이름');
     expect(row.querySelector('dd')).toHaveTextContent('값');
   });
 
-  it('ignores columns and wide in an inline list', () => {
+  it('ignores wide in an inline list', () => {
     const { container } = render(
-      <FieldList columns layout="inline"><FieldRow label="이름" wide>값</FieldRow></FieldList>,
+      <FieldList layout="inline"><FieldRow label="이름" wide>값</FieldRow></FieldList>,
     );
     const list = container.firstElementChild!;
     expect(list.tagName).toBe('DL');
@@ -178,8 +189,13 @@ describe('FieldRow inline layout (#2300)', () => {
     expect(row.children[1]).toHaveClass('t-mono');
   });
 
-  it('a FieldList without layout keeps its className untouched', () => {
-    const { container } = render(<FieldList className="space-y-1"><FieldRow label="a">b</FieldRow></FieldList>);
-    expect(container.querySelector('dl')!.className).toBe('space-y-1');
+  it('puts className on the dl of an explicit-only FieldList', () => {
+    const { container } = render(<FieldList className="space-y-1"><FieldRow layout="detail" label="a">b</FieldRow></FieldList>);
+    expect(container.querySelector('dl')).toHaveClass('space-y-1');
   });
+});
+
+it('gives implicit FieldRows columns without an opt-in (#4085)', () => {
+  render(<FieldList><FieldRow label="담당자">Alice</FieldRow></FieldList>);
+  expect(screen.getByText('담당자').parentElement).toHaveAttribute('data-field-column', 'pair');
 });

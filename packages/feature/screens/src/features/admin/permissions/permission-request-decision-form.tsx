@@ -609,7 +609,7 @@ export function PermissionRequestDecisionForm({
       )}
       {showApprovalPreview && (
         <div id={previewId}>
-          <FieldList columns>
+          <FieldList>
             <FieldRow label={copy.opens} inset="none">
               {approvedItems.map(item => <div key={item.id}>
                 <ReviewCapabilityName id={item.requested_capability} />{' · '}

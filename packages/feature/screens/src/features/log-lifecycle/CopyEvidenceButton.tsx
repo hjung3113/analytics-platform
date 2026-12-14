@@ -11,6 +11,6 @@ export function CopyEvidenceButton({ text, label, disabled, describedBy }: { tex
       const copied = await copyText(text);
       setMessage(tx(copied ? sharedText.evidenceCopied : sharedText.evidenceCopyFailed));
     }}>{label}</Button>
-    <span aria-live="polite" className="text-xs text-text-secondary">{message}</span>
+    <span aria-live="polite" className="text-xs text-text-secondary empty:absolute">{message}</span>
   </div>;
 }

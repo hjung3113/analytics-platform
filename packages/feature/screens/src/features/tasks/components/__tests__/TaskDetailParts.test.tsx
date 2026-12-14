@@ -571,3 +571,11 @@ it('recovers responsibility saving after stale-write with a fresh version and ke
   expect(second?.[3]).toBe(refreshed.updated_at);
   expect(second?.[2]).not.toBe(first?.[2]);
 });
+
+it('insets the Task summary badges with space before the next section', async () => {
+  const { seam } = makeSeam();
+  renderParts(seam, { titleInHeader: true });
+  await screen.findByText('FIN-1');
+  const overview = screen.getByTestId('body').querySelector('[data-anchor="overview"]');
+  expect(overview?.lastElementChild).toHaveClass('px-4', 'pb-3');
+});

@@ -429,7 +429,7 @@ export function useClusterDetailParts({
 
             <section className="flex flex-col gap-2" data-anchor="properties">
               <PanelSectionTitle>속성</PanelSectionTitle>
-              <FieldList columns>
+              <FieldList>
                 <FieldRow label="시스템" inset="none">
                   <span data-testid="cluster-detail-managed-system">
                     <ManagedSystemPill

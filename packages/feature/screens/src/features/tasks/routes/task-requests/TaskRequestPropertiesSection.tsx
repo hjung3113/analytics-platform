@@ -21,10 +21,12 @@ export function TaskRequestPropertiesSection({
   names: NameMaps;
   reviewer: NameMaps['actorsById'][string] | undefined;
 }) {
+  const approved = item.status === 'approved' || item.status === 'converted';
+  const approvalValue = item.reviewer_actor_id === item.requester_actor_id ? TASK_REQUEST_COPY.selfApproved : TASK_REQUEST_COPY.peerApproved;
   return (
     <section data-anchor="properties" className="border-t border-border-subtle px-4 py-4">
       <PanelSectionTitle>속성</PanelSectionTitle>
-      <FieldList columns>
+      <FieldList>
         <FieldRow label="시스템" inset="none">
           <span className="flex flex-col gap-1">
             <ManagedSystemPill
@@ -92,13 +94,9 @@ export function TaskRequestPropertiesSection({
           )}
         </FieldRow>
         <FieldRow label="본인 승인" inset="none">
-          <span className="text-text-muted">
-            {item.status === 'approved' || item.status === 'converted'
-              ? item.reviewer_actor_id === item.requester_actor_id
-                ? TASK_REQUEST_COPY.selfApproved
-                : TASK_REQUEST_COPY.peerApproved
-              : TASK_REQUEST_COPY.notApproved}
-          </span>
+          {approved
+            ? approvalValue
+            : <span className="text-text-muted">{TASK_REQUEST_COPY.notApproved}</span>}
         </FieldRow>
       </FieldList>
     </section>

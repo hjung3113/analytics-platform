@@ -86,7 +86,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
     return renderDetail({ title: COPY.title, body: <p role="status" className="text-sm">{status}</p>, requestClose: close });
   }
   const body = <div className="flex flex-col gap-4 break-keep">
-    <FieldList columns>
+    <FieldList>
       <FieldRow label={COPY.department} inset="none">{rule.department}</FieldRow>
       <FieldRow label={COPY.group} inset="none">{rule.group_name}</FieldRow>
       <FieldRow label={COPY.scope} inset="none">{scope}</FieldRow>

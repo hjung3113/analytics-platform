@@ -65,16 +65,18 @@ test('FieldRow keeps a one-line value and controls at the row end (#4085)', asyn
   }
 });
 
-test('FieldList columns respond to the list width and preserve full-width rows (#4085)', async ({ page }, testInfo) => {
+test('Default FieldList columns respond to the list width and preserve full-width rows (#4085)', async ({ page }, testInfo) => {
   const card = page.getByRole('region', { name: '열 배치' });
   // One pixel below each threshold as well as on it.
   for (const { width, columns } of [
     { width: 27, columns: 1 }, { width: 28 - 1 / 16, columns: 1 }, { width: 28, columns: 2 },
     { width: 52 - 1 / 16, columns: 2 }, { width: 52, columns: 3 },
   ]) {
-    const geometry = await card.evaluate((section, width) => {
+    const geometry = await card.evaluate(async (section, width) => {
       const list = section.querySelector('dl')!;
       list.closest<HTMLElement>('.w-full')!.style.width = `${width}rem`;
+      // A resize is delivered after animation callbacks and before the following frame.
+      for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
       const listBox = list.getBoundingClientRect();
       const [entry, long, , status] = Array.from(list.children);
       const entryBox = entry!.getBoundingClientRect();
@@ -172,7 +174,7 @@ test('FieldList separates columns with a larger gap than labels and values (#408
   await evidence(page, testInfo, 'field-list-column-gap');
 });
 
-test('a wide FieldList without the opt-in keeps one list of end-aligned rows (#4085)', async ({ page }) => {
+test('a narrow default FieldList keeps one list of end-aligned rows (#4085)', async ({ page }) => {
   const list = page.getByRole('region', { name: '기본 배치' }).locator('dl');
   const gaps = await list.evaluate(el => Array.from(el.children).filter(row => row.querySelector('dd')).map(row => {
     const box = row.getBoundingClientRect();
@@ -240,7 +242,7 @@ test('FieldRow aligns stacked short lines at the row end or column start (#4085)
   expect(Math.max(...foldedLineOffsets), 'wrapped stack item starts at the left').toBeLessThanOrEqual(PX_TOLERANCE);
 });
 
-test('FieldRow aligns the decider name with a wrapped email and preserves short stacks (#4085)', async ({ page }) => {
+test('FieldRow aligns the decider name with a wrapped email and preserves short stacks (#4085)', async ({ page }, testInfo) => {
   const single = page.getByRole('region', { name: '기본 사용자' });
   const columns = page.getByRole('region', { name: '열 사용자' });
   const edges = (name: Locator) => name.evaluate(el => {
@@ -252,8 +254,11 @@ test('FieldRow aligns the decider name with a wrapped email and preserves short 
     const value = el.closest('dd')!;
     const row = value.parentElement!;
     const sub = el.nextElementSibling!;
+    const stack = el.closest('[data-field-stack]')!;
     return {
       rowEnd: row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight),
+      stackStart: stack.getBoundingClientRect().left,
+      subWraps: stack.hasAttribute('data-sub-wraps'),
       name: lines(el)[0]!,
       sub: lines(sub).map(line => ({ left: line.left, right: line.right })),
       subStart: sub.getBoundingClientRect().left,
@@ -271,6 +276,7 @@ test('FieldRow aligns the decider name with a wrapped email and preserves short 
 
   const long = await edges(single.getByText('이수현'));
   expect(long.sub.length).toBeGreaterThan(1);
+  expect(long.subWraps, 'wrapped email activates the stack wrap marker').toBe(true);
   expect(Math.abs(long.name.left - long.subStart), 'name shares the wrapped second line’s left edge').toBeLessThanOrEqual(PX_TOLERANCE);
   expect(Math.max(...long.sub.map(line => Math.abs(line.left - long.subStart))), 'wrapped second line starts at the left')
     .toBeLessThanOrEqual(PX_TOLERANCE);
@@ -284,8 +290,14 @@ test('FieldRow aligns the decider name with a wrapped email and preserves short 
   await single.evaluate(el => { el.style.width = '60rem'; });
   await expect.poll(async () => {
     const widened = await edges(single.getByText('이수현'));
-    return widened.sub.length === 1 && Math.abs(widened.name.right - widened.rowEnd) <= PX_TOLERANCE;
-  }, { message: 'name returns to the row end once the email fits' }).toBe(true);
+    return { emailLines: widened.sub.length, subWraps: widened.subWraps };
+  }, { message: 'the wrap marker clears once the email fits on one line' }).toEqual({ emailLines: 1, subWraps: false });
+  // At 60rem the column rule aligns both text lines at the start of the text stack beside the avatar.
+  const widened = await edges(single.getByText('이수현'));
+  expect(Math.abs(widened.name.left - widened.stackStart), 'name at the column start').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.abs(widened.sub[0]!.left - widened.stackStart), 'email at the column start').toBeLessThanOrEqual(PX_TOLERANCE);
+  await single.scrollIntoViewIfNeeded();
+  await evidence(page, testInfo, 'field-row-user-stack-after-widen');
 });
 
 test('FieldList columns keep the row inset in line with the section heading (#4085)', async ({ page }, testInfo) => {
@@ -307,7 +319,7 @@ test('FieldList columns keep the row inset in line with the section heading (#40
 });
 
 test('FieldList columns with date fields never cut a date (#4085)', async ({ page }, testInfo) => {
-  for (const [rem, columns] of [[28, 1], [31, 1], [35, 2], [48, 2]] as const) {
+  for (const [rem, columns] of [[28, 1], [31, 1], [34, 1], [35, 2], [48, 2], [58, 2], [59, 3]] as const) {
     const list = page.getByRole('region', { name: `날짜 ${rem}rem` });
     const starts = await list.getByRole('textbox').evaluateAll(inputs => inputs.map(input => Math.round(input.getBoundingClientRect().left)));
     expect(new Set(starts).size, `${rem}rem columns`).toBe(columns);
@@ -337,4 +349,190 @@ test('a badge that leads with an indicator sits on its label line (#4085)', asyn
     expect(Math.abs(offset), name).toBeLessThanOrEqual(PX_TOLERANCE);
   }
   await evidence(page, testInfo, 'severity-badge-line');
+});
+
+test('explicit row layouts keep their original geometry in a wide list (#4085)', async ({ page }) => {
+  const list = page.getByRole('region', { name: '행별 배치' }).locator('dl');
+  const layout = await list.evaluate(el => ({
+    display: getComputedStyle(el).display,
+    rows: Array.from(el.children, row => {
+      const style = getComputedStyle(row);
+      const box = row.getBoundingClientRect();
+      const label = row.querySelector('dt')!.getBoundingClientRect();
+      const value = row.querySelector('dd')!.getBoundingClientRect();
+      return {
+        display: style.display,
+        columns: style.gridTemplateColumns,
+        left: box.left,
+        top: box.top,
+        labelLeft: label.left,
+        valueRight: value.right,
+        width: box.width,
+      };
+    }),
+    left: el.getBoundingClientRect().left,
+    right: el.getBoundingClientRect().right,
+    width: el.getBoundingClientRect().width,
+    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  expect(layout.display).toBe('block');
+  expect(layout.rows.map(row => row.display)).toEqual(['grid', 'grid', 'grid', 'flex', 'inline-flex']);
+  expect(layout.rows.slice(0, 4).map(row => row.width)).toEqual(Array(4).fill(layout.width));
+  expect(parseFloat(layout.rows[0]!.columns)).toBe(9 * layout.rem);
+  expect(parseFloat(layout.rows[2]!.columns)).toBe(120);
+  expect(layout.rows[3]!.labelLeft - layout.left).toBe(layout.rem);
+  expect(layout.right - layout.rows[3]!.valueRight).toBe(layout.rem);
+  expect(new Set(layout.rows.map(row => row.top)).size).toBe(layout.rows.length);
+});
+
+test('explicit rows use the FieldList spacing class (#4085)', async ({ page }, testInfo) => {
+  const list = page.getByRole('region', { name: '행별 배치' }).locator('dl');
+  const { spacing, rem } = await list.evaluate(el => ({
+    spacing: parseFloat(getComputedStyle(el.children[0]!).marginBlockEnd) +
+      parseFloat(getComputedStyle(el.children[1]!).marginBlockStart),
+    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  expect(spacing).toBe(rem / 4);
+  await list.scrollIntoViewIfNeeded();
+  await evidence(page, testInfo, 'explicit-field-list-spacing');
+});
+
+test('expanded region drawer footer aligns with the body column (#4085)', async ({ page }) => {
+  const drawer = page.getByRole('dialog', { name: '지역 상세' });
+  const heading = drawer.getByRole('heading', { name: '본문 정보' });
+  const action = drawer.getByRole('button', { name: '계속' });
+  await expect(heading).toBeVisible();
+  await expect(action).toBeVisible();
+  const [body, button] = await Promise.all([heading.boundingBox(), action.boundingBox()]);
+  expect(Math.abs(body!.x - button!.x)).toBeLessThanOrEqual(PX_TOLERANCE);
+});
+
+function listGeometry(list: Locator) {
+  return list.evaluate(el => {
+    const style = getComputedStyle(el);
+    const tracks = style.gridTemplateColumns;
+    return {
+      width: el.getBoundingClientRect().width,
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+      columns: style.display === 'grid' ? tracks.split(' ').length / 2 : 1,
+    };
+  });
+}
+
+async function expectListGeometry(list: Locator, rem: number, columns: number) {
+  const geometry = await listGeometry(list);
+  expect(geometry.columns, 'visible column count').toBe(columns);
+  expect(Math.abs(geometry.width - rem * geometry.rem), 'visible list width').toBeLessThanOrEqual(PX_TOLERANCE);
+}
+
+test('T1 FieldList picks columns from the caller’s width in a wider section', async ({ page }) => {
+  const lists = page.getByRole('region', { name: '목록 너비 지정' }).locator('dl');
+  await expectListGeometry(lists.nth(0), 20, 1);
+  await expectListGeometry(lists.nth(1), 30, 2);
+});
+
+test('T2 a full-width date list keeps its width and the whole dates', async ({ page }) => {
+  const section = page.getByRole('region', { name: '부모를 채우는 날짜 목록' });
+  await expectListGeometry(section.locator('dl'), 35, 2);
+  const clipped = await section.getByRole('textbox').evaluateAll(inputs => inputs.map(input => input.scrollWidth - input.clientWidth));
+  expect(clipped).toHaveLength(3);
+  expect(Math.max(...clipped), 'clipped date pixels').toBeLessThanOrEqual(0);
+});
+
+test('T3 a FieldList flex item takes the remaining width', async ({ page }) => {
+  await expectListGeometry(page.getByRole('region', { name: '가로 배치' }).locator('dl'), 39, 2);
+});
+
+test('T4 a FieldList grid item spans the caller’s two tracks and their gap', async ({ page }) => {
+  const width = (60 - 2) / 3 * 2 + 1;
+  await expectListGeometry(page.getByRole('region', { name: '격자 배치' }).locator('dl'), width, 2);
+});
+
+test('T5 negative margins expand a FieldList across the parent inset', async ({ page }) => {
+  await expectListGeometry(page.getByRole('region', { name: '여백을 상쇄하는 목록' }).locator('dl'), 28, 2);
+});
+
+test('T6 rows without an inset keep the caller’s list padding across the threshold', async ({ page }) => {
+  const lists = page.getByRole('region', { name: '목록 여백' }).locator('dl');
+  for (const [index, width, columns] of [[0, 27, 1], [1, 28, 2]] as const) {
+    const list = lists.nth(index);
+    await expectListGeometry(list, width, columns);
+    const offsetRem = await list.evaluate(el => {
+      const label = el.querySelector('dt')!.getBoundingClientRect();
+      return (label.left - el.getBoundingClientRect().left) / parseFloat(getComputedStyle(document.documentElement).fontSize);
+    });
+    expect(offsetRem, `${width}rem label inset`).toBe(1.5);
+  }
+});
+
+test('T7 divider and direct-child padding classes reach default rows', async ({ page }) => {
+  const row = page.getByRole('region', { name: '행 구분선' }).locator('dl > div').first();
+  const geometry = await row.evaluate(el => {
+    const style = getComputedStyle(el);
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return {
+      border: parseFloat(style.borderBottomWidth),
+      top: parseFloat(style.paddingTop) / rem,
+      bottom: parseFloat(style.paddingBottom) / rem,
+    };
+  });
+  expect(geometry).toEqual({ border: 1, top: 0.75, bottom: 0.75 });
+});
+
+test('T8 a hidden FieldList does not create a grid gap', async ({ page }) => {
+  const section = page.getByRole('region', { name: '숨긴 목록' });
+  const { distance, gap } = await section.evaluate(el => {
+    const [above, below] = Array.from(el.querySelectorAll('p'), p => p.getBoundingClientRect());
+    return { distance: below!.top - above!.bottom, gap: parseFloat(getComputedStyle(el).rowGap) };
+  });
+  expect(distance).toBe(gap);
+});
+
+test('T9 content-sized FieldLists keep values on one line and columns stable', async ({ page }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', error => errors.push(error));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '권한 상세' })).toBeVisible();
+  await page.evaluate(async () => { await document.fonts.ready; });
+  for (const [name, expectedColumns] of [
+    ['짧은 내용 너비', undefined],
+    ['긴 내용 너비', undefined],
+    ['꺾이는 라벨 내용 너비', 2],
+  ] as const) {
+    const list = page.getByRole('region', { name }).locator('dl');
+    const samples = await list.evaluate(async el => {
+      const frames = [];
+      for (let frame = 0; frame < 5; frame++) {
+        await new Promise(requestAnimationFrame);
+        const tracks = getComputedStyle(el).gridTemplateColumns;
+        frames.push({
+          width: el.getBoundingClientRect().width,
+          columns: tracks === 'none' ? 1 : tracks.split(' ').length / 2,
+          valueLines: [...el.querySelectorAll('dd')].map(value => {
+            const range = document.createRange();
+            range.selectNodeContents(value);
+            return range.getClientRects().length;
+          }),
+        });
+      }
+      return frames;
+    });
+    for (const sample of samples) {
+      expect(sample.width, name).toBeGreaterThan(0);
+      expect(sample.columns, name).toBe(expectedColumns ?? samples[0]!.columns);
+      expect(sample.valueLines, name).toEqual([1, 1, 1]);
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('T10 adding and removing a date in a row updates the parent list columns', async ({ page }) => {
+  const section = page.getByRole('region', { name: '나중에 추가되는 날짜' });
+  const list = section.locator('dl');
+  const toggle = section.getByRole('button', { name: '날짜 전환' });
+  await expectListGeometry(list, 31, 2);
+  await toggle.click();
+  await expect.poll(async () => (await listGeometry(list)).columns, { timeout: 5_000 }).toBe(1);
+  await toggle.click();
+  await expect.poll(async () => (await listGeometry(list)).columns, { timeout: 5_000 }).toBe(2);
 });

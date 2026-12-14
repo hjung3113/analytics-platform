@@ -306,7 +306,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       logUpload: (id, project, recovery) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} {...recovery} />,
       formatCount: count => formatNumber(count, lang),
       resultSend: {
-        sendForm: (id, disabledReason, reasonId, labels, suspended) => <WorkspaceSendForm key={id} roundId={id} sentLabel={labels.sent} submitLabel={labels.submit} suspended={suspended} disabledReason={disabledReason} reasonId={reasonId} />,
+        sendForm: (id, disabledReason, reasonId, labels, visibility) => <WorkspaceSendForm key={id} roundId={id} sentLabel={labels.sent} submitLabel={labels.submit} {...visibility} disabledReason={disabledReason} reasonId={reasonId} />,
         exportResults: exportWorkspaceResults,
       },
       previewEvidence: (id, file, line, opener, onClose) => workspaceEntryExcerpt({ ui, roundId: id, file, line, opener, onClose }),

@@ -75,7 +75,7 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
     {editing ? <GroupEditorFields kind={group?.kind ?? 'operator'} draft={draft} onChange={setDraft} declared={declared} disabled={mutation.isPending} /> : group ? <>
       <section className="flex flex-col gap-2">
         <PanelSectionTitle>{COPY.kind[group.kind]}</PanelSectionTitle>
-        <FieldList columns>
+        <FieldList>
           <FieldRow label={COPY.description} inset="none" wide>{group.description ?? '—'}</FieldRow>
           <FieldRow label={COPY.creator} inset="none">{group.owner.display_name}</FieldRow>
           {group.kind === 'personal' ? <FieldRow label={COPY.sharedWith} inset="none">{group.shared_with.map(actor => actor.display_name).join(', ') || COPY.none}</FieldRow> : <FieldRow label={COPY.grants} inset="none">{COPY.grantValue(group.grant_count)}</FieldRow>}

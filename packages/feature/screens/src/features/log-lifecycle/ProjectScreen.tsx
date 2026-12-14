@@ -380,14 +380,21 @@ function WorkspaceBody({ data, workspaceAdmission, projectQuery, visible, files,
       </section>}
     {panelWorkspace && (selected || showSend) &&
       <section hidden={!showSend} className={sectionClass}>
-        {showSend && <h2 className="text-sm font-semibold">{roundLabel(workspaceText.send)}</h2>}
-        {showSend && project?.openRound && kickoff}
-        {showSend && actionHere}
         {selected ? <WorkspaceSendPanel key={`${selected.id}:${props.canRound}`} api={props.api} round={selected} project={panelWorkspace.project} suspended={!showSend}
-          canRound={props.canRound} slots={files?.resultSend} formatCount={formatCount} />
-          : <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>}
-        {showSend && closeAllowed && <Button type="button" ref={closeOpener} variant="outline" size="toolbar" className="justify-self-start"
-          onClick={() => move('send', selected.id, () => setClosingRound(selected.id))}>{tx(workspaceText.closeRound)}</Button>}
+          active={visible && selectedStage === 'send'} canRound={props.canRound} slots={files?.resultSend} formatCount={formatCount}
+          intro={({ roundPermissionDescribed }) => {
+            if (!showSend) return null;
+            const duplicate = roundPermissionDescribed && stages?.action.kind === 'send' && stages.action.reason === 'roundPermission';
+            return <>{project?.openRound && kickoff}{!duplicate && actionHere}</>;
+          }}>
+          {showSend && closeAllowed && <Button type="button" ref={closeOpener} variant="outline" size="toolbar" className="justify-self-start"
+            onClick={() => move('send', selected.id, () => setClosingRound(selected.id))}>{tx(workspaceText.closeRound)}</Button>}
+        </WorkspaceSendPanel> : <>
+          <h2 className="text-sm font-semibold">{roundLabel(workspaceText.send)}</h2>
+          {project?.openRound && kickoff}
+          {actionHere}
+          <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>
+        </>}
         {closeIntentActive && <WorkspaceRoundClose {...props} query={closeRead} admission={closeAdmission}
           suspended={!workspace} returnFocus={closeOpener} onClose={() => setClosingRound(null)} />}
       </section>}
