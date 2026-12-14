@@ -3,6 +3,7 @@ import type { GroupMember, PeopleSearch } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { NamedEntityPicker, type EntityPickerProps } from './EntityPicker';
+import { readablePersonText } from './readablePersonText';
 
 export interface PersonPickerProps {
   id?: string;
@@ -22,14 +23,17 @@ export interface PersonPickerProps {
 }
 
 const asEntity = (person: GroupMember) => ({
-  id: person.userId, label: person.displayName, detail: person.affiliation, person,
+  id: person.userId,
+  label: readablePersonText(person.displayName, person.userId),
+  detail: readablePersonText(person.affiliation, person.userId),
+  person,
 });
 
 export function PersonPicker({ value, onChange, search, initialOptions, ...props }: PersonPickerProps) {
   const message = useMessages(COMPONENTS_MESSAGES);
   const searchEntities = useCallback(async (query: string, signal: AbortSignal) =>
     (await search(query, signal)).map(asEntity), [search]);
-  return <NamedEntityPicker {...props} kind="person" value={value ? asEntity(value) : null}
+  return <NamedEntityPicker {...props} value={value ? asEntity(value) : null}
     onChange={entity => onChange(entity?.person ?? null)} search={searchEntities}
     initialOptions={initialOptions?.map(asEntity)} placeholder={message('personPickerPlaceholder')} />;
 }
