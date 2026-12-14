@@ -253,6 +253,13 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const [selected, setSelected] = useState<string[] | null>(unfollowed);
   const [selectionFromTable, setSelectionFromTable] = useState(false);
   const [previousFollowed, setPreviousFollowed] = useState(followedKey);
+  const controlledCell = spec.kind === 'heatmap' && p.markSelection?.keys === undefined ? spec.selectedCell : undefined;
+  const controlledCellSupplied = controlledCell !== undefined;
+  const canPreferTableSelection = spec.kind === 'heatmap' && controlledCellSupplied && !!spec.cellActivation;
+  const controlledKey = controlledCell ? keyOf(controlledCell.x, controlledCell.y) : null;
+  // Compare controlled selection by coordinates (or null/undefined), not object identity, since menus recreate objects per render.
+  const controlledToken = controlledCellSupplied ? controlledKey : undefined;
+  const [previousControlled, setPreviousControlled] = useState(controlledToken);
   const brush = useRef<PendingBrush>({ kind: 'idle' });
   const [brushMode, setBrushMode] = useState(false);
   const ctrlPress = useCtrlPrimaryPress();
@@ -266,10 +273,6 @@ export function AnalysisChart(p: AnalysisChartProps) {
     () => spec.kind === 'heatmap' ? { xCount: heatmapXCount, yCount: heatmapYCount } : null,
     [spec.kind, heatmapXCount, heatmapYCount],
   );
-  const controlledCell = spec.kind === 'heatmap' && p.markSelection?.keys === undefined ? spec.selectedCell : undefined;
-  const controlledCellSupplied = controlledCell !== undefined;
-  const canPreferTableSelection = spec.kind === 'heatmap' && controlledCellSupplied && !!spec.cellActivation;
-  const controlledKey = controlledCell ? keyOf(controlledCell.x, controlledCell.y) : null;
   const topN = spec.kind === 'topNBar';
   // Top N's numeric ticks, fitted to the drawn plot (#3467). The measurement belongs to the engine and the width it was taken at: `width` makes
   // the next read at that width a no-op (the `finished` of our own fitted option must not measure again), `split` is the only part the option sees.
@@ -356,12 +359,33 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const activeSet = useMemo(() => new Set(active), [active]);
   if (previousContext !== contextKey) {
     setPreviousContext(contextKey);
+    setPreviousControlled(controlledToken);
     setSelected(unfollowed);
     setSelectionFromTable(false);
+  } else {
+    if (previousFollowed !== followedKey) setSelected(unfollowed);
+    const controlledChanged = previousControlled !== controlledToken;
+    const releaseTableSelection = controlledChanged && selectionFromTable;
+    if (controlledChanged) setPreviousControlled(controlledToken);
+    if (releaseTableSelection) {
+      setSelected(unfollowed);
+      setSelectionFromTable(false);
+    } else if (!bound && selected !== null && active.length !== selected.length) {
+      setSelected(active);
+      setSelectionFromTable(false);
+    }
   }
-  else if (previousFollowed !== followedKey) setSelected(unfollowed);
-  else if (!bound && selected !== null && active.length !== selected.length) setSelected(active);
   if (previousFollowed !== followedKey) setPreviousFollowed(followedKey);
+  const selectedRows = useMemo(() => rows.filter(row => activeSet.has(row.key)), [rows, activeSet]);
+  const controlledRow = controlledKey === null ? undefined : rows.find(row => row.key === controlledKey);
+  const onlySelected = selectedRows.length === 1 ? selectedRows[0] : undefined;
+  const useTableSelection = canPreferTableSelection && selectionFromTable && onlySelected !== undefined && onlySelected.value !== null;
+  const controlledActionRow = useTableSelection ? onlySelected : controlledRow;
+  const effectiveControlledKey = controlledActionRow?.key ?? null;
+  const isOutlinedKey = useCallback(
+    (key: string) => controlledCellSupplied ? key === effectiveControlledKey : activeSet.has(key),
+    [controlledCellSupplied, effectiveControlledKey, activeSet],
+  );
   const heatmap = spec.kind === 'heatmap';
   const invalidateBrush = useCallback(() => {
     if (brush.current.kind !== 'pending') return;
@@ -465,8 +489,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
       const selectionItems: Parameters<typeof heatmapSelectionOutlines>[0][number][] = [];
       const data = cells.map(cell => {
         const key = keyOf(cell.x, cell.y);
-        const controlled = key === controlledKey;
-        const outlined = controlledCell === undefined ? activeSet.has(key) : controlled;
+        const controlled = key === effectiveControlledKey;
+        const outlined = isOutlinedKey(key);
         const x = xIndex.get(cell.x) ?? -1;
         const y = yIndex.get(cell.y) ?? -1;
         const value = [x, y, cell.value];
@@ -546,7 +570,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
     return { builtOption, formatTooltip: tooltip.formatter };
   // `size`, `height` and `lang` are deliberate re-run triggers: a new option object makes ECharts re-lay out the plot for the new size/language.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [spec, cells, rows, extended, active, activeSet, controlledCell, controlledKey, plotSize, topNSplit, topN, valueText, size, height, lang, rowFloor, themeRevision, heatmapGrid, scale, validThreshold, ramp]);
+  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, height, lang, rowFloor, themeRevision, heatmapGrid, scale, validThreshold, ramp]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
   /** The grid ECharts laid out (its runtime model, not in the public TS surface): `undefined` before the first draw. */
@@ -580,11 +604,6 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const summary = extended?.summary ?? (spec.kind === 'heatmap'
     ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? unknown.toLowerCase(), unit: p.unit })
     : m('chartDonutSummary', { count: rows.length, total: format(total), unit: p.unit }));
-  const selectedRows = useMemo(() => rows.filter(row => activeSet.has(row.key)), [rows, activeSet]);
-  const controlledRow = controlledKey === null ? undefined : rows.find(row => row.key === controlledKey);
-  const onlySelected = selectedRows.length === 1 ? selectedRows[0] : undefined;
-  const useTableSelection = canPreferTableSelection && selectionFromTable && onlySelected !== undefined && onlySelected.value !== null;
-  const controlledActionRow = useTableSelection ? onlySelected : controlledRow;
   const controlledActionRows = controlledActionRow ? [controlledActionRow] : [];
   const actionRows = controlledCellSupplied ? controlledActionRows : selectedRows;
   const summaryRows = actionRows;
@@ -798,7 +817,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
             mouseover: (params: PlotEvent, instance: ECharts) => {
               const updateHover = heatmapHoverByDom.get(instance.getDom());
               const cell = params.componentType === 'series' && params.seriesIndex === 0 ? cells[params.dataIndex] : undefined;
-              if (cell && !brushMode && !(controlledCell === undefined ? activeSet.has(keyOf(cell.x, cell.y)) : controlledKey === keyOf(cell.x, cell.y))) updateHover?.([cell.x, cell.y]);
+              if (cell && !brushMode && !isOutlinedKey(keyOf(cell.x, cell.y))) updateHover?.([cell.x, cell.y]);
             },
             mouseout: (_, instance) => heatmapHoverByDom.get(instance.getDom())?.(),
             globalout: (_, instance) => heatmapHoverByDom.get(instance.getDom())?.(),
