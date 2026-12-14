@@ -160,6 +160,7 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
     return { draft, applied };
   };
   const detailRetained = detailRetry !== null;
+  const conditionsBlocked = detailRefreshing || detailRetained;
   const [filters, setFilters] = useState(() => ({ savedKey, detailRetained, ...seedFilters() }));
   if (filters.savedKey !== savedKey) {
     const next = seedFilters();
@@ -221,7 +222,7 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   const pending = JSON.stringify(filters.draft) !== JSON.stringify(filters.applied);
   const filterAddress = (values: InvestigationFilters) => Object.fromEntries(FILTER_KEYS.map(key => [pageKeys[key], typeof values[key] === 'string' && values[key] !== '' ? values[key] : null]));
   const applyFilters = () => {
-    if (detailRetained || contextInvalid) return;
+    if (conditionsBlocked || contextInvalid) return;
     setFilters(f => ({ ...f, applied: f.draft }));
     setPage(filterAddress(filters.draft));
     setFilterOpen(false);
@@ -260,24 +261,24 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
         if (event.key === 'Enter') { event.preventDefault(); applyFilters(); }
       }}>
         {FILTER_BAR_KEYS.map((key, index) => <FormField key={key} id={`log-explorer-${key}`} label={t(FILTER_LABEL_KEY[key])}>
-          {control => <Input {...control} ref={index === 0 ? firstFilterRef : undefined} data-testid={key} disabled={detailRetained} maxLength={FILTER_MAX_LENGTH[key]} value={String(filters.draft[key] ?? '')} onChange={event => { const value = event.currentTarget.value.slice(0, FILTER_MAX_LENGTH[key]); setFilters(f => ({ ...f, draft: { ...f.draft, [key]: value } })); }} />}
+          {control => <Input {...control} ref={index === 0 ? firstFilterRef : undefined} data-testid={key} disabled={conditionsBlocked} maxLength={FILTER_MAX_LENGTH[key]} value={String(filters.draft[key] ?? '')} onChange={event => { const value = event.currentTarget.value.slice(0, FILTER_MAX_LENGTH[key]); setFilters(f => ({ ...f, draft: { ...f.draft, [key]: value } })); }} />}
         </FormField>)}
         <p className="text-xs text-text-secondary">{t('periodRangeUnsupported')}</p>
         {contextInvalid && <p role="alert" className="text-xs text-text-danger-label">{t('contextPairRequired')}</p>}
         <div className="flex flex-wrap justify-end gap-2 border-t border-border-subtle pt-3">
-          <Button size="toolbar" disabled={detailRetained || !pending || contextInvalid} onClick={applyFilters}>{t('apply')}</Button>
-          <Button variant="ghost" size="toolbar" disabled={detailRetained} onClick={clearFilters}>{t('reset')}</Button>
-          {!embedded && <Button variant="secondary" size="toolbar" disabled={detailRetained || update.pending || !investigation.canInvestigate || investigation.status !== 'open' || pending || contextInvalid} onClick={() => { void update.run({ id: investigation.id, filters: filters.applied }, { expectedVersion: currentInvestigation.version }).then(r => { if (r.outcome === 'ok' && r.version) acceptVersion(r.version); setWriteNotice(msg(r.outcome === 'ok' ? 'conditionsSaved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'saveOutcomeUnknown' : 'conditionsSaveFailed')); }).catch(() => undefined); }}>{t('saveConditions')}</Button>}
+          <Button size="toolbar" disabled={conditionsBlocked || !pending || contextInvalid} onClick={applyFilters}>{t('apply')}</Button>
+          <Button variant="ghost" size="toolbar" disabled={conditionsBlocked} onClick={clearFilters}>{t('reset')}</Button>
+          {!embedded && <Button variant="secondary" size="toolbar" disabled={conditionsBlocked || update.pending || !investigation.canInvestigate || investigation.status !== 'open' || pending || contextInvalid} onClick={() => { void update.run({ id: investigation.id, filters: filters.applied }, { expectedVersion: currentInvestigation.version }).then(r => { if (r.outcome === 'ok' && r.version) acceptVersion(r.version); setWriteNotice(msg(r.outcome === 'ok' ? 'conditionsSaved' : r.outcome === 'conflict' ? 'investigationConflict' : r.outcome === 'unknown' ? 'saveOutcomeUnknown' : 'conditionsSaveFailed')); }).catch(() => undefined); }}>{t('saveConditions')}</Button>}
         </div>
       </div>
     </PopoverContent>
   </Popover>;
-  const summarySearch = <fieldset disabled={detailRetained} className="min-w-0">
+  const summarySearch = <fieldset disabled={conditionsBlocked} className="min-w-0">
     <SearchInput placeholder={t('searchSummaryPlaceholder')} value={String(filters.draft.text ?? '')} onValueChange={text => {
-      if (detailRetained) return;
+      if (conditionsBlocked) return;
       setFilters(f => ({ ...f, draft: { ...f.draft, text: text.slice(0, FILTER_MAX_LENGTH.text) } }));
     }} onCommit={() => {
-      if (detailRetained) return;
+      if (conditionsBlocked) return;
       const text = String(filters.draft.text ?? '');
       setFilters(f => ({ ...f, applied: { ...f.applied, text } }));
       setPage({ [pageKeys.text]: text || null });

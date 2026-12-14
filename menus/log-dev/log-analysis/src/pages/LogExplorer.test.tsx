@@ -2047,6 +2047,93 @@ describe('first-use investigation drafts (#4038)', () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['success', 'transient failure'] as const)('blocks Reset during a saved-conditions refresh before %s (C12)', async outcome => {
+    mount();
+    const trigger = await screen.findByRole('button', { name: /조회 조건/ });
+    await openFilters();
+    fireEvent.change(await screen.findByTestId('module'), { target: { value: 'Parser' } });
+    fireEvent.click(screen.getByRole('button', { name: '적용' }));
+    await openFilters();
+    const save = screen.getByRole('button', { name: '조건 저장' });
+    const reset = screen.getByRole('button', { name: '초기화' });
+    const filter = screen.getByTestId('module');
+    const search = await screen.findByPlaceholderText('요약 검색');
+    write.mockImplementationOnce(async () => {
+      investigation = { ...investigation, version: '2', filters: { module: 'Parser' } };
+      return { outcome: 'ok', data: { version: '2' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'test' };
+    });
+    const complete = deferDetailRead();
+    fireEvent.click(save);
+    await screen.findByText('조회 조건을 저장했습니다.');
+    await waitFor(() => expect(nextDetailRead).toBeUndefined());
+
+    const controlsWereDisabled = [save, reset, filter, search].map(control => control.matches(':disabled'));
+    fireEvent.click(reset);
+    const appliedDuringRefresh = trigger.textContent;
+    const moduleDuringRefresh = new URLSearchParams(window.location.search).get('module');
+
+    if (outcome === 'transient failure') {
+      await complete(detailFailure);
+      const retry = await detailRetry();
+      const finishRetry = deferDetailRead();
+      fireEvent.click(retry);
+      await finishRetry(ok(investigation));
+    } else {
+      await complete(ok(investigation));
+    }
+    await openFilters();
+    const recoveredSave = screen.getByRole('button', { name: '조건 저장' });
+    await waitFor(() => expect(recoveredSave.matches(':disabled')).toBe(false));
+    expect(trigger.textContent).toContain('Parser');
+    expect(screen.getByTestId('module')).toHaveProperty('value', 'Parser');
+    expect(screen.getByRole('button', { name: '초기화' }).matches(':disabled')).toBe(false);
+    expect(screen.getByTestId('module').matches(':disabled')).toBe(false);
+    expect(screen.getByPlaceholderText('요약 검색').matches(':disabled')).toBe(false);
+    fireEvent.click(recoveredSave);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(write.mock.calls[1]?.[0]).toMatchObject({ expectedVersion: '2', input: { filters: { module: 'Parser' } } });
+    expect(appliedDuringRefresh).toBe(trigger.textContent);
+    expect(moduleDuringRefresh).toBe('Parser');
+    expect(new URLSearchParams(window.location.search).get('module')).toBe('Parser');
+    expect(controlsWereDisabled).toEqual([true, true, true, true]);
+  });
+
+  it('keeps typed conditions and restores popover interaction after a successful detail refresh (C12)', async () => {
+    mount(<><LogExplorer params={{}} /><DetailRefreshProbe /></>);
+    const search = await screen.findByPlaceholderText('요약 검색');
+    fireEvent.change(search, { target: { value: '검색어' } });
+    const trigger = screen.getByRole('button', { name: /조회 조건/ });
+    await openFilters();
+    const firstField = screen.getByLabelText('로그 타입');
+    expect(document.activeElement).toBe(firstField);
+    const filter = screen.getByTestId('module');
+    fireEvent.change(filter, { target: { value: 'Parser' } });
+    const apply = screen.getByRole('button', { name: '적용' });
+
+    const complete = deferDetailRead();
+    fireEvent.click(screen.getByText('조사 재조회'));
+    await waitFor(() => expect(nextDetailRead).toBeUndefined());
+    fireEvent.keyDown(filter, { key: 'Enter' });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(trigger.textContent).toContain('적용 조건 없음');
+    expect(apply.matches(':disabled')).toBe(true);
+
+    await complete(ok(investigation));
+    await waitFor(() => expect(apply.matches(':disabled')).toBe(false));
+    expect(screen.getByTestId('module')).toBe(filter);
+    expect(filter).toHaveProperty('value', 'Parser');
+    expect(search).toHaveProperty('value', '검색어');
+    act(() => filter.focus());
+    expect(document.activeElement).toBe(filter);
+    fireEvent.keyDown(filter, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    await openFilters();
+    expect(document.activeElement).toBe(screen.getByLabelText('로그 타입'));
+    fireEvent.keyDown(screen.getByTestId('module'), { key: 'Enter' });
+    expect(trigger.textContent).toContain('Module Parser');
+  });
+
   it.each(['add', 'remove'] as const)('blocks evidence %s during failure and uses the recovered investigation (C11)', async operation => {
     const adding = operation === 'add';
     if (!adding) investigation.evidence = [entry(line)];
