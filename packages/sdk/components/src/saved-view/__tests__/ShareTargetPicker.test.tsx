@@ -23,6 +23,22 @@ it('visibly distinguishes choices whose text becomes equal and preserves the oth
   expect(results.getByText('Alex (Studio) · sample-b')).toBeVisible();
 });
 
+it('shows distinct row text when a name and affiliation read like another choice', async () => {
+  const people: GroupMember[] = [
+    { userId: 'sample-a', displayName: 'Alex', affiliation: 'Studio' },
+    { userId: 'sample-b', displayName: 'Alex Studio', affiliation: '' },
+  ];
+  const selected = { ...people[0]!, affiliation: 'Lab' };
+  render(<Harness value={{ mode: 'people', people: [selected], groupIds: [] }} searchPeople={async () => people} />);
+  await userEvent.type(screen.getByLabelText('사람 검색'), 'a');
+
+  const results = within(screen.getByRole('list', { name: '검색 결과' }));
+  expect(await results.findByText('Alex (Studio) · sample-a')).toBeVisible();
+  expect(results.getByText('Alex Studio · sample-b')).toBeVisible();
+  expect(results.getByRole('checkbox', { name: 'Alex (Studio) · sample-a' })).toBeChecked();
+  expect(screen.getByRole('button', { name: 'Alex (Studio) · sample-a 제거' })).toBeVisible();
+});
+
 const kim1: GroupMember = { userId: 'u1', displayName: '김민수', affiliation: '포토 1공정' };
 const kim2: GroupMember = { userId: 'u2', displayName: '김민수', affiliation: '식각 2공정' };
 const group = (id: string, name: string, kind: 'org-team' | 'custom'): ViewGroupEntry => ({

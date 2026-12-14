@@ -32,6 +32,22 @@ const entryOf = (name: string, members: GroupMember[], kind: 'custom' | 'org-tea
   capabilities: { canView: true, canEditMembers: kind === 'custom', canRename: kind === 'custom', canDelete: kind === 'custom' },
 });
 
+it('shows distinct row text when a name and affiliation read like another choice', async () => {
+  const people: GroupMember[] = [
+    { userId: 'sample-a', displayName: 'Alex', affiliation: 'Studio' },
+    { userId: 'sample-b', displayName: 'Alex Studio', affiliation: '' },
+  ];
+  const selected = { ...people[0]!, affiliation: 'Lab' };
+  render(<Harness entry={entryOf('Sample Group', [selected])} searchPeople={async () => people} />);
+  await userEvent.type(screen.getByLabelText('멤버 검색'), 'a');
+
+  const results = within(screen.getByRole('list', { name: '검색 결과' }));
+  expect(await results.findByText('Alex (Studio) · sample-a')).toBeVisible();
+  expect(results.getByText('Alex Studio · sample-b')).toBeVisible();
+  expect(results.getByRole('checkbox', { name: 'Alex (Studio) · sample-a' })).toBeChecked();
+  expect(screen.getByRole('button', { name: 'Alex (Studio) · sample-a 제거' })).toBeVisible();
+});
+
 function Harness(extra: Partial<GroupEditorProps>) {
   const [open, setOpen] = useState(true);
   return <GroupEditor open={open} onOpenChange={setOpen} currentUserId="me" searchPeople={async () => [kim1, kim2]}

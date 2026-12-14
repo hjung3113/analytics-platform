@@ -132,30 +132,46 @@ test('starts short and clamped Select values at the content left edge', async ({
   const path = '/operations/permission-grants';
   const shortName = 'Sample Actor';
   const longName = 'Sample Actor With A Long Display Label For The Permission Grant Dialog';
-  const actors = [shortName, longName].map((display_name, index) => ({
-    id: `d2000000-0000-4000-8000-00000000000${index}`,
-    display_name,
-    email: '',
-    role_level: 'user',
-    actor_type: 'internal_member',
+  const recipients = [
+    { name: shortName, clamped: false, capability: 'voc.read', option: 'VOC 조회 · Sample System' },
+    { name: longName, clamped: true, capability: 'voc.create', option: 'VOC 등록 · Sample System' },
+  ].map((recipient, index) => ({
+    ...recipient,
+    actor: { id: `d2000000-0000-4000-8000-00000000000${index}`, display_name: recipient.name, role_level: 'user' },
   }));
   await signInAs(page, 'admin');
   await mockFeatureReads(page, path, {
-    '/actors': { actors },
-    '/permissions/grant-options': {
-      recipient: actors[1],
+    '/actors': { actors: recipients.map(({ actor }) => ({ ...actor, email: '', actor_type: 'internal_member' })) },
+    '/permissions/grants': { items: [] },
+    '/permissions/denies': { items: [] },
+    '/permission-groups': { items: [] },
+  });
+  await page.route(`**${FEATURE_API}/permissions/grant-options?*`, route => {
+    const actorId = new URL(route.request().url()).searchParams.get('actor_id');
+    const recipient = recipients.find(({ actor }) => actor.id === actorId);
+    if (!recipient) return route.fulfill({ status: 404 });
+    return route.fulfill({ json: {
+      recipient: recipient.actor,
       self_policy: 'allowed',
       self_approval_required: false,
-      candidates: [],
-    },
+      candidates: [{
+        capability: recipient.capability,
+        managed_system_id: SYSTEM,
+        governance_required: false,
+        preflight: { state: 'available' },
+      }],
+    } });
   });
   await page.goto(path);
+  await expect(page.getByText('표시할 항목이 없습니다.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '권한 부여', exact: true }).click();
-  const trigger = page.getByRole('dialog').getByRole('combobox', { name: '대상자', exact: true });
-  for (const [name, clamped] of [[shortName, false], [longName, true]] as const) {
+  const dialog = page.getByRole('dialog');
+  const trigger = dialog.getByRole('combobox', { name: '대상자', exact: true });
+  for (const { name, clamped, option } of recipients) {
     await trigger.click();
     await page.getByRole('option', { name, exact: true }).click();
     await expect(trigger).toHaveText(name);
+    await expect(dialog.getByText(option, { exact: true })).toBeVisible();
     await page.evaluate(async () => { await document.fonts.ready; });
     const geometry = await trigger.evaluate(element => {
       const value = element.querySelector('span')!;

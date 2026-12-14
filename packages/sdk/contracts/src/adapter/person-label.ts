@@ -14,10 +14,11 @@ function labelComparisonKey(text: string): string {
  * Ensures choices belonging to different IDs in one list never share the same comparison key
  * (NFC, collapsed whitespace, trimmed) while leaving each choice's shown base text unchanged.
  *
- * Returns one final text per input entry in input order. Entries are evaluated as distinct
- * `(id, text)` pairs so multiple texts for the same ID (for example a retained label and a fresh
- * result) are preserved without dropping either by order; a collision occurs only when equal keys
- * belong to different IDs.
+ * Returns one final label per input entry in input order. By default `text` is both the label
+ * and the visible text. Use `presentation` when the label and visible text differ or when several
+ * presentations of one ID need the same label after a collision. For each `(id, text)` pair,
+ * all of its visible texts participate and any collision replaces all of its labels with
+ * the suffixed `text`. An equal key becomes a collision only when it belongs to different IDs.
  *
  * Callers must supply non-empty IDs containing no whitespace and no `·` (U+00B7) that stay
  * distinct under the comparison key. In each round over the whole list, every pair in a colliding
@@ -25,20 +26,24 @@ function labelComparisonKey(text: string): string {
  * until no two different IDs share a key, bounded at `n` rounds.
  */
 export function disambiguateLabels(
-  entries: readonly { readonly id: string; readonly text: string }[],
+  entries: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly presentation?: { readonly visibleText: string; readonly label: string };
+  }[],
 ): string[] {
   if (entries.length === 0) return [];
 
   type PairItem = {
     readonly id: string;
-    text: string;
-    key: string;
-    extended: boolean;
+    readonly text: string;
+    keys: string[];
+    suffixedLabel?: string;
   };
 
   const pairsById = new Map<string, Map<string, PairItem>>();
   const items: PairItem[] = [];
-  const entryItems: PairItem[] = [];
+  const entryItems: { item: PairItem; label: string }[] = [];
 
   for (const entry of entries) {
     let byText = pairsById.get(entry.id);
@@ -51,13 +56,13 @@ export function disambiguateLabels(
       item = {
         id: entry.id,
         text: entry.text,
-        key: labelComparisonKey(entry.text),
-        extended: false,
+        keys: [],
       };
       byText.set(entry.text, item);
       items.push(item);
     }
-    entryItems.push(item);
+    item.keys.push(labelComparisonKey(entry.presentation?.visibleText ?? entry.text));
+    entryItems.push({ item, label: entry.presentation?.label ?? entry.text });
   }
 
   const maxRounds = items.length;
@@ -65,28 +70,29 @@ export function disambiguateLabels(
     const keyOwner = new Map<string, string | typeof COLLIDED>();
     let hasCollision = false;
     for (const item of items) {
-      const owner = keyOwner.get(item.key);
-      if (owner === undefined) {
-        keyOwner.set(item.key, item.id);
-      } else if (owner !== item.id) {
-        keyOwner.set(item.key, COLLIDED);
-        hasCollision = true;
+      for (const key of item.keys) {
+        const owner = keyOwner.get(key);
+        if (owner === undefined) {
+          keyOwner.set(key, item.id);
+        } else if (owner !== item.id) {
+          keyOwner.set(key, COLLIDED);
+          hasCollision = true;
+        }
       }
     }
     if (!hasCollision) break;
 
     let changed = false;
     for (const item of items) {
-      if (item.extended || keyOwner.get(item.key) !== COLLIDED) continue;
-      item.text = `${item.text}${LABEL_SEPARATOR}${item.id}`;
-      item.key = labelComparisonKey(item.text);
-      item.extended = true;
+      if (item.suffixedLabel !== undefined || !item.keys.some(key => keyOwner.get(key) === COLLIDED)) continue;
+      item.suffixedLabel = `${item.text}${LABEL_SEPARATOR}${item.id}`;
+      item.keys = [labelComparisonKey(item.suffixedLabel)];
       changed = true;
     }
     if (!changed) break;
   }
 
-  return entryItems.map((item) => item.text);
+  return entryItems.map(({ item, label }) => item.suffixedLabel ?? label);
 }
 
 /**
