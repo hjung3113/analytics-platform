@@ -9,10 +9,12 @@ import { errorEnvelope, type PlatformQueryOptions, type QueryState } from './que
  * (ADR-0086 exception: private, never shared or reused across instances or QueryClient cache entries).
  *
  * Each activation (mount, gate reopen, input or session-generation change — including returning to earlier
- * inputs — `refreshEpoch` change, or `refetch`) starts a new activation, clears any prior answer in the
+ * inputs — `refreshEpoch` change, or `refetch`) starts a new activation, masks any prior answer in the
  * same render, and aborts any still-pending prior read. Prior answers, completion timestamps, and
  * `previousResult` are withheld while loading, waiting offline, or disabled. `cancel` aborts only the
  * pending activation that issued it, and late completions from retired activations are disregarded.
+ * React can retain an earlier snapshot until the next render or unmount, so key the reader subtree
+ * by session generation to remount it whenever the generation changes.
  *
  * `cancel` and `refetch` apply when called against the committed activation, including during a held
  * transition. A refetch uses the inputs committed at the call. A subsequent input or epoch commit
