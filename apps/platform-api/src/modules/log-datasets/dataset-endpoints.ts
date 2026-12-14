@@ -4,7 +4,7 @@
 // other-workspace or invisible id answers `ok` with `data: null`. The reads write nothing.
 
 import { currentAuthContext, noteSessionOnlyDenial } from '../../lib/auth-context.js';
-import type { UntypedEndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import type { EndpointHandlerArgs, UntypedEndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogDatasetsDeps } from './deps.js';
 import {
@@ -24,16 +24,16 @@ import type { SampleSet } from './domain/sample-manifest.js';
 type Judge = (params: Record<string, unknown>) => ParamsJudgment;
 type Actor = { actor_id: string; workspace_id: string };
 
-export function declareRead(
+export function declareRead<const Name extends string, const Keys extends readonly string[], Result extends UntypedEndpointResult>(
   deps: LogDatasetsDeps,
-  name: string,
-  paramKeys: readonly string[],
+  name: Name,
+  paramKeys: Keys,
   judge: Judge,
-  run: (actor: Actor, params: Record<string, unknown>) => Promise<UntypedEndpointResult>,
-): MenuEndpointDeclaration {
+  run: (actor: Actor, params: Record<string, unknown>) => Promise<Result>,
+) {
   return {
     spec: {
-      id: `logDataset.${name}`,
+      id: `logDataset.${name}` as const,
       menuId: LOG_DATASETS_MENU_ID,
       paramKeys,
       permission: 'platform:view',
@@ -51,12 +51,12 @@ export function declareRead(
       return holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {});
     },
     validate: (params) => judge(params),
-    async handle(args) {
+    async handle(args: EndpointHandlerArgs) {
       const judged = judge(args.params);
-      if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
+      if (!judged.ok) return { outcome: 'error' as const, data: null, message: judged.message };
       return run(args.actor, args.params);
     },
-  };
+  } satisfies MenuEndpointDeclaration<Result['data'] | null>;
 }
 
 export function datasetEndpoints(deps: LogDatasetsDeps): MenuEndpointDeclaration[] {

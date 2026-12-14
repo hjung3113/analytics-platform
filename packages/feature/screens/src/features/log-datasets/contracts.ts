@@ -31,10 +31,73 @@ export type ProfilePin = { specPinHidden?: true; specPin?: { modelId: string; so
 export type Expectation = { ruleId: string; expected: string; exception?: { reason: string; scope: string }; evidence?: { fileRef: string; line: number }[] };
 export type BaselineRow = { id: string; datasetId?: string; datasetRevisionId: string; revisionSeq?: number; seq: number; status: string; profilePin: ProfilePin; expectationCount: number; scopeCount: number; author: Person; approvedBy: Person | null; approvedAt: string | null; version: string; stale: Stale | null };
 export type Baseline = BaselineRow & { expectedScope: string[]; expectations: Expectation[]; events: BaselineEvent[] };
-export type SuiteRow = { id: string; name: string; itemCount: number; engineProfileRef: string | null; lastRunAt: string | null; version: string };
-export type SuiteDetail = { id: string; name: string; engineProfileRef: string | null; version: string; items: ({ ordinal: number; restricted: true } | { ordinal: number; restricted: false; datasetId: string; datasetName: string; datasetRevisionId: string | null; baselineId: string | null; resolvesTo: { ok: true; revisionId: string; revisionSeq: number; baselineId: string; baselineSeq: number } | { ok: false; problem: string } })[] };
-export type RunItem = { ordinal: number; restricted: true } | { ordinal: number; restricted: false; datasetId?: string; datasetName?: string; datasetRevisionId?: string; revisionSeq?: number; baselineId?: string; baselineSeq?: number; sampleManifestDigest?: string; baselineStale?: Stale; requestState: string | null; attemptCount: number | null; latestVerdict: string | null };
-export type Run = { id: string; suiteId: string; state: string; createdAt: string; engineProfileRef: string | null; items: RunItem[] };
+type SuiteMetadata = {
+  id: string;
+  name: string;
+  engineProfileRef: string | null;
+  version: string;
+  createdBy: Person;
+  createdAt: string;
+  updatedAt: string;
+};
+type SuiteSummary = SuiteMetadata & { itemCount: number; lastRunAt: string | null };
+type RestrictedSuiteItem = { ordinal: number; restricted: true };
+type SuiteResolveProblem = 'not_found' | 'archived' | 'no_approved_baseline' | 'baseline_not_approved';
+type SuiteDetailItem<Problem extends string> = RestrictedSuiteItem | {
+  ordinal: number;
+  restricted: false;
+  datasetId: string;
+  datasetName: string;
+  datasetRevisionId: string | null;
+  baselineId: string | null;
+  resolvesTo:
+    | { ok: true; revisionId: string; revisionSeq: number; baselineId: string; baselineSeq: number }
+    | { ok: false; problem: Problem };
+};
+type VisibleRunItem = {
+  ordinal: number;
+  restricted: false;
+  datasetId: string;
+  datasetName: string;
+  datasetRevisionId: string;
+  revisionSeq: number;
+  baselineId: string;
+  baselineSeq: number;
+  sampleManifestDigest: string;
+  baselineDigest: string;
+  /** JSON snapshot from storage, forwarded as recorded. */
+  baselineStale: unknown;
+  requestId: string;
+  requestState: string | null;
+  attemptCount: number | null;
+  latestVerdict: string | null;
+};
+type SuiteRun = {
+  id: string;
+  suiteId: string;
+  requestedBy: Person;
+  engineProfileRef: string | null;
+  requiredPin: ProfilePin;
+  createdAt: string;
+  state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  counts: Record<'queued' | 'claimed' | 'succeeded' | 'failed' | 'cancelled' | 'expired', number>;
+  items: (RestrictedSuiteItem | VisibleRunItem)[];
+};
+
+/** Successful menu-query data, including metadata beyond the screen projections. */
+export type SuiteReadData = {
+  suites: Page<SuiteSummary>;
+  suiteDetail: (SuiteMetadata & { requiredPin: ProfilePin; items: SuiteDetailItem<SuiteResolveProblem>[] }) | null;
+  suiteRuns: (Page<SuiteRun> & { suiteId: string }) | null;
+};
+
+export type SuiteRow = Pick<SuiteSummary, 'id' | 'name' | 'itemCount' | 'engineProfileRef' | 'lastRunAt' | 'version'>;
+export type SuiteDetail = Pick<SuiteMetadata, 'id' | 'name' | 'engineProfileRef' | 'version'> & { items: SuiteDetailItem<string>[] };
+export type RunItem = RestrictedSuiteItem
+  | (Pick<VisibleRunItem, 'ordinal' | 'restricted' | 'requestState' | 'attemptCount' | 'latestVerdict'>
+    & Partial<Pick<VisibleRunItem, 'datasetId' | 'datasetName' | 'datasetRevisionId' | 'revisionSeq' | 'baselineId' | 'baselineSeq' | 'sampleManifestDigest'>>
+    & { baselineStale?: Stale });
+export type Run = Pick<SuiteRun, 'id' | 'suiteId' | 'createdAt' | 'engineProfileRef'> & { state: string; items: RunItem[] };
 export const CLASSIFICATIONS = ['regressed', 'new', 'fixed', 'not_comparable', 'missing', 'unchanged'] as const;
 export type Classification = typeof CLASSIFICATIONS[number];
 export type ReviewLabel = { label: string; reason: string; actorId: string; at: string };

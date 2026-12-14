@@ -1,5 +1,6 @@
 /** Client-safe snapshot declarations. Server mirror: log-rules/{catalog,coverage}-endpoints.ts (ADR-0122). */
 import { defineAction, menuPermission, type EndpointSpec, type ActionSpec, defineEndpoint, type ColumnFilter, type ColumnFilterSpec, type PageResult, type PageSort, type Text } from '@ap/contracts';
+import type { SuiteReadData } from '@ap/feature-screens/operator-screens/log-datasets';
 import { rulesMessages } from './messages';
 
 /** The Korean face of a bilingual table: the wire-time declarations and the Korean tests read it; screens read `rulesMessages` through `useI18n()` (#3761). */
@@ -93,20 +94,40 @@ export const DATASET_MANAGE = menuPermission('dataset:manage');
 export const DATASET_APPROVE = menuPermission('dataset:baseline-approve');
 export const DATASET_RUN = menuPermission('dataset:suite-run');
 type DatasetParams = Record<string, unknown>;
-const datasetReads: Record<string, string[]> = {
-  datasets: ['q', 'page', 'pageSize', 'sorting', 'filters'], datasetDetail: ['datasetId'], baselines: ['datasetRevisionId'], baselineDetail: ['baselineId'],
-  suites: ['q', 'page', 'pageSize', 'sorting', 'filters', 'datasetId'], suiteDetail: ['suiteId'], suiteRuns: ['suiteId', 'page', 'pageSize'],
-  comparison: ['suiteRunId', 'ordinal', 'q', 'page', 'pageSize', 'sorting', 'filters'], rerunDiff: ['fromRunId', 'toRunId', 'page', 'pageSize', 'kinds'],
+type SuitesParams = {
+  q?: string | null;
+  page?: number;
+  pageSize?: number;
+  sorting?: { id: 'updatedAt' | 'name' | 'createdAt'; desc: boolean }[];
+  filters?: [];
+  datasetId?: string;
 };
+type SuiteDetailParams = { suiteId: string };
+type SuiteRunsParams = SuiteDetailParams & { page?: number; pageSize?: number };
 const datasetKeys = (names: string[]) => Object.fromEntries(names.map(n => [n, true as const]));
-export const datasetEndpoints: Record<string, EndpointSpec<DatasetParams, unknown>> = Object.fromEntries(Object.entries(datasetReads).map(([name, params]) => [name, defineEndpoint<DatasetParams, unknown>({ id: `logDataset.${name}`, menuId: 'log-datasets', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: datasetKeys(params) })]));
+const datasetRead = <P, T>(name: string, paramKeys: { [K in keyof P]-?: true }) => defineEndpoint<P, T>({
+  id: `logDataset.${name}`, menuId: 'log-datasets', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys,
+});
+const legacyDatasetRead = (name: string, keys: string[]) => datasetRead<DatasetParams, unknown>(name, datasetKeys(keys));
+export const datasetEndpoints = {
+  datasets: legacyDatasetRead('datasets', ['q', 'page', 'pageSize', 'sorting', 'filters']),
+  datasetDetail: legacyDatasetRead('datasetDetail', ['datasetId']),
+  baselines: legacyDatasetRead('baselines', ['datasetRevisionId']),
+  baselineDetail: legacyDatasetRead('baselineDetail', ['baselineId']),
+  suites: datasetRead<SuitesParams, SuiteReadData['suites']>('suites', { ...listKeys, datasetId: true }),
+  suiteDetail: datasetRead<SuiteDetailParams, SuiteReadData['suiteDetail']>('suiteDetail', { suiteId: true }),
+  suiteRuns: datasetRead<SuiteRunsParams, SuiteReadData['suiteRuns']>('suiteRuns', { suiteId: true, page: true, pageSize: true }),
+  comparison: legacyDatasetRead('comparison', ['suiteRunId', 'ordinal', 'q', 'page', 'pageSize', 'sorting', 'filters']),
+  rerunDiff: legacyDatasetRead('rerunDiff', ['fromRunId', 'toRunId', 'page', 'pageSize', 'kinds']),
+};
+const datasetReads: Record<string, EndpointSpec<DatasetParams, unknown>> = datasetEndpoints;
 // The suite-run drawer reads the lifecycle queue's `unclaimedProfiles` (#3524). The id belongs to the log-models menu
 // (`logLifecycle.queueStatus`, declared once there): this private copy is not exported so the endpoint scan sees it once.
 const queueStatusEndpoint = defineEndpoint<DatasetParams, unknown>({
   id: 'logLifecycle.queueStatus', menuId: 'log-validation-requests', permission: 'platform:view',
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: {},
 });
-export const datasetReadSpec = (name: string): EndpointSpec<DatasetParams, unknown> | undefined => (name === 'queueStatus' ? queueStatusEndpoint : datasetEndpoints[name]);
+export const datasetReadSpec = (name: string): EndpointSpec<DatasetParams, unknown> | undefined => (name === 'queueStatus' ? queueStatusEndpoint : datasetReads[name]);
 const datasetInputs: Record<string, string[]> = { baselineApprove: ['id', 'reason'], suiteRun: ['suiteId', 'idempotencyKey'], reviewLabelAdd: ['suiteRunId', 'ordinal', 'datasetRevisionId', 'ruleId', 'label', 'reason'] };
 export const datasetActions: Record<string, ActionSpec<DatasetParams, Record<string, unknown>>> = Object.fromEntries(Object.entries(datasetInputs).map(([name, input]) => [name, defineAction<DatasetParams, Record<string, unknown>>({ id: `logDataset.${name}`, menuId: 'log-datasets', permission: name === 'baselineApprove' ? DATASET_APPROVE : name === 'suiteRun' ? DATASET_RUN : DATASET_MANAGE, requiresScope: false, inputKeys: datasetKeys(input), concurrency: name === 'baselineApprove' ? 'version' : 'none', invalidates: Object.values(datasetEndpoints) })]));
 export const datasetEndpointSpecs = Object.values(datasetEndpoints);
