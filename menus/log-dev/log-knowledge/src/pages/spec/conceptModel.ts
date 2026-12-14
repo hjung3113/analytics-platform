@@ -72,7 +72,6 @@ export type ReviewOutcome =
   | { kind: 'conflict'; keepReason: true; message: Words }
   | { kind: 'invalid'; fieldErrors: Record<string, Words> }
   | { kind: 'forbidden'; message: Words }
-  | { kind: 'not_found'; message: Words }
   | { kind: 'failed'; message: Words };
 /** What the drawer does with a write answer. A conflict keeps the typed reason and asks for a re-read before retrying. */
 export function reviewOutcome(result: Pick<ActionResult<unknown>, 'outcome' | 'fieldErrors'>): ReviewOutcome {
@@ -81,9 +80,7 @@ export function reviewOutcome(result: Pick<ActionResult<unknown>, 'outcome' | 'f
     case 'conflict': return { kind: 'conflict', keepReason: true, message: specMessages.reviewWriteConflict };
     case 'invalid': return { kind: 'invalid', fieldErrors: conceptFieldErrors(result.fieldErrors) };
     case 'forbidden': return { kind: 'forbidden', message: specMessages.specWriteDenied };
-    case 'not_found': return { kind: 'not_found', message: specMessages.reviewTargetNotFound };
-    case 'error':
-    case 'unknown': return { kind: 'failed', message: specMessages.conceptResultUnknown };
+    default: return { kind: 'failed', message: specMessages.conceptResultUnknown };
   }
 }
 

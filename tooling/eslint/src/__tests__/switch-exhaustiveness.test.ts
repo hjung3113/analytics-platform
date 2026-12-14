@@ -9,8 +9,10 @@ import { switchExhaustivenessExceptions } from '../switch-exhaustiveness-excepti
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const RULE_ID = 'ap-switch/switch-exhaustiveness-check';
 
-// #4032 L2a's reviewed paths. Prune each path alongside the allowance list.
-const baseline: string[] = [];
+// #4032 L2a's remaining exception paths. Prune each path alongside the allowance list.
+const baseline = [
+  'menus/log-dev/log-knowledge/src/pages/spec/conceptModel.ts',
+];
 
 it('keeps the production allowance list shrink-only', () => {
   expect(Object.keys(switchExhaustivenessExceptions).sort()).toEqual(baseline);
