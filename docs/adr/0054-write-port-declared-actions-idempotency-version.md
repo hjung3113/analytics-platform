@@ -66,4 +66,4 @@
 ## 보충 (2026-12-14, #4174)
 
 - 커밋 전 판정을 모든 쓰기 동작의 공통 기본값으로 한다. 쓰기 savepoint 안에서 실행하고, 실패를 답하기 전과 커밋 직전에 토큰 유효성 → 다시 읽은 행위자 → `authorizeAtCommit`(없으면 `authorize`) 순서로 판정한다. 재생과 7단계도 다시 읽은 행위자로 판정한다.
-- 이유: 규칙을 디스패처 한곳에 두면 동작마다 선언하지 않아도 같은 기준이 적용된다. `authorizeAtCommit`은 쓰기 뒤에 성립해야 할 권리가 `authorize`와 다른 동작만 선언한다. 세부는 [실서버 체크리스트](../integration/real-server-checklist.md) `menuAction` 판정 순서 9단계.
+- 이유: 규칙을 디스패처 한곳에 두면 동작마다 선언하지 않아도 같은 기준이 적용된다. `authorizeAtCommit`은 쓰기 뒤에 성립해야 할 권리가 `authorize`와 다른 동작만 선언한다. 카탈로그 가져오기와 검증 카탈로그 보고의 쓰기도 같은 판정 함수를 각 트랜잭션의 마지막 문장으로 실행한다. 세부는 [실서버 체크리스트](../integration/real-server-checklist.md) `menuAction` 판정 순서 9단계.

@@ -2,8 +2,9 @@ import { viewerOf } from './repositories/access-visibility.js';
 // Also `POST …/imports/:jobId/apply` and `GET …/imports/:jobId/report.csv` (#1195 b, below the upload).
 // `POST /api/v1/log-knowledge/imports` — uploads a catalog import file and stages it (#1195 a, design v0.6 §6.2 ①).
 // Multipart: one `file` part and an `entityType` field. Order of judgment: session (401/403) → CSRF (403) →
-// `Idempotency-Key` → `knowledge.catalog.import` (Admin bypass; judged BEFORE replay and again inside the
-// transaction after the idempotency lock, before the replay lookup) → file read and limits → one transaction (idempotency frame, job, rows). The file bytes are not
+// `Idempotency-Key` → `knowledge.catalog.import` (Admin bypass; judged before reading the file, after the
+// idempotency lock before the replay lookup, and as the last statement of the transaction before COMMIT on both
+// a first run and a matched replay) → file read and limits → one transaction (idempotency frame, job, rows). The file bytes are not
 // stored, only name, size, type and sha256. File-level refusals answer 400/413 with `{ code }` and create no job.
 
 import { createHash } from 'node:crypto';
@@ -22,6 +23,7 @@ import { runIdempotentCommand } from '../core/idempotency/idempotent-command.js'
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { requireCsrf } from '../platform-port/csrf.js';
+import { type TokenActiveCheck, judgePreCommitAuthority } from '../platform-port/permissions.js';
 import {
   type LoadedSession,
   createAuthenticator,
@@ -53,6 +55,7 @@ export interface ImportRoutesOptions {
   db: Db;
   /** The pool behind `db`: the apply holds a session-scoped advisory lock on one of its connections. */
   pool: pg.Pool;
+  tokenIsActive: TokenActiveCheck;
   workspaceId: string;
   /** Time budget of one apply call (default `IMPORT_APPLY_BUDGET_MS`); tests shrink it. */
   applyBudgetMs?: number;
@@ -151,8 +154,8 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
         idempotencyKey,
         requestHash,
         status: 201,
-        // Judged on the transaction after the lock and before the replay lookup: a revoke while the file was
-        // arriving or the request queued refuses a replay as well as a first run.
+        // Judged on the transaction after the lock and before the replay lookup (so a key-reuse mismatch or
+        // hidden-job replay still answers 403), and again as the last statement before COMMIT below.
         async beforeReplay(tx) {
           if (!(await authorize(actor, tx))) throw new HttpError('permission.denied', 'No permission knowledge.catalog.import');
           const hit = await opts.idempotencyService.lookup(tx, actor.actor_id, idempotencyKey, requestHash);
@@ -161,6 +164,14 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
             if (!saved.jobId || !(await getVisibleJob(tx, viewerOf(actor), saved.jobId))) throw new HttpError('not_found.record', 'import job not found');
           }
         },
+        beforeCommit: (tx) =>
+          judgePreCommitAuthority({
+            tx,
+            actor,
+            tokenIsActive: opts.tokenIsActive,
+            authorize,
+            onDenied: () => new HttpError('permission.denied', 'No permission knowledge.catalog.import'),
+          }),
         async work(tx) {
           const jobId = await insertJob(tx, {
             workspaceId: actor.workspace_id,
@@ -213,6 +224,7 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
         pool: opts.pool,
         actor,
         authorize,
+        tokenIsActive: opts.tokenIsActive,
         config: { budgetMs: opts.applyBudgetMs ?? IMPORT_APPLY_BUDGET_MS, ...(opts.applyHooks ? { hooks: opts.applyHooks } : {}) },
         log: { warn: (msg, meta) => app.log.warn(meta ?? {}, msg) },
       },

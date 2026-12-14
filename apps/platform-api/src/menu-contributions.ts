@@ -23,6 +23,7 @@ interface BuiltInMenuDependencies extends Pick<KnowledgeDeps, 'applyBudgetMs' | 
   notify: ImprovementDeps['notify'];
   scopeResolver?: NonNullable<ImprovementDeps['scopeResolver']>;
   importRunnerPool: NonNullable<KnowledgeDeps['runnerPool']>;
+  tokenIsActive: NonNullable<KnowledgeDeps['tokenIsActive']>;
   uploads: Parameters<typeof eqvContribution>[0]['uploads'];
   handoffSourceTotalMs?: number;
   datasetSourceRead: DatasetDeps['sourceRead'];
@@ -35,7 +36,7 @@ export function builtInMenuContributions(deps: BuiltInMenuDependencies): readonl
   return [
     homeNoticesContribution({ db, checkService }),
     logKnowledgeContribution({
-      db, checkService, ruleCoverage, attachmentPreview, runnerPool: deps.importRunnerPool, log: deps.log,
+      db, checkService, ruleCoverage, attachmentPreview, runnerPool: deps.importRunnerPool, tokenIsActive: deps.tokenIsActive, log: deps.log,
       ...(deps.applyBudgetMs !== undefined ? { applyBudgetMs: deps.applyBudgetMs } : {}),
       ...(deps.applyHooks ? { applyHooks: deps.applyHooks } : {}),
     }),

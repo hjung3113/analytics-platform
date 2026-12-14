@@ -16,9 +16,12 @@ import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
-import { currentAuthContext } from '../../lib/auth-context.js';
-import { HttpError } from '../../lib/errors.js';
-import { type PlatformActor, currentPlatformActor } from '../platform-port/permissions.js';
+import {
+  type PlatformActor,
+  type TokenActiveCheck,
+  currentPlatformActor,
+  judgePreCommitAuthority,
+} from '../platform-port/permissions.js';
 import { resolveRequestScopes } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
 import { receiptProblems } from './receipt-path-validation.js';
@@ -124,7 +127,7 @@ export interface MenuActionEngineDeps {
   /** The actor as stored now, read on the transaction (default: `core.actors`); `null` = gone. */
   currentActor?: (tx: Tx, actor: PlatformActor) => Promise<PlatformActor | null>;
   /** Whether an API token is still active, read on the transaction. Required for the pre-commit and replay authority checks. */
-  tokenIsActive: (tokenId: string, tx: Tx) => Promise<boolean>;
+  tokenIsActive: TokenActiveCheck;
 }
 
 export function createMenuActionEngine(deps: MenuActionEngineDeps) {
@@ -139,13 +142,15 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
   async function judgeFinalAuthority(
     declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor, input: Record<string, unknown>,
   ) {
-    const auth = currentAuthContext();
-    if (auth.kind === 'token' && !(await tokenIsActive(auth.tokenId, tx))) {
-      throw new HttpError('auth.token_invalid', 'API token is not valid');
-    }
-    const fresh = await currentActor(tx, actor);
     const judge = declaration.authorizeAtCommit ?? declaration.authorize;
-    if (!fresh || !(await judge.call(declaration, fresh, tx, input))) throw new MenuActionForbiddenError();
+    await judgePreCommitAuthority({
+      tx,
+      actor,
+      tokenIsActive,
+      currentActor,
+      authorize: (fresh, handle) => judge.call(declaration, fresh, handle, input),
+      onDenied: () => new MenuActionForbiddenError(),
+    });
   }
 
   const answer = (

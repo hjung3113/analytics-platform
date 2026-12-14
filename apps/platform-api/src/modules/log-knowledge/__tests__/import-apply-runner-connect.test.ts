@@ -14,6 +14,7 @@ function ctxWith(connectError: Error, busyOnNoConnection: boolean): ApplyContext
     pool,
     actor: { workspace_id: 'ws' } as unknown as PlatformActor,
     authorize: async () => true,
+    tokenIsActive: async () => true,
     config: { budgetMs: 0, busyOnNoConnection },
   };
 }
