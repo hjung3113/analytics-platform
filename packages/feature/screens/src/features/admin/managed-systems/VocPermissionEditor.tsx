@@ -1,6 +1,6 @@
-import { Button, Callout, Input, RadioGroup, RadioGroupItem, personFallbackLabel, personLabel } from '@ap/ui';
+import { Button, Callout, Input, RadioGroup, RadioGroupItem, disambiguateLabels, personFallbackLabel } from '@ap/ui';
 import { LockKeyhole, Plus, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { classifyActorDirectory } from '../../../lib/cross-system/actorDirectoryState';
 import type { SystemPermissionRow } from './VocPermissions';
@@ -14,52 +14,63 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
   const draft = state.drafts[row.id] ?? saved;
   const dirty = !sameVocSetting(draft, saved);
   const locked = row.platform || row.archived || state.busy || !state.ready || !state.known(row.id);
-  const actors = state.actors.actors ?? [];
-  const actorById = new Map(actors.map(actor => [actor.id, actor]));
+  const rawActors = state.actors.actors;
   const directoryState = classifyActorDirectory(state.actors);
   const directoryPending = directoryState === 'pending';
   const peopleActionDisabled = locked || directoryPending;
-  const candidateActors = directoryState === 'ready'
-    ? actors.filter(a => a.actor_type !== 'system' && a.role_level !== 'admin' && !draft.people.includes(a.id))
-    : [];
-  const assignedMembers = draft.people.map(actorId => {
-    const actor = directoryState === 'ready' ? actorById.get(actorId) : undefined;
-    return {
-      userId: actorId,
-      displayName: personFallbackLabel({
-        id: actorId,
-        displayName: actor?.display_name,
-        email: actor?.email,
+  const { actorById, labelById, candidateItems } = useMemo(() => {
+    const actors = rawActors ?? [];
+    const byId = new Map(actors.map(actor => [actor.id, actor]));
+    if (directoryState === 'pending') {
+      // Pending «…» rows stay out of the disambiguation list while directory data is loading.
+      return {
+        actorById: byId,
+        labelById: new Map<string, string>(),
+        candidateItems: [] as Array<{ actor: (typeof actors)[number]; label: string }>,
+      };
+    }
+    const assignedIds = new Set(draft.people);
+    const eligibleActors = directoryState === 'ready'
+      ? actors.filter(a => a.actor_type !== 'system' && a.role_level !== 'admin' && !assignedIds.has(a.id))
+      : [];
+    const entries = [
+      ...draft.people.map(actorId => {
+        const actor = directoryState === 'ready' ? byId.get(actorId) : undefined;
+        return {
+          id: actorId,
+          text: personFallbackLabel({
+            id: actorId,
+            displayName: actor?.display_name,
+            email: actor?.email,
+          }),
+        };
       }),
-      affiliation: '',
-    };
-  });
-  const candidateEntries = candidateActors.map(actor => ({
-    actor,
-    member: {
-      userId: actor.id,
-      displayName: personFallbackLabel({
+      ...eligibleActors.map(actor => ({
         id: actor.id,
-        displayName: actor.display_name,
-        email: actor.email,
-      }),
-      affiliation: '',
-    },
-  }));
-  // Disambiguate assigned people and candidates together with the shared SDK rule so colliding labels stay distinct.
-  const allMembers = [...assignedMembers, ...candidateEntries.map(({ member }) => member)];
-  const assignedLabelById = new Map(
-    assignedMembers.map(member => [
-      member.userId,
-      directoryPending
-        ? personFallbackLabel({ id: member.userId, pending: true })
-        : personLabel(member, allMembers),
-    ]),
-  );
+        text: personFallbackLabel({
+          id: actor.id,
+          displayName: actor.display_name,
+          email: actor.email,
+        }),
+      })),
+    ];
+    // Disambiguate assigned people and eligible candidates together once before search filtering.
+    const labels = disambiguateLabels(entries);
+    return {
+      actorById: byId,
+      labelById: labels,
+      candidateItems: eligibleActors.map(actor => ({
+        actor,
+        label: labels.get(actor.id) ?? personFallbackLabel({
+          id: actor.id,
+          displayName: actor.display_name,
+          email: actor.email,
+        }),
+      })),
+    };
+  }, [rawActors, directoryState, draft.people]);
   const trimmedQuery = query.trim();
-  const candidates = candidateEntries
-    .map(({ actor, member }) => ({ actor, label: personLabel(member, allMembers) }))
-    .filter(({ label }) => label.includes(trimmedQuery));
+  const candidates = candidateItems.filter(({ label }) => label.includes(trimmedQuery));
   const error = state.errors[row.id];
   return <section aria-label={`${row.name} VOC 등록 권한`} className="flex h-full min-h-0 flex-col gap-3">
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
@@ -87,7 +98,7 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
           <tbody>{draft.people.map(actorId => {
             const actor = actorById.get(actorId);
             const grant = state.scopedGrants(row.id).find(g => g.actor_id === actorId);
-            const label = assignedLabelById.get(actorId) ?? personFallbackLabel({ id: actorId, pending: directoryPending });
+            const label = labelById.get(actorId) ?? personFallbackLabel({ id: actorId, pending: directoryPending });
             return <tr key={actorId} className="border-t border-border-subtle">
               <td className="max-w-40 break-words py-1 pr-2">{label}</td>
               <td>{actor ? actor.role_level === 'admin' ? 'Admin' : actor.role_level === 'developer' ? 'Developer' : 'User' : '확인 필요'}</td>

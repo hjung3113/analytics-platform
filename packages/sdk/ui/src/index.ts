@@ -104,7 +104,7 @@ export { ProgressMeter, type ProgressMeterProps } from './indicators/ProgressMet
 export { Stepper, type StepperProps, type StepperStepId } from './indicators/Stepper';
 export { UserAvatar, type UserAvatarProps, type AvatarUser } from './identity/UserAvatar';
 export { UserChip, type UserChipProps } from './identity/UserChip';
-export { personFallbackLabel, personLabel, personLoginId } from './identity/personLabel';
+export { disambiguateLabels, personFallbackLabel, personLabel, personLoginId } from './identity/personLabel';
 export { ObjectRow, type ObjectRowProps, type ObjectRowDensity, type ObjectRowSeverity } from './data/ObjectRow';
 export { RowSelectionBar } from './data/RowSelectionBar';
 export { ShortHash, type ShortHashProps } from './data/ShortHash';

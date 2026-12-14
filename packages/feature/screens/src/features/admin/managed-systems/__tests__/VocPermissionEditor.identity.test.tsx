@@ -216,4 +216,55 @@ describe('VocPermissionEditor identity (#4085 row 12)', () => {
     fireEvent.click(screen.getByRole('button', { name: `김민수 · ${ACTOR_B} 추가` }));
     expect(state.change).toHaveBeenLastCalledWith(SYSTEM_ID, { mode: 'restricted', people: [ACTOR_A, ACTOR_B] });
   });
+
+  it('keeps three choices distinct as candidates when one text equals another extended text, and adds each chosen ID', () => {
+    const state = makeState({
+      people: [],
+      actors: [
+        { id: ACTOR_A, display_name: 'Kim', email: 'kim-a@example.test', role_level: 'user', actor_type: 'internal_member' },
+        { id: ACTOR_B, display_name: 'Kim', email: 'kim-b@example.test', role_level: 'developer', actor_type: 'internal_member' },
+        { id: ACTOR_C, display_name: `Kim · ${ACTOR_A}`, email: 'kim-c@example.test', role_level: 'user', actor_type: 'internal_member' },
+      ],
+    });
+    render(<VocPermissionEditor row={ROW} state={state} />);
+
+    const addA = screen.getByRole('button', { name: `Kim · ${ACTOR_A} 추가` });
+    const addB = screen.getByRole('button', { name: `Kim · ${ACTOR_B} 추가` });
+    const addC = screen.getByRole('button', { name: `Kim · ${ACTOR_A} · ${ACTOR_C} 추가` });
+    expect(addA).toBeEnabled();
+    expect(addB).toBeEnabled();
+    expect(addC).toBeEnabled();
+    expect(document.body.textContent).not.toContain(`Kim · ${ACTOR_A} · ${ACTOR_A}`);
+
+    fireEvent.click(addC);
+    expect(state.change).toHaveBeenLastCalledWith(SYSTEM_ID, { mode: 'restricted', people: [ACTOR_C] });
+    fireEvent.click(addA);
+    expect(state.change).toHaveBeenLastCalledWith(SYSTEM_ID, { mode: 'restricted', people: [ACTOR_A] });
+  });
+
+  it('keeps three choices distinct as assigned people when one text equals another extended text, and removes each chosen ID', () => {
+    const state = makeState({
+      people: [ACTOR_A, ACTOR_B, ACTOR_C],
+      actors: [
+        { id: ACTOR_A, display_name: 'Kim', email: 'kim-a@example.test', role_level: 'user', actor_type: 'internal_member' },
+        { id: ACTOR_B, display_name: 'Kim', email: 'kim-b@example.test', role_level: 'developer', actor_type: 'internal_member' },
+        { id: ACTOR_C, display_name: `Kim · ${ACTOR_A}`, email: 'kim-c@example.test', role_level: 'user', actor_type: 'internal_member' },
+      ],
+    });
+    render(<VocPermissionEditor row={ROW} state={state} />);
+
+    const table = screen.getByRole('table');
+    const removeA = within(table).getByRole('button', { name: `Kim · ${ACTOR_A} 제거` });
+    const removeB = within(table).getByRole('button', { name: `Kim · ${ACTOR_B} 제거` });
+    const removeC = within(table).getByRole('button', { name: `Kim · ${ACTOR_A} · ${ACTOR_C} 제거` });
+    expect(removeA).toBeEnabled();
+    expect(removeB).toBeEnabled();
+    expect(removeC).toBeEnabled();
+    expect(table.textContent).not.toContain(`Kim · ${ACTOR_A} · ${ACTOR_A}`);
+
+    fireEvent.click(removeC);
+    expect(state.change).toHaveBeenLastCalledWith(SYSTEM_ID, { mode: 'restricted', people: [ACTOR_A, ACTOR_B] });
+    fireEvent.click(removeA);
+    expect(state.change).toHaveBeenLastCalledWith(SYSTEM_ID, { mode: 'restricted', people: [ACTOR_B, ACTOR_C] });
+  });
 });

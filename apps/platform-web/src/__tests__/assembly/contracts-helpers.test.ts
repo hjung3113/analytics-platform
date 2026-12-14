@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as contracts from '@ap/contracts';
-import { shortId, shortUuidsIn, personFallbackLabel, personLoginId, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
+import { shortId, shortUuidsIn, disambiguateLabels, personFallbackLabel, personLabel, personLoginId, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, type GroupMember, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
 
 const UUID = 'ABCDEF12-3456-7890-ABCD-EF1234567890';
 
@@ -481,5 +481,248 @@ describe('personLoginId and personFallbackLabel', () => {
 
   it('keeps PERSON_NAME_UNAVAILABLE private and omits it from @ap/contracts exports', () => {
     expect('PERSON_NAME_UNAVAILABLE' in contracts).toBe(false);
+  });
+});
+
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length <= 1) return [[...items]];
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const rest = [...items.slice(0, i), ...items.slice(i + 1)];
+    for (const tail of permutations(rest)) {
+      out.push([items[i], ...tail]);
+    }
+  }
+  return out;
+}
+
+describe('disambiguateLabels and personLabel', () => {
+  it('appends IDs for equal choices and leaves a lone choice, distinct choices, or a repeated ID unchanged', () => {
+    expect(disambiguateLabels([])).toEqual(new Map());
+    expect(disambiguateLabels([{ id: 'a', text: 'Kim' }])).toEqual(new Map([['a', 'Kim']]));
+    expect(
+      disambiguateLabels([
+        { id: 'a', text: 'Kim' },
+        { id: 'b', text: 'Lee' },
+      ]),
+    ).toEqual(new Map([['a', 'Kim'], ['b', 'Lee']]));
+    expect(
+      disambiguateLabels([
+        { id: 'a', text: 'Kim' },
+        { id: 'a', text: 'Kim' },
+      ]),
+    ).toEqual(new Map([['a', 'Kim']]));
+    expect(
+      disambiguateLabels([
+        { id: 'a', text: 'Kim' },
+        { id: 'b', text: 'Kim' },
+      ]),
+    ).toEqual(new Map([['a', 'Kim · a'], ['b', 'Kim · b']]));
+  });
+
+  it('resolves a choice equal to an already extended text and a three-way equal group without extending anyone twice', () => {
+    const extendedMatch = disambiguateLabels([
+      { id: 'a', text: 'Kim' },
+      { id: 'b', text: 'Kim' },
+      { id: 'c', text: 'Kim · a' },
+    ]);
+    expect(extendedMatch).toEqual(
+      new Map([
+        ['a', 'Kim · a'],
+        ['b', 'Kim · b'],
+        ['c', 'Kim · a · c'],
+      ]),
+    );
+    expect(extendedMatch.get('a')).not.toBe('Kim · a · a');
+
+    const threeWay = disambiguateLabels([
+      { id: 'a', text: 'Kim' },
+      { id: 'b', text: 'Kim' },
+      { id: 'c', text: 'Kim' },
+    ]);
+    expect(threeWay).toEqual(
+      new Map([
+        ['a', 'Kim · a'],
+        ['b', 'Kim · b'],
+        ['c', 'Kim · c'],
+      ]),
+    );
+  });
+
+  it('resolves a five-choice chain across multiple rounds and terminates on non-conforming IDs', () => {
+    const chain = [
+      { id: 'a', text: 'Kim' },
+      { id: 'b', text: 'Kim' },
+      { id: 'c', text: 'Kim · a' },
+      { id: 'd', text: 'Kim · a · c' },
+      { id: 'e', text: 'Kim · a · c · d' },
+    ];
+    const resolved = disambiguateLabels(chain);
+    expect(resolved).toEqual(
+      new Map([
+        ['a', 'Kim · a'],
+        ['b', 'Kim · b'],
+        ['c', 'Kim · a · c'],
+        ['d', 'Kim · a · c · d'],
+        ['e', 'Kim · a · c · d · e'],
+      ]),
+    );
+    expect(new Set(resolved.values()).size).toBe(5);
+
+    // Bounded loop exits even when an ID contains the separator outside the documented precondition.
+    const nonConforming = disambiguateLabels([
+      { id: 'y', text: 'T · x' },
+      { id: 'q', text: 'T · x' },
+      { id: 'x · y', text: 'T' },
+      { id: 'p', text: 'T' },
+    ]);
+    expect(nonConforming.size).toBe(4);
+  });
+
+  it('returns the same map for every input permutation', () => {
+    const threeChoice = [
+      { id: 'a', text: 'Kim' },
+      { id: 'b', text: 'Kim' },
+      { id: 'c', text: 'Kim · a' },
+    ];
+    const expectedThree = disambiguateLabels(threeChoice);
+    for (const perm of permutations(threeChoice)) {
+      expect(disambiguateLabels(perm)).toEqual(expectedThree);
+    }
+
+    const fiveChain = [
+      { id: 'a', text: 'Kim' },
+      { id: 'b', text: 'Kim' },
+      { id: 'c', text: 'Kim · a' },
+      { id: 'd', text: 'Kim · a · c' },
+      { id: 'e', text: 'Kim · a · c · d' },
+    ];
+    const expectedFive = disambiguateLabels(fiveChain);
+    for (const perm of permutations(fiveChain)) {
+      expect(disambiguateLabels(perm)).toEqual(expectedFive);
+    }
+  });
+
+  it('compares by NFC and collapsed whitespace without altering the shown base text or folding case', () => {
+    const spaced = disambiguateLabels([
+      { id: 'a', text: 'Kim  Lee' },
+      { id: 'b', text: 'Kim Lee' },
+    ]);
+    expect(spaced).toEqual(
+      new Map([
+        ['a', 'Kim  Lee · a'],
+        ['b', 'Kim Lee · b'],
+      ]),
+    );
+
+    const nfc = '김민수';
+    const nfd = nfc.normalize('NFD');
+    expect(nfd).not.toBe(nfc);
+    const unicode = disambiguateLabels([
+      { id: 'a', text: nfc },
+      { id: 'b', text: nfd },
+    ]);
+    expect(unicode).toEqual(
+      new Map([
+        ['a', `${nfc} · a`],
+        ['b', `${nfd} · b`],
+      ]),
+    );
+
+    // No case folding.
+    expect(
+      disambiguateLabels([
+        { id: 'a', text: 'Kim' },
+        { id: 'b', text: 'kim' },
+      ]),
+    ).toEqual(new Map([['a', 'Kim'], ['b', 'kim']]));
+  });
+
+  it('keeps personLabel as a thin wrapper where the passed member wins for its own ID', () => {
+    const among = [
+      { userId: 'u1', displayName: 'Old Name', affiliation: 'Fab1' },
+      { userId: 'u2', displayName: 'Kim', affiliation: 'Fab1' },
+      { userId: 'u3', displayName: 'Kim (Fab1) · u1', affiliation: '' },
+    ];
+    expect(personLabel({ userId: 'u1', displayName: 'Kim', affiliation: 'Fab1' }, among)).toBe('Kim (Fab1) · u1');
+    expect(personLabel(among[2], [{ userId: 'u1', displayName: 'Kim', affiliation: 'Fab1' }, among[1], among[2]])).toBe(
+      'Kim (Fab1) · u1 · u3',
+    );
+    expect(personLabel({ userId: 'u1', displayName: 'Unique', affiliation: 'Fab2' }, among)).toBe('Unique (Fab2)');
+  });
+
+  it('matches disambiguateLabels across distinct, colliding, whitespace/NFD, separator, extended-text, and absent-member lists', () => {
+    const baseText = (member: GroupMember): string => {
+      const name = personFallbackLabel({ id: member.userId, displayName: member.displayName });
+      const affiliation = personFallbackLabel({
+        id: member.userId,
+        displayName: member.affiliation,
+        unavailableText: '',
+      });
+      return affiliation ? `${name} (${affiliation})` : name;
+    };
+    const nfcName = '김민수';
+    const nfdName = nfcName.normalize('NFD');
+    const lists: readonly (readonly GroupMember[])[] = [
+      // distinct
+      [
+        { userId: 'u1', displayName: 'Kim', affiliation: 'Fab1' },
+        { userId: 'u2', displayName: 'Lee', affiliation: 'Fab2' },
+        { userId: 'u3', displayName: 'Park', affiliation: '' },
+      ],
+      // two equal names
+      [
+        { userId: 'u1', displayName: 'Kim', affiliation: 'Fab1' },
+        { userId: 'u2', displayName: 'Kim', affiliation: 'Fab1' },
+        { userId: 'u3', displayName: 'Lee', affiliation: 'Fab2' },
+      ],
+      // three-way
+      [
+        { userId: 'u1', displayName: 'Kim', affiliation: 'Fab1' },
+        { userId: 'u2', displayName: 'Kim', affiliation: 'Fab1' },
+        { userId: 'u3', displayName: 'Kim', affiliation: 'Fab1' },
+      ],
+      // double space
+      [
+        { userId: 'u1', displayName: 'Kim  Lee', affiliation: 'Fab1' },
+        { userId: 'u2', displayName: 'Kim Lee', affiliation: 'Fab1' },
+        { userId: 'u3', displayName: 'Park', affiliation: '' },
+      ],
+      // NFD
+      [
+        { userId: 'u1', displayName: nfcName, affiliation: 'Fab1' },
+        { userId: 'u2', displayName: nfdName, affiliation: 'Fab1' },
+      ],
+      // a name containing ·
+      [
+        { userId: 'u1', displayName: 'Kim · Park', affiliation: 'Fab1' },
+        { userId: 'u2', displayName: 'Kim · Park', affiliation: 'Fab1' },
+        { userId: 'u3', displayName: 'Lee · Choi', affiliation: '' },
+      ],
+      // a name equal to another's extended text
+      [
+        { userId: 'u1', displayName: 'Kim', affiliation: 'Fab1' },
+        { userId: 'u2', displayName: 'Kim', affiliation: 'Fab1' },
+        { userId: 'u3', displayName: 'Kim (Fab1) · u1', affiliation: '' },
+        { userId: 'u4', displayName: 'Kim (Fab1) · u1 · u3', affiliation: '' },
+      ],
+    ];
+    const absentMembers: readonly GroupMember[] = [
+      { userId: 'u-absent-distinct', displayName: 'Choi', affiliation: 'Fab9' },
+      { userId: 'u-absent-kim', displayName: 'Kim', affiliation: 'Fab1' },
+      { userId: 'u-absent-nfd', displayName: nfdName, affiliation: 'Fab1' },
+      { userId: 'u-absent-dot', displayName: 'Kim · Park', affiliation: 'Fab1' },
+      { userId: 'u-absent-ext', displayName: 'Kim (Fab1) · u1', affiliation: '' },
+    ];
+
+    for (const list of lists) {
+      for (const member of [...list, ...absentMembers]) {
+        const expected = disambiguateLabels([
+          ...list.map(other => ({ id: other.userId, text: baseText(other) })),
+          { id: member.userId, text: baseText(member) },
+        ]).get(member.userId);
+        expect(personLabel(member, list)).toBe(expected);
+      }
+    }
   });
 });

@@ -27,6 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  disambiguateLabels,
   personFallbackLabel,
   personLoginId,
 } from '@ap/ui';
@@ -105,9 +106,19 @@ type ActorOption = {
   actor_type: string;
 };
 
+function nameComparisonKey(text: string): string {
+  return text.normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+
+function emailGroupKey(name: string, loginId: string): string {
+  const normalizedName = nameComparisonKey(name);
+  const normalizedLogin = nameComparisonKey(loginId);
+  return `${normalizedName.length}:${normalizedName}:${normalizedLogin}`;
+}
+
 function emailDisambiguatedLabel(
   name: string,
-  loginId: string | undefined,
+  loginId: string,
   email: string,
 ): string | null {
   const trimmedEmail = email.trim();
@@ -115,71 +126,84 @@ function emailDisambiguatedLabel(
   return trimmedEmail === name || name === loginId ? trimmedEmail : `${name} · ${trimmedEmail}`;
 }
 
-function buildPersonOptionLabels(
-  personCandidates: readonly ActorOption[],
+function buildRecipientOptionLabels(
+  allActors: readonly ActorOption[],
 ): ReadonlyMap<string, string> {
-  const entries = personCandidates.map((actor) => {
+  const uniqueActors = new Map<string, ActorOption>();
+  for (const actor of allActors) {
+    uniqueActors.set(actor.id, actor);
+  }
+
+  const emailGroupCounts = new Map<string, number>();
+  const prepared = Array.from(uniqueActors.values(), (actor) => {
+    if (actor.actor_type === 'system') {
+      return {
+        id: actor.id,
+        kind: 'system' as const,
+        text: `${actor.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}`,
+      };
+    }
     const name = personFallbackLabel({
       id: actor.id,
       displayName: actor.display_name,
       email: actor.email,
     });
     const loginId = personLoginId(actor.email);
-    const baseLabel = loginId === undefined || loginId === name ? name : `${name} · ${loginId}`;
-    return { actor, name, loginId, label: baseLabel, usedEmail: false };
+    const groupKey = loginId === undefined ? null : emailGroupKey(name, loginId);
+    if (groupKey !== null) {
+      emailGroupCounts.set(groupKey, (emailGroupCounts.get(groupKey) ?? 0) + 1);
+    }
+    return {
+      id: actor.id,
+      kind: 'person' as const,
+      actor,
+      name,
+      loginId,
+      groupKey,
+    };
   });
 
-  // Full email is kept only between candidates whose final label would otherwise be equal,
-  // so an administrator can distinguish colliding accounts before granting permissions.
-  for (let pass = 0; pass < 2; pass += 1) {
-    const counts = new Map<string, number>();
-    for (const entry of entries) {
-      counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1);
+  // One pass: full email only inside a group of two or more sharing the same name key
+  // and the same usable login ID. Every resulting choice text then goes through the shared
+  // list helper so no two options in the Select read the same.
+  const entries = prepared.map((item) => {
+    if (item.kind === 'system') {
+      return { id: item.id, text: item.text };
     }
-    let changed = false;
-    for (const entry of entries) {
-      if (entry.usedEmail || (counts.get(entry.label) ?? 0) <= 1) continue;
-      const expanded = emailDisambiguatedLabel(entry.name, entry.loginId, entry.actor.email);
+    if (
+      item.loginId !== undefined &&
+      item.groupKey !== null &&
+      (emailGroupCounts.get(item.groupKey) ?? 0) > 1
+    ) {
+      const expanded = emailDisambiguatedLabel(item.name, item.loginId, item.actor.email);
       if (expanded !== null) {
-        entry.label = expanded;
-        entry.usedEmail = true;
-        changed = true;
+        return { id: item.id, text: expanded };
       }
     }
-    if (!changed) break;
-  }
+    const base =
+      item.loginId === undefined || item.loginId === item.name
+        ? item.name
+        : `${item.name} · ${item.loginId}`;
+    return { id: item.id, text: base };
+  });
 
-  // Last resort when two candidates still share the same label (for example both missing an email).
-  const finalCounts = new Map<string, number>();
-  for (const entry of entries) {
-    finalCounts.set(entry.label, (finalCounts.get(entry.label) ?? 0) + 1);
-  }
-  const labels = new Map<string, string>();
-  for (const entry of entries) {
-    const resolved =
-      (finalCounts.get(entry.label) ?? 0) > 1
-        ? `${entry.label} · ${entry.actor.id}`
-        : entry.label;
-    labels.set(entry.actor.id, resolved);
-  }
-  return labels;
+  return disambiguateLabels(entries);
 }
 
 function actorOptionLabel(
   actor: ActorOption,
-  personLabels: ReadonlyMap<string, string>,
+  recipientLabels: ReadonlyMap<string, string>,
 ): string {
+  const resolved = recipientLabels.get(actor.id);
+  if (resolved !== undefined) return resolved;
   if (actor.actor_type === 'system') {
     return `${actor.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}`;
   }
-  return (
-    personLabels.get(actor.id) ??
-    personFallbackLabel({
-      id: actor.id,
-      displayName: actor.display_name,
-      email: actor.email,
-    })
-  );
+  return personFallbackLabel({
+    id: actor.id,
+    displayName: actor.display_name,
+    email: actor.email,
+  });
 }
 
 function formatRecipientSummary({
@@ -335,18 +359,19 @@ export function PermissionDirectGrantForm({
       ? grantOptionsQuery.data
       : undefined;
   const optionsUnconfirmed = grantOptionsQuery.isFetching || grantOptionsQuery.isError;
-  const personActors = React.useMemo(
-    () => (actors.actors ?? []).filter((actor) => actor.actor_type !== 'system'),
+  const recipientOptionLabels = React.useMemo(
+    () => buildRecipientOptionLabels(actors.actors ?? []),
     [actors.actors],
   );
-  const personOptionLabels = React.useMemo(
-    () => buildPersonOptionLabels(personActors),
-    [personActors],
+  const recipientActors = React.useMemo(
+    () =>
+      (actors.actors ?? []).filter((actor) =>
+        recipientKind === 'system'
+          ? actor.actor_type === 'system'
+          : actor.actor_type !== 'system',
+      ),
+    [actors.actors, recipientKind],
   );
-  const recipientActors =
-    recipientKind === 'system'
-      ? (actors.actors ?? []).filter((actor) => actor.actor_type === 'system')
-      : personActors;
   // Look the recipient up across the whole workspace actor list: a restored
   // draft recipient stays typed and labeled even while its kind filter has
   // not caught up yet.
@@ -435,14 +460,14 @@ export function PermissionDirectGrantForm({
               <Select value={actorId} onValueChange={handleActorChange} disabled={busy}>
                 <SelectTrigger id={actorSelectId} aria-label={DIRECT_GRANT_COPY.actorLabel}>
                   <SelectValue placeholder={DIRECT_GRANT_COPY.actorPlaceholder}>
-                    {selectedActor ? actorOptionLabel(selectedActor, personOptionLabels) : undefined}
+                    {selectedActor ? actorOptionLabel(selectedActor, recipientOptionLabels) : undefined}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
                     {recipientActors.map((actor) => (
                       <SelectItem key={actor.id} value={actor.id}>
-                        {actorOptionLabel(actor, personOptionLabels)}
+                        {actorOptionLabel(actor, recipientOptionLabels)}
                       </SelectItem>
                     ))}
                   </SelectGroup>
