@@ -37,7 +37,7 @@ test('required workspace verdict fails every failed, cancelled or accidental ski
 
 test('a failed changes job discards populated skip and matrix outputs at every consumer', () => {
   const partial = { code: 'false', server: 'false', sdk: 'false', full: 'false', e2e: 'none',
-    e2e_base_path: 'false', e2e_kit: 'false', e2e_shards: '[1]', e2e_total: '1',
+    e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_shards: '[1]', e2e_total: '1',
     e2e_parallel: '3', integration_parallel: '3' };
   const references = [...workflow.matchAll(/needs\.changes\.outputs\.(\w+)/g)]
     .filter(([, key]) => key !== 'baseline');
@@ -230,16 +230,20 @@ function workflowJobs(yaml) {
 function prJobActive(condition, outputs) {
   if (condition === undefined) return true;
   assert.match(condition, /^\$\{\{ .+ \}\}$/);
-  return condition.slice(4, -3).trim().replace(comparableOutput, (expression, key, fallback) => {
-    assert.equal(fallback, '', `unsupported comparison fallback: ${expression}`);
-    return `changes.${key}`;
-  }).split(' && ').map((term) => {
+  const evalTerm = (term) => {
     if (term === '!cancelled()' || term === 'failure()') return true;
     if (/^needs\.[\w-]+\.result == 'success'$/.test(term)) return true;
     const match = /^(github\.event_name|changes\.(\w+)) (==|!=) '([^']+)'$/.exec(term);
     assert.ok(match, `unsupported job condition term: ${term}`);
     const value = match[2] ? resultGuard(match[2], '', outputs) : 'pull_request';
     return (value === match[4]) === (match[3] === '==');
+  };
+  return condition.slice(4, -3).trim().replace(comparableOutput, (expression, key, fallback) => {
+    assert.equal(fallback, '', `unsupported comparison fallback: ${expression}`);
+    return `changes.${key}`;
+  }).split(' && ').map((term) => {
+    if (term.startsWith('(') && term.endsWith(')')) return term.slice(1, -1).split(' || ').map(evalTerm).some(Boolean);
+    return evalTerm(term);
   }).every(Boolean);
 }
 
@@ -315,6 +319,7 @@ function resolveChangesJob(yaml, { isPr = true, classify, e2e }) {
     Object.entries({
       e2e: e2e.e2e,
       e2e_base_path: e2e.e2e_base_path ?? 'false',
+      e2e_storybook: e2e.e2e_storybook ?? 'false',
       e2e_shards: e2e.e2e_shards ?? '[1]',
       e2e_total: String(e2e.total ?? 1),
       e2e_kit: String(!isPr),
@@ -399,6 +404,29 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   assert.equal(prJobActive(jobs.get('feature-integration').condition, serverOnly.outputs), true);
   assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, serverOnly.outputs), false);
   assert.equal(prSlots(jobs, serverOnly.outputs), 9);
+
+  const storybookOnly = resolveChangesJob(workflow, {
+    classify: { code: 'true', server: 'false' },
+    e2e: { e2e: 'none', e2e_storybook: 'true' },
+  });
+  assert.equal(storybookOnly.outputs.e2e_storybook, 'true', 'the shard and the verdict must see Storybook selection');
+  assert.equal(storybookOnly.outputs.e2e_shards, '[1]');
+  assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, storybookOnly.outputs), true);
+  const shardSteps = parsed.jobs['platform-contracts-e2e-shard'].steps;
+  const aggregateEnv = parsed.jobs['platform-contracts-e2e'].env;
+  const storybookAndBase = { ...storybookOnly.outputs, e2e: 'base-path-only', e2e_base_path: 'true' };
+  for (const condition of [
+    shardSteps.find(step => step.name === 'Run contracts').if,
+    shardSteps.find(step => step.with?.name?.startsWith('platform-e2e-blob-')).if,
+    aggregateEnv.MERGE_REPORT,
+  ]) {
+    assert.equal(prJobActive(condition, storybookOnly.outputs), false, condition);
+    assert.equal(prJobActive(condition, storybookAndBase), false, condition);
+    assert.equal(prJobActive(condition, nonServerMultiE2e.outputs), true, condition);
+    assert.equal(prJobActive(condition, {}), true, condition);
+  }
+  assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookOnly.outputs), false);
+  assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookAndBase), true);
 
   // Server PR with multi-shard E2E: both suites share 2 + 2 through the published outputs.
   const bothSuites = resolveChangesJob(workflow, {

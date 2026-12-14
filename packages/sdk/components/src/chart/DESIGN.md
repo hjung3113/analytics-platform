@@ -33,7 +33,7 @@ Top N으로 묶은 기타는 차트 맨 끝에 `chart-remainder`로 표시하고
 
 [Chart §16.02 — Mark, axis and grid defaults](../../../../../docs/contract/chart/16-02-mark-axis-grid-defaults.md) · [CHART_MARKS and font resolvers](chartMarks.ts)
 
-> 글자: 차트 기본·축 라벨·축 이름 12px. 마크 안 값 라벨만 더 작다.
+차트 기본 글자는 12px이다. 축 라벨·축 이름은 `--text-caption`, 마크 안 값 라벨은 `--text-chart-mark`를 쓰며 둘 다 12px 이상이다. 작은 다중 차트에서 상태 기호 자체에만 10px을 쓴다(`MARKER_SIZE`).<a name="rule-chart-status-glyph"></a>
 
 ### Chart color roles
 

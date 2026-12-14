@@ -20,5 +20,5 @@
     }
   },
   "include": ["src", "node_modules/@ap/tsconfig/sdk-dist-env.d.ts"],
-  "exclude": ["**/*.test.*", "**/__tests__/**", "**/__fixtures__/**", "src/chart/heatmap.design.ts", "src/test-setup.ts", "src/vitest.setup.ts"]
+  "exclude": ["**/*.test.*", "**/__tests__/**", "**/__fixtures__/**", "src/chart/heatmap.design.ts", "src/table/platformDataTable.design.ts", "src/test-setup.ts", "src/vitest.setup.ts"]
 }

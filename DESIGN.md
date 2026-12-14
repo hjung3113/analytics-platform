@@ -78,7 +78,7 @@ shell structure and behavior remain owned by the platform UI contract.
 | `t-delta` | CSS | 의미 label | 비교 기준이 있는 증감 값 |
 | `t-badge`, `t-nav-group` | CSS | 역할에 맞는 토큰 | 상태 라벨·탐색 그룹 제목 |
 
-수치 열은 오른쪽으로 정렬하고 `tabular`를 적용한다. 글자 크기에 10px을 쓰지 않는다.
+수치 열은 오른쪽으로 정렬하고 `tabular`를 적용한다. 글자 크기에 10px을 쓰지 않는다. 예외는 [작은 다중 차트의 상태 기호](packages/sdk/components/src/chart/DESIGN.md#rule-chart-status-glyph)다.
 
 실제 시점은 목록에서는 로컬 절대 시각, 요약에서는 짧은 로컬 시각, 알림과 활동 피드에서는 상대 시각과 전체 시각 `title`로 표시한다. [Kernel §6.3](docs/contract/kernel/06-04-time-contract.md)의 표기 함수를 쓴다.
 

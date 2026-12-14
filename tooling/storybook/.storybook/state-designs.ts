@@ -8,6 +8,8 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
 export const STATE_DESIGN_SOURCES = {
   heatmapDesign: 'packages/sdk/components/src/chart/heatmap.design.ts',
+  tableSize: 'packages/sdk/components/src/table/tableSize.ts',
+  tableDesign: 'packages/sdk/components/src/table/platformDataTable.design.ts',
   chartMarks: 'packages/sdk/components/src/chart/chartMarks.ts',
   searchPopupDesign: 'packages/sdk/ui/src/components/shadcn/searchPopup.design.ts',
   commandPaletteDesign: 'packages/sdk/shell/src/routing/commandPalette.design.ts',
@@ -29,6 +31,8 @@ export function stateDesigns(): Plugin {
       );
       return [
         `export { heatmapSharedMeanings, heatmapStates } from ${sources.heatmapDesign};`,
+        `export { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS } from ${sources.tableSize};`,
+        `export { platformDataTableStates, tableSharedMeanings } from ${sources.tableDesign};`,
         `export { CHART_MARKS } from ${sources.chartMarks};`,
         `export { SEARCH_POPUP_MULTI_COPY, SEARCH_POPUP_SAMPLE_OPTIONS, searchPopupSharedMeanings, searchPopupStates } from ${sources.searchPopupDesign};`,
         `import { searchPopupSharedMeanings } from ${sources.searchPopupDesign};`,

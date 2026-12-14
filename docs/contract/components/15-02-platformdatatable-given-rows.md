@@ -9,7 +9,7 @@
   Withholding placeholders render up to eight bars and respect the page size. Ordinary loading keeps eight bars.
 - Export entry — 표 소유 내보내기: `PlatformDataTable`이 `export?: TableExportOptions<T>` 계약으로 직렬화·파일·토스트까지 소유한다([ADR-0008](../../adr/0008-table-owned-export-fixed-toolbar.md)). 선택 행 복사도 같은 게이트·직렬화를 쓰는 내보내기다. 아래 "표 내보내기·복사 구현 계약"
 
-Baseline (Decided — `DESIGN.md` `table-density` 토큰과 일치):
+Baseline (Decided — [Table density](../../../packages/sdk/components/src/table/DESIGN.md#table-density)와 일치):
 
 ```text
 Row height       32px (보통 크기 기준; 작게 28px, 크게 40px — Table size)
