@@ -255,6 +255,141 @@ test('keeps names and choices whose text becomes equal inside both people dialog
   await expectPersonChoicesFit(group, '멤버 검색', '선택한 멤버', 'group', testInfo);
 });
 
+test('reaches the last selected person and dialog actions using only the keyboard', async ({ page }, testInfo) => {
+  const query = 'Sample Member';
+  const directory = Array.from({ length: 18 }, (_, index) => ({
+    userId: `sample-member-${index + 1}`,
+    displayName: `${query} ${index + 1}`,
+    affiliation: 'Research and Development Studio for Applied Manufacturing '.repeat(3).trim(),
+  }));
+  const lockedGroup = {
+    group: { id: 'sample-locked', kind: 'custom', name: 'Sample Locked Group', memberCount: directory.length },
+    members: directory,
+    capabilities: { canView: true, canEditMembers: false, canRename: true, canDelete: false },
+  };
+  await signInAs(page, 'engineer');
+  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const directoryDeclaration = /const MOCK_DIRECTORY = \[[\s\S]*?\];/;
+    const savedViewsProperty = /^\s*savedViews,$/m;
+    expect(source).toMatch(directoryDeclaration);
+    expect(source).toMatch(savedViewsProperty);
+    await route.fulfill({
+      response,
+      body: source.replace(directoryDeclaration, `const MOCK_DIRECTORY = ${JSON.stringify(directory)};`)
+        // The SDK supports rename-only capability even though the default mock couples the two permissions.
+        .replace(savedViewsProperty, `    savedViews: { ...savedViews, listGroups: async () => [${JSON.stringify(lockedGroup)}] },`),
+    });
+  });
+
+  await page.goto(`/analytics/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`);
+  await expandQueryBar(page);
+  await queryEditor(page).getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByRole('menuitem', { name: /새 뷰로 저장|내 복사본으로 저장/ }).click();
+  const save = page.getByRole('dialog', { name: '뷰 저장' });
+  await save.getByRole('radio', { name: /^메뉴 뷰/ }).click();
+  await save.getByLabel('뷰 이름').fill('Sample View');
+  await save.getByRole('radio', { name: /^공유 대상 지정/ }).click();
+  await save.getByRole('button', { name: '저장', exact: true }).click();
+
+  const sharing = page.getByRole('dialog', { name: '공유 대상' });
+  await sharing.getByRole('radio', { name: '사람 지정' }).click();
+  const search = sharing.getByRole('textbox', { name: '사람 검색' });
+  expect(await tabTo(search)).toBe(true);
+  await page.keyboard.insertText(query);
+  const results = sharing.getByRole('list', { name: '검색 결과' }).getByRole('checkbox');
+  await expect(results).toHaveCount(directory.length);
+  await page.evaluate(async () => { await document.fonts.ready; });
+  for (const result of await results.all()) {
+    await page.keyboard.press('Tab');
+    await expect(result).toBeFocused();
+    await page.keyboard.press('Space');
+  }
+
+  const last = directory.at(-1)!;
+  const lastRemoveName = `${last.displayName} ${last.affiliation} 제거`;
+  const selectedPeople = sharing.getByRole('list', { name: '선택한 사람' });
+  await expect(selectedPeople.getByRole('listitem')).toHaveCount(directory.length);
+  await expectLastChipAndConfirm(selectedPeople, lastRemoveName, sharing.getByRole('button', { name: '공유 대상 저장' }));
+  await evidence(page, testInfo, 'share-many-people');
+
+  expect(await tabTo(sharing.getByRole('button', { name: '사람 목록을 그룹으로 저장' }))).toBe(true);
+  await page.keyboard.press('Enter');
+  const group = page.getByRole('dialog', { name: '새 그룹 만들기' });
+  await expect(group.getByRole('textbox', { name: '그룹 이름' })).toBeFocused();
+  await page.keyboard.insertText('Sample New Group');
+  const selectedMembers = group.getByRole('list', { name: '선택한 멤버' });
+  await expect(selectedMembers.getByRole('listitem')).toHaveCount(directory.length);
+  await expectLastChipAndConfirm(selectedMembers, lastRemoveName, group.getByRole('button', { name: '그룹 만들기', exact: true }));
+  await evidence(page, testInfo, 'group-many-people');
+  await page.keyboard.press('Escape');
+
+  expect(await tabTo(sharing.getByRole('radio', { name: '사람 지정' }))).toBe(true);
+  await page.keyboard.press('ArrowRight');
+  await sharing.getByRole('button', { name: 'Sample Locked Group 편집' }).click();
+  const lockedGroupDialog = page.getByRole('dialog', { name: '그룹 편집' });
+  const locked = lockedGroupDialog.getByRole('list', { name: '선택한 멤버' });
+  await expect(lockedGroupDialog.getByRole('textbox', { name: '그룹 이름' })).toBeFocused();
+  await expect(locked.getByRole('listitem')).toHaveCount(directory.length);
+  await expect(locked.getByRole('button')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  const listFocused = await locked.evaluate(element => element === document.activeElement);
+  expect.soft(listFocused, 'read-only members accept Tab focus').toBe(true);
+  if (listFocused) {
+    await page.keyboard.press('End');
+    await expect.poll(() => onscreenGeometry(locked.getByRole('listitem').last())).toEqual({
+      insideViewport: true, insideList: true, uncovered: true,
+    });
+  }
+});
+
+async function tabTo(target: Locator) {
+  const page = target.page();
+  const tabBudget = 300;
+  for (let step = 0; step < tabBudget; step += 1) {
+    if (await target.evaluate(element => element === document.activeElement)) return true;
+    await page.keyboard.press('Tab');
+  }
+  return false;
+}
+
+async function expectLastChipAndConfirm(selected: Locator, removeName: string, confirm: Locator) {
+  const lastRemove = selected.getByRole('button', { name: removeName, exact: true });
+  expect.soft(await onscreenGeometry(selected.getByRole('listitem').first()), 'first chip at rest').toEqual({
+    insideViewport: true, insideList: true, uncovered: true,
+  });
+  expect(await tabTo(lastRemove), `${removeName} is reachable by Tab`).toBe(true);
+  expect.soft(await onscreenGeometry(lastRemove), 'focused remove button and ring').toEqual({
+    insideViewport: true, insideList: true, uncovered: true,
+  });
+  expect.soft(await onscreenGeometry(selected.getByRole('listitem').last()), 'last selected chip').toEqual({
+    insideViewport: true, insideList: true, uncovered: true,
+  });
+  expect(await tabTo(confirm), 'confirmation is reachable by Tab after the last remove button').toBe(true);
+  expect.soft(await onscreenGeometry(confirm), 'focused confirmation').toEqual({
+    insideViewport: true, insideList: true, uncovered: true,
+  });
+}
+
+function onscreenGeometry(target: Locator) {
+  return target.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    // SDK buttons paint a 2px ring with a 2px offset when focused.
+    const ring = element.matches('button:focus-visible') ? 4 : 0;
+    const list = element.closest('ul');
+    const clip = list?.getBoundingClientRect();
+    const insideViewport = rect.top >= ring && rect.left >= ring &&
+      rect.bottom + ring <= window.innerHeight && rect.right + ring <= window.innerWidth;
+    const insideList = !list || !clip || (rect.top >= clip.top + ring && rect.left >= clip.left + ring &&
+      rect.bottom + ring <= clip.top + list.clientHeight && rect.right + ring <= clip.left + list.clientWidth);
+    const uncovered = [rect.top + rect.height / 2, rect.top + 5, rect.bottom - 5].every(y =>
+      [rect.left + rect.width / 2, rect.left + 5, rect.right - 5].every(x =>
+        element.contains(document.elementFromPoint(x, y))));
+    return { insideViewport, insideList, uncovered };
+  });
+}
+
 async function expectPersonChoicesFit(
   dialog: Locator,
   searchName: string,

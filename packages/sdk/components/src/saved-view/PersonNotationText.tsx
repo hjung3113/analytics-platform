@@ -1,5 +1,15 @@
 import { cn } from '@ap/ui';
+import type { FocusEvent } from 'react';
 import type { PersonNotation } from './people';
+
+export function revealFocusedPersonChip({ currentTarget: chip, target }: FocusEvent<HTMLLIElement>) {
+  if (!target.matches(':focus-visible')) return;
+  const list = chip.parentElement;
+  if (list && list.scrollHeight > list.clientHeight && chip.offsetHeight <= list.clientHeight) {
+    // Tab normally reveals the remove button, which can leave part of a wrapped chip hidden.
+    chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+}
 
 export function PersonNotationText({ notation, place }: { notation: PersonNotation; place: 'row' | 'chip' }) {
   const { parts: [name, remainder], suffixed } = notation;

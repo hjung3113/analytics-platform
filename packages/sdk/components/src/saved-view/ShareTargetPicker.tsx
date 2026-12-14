@@ -7,7 +7,7 @@ import { SegmentedRadio } from '../RadioGroup';
 import { GroupEditor } from './GroupEditor';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
 import { personNotations, toggleMember } from './people';
-import { PersonNotationText } from './PersonNotationText';
+import { PersonNotationText, revealFocusedPersonChip } from './PersonNotationText';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
 
 export type ShareMode = 'private' | 'people' | 'groups' | 'official';
@@ -139,13 +139,14 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
     <SegmentedRadio label={word('shareMode', lang)} value={draft.mode} options={(['private', 'people', 'groups', 'official'] as const).map(value => ({ value, label: word(value === 'private' ? 'private' : value === 'people' ? 'peopleMode' : value === 'groups' ? 'groupsMode' : 'officialMode', lang) }))} onChange={mode => setDraft(d => ({ ...d, mode }))} />
 
     {draft.mode === 'people' && <div className="grid min-w-0 grid-cols-1 gap-2">
-      <ul className="flex flex-wrap gap-1" aria-label={word('selectedPeople', lang)}>
+      {/* Keep the remove button's focus ring inside the scrollport without shifting a short list. */}
+      <ul className="-my-px flex max-h-40 flex-wrap gap-1 scrollbar-panel overflow-auto py-px" aria-label={word('selectedPeople', lang)}>
         {selected.map(notation => {
           const { member: p, text } = notation;
-          return <li key={p.userId} className="min-w-0 max-w-full"><Badge variant="secondary" className="max-w-full">
+          return <li key={p.userId} className="min-w-0 max-w-full scroll-my-px" onFocus={revealFocusedPersonChip}><Badge variant="secondary" className="max-w-full">
             <div className="flex min-w-0 items-center gap-1">
               <PersonNotationText notation={notation} place="chip" />
-              <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
+              <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
             </div>
           </Badge></li>;
         })}

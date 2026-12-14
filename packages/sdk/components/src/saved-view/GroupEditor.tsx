@@ -5,7 +5,7 @@ import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
 import { personNotations, toggleMember } from './people';
-import { PersonNotationText } from './PersonNotationText';
+import { PersonNotationText, revealFocusedPersonChip } from './PersonNotationText';
 
 export type GroupEditorProps = {
   /** Display language; defaults to Korean for existing standalone consumers. */
@@ -100,13 +100,14 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
       {!editing && !iAmMember && word('creatorRole', lang)}
     </p>
     {editing && entry.group.kind === 'org-team' && <p className="text-xs text-text-secondary">{word('orgMembersLocked', lang)}</p>}
-    <ul className="flex min-w-0 flex-wrap gap-1" aria-label={word('selectedMembers', lang)}>
+    {/* Keep the remove button's focus ring inside the scrollport without shifting a short list. */}
+    <ul className="-my-px flex max-h-40 min-w-0 flex-wrap gap-1 scrollbar-panel overflow-auto py-px" aria-label={word('selectedMembers', lang)} tabIndex={readOnlyMembers ? 0 : undefined}>
       {selected.map(notation => {
         const { member, text } = notation;
-        return <li key={member.userId} className="min-w-0 max-w-full"><Badge variant="secondary" className="max-w-full">
+        return <li key={member.userId} className="min-w-0 max-w-full scroll-my-px" onFocus={revealFocusedPersonChip}><Badge variant="secondary" className="max-w-full">
           <div className="flex min-w-0 items-center gap-1">
             <PersonNotationText notation={notation} place="chip" />
-            {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setMembers(list => toggleMember(list, member))}><X className="h-3 w-3" aria-hidden="true" /></Button>}
+            {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setMembers(list => toggleMember(list, member))}><X className="h-3 w-3" aria-hidden="true" /></Button>}
           </div>
         </Badge></li>;
       })}
