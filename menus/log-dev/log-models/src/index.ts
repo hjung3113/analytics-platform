@@ -7,6 +7,7 @@ import { Cpu, LayoutDashboard, ListChecks } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
 import { ModelHierarchySource, modelHierarchyCurrentNode, modelHierarchyIcon } from './hierarchy';
+import { endpointNamed } from './endpoints';
 import { lifecycleMessages } from './messages';
 
 const EmptySearchAction = lazy(() => import('./pages/MissingModelRegistration').then(module => ({ default: module.MissingModelRegistration })));
@@ -29,7 +30,7 @@ export const manifests: MenuEntry[] = [
     path: '/log/models', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['register', 'q', 'stage', 'validation', 'vendorId', 'processId', 'modelId', 'active', 'page', 'sort'],
     linkTargets: { optional: ['log-knowledge-catalog'] },
-    navTree: { label: { ko: '모델 계층', en: 'Model hierarchy' }, mode: 'tree', Source: ModelHierarchySource, EmptySearchAction, levelIcon: modelHierarchyIcon, currentNodeId: modelHierarchyCurrentNode },
+    navTree: { label: { ko: '모델 계층', en: 'Model hierarchy' }, mode: 'tree', Source: ModelHierarchySource, refreshOn: [endpointNamed('hierarchy').id], EmptySearchAction, levelIcon: modelHierarchyIcon, currentNodeId: modelHierarchyCurrentNode },
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {

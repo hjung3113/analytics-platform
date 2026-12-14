@@ -8,6 +8,26 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { createSyntheticHierarchySource, stubHierarchyGeometry } from '@ap/components/testing';
 import { AppShell } from '../AppShell';
 import { useHostPlatform } from '@ap/kernel/host';
+const subscriptions = vi.hoisted(() => ({ opened: vi.fn(), closed: vi.fn(), received: vi.fn() }));
+vi.mock('@ap/kernel/host', async importOriginal => {
+  const host = await importOriginal<typeof import('@ap/kernel/host')>();
+  const { useCallback } = await import('react');
+  return {
+    ...host,
+    useHierarchyRefreshSubscription() {
+      const subscribe = host.useHierarchyRefreshSubscription();
+      return useCallback<ReturnType<typeof host.useHierarchyRefreshSubscription>>(listener => {
+        subscriptions.opened();
+        const unsubscribe = subscribe(event => {
+          subscriptions.received(event);
+          listener(event);
+        });
+        return () => { subscriptions.closed(); unsubscribe(); };
+      }, [subscribe]);
+    },
+  };
+});
+
 function RouteControl() { const { navigate, linkTo } = useHostPlatform(); return <button onClick={() => navigate(linkTo('fixture-plain'))}>Other group</button>; }
 const SourceContext = createContext<HierarchySource | null>(null);
 const mounted = vi.fn();
@@ -83,4 +103,68 @@ it('restores hidden page keys on a navHidden child and keeps its parent menu cur
   expect(current.getAttribute('aria-current')).toBe('location');
   expect(screen.getByRole('link', { name: 'fixture-home' }).getAttribute('aria-current')).toBe('page');
   expect(group.contains(document.activeElement)).toBe(false);
+});
+
+it('subscribes only while the declaring hierarchy is presented and allowed', async () => {
+  subscriptions.opened.mockClear();
+  subscriptions.closed.mockClear();
+  const view = mount();
+  await screen.findByRole('link', { name: 'Item 1' });
+  expect(subscriptions.opened).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: '사이드바 접기' }));
+  expect(subscriptions.closed).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(screen.getByRole('navigation', { name: '시스템 레일' })).getByRole('button', { name: '공간 · 예정' }));
+  await screen.findByRole('link', { name: 'Item 1' });
+  expect(subscriptions.opened).toHaveBeenCalledTimes(2);
+  view.updateSession(testSession([]));
+  expect(subscriptions.closed).toHaveBeenCalledTimes(2);
+  expect(subscriptions.opened).toHaveBeenCalledTimes(2);
+});
+
+it('refreshes a local drill breadcrumb from its confirmed parent page', async () => {
+  let now = 100_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  let branchLabel = 'Old branch label';
+  const branch = { id: 'branch', kind: 'group', hasChildren: true };
+  mount({
+    listChildren: async ({ parentId }) => ({ nodes: parentId === null
+      ? [{ ...branch, label: branchLabel }]
+      : [{ id: 'child', label: 'Child row', kind: 'leaf', hasChildren: false, target: { menuId: 'fixture-home' } }] }),
+    resolveAncestors: async () => [],
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Old branch label 펼치기' }));
+  await screen.findByRole('link', { name: 'Child row' });
+  branchLabel = 'New branch label';
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  visibility.mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  now += 30_000;
+  visibility.mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(screen.getByText('Old branch label')).toBeVisible();
+  expect(await screen.findByText('New branch label')).toBeVisible();
+  expect(screen.queryByText('Old branch label')).toBeNull();
+  expect(await screen.findByRole('link', { name: 'Child row' })).toBeVisible();
+});
+
+it.each(['focus first', 'visibility first'])('focus and visibility together publish one eligible return (%s)', async order => {
+  let visibility: DocumentVisibilityState = 'visible';
+  let now = 100_000;
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  subscriptions.received.mockClear();
+  const source = targetSource();
+  const list = vi.spyOn(source, 'listChildren');
+  mount(source);
+  await screen.findByRole('link', { name: 'Item 1' });
+  visibility = 'hidden';
+  fireEvent(document, new Event('visibilitychange'));
+  now += 30_000;
+  visibility = 'visible';
+  const focus = () => fireEvent(window, new Event('focus'));
+  const reveal = () => fireEvent(document, new Event('visibilitychange'));
+  if (order === 'focus first') { focus(); reveal(); }
+  else { reveal(); focus(); }
+  expect(subscriptions.received.mock.calls).toEqual([[{ reason: 'tab-return' }]]);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 });

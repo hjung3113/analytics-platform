@@ -1,3 +1,5 @@
+import { onlineManager } from '@tanstack/react-query';
+import { createHierarchyRefresh } from './hierarchy-refresh';
 import { createWriteAttempts } from './write-attempts';
 import { stripDetailExpansion } from '../links/detail-expansion';
 import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -209,16 +211,31 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     preferences.start();
     return () => preferences.stop();
   }, [preferences]);
+  const [hierarchyRefresh] = useState(createHierarchyRefresh);
+  const wasHidden = useRef(false);
   const preferenceState = usePreferenceState(preferences);
   // Another tab of the account may have changed a list since this tab's snapshot (#2033): coming back to the tab re-reads the server once,
   // so the next change applies on top of the fresh value. The controller skips the read while any edit of this account is pending or in flight.
   useEffect(() => {
-    if (!preferences) return;
-    const onVisible = () => { if (document.visibilityState === 'visible') preferences.refresh(); };
+    if (document.visibilityState === 'hidden') wasHidden.current = true;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') {
+        wasHidden.current = true;
+        return;
+      }
+      if (wasHidden.current) {
+        wasHidden.current = false;
+        hierarchyRefresh.publish({ reason: 'tab-return' });
+      }
+      preferences?.refresh();
+    };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onVisible);
     return () => { document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible); };
-  }, [preferences]);
+  }, [hierarchyRefresh, preferences]);
+  useEffect(() => onlineManager.subscribe(online => {
+    if (online) hierarchyRefresh.publish({ reason: 'reconnect' });
+  }), [hierarchyRefresh]);
   const [localFavorites, setFavorites] = useState<string[]>(() => serverPreferences ? [] : readPreference(`platform:favorites:${userId}`, decodeFavorites, []));
   const [localRecent, setRecent] = useState<Recent[]>(() => serverPreferences ? [] : readPreference(`platform:recent:${userId}`, decodeRecent, []));
   const [localLastScope, setLastScope] = useState<string | null>(() => serverPreferences ? null : readPreference(`platform:lastScope:${userId}`, decodeScopeId, null));
@@ -478,9 +495,9 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
-    internal: { sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, screenSessionGeneration, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
+    internal: { sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, hierarchyRefresh, screenSessionGeneration, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
   }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, searchPeople, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
-    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, screenSessionGeneration, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations]);
+    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, hierarchyRefresh, screenSessionGeneration, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>

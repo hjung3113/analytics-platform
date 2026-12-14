@@ -1,5 +1,5 @@
 import { expect, test } from './origin-guard';
-import { evidence, settledBox, signInAs } from './support';
+import { evidence, forceEndpointOutcome, settledBox, signInAs } from './support';
 
 const PROJECT = '14470000-0000-4000-8000-000000000101';
 const ROUND = '14470000-0000-4000-8000-000000000201';
@@ -29,6 +29,50 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     expect(new URL(page.url()).searchParams.get('node')).toBe(modelNode);
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-current', 'location');
     await evidence(page, testInfo, 'model-hierarchy-project');
+  });
+
+  test('tab return keeps the hierarchy and favorites position before the reply', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    await page.clock.install();
+    await page.goto('/log-dev/log-models');
+    const sidebar = page.getByRole('complementary').filter({ has: page.getByRole('group', { name: '모델 계층' }) });
+    const hierarchy = sidebar.getByRole('group', { name: '모델 계층' });
+    const rows = hierarchy.getByRole('tree');
+    const vendor = hierarchy.getByRole('link', { name: '한빛설비', exact: true });
+    const process = hierarchy.getByRole('link', { name: '식각', exact: true });
+    await hierarchy.getByRole('button', { name: '한빛설비 펼치기' }).click();
+    await expect(process).toBeVisible();
+    await page.getByRole('main').getByRole('button', { name: '화면을 즐겨찾기에 추가', exact: true }).click();
+    const favorites = sidebar.getByRole('region', { name: '즐겨찾기', exact: true }).getByRole('link');
+    const recent = sidebar.getByRole('region', { name: '최근 방문', exact: true }).getByRole('link').first();
+    await Promise.all([vendor, process, favorites, recent].map(row => expect(row).toBeVisible()));
+    const before = await Promise.all([vendor, process, favorites, recent].map(settledBox));
+    const names = () => hierarchy.getByRole('treeitem').evaluateAll(rows => rows.map(row => row.getAttribute('aria-label')));
+    const beforeNames = await names();
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(now + 100);
+    await page.clock.setSystemTime(now + 31_000);
+    await page.evaluate(() => {
+      for (const state of ['hidden', 'visible']) {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }
+      window.dispatchEvent(new Event('focus'));
+    });
+    // Let React commit the return while the mock reply timer is still held.
+    await page.clock.runFor(32);
+    await expect(rows).toHaveAttribute('aria-busy', 'true');
+    expect(await names()).toEqual(beforeNames);
+    expect(await Promise.all([vendor, process, favorites, recent].map(row => row.boundingBox()))).toEqual(before);
+    await evidence(page, testInfo, 'hierarchy-retained-pending');
+    await page.clock.resume();
+    await expect(rows).not.toHaveAttribute('aria-busy', 'true');
+
+    // The mock control publishes a server revision. Change the scenario after the return position check.
+    await forceEndpointOutcome(page, 'logLifecycle.hierarchy', 'forbidden');
+    await expect(hierarchy.getByText('이 Scope에 접근 권한이 없습니다')).toBeVisible();
+    await expect(hierarchy.getByRole('treeitem')).toHaveCount(0);
+    await evidence(page, testInfo, 'hierarchy-refusal-settled');
   });
 
   test('fresh filter deep link restores the current process and vendor ancestor', async ({ page }, testInfo) => {

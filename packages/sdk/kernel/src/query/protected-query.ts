@@ -1,4 +1,5 @@
 import { serializeGlobal, type ApiResponse } from '@ap/contracts';
+import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { useActivationRead } from './activation-read';
@@ -32,25 +33,28 @@ export function useProtectedPlatformQuery<T>(
   options: PlatformQueryOptions = {},
 ): QueryState<T> {
   const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0 } = options;
-  const { global } = useHostPlatform();
+  const { global, route } = useHostPlatform();
   const { gen } = useQueryEngine();
   const identityHash = jsonHash([gen, identity === 'session' ? null : serializeGlobal(global), pageInputs]);
 
-  const read = useActivationRead<ApiResponse<T>>({
+  const requestRoute = screenReadRoute(route);
+  const read = useActivationRead({
     identityHash,
     enabled,
     refreshEpoch,
-    run,
-    onError: errorEnvelope,
+    run: async (signal): Promise<{ response: ApiResponse<T>; requestRoute: string | null }> => ({ response: await run(signal), requestRoute }),
+    onError: error => ({ response: errorEnvelope(error), requestRoute }),
   });
 
-  const status = read.cancelled || read.answer !== null ? 'done' : 'loading';
+  const refusalPending = useScreenRefusalPending(read.answer?.response ?? null, read.activation, undefined, read.answer?.requestRoute);
+  const answer = refusalPending ? null : read.answer;
+  const status = read.cancelled || answer !== null ? 'done' : 'loading';
 
   return {
     status,
-    response: read.answer,
+    response: answer?.response ?? null,
     missing: [],
-    completedAt: read.completedAt,
+    completedAt: refusalPending ? null : read.completedAt,
     refetch: read.restart,
     cancel: read.cancel,
     cancelled: read.cancelled || undefined,

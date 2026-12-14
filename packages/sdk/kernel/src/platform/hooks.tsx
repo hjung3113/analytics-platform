@@ -30,6 +30,13 @@ export function useWriteAttemptContext() {
   return { store: app.pub.writeAttempts, gen: app.internal.queryEngine.gen, isCurrent: app.pub.isCurrentGeneration, lent };
 }
 
+/** Provider generation for host state that can retain screen data. */
+export function useScreenSessionGeneration(): string {
+  const app = useContext(AppContext);
+  if (!app) throw new Error('Screen session outside PlatformProvider');
+  return app.internal.screenSessionGeneration;
+}
+
 /**
  * Identifies the active validated Scope check (`number` once valid, `null` while validating, absent or failed).
  * Matches `useMenuQuery`'s Scope validation identity so menus retaining state across query changes never restore a prior Scope check.

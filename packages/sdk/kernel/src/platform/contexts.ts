@@ -1,4 +1,5 @@
 import { createContext } from 'react';
+import type { createHierarchyRefresh } from './hierarchy-refresh';
 import type { PaletteSession } from '../context/paletteFocus';
 import type { PageFocus, createPageNavigation } from '../context/pageNavigation';
 import type { PortCache } from '../scope/selection-port-cache';
@@ -39,6 +40,7 @@ export type AppInternal = {
   selectionPortCache: PortCache;
   /** The Kernel's own query client and session generation (ADR-0086); never on `HostPlatform`. */
   queryEngine: QueryEngine;
+  hierarchyRefresh: ReturnType<typeof createHierarchyRefresh>;
   screenSessionGeneration: string;
   currentRevision: () => number;
   enters: (menu: MenuEntry) => boolean;

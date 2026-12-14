@@ -6,6 +6,7 @@ import { bindQueryRecovery } from './recovery-evidence';
 import { narrowedGlobal } from './condition-preset';
 import { LentPanelQueryContext } from './lent-panel-context';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
+import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
 import { useScopeValidationId } from '../platform/hooks';
 import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectContext, type ApiResponse, type AssessmentKind, type AuditEvent, type CustomGroupTarget, type EndpointSpec, type EntityAuditPage, type EntityRef, type MenuQueryContext, type SavedViewListItem, serializeGlobal, isAnswered } from '@ap/contracts';
 import { customGroupItemId, customGroupReadState, expandCustomGroups } from '../saved-view/expand-custom-groups';
@@ -68,9 +69,11 @@ export type PlatformQueryOptions = {
  */
 export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiResponse<T>>, options: PlatformQueryOptions = {}): QueryState<T> {
   const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0 } = options;
-  const { global } = useHostPlatform();
+  const { global, route } = useHostPlatform();
   const instance = useId();
-  return useQueryLifecycle(['platform', instance, identity === 'session' ? null : serializeGlobal(global), pageInputs], async signal => ({ response: await run(signal) }), enabled, refreshEpoch, null);
+  const requestRoute = screenReadRoute(route);
+  return useQueryLifecycle(['platform', instance, identity === 'session' ? null : serializeGlobal(global), pageInputs],
+    async signal => ({ response: await run(signal), requestRoute }), enabled, refreshEpoch, null, undefined, { screen: {} });
 }
 
 /** A rejected read is transient only when the producer supplies an explicit platform error name. */
@@ -125,7 +128,7 @@ function useDropOnIdle(client: QueryClient, openKey: QueryKey, hash: string, isI
  * lets an enabled hook keep its last accepted `ok`/`empty` result as `refreshing` while a key that differs only in page inputs
  * loads; the kept result keeps its own `completedAt`, and any reply of the new key (also an error) replaces it.
  */
-function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number }): QueryState<T> {
+function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number; screen?: { endpointMenuId?: string } }): QueryState<T> {
   const { client, gen } = useQueryEngine();
   const isIdle = idle !== null;
   const [kind, ...rest] = parts;
@@ -172,7 +175,6 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   else if (!live && accepted && (isIdle || reopened || options?.requestReady === false)) setAccepted(null);
   const same = !isIdle && !reopened && options?.requestReady !== false && accepted?.key === hash && accepted.answer.request > auditBoundary ? accepted : null;
   const kept = !live && !same && !reopened && keepScope && active && accepted && accepted.scope === scopeHash && isAnswered(accepted.answer.response.outcome) ? accepted : null;
-  const shown = live ?? same ?? kept;
 
   const [lastSuccess, setLastSuccess] = useState<Accepted<T> | null>(null);
   const prior = ready && !reopened && lastSuccess && lastSuccess.answer.request > auditBoundary && (keepScope ? lastSuccess.scope === scopeHash : lastSuccess.key === hash) ? lastSuccess : null;
@@ -194,6 +196,9 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   // A read may predate reopening the gate or changing the epoch. Let it settle before starting one fresh read.
   const needsFreshAnswer = active && answer !== undefined && answer.request <= Math.max(discardThrough, epoch.after) && query.fetchStatus === 'idle';
   const waitingForEpoch = epochChanged || (answer !== undefined && answer.request <= epoch.after);
+  const acceptedScreenAnswer = options?.screen && active && !waitingForEpoch && query.fetchStatus === 'idle' && !live?.answer.notSent ? live?.answer ?? null : null;
+  const refusalPending = useScreenRefusalPending(acceptedScreenAnswer?.response ?? null, acceptedScreenAnswer, options?.screen?.endpointMenuId, acceptedScreenAnswer?.requestRoute);
+  const shown = refusalPending ? null : live ?? same ?? kept;
   useEffect(() => {
     if (needsFreshAnswer) void engineRefetch({ cancelRefetch: false });
   }, [needsFreshAnswer, engineRefetch]);
@@ -478,7 +483,7 @@ export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>,
   const identity = [spec.id, projected, lent?.instanceId ?? null,
     spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null] as const;
   const parts = ['menu', ...identity, params] as const;
-  return useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, options?.keepPrevious ? identity : undefined, { params, requestReady: ready }) as MenuQueryState<P, T>;
+  return useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, options?.keepPrevious ? identity : undefined, { params, requestReady: ready, screen: { endpointMenuId: spec.menuId } }) as MenuQueryState<P, T>;
 }
 
 export type MenuFetch<P, T> = {

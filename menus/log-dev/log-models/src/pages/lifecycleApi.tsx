@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { OutcomeView, useOutcomeLabel } from '@ap/components';
-import { useActorLabels, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePeopleNames, usePlatform, usePlatformQuery } from '@ap/kernel';
+import { useActorLabels, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePeopleNames, usePlatform, usePlatformQuery, useScreenReadRetry } from '@ap/kernel';
 import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type ApiResponse, type EndpointSpec, type Text } from '@ap/contracts';
 import { vfText, type Action, type LifecycleApi, type Params } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actionNamed, endpointNamed, endpoints, roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint } from '../endpoints';
@@ -52,10 +52,11 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
   const response = (gated && (!enabled || !ready || query.status === 'refreshing') ? null : query.response) as ApiResponse<T> | null;
   const answered = response ? isAnswered(response.outcome) : false;
   const retry = gated ? retryOwn : query.refetch;
+  const retryFromNotice = useScreenReadRetry(retry, enabled && (gated ? ready : query.status !== 'idle'));
   // The Round header and VF panel also surface answered empty outcomes at their read sites.
   const emptyText = route?.menu.id === 'log-model-round' ? ROUND_EMPTY_TEXT[name]?.[lang] : undefined;
   const notice = response && (!answered || (emptyText && response.outcome === 'empty'))
-    ? <OutcomeView response={response} onRetry={retry} emptyText={emptyText} compact>{() => null}</OutcomeView> : undefined;
+    ? <OutcomeView response={response} onRetry={retryFromNotice} emptyText={emptyText} compact>{() => null}</OutcomeView> : undefined;
   return { response, refreshing: enabled && ready && (workspace ? !response : query.status === 'refreshing'), status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: response?.data ?? null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, notice, noticeLabel: notice && response ? <OutcomeName response={response} /> : undefined, retry };
 }
 function useAction(name: string): Action {

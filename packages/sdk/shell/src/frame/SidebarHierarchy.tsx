@@ -1,8 +1,8 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef } from 'react';
 import type { HierarchySource } from '@ap/contracts';
 import { useHierarchyNavState } from '@ap/components';
-import { useI18n, type MenuEntry, type PlatformMenuEntry } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useEndpointRefreshEpoch, useI18n, type MenuEntry, type PlatformMenuEntry } from '@ap/kernel';
+import { hierarchyOwner, hierarchyReadOnline, useHierarchyRefreshSubscription, useHostPlatform, useScreenSessionGeneration } from '@ap/kernel/host';
 import { cn } from '@ap/ui';
 import { ShellBoundary } from './ShellBoundary';
 
@@ -12,19 +12,31 @@ export const SIDEBAR_GROUP_TITLE = 'mx-2 mb-1 t-nav-group text-text-muted';
 
 /** Called only with a visible declaring menu. Refuse access before mounting its Source component. */
 export function SidebarHierarchy({ menu }: { menu: MenuEntry }) {
-  const { canOpen, session, revision } = useHostPlatform();
+  const { canOpen } = useHostPlatform();
+  const generation = useScreenSessionGeneration();
   if (!menu.navTree || !canOpen(menu.id)) return null;
   const Source = menu.navTree.Source;
   const declaration = menu.navTree;
   // Menu code: a throwing Source shows a retry line in this menu's section only, never breaking the sidebar or the screen (#1876).
-  return <ShellBoundary><Source key={JSON.stringify([menu.id, session.user.id, revision])}>{source => <HierarchySection menu={menu} declaration={declaration} source={source} />}</Source></ShellBoundary>;
+  return <ShellBoundary><Source key={JSON.stringify([menu.id, generation])}>{source => <HierarchySection menu={menu} declaration={declaration} source={source} />}</Source></ShellBoundary>;
 }
 
 function HierarchySection({ menu, declaration, source }: { menu: MenuEntry; declaration: NonNullable<PlatformMenuEntry['navTree']>; source: HierarchySource }) {
-  const { route, pageParam } = useHostPlatform();
+  const { route, pageParam, registry } = useHostPlatform();
   const { tx } = useI18n();
-  const state = useHierarchyNavState(menu.id);
-  const ownsRoute = route?.menu.id === menu.id || (route?.menu.navHidden && route.menu.parent === menu.id);
+  const state = useHierarchyNavState(menu.id, { canRead: hierarchyReadOnline });
+  const subscribe = useHierarchyRefreshSubscription();
+  useLayoutEffect(() => subscribe(event => {
+    if ('menuId' in event && event.menuId !== menu.id) return;
+    state.refresh(event.reason === 'tab-return' ? 'tab-return' : event.reason === 'screen-refusal' ? 'refusal' : 'retain');
+  }), [subscribe, state, menu.id]);
+  const epoch = useEndpointRefreshEpoch(declaration.refreshOn ?? []);
+  const watched = useRef({ state, epoch });
+  useLayoutEffect(() => {
+    if (watched.current.state === state && watched.current.epoch !== epoch) state.refresh('retain');
+    watched.current = { state, epoch };
+  }, [state, epoch]);
+  const ownsRoute = route && hierarchyOwner(registry, route.menu) === menu;
   const currentNodeId = ownsRoute && route ? declaration.currentNodeId?.({ menuId: route.menu.id, params: route.params, page: pageParam }) ?? null : null;
   const label = tx(declaration.label);
   const EmptySearchAction = declaration.EmptySearchAction;

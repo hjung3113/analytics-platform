@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineAction, defineEndpoint, emptyGlobal, groupId, spaceId, type ActionResponse, type ApiResponse, type MenuQuery, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { PlatformProvider, useHostPlatform, useQueryEngine, useScopeValidationId } from '../../platform/platform';
+import { useHierarchyRefreshSubscription, useScreenReadRetry } from '../../platform/hierarchy-refresh';
 import { createRegistry } from '../../registry/registry';
 import { memoryStorage, testAdapter, testSession, testSpace } from '../../testing';
 import { LentPanelQueryContext } from '../lent-panel-context';
@@ -116,6 +117,7 @@ function mount(answer: Answer, {
     ...(menuAction ? { menuAction } : {}),
   });
   let latest!: List;
+  let retryFromControl!: () => void;
   let transition!: ReturnType<typeof useTransition>[1];
   let platform!: ReturnType<typeof useHostPlatform>;
   let queryClient!: ReturnType<typeof useQueryEngine>['client'];
@@ -134,9 +136,11 @@ function mount(answer: Answer, {
         ...(cursor.other === undefined ? {} : { otherCursor: cursor.other }),
       }),
     });
+    const manualRetry = useScreenReadRetry(list.retry);
     useLayoutEffect(() => {
       if (name === 'one') {
         latest = list;
+        retryFromControl = manualRetry;
         transition = startTransition;
         platform = host;
         queryClient = client;
@@ -185,6 +189,7 @@ function mount(answer: Answer, {
     }),
     transition: (action: () => void) => act(async () => transition(action)),
     next: () => act(() => latest.next('list', 'c2')),
+    manualRetry: () => act(() => retryFromControl()),
     bump: (id = inputs.spec.id) => act(() => platform.refreshEpochs.bump([id])),
     watch: (...ids: string[]) => changeInputs({ watch: ids }),
   };
@@ -535,4 +540,39 @@ describe('protected cursor list requests', () => {
     expect(screen.getByTestId('two').textContent).toBe('other answer');
     expect(f.sent()).toEqual([first, first]);
   });
+});
+
+
+it('publishes only the accepted cursor refusal and the explicit cursor retry', async () => {
+  const treeRegistry = createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: registry.menus.map(menu => menu.module !== undefined ? menu : {
+      ...menu, navTree: { label, Source: () => null },
+    }),
+  });
+  const refresh = vi.fn();
+  function Subscribe() {
+    const subscribe = useHierarchyRefreshSubscription();
+    useLayoutEffect(() => subscribe(refresh), [subscribe]);
+    return null;
+  }
+  const f = mount((_request, call) => call === 3 ? forbidden : ok('visible', 'c2'),
+    { selectedRegistry: treeRegistry, writeProbe: <Subscribe /> });
+  await screen.findByText('visible');
+  act(() => f.list().retry());
+  await waitFor(() => expect(f.sent()).toHaveLength(2));
+  await screen.findByText('visible');
+  expect(refresh).not.toHaveBeenCalled();
+  f.next();
+  await screen.findByText('denied');
+  expect(refresh.mock.calls).toEqual([[{ reason: 'screen-refusal', menuId: 'home' }]]);
+  f.show('b');
+  f.bump();
+  expect(f.sent()).toHaveLength(3);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  f.manualRetry();
+  expect(refresh.mock.calls.at(-1)).toEqual([{ reason: 'screen-refresh', menuId: 'home' }]);
+  await screen.findByText('visible');
+  expect(f.sent()).toHaveLength(4);
+  expect(refresh).toHaveBeenCalledTimes(2);
 });
