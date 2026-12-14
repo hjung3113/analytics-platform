@@ -103,6 +103,16 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+/** Waits until the reporter reply composer and its lazily loaded editor (`LazyEditor`) are mounted. */
+async function waitForReplyEditor(container: HTMLElement = document.body) {
+  const composer = await within(container).findByTestId('reporter-reply-composer', {}, LAZY_MOUNT_WAIT);
+  await waitFor(() => {
+    expect(document.querySelector('[data-surface] > [role="status"]')).toBeNull();
+    expect(within(composer).getAllByRole('textbox').length).toBeGreaterThanOrEqual(1);
+  }, LAZY_MOUNT_WAIT);
+  return composer;
+}
+
 describe('VOC without a feature API (mock preview) — V1', () => {
   it.each([
     ['/voc?v=1', 'VOC'],
@@ -364,7 +374,7 @@ describe('VOC through the feature bridge', () => {
     await user.click(screen.getByText('로그인이 안 됩니다'));
     const pane = await screen.findByRole('region', { name: 'VOC 상세' });
     expect(await within(pane).findByText('아침마다 로그인이 실패합니다.', {}, LAZY_MOUNT_WAIT)).toBeTruthy();
-    expect(await within(pane).findByTestId('reporter-reply-composer')).toBeTruthy();
+    expect(await waitForReplyEditor(pane)).toBeTruthy();
     expect(calls.map(call => call.path)).toContain(`/api/features/vocs/${ID_A}`);
   });
 
@@ -444,7 +454,7 @@ describe('VOC through the feature bridge', () => {
     vocFetch();
     mountAt(session().adapter, url);
     expect(await screen.findByText('아침마다 로그인이 실패합니다.', {}, LAZY_MOUNT_WAIT)).toBeTruthy();
-    expect(await screen.findByTestId('reporter-reply-composer')).toBeTruthy();
+    expect(await waitForReplyEditor()).toBeTruthy();
     expect(screen.queryByTestId('public-voc-detail')).toBeNull();
     // V6: the operator envelope behind this own VOC reaches neither route's screen.
     await screen.findByText('재현했습니다. 곧 고치겠습니다.');
@@ -468,7 +478,7 @@ describe('VOC through the feature bridge', () => {
     await screen.findByLabelText('VOC 상세 불러오는 중', {}, LAZY_MOUNT_WAIT);
     expect(reporterCalls(calls, ID_A).filter(call => !call.path.startsWith(`${PUBLIC_PREFIX}/`))).toEqual([]);
     release();
-    expect(await screen.findByTestId('reporter-reply-composer', {}, LAZY_MOUNT_WAIT)).toBeTruthy();
+    expect(await waitForReplyEditor()).toBeTruthy();
     cleanup();
     featureQueryClient.clear();
 
