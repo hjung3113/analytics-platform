@@ -25,6 +25,8 @@ export type PlatformMenuEntry = MenuMeta & {
     label: Text;
     Source: ComponentType<{ children: (source: HierarchySource) => ReactNode }>;
     mode?: 'drill' | 'tree';
+    /** Endpoint IDs whose declared write invalidation also refreshes this hierarchy. */
+    refreshOn?: readonly string[];
     /** A menu-owned action shown after an answered empty search. */
     EmptySearchAction?: ComponentType;
     levelIcon?: (kind: string) => ComponentType<{ className?: string }> | undefined;

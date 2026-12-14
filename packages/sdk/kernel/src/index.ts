@@ -18,6 +18,7 @@ export { customGroupItemId, customGroupMembers, customGroupReadState, expandCust
 export type { ExpandCustomGroupsInput, ExpandCustomGroupsResult } from './saved-view/expand-custom-groups';
 export type { DiagnoseCode, DiagnoseContext, DiagnoseReason, Migration, SavedViewDiagnosis } from './saved-view';
 export { useMenuAction, type MenuActionState } from './query/action';
+export { useScreenReadRetry } from './platform/hierarchy-refresh';
 export { useEndpointRefreshEpoch, useEntityAudit, useEntityQuery, useMenuFetch, useMenuQuery, usePlatformQuery, type AuditMore, type AuditMoreError, type AuditMoreLast, type AuditMoreStatus, type MenuFetch, type MenuQueryOptions, type MenuQueryState, type PlatformQueryOptions, type QueryState, type QueryStatus, type RequestState } from './query/query';
 export { useProtectedPlatformQuery } from './query/protected-query';
 export { useProtectedCursorList, type ProtectedCursorList, type ProtectedCursorListOptions } from './query/cursor-paging';

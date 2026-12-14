@@ -1,5 +1,6 @@
-import { useContext, useId, useState } from 'react';
+import { useContext, useId, useMemo, useState } from 'react';
 import { isAnswered, type ApiResponse, type EndpointSpec } from '@ap/contracts';
+import { useAcceptedScreenRefusal } from '../platform/hierarchy-refresh';
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { LentPanelQueryContext } from './lent-panel-context';
@@ -160,6 +161,12 @@ export function useProtectedCursorList<S extends string, P, T>(
   const result = denial && query.requestReady
     ? { status: 'denied', response: denial } as const
     : classifyProtectedCursorRead(query, { ready: query.requestReady, paged, notice, empty, invalidCursorMessage });
+  // A latched denial is one accepted answer, including across filter, watch and gate changes.
+  const denialAcceptance = useMemo(() => ({ denial }), [denial]);
+  const failed = result.status === 'error' ? result.response : null;
+  const errorAcceptance = useMemo(() => ({ failed, step, watchRevision }), [failed, step, watchRevision]);
+  useAcceptedScreenRefusal(result.status === 'denied' ? denial : failed,
+    result.status === 'denied' ? denialAcceptance : errorAcceptance, spec.menuId);
   let updated = state;
   if (result.status === 'denied') updated = stepCursorPaging(state, { type: 'denied', response: result.response, step });
   if (result.status === 'cursorInvalid') updated = stepCursorPaging(state, { type: 'cursorInvalid', step });

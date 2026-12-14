@@ -3,7 +3,7 @@ import type { ApiResponse, EntityAuditPage } from '@ap/contracts';
 import type { CursorMore, CursorMoreError } from '../audit/cursor-pages';
 import { jsonHash } from '../json-hash';
 
-export type ReadResult<T> = { response: ApiResponse<T>; notSent?: true };
+export type ReadResult<T> = { response: ApiResponse<T>; notSent?: true; requestRoute?: string | null };
 export type QueryAnswer<T> = ReadResult<T> & { request: number };
 
 type AuditRead =

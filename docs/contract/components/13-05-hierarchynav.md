@@ -1,6 +1,12 @@
 ### HierarchyNav
 
-Decided ([ADR-0118](../../adr/0118-dynamic-hierarchy-navigation-sdk-piece.md)). `@ap/components`의 `HierarchyNav`는 메뉴가 준 `HierarchySource`를 지연 로딩·가상화하는 동적 사이드바 조각이다. `menuId`, `label`, `source`, 선택 `mode`(기본 `drill`), `currentNodeId`, `levelIcon`, `pageSize`, `state`, `onNavigate`, `emptySearchAction`을 받는다. `useHierarchyNavState(menuId)`가 만든 `HierarchyNavState`를 셸이 보유해 펼친 구역과 접힌 팝오버가 같은 페이지·조상·검색·확장 상태를 읽는다. 키는 메뉴 ID + 사용자 ID + Kernel revision이며 세대가 바뀐 렌더에서 이전 노드는 숨긴다. 저장소·URL에 이 탐색 상태를 쓰지 않는다. 페이지 규칙은 페이지 조건 트리와 같다: 한 커서 체인에서 노드 id는 유일하고(사이드바는 페이지 사이 중복 id를 걸러 내고, 값을 모으는 페이지 조건 트리는 오류로 본다), 요청한 `limit`을 넘는 응답·반복되거나 순환하는 커서·바뀐 `totalCount`·마지막 페이지가 총개수와 다른 목록은 «끝»이 아니라 `error`다.
+Decided ([ADR-0118](../../adr/0118-dynamic-hierarchy-navigation-sdk-piece.md)). `@ap/components`의 `HierarchyNav`는 메뉴가 준 `HierarchySource`를 지연 로딩·가상화하는 동적 사이드바 조각이다. `menuId`, `label`, `source`, 선택 `mode`(기본 `drill`), `currentNodeId`, `levelIcon`, `pageSize`, `state`, `onNavigate`, `emptySearchAction`을 받는다. `useHierarchyNavState(menuId)`가 만든 `HierarchyNavState`를 셸이 보유해 펼친 구역과 접힌 팝오버가 같은 페이지·조상·검색·확장 상태를 읽는다. 키는 메뉴 ID + Provider의 화면 세션 세대 + 적용 Scope이며 이 신원이 바뀐 렌더에서 이전 노드를 숨긴다. 저장소·URL에 이 탐색 상태를 쓰지 않는다. 페이지 규칙은 페이지 조건 트리와 같다: 한 커서 체인에서 노드 id는 유일하고(사이드바는 페이지 사이 중복 id를 걸러 내고, 값을 모으는 페이지 조건 트리는 오류로 본다), 요청한 `limit`을 넘는 응답·반복되거나 순환하는 커서·바뀐 `totalCount`·마지막 페이지가 총개수와 다른 목록은 «끝»이 아니라 `error`다.
+
+권한이 있고 열려 있는 사이드바 계층은 [Kernel의 갱신 신호](../kernel/05-00-menu-extension-contract.md#5-menu-extension-contract)와 선언된 조회 세대를 구독한다. 닫거나 권한을 잃으면 구독을 해제하고 진행 중인 조회를 중단한다. 다시 열면 현재 신원과 조건으로 조회한다. 오프라인에서 시작한 조회는 연결 복구까지 기다린 뒤 한 번 보낸다.
+
+관련 쓰기와 화면의 명시적 다시 읽기는 최근에 표시를 허용한 이름을 새 응답이 오기까지 유지한다. 탭 복귀·연결 복구·소유 화면 조회 거부는 즉시 이전 이름을 가린다. 가린 이름을 뒤이은 갱신이 되살리지 않는다. 새 갱신은 진행 중인 조회를 취소하고 늦은 응답을 버린다. 이름을 가린 재확인이 진행 중이면 같은 계층의 화면 거부는 그 재확인에 합친다. 계층 자체의 거부는 해당 조회의 종결 응답이다.
+
+갱신은 필요한 루트·분기·검색 페이지와 조상 조회를 처음부터 다시 읽어 커서 체인을 새로 시작한다. 검색어와 새 응답으로 확인된 펼침을 유지한다. 사라진 노드와 현재 위치 표시는 제거한다. 페이지 조건·정렬·검색·이동과 무관한 쓰기는 기존 계층을 갱신하지 않는다.
 
 `HierarchySource`가 조회 실패를 `HierarchyFailure(kind, message, response)`로 전달하면 `HierarchyNav`는 해당 조회 위치에 §19 상태를 표시한다. 접근 권한이 거부된 페이지의 이전 노드는 가리며, 거부·과대 응답에는 같은 요청의 재시도 버튼을 두지 않는다. 깊은 링크의 조상 응답에 같은 요청의 재시도가 없으면 검색 결과를 우선 표시한다. 검색어만 지우면 복원 안내로 돌아오고, 결과를 펼치면 현재 노드가 바뀔 때까지 펼친 분기를 탐색할 수 있다. 응답을 생략하면 기존 계층 탐색 상태와 재시도 동작을 유지한다.
 

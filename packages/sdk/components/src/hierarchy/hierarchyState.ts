@@ -1,11 +1,15 @@
 import { checkHierarchyPageShape, mergeHierarchyChain } from './pagePolicy';
 import { isHierarchyFailure, type ApiResponse, type HierarchyFailure, type HierarchyNode, type HierarchyPage, type HierarchySource } from '@ap/contracts';
+import { hierarchyReadOnline } from '@ap/kernel/host';
 import { itemAt } from '../itemAt';
 
 type Failure = HierarchyFailure['kind'];
-export type Load<T> = { status: 'loading' | 'ready' | Failure; value?: T; response?: ApiResponse<unknown> | undefined };
+export type Load<T> = { status: 'loading' | 'ready' | Failure; value?: T; stale?: true; response?: ApiResponse<unknown> | undefined };
 export type HierarchySnapshot = {
   source?: HierarchySource;
+  refresh?: 'retain' | 'withhold' | undefined;
+  checkPath?: true | undefined;
+  hidePath?: true | undefined;
   pages: Readonly<Record<string, Load<HierarchyPage>>>;
   ancestors: Readonly<Record<string, Load<HierarchyNode[]>>>;
   routeId: string | null | undefined;
@@ -30,15 +34,49 @@ export class HierarchyNavState {
   private requests = new Map<string, AbortController>();
   /** Cursors already sent per page chain (checked by `pagePolicy`); reset when a chain restarts. */
   private cursors = new Map<string, Set<string>>();
+  private previousPageNodes = new Map<string, Set<string>>();
   private source: HierarchySource | undefined;
   bindSource(source: HierarchySource) {
     if (this.source === source) return;
     this.source = source;
-    for (const controller of this.requests.values()) controller.abort();
-    this.requests.clear(); this.cursors.clear();
-    this.update({ source, pages: {}, ancestors: dict({}), routeId: undefined, localBranchRouteId: undefined, locatedId: undefined, path: [], expanded: new Set(), query: '', readyQuery: '' });
+    this.abortReads();
+    this.previousPageNodes.clear();
+    this.update({ source, refresh: undefined, checkPath: undefined, hidePath: undefined, pages: {}, ancestors: dict({}), routeId: undefined, localBranchRouteId: undefined, locatedId: undefined, path: [], expanded: new Set(), query: '', readyQuery: '' });
   }
   constructor(readonly identity: string) {}
+  private abortReads() {
+    for (const controller of this.requests.values()) controller.abort();
+    this.requests.clear();
+    this.cursors.clear();
+  }
+  refresh(reason: 'retain' | 'withhold' | 'refusal') {
+    const { refresh, pages, ancestors } = this.snapshot;
+    if (reason === 'refusal' && refresh === 'withhold') return;
+    const keep = reason === 'retain' && refresh !== 'withhold';
+    for (const [key, load] of Object.entries(pages)) {
+      if (!key.startsWith('["children",') || !load.value) continue;
+      const ids = this.previousPageNodes.get(key) ?? new Set<string>();
+      for (const node of load.value.nodes) {
+        if (this.snapshot.expanded.has(node.id)) ids.add(node.id);
+      }
+      if (ids.size) this.previousPageNodes.set(key, ids);
+    }
+    this.abortReads();
+    const markStale = <T>(loads: Readonly<Record<string, Load<T>>>) =>
+      Object.fromEntries(Object.entries(loads).flatMap(([key, load]) => load.value === undefined
+        ? [] : [[key, { status: 'loading', value: load.value, stale: true } as const]]));
+    this.update({
+      refresh: keep ? 'retain' : 'withhold',
+      checkPath: this.snapshot.path.length > 0 ? true : undefined,
+      hidePath: !keep && this.snapshot.path.length > 0 ? true : this.snapshot.hidePath,
+      pages: keep ? markStale(pages) : {}, ancestors: dict(keep ? markStale(ancestors) : {}),
+      locatedId: undefined,
+      ...(!keep && this.snapshot.routeId != null ? { routeId: undefined } : {}),
+    });
+  }
+  finishRefresh() {
+    if (this.snapshot.refresh && this.requests.size === 0 && hierarchyReadOnline()) this.update({ refresh: undefined });
+  }
   read = () => this.snapshot;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   update(patch: Partial<HierarchySnapshot>) { this.snapshot = { ...this.snapshot, ...patch }; this.listeners.forEach(listener => listener()); }
@@ -48,7 +86,10 @@ export class HierarchyNavState {
     if (this.requests.has(key)) return;
     const controller = new AbortController();
     this.requests.set(key, controller);
-    void Promise.resolve().then(() => run(controller.signal)).then(value => {
+    void Promise.resolve().then(() => {
+      controller.signal.throwIfAborted();
+      return run(controller.signal);
+    }).then(value => {
       if (!controller.signal.aborted && this.requests.get(key) === controller) { this.requests.delete(key); apply(value); }
     }, error => {
       // An unrelated adapter AbortError is an ordinary failure. Only our signal supersedes this request.
@@ -61,12 +102,12 @@ export class HierarchyNavState {
   }
   loadPage(source: HierarchySource, key: string, parentId: string | null, query: string | null, limit: number, more = false) {
     const old = this.snapshot.pages[key];
-    if (this.requests.has(key) || (!more && old !== undefined)) return;
+    if (!hierarchyReadOnline() || this.requests.has(key) || (more ? old?.status !== 'ready' : old !== undefined && !old.stale)) return;
     const cursor = more ? old?.value?.nextCursor : undefined;
     if (more && cursor === undefined) return;
     if (!more) this.cursors.set(key, new Set());
     if (!this.cursors.has(key)) this.cursors.set(key, new Set());
-    this.page(key, { status: 'loading', value: old?.value });
+    this.page(key, { status: 'loading', value: old?.value, ...(old?.stale && { stale: true }) });
     const size = hierarchyLimit(limit);
     this.request(key, async signal => {
       let result: HierarchyPage;
@@ -78,11 +119,20 @@ export class HierarchyNavState {
       }
       checkHierarchyPageShape(result, { limit: size, cursor });
       return mergeHierarchyChain({ previous: more ? old?.value : undefined, result, cursor, seen: this.cursors.get(key) ?? new Set(), dedupe: true });
-    }, value => this.page(key, { status: 'ready', value }), (kind, response) => this.page(key, { status: kind, response, value: response?.outcome === 'forbidden' ? undefined : old?.value }));
+    }, value => {
+      const previous = this.previousPageNodes.get(key);
+      if (previous && value.nextCursor === undefined) {
+        this.previousPageNodes.delete(key);
+        const current = new Set(value.nodes.filter(node => node.hasChildren).map(node => node.id));
+        const expanded = new Set([...this.snapshot.expanded].filter(id => !previous.has(id) || current.has(id)));
+        this.update({ expanded, pages: { ...this.snapshot.pages, [key]: { status: 'ready', value } } });
+      } else this.page(key, { status: 'ready', value });
+    }, (kind, response) => this.page(key, { status: kind, response, value: more && kind === 'error' && response?.outcome !== 'forbidden' ? old?.value : undefined }));
   }
   loadAncestors(source: HierarchySource, id: string) {
-    if (this.snapshot.ancestors[id] !== undefined || this.requests.has(ancestorKey(id))) return;
-    this.ancestors(id, { status: 'loading' });
+    const old = this.snapshot.ancestors[id];
+    if (!hierarchyReadOnline() || this.requests.has(ancestorKey(id)) || (old !== undefined && !old.stale)) return;
+    this.ancestors(id, { status: 'loading', value: old?.value });
     this.request(ancestorKey(id), signal => source.resolveAncestors(id, signal), value => this.ancestors(id, { status: 'ready', value }), (kind, response) => this.ancestors(id, { status: kind, response }));
   }
   retryPage(key: string) { const pages = { ...this.snapshot.pages }; delete pages[key]; this.update({ pages }); }
@@ -98,7 +148,8 @@ export class HierarchyNavState {
         if (this.snapshot.ancestors[id]?.status === 'loading') this.retryAncestors(id);
       } else if (this.snapshot.pages[key]?.status === 'loading') {
         const old = this.snapshot.pages[key].value;
-        if (old) this.page(key, { status: 'ready', value: old }); else this.retryPage(key);
+        if (old) this.page(key, this.snapshot.refresh ? { status: 'loading', value: old, stale: true } : { status: 'ready', value: old });
+        else this.retryPage(key);
       }
     }
   }
