@@ -562,6 +562,72 @@ test('every setup-node step reads .nvmrc', () => {
   }
 });
 
+test('every @types/node declaration matches the .nvmrc major version', () => {
+  const nvmrc = readFileSync(new URL('../../.nvmrc', import.meta.url), 'utf8').trim();
+  const nvmrcMajor = /^v?(\d+)(?:\.\d+(?:\.\d+)?)?$/.exec(nvmrc)?.[1];
+  assert.ok(nvmrcMajor, `.nvmrc must declare a Node version, got ${JSON.stringify(nvmrc)}`);
+
+  const matchesMajor = (spec) => {
+    if (typeof spec !== 'string') return false;
+    const trimmed = spec.trim();
+    const simple = /^[\^~]?(\d+)(?:\.(?:\d+|x|\*)){0,2}(?:-[\w.+-]+)?$/.exec(trimmed);
+    if (simple) return simple[1] === nvmrcMajor;
+    const nextMajor = String(Number(nvmrcMajor) + 1);
+    return new RegExp(`^>=\\s*${nvmrcMajor}(?:\\.\\d+){0,2}\\s+<\\s*${nextMajor}(?:\\.0){0,2}$`).test(trimmed);
+  };
+
+  const depFields = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+  const manifests = execFileSync('git', ['ls-files', '-z', '--', 'package.json', '**/package.json'], { cwd: root, encoding: 'utf8' })
+    .split('\0').filter(Boolean);
+  assert.ok(manifests.length > 0, 'tracked package.json inventory must be nonempty');
+
+  let declarations = 0;
+  const offending = [];
+
+  for (const file of manifests) {
+    const pkg = JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
+    for (const field of depFields) {
+      const deps = pkg[field];
+      if (deps && typeof deps === 'object' && Object.hasOwn(deps, '@types/node')) {
+        declarations++;
+        if (!matchesMajor(deps['@types/node'])) {
+          offending.push(`${file} (${field}): ${JSON.stringify(deps['@types/node'])}`);
+        }
+      }
+    }
+    const pkgOverrides = pkg.pnpm?.overrides;
+    if (pkgOverrides && typeof pkgOverrides === 'object') {
+      for (const [key, value] of Object.entries(pkgOverrides)) {
+        if (key === '@types/node' || key.endsWith('>@types/node')) {
+          declarations++;
+          if (!matchesMajor(value)) {
+            offending.push(`${file} (pnpm.overrides.${key}): ${JSON.stringify(value)}`);
+          }
+        }
+      }
+    }
+  }
+
+  const workspace = parse(readFileSync(new URL('../../pnpm-workspace.yaml', import.meta.url), 'utf8'));
+  if (workspace?.overrides && typeof workspace.overrides === 'object') {
+    for (const [key, value] of Object.entries(workspace.overrides)) {
+      if (key === '@types/node' || key.endsWith('>@types/node')) {
+        declarations++;
+        if (!matchesMajor(value)) {
+          offending.push(`pnpm-workspace.yaml (overrides.${key}): ${JSON.stringify(value)}`);
+        }
+      }
+    }
+  }
+
+  assert.ok(declarations > 0, 'expected at least one @types/node declaration in tracked package.json files or pnpm-workspace.yaml overrides');
+  assert.deepEqual(
+    offending,
+    [],
+    `@types/node must match .nvmrc major ${nvmrcMajor} (${nvmrc}):\n${offending.join('\n')}`,
+  );
+});
+
 // #1951: typecheck is its own job beside Platform static, and the required aggregate fails when it does.
 test('typecheck runs in its own job, not in Platform static', () => {
   const staticJob = workflow.split('  platform-static:\n')[1].split('  platform-typecheck:\n')[0];
