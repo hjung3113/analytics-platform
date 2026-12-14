@@ -1,7 +1,7 @@
 import { detailFocusFallback, pageFallbackTarget } from '../state/pageFocus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { SearchX } from 'lucide-react';
-import { Fragment, useContext, useEffect, useId, useInsertionEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useId, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
@@ -12,7 +12,10 @@ import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
-import { DetailPartsContext, DrawerRegions, type DetailDrawerRegions } from './DetailRegions';
+import { DetailPartsContext, DrawerRegions, usePageHold, type DetailDrawerRegions } from './DetailRegions';
+import { HeldScrollContext, ScrollOwner } from '../heldScroll';
+import { HeldRegionGeometry } from './HeldRegionGeometry';
+import { LoadingSkeletonLines } from '../state/LoadingSkeletonLines';
 
 export type { DetailDrawerRegions } from './DetailRegions';
 
@@ -69,6 +72,20 @@ function canHoldFocus(element: HTMLElement | null): element is HTMLElement {
 
 /** §13: URL-controlled detail content rendered into the shell-owned docked slot. */
 export function DetailDrawer(props: DetailDrawerProps) {
+  const parent = useContext(HeldScrollContext);
+  return parent ? <DrawerAdmission {...props} /> : <AdmittedDrawer {...props} concealed={false} />;
+}
+
+function DrawerAdmission(props: DetailDrawerProps) {
+  const concealed = usePageHold();
+  const [admitted, setAdmitted] = useState(false);
+  useLayoutEffect(() => {
+    if (!concealed) setAdmitted(true);
+  }, [concealed]);
+  return admitted || !concealed ? <AdmittedDrawer {...props} concealed={concealed} /> : null;
+}
+
+function AdmittedDrawer({ concealed, ...props }: DetailDrawerProps & { concealed: boolean }) {
   const { onClose } = props;
   const paneId = useHostPlatformOptional()?.paneId ?? undefined;
   const closeLatest = useRef(onClose);
@@ -100,8 +117,9 @@ export function DetailDrawer(props: DetailDrawerProps) {
   useCloseOnPaneChange(onClose);
   // A drawer whose owning surface is covered stays mounted in the hidden host; its own transient UI is dismissed, as a docked detail owns its visibility.
   const paused = useSurfacePaused();
+  // A drawer rendered from a hidden reading region conceals its header and body behind a visual-only stand-in while keeping its subtree mounted.
   // The portal keeps the React context of where it is rendered; the loading-part registry of an outer detail stops here (its own regions provide one).
-  return host ? createPortal(<DetailPartsContext.Provider value={null}><TransientOverlayScope active={!paused} detached><OutcomeScope><DetailContent {...props} host={host} superseded={superseded} opener={opener} /></OutcomeScope></TransientOverlayScope></DetailPartsContext.Provider>, host) : null;
+  return host ? createPortal(<DetailPartsContext.Provider value={null}><TransientOverlayScope active={!paused && !concealed} keepModals={concealed && !paused} detached={!concealed || paused}><OutcomeScope><DetailContent {...props} concealed={concealed} host={host} superseded={superseded} opener={opener} /></OutcomeScope></TransientOverlayScope></DetailPartsContext.Provider>, host) : null;
 }
 
 /**
@@ -123,12 +141,19 @@ function useCloseOnPaneChange(onClose: () => void) {
   }, [identity]);
 }
 
-function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, title, titleLines = 1, fullPageHref, copyPage, missing, subtitle, headerActions, context, footer, tabs = [], onClose, tab, onTabChange, onTabRecover, returnFocusRef, returnFocus, isInList, listFocusRef, onListLeave = onClose, opener: firstOpener }: DetailDrawerProps & { host: HTMLElement; superseded: MutableRefObject<boolean>; opener: MutableRefObject<HTMLElement | null | undefined> }) {
+function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id: recordId, title, titleLines = 1, fullPageHref, copyPage, missing, subtitle, headerActions, context, footer, tabs = [], onClose, tab, onTabChange, onTabRecover, returnFocusRef, returnFocus, isInList, listFocusRef, onListLeave = onClose, opener: firstOpener }: DetailDrawerProps & { concealed: boolean; host: HTMLElement; superseded: MutableRefObject<boolean>; opener: MutableRefObject<HTMLElement | null | undefined> }) {
   const { lang, t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const onKeyDown = useDetailPanelEscape(onClose);
   const close = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const parent = useContext(HeldScrollContext);
+  const owner = useMemo(
+    () => parent && new ScrollOwner(panel, parent, 'region', identity), [parent, identity],
+  );
+  useEffect(() => { owner?.connect(); }, [owner]);
+  const concealedRef = useRef(concealed);
+  useInsertionEffect(() => { concealedRef.current = concealed; });
   // #353: whether focus lives inside the panel. Unmount blur has no relatedTarget, so it must not
   // clear this; only a real move to an outside element or an outside pointerdown does (06 §13, §26).
   const focusInside = useRef(false);
@@ -152,7 +177,7 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
   const paneId = platform?.paneId ?? null;
   const paneLabel = platform?.paneLabel ?? null;
   useEffect(() => {
-    if (isInList !== false || missing || pausedNow || superseded.current || autoClosed.current) return;
+    if (isInList !== false || missing || pausedNow || concealed || superseded.current || autoClosed.current) return;
     autoClosed.current = true;
     const previousFocus = document.activeElement;
     onListLeave();
@@ -165,7 +190,7 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
         target?.focus({ preventScroll: true });
       }
     }, 0);
-  }, [isInList, listClosedMessage, listFocusRef, missing, onListLeave, pausedNow, platform, superseded]);
+  }, [isInList, listClosedMessage, listFocusRef, missing, onListLeave, pausedNow, concealed, platform, superseded]);
   // StrictMode replay and prop changes keep the same decision for this body lifetime.
   const receivedHandover = useRef<'unchecked' | 'received' | 'none'>('unchecked');
   const removed = useRef(false);
@@ -194,14 +219,14 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
       fallback?.focus({ preventScroll: true });
     };
     const closeButton = close.current;
-    if (receivedHandover.current === 'unchecked' && closeButton && !paused.current) {
+    if (receivedHandover.current === 'unchecked' && closeButton && !paused.current && !concealedRef.current) {
       // The slot accepts this claim only for the registrant exposed by a real unregister.
       const claimEvent = new CustomEvent('platform:detail-claim-focus-return', { detail: closeButton, cancelable: true });
       receivedHandover.current = host.dispatchEvent(claimEvent) ? 'none' : 'received';
     }
     // Arrival with focus= leaves the title focused (§26). Same-screen open still moves here.
-    const claim = receivedHandover.current !== 'received' && (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current;
-    const ownsFocusReturn = () => !superseded.current && !paused.current;
+    const claim = receivedHandover.current !== 'received' && (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current && !concealedRef.current;
+    const ownsFocusReturn = () => !superseded.current && !paused.current && !concealedRef.current;
     // A child such as FormSurface can focus its first field while attaching its ref.
     if (claim && closeButton && !panel.current?.contains(document.activeElement)) focusInitialClose(closeButton);
     return () => {
@@ -258,7 +283,7 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
     // change — no [tab] effect runs on that later commit. Watch the panel subtree for its lifetime
     // instead; the callback only checks the #353 condition (06 §13, §26).
     const restore = () => {
-      if (!focusInside.current || document.activeElement !== document.body) return;
+      if (concealedRef.current || !focusInside.current || document.activeElement !== document.body) return;
       // #3991: the outgoing control named where the browser is taking focus (Tab, Shift+Tab, a click) and that
       // destination can still hold it, so a child dropped on blur (an inline tooltip, the control itself as an editor
       // closing) is no loss to recover from; acting here would cancel the move and loop Tab. A destination that
@@ -294,7 +319,7 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
   const onlyTab = !missing && tabs.length === 1 && !invalidTab ? itemAt(tabs, 0) : undefined;
   const displayId = recordId === undefined ? undefined : shortId(recordId);
   const fullId = displayId !== recordId ? recordId : undefined;
-  return <div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={`${id}-t`} aria-description={fullId}
+  return <HeldScrollContext.Provider value={owner}><div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={concealed ? undefined : `${id}-t`} aria-label={concealed ? t('loading') : undefined} aria-description={concealed ? undefined : fullId} aria-busy={concealed || undefined}
     onFocus={() => { focusInside.current = true; movingTo.current = null; }}
     onPointerDownCapture={() => { focusInside.current = true; movingTo.current = null; }}
     onBlur={e => {
@@ -304,35 +329,41 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
     }}
     onKeyDown={onKeyDown}
     className={cn('flex h-full min-h-0 w-full flex-col bg-surface-detail group/detail-drawer', !pausedNow && 'detail-drawer-enter', tabs.some(tb => tb.regions !== undefined) && '@container/detail-panel')}>
-    {!missing && paneLabel && <p data-detail-pane-label className="truncate px-5 pt-2 text-xs text-text-muted">{paneLabel}</p>}
-    <DetailPanelHeader id={displayId} idTitle={fullId} title={missing ? undefined : heading} titleLines={titleLines} headingId={`${id}-t`}
-      onClose={onClose} closeRef={close} closeLabel={m('drawerCloseDetails')} showExpand={!missing}
+    {owner && <HeldRegionGeometry key={`${typeof identity}:${identity}`} owner={owner} holding={concealed} paused={pausedNow} />}
+    {!missing && !concealed && paneLabel && <p data-detail-pane-label className="truncate px-5 pt-2 text-xs text-text-muted">{paneLabel}</p>}
+    <DetailPanelHeader id={concealed ? undefined : displayId} idTitle={concealed ? undefined : fullId} title={missing || concealed ? undefined : heading} titleLines={titleLines} headingId={`${id}-t`}
+      onClose={onClose} closeRef={close} closeLabel={m('drawerCloseDetails')} showExpand={!missing && !concealed}
       expandLabel={t('detailExpand')} collapseLabel={t('detailCollapse')}
-      extras={!missing && <>{copyAction}{headerActions}</>}
-      metadata={!missing && subtitle && <div className="truncate text-xs text-text-muted">{subtitle}</div>} />
-    {missing ? <div className="px-5 py-3 break-keep">
+      extras={!missing && <>{!concealed && copyAction}{parent === null || headerActions == null ? headerActions : (
+        <div hidden={concealed || undefined} inert={concealed || undefined} className="contents">{headerActions}</div>
+      )}</>}
+      metadata={!missing && !concealed && subtitle && <div className="truncate text-xs text-text-muted">{subtitle}</div>} />
+    {concealed && <div aria-hidden="true" data-detail-reading-stand-in className="min-h-0 flex-1 space-y-2 px-5 py-3">
+      <LoadingSkeletonLines rows={3} />
+    </div>}
+    {missing ? <div hidden={concealed || undefined} inert={concealed || undefined} className="px-5 py-3 break-keep">
       <StateMessage compact icon={<SearchX className="size-4" aria-hidden />} title={m('drawerMissingItem')}
         action={<Button type="button" size="sm" variant="secondary" onClick={onClose}>{m('drawerClearSelection')}</Button>} />
     </div> : <>
-    {context && <div className="border-b border-border-subtle bg-surface-sunken px-5 py-2 text-xs text-text-secondary">{context}</div>}
-    <OutcomeBanners />
+    {context && <div hidden={concealed || undefined} inert={concealed || undefined} className="border-b border-border-subtle bg-surface-sunken px-5 py-2 text-xs text-text-secondary">{context}</div>}
+    {!concealed && <OutcomeBanners />}
     {/* One tab draws no tab row (06 §13, #886 UX-8); the content stays a focusable, named scroll region like a tabpanel. */}
-    <Fragment key={identity}>
+    <Fragment key={parent === null ? identity : `${typeof identity}:${identity}`}>
     {tabs.length > 0 && (invalidTab && tab !== undefined
-      ? <div role="alert" className="grid gap-2 px-5 py-3"><p>{invalidValueSentence(lang, 'value', COMPONENTS_MESSAGES.drawerDetailTabField, tab)}</p><RecoverButton onRecover={onTabRecover ?? (() => onTabChange?.(itemAt(tabs, 0).id))} label={m('drawerClearTabValue')} /></div>
+      ? <div role="alert" hidden={concealed || undefined} inert={concealed || undefined} className="grid gap-2 px-5 py-3"><p>{invalidValueSentence(lang, 'value', COMPONENTS_MESSAGES.drawerDetailTabField, tab)}</p><RecoverButton onRecover={onTabRecover ?? (() => onTabChange?.(itemAt(tabs, 0).id))} label={m('drawerClearTabValue')} /></div>
       : onlyTab !== undefined
-      ? onlyTab.regions !== undefined ? <DrawerRegions regions={onlyTab.regions} /> : <div role="region" tabIndex={0} aria-labelledby={`${id}-t`} className="min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0"><DetailPanelReadingColumn>{onlyTab.content}</DetailPanelReadingColumn></div>
-      : <Tabs value={tab} defaultValue={tab ? undefined : itemAt(tabs, 0).id} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col">
+      ? onlyTab.regions !== undefined ? <DrawerRegions regions={onlyTab.regions} concealed={concealed} /> : <div role="region" tabIndex={0} aria-labelledby={`${id}-t`} hidden={concealed || undefined} inert={concealed || undefined} className="min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0"><DetailPanelReadingColumn>{onlyTab.content}</DetailPanelReadingColumn></div>
+      : <Tabs value={tab} defaultValue={tab ? undefined : itemAt(tabs, 0).id} onValueChange={onTabChange} hidden={concealed || undefined} inert={concealed || undefined} className="flex min-h-0 flex-1 flex-col">
         <TabsList aria-label={m('drawerDetailTabs')} className="mx-5 mt-3 w-auto">
           {tabs.map(tb => <TabsTrigger key={tb.id} value={tb.id}>{tb.label}</TabsTrigger>)}
         </TabsList>
         {tabs.map(tb => (
           // eslint-disable-next-line shadcn/no-restyle -- the aside clips overflow, so the focus ring must sit inside the panel (#914 A1)
-          <TabsContent key={tb.id} value={tb.id} className={tb.regions !== undefined ? 'flex min-h-0 flex-1 flex-col overflow-hidden focus-visible:ring-inset focus-visible:ring-offset-0' : 'min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:ring-inset focus-visible:ring-offset-0'}>{tb.regions !== undefined ? <DrawerRegions regions={tb.regions} /> : <DetailPanelReadingColumn>{tb.content}</DetailPanelReadingColumn>}</TabsContent>
+          <TabsContent key={tb.id} value={tb.id} className={tb.regions !== undefined ? 'flex min-h-0 flex-1 flex-col overflow-hidden focus-visible:ring-inset focus-visible:ring-offset-0' : 'min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:ring-inset focus-visible:ring-offset-0'}>{tb.regions !== undefined ? <DrawerRegions regions={tb.regions} concealed={concealed} /> : <DetailPanelReadingColumn>{tb.content}</DetailPanelReadingColumn>}</TabsContent>
         ))}
       </Tabs>)}
     </Fragment>
-    {footer !== undefined && <DetailPanelReadingColumn asChild><div className="shrink-0 border-t border-border-subtle px-5 py-3 group-has-[[data-detail-main-scroll]]/detail-drawer:max-w-none">{footer}</div></DetailPanelReadingColumn>}
+    {footer !== undefined && <DetailPanelReadingColumn asChild><div hidden={concealed || undefined} inert={concealed || undefined} className="shrink-0 border-t border-border-subtle px-5 py-3 group-has-[[data-detail-main-scroll]]/detail-drawer:max-w-none">{footer}</div></DetailPanelReadingColumn>}
     </>}
-    </div>;
+    </div></HeldScrollContext.Provider>;
 }

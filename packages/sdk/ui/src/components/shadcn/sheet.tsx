@@ -7,7 +7,7 @@ import { cn } from '../../utils/cn.js';
 import { SCRIM_MOTION, SHEET_CONTENT_MOTION } from '../../utils/motion.js';
 import { isToastTarget } from '../../utils/toast-target.js';
 
-export const Sheet: React.FC<SheetPrimitive.DialogProps> = withScopedOverlay(SheetPrimitive.Root);
+export const Sheet: React.FC<SheetPrimitive.DialogProps> = withScopedOverlay(SheetPrimitive.Root, 'modal');
 export const SheetTrigger = SheetPrimitive.Trigger;
 export const SheetClose = SheetPrimitive.Close;
 export const SheetPortal = SheetPrimitive.Portal;
@@ -50,8 +50,8 @@ export const SheetContent = React.forwardRef<
     { side = 'right', className, children, closeLabel = '닫기', onInteractOutside, ...props },
     ref,
   ) => {
-    const visible = useOverlayVisible();
-    const onCloseAutoFocus = useScopedAutofocus(props.onCloseAutoFocus);
+    const visible = useOverlayVisible('modal');
+    const onCloseAutoFocus = useScopedAutofocus(props.onCloseAutoFocus, 'modal');
     return visible ? (
     <SheetPortal>
       <SheetOverlay />

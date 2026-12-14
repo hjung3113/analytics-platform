@@ -1,10 +1,11 @@
+import { useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
 import * as React from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from '../../utils/cn.js';
 import { POPPER_CONTENT_MOTION } from '../../utils/motion.js';
 
 export const TooltipProvider = TooltipPrimitive.Provider;
-export const Tooltip = TooltipPrimitive.Root;
+export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
 export const TooltipTrigger = TooltipPrimitive.Trigger;
 
 interface TooltipContentProps
@@ -18,6 +19,8 @@ export const TooltipContent = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Content>,
   TooltipContentProps
 >(({ className, size = 'default', sideOffset = 4, portal = false, collisionPadding = 8, ...props }, ref) => {
+  const visible = useOverlayVisible('tooltip');
+  if (!visible) return null;
   const content = (
   <TooltipPrimitive.Content
     ref={ref}
@@ -58,6 +61,10 @@ export interface FocusTooltipProps {
  */
 export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, describedBy }: FocusTooltipProps) {
   const [open, setOpen] = React.useState(false);
+  const visible = useOverlayVisible('tooltip');
+  React.useLayoutEffect(() => {
+    if (!visible) setOpen(false);
+  }, [visible]);
   return <TooltipProvider delayDuration={0}>
     <Tooltip open={open} disableHoverableContent>
       <TooltipTrigger asChild title={title} aria-describedby={describedBy}

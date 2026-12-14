@@ -117,6 +117,58 @@ function visibleBand(container: HTMLElement | null, chrome: number, bottomInset 
   return { top: scrollportTop + chrome, bottom: scrollportTop + (container?.clientHeight ?? window.innerHeight) - bottomInset };
 }
 
+/** Inset a held stand-in past any outer clipping edge, leaving sticky positioning and scroll offsets with the browser. */
+export function useHeldStandInPosition(ref: RefObject<HTMLElement | null>, holding: boolean) {
+  useLayoutEffect(() => {
+    const standIn = ref.current;
+    if (!holding || !standIn) return;
+    const clippers: HTMLElement[] = [];
+    let stickyPort: HTMLElement | null = null;
+    for (let node = standIn.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      const overflow = getComputedStyle(node).overflowY;
+      if (!overflow || overflow === 'visible') continue;
+      clippers.push(node);
+      if (overflow !== 'clip') stickyPort ??= node;
+    }
+
+    const page = standIn.closest<HTMLElement>('[data-platform-page]');
+    const pagePort = page && scrollContainerOf(page);
+    const property = '--held-stand-in-top';
+    let frame: number | null = null;
+    let previous = -1;
+    const update = () => {
+      frame = null;
+      const chrome = stickyChromeHeight(page);
+      const visibleTop = Math.max(
+        visibleBand(null, pagePort === null ? chrome : 0).top,
+        ...clippers.map(port => visibleBand(port, port === pagePort ? chrome : 0).top),
+      );
+      const top = Math.max(0, visibleTop - visibleBand(stickyPort, 0).top);
+      if (top === previous) return;
+      previous = top;
+      standIn.style.setProperty(property, `${top}px`);
+    };
+    const schedule = () => { frame ??= requestAnimationFrame(update); };
+    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    for (const port of clippers) {
+      port.addEventListener('scroll', schedule, { passive: true });
+      sizes?.observe(port);
+    }
+    stickyChromeOf(page).forEach(chrome => sizes?.observe(chrome));
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    update();
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      sizes?.disconnect();
+      clippers.forEach(port => port.removeEventListener('scroll', schedule));
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      standIn.style.removeProperty(property);
+    };
+  }, [ref, holding]);
+}
+
 /** The scroll change that shows `rect` within `band` with the least movement (`nearest`); 0 when it shows already or spans the band. */
 function nearestRevealDelta(rect: Pick<DOMRect, 'top' | 'bottom'>, band: { top: number; bottom: number }): number {
   if (band.top >= band.bottom) return 0;
@@ -229,10 +281,17 @@ export type FollowEnd = { reason: 'reached' | 'gaveWay' | 'expired' | 'input' | 
  * the follow goes on as the room grows. `onEnd` runs once when the follow ends by itself, with the reason (`FollowEnd`); never after the
  * returned stop.
  */
-export function followScrollOffset(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', waitWhile, keepInView, onEnd }: {
-  until: FollowLimit; takeOverFrom?: 'start' | 'frame'; waitWhile?: () => boolean; keepInView?: () => HTMLElement | null;
+type ScrollFollowOptions = {
+  until: FollowLimit; takeOverFrom?: 'start' | 'frame' | 'owner'; canWrite?: () => boolean; waitWhile?: () => boolean; keepInView?: () => HTMLElement | null;
   onEnd?: (end: FollowEnd) => void;
-}): () => void {
+};
+
+export function followScrollOffset(element: HTMLElement, offset: number, options: ScrollFollowOptions): () => void {
+  return startScrollFollow(element, offset, options).stop;
+}
+
+/** A composed restore can leave and re-enter layout without spending its follow window while hidden. */
+export function startScrollFollow(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', canWrite, waitWhile, keepInView, onEnd }: ScrollFollowOptions) {
   let frame = 0;
   let done = false;
   let listening = false;
@@ -240,7 +299,9 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   let elapsed = 0;
   let previous: number | null = null;
   let waitedOut = false;
-  const waitDeadline = performance.now() + MAX_WAIT_MS;
+  let waitDeadline = performance.now() + MAX_WAIT_MS;
+  let pausedAt: number | null = null;
+  let hiddenSince: number | null = null;
   const stop = () => {
     done = true;
     if (frame) cancelAnimationFrame(frame);
@@ -281,7 +342,17 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   const step = (now: number) => {
     frame = 0;
     if (!element.isConnected) return end('detached');
-    if (!listening) listen();
+    if (canWrite?.() === false) {
+      hiddenSince ??= previous ?? now;
+      frame = requestAnimationFrame(step);
+      return;
+    }
+    if (hiddenSince !== null) {
+      waitDeadline += now - hiddenSince;
+      hiddenSince = null;
+      previous = null;
+    }
+    if (!listening && takeOverFrom !== 'owner') listen();
     // Reached only when the place held through a whole frame since the last write: a write that reaches it now is followed for one more
     // frame, which sees a layout change or a late focus after it.
     const heldThrough = holds();
@@ -298,11 +369,28 @@ export function followScrollOffset(element: HTMLElement, offset: number, { until
   write();
   if (takeOverFrom === 'start') listen();
   frame = requestAnimationFrame(step);
-  return stop;
+  return {
+    stop,
+    pause() {
+      if (done || pausedAt !== null) return;
+      pausedAt = hiddenSince ?? performance.now();
+      hiddenSince = null;
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    },
+    resume() {
+      if (done || pausedAt === null) return;
+      waitDeadline += performance.now() - pausedAt;
+      pausedAt = null;
+      previous = null;
+      write();
+      frame = requestAnimationFrame(step);
+    },
+  };
 }
 
 /** How many animation frames a scroll restore keeps trying while the page is still shorter than the saved offset. */
-const RESTORE_FRAMES = 12;
+export const RESTORE_FRAMES = 12;
 
 /**
  * Puts `container` back at `offset` after a layout change that shrank it (the maximize box): the dock engine re-fits its rows after the

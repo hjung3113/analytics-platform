@@ -1,3 +1,4 @@
+import { PageHeldStatusContext } from './pageHeldStatus';
 import { NextAnalysisBridge } from '../chart/NextAnalysisBridge';
 import { DeclaredPageConditions, PageConditionTriggerSlot, type PageConditionLayerOptions } from '../filters/DeclaredPageConditions';
 import { PageDensityProvider, pageInsetX, useCompactPageDensity } from '../pageDensity';
@@ -178,6 +179,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const { global, equipmentAxes, route, objectLinks, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, linkTo, registry, slots, url, currentSpace, screenMode, arrivalNotice, canOpen, queryDraft, pageParams, scopeSelector } = useHostPlatform();
   const detailFullscreen = useContext(DetailPanelFullscreenContext);
   const covered = detailFullscreen?.expanded === true;
+  const [heldStatusHost, setHeldStatusHost] = useState<HTMLDivElement | null>(null);
   const conditionPreset = useConditionPreset();
   // A board pane draws content only: the board owns the pane head and the Context bar, and no arrival focus moves here (ADR-0049).
   const inPane = screenMode === 'pane';
@@ -514,6 +516,8 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       </div>}
       {menu.query?.mode !== 'apply' && <div className="contents" inert={covered || undefined}>{liveBar}</div>}
     </div>}
+    {covered && <div ref={setHeldStatusHost} data-page-held-status className="sr-only" />}
+    <PageHeldStatusContext.Provider value={covered ? heldStatusHost : null}>
     <div data-platform-page-body className="contents" inert={covered || undefined}>
     {showReturn && <ReturnRow navigation={navigation} />}
     {!gate && notice != null && notice !== false && <div data-platform-page-notice className={cn('shrink-0 border-b border-border-subtle bg-surface-band py-2', pageInsetX(density === 'compact'))}>{notice}</div>}
@@ -544,6 +548,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       ? bodyInset === 'none' ? <div className={cn(pageInsetX(density === 'compact'), density === 'compact' ? 'pb-4 pt-3' : 'pb-9 pt-7')}>{gate}</div> : gate
       : wrapBody ? wrapBody(content) : content}</div>
     </div>
+    </PageHeldStatusContext.Provider>
   </div></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider>;
 }
 
