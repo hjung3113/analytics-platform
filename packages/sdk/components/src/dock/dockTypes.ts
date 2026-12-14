@@ -22,6 +22,7 @@ export type DockFloating = {
   /** Minimum outer peek height, including its single tabbar; still capped by available space and 440px. */
   peekHeightFloor?: number;
   onDismissPeek: () => void;
+  onBeforeGridPress?: (event: PointerEvent) => void;
 };
 
 export type DockPanel = {

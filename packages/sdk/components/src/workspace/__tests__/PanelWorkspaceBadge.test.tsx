@@ -83,11 +83,11 @@ describe('PanelWorkspace panel badge: tab', () => {
     render(ui({ panels: withBadges({ selector: SELECTOR_BADGE, detail: { ...WARNING_BADGE, count: 120 } }) }));
     await ready();
     expect(within(tab('selector')).getByText('2')).toBeInTheDocument();
-    expect(tab('selector').querySelector('svg')).toBeNull();
+    expect(tab('selector').querySelector('svg:not([data-dock-grip-icon])')).toBeNull();
     expect(within(tab('detail')).getByText('99+')).toBeInTheDocument();
-    expect(tab('detail').querySelector('svg')).not.toBeNull();
+    expect(tab('detail').querySelector('svg:not([data-dock-grip-icon])')).not.toBeNull();
     expect(tab('trend').querySelector('[data-panel-badge]')).toBeNull();
-    expect(['trend', 'selector', 'detail'].map(id => { const mark = tab(id).querySelector('[data-dock-tab]')!; return mark.firstElementChild?.matches('span.truncate') ? mark.firstElementChild.textContent : mark.textContent; })).toEqual(['추세', '선택기', '상세']);
+    expect(['trend', 'selector', 'detail'].map(id => { const mark = tab(id).querySelector('[data-dock-tab]')!; return mark.querySelector(':scope > span.truncate')?.textContent ?? mark.textContent; })).toEqual(['추세', '선택기', '상세']);
     expect(['trend', 'selector', 'detail'].map(id => tab(id).getAttribute('aria-label') ?? tab(id).textContent!.replace(/\d+\+?$/, ''))).toEqual(names);
     expect(screen.getByRole('tab', { name: '선택기' })).toBe(tab('selector'));
     expect(screen.getByRole('tab', { name: '상세' })).toBe(tab('detail'));
@@ -106,8 +106,10 @@ describe('PanelWorkspace panel badge: tab', () => {
   it('keeps the tab markup of a workspace without a badge', async () => {
     render(ui());
     await ready();
-    // The engine's plain title: its own truncating span (#3069), with nothing a badge would add.
-    expect(tab('selector').querySelector('[data-dock-tab]')!.innerHTML).toBe('<span class="min-w-0 truncate">선택기</span>');
+    // The handle (#4044) and the engine's plain title: its own truncating span (#3069), with nothing a badge would add.
+    const [handle, ...rest] = Array.from(tab('selector').querySelector('[data-dock-tab]')!.children);
+    expect(handle).toHaveAttribute('data-dock-grip-icon');
+    expect(rest.map(element => element.outerHTML).join('')).toBe('<span class="min-w-0 truncate">선택기</span>');
     expect(tab('selector')).not.toHaveAttribute('aria-description');
     expect(document.querySelector('[data-panel-badge]')).toBeNull();
   });

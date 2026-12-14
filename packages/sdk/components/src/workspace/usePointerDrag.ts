@@ -17,6 +17,8 @@ export type PointerDrag<Preview, Reason> = {
   /** Watches what can move under a stationary pointer (scroll, resize, layout); each change re-runs `previewAt`. */
   geometry?: DragGeometry;
   onStart?: () => void;
+  /** The caller paints the preview without a React render. It must validate the last painted target in sameDrop. */
+  previewMode?: 'imperative';
   previewAt: (point: DragPoint) => Preview | null;
   /** Skip a preview render when the committed value already shows `next`. */
   samePreview: (rendered: Preview | null, next: Preview | null) => boolean;
@@ -127,9 +129,11 @@ export function usePointerDrag<Preview, Reason>() {
     let geometry: GeometryWatch | undefined;
     let clickGuard: AbortController | undefined;
     let done = false;
+    let latest: Preview | null = null;
     const show = (point: DragPoint) => {
       const next = drag.previewAt(point);
-      setPreview(previous => drag.samePreview(previous, next) ? previous : next);
+      if (drag.previewMode === 'imperative') latest = next;
+      else setPreview(previous => drag.samePreview(previous, next) ? previous : next);
     };
     const stopGeometry = () => {
       if (frame !== undefined) win.cancelAnimationFrame(frame);
@@ -156,7 +160,7 @@ export function usePointerDrag<Preview, Reason>() {
       stopGeometry();
       removal.disconnect();
       if (active.current === holdCancel) active.current = null;
-      setPreview(null);
+      if (drag.previewMode !== 'imperative') setPreview(null);
       drag.onEnd?.();
       if (!programmatic) drag.onCancel?.();
     }
@@ -207,7 +211,11 @@ export function usePointerDrag<Preview, Reason>() {
       if ((phase === 'cancelled' || phase === 'released') && retiredBy(down)) dispose();
     }, capture);
     win.addEventListener('pointermove', move => {
-      if (move.pointerId !== pointerId || phase === 'cancelled' || phase === 'released') return;
+      if (move.pointerId !== pointerId || phase === 'released') return;
+      if (phase === 'cancelled') {
+        if (move.buttons === 0) dispose();
+        return;
+      }
       last = move;
       if (!drag.isSourceAvailable()) { holdCancel(); return; }
       if (phase === 'pending') {
@@ -225,7 +233,7 @@ export function usePointerDrag<Preview, Reason>() {
       if (phase === 'pending') { dispose(); return; }
       const dropping = phase === 'dragging';
       phase = 'released';
-      const rendered = previewRef.current;
+      const rendered = drag.previewMode === 'imperative' ? latest : previewRef.current;
       listener.abort();
       stopGeometry();
       removal.disconnect();
@@ -240,7 +248,7 @@ export function usePointerDrag<Preview, Reason>() {
       try {
         applied = drop(rendered, up);
       } finally {
-        setPreview(null);
+        if (drag.previewMode !== 'imperative') setPreview(null);
         drag.onEnd?.();
       }
       drag.onRelease?.(applied);
@@ -252,7 +260,7 @@ export function usePointerDrag<Preview, Reason>() {
       if (dragging) phase = 'cancelled';
       dispose();
       if (!dragging) return;
-      setPreview(null);
+      if (drag.previewMode !== 'imperative') setPreview(null);
       drag.onEnd?.();
       drag.onCancel?.();
     }, capture);

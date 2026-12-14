@@ -55,7 +55,7 @@
   --ap-query-loading-inset: 0;
   --surface-sunken: var(--surface-sunken-in-card); /* in-card sub-panel, as elevation-panel (#2722) */
   border: 1px solid rgb(var(--border-card));
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-xl); /* dock panel area only (#4044); other cards keep --radius-card */
   overflow: hidden;
   box-shadow: var(--shadow-sm);
 }
@@ -226,15 +226,16 @@
   --dv-tabs-and-actions-container-height: var(--spacing-36);
 }
 .ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head]) .dv-right-actions-container {
-  flex: 0 1 auto;
+  /* With settings, the title and toolbar shrink from their natural widths. */
+  flex: 1 1 auto;
   width: auto;
-  /* The toolbar can shrink its tools and text, but its permanent icon tail sets the floor. */
   min-width: min-content;
 }
-.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-options]) .dv-right-actions-container {
-  flex-grow: 1;
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head]):not(:has([data-chart-toolbar-start])) .dv-right-actions-container {
+  /* Without settings, fit the title before expanding the table icon to a label. */
+  flex-basis: min-content;
 }
-.ap-dock .dv-tabs-and-actions-container.dv-single-tab:has([data-dock-chart-options]) .dv-void-container {
+.ap-dock .dv-tabs-and-actions-container.dv-single-tab:has([data-dock-chart-head]) .dv-void-container {
   flex-grow: 0;
 }
 .ap-dock .dv-groupview:is(:hover, :focus-within) > .dv-tabs-and-actions-container [data-dock-chart-tools],
@@ -242,6 +243,175 @@
   opacity: 1;
   pointer-events: auto;
 }
-.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-options]) [data-dock-chart-head] {
+.ap-dock [data-dock-chart-head] {
   flex: 1 1 auto;
+}
+
+/* Always-rendered panel bodies are drawn outside the group frame's clip. */
+.ap-dock .dv-render-overlay {
+  overflow: hidden;
+  border-end-start-radius: var(--radius-xl);
+  border-end-end-radius: var(--radius-xl);
+}
+
+/* The title of a panel that can move is its handle (#4044, owner: six dots). The faint background is not the active-tab underline. */
+.ap-dock .dv-tab:has([data-dock-title]) {
+  cursor: grab;
+}
+.ap-dock [data-dock-title] {
+  column-gap: var(--spacing);
+  padding: calc(var(--spacing) / 2);
+  border-radius: var(--radius-sm);
+  background-color: color-mix(in srgb, var(--color-text-muted) 7%, transparent);
+}
+.ap-dock .dv-tab:hover [data-dock-title] {
+  background-color: color-mix(in srgb, var(--color-text-muted) 12%, transparent);
+}
+.ap-dock [data-dock-grip-icon] {
+  flex: none;
+  width: calc(var(--spacing) * 3.5);
+  height: calc(var(--spacing) * 3.5);
+  color: var(--color-text-muted);
+  opacity: 0.6;
+  pointer-events: none;
+}
+.ap-dock .dv-tab:hover [data-dock-grip-icon] {
+  opacity: 1;
+}
+
+/* Measure the untruncated tabs at each fit step (gripFit.ts). */
+.ap-dock [data-dock-grips-measuring] > .dv-scrollable > .dv-tabs-container > .dv-tab {
+  flex-shrink: 0;
+}
+/* The dots and group mark yield first. The title background and its start inset still mark the drag area. */
+.ap-dock :is([data-dock-grip-fit]:not([data-dock-grips-measuring]), [data-dock-grips-measuring="no-grips"]) > .dv-scrollable > .dv-tabs-container > .dv-tab [data-dock-grip-icon] {
+  display: none;
+}
+/* Give the space between titles and beside the last tab to the text before it ellipsizes. */
+.ap-dock [data-dock-grip-fit="tight"]:not([data-dock-grips-measuring]) > .dv-scrollable > .dv-tabs-container > .dv-tab {
+  padding-inline: var(--spacing);
+}
+.ap-dock [data-dock-grip-fit="tight"]:not([data-dock-grips-measuring]) [data-dock-title] {
+  padding-inline-end: 0;
+}
+/* A chart with settings keeps the shared flex split used with the dots and the reduced title end inset.
+   The settings and the table button keep their width while the text uses the space inside the tab. */
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head] [data-chart-toolbar-start]):is([data-dock-grip-fit]:not([data-dock-grips-measuring]), [data-dock-grips-measuring="no-grips"]) > .dv-scrollable {
+  flex-basis: calc(var(--dock-chart-title-basis) - var(--spacing) / 2);
+}
+
+/* The empty strip moves all tabs. Keep an 8px grab area when the strip has no room for the group mark. */
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]) > .dv-void-container {
+  min-inline-size: calc(var(--spacing) * 2);
+  cursor: grab;
+}
+/* Two stacked panes distinguish the full-width mark from each title's handle. */
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grip-fit], [data-dock-grips-measuring]), [data-dock-grips-measuring="wide"]) > .dv-void-container {
+  position: relative;
+  min-inline-size: calc(var(--spacing) * 7);
+  border-inline-start: 1px solid var(--color-border-subtle);
+  color: var(--color-text-muted);
+}
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grip-fit], [data-dock-grips-measuring]), [data-dock-grips-measuring="wide"]) > .dv-void-container::before,
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grip-fit], [data-dock-grips-measuring]), [data-dock-grips-measuring="wide"]) > .dv-void-container::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto calc(var(--spacing) * 2);
+  width: calc(var(--spacing) * 2.5);
+  height: calc(var(--spacing) * 1.75);
+  border: 1px solid currentColor;
+  border-radius: calc(var(--radius-sm) / 2);
+  translate: 0 -70%;
+  pointer-events: none;
+}
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grip-fit], [data-dock-grips-measuring]), [data-dock-grips-measuring="wide"]) > .dv-void-container::after {
+  translate: 3px -30%;
+  background: var(--dv-tabs-and-actions-container-background-color);
+}
+
+/* A boundary that can be dragged shows a short bar at rest, accent under the pointer and the focus colour while held. */
+.ap-dock .dv-sash:not(.dv-disabled)::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 4px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--color-border-strong);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.ap-dock .dv-vertical > .dv-sash-container > .dv-sash:not(.dv-disabled)::after {
+  width: 28px;
+  height: 4px;
+}
+.ap-dock .dv-sash:not(.dv-disabled):hover::after {
+  background: var(--color-accent-primary);
+}
+.ap-dock .dv-sash:not(.dv-disabled):active::after {
+  background: var(--color-focus-ring);
+}
+
+/* The slot under the retained overlay stays at its committed geometry while its frame moves. */
+@scope ([data-dock-gesturing]) to ([data-dock-layout]) {
+  :scope[data-dock-gesturing] .ap-dock .dv-view { overflow: visible; }
+  .ap-dock .dv-groupview { will-change: transform; }
+  [data-dock-separator], .ap-dock .dv-sash { visibility: hidden; }
+  .ap-dock [data-dock-neighbor] {
+    position: absolute;
+    pointer-events: none;
+    background: var(--color-surface-card);
+    border-radius: var(--radius-xl);
+  }
+}
+
+@scope ([data-dock-pointer-move]) to ([data-dock-layout]) {
+  .ap-dock .dv-tab:has([data-dock-title]) { touch-action: none; }
+}
+
+[data-dock-pointer-move] {
+  isolation: isolate;
+}
+
+[data-dock-pointer-move] > :is([data-dock-landing], [data-dock-lifted-tab]) {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  pointer-events: none;
+  color: var(--color-text-primary);
+  border-radius: var(--radius-xl);
+}
+
+[data-dock-pointer-move] > [data-dock-landing] {
+  z-index: 23;
+  border: 2px solid var(--color-accent-primary);
+  background: color-mix(in srgb, var(--color-accent-primary-soft) 55%, transparent);
+}
+
+[data-dock-pointer-move] > [data-dock-caption-ruler] {
+  visibility: hidden;
+  inline-size: max-content;
+}
+
+[data-dock-landing] > span {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.25rem 0.5rem;
+  font-weight: 600;
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-accent-primary);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+}
+
+[data-dock-pointer-move] > [data-dock-lifted-tab] {
+  z-index: 22;
+  overflow: hidden;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--color-border-card);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-md);
 }

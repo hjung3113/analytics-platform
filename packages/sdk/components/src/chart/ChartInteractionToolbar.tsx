@@ -57,11 +57,12 @@ export function ChartInteractionToolbar(p: Props) {
     moreTrigger.current?.focus();
   }, [layoutActions]);
   const exportMenu = p.exportCsv && <ChartExportMenu compact={p.compact} exportCsv={p.exportCsv} tools={p.exportTools} disabled={p.exportDisabled} />;
-  return <header data-dock-chart-options={docked && p.start != null ? '' : undefined} data-tools-reveal={p.toolsReveal} className={cn(
+  return <header data-tools-reveal={p.toolsReveal} className={cn(
     'flex shrink-0 items-center gap-1 break-keep',
     p.compact ? 'min-w-0 px-2 pt-1' : 'flex-wrap px-4 pt-3',
     docked && 'grid h-full min-w-0 grid-cols-[minmax(min-content,1fr)] grid-rows-1 gap-3 py-0 ps-2 pe-1',
-    docked && p.start != null && 'grid-cols-[minmax(0,max-content)_minmax(min-content,1fr)]',
+    // Use the control gap between settings and actions to leave room for the caption beside the tab handle.
+    docked && p.start != null && 'gap-x-1 grid-cols-[minmax(calc(var(--spacing)*7),max-content)_minmax(min-content,1fr)]',
     p.reserveCorner && 'pr-12',
     p.toolsReveal === 'hover' && !p.secondaryOpen && 'opacity-0 group-hover/chart:opacity-100 group-focus-within/chart:opacity-100',
   )}>
