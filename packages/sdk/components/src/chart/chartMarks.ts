@@ -71,8 +71,14 @@ export const CHART_MARKS = {
   barMaxWidth: 40,
   barCategoryGap: '35%',
   barGap: '12%',
-  /** Corner radius at a bar's value end; stacked pieces stay square. */
-  barRadius: 2,
+  barRadius: 3,
+  barAxisNameTop: 32,
+  donutRadius: 2,
+  timelineRadius: 2,
+  timelineRowGapRatio: 0.1,
+  timelineGapLabelPadding: 4,
+  timelineGapLabelRowHeight: 20,
+  legendSwatchRadius: 2,
   lineWidth: 2,
   /** Dashed and dotted lines (compare, previous period) stay lighter than the solid line. */
   patternLineWidth: 1.5,
@@ -137,11 +143,50 @@ export function paintRangeBand(ctx: CanvasRenderingContext2D, color: string, x0:
   ctx.strokeStyle = color; ctx.lineWidth = CHART_MARKS.rangeOutlineWidth; ctx.strokeRect(x0, 1, x1 - x0, height - 2);
 }
 
-/** Rounded value end: top corners of a vertical bar, right corners of a horizontal one, none on a stacked piece. */
-export function barRadius(horizontal: boolean, stacked = false): number | number[] {
-  const r = CHART_MARKS.barRadius;
-  if (stacked) return 0;
-  return horizontal ? [0, r, r, 0] : [r, r, 0, 0];
+const barCorners = {
+  top: [CHART_MARKS.barRadius, CHART_MARKS.barRadius, 0, 0],
+  right: [0, CHART_MARKS.barRadius, CHART_MARKS.barRadius, 0],
+  bottom: [0, 0, CHART_MARKS.barRadius, CHART_MARKS.barRadius],
+  left: [CHART_MARKS.barRadius, 0, 0, CHART_MARKS.barRadius],
+};
+
+/** ZRender measures corners from the normalized rectangle even when its value grows in the negative direction. */
+export function barRadius(horizontal: boolean, value: number) {
+  if (horizontal) return value < 0 ? barCorners.left : barCorners.right;
+  return value < 0 ? barCorners.bottom : barCorners.top;
+}
+
+/** Spacing only across rows, leaving interval start and end coordinates intact. */
+export function timelineRowInset(rowHeight: number) {
+  return (rowHeight / 2) * CHART_MARKS.timelineRowGapRatio;
+}
+
+export function timelineCorners(width: number, height: number, { start, end }: { start: boolean; end: boolean }) {
+  const r = CHART_MARKS.timelineRadius;
+  if (Math.min(width, height) < r * 2 || (!start && !end)) return undefined;
+  return [start ? r : 0, end ? r : 0, end ? r : 0, start ? r : 0];
+}
+
+export function fillTimelineRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, corners?: number[]) {
+  if (!corners || typeof ctx.roundRect !== 'function') {
+    ctx.fillRect(x, y, width, height);
+    return;
+  }
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, corners);
+  ctx.fill();
+}
+
+export function strokeTimelineRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, inset: number, corners?: number[]) {
+  const w = Math.max(0, width - inset * 2);
+  const h = Math.max(0, height - inset * 2);
+  if (!corners || typeof ctx.roundRect !== 'function' || inset >= CHART_MARKS.timelineRadius) {
+    ctx.strokeRect(x + inset, y + inset, w, h);
+    return;
+  }
+  ctx.beginPath();
+  ctx.roundRect(x + inset, y + inset, w, h, corners.map(radius => Math.max(0, radius - inset)));
+  ctx.stroke();
 }
 
 /** Point symbols of a line: drawn while they stay countable, otherwise only on hover (a series with markPoints keeps them). */
@@ -170,7 +215,7 @@ const drawMotion = { animationDuration: 0, animationDurationUpdate: 0 };
 const seriesTheme = {
   bar: {
     barMaxWidth: CHART_MARKS.barMaxWidth, barCategoryGap: CHART_MARKS.barCategoryGap, barGap: CHART_MARKS.barGap,
-    itemStyle: { borderRadius: barRadius(false) }, blur,
+    itemStyle: { borderRadius: barRadius(false, 1) }, blur,
   },
   line: { lineStyle: { width: CHART_MARKS.lineWidth }, emphasis: { scale: true }, blur },
   scatter: { blur },

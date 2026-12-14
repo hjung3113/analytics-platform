@@ -14,7 +14,8 @@ import {
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import type { OrderedIntervalTrackProps, OrderedTrackItem } from './orderedIntervalTypes';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from './useRangeBrush';
-import { paintRangeBand } from './chartMarks';
+import { CHART_MARKS, fillTimelineRect, paintRangeBand, strokeTimelineRect, timelineCorners, timelineRowInset } from './chartMarks';
+import { useChartFontGeneration } from './chartTextMeasure';
 import { itemAt } from '../itemAt';
 
 type PlotProps = Pick<
@@ -46,6 +47,18 @@ type PlotProps = Pick<
   onZoom: (factor: number, anchor?: number) => void;
 };
 const AXIS_HEIGHT = 48;
+const { timelineGapLabelPadding: gapLabelPadding, timelineGapLabelRowHeight: gapLabelRowHeight } = CHART_MARKS;
+function orderedIntervalEdges(items: readonly OrderedTrackItem[]) {
+  const lanes = new Map<string, { starts: Set<number>; ends: Set<number> }>();
+  for (const item of items) {
+    if (item.kind === 'point' || item.orderStart === item.orderEnd) continue;
+    const edges = lanes.get(item.laneKey) ?? { starts: new Set<number>(), ends: new Set<number>() };
+    edges.starts.add(item.orderStart);
+    if (item.orderEnd !== undefined) edges.ends.add(item.orderEnd);
+    lanes.set(item.laneKey, edges);
+  }
+  return lanes;
+}
 /** Draws only the current horizontal and vertical window; no per-item DOM nodes. */
 export function OrderedIntervalPlot(props: PlotProps) {
   const { lang } = useI18n();
@@ -55,9 +68,31 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; order: number; pointer: number } | null>(null);
+  const windowCache = useRef<{
+    items: readonly OrderedTrackItem[];
+    lanes: PlotProps['lanes'];
+    v0: number;
+    v1: number;
+    first: number;
+    last: number;
+    rows: Map<string, number>;
+    intervalItems: OrderedTrackItem[];
+    pointItems: OrderedTrackItem[];
+    pointCounts: Map<string, number>;
+    intervalEdges?: ReturnType<typeof orderedIntervalEdges>;
+  } | null>(null);
+  const binCache = useRef<{
+    items: readonly OrderedTrackItem[];
+    v0: number;
+    v1: number;
+    binCount: number;
+    bins: number[];
+    max: number;
+  } | null>(null);
   const [width, setWidth] = useState(600);
   const [top, setTop] = useState(0);
   const [theme, setTheme] = useState(0);
+  const fontGeneration = useChartFontGeneration({ enabled: true });
   // No canvas 2d context or no ResizeObserver (jsdom): the plot cannot draw, the track around it still renders (#1862).
   const [unavailable, setUnavailable] = useState(typeof ResizeObserver === 'undefined');
   // Context acquisition is caught until both contexts were acquired once; a later throw is a real error and propagates.
@@ -164,7 +199,18 @@ export function OrderedIntervalPlot(props: PlotProps) {
     const ctx = setup(element, height);
     const captionOffset = props.timeLabels && props.axis !== 'time' ? 20 : 0;
     const axisHeight = AXIS_HEIGHT + (captionOffset ? 24 : 0);
-    const head = setup(header, axisHeight);
+    const x = (order: number) => orderX(order, props.view, plotWidth);
+    const gaps = visiblePartialGaps(props.partialGaps, props.view).map(gap => {
+      const start = x(gap.orderStart);
+      return { start, width: x(gap.orderEnd) - start };
+    });
+    const computed = getComputedStyle(element);
+    const font = `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`;
+    const gapLabel = m('intervalUnreceived');
+    if (ctx) ctx.font = font;
+    const labelWidth = gaps.length ? (ctx?.measureText(gapLabel).width ?? Infinity) + gapLabelPadding * 2 : Infinity;
+    const hasGapLabels = gaps.some(gap => gap.width >= labelWidth);
+    const head = setup(header, axisHeight + (hasGapLabels ? gapLabelRowHeight : 0));
     if (!ctx || !head) {
       if (!started.current) reportChartUnavailable(new Error('Canvas 2d context is missing'));
       setUnavailable(true);
@@ -177,9 +223,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
       if (!colors.has(token)) colors.set(token, readColorToken(token, element));
       return colors.get(token) ?? '';
     };
-    const x = (order: number) => orderX(order, props.view, plotWidth);
-    const computed = getComputedStyle(element);
-    ctx.font = head.font = `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`;
+    head.font = font;
     head.fillStyle = color('--text-secondary');
     if (props.axisLabel) head.fillText(props.axisLabel, 8, 13, ORDER_GUTTER - 16);
     let previousEnd = ORDER_GUTTER;
@@ -196,30 +240,84 @@ export function OrderedIntervalPlot(props: PlotProps) {
     }
     const first = Math.max(0, Math.floor(top / ORDER_ROW_HEIGHT));
     const last = Math.min(props.lanes.length, Math.ceil((top + height) / ORDER_ROW_HEIGHT));
-    const visible = visibleOrderedItems(
-      props.items,
-      props.view,
-      props.lanes.slice(first, last).map((lane) => lane.laneKey),
-    );
-    const rows = new Map(
-      props.lanes.slice(first, last).map((lane, i) => [lane.laneKey, i + first]),
-    );
-    const bins = Array.from({ length: Math.max(1, Math.floor(plotWidth / 8)) }, () => 0);
-    for (const item of props.items)
-      if (
-        item.kind === 'point' &&
-        item.orderStart >= props.view[0] &&
-        item.orderStart <= props.view[1]
-      ) {
-        const bin = Math.min(
-          bins.length - 1,
-          Math.floor(
-            ((item.orderStart - props.view[0]) / (props.view[1] - props.view[0])) * bins.length,
-          ),
-        );
-        { const count = bins[bin]; if (count !== undefined) bins[bin] = count + 1; }
+    let win = windowCache.current;
+    if (
+      !win ||
+      win.items !== props.items ||
+      win.lanes !== props.lanes ||
+      win.v0 !== props.view[0] ||
+      win.v1 !== props.view[1] ||
+      win.first !== first ||
+      win.last !== last
+    ) {
+      const visibleLanes = props.lanes.slice(first, last);
+      const visible = visibleOrderedItems(
+        props.items,
+        props.view,
+        visibleLanes.map((lane) => lane.laneKey),
+      );
+      const rows = new Map(visibleLanes.map((lane, i) => [lane.laneKey, i + first]));
+      const intervalItems: OrderedTrackItem[] = [];
+      const pointItems: OrderedTrackItem[] = [];
+      const pointCounts = new Map<string, number>();
+      for (const item of visible) {
+        if (item.kind === 'point') {
+          pointItems.push(item);
+          pointCounts.set(item.laneKey, (pointCounts.get(item.laneKey) ?? 0) + 1);
+        } else {
+          intervalItems.push(item);
+        }
       }
-    const max = Math.max(1, ...bins);
+      win = {
+        items: props.items,
+        lanes: props.lanes,
+        v0: props.view[0],
+        v1: props.view[1],
+        first,
+        last,
+        rows,
+        intervalItems,
+        pointItems,
+        pointCounts,
+      };
+      windowCache.current = win;
+    }
+    const { rows, intervalItems, pointItems, pointCounts } = win;
+    const binCount = Math.max(1, Math.floor(plotWidth / 8));
+    let binEntry = binCache.current;
+    if (
+      !binEntry ||
+      binEntry.items !== props.items ||
+      binEntry.v0 !== props.view[0] ||
+      binEntry.v1 !== props.view[1] ||
+      binEntry.binCount !== binCount
+    ) {
+      const bins = Array.from({ length: binCount }, () => 0);
+      const span = props.view[1] - props.view[0];
+      for (const item of props.items)
+        if (
+          item.kind === 'point' &&
+          item.orderStart >= props.view[0] &&
+          item.orderStart <= props.view[1]
+        ) {
+          const bin = Math.min(
+            binCount - 1,
+            Math.floor(((item.orderStart - props.view[0]) / span) * binCount),
+          );
+          const count = bins[bin];
+          if (count !== undefined) bins[bin] = count + 1;
+        }
+      binEntry = {
+        items: props.items,
+        v0: props.view[0],
+        v1: props.view[1],
+        binCount,
+        bins,
+        max: Math.max(1, ...bins),
+      };
+      binCache.current = binEntry;
+    }
+    const { bins, max } = binEntry;
     head.fillStyle = color('chart-series-1');
     bins.forEach((count, i) =>
       head.fillRect(
@@ -236,100 +334,114 @@ export function OrderedIntervalPlot(props: PlotProps) {
     ctx.beginPath();
     ctx.rect(ORDER_GUTTER, 0, plotWidth, height);
     ctx.clip();
-    for (const gap of visiblePartialGaps(props.partialGaps, props.view)) {
-      const start = x(gap.orderStart);
-      const gapWidth = x(gap.orderEnd) - start;
+    for (const gap of gaps) {
       ctx.fillStyle = color('surface-sunken');
-      ctx.fillRect(start, 0, gapWidth, height);
-      head.fillStyle = color('--text-secondary');
-      head.fillText(m('intervalUnreceived'), start + 4, 24 + captionOffset, gapWidth);
+      ctx.fillRect(gap.start, 0, gap.width, height);
+      if (!hasGapLabels) continue;
+      // Extend the same shade into a caption row below all axis annotations and the density strip.
+      head.fillStyle = ctx.fillStyle;
+      head.fillRect(gap.start, axisHeight, gap.width, gapLabelRowHeight);
+      if (gap.width >= labelWidth) {
+        head.fillStyle = color('--text-secondary');
+        head.fillText(gapLabel, gap.start + gapLabelPadding, axisHeight + gapLabelRowHeight - gapLabelPadding);
+      }
     }
-    const pointCounts = new Map<string, number>();
-    for (const item of visible)
-      if (item.kind === 'point')
-        pointCounts.set(item.laneKey, (pointCounts.get(item.laneKey) ?? 0) + 1);
-    // Intervals first, points second: hit-testing follows the same painter order.
-    const sorted = [
-      ...visible.filter((item) => item.kind !== 'point'),
-      ...visible.filter((item) => item.kind === 'point'),
-    ];
-    for (const item of sorted) {
+    const minRoundedWidth = CHART_MARKS.timelineRadius * 2;
+    const rowInset = timelineRowInset(ORDER_ROW_HEIGHT);
+    const bandHeight = ORDER_ROW_HEIGHT - rowInset * 2;
+    const canRound = typeof ctx.roundRect === 'function' && bandHeight >= minRoundedWidth;
+    for (const item of intervalItems) {
       const y = (rows.get(item.laneKey) ?? 0) * ORDER_ROW_HEIGHT - top;
       const token = props.states[item.state]?.colorToken;
       ctx.fillStyle = color(token && isThemeColorToken(token) ? token : 'chart-no-data');
       const selected = item.id === props.selected;
       const focused = item.id === props.focused;
-      if (item.kind === 'point') {
-        if ((pointCounts.get(item.laneKey) ?? 0) * 24 > plotWidth && !selected && !focused)
-          continue;
-        const at = x(item.orderStart);
-        const middle = y + ORDER_ROW_HEIGHT / 2;
-        const radius = selected ? 5 : 3;
+      const shape = intervalShape(item, props.view, plotWidth);
+      const bandY = y + rowInset;
+      let corners: number[] | undefined;
+      if (canRound && shape.width >= minRoundedWidth) {
+        win.intervalEdges ??= orderedIntervalEdges(intervalItems);
+        const edges = win.intervalEdges.get(item.laneKey);
+        corners = timelineCorners(shape.width, bandHeight, {
+          start: item.orderStart >= view[0] && !item.carryover && !edges?.ends.has(item.orderStart),
+          end: item.orderEnd !== undefined && item.orderEnd <= view[1] && !edges?.starts.has(item.orderEnd),
+        });
+      }
+      if (corners) fillTimelineRect(ctx, shape.x, bandY, shape.width, bandHeight, corners);
+      else ctx.fillRect(shape.x, bandY, shape.width, bandHeight);
+      if (shape.outline) {
+        ctx.strokeStyle = color('--border-strong');
+        ctx.lineWidth = 1;
+        if (corners) strokeTimelineRect(ctx, shape.x, bandY, shape.width, bandHeight, 0.5, corners);
+        else ctx.strokeRect(shape.x + 0.5, bandY + 0.5, Math.max(0, shape.width - 1), Math.max(0, bandHeight - 1));
+      }
+      ctx.strokeStyle = color('--text-primary');
+      ctx.lineWidth = 1.5;
+      if (item.carryover) {
         ctx.beginPath();
-        ctx.moveTo(at, middle - radius);
-        ctx.lineTo(at + radius, middle);
-        ctx.lineTo(at, middle + radius);
-        ctx.lineTo(at - radius, middle);
-        ctx.closePath();
-        ctx.fill();
-        if (selected) {
-          ctx.strokeStyle = color('surface-card');
-          ctx.lineWidth = 6;
-          ctx.stroke();
-        }
-        ctx.strokeStyle = color(selected ? 'chart-selection-outline' : 'surface-card');
-        ctx.lineWidth = selected ? 2 : 1;
+        ctx.moveTo(shape.x + 5, y + 2);
+        ctx.lineTo(shape.x + 1, y + 12);
+        ctx.lineTo(shape.x + 5, y + 22);
         ctx.stroke();
-      } else {
-        const shape = intervalShape(item, props.view, plotWidth);
-        ctx.fillRect(shape.x, y, shape.width, ORDER_ROW_HEIGHT);
-        if (shape.outline) {
-          ctx.strokeStyle = color('--border-strong');
-          ctx.lineWidth = 1;
-          ctx.strokeRect(shape.x + 0.5, y + 0.5, shape.width - 1, ORDER_ROW_HEIGHT - 1);
-        }
-        ctx.strokeStyle = color('--text-primary');
-        ctx.lineWidth = 1.5;
-        if (item.carryover) {
-          ctx.beginPath();
-          ctx.moveTo(shape.x + 5, y + 2);
-          ctx.lineTo(shape.x + 1, y + 12);
-          ctx.lineTo(shape.x + 5, y + 22);
-          ctx.stroke();
-        }
-        if (shape.open) {
-          ctx.setLineDash([2, 2]);
-          ctx.beginPath();
-          ctx.moveTo(shape.x + shape.width - 1, y);
-          ctx.lineTo(shape.x + shape.width - 1, y + ORDER_ROW_HEIGHT);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        if (selected) {
-          if (shape.width >= 10) {
-            ctx.strokeStyle = color('surface-card');
-            ctx.lineWidth = 2;
-            ctx.strokeRect(shape.x + 3, y + 3, shape.width - 6, ORDER_ROW_HEIGHT - 6);
-          }
-          ctx.strokeStyle = color('chart-selection-outline');
+      }
+      if (shape.open) {
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(shape.x + shape.width - 1, bandY);
+        ctx.lineTo(shape.x + shape.width - 1, bandY + bandHeight);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (selected) {
+        if (shape.width >= 10) {
+          ctx.strokeStyle = color('surface-card');
           ctx.lineWidth = 2;
-          const selectionWidth = Math.max(8, shape.width);
-          ctx.strokeRect(
-            shape.x - (selectionWidth - shape.width) / 2 + 1,
-            y + 1,
-            selectionWidth - 2,
-            ORDER_ROW_HEIGHT - 2,
-          );
+          strokeTimelineRect(ctx, shape.x, bandY, shape.width, bandHeight, 3, corners);
         }
+        ctx.strokeStyle = color('chart-selection-outline');
+        ctx.lineWidth = 2;
+        const selectionWidth = Math.max(8, shape.width);
+        strokeTimelineRect(ctx, shape.x - (selectionWidth - shape.width) / 2, bandY, selectionWidth, bandHeight, 1, corners);
       }
       if (focused) {
-        const at = item.kind === 'point'
-          ? x(item.orderStart) - 4
-          : intervalShape(item, props.view, plotWidth).x;
         ctx.fillStyle = color('surface-card');
-        ctx.fillRect(at, y, 10, 8);
+        ctx.fillRect(shape.x, y, 10, 8);
         ctx.fillStyle = color('--text-primary');
-        ctx.fillText('▾', at, y + 8);
+        ctx.fillText('▾', shape.x, y + 8);
+      }
+    }
+    for (const item of pointItems) {
+      const y = (rows.get(item.laneKey) ?? 0) * ORDER_ROW_HEIGHT - top;
+      const token = props.states[item.state]?.colorToken;
+      ctx.fillStyle = color(token && isThemeColorToken(token) ? token : 'chart-no-data');
+      const selected = item.id === props.selected;
+      const focused = item.id === props.focused;
+      if ((pointCounts.get(item.laneKey) ?? 0) * 24 > plotWidth && !selected && !focused)
+        continue;
+      const at = x(item.orderStart);
+      const middle = y + ORDER_ROW_HEIGHT / 2;
+      const radius = selected ? 5 : 3;
+      ctx.beginPath();
+      ctx.moveTo(at, middle - radius);
+      ctx.lineTo(at + radius, middle);
+      ctx.lineTo(at, middle + radius);
+      ctx.lineTo(at - radius, middle);
+      ctx.closePath();
+      ctx.fill();
+      if (selected) {
+        ctx.strokeStyle = color('surface-card');
+        ctx.lineWidth = 6;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = color(selected ? 'chart-selection-outline' : 'surface-card');
+      ctx.lineWidth = selected ? 2 : 1;
+      ctx.stroke();
+      if (focused) {
+        const focusX = at - 4;
+        ctx.fillStyle = color('surface-card');
+        ctx.fillRect(focusX, y, 10, 8);
+        ctx.fillStyle = color('--text-primary');
+        ctx.fillText('▾', focusX, y + 8);
       }
     }
     for (const marker of props.markers ?? [])
@@ -367,11 +479,16 @@ export function OrderedIntervalPlot(props: PlotProps) {
       paintRangeBand(ctx, color('chart-selection-outline'), x(props.brush[0]), x(props.brush[1]), height);
     }
     ctx.restore();
-  }, [props, height, width, top, plotWidth, theme, dpr, m, lang]);
+  }, [props, height, width, top, plotWidth, theme, dpr, m, lang, view, fontGeneration]);
   function position(event: React.PointerEvent<HTMLCanvasElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - box.left;
-    const lane = props.lanes[Math.floor((event.clientY - box.top + top) / ORDER_ROW_HEIGHT)];
+    const py = event.clientY - box.top;
+    const laneIndex = Math.floor((py + top) / ORDER_ROW_HEIGHT);
+    const lane = props.lanes[laneIndex];
+    const rowTop = laneIndex * ORDER_ROW_HEIGHT - top;
+    const rowInset = timelineRowInset(ORDER_ROW_HEIGHT);
+    const inBand = py >= rowTop + rowInset && py <= rowTop + ORDER_ROW_HEIGHT - rowInset;
     const order = Math.max(
       view[0],
       Math.min(view[1], view[0] + ((px - ORDER_GUTTER) / plotWidth) * (view[1] - view[0])),
@@ -384,7 +501,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
         : laneItems.filter((item) =>
             item.kind === 'point'
               ? (!dense || item.id === props.selected || item.id === props.focused) && Math.abs(orderX(item.orderStart, view, plotWidth) - px) <= 5
-              : item.orderStart <= order && (item.orderEnd ?? view[1]) >= order,
+              : inBand && item.orderStart <= order && (item.orderEnd ?? view[1]) >= order,
           );
     const hit = hits.filter((item) => item.kind === 'point').at(-1) ?? hits.at(-1);
     return { order, hit };

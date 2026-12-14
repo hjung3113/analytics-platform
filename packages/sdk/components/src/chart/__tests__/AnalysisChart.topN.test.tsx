@@ -27,7 +27,7 @@ it('stably sorts a copy, limits to eight, preserves zero and shares the table pr
 it('leaves bar thickness to the chart theme and rounds the value end (#2725)', () => {
   const series = topNData({ kind: 'topNBar', items }, false, 'ea').option([]).series as { barMaxWidth?: number; itemStyle: { borderRadius: unknown }; data: { label: { color: string } }[] }[];
   expect(series[0]?.barMaxWidth).toBeUndefined();
-  expect(series[0]?.itemStyle.borderRadius).toEqual([0, 2, 2, 0]);
+  expect(series[0]?.itemStyle.borderRadius).toEqual([0, 3, 3, 0]);
   expect(itemAt(itemAt(series, 0)?.data, 0).label.color).toBe(readColorToken('text-on-accent'));
 });
 it('starts collapsed, exposes the controlled plot and uses computed height', async () => {

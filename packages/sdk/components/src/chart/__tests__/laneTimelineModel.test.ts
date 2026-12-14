@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fillVisibleRects, hitTest, laneWindow, prepareLanes, RectBuffer, segmentSummary, segmentText, visibleRects } from '../laneTimelineGeometry';
-import { GUTTER } from '../laneTimelineModel';
+import { GUTTER, laneIndex, laneMarkCorners, ROW_HEIGHT } from '../laneTimelineModel';
+import { timelineRowInset } from '../chartMarks';
+import { createLaneStyle, paintFrame } from '../laneTimelineLod';
+import { recordingContext, type Op } from './laneTimelineLod.helpers';
 import { oldHitTest, oldPrepareLanes, oldVisibleRects, randomLanes, rng } from './laneTimelineOracle';
 import { itemAt } from '../../itemAt';
 
@@ -138,6 +141,120 @@ describe('model access', () => {
     expect(text).toContain('Depth 0'); expect(text).not.toContain('Depth -1');
     expect(model.flat[0]?.segment).toBe(segment);
     expect(segmentSummary(segment, 'en')).toContain('Depth -1');
+  });
+});
+
+describe('rounded corner lookup stays bounded to the visible window (C1)', () => {
+  it('examines only the visible window for a five-mark window over a 50k lane and keeps touching, clipped and open ends square', () => {
+    const n = 50_000;
+    const segments = Array.from({ length: n }, (_, i) => {
+      if (i === 25_000) return { id: 'left-touch', start: 249_990, end: 250_000 };
+      if (i === 25_001) return { id: 'on-left-bound', start: 250_000, end: 250_010 };
+      if (i === 25_002) return { id: 'free-open', start: 250_015, end: 250_025, endBoundary: 'open' as const };
+      if (i === 25_003) return { id: 'touch-right-bound', start: 250_030, end: 250_050 };
+      if (i === 25_004) return { id: 'right-touch', start: 250_050, end: 250_060 };
+      if (i === 25_005) return { id: 'after-window', start: 250_070, end: 250_078 };
+      return { id: `s${i}`, start: i * 10, end: i * 10 + 8 };
+    });
+    const model = prepareLanes([{ id: 'a', label: 'A', segments }], []);
+    model.rowInset = timelineRowInset(ROW_HEIGHT);
+    const cols = itemAt(model.cols, 0);
+    laneIndex(cols);
+    let startReads = 0;
+    const rawStart = cols.start;
+    cols.start = new Proxy(rawStart, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && prop.length > 0 && prop.charCodeAt(0) >= 48 && prop.charCodeAt(0) <= 57) startReads++;
+        const v = Reflect.get(target, prop, receiver);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const view: [number, number] = [250_000, 250_050];
+    const log: Op[] = [];
+    const ctx = recordingContext(log, { rounded: true });
+    const style = createLaneStyle({ model, colors: ['chart-series-1'], neutral: 'chart-no-data', resolve: t => t, outlineMode: 'strong' });
+    paintFrame(ctx, style, { view, width: 612, height: 48, scroll: 0 }, new RectBuffer(), 500);
+    // Five visible marks in the window plus binary search steps; never a full-lane 50k scan.
+    expect(startReads).toBeLessThan(200);
+    const marks = log.filter(op => op[0] === 'fillRect' || op[0] === 'roundRect');
+    expect(marks).toHaveLength(5);
+    expect(marks[0]).toEqual(['fillRect', 112, expect.closeTo(1.2), 1.5, expect.closeTo(21.6)]);
+    expect(marks[1]).toEqual(['roundRect', 112, expect.closeTo(1.2), 100, expect.closeTo(21.6), [0, 2, 2, 0]]);
+    expect(marks[2]).toEqual(['roundRect', 262, expect.closeTo(1.2), 100, expect.closeTo(21.6), [2, 0, 0, 2]]);
+    expect(marks[3]).toEqual(['roundRect', 412, expect.closeTo(1.2), 200, expect.closeTo(21.6), [2, 0, 0, 2]]);
+    expect(marks[4]).toEqual(['fillRect', 610.5, expect.closeTo(1.2), 1.5, expect.closeTo(21.6)]);
+    const beforeSecondLookup = startReads;
+    expect(laneMarkCorners(cols, 25_001, view, 100, 21.6)).toEqual([0, 2, 2, 0]);
+    expect(laneMarkCorners(cols, 25_003, view, 200, 21.6)).toEqual([2, 0, 0, 2]);
+    // One `cols.start[offset]` read per queried mark; zero window or lane re-scans.
+    expect(startReads).toBe(beforeSecondLookup + 2);
+  });
+  it('indexes endpoints only for exact lanes with a roundable mark and skips the buffer walk on warm repaints (C5)', () => {
+    const narrowCount = 400;
+    const lanes = [
+      { id: 'wide', label: 'Wide', segments: [{ id: 'w0', start: 0, end: 100 }] },
+      ...Array.from({ length: 11 }, (_, l) => ({
+        id: `narrow-${l}`,
+        label: `N${l}`,
+        segments: Array.from({ length: narrowCount }, (_, i) => ({
+          id: `n${l}-${i}`,
+          start: i * 0.25,
+          end: i * 0.25 + 0.1,
+        })),
+      })),
+    ];
+    const model = prepareLanes(lanes, []);
+    model.rowInset = timelineRowInset(ROW_HEIGHT);
+    const view: [number, number] = [0, 100];
+    const width = 612;
+    const height = 300;
+    let narrowStartReads = 0;
+    for (let l = 0; l < model.cols.length; l++) laneIndex(itemAt(model.cols, l));
+    for (let l = 1; l < model.cols.length; l++) {
+      const cols = itemAt(model.cols, l);
+      const rawStart = cols.start;
+      cols.start = new Proxy(rawStart, {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && prop.length > 0 && prop.charCodeAt(0) >= 48 && prop.charCodeAt(0) <= 57) narrowStartReads++;
+          const v = Reflect.get(target, prop, receiver);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+    }
+    const baselineBuf = new RectBuffer();
+    const expectedCount = 1 + 11 * narrowCount;
+    const style = createLaneStyle({ model, colors: ['chart-series-1'], neutral: 'chart-no-data', resolve: t => t, outlineMode: 'strong' });
+    const log: Op[] = [];
+    paintFrame(recordingContext(log, { rounded: false }), style, { view, width, height, scroll: 0 }, baselineBuf, 500);
+    const squareOnlyReads = narrowStartReads;
+
+    narrowStartReads = 0;
+    const roundedBuf = new RectBuffer();
+    roundedBuf.ensure(expectedCount);
+    paintFrame(recordingContext(log, { rounded: true }), style, { view, width, height, scroll: 0 }, roundedBuf, 500);
+    expect(roundedBuf.count).toBe(expectedCount);
+    expect(narrowStartReads).toBe(squareOnlyReads);
+    expect(itemAt(model.cols, 0).edges).toBeDefined();
+    for (let l = 1; l < model.cols.length; l++) expect(itemAt(model.cols, l).edges).toBeUndefined();
+
+    // Warm base repaint: same view must skip walking the buffer for edge caching.
+    const measureBufWalk = (rounded: boolean) => {
+      let reads = 0;
+      const rawLaneIndex = roundedBuf.laneIndex;
+      roundedBuf.laneIndex = new Proxy(rawLaneIndex, {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && prop.length > 0 && prop.charCodeAt(0) >= 48 && prop.charCodeAt(0) <= 57) reads++;
+          const v = Reflect.get(target, prop, receiver);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+      paintFrame(recordingContext(log, { rounded }), style, { view, width, height, scroll: 0 }, roundedBuf, 500);
+      roundedBuf.laneIndex = rawLaneIndex;
+      return reads;
+    };
+    const warmSquareReads = measureBufWalk(false);
+    const warmRoundedReads = measureBufWalk(true);
+    expect(warmRoundedReads).toBe(warmSquareReads);
   });
 });
 

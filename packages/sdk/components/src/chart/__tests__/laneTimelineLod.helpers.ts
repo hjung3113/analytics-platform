@@ -27,9 +27,9 @@ export function benchLanes(n: number, outline = false): TimelineLane[] {
 
 export type Op = [string, ...unknown[]];
 /** A context that records every method call (`name`, args) and property assignment (`=name`, value). */
-export function recordingContext(log: Op[]) {
+export function recordingContext(log: Op[], { rounded = false } = {}) {
   return new Proxy({}, {
-    get: (_t, name) => (...args: unknown[]) => { log.push([String(name), ...args]); return name === 'measureText' ? { width: 100 } : undefined; },
+    get: (_t, name) => name === 'roundRect' && !rounded ? undefined : (...args: unknown[]) => { log.push([String(name), ...args]); return name === 'measureText' ? { width: 100 } : undefined; },
     set: (_t, name, value) => { log.push([`=${String(name)}`, value]); return true; },
   }) as unknown as CanvasRenderingContext2D;
 }
@@ -132,7 +132,7 @@ export function rasterContext(width: number, rows: number[]) {
     return key;
   };
   const ctx = new Proxy(api, {
-    get: (t, k) => { const key = typeof k === 'string' ? stateKey(k) : undefined; return key !== undefined ? st[key] : k in t ? t[k as string] : () => {}; },
+    get: (t, k) => { const key = typeof k === 'string' ? stateKey(k) : undefined; return key !== undefined ? st[key] : k in t ? t[k as string] : k === 'roundRect' ? undefined : () => {}; },
     set: (_t, k, v) => { const key = typeof k === 'string' ? stateKey(k) : undefined; if (key !== undefined) (st as Record<string, unknown>)[key] = v; return true; },
   }) as unknown as CanvasRenderingContext2D;
   return { ctx, pixels };

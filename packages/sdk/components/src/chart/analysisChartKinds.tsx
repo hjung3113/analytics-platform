@@ -9,7 +9,7 @@ import type { ChartRow } from './analysisChartData';
 import { chartDiagnostic, readCategoryTopN } from './analysisChartData';
 import { otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues } from './categoryTopN';
 import { chartTheme, strokeToken, token } from './EChart';
-import { lineSymbolShown, selectionRing } from './chartMarks';
+import { CHART_MARKS, lineSymbolShown, selectionRing } from './chartMarks';
 import { itemAt } from '../itemAt';
 import { scatterExtras } from './scatterCategories';
 import { QUIET_SCATTER } from './scatterDensity';
@@ -122,7 +122,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
 export function KindLegend({ items, label, compact = false, singleLine = false }: { singleLine?: boolean; compact?: boolean; items: KindProjection['legend']; label?: string }) {
   return <ul aria-label={label} className={cn(singleLine ? 'contents' : 'flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>{items.map((item, i) => <li key={i} className={cn('flex items-center gap-1', singleLine && 'min-w-0 max-w-full shrink-0')}>
     {item.status ? <ChartStatusLegend statuses={[item.status]} singleLine={singleLine} /> : <><svg aria-hidden width="14" height="14" viewBox="0 0 14 14" opacity={item.opacity} className={singleLine ? 'shrink-0' : undefined}>
-      {item.symbol === 'circle' ? <circle cx="7" cy="7" r="5" fill={legendColor(item.color)} /> : item.symbol === 'rect' ? <rect x="2" y="2" width="10" height="10" fill={legendColor(item.color)} stroke={item.stroke ? token(item.stroke) : undefined} strokeDasharray={item.unknown ? '2 2' : undefined} /> : item.symbol === 'triangle' ? <path d="M7 1 L13 13 L1 13 Z" fill={legendColor(item.color)} /> : item.symbol === 'line' ? <path d="M1 7 H13" stroke={legendColor(item.color)} strokeWidth="2" strokeDasharray={item.dash} /> : <path d="M7 1 L13 7 L7 13 L1 7 Z" fill={legendColor(item.color)} />}
+      {item.symbol === 'circle' ? <circle cx="7" cy="7" r="5" fill={legendColor(item.color)} /> : item.symbol === 'rect' ? <rect x="2" y="2" width="10" height="10" rx={CHART_MARKS.legendSwatchRadius} fill={legendColor(item.color)} stroke={item.stroke ? token(item.stroke) : undefined} strokeDasharray={item.unknown ? '2 2' : undefined} /> : item.symbol === 'triangle' ? <path d="M7 1 L13 13 L1 13 Z" fill={legendColor(item.color)} /> : item.symbol === 'line' ? <path d="M1 7 H13" stroke={legendColor(item.color)} strokeWidth="2" strokeDasharray={item.dash} /> : <path d="M7 1 L13 7 L7 13 L1 7 Z" fill={legendColor(item.color)} />}
     </svg>{singleLine ? <ChartLegendLabel name={item.label} /> : item.label}</>}
   </li>)}</ul>;
 }
@@ -246,10 +246,10 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
       const theme = chartTheme();
       const chosen = new Set(active);
       return {
-        grid: { top: 24, bottom: 24, left: 24, right: 48, containLabel: true },
+        grid: { top: CHART_MARKS.barAxisNameTop, bottom: 24, left: 24, right: 48, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
-        yAxis: [{ type: 'value', min: 0, name: unit, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, name: '%', position: 'right', axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
+        yAxis: [{ type: 'value', min: 0, name: unit, axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, name: '%', position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
         series: [
           { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color!), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
           { type: 'line', yAxisIndex: 1, data: cumulative, showSymbol: lineSymbolShown(cumulative.length), lineStyle: { color: token('chart-series-2-stroke') }, itemStyle: { color: token('chart-series-2-stroke') },

@@ -1,3 +1,6 @@
+import { itemAt } from '../itemAt';
+import { laneMarkCorners } from './laneTimelineModel';
+import { fillTimelineRect, strokeTimelineRect } from './chartMarks';
 import { isThemeColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { GUTTER, laneDiagnostic, ROW_HEIGHT, segmentRect, utcTick, type LaneModel } from './laneTimelineGeometry';
 import type { TimelineOverlay } from './laneTimelineTypes';
@@ -70,7 +73,7 @@ export function resolveOverlays(overlays: readonly ValidOverlay[], model: LaneMo
   return { items };
 }
 
-export type OverlayFrame = { model: LaneModel; view: [number, number]; width: number; height: number; scroll: number; resolve: (token: ThemeColorToken) => string; font: string };
+export type OverlayFrame = { model: LaneModel; annotationInset?: number; lodLanes?: ReadonlySet<number>; view: [number, number]; width: number; height: number; scroll: number; resolve: (token: ThemeColorToken) => string; font: string };
 const dashOf = (dash: boolean | number[] | undefined) => {
   if (Array.isArray(dash)) { const clean = dash.filter(n => Number.isFinite(n) && n >= 0); return clean.length ? clean : DEFAULT_DASH; }
   return dash ? DEFAULT_DASH : [];
@@ -90,15 +93,18 @@ export function drawOverlays(ctx: CanvasRenderingContext2D, resolved: ResolvedOv
     if (overlay.kind === 'segments') {
       ctx.save();
       ctx.strokeStyle = ctx.fillStyle = frame.resolve(overlay.colorToken ?? MARK_TOKEN);
-      if (overlay.style === 'fill') ctx.globalAlpha = 0.35; else ctx.lineWidth = 2;
+      const strokeWidth = 2;
+      if (overlay.style === 'fill') ctx.globalAlpha = 0.35; else ctx.lineWidth = strokeWidth;
       for (const flat of flats) {
         const rect = segmentRect(model, flat, view, width, height, scroll); if (!rect) continue;
-        if (overlay.style === 'fill') ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
-        else ctx.strokeRect(rect.x + 1, rect.y + 1, Math.max(0, rect.width - 2), Math.max(0, rect.height - 2));
+        const corners = frame.lodLanes?.has(rect.laneIndex) || typeof ctx.roundRect !== 'function' ? undefined
+          : laneMarkCorners(itemAt(model.cols, rect.laneIndex), rect.offset, view, rect.width, rect.height);
+        if (overlay.style === 'fill') fillTimelineRect(ctx, rect.x, rect.y, rect.width, rect.height, corners);
+        else strokeTimelineRect(ctx, rect.x, rect.y, rect.width, rect.height, strokeWidth / 2, corners);
       }
       ctx.restore(); continue;
     }
-    const rowInset = model.rowInset ?? 0;
+    const rowInset = frame.annotationInset ?? model.rowInset ?? 0;
     const top = lane >= 0 ? lane * ROW_HEIGHT - scroll + rowInset : 0;
     const bottom = lane >= 0 ? top + ROW_HEIGHT - rowInset * 2 : height;
     if (bottom < 0 || top > height) continue;

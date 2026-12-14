@@ -16,6 +16,7 @@ vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 
 type Label = { show?: boolean; color?: string; formatter?: unknown; offset?: number[] };
 type Datum = number | null | { value: unknown; label?: Label; symbol?: string; tip?: string };
+const datumValue = (datum: Datum) => datum && typeof datum === 'object' ? datum.value : datum;
 type Plotted = { id?: string; type?: string; symbol?: string; markArea?: unknown; label?: Label & { formatter?: (p: { value: unknown }) => string }; data?: Datum[]; tooltip?: unknown };
 type Option = { series: Plotted[]; grid: { right: number } };
 let plotProps: EChartProps | null = null;
@@ -63,7 +64,7 @@ describe('valueLabels unset (#580d)', () => {
     const o = option();
     expect(o.grid.right).toBe(20);
     expect(o.series.some(s => isTotal(s) || s.label !== undefined)).toBe(false);
-    expect(bySeries('a').data).toEqual([800, 20, null, 600]);
+    expect(bySeries('a').data?.map(datumValue)).toEqual([800, 20, null, 600]);
   });
   it('ignores valueLabels outside a horizontal stacked chart, with a dev warning', async () => {
     await mount({ horizontal: { valueLabels: 'both' }, stacked: false, reaggregation: 'sum' });
@@ -126,7 +127,7 @@ describe('segment labels (#580d, UX-6/12/13)', () => {
     expect(a.label!.formatter!({ value: 12345 })).toContain(',');
     expect(a.label!.formatter!({ value: null })).toBe('');
     expect(typeof a.labelLayout).toBe('function');
-    expect(a.data).toEqual([800, 20, null, 600]);
+    expect(a.data?.map(datumValue)).toEqual([800, 20, null, 600]);
   });
   it('colours the text per fill from the tokens', async () => {
     // #2724: blue takes white text now, so the dark-text case is the orange slot.

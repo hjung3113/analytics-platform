@@ -1,3 +1,4 @@
+import { CHART_MARKS } from './chartMarks';
 import { useDockChartHead } from '../dock/DockChartHead';
 import {
   useCallback,
@@ -470,6 +471,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                 <rect
                   width="8"
                   height="8"
+                  rx={CHART_MARKS.legendSwatchRadius}
                   ref={(element) => {
                     if (element)
                       element.style.fill = readColorToken(

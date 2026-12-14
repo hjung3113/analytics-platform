@@ -3,7 +3,7 @@ import type { ChartOptionInput } from './buildChartOption';
 import type { LaneLayout } from './chartLanes';
 import { chartPointKey, statusBacking, statusBorderColor, statusRing, type ChartStatus } from './chartStatus';
 import { toMs } from './analysisChartShared';
-import { CHART_MARKS } from './chartMarks';
+import { barRadius, CHART_MARKS } from './chartMarks';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 
@@ -21,7 +21,7 @@ const SINGLE_TIME_BAND_RATIO = 0.8;
  * border cannot contrast with the fill. Both are sized from the real piece by `statusRing`, so a thin piece keeps its fill;
  * the native bar draws no status border. Bar chip highlights use this geometry as a separate stroke.
  */
-export function barStatusBackingSeries(input: ChartOptionInput, statuses: ReadonlyMap<string, ChartStatus>, lanes: LaneLayout | null, highlightedValues: ReadonlySet<string>, nativeBarBorders: ReadonlyMap<string, number>, takenSeriesIds: Set<string>): CustomSeriesOption[] {
+export function barStatusBackingSeries(input: ChartOptionInput, statuses: ReadonlyMap<string, ChartStatus>, lanes: LaneLayout | null, highlightedValues: ReadonlySet<string>, nativeBarBorders: ReadonlyMap<string, number>, takenSeriesIds: Set<string>, roundsEnd: (series: ChartOptionInput['displayed'][number], x: string, value: number, index: number) => boolean = () => false): CustomSeriesOption[] {
   const exact = new Set(input.exactPointOutline ? input.selectedPointKeys : undefined);
   if (!statuses.size && !highlightedValues.size && !exact.size) return [];
   const bars = input.displayed.filter(s => input.horizontal || s.kind === 'bar');
@@ -50,7 +50,7 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
         if (typeof v === 'number' && Number.isFinite(v) && (v >= 0) === (value >= 0)) start += v;
       }
       const category = input.xType === 'time' ? toMs(x) : input.categories.indexOf(x);
-      return [{ category, start, end: start + value, backing, stroke, selected, highlighted, nativeBorder: nativeBarBorders.get(key) ?? 0 }];
+      return [{ category, start, end: start + value, corners: roundsEnd(series, x, value, index) ? barRadius(input.horizontal, value) : undefined, backing, stroke, selected, highlighted, nativeBorder: nativeBarBorders.get(key) ?? 0 }];
     });
     if (!pieces.length) return [];
     const renderItem: RenderItem = (params, api) => {
@@ -82,9 +82,10 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       const to = api.coord(input.horizontal ? [end, category] : [category, end]);
       const [fromX = NaN, fromY = NaN] = from; const [toX = NaN, toY = NaN] = to;
       const length = input.horizontal ? Math.abs(toX - fromX) : Math.abs(toY - fromY);
-      const rect = (inset: number) => input.horizontal
+      const bounds = (inset: number) => input.horizontal
         ? { x: Math.min(fromX, toX) + inset, y: fromY + offset + inset, width: Math.max(0, length - 2 * inset), height: Math.max(0, width - 2 * inset) }
         : { x: fromX + offset + inset, y: Math.min(fromY, toY) + inset, width: Math.max(0, width - 2 * inset), height: Math.max(0, length - 2 * inset) };
+      const rect = (inset: number) => ({ ...bounds(inset), r: piece.corners?.map(radius => Math.max(0, radius - inset)) });
       // The status strokes stay inside their piece (#2351).
       const shortSide = Math.min(width, length);
       const statusInset = Math.min(piece.nativeBorder, shortSide / 4);
