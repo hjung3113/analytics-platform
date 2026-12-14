@@ -37,3 +37,9 @@ it('shows removed capabilities and lets the owner remove them without silently d
   fireEvent.click(screen.getByRole('button', { name: '빼기' }));
   expect(change).toHaveBeenCalledWith({ name: '조회', description: '', capabilities: [] });
 });
+
+it('lets the editor shrink to its drawer instead of the longest unwrapped label (#4037)', () => {
+  render(<GroupEditorFields kind="operator" draft={{ name: '', description: '', capabilities: [] }} onChange={vi.fn()} declared={[]} />);
+  // A fieldset defaults to min-inline-size: min-content; jsdom has no layout, so pin the class that overrides it.
+  expect(screen.getByLabelText('이름').closest('fieldset')).toHaveClass('min-w-0');
+});

@@ -24,7 +24,7 @@ export function GroupEditorFields({ draft, onChange, kind, declared, disabled = 
     ...declared.filter(item => !personal || canIncludeInPersonalPermissionGroup(item)).map(item => ({ ...declaredSelectionItem(item.id, declared, lang), capability: item.id })),
   ];
   const unavailable = draft.capabilities.filter(capability => !items.some(item => item.capability === capability));
-  return <fieldset disabled={disabled} className="flex flex-col gap-4 break-keep">
+  return <fieldset disabled={disabled} className="flex min-w-0 flex-col gap-4 break-keep">
     <div className="flex flex-col gap-2"><Label htmlFor={`${prefix}-name`}>{COPY.name}</Label><Input id={`${prefix}-name`} value={draft.name} maxLength={PERMISSION_GROUP_NAME_MAX} onChange={event => onChange({ ...draft, name: event.target.value })} /></div>
     <div className="flex flex-col gap-2"><Label htmlFor={`${prefix}-description`}>{COPY.description}</Label><Textarea id={`${prefix}-description`} value={draft.description} maxLength={PERMISSION_GROUP_DESCRIPTION_MAX} onChange={event => onChange({ ...draft, description: event.target.value })} /></div>
     <p className="text-xs text-text-secondary">{COPY.nonRetroactive}</p>
