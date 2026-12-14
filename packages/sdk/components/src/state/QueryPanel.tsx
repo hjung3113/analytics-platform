@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { formatInstant, type ApiResponse } from '@ap/contracts';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, TransientOverlayScope } from '@ap/ui';
-import { Panel } from '../archetypes/Panel';
+import { PanelFrame } from '../archetypes/Panel';
 import { useGroupedFailureNotice, useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { DockChartPaneId, useDockPendingChart } from '../dock/DockChartHead';
 import { useContextEditorOpener } from '../filters/QueryBarStatus';
@@ -359,11 +359,10 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     {content}{footer}
     </section>
   </QueryPanelTrustContext.Provider></DeclaredQueryPanelContext.Provider>;
-  return <QueryPanelTrustContext.Provider value={panelTrust}><Panel ref={bindPanel} tabIndex={-1} aria-describedby={notice.bannerId} id={id} title={panel.title} subtitle={panel.subtitle}
+  return <QueryPanelTrustContext.Provider value={panelTrust}><PanelFrame ref={bindPanel} tabIndex={-1} aria-describedby={notice.bannerId} id={id} title={panel.title} subtitle={panel.subtitle}
     className={cn(panelClass, 'scroll-mt-40', compactError && '[&>header]:px-2 [&>header_h2]:min-w-0', fill && PAGE_FLOW_FILL_COLUMN)}
-    bodyClassName={fill ? PAGE_FLOW_FILL_COLUMN : undefined} badge={signal} footer={footer}
-    actions={<>{dataTrust}
-      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+    bodyClassName={fill ? PAGE_FLOW_FILL_COLUMN : undefined} badge={signal} trust={dataTrust} footer={footer}
+    actions={<Popover open={menuOpen} onOpenChange={setMenuOpen}>
         <PopoverTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={m('panelMenu', { panel: panel.title })}><MoreHorizontal aria-hidden /></Button></PopoverTrigger>
         <PopoverContent padding="compact" align="end" onCloseAutoFocus={event => {
           if (!handledMenuAction.current) return;
@@ -374,7 +373,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
           {compactError && <PanelMenuRecovery response={visibleError} onRetry={() => runMenuAction(retryQuery)} />}
           <div className="text-xs">{t('technicalInfo')}<p>{t('source')} {source}</p></div>
         </PopoverContent>
-      </Popover></>}>
+      </Popover>}>
     {content}
-  </Panel></QueryPanelTrustContext.Provider>;
+  </PanelFrame></QueryPanelTrustContext.Provider>;
 }

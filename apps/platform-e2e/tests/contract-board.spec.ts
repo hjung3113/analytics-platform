@@ -426,6 +426,89 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     await expect(page.locator('[data-dock-layout] [data-pane-body]').filter({ hasText: '물리 점유율' })).toHaveCount(panes);
     await expect(page.locator('[data-dock-layout] [data-pane-body] [role="status"][aria-busy]')).toHaveCount(0);
   }
+
+  const panelHeadLabels = {
+    ko: { kpi: '지표 요약', chart: 'Job 처리량 추세', table: '확인할 항목', info: '설명', trust: /^데이터 신뢰/, provisional: '잠정', mixed: '로직 버전 혼재' },
+    en: { kpi: 'Metric summary', chart: 'Job throughput trend', table: 'Attention', info: 'Information', trust: /^Data trust/, provisional: 'Provisional', mixed: 'Logic versions mixed' },
+  };
+
+  for (const lang of ['ko', 'en'] as const) {
+    test(`narrow board panel heads keep titles and controls clear (#4037, ${lang})`, async ({ page }, testInfo) => {
+      const labels = panelHeadLabels[lang];
+      await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+      await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
+      await page.goto('/board?sheet=dock');
+      const pane = page.locator('[data-pane-index="0"]');
+      // A chart keeps a second, screen-reader-only region inside its panel; the outer one comes first.
+      const panelFor = (title: string) => pane.getByRole('region', { name: title, exact: true }).first();
+      const headFor = (title: string) => panelFor(title).locator(':scope > header');
+      const kpiTrust = headFor(labels.kpi).getByRole('button', { name: labels.trust });
+      await expect(kpiTrust.getByText(labels.mixed, { exact: true })).toBeVisible();
+      await expect(page.locator('[data-pane-index="1"]').getByRole('region', { name: labels.kpi, exact: true }).getByRole('button', { name: labels.trust })).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+      const box = async (loc: Locator) => {
+        await expect(loc).toBeVisible();
+        const rect = (await loc.boundingBox())!;
+        return { ...rect, right: rect.x + rect.width, bottom: rect.y + rect.height, middle: rect.y + rect.height / 2 };
+      };
+      const wideTitle = await box(headFor(labels.kpi).getByRole('heading', { name: labels.kpi }));
+      expect(Math.abs((await box(kpiTrust)).middle - wideTitle.middle)).toBeLessThanOrEqual(1);
+
+      const { sash, box: sashBox } = await verticalSash(page.locator('[data-board-dock]'));
+      const paneBox = await box(pane);
+      await dragSashBy(page, sash, paneBox.x - sashBox.x);
+      // The dock clamps the track to 334px, with up to one extra CSS pixel on the rendered pane.
+      const narrowPaneWidth = 334;
+      await expect.poll(async () => Math.abs((await box(pane)).width - narrowPaneWidth)).toBeLessThanOrEqual(1);
+
+      for (const [kind, title] of Object.entries({ kpi: labels.kpi, chart: labels.chart, table: labels.table })) {
+        await test.step(kind, async () => {
+          const head = headFor(title);
+          const heading = head.getByRole('heading', { name: title, exact: true });
+          const titleBox = await box(heading);
+          const info = kind === 'chart' ? undefined : await box(head.getByRole('button', { name: labels.info, exact: true }));
+          const menu = await box(head.getByRole('button', { name: lang === 'ko' ? `${title} 더보기` : `More for ${title}`, exact: true }));
+          const trust = head.getByRole('button', { name: labels.trust });
+          const trustBox = await box(trust);
+          const panel = await box(panelFor(title));
+          const controls = [titleBox, ...(info ? [info] : []), menu, trustBox];
+
+          for (const [index, control] of controls.entries()) {
+            expect(control.x).toBeGreaterThanOrEqual(panel.x);
+            expect(control.right).toBeLessThanOrEqual(panel.right);
+            expect(control.y).toBeGreaterThanOrEqual(panel.y);
+            expect(control.bottom).toBeLessThanOrEqual(panel.bottom);
+            for (const next of controls.slice(index + 1)) {
+              const overlap = control.x < next.right && next.x < control.right && control.y < next.bottom && next.y < control.bottom;
+              expect(overlap).toBe(false);
+            }
+          }
+          // The table menu is centered against the title and subtitle together.
+          expect(titleBox.middle).toBeGreaterThan(menu.y);
+          expect(titleBox.middle).toBeLessThan(menu.bottom);
+          if (info) expect(Math.abs(info.middle - titleBox.middle)).toBeLessThanOrEqual(1);
+
+          if (kind === 'kpi') {
+            expect(await heading.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(Math.ceil(titleBox.width));
+            expect(trustBox.y).toBeGreaterThanOrEqual(menu.bottom);
+            const icon = await box(trust.locator('svg.lucide-database'));
+            for (const badge of [labels.provisional, labels.mixed]) {
+              const badgeBox = await box(trust.getByText(badge, { exact: true }));
+              expect(badgeBox.x).toBeGreaterThanOrEqual(trustBox.x);
+              expect(badgeBox.right).toBeLessThanOrEqual(trustBox.right);
+              expect(Math.abs(badgeBox.middle - icon.middle)).toBeLessThanOrEqual(1);
+            }
+          }
+          if (kind !== 'chart') {
+            await head.scrollIntoViewIfNeeded();
+            await evidence(page, testInfo, `narrow-board-${kind}-head-${lang}`);
+          }
+        });
+      }
+    });
+  }
+
   /**
    * Drags like a person: press, stepped move, a few small moves over the target, release. `dragTo` sends one move, and when a
    * pane's query resolves mid-drag the element under the pointer is replaced; with no later dragover the browser ends the drag
