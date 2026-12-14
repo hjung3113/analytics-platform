@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { Slot } from '../../../dock/engine/edit';
 import type { FreeBranch, FreeGroup, FreeNode, Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
@@ -275,29 +274,23 @@ describe.each(['fit', 'stack'] as const)('order-independent hidden reopen (%s)',
     );
     const withoutC = runFrom(start, { type: 'hide', panelId: 'c' });
 
-    // (a) Corrupted slot stripped through readWorkspace: a and b still restore in any order with exact sizes, c stays hidden.
+    // Corrupted slot stripped by migrate.readSlot through readWorkspace: a and b still restore in any order with exact sizes, c stays hidden.
     const corruptedJson = preferences(hidden) as Record<string, unknown>;
     (corruptedJson.panels as Record<string, Record<string, unknown>>).c!.slot = { broken: true };
     const reloaded = readWorkspace(corruptedJson, spec, ctx);
     expect(reloaded.panels?.c?.slot).toBeUndefined();
-    const backFromReload = runFrom(reloaded, { type: 'show', panelId: 'a' }, { type: 'show', panelId: 'b' });
-    expect(backFromReload.layout).toEqual(withoutC.layout);
-    expect(backFromReload.panels?.c?.place).toEqual({ at: 'hidden' });
-
-    // (b) In-memory malformed slot object on c: show a still restores a and keeps b and c hidden with exact sizes.
-    const malformedInMemory: WorkspaceState = {
-      ...hidden,
-      panels: {
-        ...hidden.panels,
-        c: { place: { at: 'hidden' }, slot: { broken: true } as unknown as Slot },
-      },
-    };
-    const shownA = runFrom(malformedInMemory, { type: 'show', panelId: 'a' });
+    const shownA = runFrom(reloaded, { type: 'show', panelId: 'a' });
     expect(places(shownA.layout)).toEqual([[['trend'], ['a']]]);
     expect(shownA.panels?.b?.place).toEqual({ at: 'hidden' });
     expect(shownA.panels?.c?.place).toEqual({ at: 'hidden' });
     const shownAB = runFrom(shownA, { type: 'show', panelId: 'b' });
     expect(shownAB.layout).toEqual(withoutC.layout);
+    expect(shownAB.panels?.c?.place).toEqual({ at: 'hidden' });
+
+    // Reopening c itself after its unreadable slot was dropped falls back to the default rule without throwing.
+    const shownC = runFrom(shownAB, { type: 'show', panelId: 'c' });
+    expect(places(shownC.layout)).toEqual([[['trend'], ['a', 'c'], ['b']]]);
+    expect(shownC.panels).toBeUndefined();
   });
 
   it('follows a neighbour that moved while the tab was hidden', () => {

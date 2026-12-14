@@ -1,5 +1,6 @@
 import { flattenOf, insert, removePanels, type Slot } from '../../dock/engine/edit';
-import { locate, locatePanel, nodeAt, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
+import { CAP, FULL, allot, rebase, sumWeights } from '../../dock/engine/shares';
+import { isColumn, isStackRowNode, locate, locatePanel, nodeAt, panelOrder, type FreeBranch, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import type { DepartureRecord, WorkspaceState } from './types';
 
 export const departureLimit = 16;
@@ -103,38 +104,66 @@ export function restorePlacement(layout: Layout, record: DepartureRecord, target
   return next.layout === layout ? undefined : next;
 }
 
-function isReadableNode(node: unknown): node is FreeNode {
-  if (!node || typeof node !== 'object') return false;
-  const record = node as Record<string, unknown>;
-  if (record.type === 'group') {
-    return Array.isArray(record.panels) && record.panels.length > 0 && record.panels.every(id => typeof id === 'string');
-  }
-  if (record.type === 'branch') {
-    return (record.dir === 'row' || record.dir === 'column')
-      && Array.isArray(record.children) && record.children.length >= 2
-      && Array.isArray(record.sizes) && record.sizes.length === record.children.length
-      && record.children.every(isReadableNode);
-  }
-  return false;
+function findSplitStackRow(
+  layout: Layout,
+  slot: Slot,
+): { start: number; remaining: FreeBranch & { dir: 'column' } } | undefined {
+  if (layout.mode !== 'stack' || slot.row === undefined || slot.path.length !== 0) return undefined;
+  if (!('branch' in slot) || !slot.collapsed || slot.collapsed.dir !== 'row') return undefined;
+  const { remaining } = slot;
+  if (!remaining || !isColumn(remaining) || remaining.children.length < 2) return undefined;
+  const first = panelOrder(remaining.children[0]!)[0];
+  if (first === undefined) return undefined;
+  const start = locatePanel(layout, first)?.row;
+  if (start === undefined || start + remaining.children.length > layout.rows.length) return undefined;
+  const matches = remaining.children.every((child, offset) =>
+    sameStructure(layout.rows[start + offset]!.node, child));
+  return matches ? { start, remaining } : undefined;
 }
 
-function isReadableSlot(slot: unknown): slot is Slot {
-  if (!slot || typeof slot !== 'object') return false;
-  const candidate = slot as Record<string, unknown>;
-  if (!Array.isArray(candidate.panels) || !candidate.panels.length || !candidate.panels.every(id => typeof id === 'string')) return false;
-  if (!Array.isArray(candidate.path) || !candidate.path.every(index => Number.isInteger(index) && index >= 0)) return false;
-  if (candidate.remaining !== undefined && !isReadableNode(candidate.remaining)) return false;
-  if (candidate.rowsAfter !== undefined && (!Array.isArray(candidate.rowsAfter) || !candidate.rowsAfter.every(isReadableNode))) return false;
-  if ('tab' in candidate && candidate.tab !== undefined) {
-    const tab = candidate.tab as Record<string, unknown>;
-    return typeof tab === 'object' && tab !== null
-      && Array.isArray(tab.group) && tab.group.every(id => typeof id === 'string')
-      && Number.isInteger(tab.at) && (tab.at as number) >= 0;
+function regroupRowGeometry(
+  rows: readonly StackRow[],
+  remaining: FreeBranch & { dir: 'column' },
+): { sizes: number[]; px?: number } {
+  if (!rows.every(row => row.px !== undefined)) return { sizes: remaining.sizes };
+  const heights = rows.map(row => row.px!);
+  const total = sumWeights(heights);
+  const matchesSaved = total <= CAP && allot(total, remaining.sizes).every((px, index) => px === heights[index]);
+  if (matchesSaved) return { sizes: remaining.sizes, px: total };
+  return { sizes: total > FULL ? rebase(heights) : heights, px: total };
+}
+
+function restoreSplitStackRow(layout: Layout, panelId: string, slot: Slot): Layout | undefined {
+  const match = findSplitStackRow(layout, slot);
+  if (!match || layout.mode !== 'stack') return undefined;
+  const { start, remaining } = match;
+  const count = remaining.children.length;
+  const matchedRows = layout.rows.slice(start, start + count);
+  const { sizes, px } = regroupRowGeometry(matchedRows, remaining);
+  const column: FreeBranch = {
+    type: 'branch',
+    dir: 'column',
+    sizes,
+    children: matchedRows.map(({ node }) => node),
+  };
+  const restored = insert(
+    { mode: 'fit', root: column },
+    { type: 'group', panels: [panelId], active: panelId },
+    { slot, row: 0, path: [], index: replayIndex(slot) },
+    { ofTarget: 0 },
+  );
+  if (restored.layout.mode !== 'fit' || restored.layout.root === column || !isStackRowNode(restored.layout.root)) {
+    return undefined;
   }
-  if (!candidate.share || typeof candidate.share !== 'object') return false;
-  if ('branch' in candidate && !isReadableNode(candidate.branch)) return false;
-  if ('collapsed' in candidate && candidate.collapsed !== undefined && !isReadableNode(candidate.collapsed)) return false;
-  return true;
+  const row: StackRow = px === undefined ? { node: restored.layout.root } : { node: restored.layout.root, px };
+  return {
+    mode: 'stack',
+    rows: [...layout.rows.slice(0, start), row, ...layout.rows.slice(start + count)],
+  };
+}
+
+function restoreSlot(layout: Layout, panelId: string, slot: Slot): Layout | undefined {
+  return restorePlacement(layout, { panelId, slot })?.layout ?? restoreSplitStackRow(layout, panelId, slot);
 }
 
 function collectNodePanels(node: FreeNode | undefined, out: Set<string>): void {
@@ -166,6 +195,8 @@ function slotMentions(slot: Slot): Set<string> {
 function slotInPlace(layout: Layout, slot: Slot): boolean {
   if (slot.rowsAfter) return matchingRows(layout, slot.rowsAfter);
   if (!slot.remaining) return false;
+  const split = findSplitStackRow(layout, slot);
+  if (split) return split.start === slot.row;
   const root = layout.mode === 'fit' ? layout.root : layout.rows[slot.row ?? 0]?.node;
   const node = root && nodeAt(root, slot.path);
   return Boolean(node && sameStructure(node, slot.remaining));
@@ -203,15 +234,14 @@ export function restoreHiddenPlacement(
   slot: Slot,
   { hidden }: { hidden: boolean },
 ): WorkspaceState | undefined {
-  if (!isReadableSlot(slot)) return undefined;
   if (!hidden) {
-    const restored = restorePlacement(state.layout, { panelId: id, slot });
-    return restored ? { ...state, layout: restored.layout } : undefined;
+    const layout = restoreSlot(state.layout, id, slot);
+    return layout ? { ...state, layout } : undefined;
   }
 
   const pending = new Map<string, Slot>([[id, slot]]);
   for (const [panelId, intent] of Object.entries(state.panels ?? {})) {
-    if (panelId === id || intent.place.at !== 'hidden' || !isReadableSlot(intent.slot)) continue;
+    if (panelId === id || intent.place.at !== 'hidden' || !intent.slot) continue;
     if (locatePanel(state.layout, panelId)) continue;
     pending.set(panelId, intent.slot);
   }
@@ -226,9 +256,9 @@ export function restoreHiddenPlacement(
     for (const panelId of rankPending(current, pending, left)) {
       if (budget <= 0) return undefined;
       budget--;
-      const restored = restorePlacement(current, { panelId, slot: pending.get(panelId)! });
+      const restored = restoreSlot(current, panelId, pending.get(panelId)!);
       if (!restored) continue;
-      const done = solve(restored.layout, left.filter(candidate => candidate !== panelId), [...used, panelId]);
+      const done = solve(restored, left.filter(candidate => candidate !== panelId), [...used, panelId]);
       if (done) return done;
     }
     return undefined;
