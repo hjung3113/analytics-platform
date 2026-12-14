@@ -39,7 +39,7 @@ export function useCreateFindingFromSurveyResponse(
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: ['findings'] }),
         queryClient.invalidateQueries({ queryKey: surveyKeys.results(surveyId) }),
-        queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeFollowUp(surveyId) }),
+        queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeRead(surveyId) }),
       ]);
     },
   });

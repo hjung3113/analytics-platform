@@ -9,12 +9,18 @@ import { Button, EmptyState } from '@ap/ui';
 import { FilePlus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Survey } from '../../types';
-import { CreateFindingDraftPanel, excerptsByResponse } from './CreateFindingDraftPanel';
+import {
+  CreateFindingDraftPanel,
+  type FindingDraftInput,
+  excerptsByResponse,
+} from './CreateFindingDraftPanel';
 
 export interface SurveyResultsSummaryProps {
   survey: Survey;
   results: SurveyResultDto;
   followUpRead?: OutcomeFollowUpReadDto | null | undefined;
+  findingDraft?: FindingDraftInput | null | undefined;
+  onFindingDraftChange?: ((next: FindingDraftInput | null) => void) | undefined;
 }
 
 function SurveyResultsAccessRequest({
@@ -164,13 +170,17 @@ function NextActions({
   actions,
   results,
   surveyId,
+  findingDraft,
+  onFindingDraftChange,
 }: {
   actions: SurveyResultDto['next_actions'];
   results: SurveyResultDto;
   surveyId: string;
+  findingDraft?: FindingDraftInput | null | undefined;
+  onFindingDraftChange?: ((next: FindingDraftInput | null) => void) | undefined;
 }) {
   const { notify } = useHostNotice();
-  const [draftOpen, setDraftOpen] = useState(false);
+  const [localDraftOpen, setLocalDraftOpen] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [readyFindingId, setReadyFindingId] = useState<string | null>(null);
   const [loadErrorFindingId, setLoadErrorFindingId] = useState<string | null>(null);
@@ -178,6 +188,36 @@ function NextActions({
   const excerptsSuppressed = results.questions.some(
     (question) => 'excerpts_suppressed' in question && question.excerpts_suppressed,
   );
+  const controlledDraft = onFindingDraftChange !== undefined;
+  const hasCreateFinding = actions.some(
+    (action) => action.id === 'create_finding' && action.availability === 'allowed',
+  );
+  const draftResponseEligible =
+    findingDraft == null ||
+    findingDraft.responseId === undefined ||
+    groups.some((group) => group[0]?.response_id === findingDraft.responseId);
+  const canRestoreDraft =
+    controlledDraft &&
+    findingDraft != null &&
+    hasCreateFinding &&
+    groups.length > 0 &&
+    draftResponseEligible;
+  const draftOpen = controlledDraft ? canRestoreDraft : localDraftOpen;
+
+  useEffect(() => {
+    if (controlledDraft && findingDraft != null && !canRestoreDraft) onFindingDraftChange(null);
+  }, [canRestoreDraft, controlledDraft, findingDraft, onFindingDraftChange]);
+
+  const activeSelectedFindingId =
+    selectedFindingId !== null &&
+    actions.some(
+      (action) =>
+        action.id === 'request_task' &&
+        action.availability === 'allowed' &&
+        action.source_finding_id === selectedFindingId,
+    )
+      ? selectedFindingId
+      : null;
 
   const handleReady = useCallback((findingId: string) => setReadyFindingId(findingId), []);
   const handleLoadError = useCallback((findingId: string) => {
@@ -239,7 +279,10 @@ function NextActions({
                   className="w-full justify-start text-left"
                   data-action-id={action.id}
                   disabled={unavailable}
-                  onClick={() => setDraftOpen(true)}
+                  onClick={() => {
+                    if (controlledDraft) onFindingDraftChange({ excerptIds: [], severity: 'medium' });
+                    else setLocalDraftOpen(true);
+                  }}
                   type="button"
                   variant={unavailable ? 'secondary' : 'primary'}
                 >
@@ -255,13 +298,17 @@ function NextActions({
                 )}
                 {draftOpen && (
                   <CreateFindingDraftPanel
+                    {...(controlledDraft && findingDraft
+                      ? { draft: findingDraft, onDraftChange: onFindingDraftChange }
+                      : {})}
                     groups={groups}
                     onCreated={(finding) => {
                       notify({
                         tone: 'success',
                         message: `Finding 생성 완료: ${finding.display_id}`,
                       });
-                      setDraftOpen(false);
+                      if (controlledDraft) onFindingDraftChange(null);
+                      else setLocalDraftOpen(false);
                     }}
                     surveyId={surveyId}
                   />
@@ -270,13 +317,17 @@ function NextActions({
             );
           }
           const actionLoading =
-            selectedFindingId === action.source_finding_id &&
+            activeSelectedFindingId === action.source_finding_id &&
             readyFindingId !== action.source_finding_id;
           return (
             <div className="space-y-1" key={actionKey}>
               <Button
                 data-action-id={action.id}
-                disabled={actionLoading || readyFindingId === action.source_finding_id}
+                disabled={
+                  actionLoading ||
+                  (activeSelectedFindingId === action.source_finding_id &&
+                    readyFindingId === action.source_finding_id)
+                }
                 loading={actionLoading}
                 onClick={() => {
                   setLoadErrorFindingId(null);
@@ -293,7 +344,7 @@ function NextActions({
                   Finding을 불러오지 못했습니다.
                 </p>
               )}
-              {selectedFindingId === action.source_finding_id && (
+              {activeSelectedFindingId === action.source_finding_id && (
                 <SelectedFindingRequest
                   findingId={action.source_finding_id}
                   key={action.source_finding_id}
@@ -310,7 +361,13 @@ function NextActions({
   );
 }
 
-export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyResultsSummaryProps) {
+export function SurveyResultsSummary({
+  survey,
+  results,
+  followUpRead,
+  findingDraft,
+  onFindingDraftChange,
+}: SurveyResultsSummaryProps) {
   const { canLink } = useHostSeam();
   // The aggregate DTO has no outcome score or poor-result flag. Keep this
   // annotation tied to backend-provided follow-up availability rather than
@@ -438,7 +495,13 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
               ))
             )}
           </div>
-          <NextActions actions={results.next_actions} results={results} surveyId={survey.id} />
+          <NextActions
+            actions={results.next_actions}
+            findingDraft={findingDraft}
+            onFindingDraftChange={onFindingDraftChange}
+            results={results}
+            surveyId={survey.id}
+          />
         </div>
       </div>
     </main>

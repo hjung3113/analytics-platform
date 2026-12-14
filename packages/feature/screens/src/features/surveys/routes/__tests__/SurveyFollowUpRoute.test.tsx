@@ -13,11 +13,10 @@ const {
   useCloseSurvey,
   useOpenSurvey,
   useSurvey,
-  useSurveyResults,
   useSurveyManageGate,
   useSurveyReadGate,
   useSurveys,
-  useOutcomeFollowUp,
+  useSurveyOutcomeRead,
   apiClient,
   apiRequest,
   markConsumed,
@@ -27,11 +26,10 @@ const {
   useCloseSurvey: vi.fn(() => ({ mutate: vi.fn(), isPending: false, error: null })),
   useOpenSurvey: vi.fn(() => ({ mutate: vi.fn(), isPending: false, error: null })),
   useSurvey: vi.fn(),
-  useSurveyResults: vi.fn(),
   useSurveyManageGate: vi.fn(),
   useSurveyReadGate: vi.fn(),
   useSurveys: vi.fn(),
-  useOutcomeFollowUp: vi.fn(),
+  useSurveyOutcomeRead: vi.fn(),
   apiClient: vi.fn(),
   apiRequest: vi.fn(),
   markConsumed: vi.fn(),
@@ -51,12 +49,11 @@ vi.mock('../../hooks/useSurveys', async (importOriginal) => ({
   useCloseSurvey,
   useOpenSurvey,
   useSurvey,
-  useSurveyResults,
   useSurveys,
 }));
 vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/useOutcomeFollowUp')>()),
-  useOutcomeFollowUp,
+  useSurveyOutcomeRead,
 }));
 vi.mock('../SurveyPermissionGate', () => ({
   useSurveyManageGate,
@@ -195,6 +192,7 @@ const results = {
   survey_id: surveyId,
   status: 'closed' as const,
   identity_protected: true,
+  personal_response_access: 'allowed' as const,
   response_state: 'visible' as const,
   anonymity_threshold: 5,
   questions: [
@@ -228,12 +226,21 @@ function renderSurveyRoute(read: unknown = holderRead, resultData: unknown = res
     listeners.add(listener);
     return () => listeners.delete(listener);
   };
-  useOutcomeFollowUp.mockImplementation(() => ({
-    data: useSyncExternalStore(subscribe, () => current),
-    isLoading: false,
-    isError: false,
-  }));
-  useSurveyResults.mockReturnValue({ data: resultData, isLoading: false, isError: false });
+  useSurveyOutcomeRead.mockImplementation(() => {
+    const followUp = useSyncExternalStore(subscribe, () => current) as { personal_access?: boolean };
+    const access = followUp.personal_access === false ? 'non-holder' : 'holder';
+    return {
+      data: { kind: 'agreed', access, results: resultData, followUp },
+      readStartedAt: 1,
+      error: null,
+      errorUpdatedAt: 0,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      isSuccess: true,
+      refetch: vi.fn(),
+    };
+  });
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createRouter({
@@ -470,9 +477,8 @@ describe('/surveys/:surveyId/follow-up route', () => {
     ]);
     expect(markConsumed).toHaveBeenCalledOnce();
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['surveys', surveyId, 'outcome-follow-up'],
+      queryKey: ['surveys', surveyId, 'outcome-read'],
     });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['surveys', surveyId, 'results'] });
   });
 
   it.each([
@@ -498,9 +504,8 @@ describe('/surveys/:surveyId/follow-up route', () => {
     expect(await screen.findByTestId('follow-up-decision-notice')).toHaveTextContent(message);
     expect(markConsumed).toHaveBeenCalledOnce();
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['surveys', surveyId, 'outcome-follow-up'],
+      queryKey: ['surveys', surveyId, 'outcome-read'],
     });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['surveys', surveyId, 'results'] });
 
     rerenderRead({
       ...holderRead,
@@ -658,8 +663,7 @@ describe('/surveys/:surveyId/follow-up route', () => {
       },
     );
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['surveys', surveyId, 'outcome-follow-up'],
+      queryKey: ['surveys', surveyId, 'outcome-read'],
     });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['surveys', surveyId, 'results'] });
   });
 });

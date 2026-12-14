@@ -32,11 +32,11 @@ function Results() {
 
 const reads = {
   results: {
-    key: surveyKeys.results(S1_ID),
     body: {
       survey_id: S1_ID,
       status: 'closed',
       identity_protected: true,
+      personal_response_access: 'allowed',
       response_state: 'visible',
       anonymity_threshold: 5,
       questions: [],
@@ -44,7 +44,6 @@ const reads = {
     },
   },
   'outcome-follow-up': {
-    key: surveyKeys.outcomeFollowUp(S1_ID),
     body: {
       survey_id: S1_ID,
       classifiable: true,
@@ -111,7 +110,7 @@ it.each(['reopen', 'retry'] as const)('recovers Outcome Results on %s', async (r
 it.each([
   ['results', 'outcome-follow-up'],
   ['outcome-follow-up', 'results'],
-] as const)('holds back an earlier %s success across a %s denial', async (earlier, denied) => {
+] as const)('holds back an earlier %s success across a %s denial and recovers from a fresh pair', async (earlier, denied) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   let finishEarlier!: (response: Response) => void;
   const earlierResponse = new Promise<Response>((resolve) => {
@@ -131,10 +130,6 @@ it.each([
     if (path === `/surveys/${S1_ID}/${denied}`) return deniedFetch();
     return fetch(input, init);
   });
-  const refetch = (queryKey: readonly unknown[]) =>
-    act(async () => {
-      await queryClient.refetchQueries({ queryKey, exact: true });
-    });
 
   const show = (child: ReactNode) => render(
     <QueryClientProvider client={queryClient}>
@@ -143,31 +138,46 @@ it.each([
   );
   show(<Results />);
 
+  // Immediate 403 before the deferred counterpart settles.
   expect(await screen.findByText('permission-denied')).toBeInTheDocument();
   expect(earlierFetch).toHaveBeenCalledTimes(1);
+  expect(deniedFetch).toHaveBeenCalledTimes(1);
   await waitFor(() => {
     expect(queryClient.getQueryData(surveyKeys.resultsReadDenial(S1_ID))).toMatchObject({
       blocked: true,
     });
   });
-  const deniedAt = queryClient.getQueryState(reads[denied].key)?.errorUpdatedAt ?? 0;
-  await waitFor(() => expect(Date.now()).toBeGreaterThan(deniedAt));
-  await refetch(reads[denied].key);
+
   await act(async () => {
     finishEarlier(json(reads[earlier].body));
   });
   await waitFor(() => expect(screen.getByTestId('projection')).toHaveAttribute('data-fetching', '0'));
-  expect(queryClient.getQueryState(reads[earlier].key)?.status).toBe('success');
+  expect(screen.getByText('permission-denied')).toBeInTheDocument();
+
+  // Older-success barrier: a stale success with readStartedAt <= denial.at cannot clear the denial.
+  const recordedDenial = queryClient.getQueryData<{ at?: number }>(surveyKeys.resultsReadDenial(S1_ID));
+  act(() => {
+    queryClient.setQueryData(surveyKeys.outcomeRead(S1_ID), {
+      readStartedAt: recordedDenial?.at ?? 1,
+      data: {
+        kind: 'agreed',
+        access: 'holder',
+        results: reads.results.body,
+        followUp: reads['outcome-follow-up'].body,
+      },
+    });
+  });
   expect(screen.getByText('permission-denied')).toBeInTheDocument();
 
   show(<SurveyFollowUpScreen surveyId={S1_ID} />);
-  const unavailable = earlier === 'results'
-    ? '승인된 발췌를 불러오지 못했습니다. Finding 생성을 사용할 수 없습니다.'
-    : '후속 검토를 불러오지 못했습니다.';
-  expect(screen.getByText(unavailable)).toBeInTheDocument();
+  expect(screen.getByText('설문 결과를 볼 권한이 없습니다.')).toBeInTheDocument();
+  expect(screen.queryByTestId('survey-follow-up-review')).not.toBeInTheDocument();
 
-  await refetch(reads[earlier].key);
+  // Fresh pair started after denial.at clears the barrier on both screens.
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: surveyKeys.outcomeRead(S1_ID), exact: true });
+  });
   expect(await screen.findByText('ready with follow-up')).toBeInTheDocument();
-  expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
+  expect(screen.queryByText('설문 결과를 볼 권한이 없습니다.')).not.toBeInTheDocument();
   expect(screen.getByTestId('survey-follow-up-review')).toBeInTheDocument();
 });

@@ -60,7 +60,148 @@ vi.mock('../../hooks/useSurveys', async (importOriginal) => ({
   useSurveyResults,
   useSurveys,
 }));
-vi.mock('../../hooks/useOutcomeFollowUp', () => ({ useOutcomeFollowUp }));
+vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../hooks/useOutcomeFollowUp')>();
+  return {
+    ...actual,
+    useSurveyOutcomeRead: () => {
+      const resultsRead = useSurveyResults() as {
+        data?: unknown;
+        isLoading?: boolean;
+        isError?: boolean;
+        error?: unknown;
+        readStartedAt?: number;
+        errorUpdatedAt?: number;
+        refetch?: () => void;
+      };
+      const followUpRead = useOutcomeFollowUp() as {
+        data?: { personal_access?: boolean };
+        isLoading?: boolean;
+        isError?: boolean;
+        error?: unknown;
+        readStartedAt?: number;
+        errorUpdatedAt?: number;
+        refetch?: () => void;
+      };
+      const refetch = () => {
+        resultsRead.refetch?.();
+        followUpRead.refetch?.();
+      };
+      const isDenialError = (error: unknown) =>
+        error instanceof ApiError &&
+        (error.status === 403 || (error.status === 404 && error.code === 'not_found.record'));
+      const rDenied = resultsRead.isError && isDenialError(resultsRead.error);
+      const fDenied = followUpRead.isError && isDenialError(followUpRead.error);
+      if (rDenied || fDenied) {
+        const error =
+          rDenied && (resultsRead.error as ApiError).status === 403
+            ? resultsRead.error
+            : fDenied && (followUpRead.error as ApiError).status === 403
+              ? followUpRead.error
+              : rDenied
+                ? resultsRead.error
+                : followUpRead.error;
+        const errorUpdatedAt = Math.max(resultsRead.errorUpdatedAt ?? 0, followUpRead.errorUpdatedAt ?? 0);
+        return {
+          data: undefined,
+          readStartedAt: undefined,
+          isLoading: false,
+          isFetching: false,
+          isError: true,
+          isSuccess: false,
+          error,
+          errorUpdatedAt,
+          refetch,
+        };
+      }
+      if (resultsRead.isLoading || followUpRead.isLoading) {
+        return {
+          data: undefined,
+          readStartedAt: undefined,
+          isLoading: true,
+          isFetching: true,
+          isError: false,
+          isSuccess: false,
+          error: null,
+          errorUpdatedAt: 0,
+          refetch,
+        };
+      }
+      if (resultsRead.isError) {
+        return {
+          data: undefined,
+          readStartedAt: undefined,
+          isLoading: false,
+          isFetching: false,
+          isError: true,
+          isSuccess: false,
+          error: resultsRead.error,
+          errorUpdatedAt: resultsRead.errorUpdatedAt ?? 0,
+          refetch,
+        };
+      }
+      if (followUpRead.isError) {
+        if (resultsRead.data) {
+          return {
+            data: {
+              kind: 'follow-up-error' as const,
+              results: resultsRead.data,
+              followUpError: followUpRead.error,
+            },
+            readStartedAt: undefined,
+            isLoading: false,
+            isFetching: false,
+            isError: false,
+            isSuccess: true,
+            error: null,
+            errorUpdatedAt: 0,
+            refetch,
+          };
+        }
+        return {
+          data: undefined,
+          readStartedAt: undefined,
+          isLoading: false,
+          isFetching: false,
+          isError: true,
+          isSuccess: false,
+          error: followUpRead.error,
+          errorUpdatedAt: followUpRead.errorUpdatedAt ?? 0,
+          refetch,
+        };
+      }
+      const followUp = followUpRead.data ?? {
+        survey_id: surveyId,
+        classifiable: false,
+        follow_up_needed: false,
+        personal_access: false,
+        items: null,
+      };
+      const readStartedAt =
+        resultsRead.readStartedAt !== undefined && followUpRead.readStartedAt !== undefined
+          ? Math.min(resultsRead.readStartedAt, followUpRead.readStartedAt)
+          : (resultsRead.readStartedAt ?? followUpRead.readStartedAt);
+      return {
+        data: resultsRead.data
+          ? {
+              kind: 'agreed' as const,
+              access: followUp.personal_access ? ('holder' as const) : ('non-holder' as const),
+              results: resultsRead.data,
+              followUp,
+            }
+          : undefined,
+        readStartedAt,
+        isLoading: false,
+        isFetching: false,
+        isError: false,
+        isSuccess: Boolean(resultsRead.data),
+        error: null,
+        errorUpdatedAt: 0,
+        refetch,
+      };
+    },
+  };
+});
 vi.mock('../SurveyPermissionGate', () => ({
   useSurveyManageGate,
   useSurveyManageAnySystemGate,
@@ -352,7 +493,8 @@ describe('/surveys/:surveyId/results route', () => {
       'href',
       '/surveys',
     );
-    expect(within(header).getByRole('link', { name: '후속 조치 · 1' })).toBeInTheDocument();
+    expect(within(header).queryByRole('link', { name: /후속 조치/ })).not.toBeInTheDocument();
+    expect(within(header).queryByText('후속 조치 · 1')).not.toBeInTheDocument();
   });
 
   it('shows a retryable results read error and refetches results instead of the survey', async () => {
@@ -400,7 +542,8 @@ describe('/surveys/:surveyId/results route', () => {
       'href',
       '/surveys',
     );
-    expect(within(header).getByRole('link', { name: '후속 조치 · 1' })).toBeInTheDocument();
+    expect(within(header).queryByRole('link', { name: /후속 조치/ })).not.toBeInTheDocument();
+    expect(within(header).queryByText('후속 조치 · 1')).not.toBeInTheDocument();
     expect(screen.queryByText('설문 결과를 찾을 수 없습니다.')).not.toBeInTheDocument();
     const retry = screen.getByRole('button', { name: '다시 시도' });
     expect(liveRegion).toContainElement(retry);
@@ -638,8 +781,8 @@ describe('/surveys/:surveyId/results route', () => {
     expect(await screen.findByTestId('survey-results-summary')).toBeInTheDocument();
     expect(screen.getByText('응답 12건')).toBeInTheDocument();
     expect(screen.getByText('Retained distribution')).toBeInTheDocument();
-    expect(screen.getByText('Retained approved excerpt')).toBeInTheDocument();
-    expect(screen.getByTestId('survey-result-next-actions')).toBeInTheDocument();
+    expect(screen.queryByText('Retained approved excerpt')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('survey-result-next-actions')).not.toBeInTheDocument();
     const header = screen.getByTestId('survey-result-header');
     expect(within(header).queryByRole('link', { name: /후속 조치/ })).not.toBeInTheDocument();
     expect(within(header).queryByText('후속 조치 · 1')).not.toBeInTheDocument();

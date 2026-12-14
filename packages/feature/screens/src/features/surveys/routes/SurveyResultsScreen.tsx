@@ -2,19 +2,36 @@
 // (platform ADR-0071; #764 q). The route hands `surveyId` in; every link goes through the host seam.
 
 import { ListStateMessage } from '../../../components/ListStateMessage';
+import type { FindingDraftInput } from '../components/results/CreateFindingDraftPanel';
+import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { SurveyResultsSummary } from '../components/results/SurveyResultsSummary';
+import { useScopedSurveyDraft } from '../hooks/useOutcomeFollowUp';
 import { useSurveyResultsController } from '../hooks/useSurveyResultsController';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
-import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
-import { Button, EmptyState, PermissionBlockedPanel, WorkbenchShell } from '@ap/ui';
+import { Button, EmptyState, WorkbenchShell } from '@ap/ui';
 import type { ReactNode } from 'react';
 
 export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
-  const { survey, gate, content, followUp, resultsAreSuccessful, canRetryDeniedReads, refetchResults } =
-    useSurveyResultsController(surveyId);
+  const {
+    survey,
+    gate,
+    content,
+    followUp,
+    resultsAreSuccessful,
+    canRetryDeniedReads,
+    securityEpoch,
+    discardDrafts,
+    refetchResults,
+  } = useSurveyResultsController(surveyId);
+  const [findingDraft, setFindingDraft] = useScopedSurveyDraft<FindingDraftInput>({
+    surveyId,
+    actorId: gate.actorId,
+    epoch: securityEpoch,
+    discard: !gate.canRead || discardDrafts,
+  });
 
   if (isPermissionDenied(survey.error)) {
     return (
@@ -111,10 +128,53 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
         </div>
       );
       break;
+    case 'unconfirmed': {
+      const body =
+        content.reason === 'disagreed'
+          ? SURVEY_RESULTS_COPY.personalAccessUnconfirmedBody
+          : SURVEY_RESULTS_COPY.personalAccessUnknownBody;
+      resultsContent = content.results ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <ResultsNoticeBanner
+            body={body}
+            onRetry={refetchResults}
+            role="alert"
+            testId="survey-personal-access-unconfirmed"
+            title={SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle}
+          />
+          <SurveyResultsSummary followUpRead={null} results={content.results} survey={survey.data} />
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <ListStateMessage
+            variant="error"
+            title={SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle}
+            body={body}
+            action={{ label: SURVEY_RESULTS_COPY.retry, onClick: refetchResults }}
+          />
+        </div>
+      );
+      break;
+    }
+    case 'follow-up-error':
+      resultsContent = (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <ResultsNoticeBanner
+            body={SURVEY_RESULTS_COPY.followUpStatusUnavailableNotice}
+            onRetry={refetchResults}
+            role="status"
+            testId="survey-follow-up-unavailable-notice"
+          />
+          <SurveyResultsSummary followUpRead={null} results={content.results} survey={survey.data} />
+        </div>
+      );
+      break;
     case 'ready':
       resultsContent = (
         <SurveyResultsSummary
+          findingDraft={findingDraft}
           followUpRead={followUp}
+          onFindingDraftChange={setFindingDraft}
           results={content.results}
           survey={survey.data}
         />
@@ -130,17 +190,30 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
   );
 }
 
-function SurveyPermissionDeniedState({ retryAction }: { retryAction?: ReactNode }) {
+function ResultsNoticeBanner({
+  title,
+  body,
+  onRetry,
+  role,
+  testId,
+}: {
+  title?: string;
+  body: string;
+  onRetry: () => void;
+  role: 'alert' | 'status';
+  testId: string;
+}) {
   return (
-    <div className="p-6">
-      <PermissionBlockedPanel
-        layout="card"
-        category="설문 결과"
-        className={retryAction ? 'mb-3' : ''}
-        reason={PERMISSION_BLOCKED_REASONS.surveyResult}
-        state="denied"
-      />
-      {retryAction && <div className="mx-auto max-w-lg">{retryAction}</div>}
+    <div className="border-b border-border-subtle bg-surface-card px-6 py-3" data-testid={testId} role={role}>
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 text-sm">
+        <div>
+          {title && <p className="font-medium text-text-primary">{title}</p>}
+          <p className={title ? 'text-text-muted' : 'text-text-secondary'}>{body}</p>
+        </div>
+        <Button onClick={onRetry} type="button" variant="secondary">
+          {SURVEY_RESULTS_COPY.retry}
+        </Button>
+      </div>
     </div>
   );
 }

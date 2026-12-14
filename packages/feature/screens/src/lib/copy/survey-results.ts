@@ -29,6 +29,13 @@ export const SURVEY_RESULTS_COPY = {
   respondLinkCopyFailed: '응답 링크를 복사하지 못했습니다.',
   availabilityDraft: '응답이 수집되면 요약과 패턴이 여기에 표시됩니다.',
   availabilityUnknown: '결과 공개 상태를 확인할 수 없습니다.',
+  personalAccessUnconfirmedTitle: '개인 응답 권한 상태를 확인하지 못했습니다.',
+  personalAccessUnconfirmedBody:
+    '설문 결과와 후속 검토의 권한 판정이 일치하지 않아 개인 응답과 관련 작업을 숨겼습니다. 다시 시도해 주세요.',
+  personalAccessUnknownBody:
+    '개인 응답 권한 상태를 확인할 수 없어 개인 응답과 관련 작업을 숨겼습니다. 다시 시도해 주세요.',
+  followUpStatusUnavailableNotice:
+    '후속 검토 상태를 불러오지 못해 집계만 표시합니다. 발췌와 후속 작업은 다시 시도 후 확인할 수 있습니다.',
   availability: {
     open: {
       none: '아직 응답이 없습니다.',

@@ -25,6 +25,12 @@ import { useCreateFindingFromSurveyResponse } from '../../hooks/useCreateFinding
 
 export type ResponseExcerpt = { id: string; text: string; response_id: string };
 
+export interface FindingDraftInput {
+  readonly responseId?: string | undefined;
+  readonly excerptIds: readonly string[];
+  readonly severity: FindingSeverity;
+}
+
 export function excerptsByResponse(results: SurveyResultDto): ResponseExcerpt[][] {
   const grouped = new Map<string, ResponseExcerpt[]>();
   for (const question of results.questions) {
@@ -43,18 +49,27 @@ export function CreateFindingDraftPanel({
   surveyId,
   groups,
   scopedResponseId,
+  draft,
+  onDraftChange,
   onCreated,
 }: {
   surveyId: string;
   groups: ResponseExcerpt[][];
   scopedResponseId?: string | undefined;
+  draft?: FindingDraftInput | undefined;
+  onDraftChange?: ((next: FindingDraftInput) => void) | undefined;
   onCreated?: ((finding: FindingDto, responseId: string) => void) | undefined;
 }) {
-  const [selection, setSelection] = useState<{ responseId?: string; excerptIds: string[] }>(() => ({
+  const [localSelection, setLocalSelection] = useState<{ responseId?: string; excerptIds: string[] }>(() => ({
     ...(scopedResponseId ? { responseId: scopedResponseId } : {}),
     excerptIds: [],
   }));
-  const [severity, setSeverity] = useState<FindingSeverity>('medium');
+  const [localSeverity, setLocalSeverity] = useState<FindingSeverity>('medium');
+  const controlled = draft !== undefined && onDraftChange !== undefined;
+  const selection = controlled
+    ? { responseId: scopedResponseId ?? draft.responseId, excerptIds: [...draft.excerptIds] }
+    : localSelection;
+  const severity = controlled ? draft.severity : localSeverity;
   const selectedGroup = groups.find((group) => group[0]?.response_id === selection.responseId);
   const selectedExcerptIds = selection.excerptIds.filter((id) =>
     selectedGroup?.some((excerpt) => excerpt.id === id),
@@ -76,16 +91,27 @@ export function CreateFindingDraftPanel({
   );
 
   function selectResponse(nextResponseId: string) {
-    setSelection({ responseId: nextResponseId, excerptIds: [] });
+    if (controlled) onDraftChange({ responseId: nextResponseId, excerptIds: [], severity });
+    else setLocalSelection({ responseId: nextResponseId, excerptIds: [] });
   }
 
   function setExcerptSelected(id: string, checked: boolean) {
-    setSelection((current) => ({
-      ...current,
-      excerptIds: checked
-        ? [...current.excerptIds, id]
-        : current.excerptIds.filter((excerptId) => excerptId !== id),
-    }));
+    const nextExcerptIds = checked
+      ? [...selection.excerptIds, id]
+      : selection.excerptIds.filter((excerptId) => excerptId !== id);
+    if (controlled) {
+      onDraftChange({ responseId: selection.responseId, excerptIds: nextExcerptIds, severity });
+    } else {
+      setLocalSelection((current) => ({ ...current, excerptIds: nextExcerptIds }));
+    }
+  }
+
+  function updateSeverity(nextSeverity: FindingSeverity) {
+    if (controlled) {
+      onDraftChange({ responseId: selection.responseId, excerptIds: selection.excerptIds, severity: nextSeverity });
+    } else {
+      setLocalSeverity(nextSeverity);
+    }
   }
 
   function submit() {
@@ -172,7 +198,7 @@ export function CreateFindingDraftPanel({
       >
         심각도
       </FieldLabel>
-      <Select onValueChange={(value) => setSeverity(value as FindingSeverity)} value={severity}>
+      <Select onValueChange={(value) => updateSeverity(value as FindingSeverity)} value={severity}>
         <SelectTrigger
           aria-labelledby="survey-finding-severity-label"
           className="mt-1"

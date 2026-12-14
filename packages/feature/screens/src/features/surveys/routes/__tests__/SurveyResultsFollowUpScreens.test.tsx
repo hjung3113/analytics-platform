@@ -15,23 +15,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
   useSurvey,
-  useSurveyResults,
-  useOutcomeFollowUp,
+  useSurveyOutcomeRead,
   useSurveyReadGate,
   useSurveyResultsController,
   markFollowUp,
 } = vi.hoisted(() => ({
   useSurvey: vi.fn(),
-  useSurveyResults: vi.fn(),
-  useOutcomeFollowUp: vi.fn(),
+  useSurveyOutcomeRead: vi.fn(),
   useSurveyReadGate: vi.fn(),
   useSurveyResultsController: vi.fn(),
   markFollowUp: vi.fn(),
 }));
 
-vi.mock('../../hooks/useSurveys', () => ({ useSurvey, useSurveyResults }));
-vi.mock('../../hooks/useOutcomeFollowUp', () => ({
-  useOutcomeFollowUp,
+vi.mock('../../hooks/useSurveys', () => ({ useSurvey }));
+vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/useOutcomeFollowUp')>()),
+  useSurveyOutcomeRead,
   invalidateOutcomeFollowUpAfterConflict: vi.fn(),
   useMarkOutcomeFollowUpNoAction: () => ({ mutateAsync: markFollowUp, isPending: false }),
   useReopenOutcomeFollowUp: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -141,6 +140,8 @@ function controller(overrides: Record<string, unknown>) {
     content: { kind: 'loading' },
     followUp: null,
     resultsAreSuccessful: false,
+    securityEpoch: 0,
+    discardDrafts: false,
     refetchResults: vi.fn(),
     ...overrides,
   });
@@ -244,10 +245,38 @@ describe('SurveyResultsScreen under a bare host', () => {
 });
 
 function followUpQueries(read: unknown = READ) {
+  const isNonHolder =
+    typeof read === 'object' &&
+    read !== null &&
+    'personal_access' in read &&
+    (read as { personal_access?: unknown }).personal_access === false;
   useSurvey.mockReturnValue({ data: survey, isLoading: false, isError: false, isSuccess: true });
   useSurveyReadGate.mockReturnValue({ canRead: true, gateState: undefined });
-  useOutcomeFollowUp.mockReturnValue({ data: read, isLoading: false, isError: false });
-  useSurveyResults.mockReturnValue({ data: undefined, isLoading: false, isError: false });
+  useSurveyOutcomeRead.mockReturnValue({
+    data: {
+      kind: 'agreed',
+      access: isNonHolder ? 'non-holder' : 'holder',
+      results: {
+        survey_id: SURVEY_ID,
+        status: 'closed',
+        identity_protected: true,
+        personal_response_access: isNonHolder ? 'requestable' : 'allowed',
+        response_state: 'visible',
+        anonymity_threshold: 5,
+        questions: [],
+        next_actions: [],
+      },
+      followUp: read,
+    },
+    readStartedAt: 1,
+    error: null,
+    errorUpdatedAt: 0,
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+    isSuccess: true,
+    refetch: vi.fn(),
+  });
 }
 
 describe('SurveyFollowUpScreen states under a bare host', () => {
@@ -293,10 +322,15 @@ describe('SurveyFollowUpScreen states under a bare host', () => {
   it('renders the follow-up error and retries', () => {
     const refetch = vi.fn();
     followUpQueries();
-    useOutcomeFollowUp.mockReturnValue({
+    useSurveyOutcomeRead.mockReturnValue({
       data: undefined,
+      readStartedAt: undefined,
+      error: new Error('failed'),
+      errorUpdatedAt: 1,
       isLoading: false,
+      isFetching: false,
       isError: true,
+      isSuccess: false,
       refetch,
     });
     mount(<SurveyFollowUpScreen surveyId={SURVEY_ID} />, host().seam);
@@ -307,7 +341,17 @@ describe('SurveyFollowUpScreen states under a bare host', () => {
 
   it('renders the follow-up loading line', () => {
     followUpQueries();
-    useOutcomeFollowUp.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+    useSurveyOutcomeRead.mockReturnValue({
+      data: undefined,
+      readStartedAt: undefined,
+      error: null,
+      errorUpdatedAt: 0,
+      isLoading: true,
+      isFetching: true,
+      isError: false,
+      isSuccess: false,
+      refetch: vi.fn(),
+    });
     mount(<SurveyFollowUpScreen surveyId={SURVEY_ID} />, host().seam);
     expect(screen.getByText('후속 검토를 불러오는 중…')).toBeInTheDocument();
   });

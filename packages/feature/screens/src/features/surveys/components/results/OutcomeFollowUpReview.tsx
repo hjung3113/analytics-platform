@@ -8,6 +8,7 @@ import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 import { HostLink, useHostHere, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import type {
+  FindingSeverity,
   OutcomeFollowUpItem,
   OutcomeFollowUpReadDto,
   SurveyResultDto,
@@ -33,8 +34,31 @@ import {
   useReopenOutcomeFollowUp,
 } from '../../hooks/useOutcomeFollowUp';
 import type { Survey } from '../../types';
-import { CreateFindingDraftPanel, excerptsByResponse } from './CreateFindingDraftPanel';
+import {
+  CreateFindingDraftPanel,
+  type FindingDraftInput,
+  excerptsByResponse,
+} from './CreateFindingDraftPanel';
 import { SurveyResultHeader } from './SurveyResultHeader';
+
+export interface FollowUpFindingDraft {
+  readonly responseId: string;
+  readonly excerptIds: readonly string[];
+  readonly severity: FindingSeverity;
+}
+
+export interface FollowUpDecisionDraft {
+  readonly responseId: string;
+  readonly action: DecisionAction;
+  readonly reason: string;
+}
+
+export interface OutcomeFollowUpDrafts {
+  finding: FollowUpFindingDraft | null;
+  setFinding: (next: FollowUpFindingDraft | null) => void;
+  decision: FollowUpDecisionDraft | null;
+  setDecision: (next: FollowUpDecisionDraft | null) => void;
+}
 
 type ResolutionFilter = OutcomeFollowUpItem['resolution'];
 type DecisionAction = 'mark' | 'reopen';
@@ -157,6 +181,7 @@ function OutcomeFollowUpDetail({
   resultsError,
   resultsLoading,
   resultsRetryAction,
+  drafts,
   onClose,
   setDecisionNotice,
   renderDetail,
@@ -167,6 +192,7 @@ function OutcomeFollowUpDetail({
   resultsError: boolean;
   resultsLoading: boolean;
   resultsRetryAction: ReactNode;
+  drafts?: OutcomeFollowUpDrafts | undefined;
   onClose: (responseId: string) => void;
   setDecisionNotice: (notice: string | null) => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
@@ -177,14 +203,57 @@ function OutcomeFollowUpDetail({
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
   const mark = useMarkOutcomeFollowUpNoAction(survey.id);
   const reopen = useReopenOutcomeFollowUp(survey.id);
-  const [draftOpen, setDraftOpen] = useState(false);
-  const [dialogAction, setDialogAction] = useState<DecisionAction | null>(null);
-  const [reason, setReason] = useState('');
+  const [localDraftOpen, setLocalDraftOpen] = useState(false);
+  const [localDialogAction, setLocalDialogAction] = useState<DecisionAction | null>(null);
+  const [localReason, setLocalReason] = useState('');
   const responseExcerpts = results
     ? (excerptsByResponse(results).find((group) => group[0]?.response_id === item.response_id) ??
       [])
     : [];
   const actions = item.next_actions;
+  const matchingFinding = drafts?.finding?.responseId === item.response_id ? drafts.finding : null;
+  const canCreateFinding =
+    !resultsLoading &&
+    !resultsError &&
+    responseExcerpts.length > 0 &&
+    actions.some((action) => action.id === 'create_finding' && action.availability === 'allowed');
+  const draftOpen = drafts ? matchingFinding !== null && canCreateFinding : localDraftOpen;
+
+  const matchingDecision = drafts?.decision?.responseId === item.response_id ? drafts.decision : null;
+  const decisionEligible =
+    matchingDecision !== null &&
+    actions.some(
+      (action) =>
+        action.availability === 'allowed' &&
+        action.id === (matchingDecision.action === 'mark' ? 'mark_no_follow_up' : 'reopen_follow_up'),
+    );
+  const activeControlledDecision = decisionEligible ? matchingDecision : null;
+  const dialogAction = drafts ? (activeControlledDecision?.action ?? null) : localDialogAction;
+  const reason = drafts ? (activeControlledDecision?.reason ?? '') : localReason;
+
+  const setFinding = drafts?.setFinding;
+  const setDecision = drafts?.setDecision;
+  useEffect(() => {
+    if (setFinding && matchingFinding && !canCreateFinding) setFinding(null);
+    if (setDecision && matchingDecision && !decisionEligible) setDecision(null);
+  }, [canCreateFinding, decisionEligible, matchingDecision, matchingFinding, setDecision, setFinding]);
+
+  const setReasonValue = (nextReason: string) => {
+    if (drafts && dialogAction) {
+      drafts.setDecision({ responseId: item.response_id, action: dialogAction, reason: nextReason });
+    } else {
+      setLocalReason(nextReason);
+    }
+  };
+  const openDecisionDialog = (action: DecisionAction) => {
+    setDecisionNotice(null);
+    if (drafts) {
+      drafts.setDecision({ responseId: item.response_id, action, reason: '' });
+    } else {
+      setLocalReason('');
+      setLocalDialogAction(action);
+    }
+  };
 
   async function submitDecision() {
     const trimmedReason = reason.trim();
@@ -200,8 +269,10 @@ function OutcomeFollowUpDetail({
       if (dialogAction === 'mark') await mark.mutateAsync(request);
       else await reopen.mutateAsync(request);
       markConsumed();
-      setDialogAction(null);
-      setReason('');
+      if (!drafts) {
+        setLocalDialogAction(null);
+        setLocalReason('');
+      }
       notify({
         tone: 'success',
         message:
@@ -319,7 +390,11 @@ function OutcomeFollowUpDetail({
                   disabled={resultsLoading || resultsError || excerptsUnavailable}
                   onClick={() => {
                     setDecisionNotice(null);
-                    setDraftOpen(true);
+                    if (drafts) {
+                      drafts.setFinding({ responseId: item.response_id, excerptIds: [], severity: 'medium' });
+                    } else {
+                      setLocalDraftOpen(true);
+                    }
                   }}
                   type="button"
                   variant="primary"
@@ -335,6 +410,17 @@ function OutcomeFollowUpDetail({
                 ) : null}
                 {draftOpen && (
                   <CreateFindingDraftPanel
+                    {...(drafts && matchingFinding
+                      ? {
+                          draft: matchingFinding,
+                          onDraftChange: (next: FindingDraftInput) =>
+                            drafts.setFinding({
+                              responseId: item.response_id,
+                              excerptIds: next.excerptIds,
+                              severity: next.severity,
+                            }),
+                        }
+                      : {})}
                     groups={responseExcerpts.length > 0 ? [responseExcerpts] : []}
                     onCreated={(finding, responseId) => {
                       notify({
@@ -355,11 +441,7 @@ function OutcomeFollowUpDetail({
             return (
               <Button
                 key={action.id}
-                onClick={() => {
-                  setReason('');
-                  setDecisionNotice(null);
-                  setDialogAction('mark');
-                }}
+                onClick={() => openDecisionDialog('mark')}
                 type="button"
                 variant="secondary"
               >
@@ -370,11 +452,7 @@ function OutcomeFollowUpDetail({
           return (
             <Button
               key={action.id}
-              onClick={() => {
-                setReason('');
-                setDecisionNotice(null);
-                setDialogAction('reopen');
-              }}
+              onClick={() => openDecisionDialog('reopen')}
               type="button"
               variant="secondary"
             >
@@ -386,13 +464,14 @@ function OutcomeFollowUpDetail({
       <DecisionReasonDialog
         action={dialogAction}
         onClose={() => {
-          setDialogAction(null);
+          if (drafts) drafts.setDecision(null);
+          else setLocalDialogAction(null);
           setDecisionNotice(null);
         }}
         onSubmit={() => void submitDecision()}
         pending={dialogPending}
         reason={reason}
-        setReason={setReason}
+        setReason={setReasonValue}
       />
     </>
   );
@@ -468,6 +547,7 @@ export function OutcomeFollowUpReview({
   resultsError = false,
   resultsLoading = false,
   resultsRetryAction,
+  drafts,
   selection,
   renderDetail,
 }: {
@@ -477,15 +557,19 @@ export function OutcomeFollowUpReview({
   resultsError?: boolean;
   resultsLoading?: boolean;
   resultsRetryAction?: ReactNode;
+  drafts?: OutcomeFollowUpDrafts | undefined;
   /** Controlled mode (the platform page key): nothing auto-selects, every change goes through `onSelect`. */
   selection?: OutcomeFollowUpSelection | undefined;
   renderDetail?: ((parts: ClosableDetailParts) => ReactNode) | undefined;
 }) {
-  const [localSelectedId, setLocalSelectedId] = useState<string | null>(
-    followUpRead.personal_access
-      ? (followUpRead.items.find((item) => item.resolution === 'open')?.response_id ?? null)
-      : null,
-  );
+  const draftResponseId = drafts?.decision?.responseId ?? drafts?.finding?.responseId ?? null;
+  const [localSelectedId, setLocalSelectedId] = useState<string | null>(() => {
+    if (!followUpRead.personal_access) return null;
+    if (draftResponseId && followUpRead.items.some((item) => item.response_id === draftResponseId)) {
+      return draftResponseId;
+    }
+    return followUpRead.items.find((item) => item.resolution === 'open')?.response_id ?? null;
+  });
   const controlled = selection !== undefined;
   const selectedResponseId = controlled ? selection.selectedId : localSelectedId;
   const onSelect = selection?.onSelect;
@@ -538,6 +622,23 @@ export function OutcomeFollowUpReview({
     }
   }, [selectedResponseId, visibleItems, onSelect]);
 
+  const findingDraft = drafts?.finding ?? null;
+  const setFindingDraft = drafts?.setFinding;
+  const decisionDraft = drafts?.decision ?? null;
+  const setDecisionDraft = drafts?.setDecision;
+  const findingDraftStale =
+    findingDraft !== null &&
+    (findingDraft.responseId !== selectedResponseId ||
+      !allItems.some((item) => item.response_id === findingDraft.responseId));
+  const decisionDraftStale =
+    decisionDraft !== null &&
+    (decisionDraft.responseId !== selectedResponseId ||
+      !allItems.some((item) => item.response_id === decisionDraft.responseId));
+  useEffect(() => {
+    if (setFindingDraft && findingDraftStale) setFindingDraft(null);
+    if (setDecisionDraft && decisionDraftStale) setDecisionDraft(null);
+  }, [decisionDraftStale, findingDraftStale, setDecisionDraft, setFindingDraft]);
+
   if (!followUpRead.personal_access) {
     return (
       <EmptyReviewPage
@@ -567,6 +668,8 @@ export function OutcomeFollowUpReview({
 
   function selectFilter(nextFilter: ResolutionFilter) {
     setActiveFilter(nextFilter);
+    drafts?.setFinding(null);
+    drafts?.setDecision(null);
     // Controlled (bridge): a filter switch clears the selection, nothing auto-selects.
     setSelectedResponseId(
       controlled
@@ -578,11 +681,16 @@ export function OutcomeFollowUpReview({
   const detail = (frame: (parts: ClosableDetailParts) => ReactNode) =>
     selectedItem ? (
       <OutcomeFollowUpDetail
+        drafts={drafts}
         item={selectedItem}
         key={selectedItem.response_id}
         onClose={(responseId) => {
           if (liveSurveyId.current !== survey.id) return;
-          if (latestSelectedId.current === responseId) setSelectedResponseId(null);
+          if (latestSelectedId.current === responseId) {
+            drafts?.setFinding(null);
+            drafts?.setDecision(null);
+            setSelectedResponseId(null);
+          }
         }}
         renderDetail={frame}
         setDecisionNotice={setDecisionNotice}
@@ -619,6 +727,10 @@ export function OutcomeFollowUpReview({
                 key={item.response_id}
                 onClick={() => {
                   setDecisionNotice(null);
+                  if (selectedResponseId !== item.response_id) {
+                    drafts?.setFinding(null);
+                    drafts?.setDecision(null);
+                  }
                   setSelectedResponseId(item.response_id);
                 }}
                 type="button"

@@ -1,0 +1,900 @@
+import { MS_1, S1, S1_ID, S2, S2_ID, installSurveysFetch } from '../../__tests__/surveys-seam-fixtures';
+import { ME_QUERY_KEY } from '../../../../lib/api/me';
+import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
+import { HostSeamProvider, type HostSeam } from '../../../../lib/host/host-seam';
+import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
+import { surveyKeys } from '../../hooks/useSurveys';
+import { findingDtoSchema } from '@ap/feature-shared';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { QueryClientProvider, focusManager } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SurveyFollowUpScreen } from '../SurveyFollowUpScreen';
+import { SurveyResultsScreen } from '../SurveyResultsScreen';
+
+const QUESTION_CHOICE_ID = '22222222-2222-4222-8222-222222222222';
+const QUESTION_TEXT_ID = '33333333-3333-4333-8333-333333333333';
+const RESPONSE_A = '55555555-5555-4555-8555-555555555555';
+const RESPONSE_B = '55555555-5555-4555-8555-555555555556';
+const EXCERPT_A1 = '66666666-6666-4666-8666-666666666661';
+const EXCERPT_A2 = '66666666-6666-4666-8666-666666666662';
+const EXCERPT_B1 = '66666666-6666-4666-8666-666666666663';
+const FINDING_ID = '77777777-7777-4777-8777-777777777777';
+
+const outcomeSurvey = {
+  ...S1,
+  type: 'outcome' as const,
+  status: 'closed' as const,
+  questions: [],
+};
+
+const secondOutcomeSurvey = {
+  ...S2,
+  type: 'outcome' as const,
+  status: 'closed' as const,
+  questions: [],
+};
+
+const discoverySurvey = {
+  ...S1,
+  type: 'discovery' as const,
+  status: 'closed' as const,
+  questions: [],
+};
+
+const holderResults = {
+  survey_id: S1_ID,
+  status: 'closed' as const,
+  identity_protected: true,
+  personal_response_access: 'allowed' as const,
+  response_count: 6,
+  response_state: 'visible' as const,
+  anonymity_threshold: 5,
+  questions: [
+    {
+      question_id: QUESTION_CHOICE_ID,
+      visibility: 'visible' as const,
+      kind: 'choice' as const,
+      answer_count: 6,
+      option_buckets: [
+        { key: 'often', label: '자주 사용', count: 4 },
+        { key: 'rarely', label: '가끔 사용', count: 2 },
+      ],
+    },
+    {
+      question_id: QUESTION_TEXT_ID,
+      visibility: 'visible' as const,
+      kind: 'text' as const,
+      answer_count: 6,
+      distribution: null,
+      excerpts: [
+        { id: EXCERPT_A1, text: '비밀 개인 발췌 A1', response_id: RESPONSE_A },
+        { id: EXCERPT_A2, text: '비밀 개인 발췌 A2', response_id: RESPONSE_A },
+        { id: EXCERPT_B1, text: '비밀 개인 발췌 B1', response_id: RESPONSE_B },
+      ],
+    },
+  ],
+  next_actions: [
+    { id: 'create_finding' as const, availability: 'allowed' as const, intent: 'open_finding_draft' as const },
+    {
+      id: 'request_task' as const,
+      availability: 'allowed' as const,
+      intent: 'open_task_request_draft' as const,
+      source_finding_id: FINDING_ID,
+    },
+  ],
+};
+
+const nonHolderResults = {
+  survey_id: S1_ID,
+  status: 'closed' as const,
+  identity_protected: true,
+  personal_response_access: 'requestable' as const,
+  response_state: 'visible' as const,
+  anonymity_threshold: 5,
+  questions: [
+    {
+      question_id: QUESTION_CHOICE_ID,
+      visibility: 'suppressed' as const,
+      response_count: null,
+      suppression: { code: 'anonymity_threshold' as const },
+    },
+    {
+      question_id: QUESTION_TEXT_ID,
+      visibility: 'visible' as const,
+      kind: 'text' as const,
+      answer_count: 6,
+      distribution: null,
+      excerpts: [],
+      excerpts_suppressed: true as const,
+    },
+  ],
+  next_actions: [
+    {
+      id: 'request_task' as const,
+      availability: 'allowed' as const,
+      intent: 'open_task_request_draft' as const,
+      source_finding_id: FINDING_ID,
+    },
+  ],
+};
+
+const holderFollowUp = {
+  survey_id: S1_ID,
+  classifiable: true,
+  follow_up_needed: true,
+  personal_access: true as const,
+  items: [
+    {
+      response_id: RESPONSE_A,
+      response_number: 4,
+      submitted_at: '2026-09-21T00:00:00.000Z',
+      low_answers: [
+        { question_id: QUESTION_CHOICE_ID, question_label: '만족도', value: 2, rating_min: 1, rating_max: 5 },
+      ],
+      resolution: 'open' as const,
+      finding: null,
+      decision: null,
+      next_actions: [
+        { id: 'create_finding' as const, availability: 'allowed' as const },
+        { id: 'mark_no_follow_up' as const, availability: 'allowed' as const },
+      ],
+    },
+    {
+      response_id: RESPONSE_B,
+      response_number: 7,
+      submitted_at: '2026-09-22T00:00:00.000Z',
+      low_answers: [
+        { question_id: QUESTION_CHOICE_ID, question_label: '만족도', value: 1, rating_min: 1, rating_max: 5 },
+      ],
+      resolution: 'no_follow_up' as const,
+      finding: null,
+      decision: {
+        state: 'no_follow_up' as const,
+        reason: '기존 보류 사유',
+        updated_at: '2026-09-22T01:00:00.000Z',
+      },
+      next_actions: [
+        { id: 'create_finding' as const, availability: 'allowed' as const },
+        { id: 'reopen_follow_up' as const, availability: 'allowed' as const },
+      ],
+    },
+  ],
+};
+
+const nonHolderFollowUp = {
+  survey_id: S1_ID,
+  classifiable: true,
+  follow_up_needed: true,
+  personal_access: false as const,
+  items: null,
+};
+
+const findingDetail = findingDtoSchema.parse({
+  id: FINDING_ID,
+  workspace_id: S1.workspace_id,
+  display_id: 'FND-77',
+  primary_managed_system_id: MS_1,
+  title: '연결된 Finding',
+  summary: '요약',
+  owner_actor_id: null,
+  owner_team_id: null,
+  evidence_count: 1,
+  severity: 'high',
+  confidence: null,
+  status: 'active',
+  analytics_area_id: null,
+  linked_task_id: null,
+  linked_milestone_id: null,
+  created_by: S1.created_by,
+  created_at: S1.created_at,
+  updated_at: S1.updated_at,
+  source_type: 'survey_response',
+});
+
+const seam: HostSeam = {
+  canLink: () => true,
+  Link: ({ to, children }) => <a href={to}>{children}</a>,
+  notifyError: () => {},
+  notifySuccess: () => {},
+  notify: () => '',
+  dismiss: () => {},
+  useHere: () => `/surveys/${S1_ID}/results`,
+  useNavigate: () => () => {},
+  useSearch: () => ({}),
+  useTitle: () => {},
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function seedWarmSession(
+  queryClient: ReturnType<typeof createFeatureQueryClient>,
+  surveyData: typeof outcomeSurvey | typeof discoverySurvey = outcomeSurvey,
+  actorId = '22222222-2222-4222-8222-222222222222',
+) {
+  queryClient.setQueryData(ME_QUERY_KEY, {
+    actor: {
+      id: actorId,
+      external_id: `user-${actorId}`,
+      email: 'user@example.com',
+      display_name: '사용자',
+      role_level: 'user',
+    },
+    workspace_id: 'ws',
+  });
+  queryClient.setQueryData(
+    permissionCheckQueryKey({ capability: 'survey.read', managedSystemId: MS_1 }),
+    { state: 'approved', decision: { allow: true, via: 'role', requestable: null } },
+  );
+  queryClient.setQueryData(surveyKeys.detail(surveyData.id), { data: surveyData, readStartedAt: 1 });
+}
+
+function triggerTabReturn() {
+  act(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    window.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    window.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+function DetailPanelHost() {
+  const { ref } = useDetailPanelSlotHost();
+  return <div ref={ref} />;
+}
+
+function mountScreen(
+  queryClient: ReturnType<typeof createFeatureQueryClient>,
+  node: React.ReactNode,
+) {
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <HostSeamProvider value={seam}>
+        <DetailPanelSlotProvider>
+          {node}
+          <DetailPanelHost />
+        </DetailPanelSlotProvider>
+      </HostSeamProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.hasPointerCapture = vi.fn(() => false);
+  Element.prototype.setPointerCapture = vi.fn();
+  Element.prototype.releasePointerCapture = vi.fn();
+});
+
+beforeEach(() => {
+  installSurveysFetch();
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  focusManager.setFocused(undefined);
+});
+
+afterEach(() => {
+  cleanup();
+  focusManager.setFocused(undefined);
+  vi.restoreAllMocks();
+});
+
+describe('Shared Outcome survey read — projection, deduplication, reconciliation and drafts', () => {
+  it('deduplicates concurrent Outcome screens on one query, keeps content and draft visible during stable refocus, and handles overlapping observers and zero-observer abort/remount', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient);
+
+    let resultsDeferred: ReturnType<typeof createDeferred<Response>> | null = null;
+    let followUpDeferred: ReturnType<typeof createDeferred<Response>> | null = null;
+    const aborts = { results: 0, followUp: 0 };
+
+    const resultsFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborts.results += 1;
+      });
+      return resultsDeferred ? resultsDeferred.promise : Promise.resolve(json(holderResults));
+    });
+    const followUpFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborts.followUp += 1;
+      });
+      return followUpDeferred ? followUpDeferred.promise : Promise.resolve(json(holderFollowUp));
+    });
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) return resultsFetch(input, init);
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUpFetch(input, init);
+      return baseFetch(input, init);
+    });
+
+    const user = userEvent.setup();
+    const resultsView = mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />);
+    const followUpView = mountScreen(queryClient, <SurveyFollowUpScreen surveyId={S1_ID} />);
+
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+    expect(await screen.findByTestId('follow-up-row-4')).toBeInTheDocument();
+    // Same-query deduplication across both Outcome screens.
+    expect(resultsFetch).toHaveBeenCalledTimes(1);
+    expect(followUpFetch).toHaveBeenCalledTimes(1);
+
+    // Open and edit a decision reason draft while stable.
+    await user.click(screen.getByRole('button', { name: '후속 조치 없음…' }));
+    await user.type(await screen.findByTestId('follow-up-decision-reason'), '안정 복귀 중 입력');
+
+    // Trigger stable tab return with deferred responses: content AND draft stay visible without flicker.
+    resultsDeferred = createDeferred<Response>();
+    followUpDeferred = createDeferred<Response>();
+    triggerTabReturn();
+    await waitFor(() => {
+      expect(resultsFetch).toHaveBeenCalledTimes(2);
+      expect(followUpFetch).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByText('자주 사용')).toBeInTheDocument();
+    expect(screen.getByTestId('follow-up-row-4')).toBeInTheDocument();
+    expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('안정 복귀 중 입력');
+
+    // Continue editing draft while background refetch is still in flight.
+    await user.type(screen.getByTestId('follow-up-decision-reason'), ' 계속');
+    expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('안정 복귀 중 입력 계속');
+
+    // Overlapping observer handoff: unmount Results while Follow-up stays mounted -> 0 aborts, 0 extra calls.
+    resultsView.unmount();
+    expect(aborts).toEqual({ results: 0, followUp: 0 });
+    expect(resultsFetch).toHaveBeenCalledTimes(2);
+    expect(followUpFetch).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resultsDeferred?.resolve(json(holderResults));
+      followUpDeferred?.resolve(json(holderFollowUp));
+    });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('안정 복귀 중 입력 계속');
+
+    // Zero-observer abort & remount: start a pending refetch, unmount the last observer -> TanStack aborts both.
+    resultsDeferred = createDeferred<Response>();
+    followUpDeferred = createDeferred<Response>();
+    triggerTabReturn();
+    await waitFor(() => {
+      expect(resultsFetch).toHaveBeenCalledTimes(3);
+      expect(followUpFetch).toHaveBeenCalledTimes(3);
+    });
+    followUpView.unmount();
+    expect(aborts).toEqual({ results: 1, followUp: 1 });
+
+    // Remount starts a clean paired fetch and renders agreed holder state.
+    resultsDeferred = null;
+    followUpDeferred = null;
+    mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />);
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+    expect(resultsFetch).toHaveBeenCalledTimes(4);
+    expect(followUpFetch).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([
+    ['results', 'results-holder'],
+    ['results', 'follow-up-holder'],
+    ['follow-up', 'results-holder'],
+    ['follow-up', 'follow-up-holder'],
+  ] as const)(
+    'hides retained holder content and draft immediately on %s route when first attempt disagrees (%s) before second pair settles, then renders agreed non-holder verbatim',
+    async (route, mismatchDirection) => {
+      const queryClient = createFeatureQueryClient();
+      seedWarmSession(queryClient);
+
+      let phase: 'initial-holder' | 'refetch-mismatch' = 'initial-holder';
+      let attemptInRefetch = 0;
+      const deferredSecondResults = createDeferred<Response>();
+      const deferredSecondFollowUp = createDeferred<Response>();
+
+      const resultsFetch = vi.fn(() => {
+        if (phase === 'initial-holder') return Promise.resolve(json(holderResults));
+        attemptInRefetch += 1;
+        if (attemptInRefetch <= 2) {
+          return Promise.resolve(
+            json(mismatchDirection === 'results-holder' ? holderResults : nonHolderResults),
+          );
+        }
+        return deferredSecondResults.promise;
+      });
+      const followUpFetch = vi.fn(() => {
+        if (phase === 'initial-holder') return Promise.resolve(json(holderFollowUp));
+        attemptInRefetch += 1;
+        if (attemptInRefetch <= 2) {
+          return Promise.resolve(
+            json(mismatchDirection === 'results-holder' ? nonHolderFollowUp : holderFollowUp),
+          );
+        }
+        return deferredSecondFollowUp.promise;
+      });
+
+      const baseFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (input, init) => {
+        const path = new URL(String(input), 'http://localhost').pathname;
+        if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+        if (path === `/surveys/${S1_ID}/results`) return resultsFetch();
+        if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUpFetch();
+        return baseFetch(input, init);
+      });
+
+      const user = userEvent.setup();
+      mountScreen(
+        queryClient,
+        route === 'results' ? (
+          <SurveyResultsScreen surveyId={S1_ID} />
+        ) : (
+          <SurveyFollowUpScreen surveyId={S1_ID} />
+        ),
+      );
+
+      if (route === 'results') {
+        expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Finding 생성' }));
+        await user.click(screen.getByTestId('survey-finding-response-0'));
+        await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+      } else {
+        expect(await screen.findByTestId('follow-up-row-4')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: '후속 조치 없음…' }));
+        await user.type(await screen.findByTestId('follow-up-decision-reason'), '어긋남 전 사유');
+      }
+
+      // First attempt disagrees while the reconciliation pair is still pending.
+      phase = 'refetch-mismatch';
+      triggerTabReturn();
+
+      await waitFor(() => {
+        expect(resultsFetch).toHaveBeenCalledTimes(3);
+        expect(followUpFetch).toHaveBeenCalledTimes(3);
+      });
+
+      // Must be hidden BEFORE the second pair settles!
+      expect(screen.queryByText('자주 사용')).not.toBeInTheDocument();
+      expect(screen.queryByText('비밀 개인 발췌 A1')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('follow-up-row-4')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(within(screen.getByTestId('survey-result-header')).queryByRole('link', { name: /후속 조치/ })).not.toBeInTheDocument();
+
+      // Settle second pair as agreed non-holder.
+      await act(async () => {
+        deferredSecondResults.resolve(json(nonHolderResults));
+        deferredSecondFollowUp.resolve(json(nonHolderFollowUp));
+      });
+
+      if (route === 'results') {
+        expect(await screen.findByTestId(`survey-result-suppressed-${QUESTION_CHOICE_ID}`)).toBeInTheDocument();
+        expect(screen.getByText('개인정보 보호 기준에 따라 발췌를 표시하지 않습니다.')).toBeInTheDocument();
+        // Explicitly eligible non-holder Task action is preserved.
+        expect(screen.getByRole('button', { name: 'Task 요청' })).toBeInTheDocument();
+        expect(screen.queryByText('자주 사용')).not.toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: /후속 조치/ })).not.toBeInTheDocument();
+      } else {
+        expect(await screen.findByText('개인 응답 열람 권한이 필요합니다.')).toBeInTheDocument();
+        expect(screen.queryByTestId('follow-up-row-4')).not.toBeInTheDocument();
+      }
+      expect(resultsFetch).toHaveBeenCalledTimes(3);
+      expect(followUpFetch).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('bounds persistent disagreement to two calls per endpoint, projects unconfirmed state with non-holder aggregate rule, and recovers on retry or tab return', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient);
+
+    let resultsMode: 'holder' | 'non-holder' = 'holder';
+    let followUpMode: 'holder' | 'non-holder' = 'non-holder';
+    const resultsFetch = vi.fn(async () => json(resultsMode === 'holder' ? holderResults : nonHolderResults));
+    const followUpFetch = vi.fn(async () => json(followUpMode === 'holder' ? holderFollowUp : nonHolderFollowUp));
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) return resultsFetch();
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUpFetch();
+      return baseFetch(input, init);
+    });
+
+    // Direction A: Results=holder, Follow-up=non-holder -> no aggregates, unconfirmed + one Retry.
+    const viewA = mountScreen(
+      queryClient,
+      <>
+        <SurveyResultsScreen surveyId={S1_ID} />
+        <SurveyFollowUpScreen surveyId={S1_ID} />
+      </>,
+    );
+    await waitFor(() => {
+      expect(screen.getAllByText(SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle)).toHaveLength(2);
+    });
+    expect(resultsFetch).toHaveBeenCalledTimes(2);
+    expect(followUpFetch).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('자주 사용')).not.toBeInTheDocument();
+    expect(screen.queryByText('비밀 개인 발췌 A1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('follow-up-row-4')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Task 요청' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '다시 시도' })).toHaveLength(2);
+
+    // Direction B: Results=non-holder, Follow-up=holder -> non-holder Results supplies aggregates & eligible non-holder Task action alongside unconfirmed notice + one Retry.
+    resultsMode = 'non-holder';
+    followUpMode = 'holder';
+    const [retryButton] = screen.getAllByRole('button', { name: '다시 시도' });
+    if (!retryButton) throw new Error('Expected retry button');
+    fireEvent.click(retryButton);
+    await waitFor(() => {
+      expect(resultsFetch).toHaveBeenCalledTimes(4);
+      expect(followUpFetch).toHaveBeenCalledTimes(4);
+    });
+    expect(await screen.findByTestId(`survey-result-suppressed-${QUESTION_CHOICE_ID}`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Task 요청' })).toBeInTheDocument();
+    expect(screen.queryByText('비밀 개인 발췌 A1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('follow-up-row-4')).not.toBeInTheDocument();
+    expect(screen.getAllByText(SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle)).toHaveLength(2);
+
+    // Recovery on FIRST tab return when re-granted.
+    resultsMode = 'holder';
+    followUpMode = 'holder';
+    triggerTabReturn();
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+    expect(await screen.findByTestId('follow-up-row-4')).toBeInTheDocument();
+    expect(resultsFetch).toHaveBeenCalledTimes(5);
+    expect(followUpFetch).toHaveBeenCalledTimes(5);
+    viewA.unmount();
+  });
+
+  it('keeps server aggregates on generic Follow-up 500 without excerpts, personal entry points, or actions, and treats unknown access as insufficient without retrying', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient);
+
+    let mode: 'follow-up-500' | 'unknown-access' | 'holder' = 'follow-up-500';
+    const resultsFetch = vi.fn(async () => {
+      if (mode === 'unknown-access') {
+        const { personal_response_access: _omitted, ...unknown } = holderResults;
+        return json(unknown);
+      }
+      return json(holderResults);
+    });
+    const followUpFetch = vi.fn(async () => {
+      if (mode === 'follow-up-500') return json({ code: 'internal.unexpected', message: 'boom' }, 500);
+      return json(holderFollowUp);
+    });
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) return resultsFetch();
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUpFetch();
+      if (path === `/findings/${FINDING_ID}`) return json(findingDetail);
+      return baseFetch(input, init);
+    });
+
+    const user = userEvent.setup();
+    mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />);
+
+    // Generic Follow-up 500: server aggregates visible (including holder aggregates), no excerpts, no personal entry points, no actions.
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+    expect(screen.queryByText('비밀 개인 발췌 A1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('survey-result-next-actions')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('outcome-follow-up-callout')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('survey-personal-access-callout')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('survey-result-header')).queryByRole('link', { name: /후속 조치/ })).not.toBeInTheDocument();
+    expect(resultsFetch).toHaveBeenCalledTimes(1);
+    expect(followUpFetch).toHaveBeenCalledTimes(1);
+
+    // Recover to holder, open Request Task host, then return unknown access -> hides everything including portaled host, no Attempt 2.
+    mode = 'holder';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('비밀 개인 발췌 A1')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Task 요청' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Task 요청' })).toBeDisabled());
+
+    mode = 'unknown-access';
+    triggerTabReturn();
+    expect(await screen.findByText(SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle)).toBeInTheDocument();
+    expect(screen.queryByText('자주 사용')).not.toBeInTheDocument();
+    expect(screen.queryByText('비밀 개인 발췌 A1')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Task 요청' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // Unknown access is not a conflicting known decision: only 1 call each for that refetch.
+    expect(resultsFetch).toHaveBeenCalledTimes(3);
+    expect(followUpFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('preserves user-only Finding draft across Results/Follow-up 500 and discards on denial, first-attempt disagreement even if second recovers, survey switch, and actor change', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient, outcomeSurvey);
+    seedWarmSession(queryClient, secondOutcomeSurvey);
+
+    let mode:
+      | 'holder'
+      | 'results-500'
+      | 'follow-up-500'
+      | 'holder-partial'
+      | 'denied-403'
+      | 'transient-mismatch-recovers'
+      | 'non-holder' = 'holder';
+    let mismatchCalls = 0;
+
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S2_ID}`) return json(secondOutcomeSurvey);
+      if (path === `/surveys/${S2_ID}/results`) return json({ ...holderResults, survey_id: S2_ID });
+      if (path === `/surveys/${S2_ID}/outcome-follow-up`) return json({ ...holderFollowUp, survey_id: S2_ID });
+      if (path === `/surveys/${S1_ID}/results`) {
+        if (mode === 'results-500') return json({ code: 'internal.unexpected', message: '500' }, 500);
+        if (mode === 'denied-403') return json({ code: 'permission.denied', message: 'denied' }, 403);
+        if (mode === 'non-holder') return json(nonHolderResults);
+        if (mode === 'holder-partial') {
+          return json({
+            ...holderResults,
+            questions: holderResults.questions.map((question) =>
+              question.kind === 'text'
+                ? {
+                    ...question,
+                    excerpts: [
+                      { id: EXCERPT_A1, text: '비밀 개인 발췌 A1', response_id: RESPONSE_A },
+                      { id: EXCERPT_B1, text: '비밀 개인 발췌 B1', response_id: RESPONSE_B },
+                    ],
+                  }
+                : question,
+            ),
+          });
+        }
+        return json(holderResults);
+      }
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) {
+        if (mode === 'follow-up-500') return json({ code: 'internal.unexpected', message: '500' }, 500);
+        if (mode === 'non-holder') return json(nonHolderFollowUp);
+        if (mode === 'transient-mismatch-recovers') {
+          mismatchCalls += 1;
+          return json(mismatchCalls === 1 ? nonHolderFollowUp : holderFollowUp);
+        }
+        return json(holderFollowUp);
+      }
+      return baseFetch(input, init);
+    });
+
+    const user = userEvent.setup();
+    const view = mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />);
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+
+    // Open Finding draft and make user selections.
+    await user.click(screen.getByRole('button', { name: 'Finding 생성' }));
+    await user.click(screen.getByTestId('survey-finding-response-0'));
+    await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+    await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A2}`));
+    await user.click(screen.getByTestId('survey-finding-severity'));
+    await user.click(await screen.findByRole('option', { name: '높음' }));
+
+    // 1. Generic Results 500 hides draft; recovery filters removed EXCERPT_A2.
+    mode = 'results-500';
+    triggerTabReturn();
+    expect(await screen.findByText('결과를 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+
+    mode = 'holder-partial';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('survey-create-finding-draft')).toBeInTheDocument();
+    expect(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`)).toBeChecked();
+    expect(screen.queryByTestId(`survey-finding-excerpt-${EXCERPT_A2}`)).not.toBeInTheDocument();
+    expect(screen.getByTestId('survey-finding-severity')).toHaveTextContent('높음');
+
+    // 2. Generic Follow-up 500 hides actions/draft while keeping aggregates; recovery restores draft.
+    mode = 'follow-up-500';
+    triggerTabReturn();
+    expect(await screen.findByTestId('survey-follow-up-unavailable-notice')).toBeInTheDocument();
+    expect(screen.getByText('자주 사용')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+
+    mode = 'holder';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('survey-create-finding-draft')).toBeInTheDocument();
+    expect(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`)).toBeChecked();
+    expect(screen.getByTestId('survey-finding-severity')).toHaveTextContent('높음');
+
+    // 3. First-attempt disagreement discards draft EVEN WHEN the second attempt recovers immediately!
+    mode = 'transient-mismatch-recovers';
+    mismatchCalls = 0;
+    triggerTabReturn();
+    await waitFor(() => expect(mismatchCalls).toBe(2));
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+
+    // 4. Explicit 403 denial discards draft even after recovery.
+    mode = 'holder';
+    await user.click(screen.getByRole('button', { name: 'Finding 생성' }));
+    await user.click(screen.getByTestId('survey-finding-response-0'));
+    await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+    mode = 'denied-403';
+    triggerTabReturn();
+    expect(await screen.findByText('설문 결과')).toBeInTheDocument();
+    mode = 'holder';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+
+    // 5. Explicit access loss (non-holder) discards draft even after re-grant.
+    await user.click(screen.getByRole('button', { name: 'Finding 생성' }));
+    await user.click(screen.getByTestId('survey-finding-response-0'));
+    mode = 'non-holder';
+    triggerTabReturn();
+    expect(await screen.findByTestId(`survey-result-suppressed-${QUESTION_CHOICE_ID}`)).toBeInTheDocument();
+    mode = 'holder';
+    triggerTabReturn();
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+
+    // 6. Actor identity change discards draft.
+    await user.click(screen.getByRole('button', { name: 'Finding 생성' }));
+    await user.click(screen.getByTestId('survey-finding-response-0'));
+    act(() => {
+      seedWarmSession(queryClient, outcomeSurvey, '33333333-3333-4333-8333-333333333333');
+    });
+    await waitFor(() => expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument());
+
+    // 7. Survey ID switch discards draft.
+    await user.click(screen.getByRole('button', { name: 'Finding 생성' }));
+    await user.click(screen.getByTestId('survey-finding-response-0'));
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <HostSeamProvider value={seam}>
+          <SurveyResultsScreen surveyId={S2_ID} />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+  });
+
+  it('preserves Follow-up Finding draft and mark/reopen decision reasons through network failure and discards on cancel, close, denial, and disagreement', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient, outcomeSurvey);
+
+    let mode: 'holder' | 'network-error' | 'holder-partial' | 'mismatch' | 'denied-403' = 'holder';
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(outcomeSurvey);
+      if (path === `/surveys/${S1_ID}/results`) {
+        if (mode === 'network-error') throw new TypeError('Failed to fetch');
+        if (mode === 'denied-403') return json({ code: 'permission.denied', message: 'denied' }, 403);
+        if (mode === 'mismatch') return json(nonHolderResults);
+        if (mode === 'holder-partial') {
+          return json({
+            ...holderResults,
+            questions: holderResults.questions.map((question) =>
+              question.kind === 'text'
+                ? {
+                    ...question,
+                    excerpts: [{ id: EXCERPT_A1, text: '비밀 개인 발췌 A1', response_id: RESPONSE_A }],
+                  }
+                : question,
+            ),
+          });
+        }
+        return json(holderResults);
+      }
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return json(holderFollowUp);
+      return baseFetch(input, init);
+    });
+
+    const user = userEvent.setup();
+    mountScreen(queryClient, <SurveyFollowUpScreen surveyId={S1_ID} />);
+    await screen.findByTestId('follow-up-row-4');
+
+    // Follow-up Finding draft survives network error and filters removed excerpts.
+    await user.click(screen.getByRole('button', { name: 'Finding 생성' }));
+    await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+    await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A2}`));
+    await user.click(screen.getByTestId('survey-finding-severity'));
+    await user.click(await screen.findByRole('option', { name: '높음' }));
+
+    mode = 'network-error';
+    triggerTabReturn();
+    expect(await screen.findByText('후속 검토를 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+
+    mode = 'holder-partial';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('survey-create-finding-draft')).toBeInTheDocument();
+    expect(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`)).toBeChecked();
+    expect(screen.queryByTestId(`survey-finding-excerpt-${EXCERPT_A2}`)).not.toBeInTheDocument();
+    expect(screen.getByTestId('survey-finding-severity')).toHaveTextContent('높음');
+
+    // Mark decision reason survives network error and clears on cancel.
+    await user.click(screen.getByRole('button', { name: '후속 조치 없음…' }));
+    await user.type(await screen.findByTestId('follow-up-decision-reason'), '네트워크 오류 전 사유');
+    mode = 'network-error';
+    triggerTabReturn();
+    expect(await screen.findByText('후속 검토를 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    mode = 'holder';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('follow-up-mark-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('네트워크 오류 전 사유');
+    await user.click(screen.getByRole('button', { name: '취소' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Reopen reason on response #7 survives network error and clears on disagreement.
+    await user.click(screen.getByRole('button', { name: '후속 없음 1' }));
+    await screen.findByTestId('follow-up-row-7');
+    await user.click(screen.getByRole('button', { name: '다시 열기…' }));
+    await user.type(await screen.findByTestId('follow-up-decision-reason'), '다시 열기 사유 유지');
+
+    mode = 'network-error';
+    triggerTabReturn();
+    expect(await screen.findByText('후속 검토를 불러오지 못했습니다.')).toBeInTheDocument();
+    mode = 'holder';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('follow-up-reopen-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('다시 열기 사유 유지');
+
+    mode = 'mismatch';
+    triggerTabReturn();
+    expect(await screen.findByText(SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle)).toBeInTheDocument();
+    mode = 'holder';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('follow-up-row-4')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // 403 denial clears decision reason.
+    await user.click(screen.getByRole('button', { name: '후속 조치 없음…' }));
+    await user.type(await screen.findByTestId('follow-up-decision-reason'), '403 전 사유');
+    mode = 'denied-403';
+    triggerTabReturn();
+    expect(await screen.findByText('설문 결과를 볼 권한이 없습니다.')).toBeInTheDocument();
+    mode = 'holder';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('follow-up-row-4')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Closing detail panel clears inline Finding draft.
+    await user.click(screen.getByRole('button', { name: 'Finding 생성' }));
+    await user.click(screen.getByTestId(`survey-finding-excerpt-${EXCERPT_A1}`));
+    await user.click(screen.getByRole('button', { name: '패널 닫기' }));
+    expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('follow-up-row-4'));
+    expect(screen.queryByTestId('survey-create-finding-draft')).not.toBeInTheDocument();
+  });
+
+  it('keeps Discovery surveys isolated on their single Results-only query without calling outcome-follow-up', async () => {
+    const queryClient = createFeatureQueryClient();
+    seedWarmSession(queryClient, discoverySurvey);
+
+    const resultsFetch = vi.fn(async () => json(holderResults));
+    const followUpFetch = vi.fn(async () => json(holderFollowUp));
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/surveys/${S1_ID}`) return json(discoverySurvey);
+      if (path === `/surveys/${S1_ID}/results`) return resultsFetch();
+      if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUpFetch();
+      return baseFetch(input, init);
+    });
+
+    mountScreen(queryClient, <SurveyResultsScreen surveyId={S1_ID} />);
+    expect(await screen.findByText('자주 사용')).toBeInTheDocument();
+    expect(screen.getByText('비밀 개인 발췌 A1')).toBeInTheDocument();
+    expect(resultsFetch).toHaveBeenCalledTimes(1);
+    expect(followUpFetch).toHaveBeenCalledTimes(0);
+
+    triggerTabReturn();
+    await waitFor(() => expect(resultsFetch).toHaveBeenCalledTimes(2));
+    expect(followUpFetch).toHaveBeenCalledTimes(0);
+    expect(queryClient.getQueryState(surveyKeys.results(S1_ID))?.status).toBe('success');
+  });
+});

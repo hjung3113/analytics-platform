@@ -49,6 +49,7 @@ export const surveyKeys = {
   respondentForm: (id: string) => ['surveys', 'participation', id, 'form'] as const,
   resultsReadDenialPrefix: surveyResultsReadDenialKeys.prefix,
   resultsReadDenial: surveyResultsReadDenialKeys.bySurvey,
+  outcomeRead: (id: string) => ['surveys', id, 'outcome-read'] as const,
   outcomeFollowUp: (id: string) => ['surveys', id, 'outcome-follow-up'] as const,
 };
 

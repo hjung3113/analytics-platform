@@ -19,14 +19,44 @@ export interface SurveyRead<T> {
   readStartedAt: number;
 }
 
+export function nextSurveyReadOrder(): number {
+  return ++readOrder;
+}
+
+function recordDenialOrder(error: unknown): number | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const existing = denialOrder.get(error);
+  if (existing !== undefined) return existing;
+  const next = ++readOrder;
+  denialOrder.set(error, next);
+  return next;
+}
+
 async function trackSurveyRead<T>(read: () => Promise<T>): Promise<SurveyRead<T>> {
   const readStartedAt = ++readOrder;
   try {
     return { data: await read(), readStartedAt };
   } catch (error) {
-    if (error instanceof ApiError) denialOrder.set(error, ++readOrder);
+    recordDenialOrder(error);
     throw error;
   }
+}
+
+export function quarantinedSurveyStaleTime<T>(
+  queryClient: QueryClient,
+  surveyId: string,
+  baseStaleTime: UseQueryOptions<SurveyRead<T>, Error, unknown>['staleTime'],
+) {
+  return (query: Parameters<Extract<typeof baseStaleTime, (...args: never[]) => unknown>>[0]) => {
+    const denial = queryClient.getQueryData<SurveyReadDenial>(
+      surveyResultsReadDenialKeys.bySurvey(surveyId),
+    );
+    const readStartedAt = query.state.data?.readStartedAt;
+    if (hasCurrentSurveyReadDenial(denial, readStartedAt) || hasCurrentSurveyReadDisagreement(denial, readStartedAt)) {
+      return 0;
+    }
+    return typeof baseStaleTime === 'function' ? baseStaleTime(query) : (baseStaleTime ?? 0);
+  };
 }
 
 export function useTrackedSurveyRead<T, TSelected = SurveyRead<T>>(surveyId: string, {
@@ -40,13 +70,7 @@ export function useTrackedSurveyRead<T, TSelected = SurveyRead<T>>(surveyId: str
   return useQuery({
     ...options,
     // Let enabled observers recheck quarantined data on mount or when their gate opens.
-    staleTime: (query) => {
-      const denial = queryClient.getQueryData<SurveyReadDenial>(
-        surveyResultsReadDenialKeys.bySurvey(surveyId),
-      );
-      if (hasCurrentSurveyReadDenial(denial, query.state.data?.readStartedAt)) return 0;
-      return typeof staleTime === 'function' ? staleTime(query) : (staleTime ?? 0);
-    },
+    staleTime: quarantinedSurveyStaleTime(queryClient, surveyId, staleTime),
     queryFn: (context) => trackSurveyRead(() => queryFn(context)),
   });
 }
@@ -60,15 +84,58 @@ export function unwrapSurveyRead<T>(query: UseQueryResult<SurveyRead<T>>) {
 }
 
 export interface SurveyReadDenial {
-  at: number;
-  blocked: boolean;
+  at?: number;
+  blocked?: boolean;
+  disagreementAt?: number;
 }
 
 export function hasCurrentSurveyReadDenial(
   denial: SurveyReadDenial | null | undefined,
   readStartedAt: number | undefined,
 ): boolean {
-  return denial != null && (readStartedAt === undefined || readStartedAt <= denial.at);
+  return denial?.at !== undefined && (readStartedAt === undefined || readStartedAt <= denial.at);
+}
+
+export function hasCurrentSurveyReadDisagreement(
+  denial: SurveyReadDenial | null | undefined,
+  readStartedAt: number | undefined,
+): boolean {
+  return (
+    denial?.disagreementAt !== undefined &&
+    (readStartedAt === undefined || readStartedAt <= denial.disagreementAt)
+  );
+}
+
+export function surveyReadSecurityEpoch(denial: SurveyReadDenial | null | undefined): number {
+  return Math.max(denial?.at ?? 0, denial?.disagreementAt ?? 0);
+}
+
+function publishSurveyReadMarker(
+  queryClient: QueryClient,
+  surveyId: string,
+  next: SurveyReadDenial,
+): void {
+  const key = surveyResultsReadDenialKeys.bySurvey(surveyId);
+  const current = queryClient.getQueryData<SurveyReadDenial>(key) ?? null;
+  const merged = mergeSurveyReadDenials(current, [next]);
+  if (merged !== current) queryClient.setQueryData(key, merged);
+}
+
+export function recordSurveyReadDenialError(
+  queryClient: QueryClient,
+  surveyId: string,
+  error: unknown,
+): SurveyReadDenial | undefined {
+  const order = recordDenialOrder(error);
+  const denial = projectSurveyReadDenial(error, order ?? 0);
+  if (denial) publishSurveyReadMarker(queryClient, surveyId, denial);
+  return denial;
+}
+
+export function publishSurveyReadDisagreement(queryClient: QueryClient, surveyId: string): number {
+  const disagreementAt = ++readOrder;
+  publishSurveyReadMarker(queryClient, surveyId, { disagreementAt });
+  return disagreementAt;
 }
 
 /** Per-Survey marker keys; the marker carries no response data. */
@@ -129,19 +196,29 @@ export function projectSurveyReadDenial(
   return undefined;
 }
 
-/** Keeps denial order monotonic and preserves stronger 403 copy over a later 404. */
+/** Keeps denial and disagreement order monotonic and preserves stronger 403 copy over 404. */
 export function mergeSurveyReadDenials(
   stored: SurveyReadDenial | null,
   observed: SurveyReadDenial[],
 ): SurveyReadDenial | null {
   let denial = stored;
   for (const next of observed) {
-    if (denial === null || next.at > denial.at || (next.blocked && !denial.blocked)) {
-      denial = {
-        at: Math.max(denial?.at ?? next.at, next.at),
-        blocked: (denial?.blocked ?? false) || next.blocked,
-      };
-    }
+    const denialChanged =
+      next.at !== undefined &&
+      (denial?.at === undefined || next.at > denial.at || (next.blocked === true && !denial.blocked));
+    const disagreementChanged =
+      next.disagreementAt !== undefined &&
+      (denial?.disagreementAt === undefined || next.disagreementAt > denial.disagreementAt);
+    if (!denialChanged && !disagreementChanged) continue;
+    const at = next.at !== undefined ? Math.max(denial?.at ?? next.at, next.at) : denial?.at;
+    const disagreementAt =
+      next.disagreementAt !== undefined
+        ? Math.max(denial?.disagreementAt ?? next.disagreementAt, next.disagreementAt)
+        : denial?.disagreementAt;
+    denial = {
+      ...(at !== undefined ? { at, blocked: (denial?.blocked ?? false) || next.blocked === true } : {}),
+      ...(disagreementAt !== undefined ? { disagreementAt } : {}),
+    };
   }
   return denial;
 }
