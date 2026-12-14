@@ -6,7 +6,7 @@ import { composeStories } from '@storybook/react-vite';
 import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import ts from 'typescript';
 import { afterEach, expect, it } from 'vitest';
-import { formStates, formStateExceptions, searchPopupStates } from 'virtual:state-designs';
+import { formStates, formStateExceptions, searchPopupStates, type FormStateId } from 'virtual:state-designs';
 import { withPlatform } from '../../platform';
 import * as stories from '../FormStates.stories';
 import { formSamples } from '../FormStateSamples';
@@ -50,12 +50,51 @@ function runnableTitles(path: string): ReadonlySet<string> {
   return names;
 }
 
-it('links every form state to existing runnable behavior by exact name', () => {
+// Unit expectations are independent of the evidence rows. Removing a link leaves the same browser sample in place.
+const requiredBehavior = {
+  'input-keyboard-focus': ['keeps the 40px field by default', 'inputSize="toolbar" is 32px, sunken and 13px (text-sm)'],
+  'field-label-help-focus': ['opens help from keyboard focus and closes it with Escape without affecting the field'],
+  'toggle-disabled': ['skips a disabled item, loops, and moves to the ends on Home and End'],
+  'search-input-disabled-reason': ['wrapper span has tabIndex=0 (tooltip focusable wrapper)'],
+  'search-input-long-value-with-clear': ['returns focus to the box after clearing, also with a caller input ref'],
+  'combobox-long-selected-value': ['shows a selected label outside the current page and owns loading/more controls (#2028 SHE-17)'],
+  'multi-combobox-long-selected-chip': [
+    'shrinks the selected chips and the +N button in compact density so a one-line selection stays 32px (#1939)',
+    'keeps in-field clearing opt-in and returns focus to the trigger (#1995)',
+  ],
+  'comment-composer-saving': ['submits the rich doc once, locks editing while pending and clears on success'],
+  'comment-composer-disabled-reason': ['disables the editor and submit button with the caller’s reason'],
+  'form-layout-standard-long-error': ['centers the standard card and separates the trailing, right-aligned actions'],
+  'form-layout-summary-long-value': ['puts the summary and its actions after the main column in the sticky 2:1 layout'],
+  'form-submit-blocked-reason': ['validates and focuses an invalid field when the described submit is pressed'],
+  'form-submit-saving': ['replaces the shortcut chip visually with a spinner while pending without changing accessible name or aria state'],
+  'person-picker-invalid': ['connects its label, required state and validation error'],
+  'entity-picker-invalid': ['associates the field error and required state with the named control'],
+  'entity-picker-long-selection': ['searches by name and uses the same single line after keyboard selection'],
+  'status-change-inline-error': ['refuses a whitespace-only required reason and focuses the linked field'],
+  'status-change-saving': ['locks the controls during submission and returns focus on success'],
+  'pasted-rows-cell-error': [
+    'shows a row error before submit and keeps invalid rows out of the valid result',
+    'focuses the first cell on request and reports the first invalid cell and distinct row count',
+  ],
+  'pasted-rows-long-value': ['uses single-line input cells'],
+} satisfies Partial<Record<FormStateId, readonly string[]>>;
+
+it('retains the required behavior links for each named form state', () => {
+  const missing = Object.entries(requiredBehavior).flatMap(([id, names]) => {
+    const links = formStates[id as keyof typeof requiredBehavior].tests;
+    return names.filter(name => !links.some(link => link.name === name)).map(name => `${id}: ${name}`);
+  });
+  expect(missing, 'missing required form behavior links').toEqual([]);
+});
+
+it('resolves linked behavior and related cases by exact runnable name', () => {
   const files = new Map<string, ReadonlySet<string>>();
   const missing: string[] = [];
-  for (const [id, { tests }] of Object.entries(formStates)) {
-    if (!tests.length) missing.push(`${id}: missing behavior test reference`);
-    for (const { file, name } of tests) {
+  for (const [id, { tests, related, verification }] of Object.entries(formStates)) {
+    expect(verification, `${id}: verification source`).toBe(tests.length ? 'browser-and-unit' : 'browser');
+    for (const link of related) expect(link.purpose.trim(), `${id}: related case purpose`).toBeTruthy();
+    for (const { file, name } of [...tests, ...related]) {
       try {
         if (!files.has(file)) files.set(file, runnableTitles(file));
         if (!files.get(file)?.has(name)) missing.push(`${id}: ${name} (${file})`);

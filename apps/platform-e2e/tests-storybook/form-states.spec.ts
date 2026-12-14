@@ -1,9 +1,12 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from '../tests/origin-guard';
+import { evidence } from '../tests/support';
 
 const FORM_STORY = '/iframe.html?id=form-states--all-states&viewMode=story';
 const TAB_BUDGET = 30;
+const NARROW_COLUMN_WIDTH = 240;
 const EVIDENCE_DIR = process.env.FORM_STORYBOOK_EVIDENCE_DIR;
 const LONG_SELECTION_TEXT = '정기 점검 장비의 교대별 운영 기록과 후속 조치 내역을 확인합니다';
 const LONG_SELECTION = new RegExp(`^${LONG_SELECTION_TEXT}`);
@@ -74,15 +77,38 @@ async function borderDiff(control: Locator, normal: Appearance) {
   return invalid;
 }
 
-async function clips(label: Locator) {
-  expect(await label.evaluate(element => element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight),
-    'full label exceeds its painted box').toBe(true);
+async function clipsOneLine(label: Locator) {
+  const clipping = await label.evaluate(element => {
+    const style = getComputedStyle(element);
+    const clips = ['hidden', 'clip'];
+    return {
+      ellipsis: clips.includes(style.overflowX) && style.whiteSpace === 'nowrap'
+        && style.textOverflow === 'ellipsis' && element.scrollWidth > element.clientWidth,
+      clamp: clips.includes(style.overflowY) && style.webkitBoxOrient === 'vertical' && style.webkitLineClamp === '1'
+        && element.scrollHeight > element.clientHeight,
+      height: element.getBoundingClientRect().height,
+      lineHeight: parseFloat(style.lineHeight),
+    };
+  });
+  expect(clipping.ellipsis || clipping.clamp, 'long label is painted with a one-line ellipsis or clamp').toBe(true);
+  expect(clipping.height, 'painted label height fits one line').toBeLessThanOrEqual(clipping.lineHeight);
 }
 
-async function contained(content: Locator, boundary = content) {
-  const width = await boundary.evaluate(element => element.clientWidth);
-  expect(await content.evaluate(element => element.scrollWidth), 'no horizontal overflow').toBeLessThanOrEqual(width);
+async function contained(content: Locator) {
+  const { scrollWidth, clientWidth } = await content.evaluate(element => ({
+    scrollWidth: element.scrollWidth, clientWidth: element.clientWidth,
+  }));
+  expect(scrollWidth, 'no horizontal scroll overflow').toBeLessThanOrEqual(clientWidth);
 }
+
+async function fitsColumn(content: Locator, column: Locator, description: string) {
+  const inner = (await content.boundingBox())!;
+  const outer = (await column.boundingBox())!;
+  expect(inner.x, `${description} left edge fits`).toBeGreaterThanOrEqual(outer.x);
+  expect(inner.x + inner.width, `${description} right edge fits`).toBeLessThanOrEqual(outer.x + outer.width);
+}
+
+const fixtureColumn = (sample: Locator) => sample.locator(':scope > div');
 
 test('form states show focus, validation, long values and pending controls', async ({ page }, testInfo) => {
   const measured: Record<string, Appearance> = {};
@@ -98,6 +124,11 @@ test('form states show focus, validation, long values and pending controls', asy
   };
   const capture = async (id: string) => {
     if (EVIDENCE_DIR) await page.screenshot({ path: join(EVIDENCE_DIR, `W-4132-${id}.png`), animations: 'disabled' });
+  };
+  const attachCapture = async (id: string, sample: Locator) => {
+    await sample.scrollIntoViewIfNeeded();
+    await evidence(page, testInfo, id);
+    await capture(id);
   };
   const show = (id: string) => example(page, id);
 
@@ -122,7 +153,8 @@ test('form states show focus, validation, long values and pending controls', asy
       sample = await show('input-long-value');
       field = sample.getByRole('textbox');
       await expect(field).toHaveValue(/^InspectionReference.{200,}$/);
-      expect((await measure('Input long value', field, 40)).width).toBe(240);
+      expect((await measure('Input long value', field, 40)).width).toBe(NARROW_COLUMN_WIDTH);
+      await fitsColumn(field, fixtureColumn(sample), 'long Input in its fixture column');
 
       sample = await show('textarea-keyboard-focus');
       field = sample.getByRole('textbox');
@@ -146,6 +178,7 @@ test('form states show focus, validation, long values and pending controls', asy
       expect(withRows.height).toBeGreaterThan(textarea.height);
       await expect(field).toHaveValue(/\nInspectionReference.{200,}\n/);
       await contained(field);
+      await fitsColumn(field, fixtureColumn(sample), 'long Textarea in its fixture column');
       expect(await field.evaluate((element: HTMLTextAreaElement) => element.scrollHeight)).toBeGreaterThan(
         await field.evaluate(element => element.clientHeight),
       );
@@ -193,7 +226,8 @@ test('form states show focus, validation, long values and pending controls', asy
       sample = await show('select-long-value');
       trigger = sample.getByRole('combobox');
       await expect(trigger).toHaveText(LONG_SELECTION);
-      await clips(trigger.getByText(LONG_SELECTION));
+      await clipsOneLine(trigger.getByText(LONG_SELECTION));
+      await fitsColumn(trigger, fixtureColumn(sample), 'long Select trigger in its fixture column');
       await measure('Select long value', trigger, 40);
 
       sample = await show('select-trigger-heights');
@@ -214,6 +248,7 @@ test('form states show focus, validation, long values and pending controls', asy
       expect(errorBox!.y).toBeGreaterThanOrEqual(hintBox!.y + hintBox!.height);
       expect(errorBox!.height).toBeGreaterThan(hintBox!.height);
       await contained(error);
+      await fitsColumn(error, fixtureColumn(sample), 'field error in its fixture column');
       await expect(sample.getByRole('textbox')).toHaveAccessibleDescription(/^예: 교대 점검 점검 대상과 사유를/);
 
       sample = await show('field-label-help-focus');
@@ -266,8 +301,12 @@ test('form states show focus, validation, long values and pending controls', asy
       sample = await show('grouped-selection-long-label');
       await expect(sample.getByRole('checkbox', { name: LONG_SELECTION })).toBeChecked();
       await expect(sample.getByRole('button', { name: LONG_SELECTION })).toBeVisible();
-      await contained(sample.locator('label').filter({ hasText: LONG_SELECTION }));
-      await contained(sample.getByRole('button', { name: LONG_SELECTION }));
+      const rowLabel = sample.locator('label').filter({ hasText: LONG_SELECTION });
+      const summaryChip = sample.getByRole('button', { name: LONG_SELECTION });
+      await contained(rowLabel);
+      await contained(summaryChip);
+      await fitsColumn(rowLabel, fixtureColumn(sample), 'grouped option in its fixture column');
+      await fitsColumn(summaryChip, fixtureColumn(sample), 'grouped summary chip in its fixture column');
 
       sample = await show('grouped-selection-density');
       const row = (density: string) => sample.locator(`[data-density="${density}"]`).getByRole('checkbox', { name: '점검 설비' }).locator('..');
@@ -297,6 +336,8 @@ test('form states show focus, validation, long values and pending controls', asy
       const clear = sample.getByRole('button', { name: '검색 지우기' });
       const room = await field.evaluate(element => parseFloat(getComputedStyle(element).paddingRight));
       expect(room).toBeGreaterThanOrEqual((await clear.boundingBox())!.width);
+      await fitsColumn(field, fixtureColumn(sample), 'long SearchInput in its fixture column');
+      await fitsColumn(clear, field, 'SearchInput clear button in the field');
       await clear.click();
       await expect(field).toHaveValue('');
       await expect(field).toBeFocused();
@@ -306,7 +347,8 @@ test('form states show focus, validation, long values and pending controls', asy
         const trigger = sample.locator(`[data-density="${density}"]`).getByRole('combobox');
         await expect(trigger).toHaveText(LONG_SELECTION);
         expect(await trigger.ariaSnapshot()).toContain(LONG_SELECTION_TEXT);
-        await clips(trigger.getByText(LONG_SELECTION));
+        await clipsOneLine(trigger.getByText(LONG_SELECTION));
+        await fitsColumn(trigger, fixtureColumn(sample), `${density} Combobox trigger in its fixture column`);
         await measure(`Combobox ${density}`, trigger, height);
       }
       await tabTo(page, sample.getByRole('combobox').first());
@@ -321,16 +363,25 @@ test('form states show focus, validation, long values and pending controls', asy
       for (const density of ['default', 'compact'] as const) {
         const variant = sample.locator(`[data-density="${density}"]`);
         const chip = variant.getByRole('button', { name: LONG_SELECTION });
-        await clips(chip.getByText(LONG_SELECTION));
+        const label = chip.getByText(LONG_SELECTION);
+        await clipsOneLine(label);
+        const labelBounds = (await label.boundingBox())!;
+        const removeBounds = (await chip.locator('svg').boundingBox())!;
+        expect(labelBounds.x + labelBounds.width, 'chip label leaves room for the remove icon').toBeLessThanOrEqual(removeBounds.x);
         const trigger = variant.getByRole('button', { name: '대상 선택' });
         const chipBounds = (await chip.boundingBox())!;
         const triggerBounds = (await trigger.boundingBox())!;
         expect(chipBounds.x + chipBounds.width).toBeLessThan(triggerBounds.x);
+        await fitsColumn(trigger.locator('..'), fixtureColumn(sample), `${density} MultiCombobox in its fixture column`);
+        await fitsColumn(chip, fixtureColumn(sample), `${density} chip in its fixture column`);
+        await fitsColumn(trigger, fixtureColumn(sample), `${density} MultiCombobox trigger in its fixture column`);
         await measure(`MultiCombobox ${density}`, trigger.locator('..'), density === 'default' ? 50 : 32);
       }
-      await capture('multi-long-selection');
+      await attachCapture('multi-long-selection', sample);
       const variant = sample.locator('[data-with-clear]');
-      await variant.getByRole('button', { name: '선택 지우기' }).click();
+      const clearSelection = variant.getByRole('button', { name: '선택 지우기' });
+      await fitsColumn(clearSelection, fixtureColumn(sample), 'MultiCombobox clear button in its fixture column');
+      await clearSelection.click();
       await expect(variant.getByRole('button', { name: LONG_SELECTION })).toHaveCount(0);
       await expect(variant.getByRole('button', { name: '대상 선택' })).toBeFocused();
     });
@@ -352,6 +403,7 @@ test('form states show focus, validation, long values and pending controls', asy
       const paragraph = document.getByText(/^InspectionReference/);
       expect((await paragraph.boundingBox())!.height).toBeGreaterThan(await paragraph.evaluate(element => parseFloat(getComputedStyle(element).lineHeight)));
       await contained(document);
+      await fitsColumn(document, fixtureColumn(sample), 'long RichEditor document in its fixture column');
       await capture('rich-long-document');
 
       sample = await show('attach-button-keyboard-focus');
@@ -360,13 +412,17 @@ test('form states show focus, validation, long values and pending controls', asy
       sample = await show('comment-composer-saving');
       const comment = sample.getByRole('textbox', { name: '점검 의견' });
       const send = sample.getByRole('button', { name: '의견 보내기' });
+      const spinner = send.locator('svg.animate-spin');
       await expect(comment).toHaveAttribute('contenteditable', 'true');
+      await expect(spinner).toBeHidden();
       const height = (await measure('RichCommentComposer send', send)).height;
       await send.click();
       await expect(comment).toHaveAttribute('contenteditable', 'false');
       await expect(comment).toHaveText('점검 기록');
       await expect(send).toBeDisabled();
+      await expect(spinner).toBeVisible();
       await measure('RichCommentComposer saving', send, height);
+      await attachCapture('comment-composer-saving', sample);
 
       sample = await show('comment-composer-disabled-reason');
       await expect(sample.getByRole('textbox', { name: '점검 의견' })).toHaveAttribute('contenteditable', 'false');
@@ -389,6 +445,7 @@ test('form states show focus, validation, long values and pending controls', asy
       await expect(summary).toHaveCSS('position', 'sticky');
       await expect(summary).toHaveCSS('top', '16px');
       await contained(summary);
+      await fitsColumn(summary.locator('p'), summary, 'long summary text in the sticky column');
       await expect(summary.getByRole('button', { name: '저장' })).toBeVisible();
       const main = summary.locator('xpath=preceding-sibling::div[1]');
       const mainGeometry = await measure('FormLayout main column', main);
@@ -442,15 +499,21 @@ test('form states show focus, validation, long values and pending controls', asy
       const sample = await show('entity-picker-long-selection');
       const trigger = sample.getByRole('combobox', { name: '점검 대상' });
       await expect(trigger).toHaveAccessibleName('점검 대상');
-      await measure('EntityPicker fixture column', sample.locator(':scope > div'));
+      const column = fixtureColumn(sample);
+      expect((await measure('EntityPicker fixture column', column)).width, 'EntityPicker fixture column in CSS px').toBe(NARROW_COLUMN_WIDTH);
       await measure('EntityPicker inset long selection', trigger, 40);
-      await clips(trigger.getByText(LONG_SELECTION));
+      await contained(column);
+      await fitsColumn(trigger, column, 'inset EntityPicker trigger in its fixture column');
+      await clipsOneLine(trigger.getByText(LONG_SELECTION));
       await expect(trigger).toHaveAccessibleDescription(LONG_SELECTION);
       const clear = sample.getByRole('button', { name: LONG_SELECTION });
+      await fitsColumn(clear, column, 'inset EntityPicker clear button in its fixture column');
+      await fitsColumn(clear, trigger, 'inset EntityPicker clear button in the trigger');
       const triggerBox = (await trigger.boundingBox())!;
       const clearBox = (await clear.boundingBox())!;
-      expect(clearBox.x + clearBox.width).toBeLessThanOrEqual(triggerBox.x + triggerBox.width);
-      await capture('entity-long-selection');
+      expect(clearBox.y, 'inset clear top edge fits in the trigger').toBeGreaterThanOrEqual(triggerBox.y);
+      expect(clearBox.y + clearBox.height, 'inset clear bottom edge fits in the trigger').toBeLessThanOrEqual(triggerBox.y + triggerBox.height);
+      await attachCapture('entity-long-selection', sample);
       await clear.click();
       await expect(trigger).toBeFocused();
     });
@@ -489,7 +552,13 @@ test('form states show focus, validation, long values and pending controls', asy
       const field = sample.getByRole('textbox', { name: '1 · 설비 이름' });
       await expect(field).toHaveValue(LONG_SELECTION);
       await expect(field).toHaveJSProperty('type', 'text');
-      await contained(sample.getByRole('table'));
+      const table = sample.getByRole('table');
+      const column = fixtureColumn(sample);
+      await contained(table);
+      await fitsColumn(table, column, 'pasted table in its fixture column');
+      await fitsColumn(field.locator('..'), column, 'long pasted cell in its fixture column');
+      await fitsColumn(field, column, 'long pasted cell input in its fixture column');
+      await attachCapture('pasted-rows-long-value', sample);
     });
   } finally {
     const evidence = JSON.stringify(measured, null, 2);
