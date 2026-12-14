@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 
 import { sql as drizzleSql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -14,7 +14,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
-import { verifyRevokedDuringLockWait } from '../../../test-support/lock-wait.js';
+import { LOCK_OBSERVATION_MS, verifyRevokedDuringLockWait } from '../../../test-support/lock-wait.js';
 import { hashToken } from '../../api-tokens/token-format.js';
 import { toCodeKey } from '../domain/code-key.js';
 import type { ImportApplyHooks } from '../import-apply-service.js';
@@ -76,6 +76,7 @@ describe.skipIf(!runIntegration)('catalog import pre-commit authority judgment (
     beforeRow: (rowNo) => hooks.beforeRow?.(rowNo) ?? Promise.resolve(),
     afterCodeKeyCheck: (rowNo, tx) => hooks.afterCodeKeyCheck?.(rowNo, tx) ?? Promise.resolve(),
     beforeCommit: (rowNo) => hooks.beforeCommit?.(rowNo) ?? Promise.resolve(),
+    afterProgressRead: () => hooks.afterProgressRead?.() ?? Promise.resolve(),
   };
 
   const sql = (text: string, params: unknown[] = []) => migrate.pool.query(text, params);
@@ -272,6 +273,13 @@ describe.skipIf(!runIntegration)('catalog import pre-commit authority judgment (
           await sql(`delete from knowledge.${table} where created_by = any($1)`, [actorIds]);
         }
         await sql('delete from core.api_tokens where workspace_id = $1 and (actor_id = any($2) or created_by = any($2))', [WORKSPACE_ID, actorIds]);
+        const rateLimitKeys = [
+          ...actorIds.map((id) => `${WORKSPACE_ID}:${id}`),
+          ...tokenIds.flatMap((id) => [`${WORKSPACE_ID}:token:${id}`, `${WORKSPACE_ID}:token:${id}:mutation`]),
+        ];
+        if (rateLimitKeys.length > 0) {
+          await sql('delete from core.rate_limits where key = any($1)', [rateLimitKeys]);
+        }
         await sql('delete from core.idempotency_keys where actor_id = any($1)', [actorIds]);
         await sql('delete from core.audit_log where workspace_id = $1 and actor_id = any($2)', [WORKSPACE_ID, actorIds]);
         await sql('delete from permission.permission_grants where workspace_id = $1 and (actor_id = any($2) or granted_by_actor_id = any($2))', [WORKSPACE_ID, actorIds]);
@@ -527,28 +535,142 @@ describe.skipIf(!runIntegration)('catalog import pre-commit authority judgment (
       expect(await vendorByLabel('DB-ERR')).toHaveLength(0);
       expect(await auditForJob(errJobId)).toHaveLength(0);
 
-      // 3. Database error on a row when the right is lost before failure recording commits: row stays eligible (non-final).
+      // 3. Database error on a row when the right is lost while the separate failure-record transaction waits on
+      //    the row lock: row stays eligible (non-final) and completes once restored.
       const caller = await person('admin');
       const { jobId: lostJobId, planVersion: lostPlanVersion } = await stageVendorJob(`code,name\n${code('DB-LOST')},Retryable\n`);
-      hooks = {
-        afterCodeKeyCheck: async (_rowNo, tx) => {
-          await sql("update core.actors set role_level = 'developer' where id = $1", [caller.id]);
-          await tx.execute(drizzleSql`select 1 / 0`);
-        },
-      };
+      const locker = await migrate.pool.connect();
+      let lockerInTx = false;
+      let lockerLocked: Promise<void> | null = null;
+      let revoked = false;
       try {
-        const refused = await applyRoute(lostJobId, lostPlanVersion, caller);
+        await locker.query('begin');
+        lockerInTx = true;
+        const lockerPid = Number((await locker.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid);
+        hooks = {
+          afterCodeKeyCheck: async (_rowNo, tx) => {
+            // Queue a FOR UPDATE lock while applyRowTx still holds the row lock so PostgreSQL hands it to `locker`
+            // on rollback, before the separate failure-record transaction reaches `lockApplyRow`.
+            lockerLocked = locker
+              .query('select 1 from knowledge.catalog_import_row where workspace_id = $1 and job_id = $2 and row_no = 1 for update', [WORKSPACE_ID, lostJobId])
+              .then(() => undefined);
+            await vi.waitFor(
+              async () => {
+                const blocked = await migrate.pool.query<{ n: number }>(
+                  'select coalesce(cardinality(pg_blocking_pids($1::int)), 0)::int as n',
+                  [lockerPid],
+                );
+                expect(blocked.rows[0]?.n, 'locker queued behind applyRowTx').toBeGreaterThan(0);
+              },
+              { timeout: LOCK_OBSERVATION_MS, interval: 20 },
+            );
+            await tx.execute(drizzleSql`select 1 / 0`);
+          },
+        };
+        const pending = applyRoute(lostJobId, lostPlanVersion, caller);
+        pending.catch(() => undefined);
+        await vi.waitFor(() => expect(lockerLocked).not.toBeNull(), { timeout: LOCK_OBSERVATION_MS, interval: 20 });
+        await lockerLocked;
+        await vi.waitFor(
+          async () => {
+            const waiting = await migrate.pool.query<{ count: number }>(
+              `with recursive blocked(pid) as (
+                select $1::int union
+                select a.pid from pg_stat_activity a join blocked b on b.pid = any(pg_blocking_pids(a.pid))
+              ) select (count(*) - 1)::int as count from blocked`,
+              [lockerPid],
+            );
+            expect(waiting.rows[0]?.count, 'failure-record transaction blocked on row lock').toBe(1);
+          },
+          { timeout: LOCK_OBSERVATION_MS, interval: 20 },
+        );
+        await sql("update core.actors set role_level = 'developer' where id = $1", [caller.id]);
+        revoked = true;
+        await locker.query('rollback');
+        lockerInTx = false;
+
+        const refused = await pending;
         expect(refused.statusCode, JSON.stringify(refused.body)).toBe(403);
         expect(refused.body.code).toBe('permission.denied');
+        expect(refused.body.counts).toBeUndefined();
         expect((await importRows(lostJobId))[0]).toMatchObject({ apply_status: null, apply_error: null });
         expect((await jobRow(lostJobId)).status).toBe('applying');
       } finally {
         hooks = {};
-        await sql("update core.actors set role_level = 'admin' where id = $1", [caller.id]);
+        if (lockerInTx) await locker.query('rollback').catch(() => undefined);
+        locker.release();
+        if (revoked) await sql("update core.actors set role_level = 'admin' where id = $1", [caller.id]);
       }
       const resumed = await applyRoute(lostJobId, lostPlanVersion, caller);
       expect(resumed.statusCode, JSON.stringify(resumed.body)).toBe(200);
       expect(resumed.body).toMatchObject({ status: 'completed', counts: { applied: 1, failed: 0 } });
+    });
+
+    it('apply route: right lost after finish commits and before progress answer refuses with 403, leaves rows applied, and returns completed progress once restored', async () => {
+      const caller = await person('admin');
+      const { jobId, planVersion } = await stageVendorJob(`code,name\n${code('PF-1')},Post Finish\n`);
+      let revoked = false;
+      hooks = {
+        afterProgressRead: async () => {
+          expect((await jobRow(jobId)).status).toBe('completed');
+          expect((await importRows(jobId))[0]).toMatchObject({ apply_status: 'applied' });
+          await sql("update core.actors set role_level = 'developer' where id = $1", [caller.id]);
+          revoked = true;
+        },
+      };
+      try {
+        const refused = await applyRoute(jobId, planVersion, caller);
+        expect(refused.statusCode, JSON.stringify(refused.body)).toBe(403);
+        expect(refused.body.code).toBe('permission.denied');
+        expect(refused.body.counts).toBeUndefined();
+        expect(refused.body.remaining).toBeUndefined();
+        expect(refused.body.status).toBeUndefined();
+
+        const job = await jobRow(jobId);
+        expect(job.status).toBe('completed');
+        expect(job.applied_at).not.toBeNull();
+        expect((await importRows(jobId))[0]).toMatchObject({ apply_status: 'applied', apply_error: null });
+        expect(await vendorByLabel('PF-1')).toHaveLength(1);
+        expect(await auditForJob(jobId)).toHaveLength(1);
+      } finally {
+        hooks = {};
+        if (revoked) await sql("update core.actors set role_level = 'admin' where id = $1", [caller.id]);
+      }
+      const resumed = await applyRoute(jobId, planVersion, caller);
+      expect(resumed.statusCode, JSON.stringify(resumed.body)).toBe(200);
+      expect(resumed.body).toMatchObject({ status: 'completed', remaining: 0, counts: { applied: 1, failed: 0 } });
+      expect(await vendorByLabel('PF-1')).toHaveLength(1);
+      expect(await auditForJob(jobId)).toHaveLength(1);
+    });
+
+    it('apply route: already completed job refuses with 403 when right is lost before progress answer, and returns completed progress once restored', async () => {
+      const caller = await person('admin');
+      const { jobId, planVersion } = await stageVendorJob(`code,name\n${code('AC-1')},Already Done\n`);
+      const done = await applyRoute(jobId, planVersion, admin);
+      expect(done.statusCode, JSON.stringify(done.body)).toBe(200);
+      expect(done.body).toMatchObject({ status: 'completed', remaining: 0, counts: { applied: 1, failed: 0 } });
+
+      let revoked = false;
+      hooks = {
+        afterProgressRead: async () => {
+          await sql("update core.actors set role_level = 'developer' where id = $1", [caller.id]);
+          revoked = true;
+        },
+      };
+      try {
+        const refused = await applyRoute(jobId, planVersion, caller);
+        expect(refused.statusCode, JSON.stringify(refused.body)).toBe(403);
+        expect(refused.body.code).toBe('permission.denied');
+        expect(refused.body.counts).toBeUndefined();
+        expect(refused.body.remaining).toBeUndefined();
+        expect(refused.body.status).toBeUndefined();
+      } finally {
+        hooks = {};
+        if (revoked) await sql("update core.actors set role_level = 'admin' where id = $1", [caller.id]);
+      }
+      const resumed = await applyRoute(jobId, planVersion, caller);
+      expect(resumed.statusCode, JSON.stringify(resumed.body)).toBe(200);
+      expect(resumed.body).toMatchObject({ status: 'completed', remaining: 0, counts: { applied: 1, failed: 0 } });
     });
   });
 
@@ -586,7 +708,7 @@ describe.skipIf(!runIntegration)('catalog import pre-commit authority judgment (
       });
     });
 
-    it('refuses a matched upload replay when the role is lowered while it waits on the idempotency lock', async () => {
+    it('refuses a matched upload replay when the role is lowered during the replay visibility read', async () => {
       const caller = await person('admin');
       const fileName = `${TAG}-upload-replay.csv`;
       const idempotencyKey = randomUUID();
@@ -596,9 +718,11 @@ describe.skipIf(!runIntegration)('catalog import pre-commit authority judgment (
       expect(first.statusCode, JSON.stringify(first.body)).toBe(201);
       const createdJobId = first.body.jobId as string;
 
+      // Holding ACCESS EXCLUSIVE on `catalog_import_job` lets the idempotency lock, `authorize` and replay lookup
+      // run, then blocks `getVisibleJob` inside `beforeReplay` before the final pre-commit authority judgment.
       await verifyRevokedDuringLockWait({
         pool: migrate.pool,
-        lock: ['select pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))', [caller.id, idempotencyKey.toLowerCase()]],
+        lock: ['lock table knowledge.catalog_import_job in access exclusive mode', []],
         call: () => uploadCsv(caller, { fileName, content, idempotencyKey }),
         revoke: () => sql("update core.actors set role_level = 'developer' where id = $1", [caller.id]),
         restore: () => sql("update core.actors set role_level = 'admin' where id = $1", [caller.id]),

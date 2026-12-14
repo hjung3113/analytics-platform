@@ -83,6 +83,7 @@ export async function runIdempotentCommand<TBody>(
     }
     const envelope = await work(tx);
     await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, envelope);
+    args.signal?.throwIfAborted();
     if (args.beforeCommit) await args.beforeCommit(tx);
     args.signal?.throwIfAborted();
     if (args.commitPhase) args.commitPhase.reached = true;

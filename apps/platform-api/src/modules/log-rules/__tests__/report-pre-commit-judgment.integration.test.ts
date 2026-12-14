@@ -170,6 +170,13 @@ describe.skipIf(!runIntegration)('validation catalog report pre-commit authority
           client.release();
         }
         await sql('delete from core.api_tokens where workspace_id = $1 and (actor_id = any($2) or created_by = any($2))', [WORKSPACE_ID, actorIds]);
+        const rateLimitKeys = [
+          ...actorIds.map((id) => `${WORKSPACE_ID}:${id}`),
+          ...tokenIds.flatMap((id) => [`${WORKSPACE_ID}:token:${id}`, `${WORKSPACE_ID}:token:${id}:mutation`]),
+        ];
+        if (rateLimitKeys.length > 0) {
+          await sql('delete from core.rate_limits where key = any($1)', [rateLimitKeys]);
+        }
         await sql('delete from core.audit_log where workspace_id = $1 and actor_id = any($2)', [WORKSPACE_ID, actorIds]);
         await sql('delete from permission.permission_grants where workspace_id = $1 and (actor_id = any($2) or granted_by_actor_id = any($2))', [WORKSPACE_ID, actorIds]);
         await sql('delete from core.sessions where actor_id = any($1)', [actorIds]);

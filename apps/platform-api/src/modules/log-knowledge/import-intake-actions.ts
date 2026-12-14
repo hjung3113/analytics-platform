@@ -12,7 +12,7 @@
 // connection holds the session advisory lock (workspace + job) and runs the seal, every row transaction, failure
 // recording, finish and the contention progress read, so a run needs exactly one connection of its own pool,
 // acquired within a bounded time (a third of the apply budget); no connection in time answers `busy`. Every write
-// transaction of `runApply` ends with the shared pre-commit authority judgment on that same pinned connection:
+// and progress-read transaction of `runApply` ends with the shared pre-commit authority judgment on that same pinned connection:
 // a refusal rolls back that transaction, stops the run without returning progress, and answers `forbidden` (or 401
 // for an inactive token); rows committed earlier stay and a resumed call completes the rest. It never touches the
 // idempotency table, so it cannot wait on the record. Admission is by in-process slot (two runs per process, shared

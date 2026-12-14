@@ -72,6 +72,8 @@ export interface ImportApplyHooks {
   afterCodeKeyCheck?(rowNo: number, tx: Tx): Promise<void>;
   /** After a row's catalog/process/identity/audit writes, before its transaction commits. */
   beforeCommit?(rowNo: number): Promise<void>;
+  /** Inside `progressResult`, after reading the job and counts and before the final authority judgment. */
+  afterProgressRead?(): Promise<void>;
 }
 
 export interface ImportApplyConfig {
@@ -109,8 +111,8 @@ export type ApplyResult =
 const denied = () => new HttpError('permission.denied', 'No permission knowledge.catalog.import');
 
 /**
- * Single transaction wrapper for every write of `runApply` (#4174): runs the shared pre-commit
- * authority judgment on the pinned connection as the last statement before COMMIT on every return path.
+ * Single transaction wrapper for every write and progress read of `runApply` (#4174): runs the shared
+ * pre-commit authority judgment on the pinned connection as the last statement before COMMIT on every return path.
  */
 function applyTx<T>(ctx: ApplyContext, work: (tx: Tx) => Promise<T>): Promise<T> {
   return ctx.db.transaction(async (tx) => {
@@ -126,11 +128,11 @@ function applyTx<T>(ctx: ApplyContext, work: (tx: Tx) => Promise<T>): Promise<T>
   });
 }
 
-async function progressOf(db: Db, viewer: Viewer, jobId: string): Promise<Progress | null> {
+async function progressOf(tx: Tx, viewer: Viewer, jobId: string): Promise<Progress | null> {
   const ws = viewer.workspaceId;
-  const job = await getVisibleJob(db, viewer, jobId);
+  const job = await getVisibleJob(tx, viewer, jobId);
   if (!job) return null;
-  const counts = await applyCounts(db, ws, job.id, job.applyPass);
+  const counts = await applyCounts(tx, ws, job.id, job.applyPass);
   return { jobId: job.id, status: job.status, planVersion: job.planVersion, remaining: counts.remaining, counts };
 }
 
@@ -205,9 +207,9 @@ export async function runApply(
         if (sealed !== 'ok') return { kind: 'conflict', code: sealed };
       } else if (job.status === 'partial_failure') {
         const started = await applyTx(ctx, (tx) => startRetry(tx, ctx, jobId));
-        if (!started) return progressResult(ctx.db, viewerOf(ctx.actor), jobId);
+        if (!started) return progressResult(ctx, jobId);
       } else if (job.status !== 'applying') {
-        if (job.status === 'completed') return progressResult(ctx.db, viewerOf(ctx.actor), jobId);
+        if (job.status === 'completed') return progressResult(ctx, jobId);
         return { kind: 'conflict', code: 'state' };
       }
 
@@ -218,15 +220,19 @@ export async function runApply(
         const applied = await applyTx(ctx, (tx) => finish(tx, ctx, jobId));
         if (applied) await analyzeSearchTables(ctx.db, { source: 'import_apply', log: ctx.log });
       }
-      return progressResult(ctx.db, viewerOf(ctx.actor), jobId);
+      return progressResult(ctx, jobId);
     },
-    (pinned) => progressResult(pinned, viewerOf(outer.actor), jobId),
+    (pinned) => progressResult({ ...outer, db: pinned }, jobId),
     outer.config.busyOnNoConnection ? () => ({ kind: 'busy' }) : undefined,
   );
 }
 
-async function progressResult(db: Db, viewer: Viewer, jobId: string): Promise<ApplyResult> {
-  const progress = await progressOf(db, viewer, jobId);
+async function progressResult(ctx: ApplyContext, jobId: string): Promise<ApplyResult> {
+  const progress = await applyTx(ctx, async (tx) => {
+    const out = await progressOf(tx, viewerOf(ctx.actor), jobId);
+    await ctx.config.hooks?.afterProgressRead?.();
+    return out;
+  });
   return progress ? { kind: 'ok', progress } : { kind: 'not_found' };
 }
 

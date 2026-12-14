@@ -16,8 +16,8 @@ export interface LogKnowledgeDeps {
   attachmentPreview?: Pick<AttachmentsService, 'previewAttachment'>;
   /**
    * The runner pool of `importApply` (`createApplyRunnerPool`): separate from the command pool behind `db`, which the
-   * action's own transaction occupies, so the runner never waits on command capacity. Every write transaction on
-   * that pinned runner connection ends with the shared pre-commit authority judgment.
+   * action's own transaction occupies, so the runner never waits on command capacity. Every write and progress-read
+   * transaction on that pinned runner connection ends with the shared pre-commit authority judgment.
    */
   runnerPool?: pg.Pool;
   /** Token activity check for the pre-commit authority judgment of `importApply` transactions (#4174). */
