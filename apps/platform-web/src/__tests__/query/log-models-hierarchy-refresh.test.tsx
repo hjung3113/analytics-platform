@@ -84,6 +84,7 @@ type Read = {
   query: MenuQuery<Record<string, unknown>>;
   signal: AbortSignal | undefined;
   answer: (result: ApiResponse<unknown>) => void;
+  reject: (error: Error) => void;
 };
 
 function FilterRead() {
@@ -116,9 +117,9 @@ function mount({ path = modelPath, mode = 'tree', filterRead = false }: {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    menuQuery: (query, signal) => new Promise(resolve => {
+    menuQuery: (query, signal) => new Promise((resolve, reject) => {
       // Deliberately ignore abort. The caller must discard an answer from a superseded request.
-      reads.push({ query: { ...query, params: query.params as Record<string, unknown> }, signal, answer: resolve });
+      reads.push({ query: { ...query, params: query.params as Record<string, unknown> }, signal, answer: resolve, reject });
     }),
     menuAction: async action => {
       writes.push(action.action);
@@ -220,7 +221,15 @@ async function replacedRoot(host: Host, index: number) {
 }
 
 let restoreGeometry: () => void;
+let now: number;
+const advance = (ms: number) => { now += ms; };
+function eligibleTabReturn() {
+  advance(30_000);
+  tabReturn();
+}
 beforeEach(() => {
+  now = 100_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
   vi.stubGlobal('innerWidth', 1440);
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
@@ -240,16 +249,106 @@ describe('model sidebar hierarchy refresh', () => {
   it('hierarchy refresh: ready × tab return', async () => {
     const host = mount();
     await ready(host);
-
-    visibility('hidden');
     host.setServerPage(page(rootNode(newName)));
-    expect(host.hierarchyReads()).toHaveLength(1);
-    const committedOldNames = host.committedOldNames(() => visibility('visible'));
-
-    expect.soft(!!names(oldName) || committedOldNames.includes(true), 'old names on the first visible commit').toBe(false);
+    eligibleTabReturn();
+    expect(names(oldName)).toBeVisible();
     await host.answerRoot(await replacedRoot(host, 1));
     expect(await tree().findByRole('link', { name: newName })).toBeVisible();
     expect(names(oldName)).toBeNull();
+  });
+
+  it('tab return before 30 seconds keeps the list without requesting', async () => {
+    const host = mount();
+    await ready(host);
+    advance(29_999);
+    tabReturn();
+    await settleQueries();
+    expect.soft(host.hierarchyReads()).toHaveLength(1);
+    expect(names(oldName)).toBeVisible();
+  });
+
+  it('tab return at 30 seconds keeps the list and requests once', async () => {
+    const host = mount();
+    await ready(host);
+    eligibleTabReturn();
+    await replacedRoot(host, 1);
+    expect(names(oldName)).toBeVisible();
+  });
+
+  it('tab return after 30 seconds starts a fresh 30-second window on completion', async () => {
+    const host = mount();
+    await ready(host);
+    advance(30_001);
+    tabReturn();
+    const replacement = await replacedRoot(host, 1);
+    advance(20_000);
+    await host.answerRoot(replacement);
+    advance(29_999);
+    tabReturn();
+    await settleQueries();
+    expect(host.hierarchyReads()).toHaveLength(2);
+    advance(1);
+    tabReturn();
+    await replacedRoot(host, 2);
+  });
+
+  it('a refresh completed while hidden starts a fresh 30-second window', async () => {
+    const host = mount();
+    await ready(host);
+    visibility('hidden');
+    await deliver(host, 'related write');
+    const replacement = await replacedRoot(host, 1);
+    advance(40_000);
+    await host.answerRoot(replacement);
+    advance(29_999);
+    visibility('visible');
+    await settleQueries();
+    expect(host.hierarchyReads()).toHaveLength(2);
+    advance(1);
+    tabReturn();
+    await replacedRoot(host, 2);
+  });
+
+  it.each([
+    ['reconnect', 'reconnect'],
+    ['write', 'related write'],
+    ['manual retry', 'manual screen refresh'],
+    ['screen refusal', 'owned screen refusal'],
+  ] as const)('%s bypasses tab return age', async (_name, event) => {
+    const host = mount();
+    await ready(host, failedScreen);
+    await deliver(host, event);
+    await replacedRoot(host, 1);
+    if (event === 'owned screen refusal') expect(names(oldName)).toBeNull();
+    else expect(names(oldName)).toBeVisible();
+  });
+
+  it('warm paths retain rows during tab return and reconnect', async () => {
+    const host = mount();
+    await ready(host);
+    fireEvent.click(tree().getByRole('button', { name: `${oldName} 펼치기` }));
+    await reply(await matching(host, 0, branchKey), response(page(processNode(branchName))));
+    const from = host.hierarchyReads().length;
+    eligibleTabReturn();
+    const active = await matching(host, from, rootKey);
+    expect(names(oldName)).toBeVisible();
+    expect(names(branchName)).toBeVisible();
+    reconnect();
+    await matching(host, from + 1, rootKey);
+    expect(active.signal?.aborted).toBe(true);
+    expect(names(oldName)).toBeVisible();
+    expect(names(branchName)).toBeVisible();
+  });
+
+  it('a removed name disappears only when the replacement answers', async () => {
+    const host = mount();
+    host.setServerPage(page(rootNode(oldName), otherNode));
+    await ready(host);
+    eligibleTabReturn();
+    const replacement = await replacedRoot(host, 1);
+    expect(names(departedName)).toBeVisible();
+    await reply(replacement, response(page(rootNode(oldName))));
+    expect(names(departedName)).toBeNull();
   });
 
   it.each(['related write', 'manual screen refresh'] as const)('hierarchy refresh: ready × %s', async event => {
@@ -276,8 +375,8 @@ describe('model sidebar hierarchy refresh', () => {
   it('normal screen queries send zero requests on tab return or reconnect', async () => {
     const host = mount();
     await ready(host);
-    tabReturn();
-    await settleQueries();
+    eligibleTabReturn();
+    await replacedRoot(host, 1);
     expect(host.screenReads(modelRead)).toHaveLength(1);
     reconnect();
     await settleQueries();
@@ -346,7 +445,7 @@ async function refuse(host: Host) {
   expect(within(screen.getByTestId('log-models')).getByText(deniedTitle)).toBeVisible();
 }
 
-const replacingEvents = ['related write', 'manual screen refresh', 'tab return', 'reconnect', 'owned read refusal'] as const;
+const replacingEvents = ['related write', 'manual screen refresh', 'tab return', 'reconnect', 'owned screen refusal'] as const;
 type ReplacingEvent = typeof replacingEvents[number];
 
 async function deliver(host: Host, event: ReplacingEvent) {
@@ -362,12 +461,12 @@ async function deliver(host: Host, event: ReplacingEvent) {
       break;
     }
     case 'tab return':
-      tabReturn();
+      eligibleTabReturn();
       break;
     case 'reconnect':
       reconnect();
       break;
-    case 'owned read refusal':
+    case 'owned screen refusal':
       await refuse(host);
       break;
   }
@@ -459,7 +558,12 @@ async function pending(host: Host, state: PendingState) {
   if (state === 'initial read pending') return initial;
   await host.answerRoot(initial);
   expect(await tree().findByRole('link', { name: oldName })).toBeVisible();
-  await deliver(host, state === 'retaining refresh pending' ? 'related write' : 'tab return');
+  await deliver(host, state === 'retaining refresh pending' ? 'related write' : 'owned screen refusal');
+  if (state === 'withholding refresh pending') {
+    const index = host.screenReads(modelRead).length;
+    host.setPage({ q: 'fixture retryable screen' });
+    await reply(await readAt(() => host.screenReads(modelRead), index), failedScreen);
+  }
   return replacedRoot(host, 1);
 }
 
@@ -481,10 +585,10 @@ describe.each(pendingStates)('pending hierarchy (%s)', state => {
     const count = host.hierarchyReads().length;
     await deliver(host, event);
 
-    const keepsPrevious = state === 'retaining refresh pending' && (event === 'related write' || event === 'manual screen refresh');
+    const keepsPrevious = state === 'retaining refresh pending' && event !== 'owned screen refusal';
     expect.soft(!!names(oldName)).toBe(keepsPrevious);
     host.setServerPage(page(rootNode(newName)));
-    if (state === 'withholding refresh pending' && event === 'owned read refusal') {
+    if (event === 'tab return' || (state === 'withholding refresh pending' && event === 'owned screen refusal')) {
       expect(host.hierarchyReads()).toHaveLength(count);
       expect(active.signal?.aborted).toBe(false);
       await host.answerRoot(active);
@@ -498,6 +602,17 @@ describe.each(pendingStates)('pending hierarchy (%s)', state => {
     }
     expect(await tree().findByRole('link', { name: newName })).toBeVisible();
     expect(names(oldName)).toBeNull();
+  });
+
+  it(`hierarchy refresh: ${state} × tab return (younger than 30 seconds)`, async () => {
+    const host = mount();
+    const active = await pending(host, state);
+    const count = host.hierarchyReads().length;
+    tabReturn();
+    await settleQueries();
+    expect(host.hierarchyReads()).toHaveLength(count);
+    expect(active.signal?.aborted).toBe(false);
+    expect(!!names(oldName)).toBe(state === 'retaining refresh pending');
   });
 
   it(`hierarchy refresh: ${state} × presentation change`, async () => {
@@ -543,6 +658,17 @@ const terminalOutcomes = [
 ];
 const terminalEvents = ['admission', ...replacingEvents, 'presentation change', 'access identity change'] as const;
 describe.each(terminalOutcomes)('terminal hierarchy ($name)', ({ result, title }) => {
+  it('hierarchy refresh: terminal empty or failure × tab return (younger than 30 seconds)', async () => {
+    const host = mount();
+    await reply(await start(host), result);
+    expect(await tree().findByText(title)).toBeVisible();
+    advance(29_999);
+    tabReturn();
+    await settleQueries();
+    expect(host.hierarchyReads()).toHaveLength(1);
+    expect(tree().getByText(title)).toBeVisible();
+  });
+
   it.each(terminalEvents)('hierarchy refresh: terminal empty or failure × %s', async event => {
     const host = mount();
     await reply(await start(host, failedScreen), result);
@@ -625,21 +751,23 @@ it.each(['admission', 'presentation change', 'access identity change'] as const)
   expect(await tree().findByRole('link', { name: newName })).toBeVisible();
 });
 
-it.each(['reconnect', 'owned read refusal'] as const)('hierarchy refresh: ready × %s', async event => {
+it.each(['reconnect', 'owned screen refusal'] as const)('hierarchy refresh: ready × %s', async event => {
   const host = mount();
   await ready(host);
   await deliver(host, event);
-  expect(names(oldName)).toBeNull();
+  if (event === 'reconnect') expect(names(oldName)).toBeVisible();
+  else expect(names(oldName)).toBeNull();
   host.setServerPage(page(rootNode(newName)));
   await host.answerRoot(await replacedRoot(host, 1));
   expect(await tree().findByRole('link', { name: newName })).toBeVisible();
 });
 
 describe.each(['visibility first', 'focus first'] as const)('return event order (%s)', order => {
-  it('tab return coalesces visibility and focus for one return', async () => {
+  it('focus and visibility together publish one eligible return', async () => {
     const host = mount();
     await ready(host);
     visibility('hidden');
+    advance(30_000);
     if (order === 'focus first') {
       markVisibility('visible');
       focus();
@@ -799,8 +927,8 @@ it.each(readTypes)('refreshes the %s from its first request', async type => {
   }
   expect(await tree().findByRole('link', { name: shown })).toBeVisible();
   const from = host.hierarchyReads().length;
-  tabReturn();
-  expect(names(shown)).toBeNull();
+  eligibleTabReturn();
+  expect(names(shown)).toBeVisible();
 
   if (type === 'deep-link ancestors') {
     await resolveDeepLink(host, from, newName, [processNode(next)]);
@@ -848,9 +976,9 @@ it('preserves search and surviving expansions', async () => {
   await reply(await matching(host, 0, ancestorKey), response([rootNode(oldName)]));
   expect(await tree().findByRole('link', { name: branchName })).toBeVisible();
   const from = host.hierarchyReads().length;
-  tabReturn();
+  eligibleTabReturn();
   expect(search()).toHaveValue('process');
-  expect(names(branchName)).toBeNull();
+  expect(names(branchName)).toBeVisible();
   await reply(await matching(host, from, searchKey), response(page(processNode(newBranchName))));
   await reply(await matching(host, from, ancestorKey), response([rootNode(newName)]));
   expect(await tree().findByRole('link', { name: newBranchName })).toBeVisible();
@@ -863,18 +991,220 @@ it('preserves search and surviving expansions', async () => {
   expect(host.hierarchyReads().slice(from).some(({ query }) => query.params.parentId === otherNode.id)).toBe(false);
 });
 
-it('a missing current node leaves no sidebar selection', async () => {
+it('a removed current row clears its selection', async () => {
   const host = mount({ path: deepLink });
   await reply(await readAt(() => host.screenReads(modelRead), 0), emptyScreen);
   await resolveDeepLink(host, 0, oldName, [processNode(branchName)]);
   expect(await tree().findByRole('treeitem', { name: branchName })).toHaveAttribute('aria-current', 'location');
   const from = host.hierarchyReads().length;
 
-  tabReturn();
-  expect(names(branchName)).toBeNull();
+  eligibleTabReturn();
+  expect(names(branchName)).toBeVisible();
   await resolveDeepLink(host, from, newName, []);
   expect(names(branchName)).toBeNull();
   expect(tree().queryAllByRole('treeitem', { current: 'location' })).toHaveLength(0);
+});
+
+const hierarchyFaults = [
+  { event: 'own hierarchy refusal', label: 'forbidden', result: response(null, 'forbidden') },
+  { event: 'own hierarchy refusal', label: 'not-found', result: { ...response(null, 'error'), message: 'http_404' } },
+  { event: 'own network failure', label: 'network', result: null },
+] as const;
+
+async function failHierarchy(read: Read, result: ApiResponse<unknown> | null) {
+  if (result) await reply(read, result);
+  else {
+    await act(async () => read.reject(new TypeError('Fixture network failure')));
+    await settleQueries();
+  }
+}
+
+describe.each(['hidden or denied', ...pendingStates, 'ready', 'terminal empty or failure'] as const)('hierarchy outcome (%s)', state => {
+  it.each(hierarchyFaults)(`hierarchy refresh: ${state} × $event ($label)`, async ({ event, label, result }) => {
+    const host = mount();
+    let active: Read;
+    if (state === 'hidden or denied') {
+      active = await start(host);
+      sidebar.close();
+    } else if (state === 'ready') {
+      await ready(host);
+      await deliver(host, 'related write');
+      active = await replacedRoot(host, 1);
+    } else if (state === 'terminal empty or failure') {
+      await reply(await start(host), hierarchyFailure);
+      reconnect();
+      active = await replacedRoot(host, 1);
+    } else {
+      active = await pending(host, state);
+    }
+    const requests = host.hierarchyReads().length;
+    const screenRequests = host.screenReads(modelRead).length;
+    await failHierarchy(active, result);
+    expect(host.hierarchyReads()).toHaveLength(requests);
+    expect(host.screenReads(modelRead)).toHaveLength(screenRequests);
+    if (state === 'hidden or denied') {
+      expect(sidebarGroup()).toBeNull();
+      expect(active.signal?.aborted).toBe(true);
+      return;
+    }
+    const retained = event === 'own network failure' && (state === 'ready' || state === 'retaining refresh pending');
+    expect(!!names(oldName)).toBe(retained);
+    if (label === 'forbidden') expect(await tree().findByText(deniedTitle)).toBeVisible();
+    else if (label === 'not-found') expect(await tree().findByText('데이터를 불러오지 못했습니다')).toBeVisible();
+    else expect(await tree().findByRole('button', { name: '다시 시도' })).toBeVisible();
+  });
+});
+
+it('hierarchy refresh: terminal empty or failure × own network failure (prior allowed rows)', async () => {
+  const host = mount();
+  await ready(host);
+  await deliver(host, 'related write');
+  await failHierarchy(await replacedRoot(host, 1), null);
+  expect(names(oldName)).toBeVisible();
+  expect(await tree().findByRole('button', { name: '다시 시도' })).toBeVisible();
+  reconnect();
+  const replacement = await replacedRoot(host, 2);
+  expect(names(oldName)).toBeVisible();
+  await failHierarchy(replacement, null);
+  expect(names(oldName)).toBeVisible();
+  expect(await tree().findByRole('button', { name: '다시 시도' })).toBeVisible();
+});
+
+it('network failure keeps the previous rows and shows Retry below', async () => {
+  const host = mount();
+  await ready(host);
+  eligibleTabReturn();
+  await failHierarchy(await replacedRoot(host, 1), null);
+  const old = names(oldName);
+  const retryHierarchy = await tree().findByRole('button', { name: '다시 시도' });
+  expect(old).toBeVisible();
+  expect(old!.compareDocumentPosition(retryHierarchy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(retryHierarchy);
+  const retryRead = await replacedRoot(host, 2);
+  expect(names(oldName)).toBeVisible();
+  await reply(retryRead, response(page(rootNode(newName))));
+  expect(await tree().findByRole('link', { name: newName })).toBeVisible();
+});
+
+it.each(hierarchyFaults.slice(0, 2))('the hierarchy removes old rows on its own $label response', async ({ result }) => {
+  const host = mount();
+  await ready(host);
+  fireEvent.click(tree().getByRole('button', { name: `${oldName} 펼치기` }));
+  await reply(await matching(host, 0, branchKey), response(page(processNode(branchName))));
+  await deliver(host, 'related write');
+  await reply(await matching(host, 2, rootKey), response(page(rootNode(oldName))));
+  await failHierarchy(await matching(host, 2, branchKey), result);
+  expect(names(oldName)).toBeVisible();
+  expect(names(branchName)).toBeNull();
+  expect(host.hierarchyReads()).toHaveLength(4);
+  expect(host.screenReads(modelRead)).toHaveLength(1);
+});
+
+it('a not-found response on the next cursor clears the affected branch', async () => {
+  const host = mount();
+  await ready(host);
+  fireEvent.click(tree().getByRole('button', { name: `${oldName} 펼치기` }));
+  await reply(await matching(host, 0, branchKey), response({ ...page(processNode(branchName)), nextCursor: 'fixture-next' }));
+  fireEvent.click(await tree().findByRole('button', { name: '더 불러오기' }));
+  await failHierarchy(await matching(host, 0, { ...branchKey, cursor: 'fixture-next' }), { ...response(null, 'error'), message: 'http_404' });
+  expect(names(oldName)).toBeVisible();
+  expect(names(branchName)).toBeNull();
+  expect(host.hierarchyReads()).toHaveLength(3);
+});
+
+it('a branch refusal aborts a descendant request and its late answer cannot repopulate the branch', async () => {
+  const host = mount();
+  await ready(host);
+  fireEvent.click(tree().getByRole('button', { name: `${oldName} 펼치기` }));
+  const branch = { ...processNode(branchName), hasChildren: true };
+  await reply(await matching(host, 0, branchKey), response({ ...page(branch), nextCursor: 'fixture-more' }));
+  fireEvent.click(tree().getByRole('button', { name: `${branchName} 펼치기` }));
+  const descendantKey = { op: 'children', parentId: branch.id };
+  const leaf = { ...processNode('Fixture old leaf'), id: `${branch.id}/child`, parentId: branch.id };
+  await reply(await matching(host, 0, descendantKey), response({ ...page(leaf), nextCursor: 'fixture-descendant-more' }));
+  expect(await tree().findByRole('link', { name: leaf.label })).toBeVisible();
+  fireEvent.click(tree().getAllByRole('button', { name: '더 불러오기' })[0]!);
+  const cancelled = await matching(host, 0, { ...descendantKey, cursor: 'fixture-descendant-more' });
+  fireEvent.click(tree().getByRole('button', { name: '더 불러오기' }));
+  const refusal = await matching(host, 0, { ...branchKey, cursor: 'fixture-more' });
+  await reply(refusal, response(null, 'forbidden'));
+  expect(cancelled.signal?.aborted).toBe(true);
+  expect(names(oldName)).toBeVisible();
+  expect(names(branchName)).toBeNull();
+
+  const from = host.hierarchyReads().length;
+  await deliver(host, 'related write');
+  await reply(await matching(host, from, rootKey), response(page(rootNode(oldName))));
+  await reply(await matching(host, from, branchKey), response(page(branch)));
+  const current = await matching(host, from, descendantKey);
+  expect(names(leaf.label)).toBeNull();
+  await reply(cancelled, response(page({ ...leaf, label: lateName })));
+  expect(names(lateName)).toBeNull();
+  await reply(current, response(page({ ...leaf, label: newBranchName })));
+  expect(await tree().findByRole('link', { name: newBranchName })).toBeVisible();
+});
+
+it('a branch refusal drops affected cached search names before a fresh search answer', async () => {
+  const host = mount();
+  await ready(host);
+  fireEvent.click(tree().getByRole('button', { name: `${oldName} 펼치기` }));
+  await reply(await matching(host, 0, branchKey), response(page(processNode(branchName))));
+  fireEvent.change(search(), { target: { value: 'process' } });
+  await reply(await matching(host, 0, searchKey), response(page(processNode(branchName))));
+  await reply(await matching(host, 0, ancestorKey), response([rootNode(oldName)]));
+  expect(await tree().findByRole('link', { name: branchName })).toBeVisible();
+  fireEvent.change(search(), { target: { value: '' } });
+  await tree().findByRole('link', { name: oldName });
+  const from = host.hierarchyReads().length;
+  await deliver(host, 'related write');
+  await reply(await matching(host, from, rootKey), response(page(rootNode(oldName))));
+  await reply(await matching(host, from, branchKey), response(null, 'forbidden'));
+  expect(names(oldName)).toBeVisible();
+  expect(names(branchName)).toBeNull();
+  fireEvent.change(search(), { target: { value: 'process' } });
+  const freshSearch = await matching(host, from, searchKey);
+  expect(names(branchName)).toBeNull();
+  await reply(freshSearch, response(page()));
+  expect(await tree().findByText(emptyTitle)).toBeVisible();
+});
+
+it('a transient ancestor failure retains the restored row and offers Retry below it', async () => {
+  const host = mount({ path: deepLink });
+  await reply(await readAt(() => host.screenReads(modelRead), 0), emptyScreen);
+  await resolveDeepLink(host, 0, oldName, [processNode(branchName)]);
+  const from = host.hierarchyReads().length;
+  eligibleTabReturn();
+  await failHierarchy(await matching(host, from, ancestorKey), null);
+  await reply(await matching(host, from, rootKey), response(page(rootNode(oldName))));
+  await reply(await matching(host, from, branchKey), response(page(processNode(branchName))));
+  const old = names(branchName);
+  const retryHierarchy = await tree().findByRole('button', { name: '다시 시도' });
+  expect(old).toBeVisible();
+  expect(old!.compareDocumentPosition(retryHierarchy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const retryFrom = host.hierarchyReads().length;
+  fireEvent.click(retryHierarchy);
+  const retryRead = await matching(host, retryFrom, ancestorKey);
+  expect(names(branchName)).toBeVisible();
+  await reply(retryRead, response(null, 'forbidden'));
+  expect(names(branchName)).toBeNull();
+  expect(await tree().findByText(deniedTitle)).toBeVisible();
+});
+
+it('a refusal during a retaining refresh clears names and a late reply cannot restore them', async () => {
+  const host = mount();
+  await ready(host);
+  eligibleTabReturn();
+  const obsolete = await replacedRoot(host, 1);
+  expect.soft(names(oldName)).toBeVisible();
+  await refuse(host);
+  const active = await replacedRoot(host, 2);
+  expect(names(oldName)).toBeNull();
+  expect(obsolete.signal?.aborted).toBe(true);
+  await reply(obsolete, response(page(rootNode(lateName))));
+  expect(names(lateName)).toBeNull();
+  await reply(active, response(null, 'forbidden'));
+  expect(await tree().findByText(deniedTitle)).toBeVisible();
+  expect(host.hierarchyReads()).toHaveLength(3);
 });
 
 it('a refusal from a hidden child refreshes its declaring menu', async () => {
@@ -912,6 +1242,7 @@ it.each(['session', 'scope'] as const)('session or scope changes quarantine old 
 });
 
 it.runIf(process.env.AP_MEASURE_HIERARCHY_RETURNS === '1')('counts hierarchy transport during one minute of ordinary tab switching', async () => {
+  vi.mocked(Date.now).mockRestore();
   const host = mount();
   await ready(host);
   fireEvent.click(tree().getByRole('button', { name: `${oldName} 펼치기` }));

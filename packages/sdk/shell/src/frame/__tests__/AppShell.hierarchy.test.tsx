@@ -8,7 +8,7 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { createSyntheticHierarchySource, stubHierarchyGeometry } from '@ap/components/testing';
 import { AppShell } from '../AppShell';
 import { useHostPlatform } from '@ap/kernel/host';
-const subscriptions = vi.hoisted(() => ({ opened: vi.fn(), closed: vi.fn() }));
+const subscriptions = vi.hoisted(() => ({ opened: vi.fn(), closed: vi.fn(), received: vi.fn() }));
 vi.mock('@ap/kernel/host', async importOriginal => {
   const host = await importOriginal<typeof import('@ap/kernel/host')>();
   const { useCallback } = await import('react');
@@ -18,7 +18,10 @@ vi.mock('@ap/kernel/host', async importOriginal => {
       const subscribe = host.useHierarchyRefreshSubscription();
       return useCallback<ReturnType<typeof host.useHierarchyRefreshSubscription>>(listener => {
         subscriptions.opened();
-        const unsubscribe = subscribe(listener);
+        const unsubscribe = subscribe(event => {
+          subscriptions.received(event);
+          listener(event);
+        });
         return () => { subscriptions.closed(); unsubscribe(); };
       }, [subscribe]);
     },
@@ -119,6 +122,8 @@ it('subscribes only while the declaring hierarchy is presented and allowed', asy
 });
 
 it('refreshes a local drill breadcrumb from its confirmed parent page', async () => {
+  let now = 100_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
   let branchLabel = 'Old branch label';
   const branch = { id: 'branch', kind: 'group', hasChildren: true };
   mount({
@@ -133,9 +138,33 @@ it('refreshes a local drill breadcrumb from its confirmed parent page', async ()
   const visibility = vi.spyOn(document, 'visibilityState', 'get');
   visibility.mockReturnValue('hidden');
   fireEvent(document, new Event('visibilitychange'));
+  now += 30_000;
   visibility.mockReturnValue('visible');
   fireEvent(document, new Event('visibilitychange'));
-  expect(screen.queryByText('Old branch label')).toBeNull();
+  expect(screen.getByText('Old branch label')).toBeVisible();
   expect(await screen.findByText('New branch label')).toBeVisible();
+  expect(screen.queryByText('Old branch label')).toBeNull();
   expect(await screen.findByRole('link', { name: 'Child row' })).toBeVisible();
+});
+
+it.each(['focus first', 'visibility first'])('focus and visibility together publish one eligible return (%s)', async order => {
+  let visibility: DocumentVisibilityState = 'visible';
+  let now = 100_000;
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  subscriptions.received.mockClear();
+  const source = targetSource();
+  const list = vi.spyOn(source, 'listChildren');
+  mount(source);
+  await screen.findByRole('link', { name: 'Item 1' });
+  visibility = 'hidden';
+  fireEvent(document, new Event('visibilitychange'));
+  now += 30_000;
+  visibility = 'visible';
+  const focus = () => fireEvent(window, new Event('focus'));
+  const reveal = () => fireEvent(document, new Event('visibilitychange'));
+  if (order === 'focus first') { focus(); reveal(); }
+  else { reveal(); focus(); }
+  expect(subscriptions.received.mock.calls).toEqual([[{ reason: 'tab-return' }]]);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 });

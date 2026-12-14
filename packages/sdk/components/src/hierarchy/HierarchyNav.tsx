@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { HierarchyNode, HierarchySource } from '@ap/contracts';
+import type { HierarchyNode, HierarchyPage, HierarchySource } from '@ap/contracts';
 import { PlatformLink, useI18n } from '@ap/kernel';
 import { useHostPlatform } from '@ap/kernel/host';
 import { Button, cn, NavCurrentMarker, navDrillAffordance, navRowVariants, SearchInput } from '@ap/ui';
@@ -31,6 +31,10 @@ type Row = NodeRow | StateRow;
 const INDENT = ['pl-3', 'pl-7', 'pl-11', 'pl-15'] as const;
 const MESSAGE = 'px-3 py-1 text-xs leading-4 text-text-muted break-keep';
 
+function retainingRows(page: Load<HierarchyPage> | undefined) {
+  return page?.stale === true && !!page.value?.nodes.length;
+}
+
 /** Iterative traversal has no depth cap; a malformed source cycle cannot loop forever. */
 function treeRows(snapshot: HierarchySnapshot): Row[] {
   const result: Row[] = [];
@@ -40,7 +44,7 @@ function treeRows(snapshot: HierarchySnapshot): Row[] {
     if (task.kind === 'page') {
       const key = childrenKey(task.parentId);
       const page = snapshot.pages[key];
-      if (!page || page.status !== 'ready' || page.value?.nextCursor) stack.push({ kind: 'state', key, parentId: task.parentId, depth: task.depth });
+      if (!page || (page.status !== 'ready' && !retainingRows(page)) || page.value?.nextCursor) stack.push({ kind: 'state', key, parentId: task.parentId, depth: task.depth });
       const nodes = page?.value?.nodes ?? [];
       for (let i = nodes.length - 1; i >= 0; i--) stack.push({ kind: 'node', node: itemAt(nodes, i), depth: task.depth, confirmed: task.confirmed && page?.stale !== true, index: i + 1, total: page?.value?.totalCount });
     } else if (task.kind === 'node') {
@@ -163,7 +167,7 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
     }
     if (currentNodeId !== null && pathLoad?.status === 'ready' && pathLoad.value && snapshot.path !== pathLoad.value && snapshot.refresh && !browsingLocalBranch) {
       state.update({ path: pathLoad.value, checkPath: undefined, hidePath: undefined });
-    } else if (currentNodeId !== null && pathLoad?.response && snapshot.refresh && !browsingLocalBranch) {
+    } else if (currentNodeId !== null && pathLoad && !pathLoad.value && pathLoad.status !== 'loading' && snapshot.refresh && !browsingLocalBranch) {
       state.update({ routeId: undefined, path: [], locatedId: undefined });
       return;
     }
@@ -261,7 +265,8 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
   };
   const pageState = (key: string, parent: string | null, query: string | null) => {
     const load = snapshot.pages[key];
-    return <>{failure(load, () => state.retryPage(key))}{load?.status === 'ready' && load.value?.nextCursor && <Button type="button" variant="navigation" size="toolbar" onClick={() => state.loadPage(source, key, parent, query, pageSize, true)}>{t('hierarchyMore')}</Button>}</>;
+    const retained = retainingRows(load);
+    return <>{!retained && failure(load, () => state.retryPage(key))}{(load?.status === 'ready' || retained) && load?.value?.nextCursor && <Button type="button" variant="navigation" size="toolbar" disabled={retained} onClick={() => state.loadPage(source, key, parent, query, pageSize, true)}>{t('hierarchyMore')}</Button>}</>;
   };
   const resolvedHref = (node: HierarchyNode) => {
     if (!node.target) return null;
@@ -275,7 +280,7 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
       <ChevronLeft className="size-4 shrink-0" aria-hidden /><ClippedLabel label={snapshot.hidePath ? t('hierarchyBack') : lastAt(snapshot.path).label} className="font-semibold text-text-primary" />
     </button>}
     {missingRoute && !browsingLocalBranch ? failure({ status: 'deleted' }, () => { if (currentNodeId) { state.retryPages(routeSteps.map(step => childrenKey(step.parent))); state.retryAncestors(currentNodeId); state.update({ routeId: undefined }); } }) : restoreBlocksBrowsing ? failure(pathLoad, () => { if (currentNodeId) state.retryAncestors(currentNodeId); }) : waitingSearch ? failure(undefined, () => {}) : <>
-      <div ref={scrollRef} data-hierarchy-scroll className="shell-scroll h-(--hierarchy-height) overflow-y-auto" role={mode === 'tree' && !searching ? 'tree' : 'list'} aria-label={label} style={{ '--hierarchy-height': `${Math.min(virtual.getTotalSize(), maxHeight)}px` } as CSSProperties}>
+      <div ref={scrollRef} data-hierarchy-scroll aria-busy={snapshot.refresh ? true : undefined} className="shell-scroll h-(--hierarchy-height) overflow-y-auto" role={mode === 'tree' && !searching ? 'tree' : 'list'} aria-label={label} style={{ '--hierarchy-height': `${Math.min(virtual.getTotalSize(), maxHeight)}px` } as CSSProperties}>
         <div role="presentation" className="relative h-(--hierarchy-total) w-full" style={{ '--hierarchy-total': `${virtual.getTotalSize()}px` } as CSSProperties}>
           {windowRows.map(item => {
             const row = itemAt(rows, item.index);
@@ -304,6 +309,7 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
         </div>
       </div>
       {(mode !== 'tree' || searching) ? pageState(currentKey, parentId, searching ? snapshot.readyQuery : null) : rows.length === 0 && pageState(childrenKey(null), null, null)}
+      {currentNodeId !== null && pathLoad?.status === 'error' && pathLoad.value && failure(pathLoad, () => state.retryAncestors(currentNodeId))}
       {rows.length === 0 && activePage?.status === 'ready' && <div className="grid justify-items-start gap-2">
         <p className={MESSAGE}>{t('hierarchyEmpty')}</p>
         {searching && !waitingSearch && !activePage.value?.nextCursor && emptySearchAction && <div className="px-3">{emptySearchAction}</div>}

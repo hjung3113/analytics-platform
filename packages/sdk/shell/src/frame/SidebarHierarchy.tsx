@@ -28,7 +28,7 @@ function HierarchySection({ menu, declaration, source }: { menu: MenuEntry; decl
   const subscribe = useHierarchyRefreshSubscription();
   useLayoutEffect(() => subscribe(event => {
     if ('menuId' in event && event.menuId !== menu.id) return;
-    state.refresh(event.reason === 'screen-refresh' ? 'retain' : event.reason === 'screen-refusal' ? 'refusal' : 'withhold');
+    state.refresh(event.reason === 'tab-return' ? 'tab-return' : event.reason === 'screen-refusal' ? 'refusal' : 'retain');
   }), [subscribe, state, menu.id]);
   const epoch = useEndpointRefreshEpoch(declaration.refreshOn ?? []);
   const watched = useRef({ state, epoch });

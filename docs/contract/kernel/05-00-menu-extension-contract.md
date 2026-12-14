@@ -38,7 +38,7 @@
 
 `navTree.refreshOn`에 선언한 조회 ID가 쓰기의 `invalidates`에 있으면 열린 계층이 기존 `refreshEpochs`를 따라 다시 읽는다.
 
-Kernel은 Provider마다 구독 전용 계층 갱신 신호를 하나 둔다. 숨겨진 탭이 보일 때 발생하는 visibility·focus는 한 번으로 합치고, 연결 복구는 기존 online manager로 받는다. 보이는 탭의 일반 focus는 갱신을 일으키지 않는다. 일반 화면 쿼리는 탭 복귀나 연결 복구로 다시 보내지 않는다.
+Kernel은 Provider마다 구독 전용 계층 갱신 신호를 하나 둔다. 숨겨진 탭이 보일 때 발생하는 visibility·focus는 한 번으로 합치고, 연결 복구는 기존 online manager에서 별도 이유로 알린다. 사이드바는 탭 복귀에만 응답 완료 후 30초 기준을 적용한다. 보이는 탭의 focus는 갱신을 일으키지 않는다. 일반 화면 쿼리는 두 이벤트로 다시 보내지 않는다.
 
 화면의 명시적 다시 읽기와 화면이 현재 요청의 종결 응답으로 수락한 `forbidden` 또는 `not_found`만 해당 메뉴 ID로 알린다. HTTP 어댑터의 `error / http_404`도 `not_found`로 분류한다. 선언 메뉴와 그 메뉴를 부모로 둔 숨은 자식 경로는 Registry에서 같은 계층에 연결된다. 취소·교체·비활성 조회와 다른 메뉴의 응답, Source가 `useMenuFetch`로 수행하는 분리 조회는 신호를 만들지 않는다.
 

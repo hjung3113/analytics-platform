@@ -3,7 +3,19 @@ import { isHierarchyFailure, type ApiResponse, type HierarchyFailure, type Hiera
 import { hierarchyReadOnline } from '@ap/kernel/host';
 import { itemAt } from '../itemAt';
 
+const TAB_RETURN_MIN_AGE_MS = 30_000;
+
 type Failure = HierarchyFailure['kind'];
+
+function isRefusal(kind: Failure, response?: ApiResponse<unknown>) {
+  return kind === 'forbidden' || kind === 'deleted' || response?.outcome === 'forbidden'
+    || (response?.outcome === 'error' && (response.message === 'http_404' || response.message === 'not_found'));
+}
+
+function canKeepFailedRead(kind: Failure, response?: ApiResponse<unknown>) {
+  return kind === 'error' && !isRefusal(kind, response)
+    && (response === undefined || response.outcome === 'error' || response.outcome === 'timeout');
+}
 export type Load<T> = { status: 'loading' | 'ready' | Failure; value?: T; stale?: true; response?: ApiResponse<unknown> | undefined };
 export type HierarchySnapshot = {
   source?: HierarchySource;
@@ -36,9 +48,11 @@ export class HierarchyNavState {
   private cursors = new Map<string, Set<string>>();
   private previousPageNodes = new Map<string, Set<string>>();
   private source: HierarchySource | undefined;
+  private lastAcceptedReadAt: number | undefined;
   bindSource(source: HierarchySource) {
     if (this.source === source) return;
     this.source = source;
+    this.lastAcceptedReadAt = undefined;
     this.abortReads();
     this.previousPageNodes.clear();
     this.update({ source, refresh: undefined, checkPath: undefined, hidePath: undefined, pages: {}, ancestors: dict({}), routeId: undefined, localBranchRouteId: undefined, locatedId: undefined, path: [], expanded: new Set(), query: '', readyQuery: '' });
@@ -49,10 +63,12 @@ export class HierarchyNavState {
     this.requests.clear();
     this.cursors.clear();
   }
-  refresh(reason: 'retain' | 'withhold' | 'refusal') {
-    const { refresh, pages, ancestors } = this.snapshot;
+  refresh(reason: 'retain' | 'withhold' | 'refusal' | 'tab-return') {
+    if (reason === 'tab-return' && (this.requests.size > 0 || (this.lastAcceptedReadAt !== undefined
+      && Date.now() - this.lastAcceptedReadAt < TAB_RETURN_MIN_AGE_MS))) return;
+    const { refresh, pages, ancestors, routeId } = this.snapshot;
     if (reason === 'refusal' && refresh === 'withhold') return;
-    const keep = reason === 'retain' && refresh !== 'withhold';
+    const keep = (reason === 'retain' || reason === 'tab-return') && refresh !== 'withhold';
     for (const [key, load] of Object.entries(pages)) {
       if (!key.startsWith('["children",') || !load.value) continue;
       const ids = this.previousPageNodes.get(key) ?? new Set<string>();
@@ -71,7 +87,7 @@ export class HierarchyNavState {
       hidePath: !keep && this.snapshot.path.length > 0 ? true : this.snapshot.hidePath,
       pages: keep ? markStale(pages) : {}, ancestors: dict(keep ? markStale(ancestors) : {}),
       locatedId: undefined,
-      ...(!keep && this.snapshot.routeId != null ? { routeId: undefined } : {}),
+      ...(routeId != null && (!keep || !ancestors[routeId]) ? { routeId: undefined } : {}),
     });
   }
   finishRefresh() {
@@ -90,11 +106,16 @@ export class HierarchyNavState {
       controller.signal.throwIfAborted();
       return run(controller.signal);
     }).then(value => {
-      if (!controller.signal.aborted && this.requests.get(key) === controller) { this.requests.delete(key); apply(value); }
+      if (!controller.signal.aborted && this.requests.get(key) === controller) {
+        this.requests.delete(key);
+        this.lastAcceptedReadAt = Date.now();
+        apply(value);
+      }
     }, error => {
       // An unrelated adapter AbortError is an ordinary failure. Only our signal supersedes this request.
       if (!controller.signal.aborted && this.requests.get(key) === controller) {
         this.requests.delete(key);
+        this.lastAcceptedReadAt = Date.now();
         if (isHierarchyFailure(error)) fail(error.kind, error.response);
         else fail('error');
       }
@@ -127,17 +148,82 @@ export class HierarchyNavState {
         const expanded = new Set([...this.snapshot.expanded].filter(id => !previous.has(id) || current.has(id)));
         this.update({ expanded, pages: { ...this.snapshot.pages, [key]: { status: 'ready', value } } });
       } else this.page(key, { status: 'ready', value });
-    }, (kind, response) => this.page(key, { status: kind, response, value: more && kind === 'error' && response?.outcome !== 'forbidden' ? old?.value : undefined }));
+    }, (kind, response) => {
+      const refused = isRefusal(kind, response);
+      const keep = more ? kind === 'error' && !refused : old?.stale && canKeepFailedRead(kind, response);
+      const failure = { status: kind, response, value: keep ? old?.value : undefined };
+      if (query === null && refused) this.refuseChildren(key, parentId, failure, old?.value);
+      else this.page(key, failure);
+    });
+  }
+  private refuseChildren(key: string, parentId: string | null, failure: Load<HierarchyPage>, old?: HierarchyPage) {
+    if (parentId === null) {
+      this.abortReads();
+      this.previousPageNodes.clear();
+      this.update({ pages: { [key]: failure }, ancestors: dict({}), path: [], checkPath: undefined, hidePath: undefined });
+      return;
+    }
+
+    // A branch refusal also retires its cached and in-flight descendant pages.
+    const pages = { ...this.snapshot.pages, [key]: failure };
+    const ancestors = dict(this.snapshot.ancestors);
+    const descendants = new Set(this.previousPageNodes.get(key));
+    old?.nodes.forEach(node => descendants.add(node.id));
+    this.previousPageNodes.delete(key);
+    const discard = (requestKey: string) => {
+      this.requests.get(requestKey)?.abort();
+      this.requests.delete(requestKey);
+      this.cursors.delete(requestKey);
+    };
+    for (const id of descendants) {
+      const childKey = childrenKey(id);
+      if (childKey === key) continue;
+      pages[childKey]?.value?.nodes.forEach(node => descendants.add(node.id));
+      this.previousPageNodes.get(childKey)?.forEach(child => descendants.add(child));
+      delete pages[childKey];
+      this.previousPageNodes.delete(childKey);
+      discard(childKey);
+    }
+    for (const [id, load] of Object.entries(ancestors)) {
+      if (!descendants.has(id) && !load.value?.some(node => descendants.has(node.id))) continue;
+      delete ancestors[id];
+      discard(ancestorKey(id));
+    }
+    for (const [search, load] of Object.entries(pages)) {
+      if (!search.startsWith('["search",') || !load.value?.nodes.some(node => descendants.has(node.id) || node.parentId === parentId)) continue;
+      delete pages[search];
+      discard(search);
+    }
+    const branchEnd = this.snapshot.path.findIndex(node => descendants.has(node.id));
+    this.update({ pages, ancestors, ...(branchEnd >= 0 ? { path: this.snapshot.path.slice(0, branchEnd) } : {}) });
   }
   loadAncestors(source: HierarchySource, id: string) {
     const old = this.snapshot.ancestors[id];
     if (!hierarchyReadOnline() || this.requests.has(ancestorKey(id)) || (old !== undefined && !old.stale)) return;
-    this.ancestors(id, { status: 'loading', value: old?.value });
-    this.request(ancestorKey(id), signal => source.resolveAncestors(id, signal), value => this.ancestors(id, { status: 'ready', value }), (kind, response) => this.ancestors(id, { status: kind, response }));
+    this.ancestors(id, { status: 'loading', value: old?.value, ...(old?.stale && { stale: true }) });
+    this.request(ancestorKey(id), signal => source.resolveAncestors(id, signal), value => this.ancestors(id, { status: 'ready', value }), (kind, response) => {
+      const failure = { status: kind, response, value: old?.stale && canKeepFailedRead(kind, response) ? old.value : undefined };
+      if (this.snapshot.routeId === id && isRefusal(kind, response)) {
+        const ancestors = dict(this.snapshot.ancestors);
+        ancestors[id] = failure;
+        this.update({ ancestors, routeId: undefined, path: [], checkPath: undefined, hidePath: undefined, locatedId: undefined });
+      } else this.ancestors(id, failure);
+    });
   }
-  retryPage(key: string) { const pages = { ...this.snapshot.pages }; delete pages[key]; this.update({ pages }); }
+  retryPage(key: string) {
+    const value = this.snapshot.pages[key]?.value;
+    if (value) this.page(key, { status: 'loading', value, stale: true });
+    else this.retryPages([key]);
+  }
   retryPages(keys: readonly string[]) { const pages = { ...this.snapshot.pages }; keys.forEach(key => { delete pages[key]; }); this.update({ pages }); }
-  retryAncestors(id: string) { const ancestors = dict(this.snapshot.ancestors); delete ancestors[id]; this.update({ ancestors }); }
+  retryAncestors(id: string) {
+    const ancestors = dict(this.snapshot.ancestors);
+    const old = ancestors[id];
+    if (old?.value) ancestors[id] = { status: 'loading', value: old.value, stale: true };
+    else delete ancestors[id];
+    const retryingRoute = old?.value !== undefined && old.status === 'error' && this.snapshot.routeId === id;
+    this.update({ ancestors, ...(retryingRoute ? { refresh: this.snapshot.refresh ?? 'retain', locatedId: undefined } : {}) });
+  }
   /** Cancel superseded work, drop late completions, and make interrupted pages retryable on reopening. */
   retain(wanted: ReadonlySet<string>) {
     for (const [key, controller] of this.requests) {
