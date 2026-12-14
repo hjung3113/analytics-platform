@@ -2,7 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { I18nProvider, useI18n } from '@ap/kernel';
 import { Timer } from 'lucide-react';
 import { useLayoutEffect } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PageDensityProvider } from '../../pageDensity';
 import { EmbeddedPane, InWorkspacePanelProvider } from '../../workspace/panelContext';
 import { WorkspaceQueryBarContext } from '../../archetypes/WorkspaceQueryBar';
@@ -84,11 +84,10 @@ it.each([
   expect(screen.getByText('이전 8초 · 전기 대비')).toBeVisible();
 });
 
-it('compact tile: value, secondary and unit stay one unit and the change pill wraps under it, never «39.5» → «3…» or the pill → «▲ P…» (rq18 Q73)', () => {
+it('compact tile: the numbers and unit share a wrapping group and the comparison pill can move below it (#4037)', () => {
   render(<I18nProvider><StatCard label="사이클타임 P50 / P95" value="39.5" secondary="67.2" unit="분" comparison={comparison} /></I18nProvider>);
   const numbers = screen.getByText('39.5').parentElement as HTMLElement;
-  // One nowrap unit: the three parts can never land on separate lines or leave the unit behind.
-  expect(numbers).toHaveClass('inline-flex', 'max-w-full', 'min-w-0');
+  expect(numbers).toHaveClass('inline-flex', 'max-w-full', 'min-w-0', 'flex-wrap');
   expect(numbers).toContainElement(screen.getByText('67.2'));
   expect(numbers).toContainElement(screen.getByText('분'));
   // The pill is the unit's sibling in a wrapping row, so it takes its own line before anything is cut.
@@ -100,19 +99,134 @@ it('compact tile: value, secondary and unit stay one unit and the change pill wr
   expect(screen.getByText('사이클타임 P50 / P95').closest('div')).toHaveClass('min-h-26');
 });
 
-it('compact tile: a value wider than a whole line is cut inside its unit, not painted outside the tile', () => {
-  render(<I18nProvider><StatCard label="누적" value="1,234,567,890,123,456" comparison={comparison} /></I18nProvider>);
-  const value = screen.getByText('1,234,567,890,123,456');
-  expect(value).toHaveClass('min-w-0', 'truncate');
-  expect(value.parentElement).toHaveClass('max-w-full', 'min-w-0');
+it.each([
+  { variant: 'comparison', props: { icon: Timer, comparison } },
+  { variant: 'trend', props: { icon: Timer, trend: [8, 12] } },
+  { variant: 'no icon', props: {} },
+  { variant: 'large', props: { icon: Timer } },
+])('$variant tile: each number stays on one line without ellipsis (#4037)', ({ props }) => {
+  const value = '1,234,567,890,123,456';
+  const secondary = '9,876,543,210,987,654';
+  render(<I18nProvider><StatCard label="누적" value={value} secondary={secondary} {...props} /></I18nProvider>);
+  // jsdom checks the wrapping policy. The pane resize check covers actual line breaks.
+  for (const text of [value, secondary]) {
+    const number = screen.getByText(text);
+    expect(number).not.toHaveClass('truncate');
+    expect(number).toHaveClass('min-w-0', 'whitespace-nowrap');
+    expect(number).not.toHaveClass('overflow-x-auto');
+  }
 });
 
-it('compact tile: a unit longer than the line is cut with the numbers instead of painting past the tile (review C1)', () => {
+it('compact tile: a long unit stays on its own unbroken line (#4037)', () => {
   render(<I18nProvider><StatCard label="누적" value="12" secondary="34" unit="아주 긴 단위 문구 아주 긴 단위 문구" comparison={comparison} /></I18nProvider>);
   const unit = screen.getByText('아주 긴 단위 문구 아주 긴 단위 문구');
-  expect(unit).toHaveClass('min-w-0', 'truncate');
-  expect(unit).not.toHaveClass('shrink-0');
-  expect(unit.parentElement).toHaveClass('max-w-full', 'min-w-0');
+  expect(unit).not.toHaveClass('truncate');
+  expect(unit).toHaveClass('min-w-0', 'whitespace-nowrap');
+  expect(unit).not.toHaveClass('overflow-x-auto');
+  expect(unit.parentElement).toHaveClass('max-w-full', 'min-w-0', 'flex-wrap');
+});
+
+it('fits the execution count in 86px and keeps the default size for a shorter count (#4037 C1)', () => {
+  const available = 86;
+  const normalSize = 28;
+  const countWidth = { '16,713': 95, '521': 53 };
+  const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(available);
+  const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    const natural = countWidth[this.textContent as keyof typeof countWidth] ?? 0;
+    return Math.round(natural * (parseFloat(this.style.fontSize) || normalSize) / normalSize);
+  });
+  const tile = (value: string) => <><style>{':root { font-size: 16px; } .t-stat { font-size: 28px; }'}</style><StatCard label="실행" value={value} /></>;
+  try {
+    const { rerender } = render(tile('16,713'));
+    const count = screen.getByText('16,713');
+    expect(count.scrollWidth).toBeLessThanOrEqual(available);
+    expect(parseFloat(count.style.fontSize)).toBeGreaterThanOrEqual(12);
+    expect(parseFloat(count.style.fontSize)).toBeLessThan(normalSize);
+
+    rerender(tile('521'));
+    expect(count).toHaveTextContent('521');
+    expect(count.style.fontSize).toBe('');
+  } finally {
+    clientWidth.mockRestore();
+    scrollWidth.mockRestore();
+  }
+});
+
+describe('StatCard width observation (#4037 C2)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function stubResizeObserver() {
+    const observe = vi.fn<(target: Element) => void>();
+    let notify: (width: number) => void;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) {
+        notify = width => {
+          const target = observe.mock.lastCall![0];
+          const size = { inlineSize: width, blockSize: 16 };
+          const entry: ResizeObserverEntry = {
+            target,
+            contentBoxSize: [size],
+            borderBoxSize: [size],
+            devicePixelContentBoxSize: [size],
+            contentRect: new DOMRect(0, 0, width, 16),
+          };
+          callback([entry], this as unknown as ResizeObserver);
+        };
+      }
+      observe = observe;
+      disconnect() {}
+    });
+    return { observe, resize: (width: number) => notify(width) };
+  }
+
+  it('fits on observer delivery, skips unchanged widths and schedules no frame', () => {
+    const { resize } = stubResizeObserver();
+    const requestFrame = vi.fn<Window['requestAnimationFrame']>().mockReturnValue(1);
+    vi.stubGlobal('requestAnimationFrame', requestFrame);
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    let width = 130;
+    const normalSize = 28;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 16));
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return Math.round(95 * (parseFloat(this.style.fontSize) || normalSize) / normalSize);
+    });
+    render(<><style>{':root { font-size: 16px; } .t-stat { font-size: 28px; }'}</style><StatCard label="실행" value="16,713" /></>);
+    const count = screen.getByText('16,713');
+    expect(count.style.fontSize).toBe('');
+    scrollWidth.mockClear();
+    resize(width);
+    expect(scrollWidth).not.toHaveBeenCalled();
+
+    width = 86;
+    resize(width);
+    expect(parseFloat(count.style.fontSize)).toBeGreaterThanOrEqual(12);
+    expect(parseFloat(count.style.fontSize)).toBeLessThan(normalSize);
+    expect(count.scrollWidth).toBeLessThanOrEqual(width);
+    scrollWidth.mockClear();
+    resize(width);
+    expect(scrollWidth).not.toHaveBeenCalled();
+
+    width = 130;
+    resize(width);
+    expect(count.style.fontSize).toBe('');
+    expect(requestFrame).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { variant: 'compact', props: {} },
+    { variant: 'icon', props: { icon: Timer } },
+  ])('observes a box outside the value subtree in the $variant layout', ({ props }) => {
+    const { observe } = stubResizeObserver();
+    render(<StatCard label="실행" value="16,713" {...props} />);
+    const target = observe.mock.lastCall?.[0];
+    expect(target).toBeDefined();
+    expect(target?.contains(screen.getByText('16,713'))).toBe(false);
+  });
 });
 
 it('includes the boundary in the neutral no-change band', () => {

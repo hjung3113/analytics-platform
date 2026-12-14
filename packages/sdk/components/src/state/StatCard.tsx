@@ -1,5 +1,5 @@
 import { ArrowDownRight, ArrowUpRight, type LucideIcon } from 'lucide-react';
-import { useContext, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { cn } from '@ap/ui';
@@ -46,6 +46,29 @@ const comparisonTone = {
   worsened: 'bg-accent-danger-soft text-text-danger-label',
 };
 const compactValueRow = 'col-span-full row-start-2 flex min-w-0 flex-wrap items-baseline gap-x-1.5 whitespace-nowrap';
+const statValuePiece = 'max-w-full min-w-0 whitespace-nowrap data-[stat-wrap]:wrap-anywhere data-[stat-wrap]:whitespace-normal';
+const minStatFontRem = 0.75;
+const statFontPrecisionPx = 0.5;
+
+function fitStatValue(piece: HTMLElement, minFontPx: number) {
+  let tooLarge = parseFloat(getComputedStyle(piece).fontSize);
+  let fits = Math.min(minFontPx, tooLarge);
+  piece.style.fontSize = `${fits}px`;
+  if (piece.scrollWidth > piece.clientWidth) {
+    // Arbitrarily long content can exceed the row even at a readable size.
+    piece.setAttribute('data-stat-wrap', '');
+    return;
+  }
+
+  // Measure actual glyphs, including locale separators, rich inline content and letter spacing.
+  while (tooLarge - fits > statFontPrecisionPx) {
+    const candidate = (fits + tooLarge) / 2;
+    piece.style.fontSize = `${candidate}px`;
+    if (piece.scrollWidth <= piece.clientWidth) fits = candidate;
+    else tooLarge = candidate;
+  }
+  piece.style.fontSize = `${fits}px`;
+}
 
 function ComparisonRows({ comparison, children }: { comparison: StatCardComparison; children: ReactNode }) {
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -165,20 +188,54 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
   const workspace = useContext(WorkspaceQueryBarContext);
   const embedded = useInQueryPanel();
   const paneBorderOnly = embedded || (inPanel && workspace !== null);
-  const compactStat = comparison !== undefined || trend !== undefined || !Icon;
+  const hasComparison = comparison !== undefined;
+  const compactStat = hasComparison || trend !== undefined || !Icon;
   const Tag = onClick ? 'button' : 'div';
-  // The numbers stay together as one unit; the compact row wraps the comparison pill under it, and only a unit wider than a whole line shrinks (its value is cut last).
+  const valueBody = useRef<HTMLSpanElement>(null);
+  const widthLabel = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const body = valueBody.current;
+    const labelElement = widthLabel.current;
+    if (!body || !labelElement) return;
+    const pieces = body.querySelectorAll<HTMLElement>('[data-stat-value]');
+    const { fonts, documentElement } = body.ownerDocument;
+    let measuredWidth = labelElement.getBoundingClientRect().width;
+    const fit = () => {
+      for (const piece of pieces) {
+        piece.style.removeProperty('font-size');
+        piece.removeAttribute('data-stat-wrap');
+      }
+      const overflowing = Array.from(pieces).filter(piece => piece.scrollWidth > piece.clientWidth);
+      if (overflowing.length === 0) return;
+      const minFontPx = minStatFontRem * parseFloat(getComputedStyle(documentElement).fontSize);
+      for (const piece of overflowing) fitStatValue(piece, minFontPx);
+    };
+    fit();
+
+    // The full-width label box stays the same when the value row grows. Fit before paint.
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const width = entry.contentBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+      if (width === measuredWidth) return;
+      measuredWidth = width;
+      fit();
+    });
+    observer?.observe(labelElement);
+    fonts?.addEventListener('loadingdone', fit);
+    return () => {
+      observer?.disconnect();
+      fonts?.removeEventListener('loadingdone', fit);
+    };
+  }, [Tag, compactStat, hasComparison, value, secondary, unit]);
+  const values = <>
+    <span data-stat-value="" className={cn('t-stat', statValuePiece)}>{value}</span>
+    {secondary && <span data-stat-value="" className={cn('t-stat-2 text-text-secondary', statValuePiece)}>{secondary}</span>}
+    {unit && <span data-stat-value="" className={cn('font-medium', statValuePiece, compactStat ? 'text-xs text-text-secondary' : 'text-sm text-text-muted')}>{unit}</span>}
+  </>;
+  // The compact row can move the pill below the group. The group wraps its own contents when it exceeds the row width.
   const numbers = compactStat
-    ? <span className="inline-flex max-w-full min-w-0 items-baseline gap-x-1.5">
-      <span className="t-stat min-w-0 truncate">{value}</span>
-      {secondary && <span className="t-stat-2 min-w-0 truncate text-text-secondary">{secondary}</span>}
-      {unit && <span className="min-w-0 truncate text-xs font-medium text-text-secondary">{unit}</span>}
-    </span>
-    : <>
-      <span className="t-stat">{value}</span>
-      {secondary && <span className="t-stat-2 text-text-secondary">{secondary}</span>}
-      {unit && <span className="text-sm font-medium text-text-muted">{unit}</span>}
-    </>;
+    ? <span className="inline-flex max-w-full min-w-0 flex-wrap items-baseline gap-x-1.5">{values}</span>
+    : values;
   const deltaLabel = delta && <span className={cn('t-delta inline-flex items-center', delta.good ? 'text-text-success-label' : 'text-text-danger-label')}>
     {delta.direction === 'up' ? <ArrowUpRight className={cn('size-3.5', delta.good ? 'text-text-success' : 'text-text-danger')} aria-hidden /> : <ArrowDownRight className={cn('size-3.5', delta.good ? 'text-text-success' : 'text-text-danger')} aria-hidden />}{delta.value}
   </span>;
@@ -195,8 +252,8 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
       onClick && (paneBorderOnly ? 'transition-colors hover:bg-surface-row-hover' : 'transition-colors hover:border-border-strong'),
       embedded && active && 'bg-surface-row-selected hover:bg-surface-row-selected')}>
     {Icon && <span className={cn('grid size-10 shrink-0 place-items-center rounded-md', chipClass)}><Icon className="size-6" strokeWidth={1.75} aria-hidden /></span>}
-    {compactStat ? <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] content-start gap-x-2">
-      <span className="col-span-full row-start-1 truncate text-xs font-medium text-text-secondary">{label}</span>
+    {compactStat ? <span ref={valueBody} className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] content-start gap-x-2">
+      <span ref={widthLabel} className="col-span-full row-start-1 truncate text-xs font-medium text-text-secondary">{label}</span>
       {comparison
         ? <ComparisonRows comparison={comparison}>{numbers}</ComparisonRows>
         : <span className={compactValueRow}>{numbers}{deltaLabel}</span>}
@@ -204,8 +261,8 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
       {trend && <StatCardTrend series={trend} />}
       {footnote && <span className={cn('t-caption col-span-full truncate text-text-muted', comparison && 'row-start-5')} title={typeof footnote === 'string' ? footnote : undefined}>{footnote}</span>}
     </span> :
-    <span className="min-w-0 flex-1">
-      <span className="block text-sm font-medium text-text-secondary">{label}</span>
+    <span ref={valueBody} className="min-w-0 flex-1">
+      <span ref={widthLabel} className="block text-sm font-medium text-text-secondary">{label}</span>
       <span className="mt-1 flex flex-wrap items-baseline gap-x-2">
         {numbers}{deltaLabel}
       </span>

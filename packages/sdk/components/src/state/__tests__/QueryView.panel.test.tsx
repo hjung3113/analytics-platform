@@ -223,6 +223,22 @@ it('keeps a drawn KPI row at its own height through refreshes and a failure that
   }
 });
 
+it.each([3, 5])('uses the same panel-width grid for %i KPI cards in every result state', count => {
+  const columns = Array.from({ length: count }, (_, index) => `Metric ${index + 1}`);
+  const renderKpi = (result: QueryState<string>) => <I18nProvider><QueryView query={result} panel={{ title: '지표', kind: 'kpi', height: 128, columns }}>
+    {() => columns.map(label => <p key={label}>{label}</p>)}
+  </QueryView></I18nProvider>;
+  const { rerender } = render(renderKpi(query('loading')));
+  const panel = screen.getByRole('region', { name: '지표' });
+  for (const result of [query('loading'), query('done', reply('ok')), query('done', reply('empty'))]) {
+    rerender(renderKpi(result));
+    const grid = panel.querySelector('.query-kpi-grid');
+    expect(grid?.closest('[class~="@container/query-kpi"]')).toBeInTheDocument();
+    expect(grid?.children).toHaveLength(count);
+    columns.forEach((label, index) => expect(grid?.children.item(index)).toHaveTextContent(label));
+  }
+});
+
 it.each([
   [query('loading'), '확인 중'],
   [query('done', reply('error')), '확인 불가'],
