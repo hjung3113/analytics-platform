@@ -11,8 +11,19 @@ export const SURVEY_RESULTS_COPY = {
   responseTotal: (count: number) => `전체 응답 ${count}건`,
   excerptsSuppressed: '개인정보 보호 기준에 따라 발췌를 표시하지 않습니다.',
   findingExcerptsSuppressed: 'Finding 생성에 사용할 발췌를 표시하지 않습니다.',
+  approvedExcerptsOnly: '서술형 결과는 승인된 발췌만 표시됩니다.',
   personalResponseAccessNotice:
-    '서술형 결과는 승인된 발췌만 표시됩니다. 개별 응답 열람은 관리자도 별도의 개인 응답 조회 권한이 필요합니다.',
+    '개별 응답 열람은 관리자도 별도의 개인 응답 조회 권한이 필요합니다.',
+  requestAccess: {
+    'survey.read_personal_responses': {
+      ko: '개인 응답 조회 권한 요청',
+      en: 'Request permission to view individual responses',
+    },
+    'finding.manage': {
+      ko: 'Finding 관리 권한 요청',
+      en: 'Request permission to manage Findings',
+    },
+  },
   copyRespondLink: '응답 링크 복사',
   respondLinkCopied: '응답 링크가 복사되었습니다.',
   respondLinkCopyFailed: '응답 링크를 복사하지 못했습니다.',

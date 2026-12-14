@@ -17,6 +17,35 @@ export interface SurveyResultsSummaryProps {
   followUpRead?: OutcomeFollowUpReadDto | null | undefined;
 }
 
+function SurveyResultsAccessRequest({
+  capability,
+  managedSystemId,
+}: {
+  capability: keyof typeof SURVEY_RESULTS_COPY.requestAccess;
+  managedSystemId: string;
+}) {
+  const { lang = 'ko' } = useHostSeam();
+  const here = useHostHere();
+  return (
+    <RequestAccessButton
+      capability={capability}
+      managedSystemId={managedSystemId}
+      returnRouteIntent={here}
+      renderTrigger={(open) => (
+        <Button
+          className="h-auto min-h-10 max-w-full whitespace-normal"
+          onClick={open}
+          size="md"
+          type="button"
+          variant="primary"
+        >
+          {SURVEY_RESULTS_COPY.requestAccess[capability][lang]}
+        </Button>
+      )}
+    />
+  );
+}
+
 function questionPrompt(survey: Survey, questionId: string): string {
   return survey.questions?.find((question) => question.id === questionId)?.prompt ?? '질문';
 }
@@ -141,7 +170,6 @@ function NextActions({
   surveyId: string;
 }) {
   const { notify } = useHostNotice();
-  const here = useHostHere();
   const [draftOpen, setDraftOpen] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [readyFindingId, setReadyFindingId] = useState<string | null>(null);
@@ -192,10 +220,9 @@ function NextActions({
             }
             return (
               <div data-action-id={action.id} key={actionKey}>
-                <RequestAccessButton
+                <SurveyResultsAccessRequest
                   capability={action.requestable_permission.permission}
                   managedSystemId={action.requestable_permission.managed_system_id}
-                  returnRouteIntent={here}
                 />
               </div>
             );
@@ -285,7 +312,6 @@ function NextActions({
 
 export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyResultsSummaryProps) {
   const { canLink } = useHostSeam();
-  const here = useHostHere();
   // The aggregate DTO has no outcome score or poor-result flag. Keep this
   // annotation tied to backend-provided follow-up availability rather than
   // deriving a poor outcome from response distributions.
@@ -333,16 +359,18 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
               className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-card p-3 text-sm text-text-secondary"
               data-testid="survey-personal-access-callout"
             >
-              <p>{SURVEY_RESULTS_COPY.personalResponseAccessNotice}</p>
+              <p>
+                {SURVEY_RESULTS_COPY.approvedExcerptsOnly}
+                {!hasOutcomeFollowUp && (
+                  <> {SURVEY_RESULTS_COPY.personalResponseAccessNotice}</>
+                )}
+              </p>
               {results.personal_response_access === 'requestable' &&
                 !showFollowUpPersonalRequest && (
-                  <div className="shrink-0">
-                    <RequestAccessButton
-                      capability="survey.read_personal_responses"
-                      managedSystemId={survey.primary_managed_system_id}
-                      returnRouteIntent={here}
-                    />
-                  </div>
+                  <SurveyResultsAccessRequest
+                    capability="survey.read_personal_responses"
+                    managedSystemId={survey.primary_managed_system_id}
+                  />
                 )}
             </div>
           )}
@@ -366,13 +394,10 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
                   )}
                 </div>
                 {showFollowUpPersonalRequest && (
-                  <div className="shrink-0">
-                    <RequestAccessButton
-                      capability="survey.read_personal_responses"
-                      managedSystemId={survey.primary_managed_system_id}
-                      returnRouteIntent={here}
-                    />
-                  </div>
+                  <SurveyResultsAccessRequest
+                    capability="survey.read_personal_responses"
+                    managedSystemId={survey.primary_managed_system_id}
+                  />
                 )}
                 {followUpRead?.personal_access === true &&
                   canLink(`/surveys/${survey.id}/follow-up`) && (

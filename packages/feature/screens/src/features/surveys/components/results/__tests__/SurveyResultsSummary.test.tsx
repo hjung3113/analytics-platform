@@ -26,21 +26,31 @@ vi.mock('../../../../../components/request-access-button', () => ({
   RequestAccessButton: ({
     capability,
     managedSystemId,
-  }: { capability: string; managedSystemId?: string }) => (
-    <button
-      data-managed-system-id={managedSystemId}
-      data-testid={`request-access-${capability}`}
-      type="button"
-    >
-      권한 요청
-    </button>
-  ),
+    renderTrigger,
+  }: {
+    capability: string;
+    managedSystemId?: string;
+    renderTrigger?: (open: () => void) => ReactNode;
+  }) =>
+    renderTrigger ? (
+      <div data-managed-system-id={managedSystemId} data-testid={`request-access-${capability}`}>
+        {renderTrigger(vi.fn())}
+      </div>
+    ) : (
+      <button
+        data-managed-system-id={managedSystemId}
+        data-testid={`request-access-${capability}`}
+        type="button"
+      >
+        권한 요청
+      </button>
+    ),
 }));
 
 import { ApiParseError } from '../../../../../lib/api';
 import { registerAnchorLinkHostAt } from '../../../../../test/anchor-link-host';
 import { SurveyResultsSummary } from '../SurveyResultsSummary';
-import { registerDefaultHost } from '../../../../../lib/host/host-seam';
+import { HostSeamProvider, registerDefaultHost, useHostSeam } from '../../../../../lib/host/host-seam';
 import { noticeHost, noticeMessages } from '../../../../../test/notice-host';
 import { tanstackHost } from '../../../../../test/host-adapters/lib/host/tanstack-host';
 
@@ -1320,12 +1330,72 @@ describe('SurveyResultsSummary', () => {
     );
 
     const callout = screen.getByTestId('survey-personal-access-callout');
-    expect(callout).toHaveTextContent(
-      '서술형 결과는 승인된 발췌만 표시됩니다. 개별 응답 열람은 관리자도 별도의 개인 응답 조회 권한이 필요합니다.',
-    );
+    expect(within(callout).getByText('서술형 결과는 승인된 발췌만 표시됩니다.')).toBeInTheDocument();
     expect(
       within(callout).getByTestId('request-access-survey.read_personal_responses'),
     ).toHaveAttribute('data-managed-system-id', ids.system);
+  });
+
+  it('explains personal response access when there is no follow-up box', () => {
+    render(
+      <SurveyResultsSummary
+        survey={survey}
+        results={{ ...results, personal_response_access: 'requestable', next_actions: [] }}
+        followUpRead={null}
+      />,
+    );
+
+    expect(screen.getByTestId('survey-personal-access-callout')).toHaveTextContent(
+      '개별 응답 열람은 관리자도 별도의 개인 응답 조회 권한이 필요합니다.',
+    );
+  });
+
+  it.each([
+    ['ko', '개인 응답 조회 권한 요청', 'Finding 관리 권한 요청'],
+    ['en', 'Request permission to view individual responses', 'Request permission to manage Findings'],
+  ] as const)('names both request targets in %s', (lang, personalLabel, findingLabel) => {
+    function LocalizedSummary() {
+      const host = useHostSeam();
+      return (
+        <HostSeamProvider value={{ ...host, lang }}>
+          <SurveyResultsSummary
+            survey={survey}
+            results={{
+              ...results,
+              personal_response_access: 'requestable',
+              next_actions: [
+                {
+                  id: 'create_finding',
+                  intent: 'open_finding_draft',
+                  availability: 'blocked_requestable',
+                  requestable_permission: { permission: 'finding.manage', managed_system_id: ids.system },
+                },
+              ],
+            }}
+            followUpRead={{
+              survey_id: ids.survey,
+              classifiable: true,
+              follow_up_needed: true,
+              personal_access: false,
+              items: null,
+            }}
+          />
+        </HostSeamProvider>
+      );
+    }
+
+    render(<LocalizedSummary />);
+
+    const personal = screen.getByTestId('request-access-survey.read_personal_responses');
+    expect(personal).toHaveAttribute('data-managed-system-id', ids.system);
+    expect(within(personal).getByRole('button', { name: personalLabel })).toBeInTheDocument();
+    expect(screen.getByTestId('outcome-follow-up-callout')).toContainElement(personal);
+    const notice = screen.getByTestId('survey-personal-access-callout');
+    expect(notice).toHaveTextContent(/^서술형 결과는 승인된 발췌만 표시됩니다\.$/);
+    const finding = screen.getByTestId('request-access-finding.manage');
+    expect(finding).toHaveAttribute('data-managed-system-id', ids.system);
+    expect(within(finding).getByRole('button', { name: findingLabel })).toBeInTheDocument();
+    expect(screen.getByTestId('survey-result-next-actions')).toContainElement(finding);
   });
 
   it('discloses approved-excerpts-only access without a request button when personal access is blocked (#4037 7-10)', () => {
