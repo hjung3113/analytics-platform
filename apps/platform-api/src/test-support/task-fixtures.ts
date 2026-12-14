@@ -1,3 +1,5 @@
+import type { DisplayCounterEntityType } from '@ap/feature-shared/enums';
+import { checkValue } from '../db/schema/check-values.js';
 import type { DbHandle } from '../db/client.js';
 
 export async function insertTaskRow(
@@ -23,7 +25,7 @@ export async function insertTaskRow(
         source_task_request_id, created_by
       )
      values (
-        $1, core.next_display_id($1::uuid, 'task'), $2, $3, $4, $5,
+        $1, core.next_display_id($1::uuid, ${checkValue('task' satisfies DisplayCounterEntityType)}), $2, $3, $4, $5,
         $6, $7, $8, $9, $10, $11
       )
      returning id, display_id`,
@@ -69,7 +71,7 @@ export async function insertTaskRequestRow(
         reviewer_actor_id, decision_reason, decided_at
       )
      values (
-        $1, core.next_display_id($1::uuid, 'task_request'), $2, $3, $4,
+        $1, core.next_display_id($1::uuid, ${checkValue('task_request' satisfies DisplayCounterEntityType)}), $2, $3, $4,
         $5, $6, $7, $8, $9, $10, ${input.decided ? 'now()' : 'NULL'}
       )
      returning id, display_id`,

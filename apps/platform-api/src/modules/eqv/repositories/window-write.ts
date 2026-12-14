@@ -11,7 +11,7 @@ export async function insertWindow(
   tx: Tx,
   v: {
     workspaceId: string; equipmentId: string; hash: string; from: string; to: string; dataGeneration: string; timeDomain: string; occurrences: number;
-    state: 'active' | 'staged'; counterpartHash: string | null; batch: unknown; inventory: unknown; actorId: string;
+    state: Extract<WindowState, 'active' | 'staged'>; counterpartHash: string | null; batch: unknown; inventory: unknown; actorId: string;
   },
 ) {
   const [row] = await tx

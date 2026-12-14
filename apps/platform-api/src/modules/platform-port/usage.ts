@@ -3,8 +3,10 @@
 // (`packages/host/mock-server/src/server.ts` recordUsage) and the binding UsageEvent rule of
 // http-adapter-contract §1: identity fields only, the whole batch or nothing.
 
+import { USAGE_EVENT_NAMES, USAGE_SOURCES, type UsageEventName, type UsageSource } from '@ap/feature-shared/enums';
 import { and, count, countDistinct, eq, gte, inArray, isNotNull, lt, max, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { usageEvents } from '../../db/schema/platform.js';
 import type { CheckService } from '../permissions/check-service.js';
 import type { AuditJudgement } from './audit-service.js';
@@ -60,7 +62,7 @@ export function validSpaceId(value: unknown): value is string | null {
 }
 
 export interface ParsedUsageEvent {
-  name: 'entry' | 'dwell';
+  name: UsageEventName;
   menuId: string;
   spaceId: string | null;
   path: string;
@@ -68,7 +70,7 @@ export interface ParsedUsageEvent {
   sessionId: string;
   dwellMs: number | null;
   enteredAt: number | null;
-  source: 'main' | 'board';
+  source: UsageSource;
   stayId: string | null;
   via: string | null;
   fromMenuId: string | null;
@@ -76,8 +78,9 @@ export interface ParsedUsageEvent {
 
 function parseUsageEvent(raw: unknown): ParsedUsageEvent | null {
   if (!isPlainObject(raw)) return null;
-  const { name } = raw;
-  if (name !== 'entry' && name !== 'dwell') return null;
+  const requestedName = raw.name;
+  const name = USAGE_EVENT_NAMES.find(value => value === requestedName);
+  if (name === undefined) return null;
   const required: readonly string[] =
     name === 'dwell' ? [...REQUIRED_KEYS, ...DWELL_KEYS] : REQUIRED_KEYS;
   const keys = Object.keys(raw);
@@ -94,10 +97,12 @@ function parseUsageEvent(raw: unknown): ParsedUsageEvent | null {
   // Client epoch ms land in bigint columns: a non-integer or unsafe number is a bad shape.
   if (typeof at !== 'number' || !Number.isSafeInteger(at)) return null;
 
-  let source: 'main' | 'board' = 'main';
+  let source: UsageSource = 'main';
   if ('source' in raw) {
-    if (raw.source !== 'main' && raw.source !== 'board') return null;
-    source = raw.source;
+    const requestedSource = raw.source;
+    const matchedSource = USAGE_SOURCES.find(value => value === requestedSource);
+    if (matchedSource === undefined) return null;
+    source = matchedSource;
   }
   let stayId: string | null = null;
   if ('stayId' in raw) {
@@ -303,7 +308,7 @@ export function createPlatformUsageService(deps: PlatformUsageServiceDeps) {
               usageEvents.menuId,
               usageEvents.stayId,
             ],
-            targetWhere: sql`name = 'dwell' and stay_id is not null`,
+            targetWhere: sql`name = ${stateLiteral<UsageEventName>('dwell')} and stay_id is not null`,
             set: replace,
           });
         } else {
@@ -315,7 +320,7 @@ export function createPlatformUsageService(deps: PlatformUsageServiceDeps) {
               usageEvents.menuId,
               usageEvents.enteredAt,
             ],
-            targetWhere: sql`name = 'dwell' and stay_id is null`,
+            targetWhere: sql`name = ${stateLiteral<UsageEventName>('dwell')} and stay_id is null`,
             set: replace,
           });
         }
@@ -349,21 +354,21 @@ export function createPlatformUsageService(deps: PlatformUsageServiceDeps) {
             visits: count(),
             distinctUsers: countDistinct(usageEvents.actorId),
             lastUsedAt: max(usageEvents.receivedAt),
-            entries: sql<number>`count(*) filter (where ${usageEvents.source} = 'main')`.mapWith(Number),
+            entries: sql<number>`count(*) filter (where ${usageEvents.source} = ${stateLiteral<UsageSource>('main')})`.mapWith(Number),
             mainUsers:
-              sql<number>`count(distinct ${usageEvents.actorId}) filter (where ${usageEvents.source} = 'main')`.mapWith(
+              sql<number>`count(distinct ${usageEvents.actorId}) filter (where ${usageEvents.source} = ${stateLiteral<UsageSource>('main')})`.mapWith(
                 Number,
               ),
             palette:
-              sql<number>`count(*) filter (where ${usageEvents.source} = 'main' and ${usageEvents.via} = 'palette')`.mapWith(
+              sql<number>`count(*) filter (where ${usageEvents.source} = ${stateLiteral<UsageSource>('main')} and ${usageEvents.via} = 'palette')`.mapWith(
                 Number,
               ),
             paletteUsers:
-              sql<number>`count(distinct ${usageEvents.actorId}) filter (where ${usageEvents.source} = 'main' and ${usageEvents.via} = 'palette')`.mapWith(
+              sql<number>`count(distinct ${usageEvents.actorId}) filter (where ${usageEvents.source} = ${stateLiteral<UsageSource>('main')} and ${usageEvents.via} = 'palette')`.mapWith(
                 Number,
               ),
             otherUsers:
-              sql<number>`count(distinct ${usageEvents.actorId}) filter (where ${usageEvents.source} = 'main' and ${usageEvents.via} is distinct from 'palette')`.mapWith(
+              sql<number>`count(distinct ${usageEvents.actorId}) filter (where ${usageEvents.source} = ${stateLiteral<UsageSource>('main')} and ${usageEvents.via} is distinct from 'palette')`.mapWith(
                 Number,
               ),
           })

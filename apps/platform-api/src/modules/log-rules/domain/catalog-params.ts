@@ -1,6 +1,7 @@
 // Param judgments of the catalog reads (#1492 R-b). Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page. Filter and sort keys are allow-lists; nothing from a param reaches SQL as an identifier.
 
+import type { RuleSupport } from '../../../db/schema/log-rule-values.js';
 import type { CatalogFilterFieldSpec, CatalogFilterOp, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { Q_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery, PageSort } from '../../../lib/list-params/types.js';
@@ -21,10 +22,12 @@ export function readParams<Input>() {
     contract: ReadParams<Key, Value> & (Exclude<keyof Input, Key> extends never ? unknown : never),
   ): WithWireInput<ReadParams<Key, Value>, Input> => contract;
 }
-
-export const SUPPORTS = ['supported', 'partial', 'unsupported', 'unknown'] as const;
 const SCALAR_OPS = ['in', 'notIn'] as const;
 const PRESENCE_OPS = ['isEmpty', 'isNotEmpty'] as const;
+
+// The menu drift test reads this declaration as text. Keep its members checked against the report schema.
+export const SUPPORTS = ['supported', 'partial', 'unsupported', 'unknown'] as const satisfies readonly RuleSupport[];
+type CompleteSupportList = RuleSupport extends (typeof SUPPORTS)[number] ? readonly RuleSupport[] : never;
 
 /** Filter fields of `logRules.ruleSets` (ADR-0105): exact values of the RuleSet key and of the reporting source. */
 export const RULE_SET_FILTER_SPECS = {
@@ -39,7 +42,7 @@ export const RULE_SET_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters
  * declares at least one requirement id on a target); `isNotEmpty` = yes, `isEmpty` = no.
  */
 export const RULE_FILTER_SPECS = {
-  support: { ops: SCALAR_OPS, multiple: true, cell: 'scalar', values: 'enum', allowed: SUPPORTS },
+  support: { ops: SCALAR_OPS, multiple: true, cell: 'scalar', values: 'enum', allowed: SUPPORTS satisfies CompleteSupportList },
   ruleSetKey: { ops: SCALAR_OPS, multiple: true, cell: 'scalar', values: 'text', maxLength: 200 },
   scope: { ops: PRESENCE_OPS, multiple: false, cell: 'scalar', values: 'text' },
   requirementIds: { ops: PRESENCE_OPS, multiple: false, cell: 'scalar', values: 'text' },
@@ -55,9 +58,12 @@ export type RuleSetParse = { ok: true; value: ListQuery } | Fail;
 export const parseRuleSetParams = (params: Record<string, unknown>): RuleSetParse =>
   parseListParams(params, RULE_SET_SORT_IDS, RULE_SET_FILTER_SPECS);
 
-export interface RuleQuery extends ListQuery {
-  conditions: ListQuery['conditions'] & {
-    support?: Omit<FilterCondition, 'values'> & { values: (typeof RULE_FILTER_SPECS)['support']['allowed'][number][] };
+export interface RuleQuery extends Omit<ListQuery, 'conditions'> {
+  conditions: {
+    support: (Omit<FilterCondition, 'values'> & { values: RuleSupport[] }) | undefined;
+    ruleSetKey?: FilterCondition;
+    scope?: FilterCondition;
+    requirementIds?: FilterCondition;
   };
   /** Substring of any declared target text (case-insensitive, matched verbatim: the text is never parsed); null = no constraint. */
   targetQ: string | null;
@@ -70,9 +76,16 @@ export function parseRuleParams(params: Record<string, unknown>): RuleParse {
   }
   const base = parseListParams(params, RULE_SORT_IDS, RULE_FILTER_SPECS);
   if (!base.ok) return base;
-  // RULE_FILTER_SPECS validates every support value against SUPPORTS.
-  const conditions = base.value.conditions as RuleQuery['conditions'];
-  return { ok: true, value: { ...base.value, conditions, targetQ: targetQ === null || targetQ.trim() === '' ? null : targetQ } };
+  const { support, ...conditions } = base.value.conditions;
+  // The support filter spec already validates each value against SUPPORTS.
+  return {
+    ok: true,
+    value: {
+      ...base.value,
+      conditions: { ...conditions, support: support as RuleQuery['conditions']['support'] },
+      targetQ: targetQ === null || targetQ.trim() === '' ? null : targetQ,
+    },
+  };
 }
 
 const hasControl = (text: string): boolean => [...text].some((c) => {

@@ -1,9 +1,11 @@
+import type { DisplayCounterEntityType } from '@ap/feature-shared/enums';
 import { randomUUID } from 'node:crypto';
 import { deleteRecoveryFixtureParents } from '../../test-support/recovery-fixtures.js';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../client.js';
+import { checkValue } from '../schema/check-values.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -198,22 +200,22 @@ describe.skipIf(!runIntegration)('Survey foundation migration 0036', () => {
   });
 
   it('allocates SRV IDs from 1000 and preserves every shared prefix', async () => {
-    const expected: Record<string, string> = {
-      task: 'TASK-',
-      finding: 'FIN-',
-      cluster: 'CLU-',
-      task_request: 'REQ-',
-      survey: 'SRV-',
-    };
-    for (const [entityType, prefix] of Object.entries(expected)) {
+    const expected = [
+      ['task', 'TASK-'],
+      ['finding', 'FIN-'],
+      ['cluster', 'CLU-'],
+      ['task_request', 'REQ-'],
+      ['survey', 'SRV-'],
+    ] as const satisfies readonly (readonly [DisplayCounterEntityType, string])[];
+    for (const [entityType, prefix] of expected) {
       const { rows } = await appHandle.pool.query<{ value: string }>(
         'select core.next_display_id($1::uuid, $2) as value',
-        [workspaceId, entityType],
+        [workspaceId, entityType satisfies DisplayCounterEntityType],
       );
       expect(rows[0]?.value).toBe(`${prefix}1000`);
     }
     const { rows } = await appHandle.pool.query<{ value: string }>(
-      `select core.next_display_id($1::uuid, 'survey') as value`,
+      `select core.next_display_id($1::uuid, ${checkValue('survey' satisfies DisplayCounterEntityType)}) as value`,
       [workspaceId],
     );
     expect(rows[0]?.value).toBe('SRV-1001');

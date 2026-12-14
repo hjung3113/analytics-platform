@@ -1,3 +1,7 @@
+import {
+  ALIAS_RULE_LEVELS, SAMPLE_WINDOW_STATES, TYPE_DICTIONARY_LEVELS,
+  type AliasRuleLevel, type TypeDictionaryLevel,
+} from '@ap/feature-shared/enums';
 import type { EquipmentLayoutDocument, TemplateDocument } from '@eqv/core';
 import { sql } from 'drizzle-orm';
 import {
@@ -13,6 +17,7 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { checkValues, stateLiteral } from './check-values.js';
 import { actors, workspaces } from './core.js';
 
 // Equipment visualization server module (#1645, #1607 step 5, ADR-0132, ADR-0135): Layouts and Templates only. Every table is
@@ -120,14 +125,13 @@ export const equipment = eqvSchema.table(
 // the Bindings of one equipment. Scope keys are Hub ids (maker = `knowledge.vendor.id`, model = `knowledge.equipment_model.id`), never free
 // strings; neither has an FK (Hub is another module). Wall-clock columns are Site Wall-clock text, compared as strings and never truncated.
 const WALL_CLOCK_PATTERN = "'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}$'";
-const SAMPLE_WINDOW_STATES = ['active', 'staged', 'replaced', 'retired'] as const;
 
 export const aliasRules = eqvSchema.table(
   'alias_rules',
   {
     id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
-    level: text('level').notNull(),
+    level: text('level', { enum: ALIAS_RULE_LEVELS }).notNull(),
     vendorId: uuid('vendor_id'),
     modelId: uuid('model_id'),
     equipmentId: text('equipment_id'),
@@ -146,13 +150,13 @@ export const aliasRules = eqvSchema.table(
       columns: [t.workspaceId, t.equipmentId],
       foreignColumns: [equipment.workspaceId, equipment.equipmentId],
     }).onDelete('restrict'),
-    levelCheck: check('alias_rules_level_check', sql`${t.level} in ('global', 'maker', 'model', 'equipment')`),
+    levelCheck: check('alias_rules_level_check', sql`${t.level} in ${checkValues(ALIAS_RULE_LEVELS, ', ')}`),
     scopeCheck: check(
       'alias_rules_scope_check',
-      sql`(${t.level} = 'global' and ${t.vendorId} is null and ${t.modelId} is null and ${t.equipmentId} is null)
-        or (${t.level} = 'maker' and ${t.vendorId} is not null and ${t.modelId} is null and ${t.equipmentId} is null)
-        or (${t.level} = 'model' and ${t.vendorId} is not null and ${t.modelId} is not null and ${t.equipmentId} is null)
-        or (${t.level} = 'equipment' and ${t.vendorId} is null and ${t.modelId} is null and ${t.equipmentId} is not null)`,
+      sql`(${t.level} = ${stateLiteral<AliasRuleLevel>('global')} and ${t.vendorId} is null and ${t.modelId} is null and ${t.equipmentId} is null)
+        or (${t.level} = ${stateLiteral<AliasRuleLevel>('maker')} and ${t.vendorId} is not null and ${t.modelId} is null and ${t.equipmentId} is null)
+        or (${t.level} = ${stateLiteral<AliasRuleLevel>('model')} and ${t.vendorId} is not null and ${t.modelId} is not null and ${t.equipmentId} is null)
+        or (${t.level} = ${stateLiteral<AliasRuleLevel>('equipment')} and ${t.vendorId} is null and ${t.modelId} is null and ${t.equipmentId} is not null)`,
     ),
     versionCheck: check('alias_rules_version_check', sql`${t.version} >= 1`),
     documentCheck: check('alias_rules_document_check', sql`jsonb_typeof(${t.document}) = 'object'`),
@@ -165,7 +169,7 @@ export const typeDictionaries = eqvSchema.table(
   {
     id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
-    level: text('level').notNull(),
+    level: text('level', { enum: TYPE_DICTIONARY_LEVELS }).notNull(),
     vendorId: uuid('vendor_id'),
     modelId: uuid('model_id'),
     document: jsonb('document').notNull(),
@@ -178,12 +182,12 @@ export const typeDictionaries = eqvSchema.table(
   (t) => ({
     workspaceIdUq: unique('type_dictionary_workspace_id_id_uq').on(t.workspaceId, t.id),
     scopeUq: unique('type_dictionary_workspace_scope_uq').on(t.workspaceId, t.level, t.vendorId, t.modelId).nullsNotDistinct(),
-    levelCheck: check('type_dictionary_level_check', sql`${t.level} in ('global', 'maker', 'model')`),
+    levelCheck: check('type_dictionary_level_check', sql`${t.level} in ${checkValues(TYPE_DICTIONARY_LEVELS, ', ')}`),
     scopeCheck: check(
       'type_dictionary_scope_check',
-      sql`(${t.level} = 'global' and ${t.vendorId} is null and ${t.modelId} is null)
-        or (${t.level} = 'maker' and ${t.vendorId} is not null and ${t.modelId} is null)
-        or (${t.level} = 'model' and ${t.vendorId} is not null and ${t.modelId} is not null)`,
+      sql`(${t.level} = ${stateLiteral<TypeDictionaryLevel>('global')} and ${t.vendorId} is null and ${t.modelId} is null)
+        or (${t.level} = ${stateLiteral<TypeDictionaryLevel>('maker')} and ${t.vendorId} is not null and ${t.modelId} is null)
+        or (${t.level} = ${stateLiteral<TypeDictionaryLevel>('model')} and ${t.vendorId} is not null and ${t.modelId} is not null)`,
     ),
     versionCheck: check('type_dictionary_version_check', sql`${t.version} >= 1`),
     documentCheck: check('type_dictionary_document_check', sql`jsonb_typeof(${t.document}) = 'object'`),
@@ -226,7 +230,7 @@ export const sampleWindows = eqvSchema.table(
     counterpartCheck: check('sample_window_counterpart_check', sql`${t.counterpartHash} is null or ${t.counterpartHash} ~ ${sql.raw(REVISION_PATTERN)}`),
     fromCheck: check('sample_window_from_check', sql`${t.fromAt} ~ ${sql.raw(WALL_CLOCK_PATTERN)}`),
     toCheck: check('sample_window_to_check', sql`${t.toAt} ~ ${sql.raw(WALL_CLOCK_PATTERN)} and ${t.fromAt} < ${t.toAt}`),
-    stateCheck: check('sample_window_state_check', sql`${t.state} in ('active', 'staged', 'replaced', 'retired')`),
+    stateCheck: check('sample_window_state_check', sql`${t.state} in ${checkValues(SAMPLE_WINDOW_STATES, ', ')}`),
     occurrencesCheck: check('sample_window_occurrences_check', sql`${t.occurrences} >= 0`),
     batchCheck: check('sample_window_batch_check', sql`jsonb_typeof(${t.batch}) = 'object' and jsonb_typeof(${t.inventory}) = 'object'`),
   }),

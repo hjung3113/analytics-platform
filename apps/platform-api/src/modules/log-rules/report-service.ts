@@ -4,6 +4,7 @@
 //   accepted: digest = SHA-256 of the canonical, order-independent form (domain/report.ts)
 //   rejected: digest = SHA-256 of the raw body bytes; the row keeps only the reason, never the content.
 
+import type { CatalogReportOutcome } from '@ap/feature-shared/enums';
 import type { Db } from '../../db/client.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import { type FieldError, judgeReport, normalizeReport, rejectedDigest, reportDigest } from './domain/report.js';
@@ -109,7 +110,7 @@ export function createReportService(deps: ReportServiceDeps) {
 
 export type ReportService = ReturnType<typeof createReportService>;
 
-function replayOf(row: { id: string; outcome: string; rejectReason: string | null; supersededAt: Date | null }): ReportResult {
+function replayOf(row: { id: string; outcome: CatalogReportOutcome; rejectReason: string | null; supersededAt: Date | null }): ReportResult {
   if (row.outcome === 'rejected') {
     const code = (row.rejectReason ?? 'invalid_value') as FieldCode;
     return { kind: 'rejected', reportId: row.id, replayed: true, fields: [{ path: [], code }] };

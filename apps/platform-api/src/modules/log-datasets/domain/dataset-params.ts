@@ -1,10 +1,11 @@
 // Param judgments of the log dataset reads (#1477 D-a). Every refusal is a message for the engine's params judgment (`error`
 // outcome), never an empty page. The list filters are the table filter model of ADR-0105.
 
-import type { CatalogFilterFieldSpec } from '../../../lib/list-params/catalog-filters.js';
+import { DATASET_STATUSES, type DatasetStatus } from '@ap/feature-shared/enums';
+import type { CatalogFilterFieldSpec, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery } from '../../../lib/list-params/types.js';
-import { DATASET_STATUSES, SCENARIO_TAGS } from './scenario-tags.js';
+import { SCENARIO_TAGS } from './scenario-tags.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fail = { ok: false; message: string };
@@ -24,9 +25,24 @@ export const DATASET_SORT_IDS = ['updatedAt', 'name', 'status', 'createdAt', 're
 export const DATASETS_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters'] as const;
 export const DATASET_DETAIL_PARAM_KEYS = ['datasetId'] as const;
 
-export type DatasetsParse = { ok: true; value: ListQuery } | Fail;
+export interface DatasetQuery extends Omit<ListQuery, 'conditions'> {
+  conditions: {
+    status: (Omit<FilterCondition, 'values'> & { values: DatasetStatus[] }) | undefined;
+    tag?: FilterCondition;
+    model?: FilterCondition;
+  };
+}
+
+export type DatasetsParse = { ok: true; value: DatasetQuery } | Fail;
 export function parseDatasetsParams(params: Record<string, unknown>): DatasetsParse {
-  return parseListParams(params, DATASET_SORT_IDS, DATASET_FILTER_SPECS, { id: 'updatedAt', desc: true });
+  const parsed = parseListParams(params, DATASET_SORT_IDS, DATASET_FILTER_SPECS, { id: 'updatedAt', desc: true });
+  if (!parsed.ok) return parsed;
+  const { status, ...conditions } = parsed.value.conditions;
+  // The status filter spec already validates each value against DATASET_STATUSES.
+  return {
+    ok: true,
+    value: { ...parsed.value, conditions: { ...conditions, status: status as DatasetQuery['conditions']['status'] } },
+  };
 }
 
 export function parseDatasetDetailParams(params: Record<string, unknown>): { ok: true; value: string } | Fail {

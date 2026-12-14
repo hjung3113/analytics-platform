@@ -1,6 +1,8 @@
 // Param judgments of the log explorer investigation reads (#1468 b). A refusal is a message for the engine's params
 // judgment (`error` outcome), never an empty page.
 
+import { INVESTIGATION_STATUSES, type InvestigationStatus } from '@ap/feature-shared/enums';
+
 import { PAGE_SIZE_MAX } from '../../../lib/list-params/list-params.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -9,17 +11,17 @@ const fail = (message: string): Fail => ({ ok: false, message });
 
 export const LIST_PARAM_KEYS = ['status', 'page', 'pageSize'] as const;
 export const DETAIL_PARAM_KEYS = ['investigationId'] as const;
-export const INVESTIGATION_STATUSES = ['open', 'archived'] as const;
 
 export interface ListQuery {
-  status: (typeof INVESTIGATION_STATUSES)[number] | null;
+  status: InvestigationStatus | null;
   page: number;
   pageSize: number;
 }
 
 export function parseListParams(params: Record<string, unknown>): { ok: true; value: ListQuery } | Fail {
-  const status = params.status === undefined ? null : params.status;
-  if (status !== null && status !== 'open' && status !== 'archived') return fail("status must be 'open' or 'archived'");
+  const requestedStatus = params.status ?? null;
+  const status = requestedStatus === null ? null : INVESTIGATION_STATUSES.find(value => value === requestedStatus);
+  if (status === undefined) return fail("status must be 'open' or 'archived'");
   const page = params.page === undefined ? 0 : params.page;
   if (typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page > 1_000_000) {
     return fail('page must be a non-negative integer (0-based)');

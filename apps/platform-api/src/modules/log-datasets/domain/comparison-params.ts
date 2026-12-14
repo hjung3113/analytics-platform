@@ -5,7 +5,7 @@ import type { CatalogFilterFieldSpec } from '../../../lib/list-params/catalog-fi
 import { parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery } from '../../../lib/list-params/types.js';
 import { CLASSIFICATIONS, DIFF_KINDS, EXPECTED_VALUES, OBSERVED_VALUES } from './comparison.js';
-import { REVIEW_LABELS } from './review-label-input.js';
+import { REVIEW_LABELS } from '@ap/feature-shared/enums';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fail = { ok: false; message: string };

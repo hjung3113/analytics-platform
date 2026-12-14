@@ -4,6 +4,7 @@
 // Needs migration 0106 (log_rules). Catalogs are seeded straight into the tables (the report REST is R-a's test);
 // every label is a synthetic fixture. Keys carry a per-run TAG so the shared workspace may hold other rows.
 
+import type { CatalogReportOutcome } from '@ap/feature-shared/enums';
 import { createHash, randomUUID } from 'node:crypto';
 
 import type { FastifyInstance } from 'fastify';
@@ -11,6 +12,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { checkValue } from '../../../db/schema/check-values.js';
+import { RULE_SUPPORTS, type RuleSetRevisionStatus, type RuleSupport } from '../../../db/schema/log-rule-values.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -33,7 +36,7 @@ interface Answer {
 }
 interface SeedRule {
   ruleKey: string;
-  support?: string;
+  support?: RuleSupport;
   title?: string;
   summary?: string;
   scope?: Row | null;
@@ -41,7 +44,7 @@ interface SeedRule {
 }
 interface SeedRevision {
   revision: string;
-  status?: 'active' | 'retired';
+  status?: RuleSetRevisionStatus;
   supersedes?: string | null;
   rules?: SeedRule[];
 }
@@ -90,7 +93,7 @@ describe.skipIf(!runIntegration)('catalog reads (#1492)', () => {
     ws: { workspaceId: string; actorId: string },
     source: string,
     sets: SeedSet[],
-    opts: { outcome?: 'accepted' | 'rejected'; validatorVersion?: string; reportedAt?: string; replaces?: string } = {},
+    opts: { outcome?: CatalogReportOutcome; validatorVersion?: string; reportedAt?: string; replaces?: string } = {},
   ): Promise<string> {
     const outcome = opts.outcome ?? 'accepted';
     const reportId = randomUUID();
@@ -105,7 +108,7 @@ describe.skipIf(!runIntegration)('catalog reads (#1492)', () => {
       await q(
         `insert into log_rules.catalog_report (id, workspace_id, source_system, reported_by_actor_id, validator_version, report_digest, reported_at, outcome, reject_reason)
          values ($1,$2,$3,$4,$5,$6,coalesce($7::timestamptz, now()),$8,$9)`,
-        [reportId, ws.workspaceId, source, ws.actorId, outcome === 'accepted' ? (opts.validatorVersion ?? '0.0-synthetic') : null, digest(), opts.reportedAt ?? null, outcome, outcome === 'rejected' ? 'unknown_field' : null],
+        [reportId, ws.workspaceId, source, ws.actorId, outcome === 'accepted' ? (opts.validatorVersion ?? '0.0-synthetic') : null, digest(), opts.reportedAt ?? null, outcome satisfies CatalogReportOutcome, outcome === 'rejected' ? 'unknown_field' : null],
       );
       for (const set of sets) {
         for (const rev of set.revisions) {
@@ -113,14 +116,14 @@ describe.skipIf(!runIntegration)('catalog reads (#1492)', () => {
           await q(
             `insert into log_rules.rule_set_revision (id, workspace_id, report_id, rule_set_key, revision, result_ref, revision_digest, status, supersedes)
              values ($1,$2,$3,$4,$5,$5,$6,$7,$8)`,
-            [revisionId, ws.workspaceId, reportId, set.ruleSetKey, rev.revision, digest(), rev.status ?? 'active', rev.supersedes ?? null],
+            [revisionId, ws.workspaceId, reportId, set.ruleSetKey, rev.revision, digest(), (rev.status ?? 'active') satisfies RuleSetRevisionStatus, rev.supersedes ?? null],
           );
           for (const rule of rev.rules ?? []) {
             const ruleId = randomUUID();
             await q(
               `insert into log_rules.rule (id, workspace_id, rule_set_revision_id, rule_key, title, summary, support, scope, rule_digest)
                values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
-              [ruleId, ws.workspaceId, revisionId, rule.ruleKey, rule.title ?? `${rule.ruleKey} 합성 fixture`, rule.summary ?? '합성 fixture summary', rule.support ?? 'supported', rule.scope === undefined || rule.scope === null ? null : JSON.stringify(rule.scope), digest()],
+              [ruleId, ws.workspaceId, revisionId, rule.ruleKey, rule.title ?? `${rule.ruleKey} 합성 fixture`, rule.summary ?? '합성 fixture summary', (rule.support ?? 'supported') satisfies RuleSupport, rule.scope === undefined || rule.scope === null ? null : JSON.stringify(rule.scope), digest()],
             );
             for (const [position, t] of (rule.targets ?? []).entries()) {
               await q(
@@ -541,11 +544,11 @@ describe.skipIf(!runIntegration)('catalog reads (#1492)', () => {
       const report = randomUUID();
       reportIds.push(report);
       const revision = randomUUID();
-      await sql(`insert into log_rules.catalog_report (id, workspace_id, source_system, reported_by_actor_id, validator_version, report_digest, outcome) values ($1,$2,$3,$4,'v',$5,'accepted')`, [report, ws.workspaceId, key('src-big'), ws.actorId, digest()]);
-      await sql(`insert into log_rules.rule_set_revision (id, workspace_id, report_id, rule_set_key, revision, result_ref, revision_digest, status) values ($1,$2,$3,'big','1','1',$4,'active')`, [revision, ws.workspaceId, report, digest()]);
+      await sql(`insert into log_rules.catalog_report (id, workspace_id, source_system, reported_by_actor_id, validator_version, report_digest, outcome) values ($1,$2,$3,$4,'v',$5,${checkValue('accepted' satisfies CatalogReportOutcome)})`, [report, ws.workspaceId, key('src-big'), ws.actorId, digest()]);
+      await sql(`insert into log_rules.rule_set_revision (id, workspace_id, report_id, rule_set_key, revision, result_ref, revision_digest, status) values ($1,$2,$3,'big','1','1',$4,${checkValue('active' satisfies RuleSetRevisionStatus)})`, [revision, ws.workspaceId, report, digest()]);
       await sql(
         `insert into log_rules.rule (workspace_id, rule_set_revision_id, rule_key, title, summary, support, rule_digest)
-         select $1, $2, 'rule-' || lpad(i::text, 5, '0'), 'title ' || i, 'summary ' || i, (array['supported','partial','unsupported','unknown'])[1 + i % 4], $3 from generate_series(1, 5000) i`,
+         select $1, $2, 'rule-' || lpad(i::text, 5, '0'), 'title ' || i, 'summary ' || i, (array[${RULE_SUPPORTS.map(checkValue).join(',')}])[1 + i % 4], $3 from generate_series(1, 5000) i`,
         [ws.workspaceId, revision, digest()],
       );
       await sql(

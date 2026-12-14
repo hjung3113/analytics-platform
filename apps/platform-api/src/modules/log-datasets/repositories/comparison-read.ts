@@ -22,7 +22,7 @@ import {
   countClassifications,
 } from '../domain/comparison.js';
 import { datasetVisibleTo } from './dataset-write.js';
-import type { ReviewLabel } from '../domain/review-label-input.js';
+import type { ReviewLabel } from '@ap/feature-shared/enums';
 import { type RequestStateCounts, type SuiteRunState, countRequestStates, deriveRunState } from '../domain/suite-state.js';
 
 const d = datasets;
@@ -140,7 +140,7 @@ export async function compareRun(
       // Legacy NULL ordinals attach only to an unambiguous revision; never guess ownership for repeated revisions (#2107).
       if (l.ordinal === null ? revisionCounts.get(l.datasetRevisionId) !== 1 : l.ordinal !== x.item.ordinal) continue;
       labelCount += 1;
-      labels.set(l.ruleId, { label: l.label as ReviewLabel, reason: l.reason, actorId: l.actorId, at: iso(l.at) });
+      labels.set(l.ruleId, { label: l.label, reason: l.reason, actorId: l.actorId, at: iso(l.at) });
     }
     return {
       ordinal: x.item.ordinal,

@@ -2,6 +2,7 @@
 // the detail answers for the caller's own investigation only, so another owner's id and another workspace's id are
 // the same `null` (no existence leak).
 
+import type { InvestigationOrigin, InvestigationStatus } from '@ap/feature-shared/enums';
 import { and, count, desc, eq } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
@@ -16,9 +17,9 @@ const i = investigations;
 export interface InvestigationSummary {
   id: string;
   title: string;
-  origin: string;
+  origin: InvestigationOrigin;
   roundId: string | null;
-  status: string;
+  status: InvestigationStatus;
   version: string;
   evidenceCount: number;
   createdAt: string;

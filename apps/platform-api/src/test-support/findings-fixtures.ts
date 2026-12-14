@@ -1,3 +1,5 @@
+import type { DisplayCounterEntityType } from '@ap/feature-shared/enums';
+import { checkValue } from '../db/schema/check-values.js';
 import type { DbHandle } from '../db/client.js';
 
 export async function insertFindingRow(
@@ -23,7 +25,7 @@ export async function insertFindingRow(
         source_id, evidence_count, severity, confidence, status, analytics_area_id, created_by
       )
      values (
-        $1, core.next_display_id($1::uuid, 'finding'), $2, $3, $4, $5,
+        $1, core.next_display_id($1::uuid, ${checkValue('finding' satisfies DisplayCounterEntityType)}), $2, $3, $4, $5,
         $6, $7, $8, $9, $10, $11, $12
       )
      returning id, display_id`,

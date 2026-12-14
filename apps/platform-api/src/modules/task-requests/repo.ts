@@ -1,9 +1,10 @@
+import type { DisplayCounterEntityType } from '@ap/feature-shared/enums';
 import type { TaskRequestSourceType, TaskRequestStatus } from '@ap/feature-shared';
 import { type SQL, sql } from 'drizzle-orm';
-import { stateLiteral } from '../../db/schema/check-values.js';
 import type { ListCursor } from '../../lib/list-cursor.js';
 
 import type { Db } from '../../db/client.js';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import type { Tx } from '../../db/tx.js';
 
 /** Pending-review status rule; `statusColumn` is the status column reference. */
@@ -108,7 +109,7 @@ export async function insertTaskRequest(
   },
 ): Promise<TaskRequestRow> {
   const displayRows = await tx.execute<{ v: string }>(sql`
-    select core.next_display_id(${input.workspaceId}, 'task_request') as v
+    select core.next_display_id(${input.workspaceId}, ${stateLiteral<DisplayCounterEntityType>('task_request')}) as v
   `);
   const displayId = displayRows.rows[0]?.v;
   if (!displayId) {

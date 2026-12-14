@@ -2,7 +2,7 @@
 // after a scoped source check. Callers pass the transaction handle and own the policy.
 
 import type { ActorType } from '@ap/feature-shared/enums';
-import { stateLiteral } from '../../db/schema/check-values.js';
+import { checkValues, stateLiteral } from '../../db/schema/check-values.js';
 import { type SQL, getTableColumns, sql } from 'drizzle-orm';
 
 import { sqlUuidArray } from '../../db/sql-arrays.js';
@@ -101,10 +101,10 @@ export async function viewsOfMenu(
   const { rows } = await tx.execute<ViewRow>(sql`
     select ${VIEW_COLUMNS} from platform.saved_views v
     where v.workspace_id = ${actor.workspaceId}
-      and ${menuId === null ? sql`v.kind = ${kind ?? 'condition-set'}` : sql`v.menu_id = ${menuId} and ${kind === undefined}`}
-      and (v.owner_id = ${actor.id} or v.visibility_kind = 'official'
+      and ${menuId === null ? sql`v.kind = ${(kind ?? 'condition-set') satisfies ViewRecord['kind']}` : sql`v.menu_id = ${menuId} and ${kind === undefined}`}
+      and (v.owner_id = ${actor.id} or v.visibility_kind = ${stateLiteral<ViewRecord['visibilityKind']>('official')}
         or ${sharedCandidate(actor)}
-        or (${hasApprovalAuthority(actor, menuId)} and (v.approval = 'pending' or v.pending ->> 'approval' = 'pending')))
+        or (${hasApprovalAuthority(actor, menuId)} and (v.approval = ${stateLiteral<ViewRecord['approval']>('pending')} or v.pending ->> 'approval' = ${stateLiteral<Pending['approval']>('pending')})))
     order by v.updated_at_ms desc, v.id`);
   return rows.map(toRecord);
 }
@@ -112,8 +112,8 @@ export async function viewsOfMenu(
 export async function myMenuCandidates(tx: Tx, actor: ActorContext): Promise<ViewRecord[]> {
   const { rows } = await tx.execute<ViewRow>(sql`
     select ${VIEW_COLUMNS} from platform.saved_views v
-    where v.workspace_id = ${actor.workspaceId} and v.kind = 'menu-view' and v.my_menu
-      and (v.owner_id = ${actor.id} or (v.visibility_kind in ('people', 'groups') and (${sharedCandidate(actor)})))
+    where v.workspace_id = ${actor.workspaceId} and v.kind = ${stateLiteral<ViewRecord['kind']>('menu-view')} and v.my_menu
+      and (v.owner_id = ${actor.id} or (v.visibility_kind in ${checkValues(['people', 'groups'] satisfies ViewRecord['visibilityKind'][], ', ')} and (${sharedCandidate(actor)})))
     order by (v.owner_id = ${actor.id}) desc, v.updated_at_ms desc, v.id`);
   return rows.map(toRecord);
 }
@@ -133,7 +133,7 @@ export async function insertView(
 ): Promise<string> {
   const { rows } = await tx.execute<{ id: string }>(sql`
     insert into platform.saved_views (workspace_id, owner_id, kind, menu_id, my_menu, name, content, version, updated_at_ms)
-    values (${input.workspaceId}, ${input.ownerId}, ${input.kind}, ${input.menuId}, ${input.myMenu}, ${input.name}, ${JSON.stringify(input.content)}::jsonb, 1, ${input.now})
+    values (${input.workspaceId}, ${input.ownerId}, ${input.kind satisfies ViewRecord['kind']}, ${input.menuId}, ${input.myMenu}, ${input.name}, ${JSON.stringify(input.content)}::jsonb, 1, ${input.now})
     returning id`);
   return (rows[0] as { id: string }).id;
 }
@@ -148,7 +148,7 @@ export async function writeView(
   await tx.execute(sql`
     update platform.saved_views set
       name = ${next.name}, content = ${JSON.stringify(next.content)}::jsonb, version = version + 1, updated_at_ms = ${now},
-      my_menu = ${next.myMenu === true}, visibility_kind = ${next.visibilityKind}, approval = ${next.approval}, approval_note = ${next.approvalNote},
+      my_menu = ${next.myMenu === true}, visibility_kind = ${next.visibilityKind satisfies ViewRecord['visibilityKind']}, approval = ${next.approval satisfies ViewRecord['approval']}, approval_note = ${next.approvalNote},
       pending = ${next.pending === null ? null : JSON.stringify(next.pending)}::jsonb
     where workspace_id = ${workspaceId} and id = ${next.id}`);
   const written = await viewById(tx, workspaceId, next.id);

@@ -6,13 +6,14 @@
 import { type SQL, and, asc, count, desc, eq, exists, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 
+import { stateLiteral } from '../../../db/schema/check-values.js';
+import { RULE_SUPPORTS, type RuleSetRevisionStatus, type RuleSupport } from '../../../db/schema/log-rule-values.js';
 import { catalogReports, ruleSetRevisions, ruleTargets, rules } from '../../../db/schema/log-rules.js';
 import type { Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import type { ListQuery } from '../../../lib/list-params/types.js';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 import type { RuleQuery } from '../domain/catalog-params.js';
-import { SUPPORTS } from '../domain/catalog-params.js';
 import {
   type RevisionChanges,
   currentRevision,
@@ -32,7 +33,7 @@ export interface RevisionRow {
   id: string;
   revision: string;
   resultRef: string;
-  status: 'active' | 'retired';
+  status: RuleSetRevisionStatus;
   supersedes: string | null;
 }
 /** One RuleSet of the current catalog: its Revisions in order, the current one and the report it came from. */
@@ -150,7 +151,7 @@ async function countsByRevision(tx: Tx, workspaceId: string, revisionIds: string
     .groupBy(rl.ruleSetRevisionId, rl.support);
   for (const row of rows) {
     const c = out.get(row.revisionId) ?? emptyCounts();
-    if (SUPPORTS.includes(row.support)) c[row.support] += Number(row.n);
+    if (RULE_SUPPORTS.includes(row.support)) c[row.support] += Number(row.n);
     c.total += Number(row.n);
     out.set(row.revisionId, c);
   }
@@ -221,7 +222,7 @@ export async function listRuleSets(tx: Tx, q: ListQuery) {
 export interface RevisionHistoryRow {
   revision: string;
   resultRef: string;
-  status: 'active' | 'retired';
+  status: RuleSetRevisionStatus;
   retired: boolean;
   supersedes: string | null;
   isCurrent: boolean;
@@ -244,22 +245,22 @@ export interface RuleSetDetail {
 export async function getRuleSetDetail(tx: Tx, workspaceId: string, ruleSetKey: string): Promise<RuleSetDetail | null> {
   const group = (await loadGroups(tx, workspaceId, ruleSetKey))[0];
   if (!group) return null;
-  const supportByRevision = new Map<string, Map<string, string>>();
+  const supportByRevision = new Map<string, Map<string, RuleSupport>>();
   const ruleRows = await tx
     .select({ revisionId: rl.ruleSetRevisionId, ruleKey: rl.ruleKey, support: rl.support })
     .from(rl)
     .where(and(eq(rl.workspaceId, workspaceId), inArray(rl.ruleSetRevisionId, group.revisions.map((r) => r.id))));
   for (const row of ruleRows) {
-    const map = supportByRevision.get(row.revisionId) ?? new Map<string, string>();
+    const map = supportByRevision.get(row.revisionId) ?? new Map<string, RuleSupport>();
     map.set(row.ruleKey, row.support);
     supportByRevision.set(row.revisionId, map);
   }
-  const rowsOf = (id: string): Map<string, string> => supportByRevision.get(id) ?? new Map();
+  const rowsOf = (id: string): Map<string, RuleSupport> => supportByRevision.get(id) ?? new Map();
   const revisions = group.revisions.map((r): RevisionHistoryRow => {
     const own = rowsOf(r.id);
     const counts = emptyCounts();
     for (const support of own.values()) {
-      if ((SUPPORTS as readonly string[]).includes(support)) counts[support as keyof Omit<SupportCounts, 'total'>] += 1;
+      if (RULE_SUPPORTS.includes(support)) counts[support] += 1;
       counts.total += 1;
     }
     const previous = predecessorOf(group.revisions, r);
@@ -295,7 +296,7 @@ export interface RuleRow {
   ruleKey: string;
   title: string;
   summary: string;
-  support: string;
+  support: RuleSupport;
   scope: Record<string, unknown> | null;
   requiredDefault: boolean | null;
   targetCount: number;
@@ -312,7 +313,7 @@ function presenceFilter(condition: FilterCondition | undefined, present: SQL): S
   return condition.op === 'isNotEmpty' ? present : sql`not (${present})`;
 }
 
-const SUPPORT_RANK = sql`case ${rl.support} when 'supported' then 0 when 'partial' then 1 when 'unsupported' then 2 else 3 end`;
+const SUPPORT_RANK = sql`case ${rl.support} when ${stateLiteral<RuleSupport>('supported')} then 0 when ${stateLiteral<RuleSupport>('partial')} then 1 when ${stateLiteral<RuleSupport>('unsupported')} then 2 else 3 end`;
 
 export async function listRules(tx: Tx, q: RuleQuery) {
   const groups = await loadGroups(tx, q.workspaceId);
@@ -331,7 +332,7 @@ export async function listRules(tx: Tx, q: RuleQuery) {
   const where = and(
     eq(rl.workspaceId, q.workspaceId),
     inArray(rl.ruleSetRevisionId, currentIds),
-    support ? (support.op === 'notIn' ? notInArray(rl.support, support.values) : inArray(rl.support, support.values)) : undefined,
+    support ? (support.op === 'notIn' ? notInArray(rl.support, support.values satisfies RuleSupport[]) : inArray(rl.support, support.values satisfies RuleSupport[])) : undefined,
     setKey ? (setKey.op === 'notIn' ? notInArray(rv.ruleSetKey, setKey.values) : inArray(rv.ruleSetKey, setKey.values)) : undefined,
     presenceFilter(q.conditions.scope, declaresScope),
     presenceFilter(q.conditions.requirementIds, declaresIds),
@@ -414,13 +415,13 @@ export interface RuleDetail {
   lastReportedAt: string;
   title: string;
   summary: string;
-  support: string;
+  support: RuleSupport;
   scope: Record<string, unknown> | null;
   requiredDefault: boolean | null;
   /** In declaration order, verbatim; `requirementIds` are the declared strings, not matched against any spec here. */
   targets: { position: number; format: string; target: string; requirementIds: string[] }[];
   /** Every Revision of the RuleSet in order; `support` is null where the Revision does not carry the Rule. */
-  revisions: { revision: string; status: 'active' | 'retired'; retired: boolean; isCurrent: boolean; support: string | null }[];
+  revisions: { revision: string; status: RuleSetRevisionStatus; retired: boolean; isCurrent: boolean; support: RuleSupport | null }[];
 }
 
 export async function getRuleDetail(

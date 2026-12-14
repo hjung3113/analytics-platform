@@ -1,4 +1,5 @@
 import type { validationCatalogReportSchema } from '@ap/contract-schemas';
+import { CATALOG_REPORT_OUTCOMES, type CatalogReportOutcome } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -15,7 +16,9 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { z } from 'zod/v4';
+import { checkValues, stateLiteral } from './check-values.js';
 import { actors, workspaces } from './core.js';
+import { RULE_SET_REVISION_STATUSES, RULE_SUPPORTS } from './log-rule-values.js';
 
 // Log rules (#1491 node R-a, design docs/design/features/log-rules/README.md §3, ADR-0122): the rule catalog the
 // external Validator reports over a service token. Every row is insert-only; a report is a full snapshot, a newer
@@ -23,13 +26,6 @@ import { actors, workspaces } from './core.js';
 // holds a rule body, condition, threshold, parameter or script: there is no column for them. Every reference between
 // log_rules tables is a composite same-workspace FK (ON DELETE RESTRICT); the reporter is a plain FK to core.actors.
 export const logRulesSchema = pgSchema('log_rules');
-
-const OUTCOMES = "('accepted','rejected')";
-const REVISION_STATUS_VALUES = ['active', 'retired'] as const;
-const SUPPORT_VALUES = ['supported', 'partial', 'unsupported', 'unknown'] as const;
-const sqlEnum = (values: readonly string[]) => `(${values.map((v) => `'${v}'`).join(',')})`;
-const REVISION_STATUSES = sqlEnum(REVISION_STATUS_VALUES);
-const SUPPORTS = sqlEnum(SUPPORT_VALUES);
 
 export type CatalogRuleScope = NonNullable<
   z.output<typeof validationCatalogReportSchema>['ruleSets'][number]['rules'][number]['scope']
@@ -51,7 +47,7 @@ export const catalogReports = logRulesSchema.table(
     /** SHA-256 of the canonical serialization (accepted) or of the raw body bytes (rejected: its content is not kept). */
     reportDigest: text('report_digest').notNull(),
     reportedAt: timestamp('reported_at', { withTimezone: true }).notNull().defaultNow(),
-    outcome: text('outcome').notNull(),
+    outcome: text('outcome', { enum: CATALOG_REPORT_OUTCOMES }).notNull(),
     rejectReason: text('reject_reason'),
     /** Set once, by the accept transaction of the next report of the same source. */
     supersededAt: timestamp('superseded_at', { withTimezone: true }),
@@ -63,19 +59,19 @@ export const catalogReports = logRulesSchema.table(
     // Exactly one current accepted report per source system.
     currentUq: uniqueIndex('catalog_report_current_uq')
       .on(t.workspaceId, t.sourceSystem)
-      .where(sql`${t.outcome} = 'accepted' and ${t.supersededAt} is null`),
+      .where(sql`${t.outcome} = ${stateLiteral<CatalogReportOutcome>('accepted')} and ${t.supersededAt} is null`),
     reportedIdx: index('catalog_report_reported_idx').on(t.workspaceId, t.reportedAt),
     supersededByFk: foreignKey({
       name: 'catalog_report_superseded_by_fk',
       columns: [t.workspaceId, t.supersededByReportId],
       foreignColumns: [t.workspaceId, t.id],
     }).onDelete('restrict'),
-    outcomeCheck: check('catalog_report_outcome_check', sql`${t.outcome} in ${sql.raw(OUTCOMES)}`),
+    outcomeCheck: check('catalog_report_outcome_check', sql`${t.outcome} in ${checkValues(CATALOG_REPORT_OUTCOMES)}`),
     digestCheck: check('catalog_report_digest_check', sql`${t.reportDigest} ~ '^[0-9a-f]{64}$'`),
     shapeCheck: check(
       'catalog_report_shape_check',
-      sql`(${t.outcome} = 'accepted' and ${t.sourceSystem} is not null and ${t.validatorVersion} is not null and ${t.rejectReason} is null)
-        or (${t.outcome} = 'rejected' and ${t.rejectReason} is not null and ${t.supersededAt} is null)`,
+      sql`(${t.outcome} = ${stateLiteral<CatalogReportOutcome>('accepted')} and ${t.sourceSystem} is not null and ${t.validatorVersion} is not null and ${t.rejectReason} is null)
+        or (${t.outcome} = ${stateLiteral<CatalogReportOutcome>('rejected')} and ${t.rejectReason} is not null and ${t.supersededAt} is null)`,
     ),
     supersededCheck: check(
       'catalog_report_superseded_check',
@@ -99,7 +95,7 @@ export const ruleSetRevisions = logRulesSchema.table(
     revisionDigest: text('revision_digest').notNull(),
     /** Not part of the v0 report body: reserved for a Validator that reports it. */
     releasedAt: timestamp('released_at', { withTimezone: true }),
-    status: text('status', { enum: REVISION_STATUS_VALUES }).notNull(),
+    status: text('status', { enum: RULE_SET_REVISION_STATUSES }).notNull(),
     /** The Validator-reported revision this one replaces (an opaque string; the only continuity claim). */
     supersedes: text('supersedes'),
   },
@@ -119,7 +115,7 @@ export const ruleSetRevisions = logRulesSchema.table(
       columns: [t.workspaceId, t.reportId],
       foreignColumns: [catalogReports.workspaceId, catalogReports.id],
     }).onDelete('restrict'),
-    statusCheck: check('rule_set_revision_status_check', sql`${t.status} in ${sql.raw(REVISION_STATUSES)}`),
+    statusCheck: check('rule_set_revision_status_check', sql`${t.status} in ${checkValues(RULE_SET_REVISION_STATUSES)}`),
     digestCheck: check('rule_set_revision_digest_check', sql`${t.revisionDigest} ~ '^[0-9a-f]{64}$'`),
   }),
 );
@@ -135,7 +131,7 @@ export const rules = logRulesSchema.table(
     ruleKey: text('rule_key').notNull(),
     title: text('title').notNull(),
     summary: text('summary').notNull(),
-    support: text('support', { enum: SUPPORT_VALUES }).notNull(),
+    support: text('support', { enum: RULE_SUPPORTS }).notNull(),
     /** Closed keys: logTypes[], processes[], modelIds[], softwareRange?, inputFormats[] (validated at the boundary). */
     scope: jsonb('scope').$type<CatalogRuleScope>(),
     requiredDefault: boolean('required_default'),
@@ -150,7 +146,7 @@ export const rules = logRulesSchema.table(
       columns: [t.workspaceId, t.ruleSetRevisionId],
       foreignColumns: [ruleSetRevisions.workspaceId, ruleSetRevisions.id],
     }).onDelete('restrict'),
-    supportCheck: check('rule_support_check', sql`${t.support} in ${sql.raw(SUPPORTS)}`),
+    supportCheck: check('rule_support_check', sql`${t.support} in ${checkValues(RULE_SUPPORTS)}`),
     titleCheck: check('rule_title_check', sql`char_length(${t.title}) between 1 and 120`),
     summaryCheck: check('rule_summary_check', sql`char_length(${t.summary}) between 1 and 300`),
     scopeCheck: check('rule_scope_check', sql`${t.scope} is null or jsonb_typeof(${t.scope}) = 'object'`),

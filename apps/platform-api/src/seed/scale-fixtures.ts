@@ -3,7 +3,7 @@
 // partial cohort when its marker is absent. No audit, Survey or test-support writes.
 // Set-based inserts allocate display IDs in SQL only for missing rows; ~10k domain
 // rows plus links should fit the 90s target (timing requires the conductor's DB run).
-import type { ActorType, EntityLinkVisibility, RoleLevel } from '@ap/feature-shared/enums';
+import type { ActorType, DisplayCounterEntityType, EntityLinkVisibility, RoleLevel } from '@ap/feature-shared/enums';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { DbHandle } from '../db/client.js';
@@ -135,13 +135,12 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
       };
     };
     // Table/column names are fixed seed-owned constants, never user input.
-    const buildInsertBody = (table: string, rows: Record<string, unknown>[], entity?: string) => {
+    const buildInsertBody = (table: string, rows: Record<string, unknown>[], entity?: DisplayCounterEntityType | 'voc') => {
       const columns = Object.keys(rows[0] ?? {});
       const display = entity ? ', display_id' : '';
-      const allocate =
-        entity === 'voc'
+      const allocate = !entity ? sql`` : entity === 'voc'
           ? sql`voc.next_voc_display_id(${workspaceId}::uuid)`
-          : sql`core.next_display_id(${workspaceId}::uuid, ${entity ?? ''})`;
+          : sql`core.next_display_id(${workspaceId}::uuid, ${entity satisfies DisplayCounterEntityType})`;
       return sql`(${sql.raw(columns.join(','))}${sql.raw(display)})
         select ${sql.raw(columns.map((c) => `r.${c}`).join(','))}${entity ? sql`, ${allocate}` : sql``}
         from jsonb_populate_recordset(null::${sql.raw(table)}, ${JSON.stringify(rows)}::jsonb) r
@@ -151,7 +150,7 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
     const insert = async (
       table: GenericFixtureTable,
       rows: Record<string, unknown>[],
-      entity?: string,
+      entity?: DisplayCounterEntityType | 'voc',
     ) => {
       if (!rows.length) return;
       await tx.execute(sql`insert into ${sql.raw(table)} ${buildInsertBody(table, rows, entity)}`);

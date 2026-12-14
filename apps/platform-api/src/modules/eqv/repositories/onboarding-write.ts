@@ -4,14 +4,14 @@ import { and, eq, sql } from 'drizzle-orm';
 
 import type { Tx } from '../../../db/tx.js';
 import { aliasRules, baselineInventories, bindings, mappingVersions, typeDictionaries } from '../../../db/schema/eqv.js';
-import type { MappingScopeRef } from '../domain/mapping-checks.js';
+import type { DictionaryScopeRef, MappingScopeRef } from '../domain/mapping-checks.js';
 
 /** One writer per scope row (or per equipment): a creation race waits here and then sees the first row. Held until the transaction ends. */
 export async function lockOnboarding(tx: Tx, kind: 'alias_rules' | 'type_dictionary' | 'equipment' | 'equipment_register', workspaceId: string, id: string): Promise<void> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`eqv.${kind}`}), hashtext(${`${workspaceId}:${id}`}))`);
 }
 
-type Scoped = { workspaceId: string; scope: MappingScopeRef; document: unknown; actorId: string };
+type Scoped<Scope extends MappingScopeRef = MappingScopeRef> = { workspaceId: string; scope: Scope; document: unknown; actorId: string };
 
 export async function insertAliasRules(tx: Tx, v: Scoped) {
   const [row] = await tx
@@ -41,7 +41,7 @@ export async function updateAliasRules(tx: Tx, v: { id: string; workspaceId: str
   return row;
 }
 
-export async function insertTypeDictionary(tx: Tx, v: Scoped) {
+export async function insertTypeDictionary(tx: Tx, v: Scoped<DictionaryScopeRef>) {
   const [row] = await tx
     .insert(typeDictionaries)
     .values({

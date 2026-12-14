@@ -1,7 +1,5 @@
-import type { ActorType } from '@ap/feature-shared/enums';
-import type { EntityLinkStatus } from '@ap/feature-shared/enums';
 import type { VocClusterStatus } from '@ap/feature-shared';
-import type { ReporterFacingStatus, VOC_CLUSTER_CONFIDENCES, VocSeverity } from '@ap/feature-shared/enums';
+import type { ActorType, DisplayCounterEntityType, EntityLinkStatus, ReporterFacingStatus, VOC_CLUSTER_CONFIDENCES, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
@@ -134,7 +132,7 @@ export async function insertVocCluster(
   },
 ): Promise<VocClusterRow> {
   const displayRows = await tx.execute<{ v: string }>(sql`
-    select core.next_display_id(${input.workspaceId}, 'cluster') as v
+    select core.next_display_id(${input.workspaceId}, ${stateLiteral<DisplayCounterEntityType>('cluster')}) as v
   `);
   const displayId = displayRows.rows[0]?.v;
   if (!displayId) {

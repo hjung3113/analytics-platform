@@ -3,9 +3,11 @@
 // claim the platform has (no release time is reported in v0), so it is the only thing that orders or links Revisions.
 // Revision strings are compared exactly, never case-folded or normalized.
 
+import type { RuleSetRevisionStatus, RuleSupport } from '../../../db/schema/log-rule-values.js';
+
 export interface RevisionNode {
   revision: string;
-  status: 'active' | 'retired';
+  status: RuleSetRevisionStatus;
   supersedes: string | null;
 }
 
@@ -63,7 +65,7 @@ export function currentRevision<T extends RevisionNode>(ordered: readonly T[]): 
 export interface RevisionChanges {
   added: string[];
   removed: string[];
-  supportChanged: { ruleKey: string; from: string; to: string }[];
+  supportChanged: { ruleKey: string; from: RuleSupport; to: RuleSupport }[];
   addedCount: number;
   removedCount: number;
   supportChangedCount: number;
@@ -76,12 +78,12 @@ export const CHANGE_LIST_MAX = 500;
 const byKey = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Rule keys added, removed and with a different `support` from `before` to `after` (maps of ruleKey to support). */
-export function diffRules(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): RevisionChanges {
+export function diffRules(before: ReadonlyMap<string, RuleSupport>, after: ReadonlyMap<string, RuleSupport>): RevisionChanges {
   const added = [...after.keys()].filter((k) => !before.has(k)).sort(byKey);
   const removed = [...before.keys()].filter((k) => !after.has(k)).sort(byKey);
   const supportChanged = [...after.entries()]
     .filter(([k, to]) => before.has(k) && before.get(k) !== to)
-    .map(([ruleKey, to]) => ({ ruleKey, from: before.get(ruleKey) as string, to }))
+    .map(([ruleKey, to]) => ({ ruleKey, from: before.get(ruleKey) as RuleSupport, to }))
     .sort((a, b) => byKey(a.ruleKey, b.ruleKey));
   return {
     added: added.slice(0, CHANGE_LIST_MAX),

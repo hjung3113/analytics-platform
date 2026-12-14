@@ -3,6 +3,7 @@
 // visibility, locks, the file check) is the handler's. Codes as the other modules: `required` (missing or wrong type), `too_long`,
 // `malformed`, `too_many`, `duplicate`. A candidate holds data references only: no field of any action takes code or a shell command.
 
+import { CANDIDATE_ORIGINS, SHARE_SCOPES } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 
 import { bounded, clearableText, requiredText, uuid } from '../../../lib/input/fields.js';
@@ -10,7 +11,7 @@ import type { FieldError } from '../../menu-dispatch/types.js';
 // The defining module, not the barrel: the barrel pulls the Source port wire schemas (runtime) into every importer, and EvidenceRef is pure.
 import { type EvidenceRef, normalizeEvidenceRefs } from '../../log-explorer/domain/evidence-ref.js';
 import { type SampleSet, parseSampleSet } from './sample-manifest.js';
-import { SCENARIO_TAGS, SHARE_SCOPES } from './scenario-tags.js';
+import { SCENARIO_TAGS } from './scenario-tags.js';
 
 export const NAME_MAX = 200;
 export const PURPOSE_MAX = 2000;
@@ -63,7 +64,7 @@ export const DATASET_INPUT_SCHEMAS = {
     note: clearableText(NOTE_MAX),
   }),
   candidateCreate: z.object({
-    origin: enumOf(['manual', 'round_evidence'] as const),
+    origin: enumOf(CANDIDATE_ORIGINS),
     roundId: uuid.optional(),
     evidenceRefs: z.unknown(),
     name: requiredText(NAME_MAX),

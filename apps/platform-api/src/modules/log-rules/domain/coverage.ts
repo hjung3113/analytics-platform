@@ -5,11 +5,12 @@
 // «scope covers the model/SW only partly» is not evaluated and `partial` comes from `support` alone (open point, see
 // api/log-rules.md «Coverage»).
 
+import type { RuleSupport } from '../../../db/schema/log-rule-values.js';
 import { canonicalJson, sha256 } from './report.js';
 
 export const COVERAGE_STATES = ['no_rule', 'unsupported', 'unknown', 'partial', 'covered'] as const;
 export type CoverageState = (typeof COVERAGE_STATES)[number];
-export type RuleSupport = 'supported' | 'partial' | 'unsupported' | 'unknown';
+export type { RuleSupport };
 
 /** Why no per-requirement state exists. Never shown as 0%, never turned into all-`no_rule`. */
 export const NOT_COMPUTABLE_REASONS = ['model_unknown', 'no_spec', 'ambiguous_key', 'no_catalog', 'no_requirement_ids'] as const;

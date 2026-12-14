@@ -1,7 +1,7 @@
 // Param judgments of the improvement item reads. Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page.
 
-import { IMPROVEMENT_TARGET_KINDS, type ImprovementTargetKind } from '@ap/feature-shared/enums';
+import { IMPROVEMENT_TARGET_KINDS, type ImprovementItemStatus, type ImprovementTargetKind } from '@ap/feature-shared/enums';
 import { unsafeText } from '../../../lib/text-safety.js';
 import type { CatalogFilterOp, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { PAGE_SIZE_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
@@ -17,9 +17,13 @@ const ITEM_NO_MAX = 2_147_483_647;
 type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
 
-export interface ItemListQuery extends ListQuery {
-  conditions: ListQuery['conditions'] & {
-    status?: Omit<FilterCondition, 'values'> & { values: (typeof ITEM_FILTER_SPECS)['status']['allowed'][number][] };
+export interface ItemListQuery extends Omit<ListQuery, 'conditions'> {
+  conditions: {
+    status: (Omit<FilterCondition, 'values'> & { values: ImprovementItemStatus[] }) | undefined;
+    assignee?: FilterCondition;
+    questId?: FilterCondition;
+    questLinked?: FilterCondition;
+    origin?: FilterCondition;
   };
   target: { kind: ImprovementTargetKind; externalKey: string } | null;
 }
@@ -43,8 +47,9 @@ type ListWire = {
 export function parseItemListParams(params: Record<string, unknown>): ItemListParse {
   const parsed = parseListParams(params, ITEM_SORT_IDS, ITEM_FILTER_SPECS, ITEM_DEFAULT_SORT);
   if (!parsed.ok) return parsed;
+  const { status, ...otherConditions } = parsed.value.conditions;
   // ITEM_FILTER_SPECS validates every status value against IMPROVEMENT_ITEM_STATUSES.
-  const conditions = parsed.value.conditions as ItemListQuery['conditions'];
+  const conditions: ItemListQuery['conditions'] = { ...otherConditions, status: status as ItemListQuery['conditions']['status'] };
   const { targetKind, targetKey } = params;
   if (targetKind === undefined && targetKey === undefined) return { ok: true, value: { ...parsed.value, conditions, target: null } };
   if (targetKind === undefined || targetKey === undefined) return fail('targetKind and targetKey come together');

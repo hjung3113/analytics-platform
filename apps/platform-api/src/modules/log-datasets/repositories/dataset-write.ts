@@ -4,6 +4,7 @@
 // `platform_app` holds INSERT on the three tables and a column-limited UPDATE on dataset and candidate; the guard triggers refuse a
 // missing `row_version` bump, an identity change, an edit of an archived dataset or a decided candidate, and any edit of a revision.
 
+import type { CandidateOrigin, CandidateStatus, DatasetStatus, ShareScope } from '@ap/feature-shared/enums';
 import { type SQL, and, eq, or, sql } from 'drizzle-orm';
 
 import { datasetCandidates, datasetRevisions, datasets } from '../../../db/schema/log-datasets.js';
@@ -35,7 +36,7 @@ export interface NewDataset {
   ownerActorId: string;
   name: string;
   purpose: string;
-  shareScope: string;
+  shareScope: ShareScope;
   modelIds: string[];
   scenarioTags: string[];
   synthetic: boolean;
@@ -65,10 +66,10 @@ export async function insertDataset(tx: Tx, v: NewDataset): Promise<DatasetRow> 
 export interface DatasetPatch {
   name?: string;
   purpose?: string;
-  shareScope?: string;
+  shareScope?: ShareScope;
   modelIds?: string[];
   scenarioTags?: string[];
-  status?: string;
+  status?: DatasetStatus;
 }
 
 /** One UPDATE: the patch plus the row_version bump and the audit columns. Returns the new row version. */
@@ -126,7 +127,7 @@ export async function insertRevision(tx: Tx, v: NewRevision): Promise<RevisionRo
 export interface NewCandidate {
   workspaceId: string;
   actorId: string;
-  origin: string;
+  origin: CandidateOrigin;
   sourceRef: Record<string, unknown>;
   proposal: Record<string, unknown>;
 }
@@ -153,7 +154,7 @@ export async function decideCandidate(
   tx: Tx,
   workspaceId: string,
   candidateId: string,
-  v: { status: 'approved' | 'rejected'; reviewerActorId: string; reason: string | null; datasetId: string | null },
+  v: { status: Exclude<CandidateStatus, 'draft'>; reviewerActorId: string; reason: string | null; datasetId: string | null },
 ): Promise<number> {
   const [row] = await tx
     .update(c)

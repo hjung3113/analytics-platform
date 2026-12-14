@@ -1,3 +1,7 @@
+import {
+  BASELINE_EVENT_KINDS, BASELINE_STATUSES, CANDIDATE_ORIGINS, CANDIDATE_STATUSES,
+  DATASET_STATUSES, REVIEW_LABELS, SHARE_SCOPES, type BaselineStatus, type CandidateStatus,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -13,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { checkValues, stateLiteral } from './check-values.js';
 import { actors, workspaces } from './core.js';
 
 // Log test datasets (#1477 node D-a, design docs/design/features/log-test-datasets/README.md §3, ADR-0120): a named
@@ -25,10 +30,6 @@ export const logDatasetsSchema = pgSchema('log_datasets');
 const NAME_MAX = 200;
 const PURPOSE_MAX = 2000;
 const NOTE_MAX = 2000;
-const SHARE_SCOPES = "('private','workspace')";
-const DATASET_STATUSES = "('active','archived')";
-const CANDIDATE_ORIGINS = "('manual','round_evidence')";
-const CANDIDATE_STATUSES = "('draft','approved','rejected')";
 const SCENARIO_TAGS = "'normal','exception','boundary','regression','file_boundary','carryover','partial_support'";
 
 export const datasets = logDatasetsSchema.table(
@@ -43,12 +44,12 @@ export const datasets = logDatasetsSchema.table(
     ownerActorId: uuid('owner_actor_id')
       .notNull()
       .references(() => actors.id),
-    shareScope: text('share_scope').notNull().default('private'),
+    shareScope: text('share_scope', { enum: SHARE_SCOPES }).notNull().default('private'),
     /** log-knowledge model ids; empty = independent of any model. No FK. */
     modelIds: uuid('model_ids').array().notNull().default(sql`'{}'::uuid[]`),
     /** Closed set `SCENARIO_TAGS`. */
     scenarioTags: text('scenario_tags').array().notNull().default(sql`'{}'::text[]`),
-    status: text('status').notNull().default('active'),
+    status: text('status', { enum: DATASET_STATUSES }).notNull().default('active'),
     /** A fixture dataset (never shown as an operational result). */
     synthetic: boolean('synthetic').notNull().default(false),
     rowVersion: integer('row_version').notNull().default(1),
@@ -66,8 +67,8 @@ export const datasets = logDatasetsSchema.table(
     listIdx: index('dataset_workspace_status_idx').on(t.workspaceId, t.status, t.updatedAt),
     nameCheck: check('dataset_name_check', sql`char_length(${t.name}) between 1 and ${sql.raw(String(NAME_MAX))}`),
     purposeCheck: check('dataset_purpose_check', sql`char_length(${t.purpose}) <= ${sql.raw(String(PURPOSE_MAX))}`),
-    shareCheck: check('dataset_share_scope_check', sql`${t.shareScope} in ${sql.raw(SHARE_SCOPES)}`),
-    statusCheck: check('dataset_status_check', sql`${t.status} in ${sql.raw(DATASET_STATUSES)}`),
+    shareCheck: check('dataset_share_scope_check', sql`${t.shareScope} in ${checkValues(SHARE_SCOPES)}`),
+    statusCheck: check('dataset_status_check', sql`${t.status} in ${checkValues(DATASET_STATUSES)}`),
     tagsCheck: check(
       'dataset_scenario_tags_check',
       sql`${t.scenarioTags} <@ array[${sql.raw(SCENARIO_TAGS)}]::text[]`,
@@ -125,7 +126,7 @@ export const datasetCandidates = logDatasetsSchema.table(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id),
-    origin: text('origin').notNull(),
+    origin: text('origin', { enum: CANDIDATE_ORIGINS }).notNull(),
     /** `{ roundId?, evidenceRefs: EvidenceRef[] }`: pointers only, never a line body. */
     sourceRef: jsonb('source_ref').notNull().default(sql`'{}'::jsonb`),
     /** What approval creates: `{ name, purpose, modelIds, scenarioTags, sampleSet, inputMeta, note }` — data references only. */
@@ -133,7 +134,7 @@ export const datasetCandidates = logDatasetsSchema.table(
     proposedBy: uuid('proposed_by')
       .notNull()
       .references(() => actors.id),
-    status: text('status').notNull().default('draft'),
+    status: text('status', { enum: CANDIDATE_STATUSES }).notNull().default('draft'),
     reviewerActorId: uuid('reviewer_actor_id').references(() => actors.id),
     reason: text('reason'),
     /** Set on approval: the dataset it created. */
@@ -150,8 +151,8 @@ export const datasetCandidates = logDatasetsSchema.table(
       foreignColumns: [datasets.workspaceId, datasets.id],
     }).onDelete('restrict'),
     statusIdx: index('dataset_candidate_status_idx').on(t.workspaceId, t.status, t.createdAt),
-    originCheck: check('dataset_candidate_origin_check', sql`${t.origin} in ${sql.raw(CANDIDATE_ORIGINS)}`),
-    statusCheck: check('dataset_candidate_status_check', sql`${t.status} in ${sql.raw(CANDIDATE_STATUSES)}`),
+    originCheck: check('dataset_candidate_origin_check', sql`${t.origin} in ${checkValues(CANDIDATE_ORIGINS)}`),
+    statusCheck: check('dataset_candidate_status_check', sql`${t.status} in ${checkValues(CANDIDATE_STATUSES)}`),
     sourceRefCheck: check('dataset_candidate_source_ref_check', sql`jsonb_typeof(${t.sourceRef}) = 'object'`),
     proposalCheck: check('dataset_candidate_proposal_check', sql`jsonb_typeof(${t.proposal}) = 'object'`),
     reasonCheck: check(
@@ -161,12 +162,11 @@ export const datasetCandidates = logDatasetsSchema.table(
     versionCheck: check('dataset_candidate_row_version_check', sql`${t.rowVersion} >= 1`),
     decidedCheck: check(
       'dataset_candidate_decided_check',
-      sql`(${t.status} = 'draft') = (${t.decidedAt} is null and ${t.reviewerActorId} is null)`,
+      sql`(${t.status} = ${stateLiteral<CandidateStatus>('draft')}) = (${t.decidedAt} is null and ${t.reviewerActorId} is null)`,
     ),
   }),
 );
 
-const BASELINE_STATUSES = "('draft','approved','superseded')";
 const REASON_MAX = 2000;
 
 // Expected baseline of one dataset revision (#1478 node b, design §3.3): the human-approved expectation per rule. Not the metric
@@ -182,7 +182,7 @@ export const expectedBaselines = logDatasetsSchema.table(
       .references(() => workspaces.id),
     datasetRevisionId: uuid('dataset_revision_id').notNull(),
     seq: integer('seq').notNull(),
-    status: text('status').notNull().default('draft'),
+    status: text('status', { enum: BASELINE_STATUSES }).notNull().default('draft'),
     /** `{ specPin?, ruleSetRevision?, parserVersion?, engineProfileRef? }` — only what is known; no key = unknown. */
     profilePin: jsonb('profile_pin').notNull().default(sql`'{}'::jsonb`),
     /** `rule_id[]` the baseline decided to check. */
@@ -211,8 +211,8 @@ export const expectedBaselines = logDatasetsSchema.table(
     seqUq: unique('expected_baseline_revision_seq_uq').on(t.workspaceId, t.datasetRevisionId, t.seq),
     oneApprovedUq: uniqueIndex('expected_baseline_one_approved_uq')
       .on(t.workspaceId, t.datasetRevisionId)
-      .where(sql`${t.status} = 'approved'`),
-    statusCheck: check('expected_baseline_status_check', sql`${t.status} in ${sql.raw(BASELINE_STATUSES)}`),
+      .where(sql`${t.status} = ${stateLiteral<BaselineStatus>('approved')}`),
+    statusCheck: check('expected_baseline_status_check', sql`${t.status} in ${checkValues(BASELINE_STATUSES)}`),
     seqCheck: check('expected_baseline_seq_check', sql`${t.seq} >= 1`),
     profilePinCheck: check('expected_baseline_profile_pin_check', sql`jsonb_typeof(${t.profilePin}) = 'object'`),
     scopeCheck: check('expected_baseline_scope_check', sql`jsonb_typeof(${t.expectedScope}) = 'array'`),
@@ -224,11 +224,11 @@ export const expectedBaselines = logDatasetsSchema.table(
     versionCheck: check('expected_baseline_row_version_check', sql`${t.rowVersion} >= 1`),
     approvedCheck: check(
       'expected_baseline_approved_check',
-      sql`(${t.status} = 'draft') = (${t.approvedAt} is null and ${t.approvedByActorId} is null)`,
+      sql`(${t.status} = ${stateLiteral<BaselineStatus>('draft')}) = (${t.approvedAt} is null and ${t.approvedByActorId} is null)`,
     ),
     supersededCheck: check(
       'expected_baseline_superseded_check',
-      sql`(${t.status} = 'superseded') = (${t.supersededAt} is not null)`,
+      sql`(${t.status} = ${stateLiteral<BaselineStatus>('superseded')}) = (${t.supersededAt} is not null)`,
     ),
   }),
 );
@@ -244,7 +244,7 @@ export const baselineEvents = logDatasetsSchema.table(
       .notNull()
       .references(() => workspaces.id),
     baselineId: uuid('baseline_id').notNull(),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: BASELINE_EVENT_KINDS }).notNull(),
     before: jsonb('before'),
     after: jsonb('after').notNull(),
     reason: text('reason'),
@@ -261,7 +261,7 @@ export const baselineEvents = logDatasetsSchema.table(
       foreignColumns: [expectedBaselines.workspaceId, expectedBaselines.id],
     }).onDelete('restrict'),
     baselineIdx: index('baseline_event_baseline_idx').on(t.workspaceId, t.baselineId, t.at),
-    kindCheck: check('baseline_event_kind_check', sql`${t.kind} in ('created','updated','approved','superseded')`),
+    kindCheck: check('baseline_event_kind_check', sql`${t.kind} in ${checkValues(BASELINE_EVENT_KINDS)}`),
     beforeCheck: check('baseline_event_before_check', sql`${t.before} is null or jsonb_typeof(${t.before}) = 'object'`),
     afterCheck: check('baseline_event_after_check', sql`jsonb_typeof(${t.after}) = 'object'`),
     reasonCheck: check(
@@ -416,7 +416,7 @@ export const suiteReviewLabels = logDatasetsSchema.table(
     ordinal: integer('ordinal'),
     ruleId: text('rule_id').notNull(),
     datasetRevisionId: uuid('dataset_revision_id').notNull(),
-    label: text('label').notNull(),
+    label: text('label', { enum: REVIEW_LABELS }).notNull(),
     reason: text('reason').notNull(),
     actorId: uuid('actor_id')
       .notNull()
@@ -441,7 +441,7 @@ export const suiteReviewLabels = logDatasetsSchema.table(
       foreignColumns: [datasetRevisions.workspaceId, datasetRevisions.id],
     }).onDelete('restrict'),
     ruleIdx: index('suite_review_label_rule_idx').on(t.workspaceId, t.suiteRunId, t.ordinal, t.ruleId, t.at),
-    labelCheck: check('suite_review_label_label_check', sql`${t.label} in ('false_positive','false_negative','accepted_change','needs_review')`),
+    labelCheck: check('suite_review_label_label_check', sql`${t.label} in ${checkValues(REVIEW_LABELS)}`),
     ruleCheck: check('suite_review_label_rule_check', sql`char_length(${t.ruleId}) between 1 and 200`),
     reasonCheck: check('suite_review_label_reason_check', sql`char_length(${t.reason}) between 1 and ${sql.raw(String(REASON_MAX))}`),
   }),

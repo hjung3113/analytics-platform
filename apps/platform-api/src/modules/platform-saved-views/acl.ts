@@ -8,9 +8,9 @@ import {
   projectSavedViewVisibility,
   summarizeOfficialViewRequest,
 } from '@ap/contract-schemas/saved-view-policy';
-import type { SavedViewJson } from './types.js';
+import type { SavedViewJson, ViewVisibilityIn } from './types.js';
 
-export type ApprovalState = 'none' | 'pending' | 'approved' | 'rejected';
+export type ApprovalState = SavedViewJson['approval'];
 export type ApprovalAction = 'request' | 'approve' | 'reject' | 'revoke' | 'withdraw';
 
 /** Same transitions as `APPROVAL_TRANSITIONS` in @ap/contracts (the backend does not import it). */
@@ -43,7 +43,7 @@ export interface ViewBody {
 export interface Pending {
   name: string;
   content: ViewBody;
-  approval: 'pending' | 'rejected';
+  approval: Extract<ApprovalState, 'pending' | 'rejected'>;
   note: string | null;
 }
 
@@ -57,7 +57,7 @@ export interface ViewRecord {
   content: ViewBody;
   version: number;
   updatedAt: number;
-  visibilityKind: 'private' | 'people' | 'groups' | 'official';
+  visibilityKind: ViewVisibilityIn['kind'];
   approval: ApprovalState;
   approvalNote: string | null;
   pending: Pending | null;

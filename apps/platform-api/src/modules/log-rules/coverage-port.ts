@@ -4,6 +4,7 @@
 // ports: the caller verified the workspace and decides the entry permission; required `viewerActorId` applies
 // knowledge object visibility. Reads only; no outbound call.
 
+import type { RuleSetRevisionStatus } from '../../db/schema/log-rule-values.js';
 import { and, eq, inArray } from 'drizzle-orm';
 
 import { ruleSetRevisions, rules } from '../../db/schema/log-rules.js';
@@ -28,7 +29,7 @@ export interface ResolvedRuleSetRevision {
   ruleSetKey: string;
   revision: string;
   resultRef: string;
-  status: 'active' | 'retired';
+  status: RuleSetRevisionStatus;
   /** The active head of the RuleSet in the current catalog. */
   isCurrent: boolean;
   revisionDigest: string;

@@ -3,6 +3,7 @@
 // content, or the text of a note, purpose or reason (only its length). Those live in `log_datasets.*` (read through their endpoints).
 // Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
+import { BASELINE_STATUSES, CANDIDATE_ORIGINS, REVIEW_LABELS, SHARE_SCOPES } from '../enums/log-datasets.js';
 import { z } from 'zod';
 
 export const LOG_DATASETS_AUDIT_EVENT_TYPES = [
@@ -27,7 +28,7 @@ export const LOG_DATASETS_AUDIT_EVENT_TYPES = [
 export const LOG_DATASETS_SUBJECT_TYPES = ['dataset', 'dataset_revision', 'dataset_candidate', 'dataset_baseline', 'regression_suite', 'suite_run'] as const;
 
 const SCENARIO_TAG = z.enum(['normal', 'exception', 'boundary', 'regression', 'file_boundary', 'carryover', 'partial_support']);
-const SHARE_SCOPE = z.enum(['private', 'workspace']);
+const SHARE_SCOPE = z.enum(SHARE_SCOPES);
 const AVAILABILITY = z.enum(['available', 'unavailable', 'hash_mismatch', 'unverified']);
 const COUNT = z.number().int().min(0);
 const FILE_COUNT = z.number().int().min(1);
@@ -62,7 +63,7 @@ export const datasetRevisionCreatedDetailSchema = z
 
 export const datasetCandidateCreatedDetailSchema = z
   .object({
-    origin: z.enum(['manual', 'round_evidence']),
+    origin: z.enum(CANDIDATE_ORIGINS),
     fileCount: FILE_COUNT,
     evidenceCount: COUNT,
   })
@@ -76,7 +77,7 @@ export const datasetCandidateRejectedDetailSchema = z.object({ reasonLength: z.n
 
 // Baselines (#1478 D-b): ids, counts and status names only. Never an expectation body, an exception reason, an evidence location, a
 // golden reference or the text of a reason (its length). `selfApproved` is the log-lifecycle D3 marker: the approver is the author.
-const BASELINE_STATUS = z.enum(['draft', 'approved', 'superseded']);
+const BASELINE_STATUS = z.enum(BASELINE_STATUSES);
 
 export const datasetBaselineCreatedDetailSchema = z
   .object({
@@ -152,7 +153,7 @@ export const datasetReviewLabelAddedDetailSchema = z
     // The run item the label belongs to (#2107): a Revision may appear in more than one item of a run.
     ordinal: z.number().int().min(1),
     ruleId: z.string().min(1).max(200),
-    label: z.enum(['false_positive', 'false_negative', 'accepted_change', 'needs_review']),
+    label: z.enum(REVIEW_LABELS),
     reasonLength: z.number().int().min(1),
   })
   .strict();

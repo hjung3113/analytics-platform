@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import type { SampleWindowState } from '@ap/feature-shared/enums';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -125,13 +126,13 @@ describe.skipIf(!runIntegration)('eqv Onboarding storage, reads and publish (#16
     return equipmentId;
   }
   /** A stored Sample Window (a fixture row inserted as the migrate role) with the given aliases; returns the 64 hex digits of its hash. */
-  async function newWindow(equipmentId: string, aliases: string[], opts: { state?: string; to?: string } = {}): Promise<string> {
+  async function newWindow(equipmentId: string, aliases: string[], opts: { state?: SampleWindowState; to?: string } = {}): Promise<string> {
     const hex = randomUUID().replaceAll('-', '').repeat(2);
     const to = opts.to ?? '2026-01-02T00:00:00.000';
     await sql(
       `insert into eqv.sample_window (workspace_id, equipment_id, hash, from_at, to_at, data_generation, time_domain, occurrences, state, batch, inventory, imported_by, updated_by)
        values ($1,$2,$3,'2026-01-01T00:00:00.000',$4,'g1','site-synth',1,$5,'{}'::jsonb,$6::jsonb,$7,$7)`,
-      [WORKSPACE_ID, equipmentId, `sha256:${hex}`, to, opts.state ?? 'active', JSON.stringify({ ...inventory(equipmentId, aliases), to }), admin.id],
+      [WORKSPACE_ID, equipmentId, `sha256:${hex}`, to, (opts.state ?? 'active') satisfies SampleWindowState, JSON.stringify({ ...inventory(equipmentId, aliases), to }), admin.id],
     );
     return hex;
   }

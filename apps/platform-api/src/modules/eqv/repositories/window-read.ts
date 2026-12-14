@@ -1,7 +1,9 @@
 // Reads of the Sample Window table and the Fleet figures (#1658 Sample Window·Fleet PR). Every statement is scoped to the workspace of the actor.
 // The Fleet reads are grouped statements (one per figure, never one per equipment).
+import type { AliasRuleLevel, SampleWindowState } from '@ap/feature-shared/enums';
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
 
+import { stateLiteral } from '../../../db/schema/check-values.js';
 import type { Tx } from '../../../db/tx.js';
 import { equipment, sampleWindows } from '../../../db/schema/eqv.js';
 import { type Viewer, ref, visibleModelSql } from '../../log-knowledge/index.js';
@@ -81,7 +83,7 @@ export async function latestActiveWindows(db: Tx, workspaceId: string, ids: read
   const rows = await db.execute<{ equipment_id: string; hash: string; from_at: string; to_at: string; inventory: unknown }>(sql`
     select distinct on (equipment_id) equipment_id, hash, from_at, to_at, inventory
       from eqv.sample_window
-     where workspace_id = ${workspaceId} and state = 'active' and equipment_id in (${idList(ids)})
+     where workspace_id = ${workspaceId} and state = ${stateLiteral<SampleWindowState>('active')} and equipment_id in (${idList(ids)})
      order by equipment_id, from_at desc, imported_at desc, hash`);
   return rows.rows.map((r) => ({ equipmentId: r.equipment_id, hash: r.hash, from: r.from_at, to: r.to_at, inventory: r.inventory }));
 }
@@ -122,7 +124,7 @@ export async function mappingAndBaselineDocuments(db: Tx, workspaceId: string, p
 
 /** The scope columns of every alias-rules row of the workspace (no document): which rule files exist. */
 export async function listRuleScopes(db: Tx, workspaceId: string) {
-  const rows = await db.execute<{ level: string; vendor_id: string | null; model_id: string | null; equipment_id: string | null }>(sql`
+  const rows = await db.execute<{ level: AliasRuleLevel; vendor_id: string | null; model_id: string | null; equipment_id: string | null }>(sql`
     select level, vendor_id, model_id, equipment_id from eqv.alias_rules where workspace_id = ${workspaceId}`);
   return rows.rows.map((r) => ({ level: r.level, vendorId: r.vendor_id, modelId: r.model_id, equipmentId: r.equipment_id }));
 }
