@@ -300,6 +300,7 @@ export const EXPLORER_MESSAGES = {
   knowledgeConflictBody: { ko: '다른 변경으로 초안 버전이 달라졌습니다. 아무 위치도 추가하지 않았습니다. 목록을 다시 확인하고 대상을 고르세요.', en: 'The draft version changed due to another update. No locations were added. Reload the list and select a target.' },
   knowledgeSubmitCreate: { ko: '새 초안으로 넘기기', en: 'Hand off to new draft' },
   dirtyCloseTitle: { ko: '작성 중인 내용이 사라집니다. 닫을까요?', en: 'Unsaved changes will be lost. Close anyway?' },
+  knowledgeSaveUnknownClose: { ko: '저장됐는지 확인하지 못했습니다. 초안 목록에서 확인한 뒤 다시 저장하세요', en: 'We could not confirm the save. Check the draft list before saving again.' },
   dirtyCloseMessage: { ko: '닫으면 이 창에서 입력하거나 고른 내용이 사라집니다. 바구니에 담은 근거 위치는 그대로 남습니다.', en: 'Closing discards what you entered or selected here. Evidence locations stay in the basket.' },
   dirtyKeepEditing: { ko: '계속 작성', en: 'Keep editing' },
 } as const satisfies Record<string, Text>;

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Info, PanelRight } from 'lucide-react';
 import { isAnswered, type ApiResponse, type PageResult } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useScopeValidationId, type Lang, type PageProps } from '@ap/kernel';
@@ -43,7 +43,7 @@ function Loading({ onCancel }: { onCancel?: () => void }) {
   return <Panel><div aria-busy="true" className="flex flex-col gap-3"><p role="status" className="text-sm text-text-secondary">{kt('loading')}</p><Skeleton className="h-20" />{onCancel && <Button variant="secondary" size="toolbar" onClick={onCancel}>{t('cancelQuery')}</Button>}</div></Panel>;
 }
 export default function LogExplorer({ params }: PageProps) {
-  const { navigate, linkTo } = usePlatform();
+  const { navigate, linkTo, user, revision, global } = usePlatform();
   const t = useMessages(EXPLORER_MESSAGES);
   const [sampleOpen, setSampleOpen] = useState(false);
   const list = useMenuQuery(investigationsEndpoint, { status: 'open', page: 0, pageSize: 200 });
@@ -52,6 +52,21 @@ export default function LogExplorer({ params }: PageProps) {
   const id = params.investigationId ?? (recentRefusal ? undefined : recent?.data?.rows[0]?.id);
   const valid = id === undefined || isUuid(id);
   const detail = useMenuQuery(investigationDetailEndpoint, { investigationId: id ?? '' }, !!id && valid);
+  const { status: detailStatus, refetch: refetchDetail } = detail;
+  const detailIdentity = JSON.stringify([id, user.id, revision, global.scopeId]);
+  const [refreshAfterCurrent, setRefreshAfterCurrent] = useState<string | null>(null);
+  const needsFollowUp = refreshAfterCurrent === detailIdentity;
+  if (refreshAfterCurrent !== null && !needsFollowUp) setRefreshAfterCurrent(null);
+  useEffect(() => {
+    if (!needsFollowUp || detailStatus !== 'done') return;
+    refetchDetail();
+    setRefreshAfterCurrent(null);
+  }, [detailStatus, needsFollowUp, refetchDetail]);
+  function refreshDetailOnDraftOpen() {
+    // A refresh already underway may have read the basket before the dialog was reopened.
+    if (detailStatus === 'refreshing') setRefreshAfterCurrent(detailIdentity);
+    else refetchDetail();
+  }
   const selected = detail.response;
   const investigation = selected?.outcome === 'ok' ? selected.data : null;
   const create = <Button variant="secondary" size="toolbar" onClick={() => setSampleOpen(true)}>{t('createInvestigation')}</Button>;
@@ -67,7 +82,7 @@ export default function LogExplorer({ params }: PageProps) {
   else if (!recentRefusal) detailState = <StateMessage icon={<Info className="size-4" aria-hidden />} title={id ? t('investigationNotFound') : t('noSavedInvestigations')} body={t('noInvestigationBody')} action={create} />;
   if (!valid) return <PlatformPage><StateMessage icon={<Info className="size-4" aria-hidden />} title={t('invalidInvestigationUrl')} /></PlatformPage>;
   return <>
-    {investigation ? <InvestigationScreen key={investigation.id} investigation={investigation} picker={picker} /> : <PlatformPage layout="fill">
+    {investigation ? <InvestigationScreen key={investigation.id} investigation={investigation} picker={picker} refreshDetail={refreshDetailOnDraftOpen} detailRefreshing={needsFollowUp || detailStatus === 'refreshing'} /> : <PlatformPage layout="fill">
       <div className="flex flex-col gap-3">{picker}{detailState}</div>
     </PlatformPage>}
     <SampleDialog open={sampleOpen} onOpenChange={setSampleOpen} />
@@ -80,7 +95,7 @@ type FrameProps = { children: React.ReactNode };
  * no saved-conditions write, no evidence basket, no add-to-basket; the conditions stay local. `frame` replaces the page frame when a host
  * already owns one.
  */
-export function InvestigationScreen({ investigation, picker, embedded = false, pageKeys = DEFAULT_PAGE_KEYS, frame }: { investigation: Investigation; picker: React.ReactNode; embedded?: boolean; pageKeys?: PageKeys; frame?: (props: FrameProps) => React.ReactNode }) {
+export function InvestigationScreen({ investigation, picker, embedded = false, pageKeys = DEFAULT_PAGE_KEYS, frame, refreshDetail, detailRefreshing }: { investigation: Investigation; picker: React.ReactNode; embedded?: boolean; pageKeys?: PageKeys; frame?: (props: FrameProps) => React.ReactNode; refreshDetail?: () => void; detailRefreshing?: boolean }) {
   const { pageParam, setPage, user, revision, global } = usePlatform();
   const scopeValidation = useScopeValidationId();
   const drawerIdentity = JSON.stringify([investigation.id, user.id, revision, global.scopeId, scopeValidation, investigation.canInvestigate, investigation.handoff?.knowledgeDraft]);
@@ -231,7 +246,7 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
         </>}
       </>}
       {!keys.invalid && !embedded && drawer === 'basket' && <BasketDrawer key={drawerIdentity} onVersion={acceptVersion} onDenied={() => setAccessDenied(true)} investigation={currentInvestigation} onClose={closeDrawer} />}
-      {!keys.invalid && (embedded || drawer !== 'basket') && selection && set && <RecordDrawer onVersion={acceptVersion} embedded={embedded} roundStart={roundStart} key={JSON.stringify([drawerIdentity, selection.fileRef, selection.line])} investigation={currentInvestigation} blocked={accessDenied} onDenied={() => setAccessDenied(true)} set={set} selection={selection} onClose={closeDrawer} />}
+      {!keys.invalid && (embedded || drawer !== 'basket') && selection && set && <RecordDrawer onVersion={acceptVersion} embedded={embedded} roundStart={roundStart} key={JSON.stringify([drawerIdentity, selection.fileRef, selection.line])} investigation={investigation} writeVersion={currentInvestigation.version} refreshDetail={refreshDetail} detailRefreshing={detailRefreshing} blocked={accessDenied} onDenied={() => setAccessDenied(true)} set={set} selection={selection} onClose={closeDrawer} />}
     </div>
   );
   const framed = frame ? frame({ children: inner }) : <PlatformPage layout="fill" description={set ? t(fileCount === 1 ? 'pageDescriptionOne' : 'pageDescription', { count: fileCount }) : undefined} secondaryActions={set && <ExportEntry set={set} summary={summary} />}>{inner}</PlatformPage>;

@@ -215,7 +215,7 @@ export function RoundStartButton({ action, location, focus }: { action: RoundSta
   </div>;
 }
 
-export function RecordDrawer({ investigation, set, selection, blocked, embedded = false, roundStart, onDenied, onClose, onVersion }: { onVersion?: (version: string) => void; blocked: boolean; embedded?: boolean; roundStart?: RoundStartController; onDenied: () => void; investigation: Investigation; set: SampleSet; selection: { fileRef: string; line: number }; onClose: () => void }) {
+export function RecordDrawer({ investigation, set, selection, blocked, embedded = false, roundStart, onDenied, onClose, onVersion, writeVersion = investigation.version, refreshDetail, detailRefreshing }: { writeVersion?: string; refreshDetail?: () => void; detailRefreshing?: boolean; onVersion?: (version: string) => void; blocked: boolean; embedded?: boolean; roundStart?: RoundStartController; onDenied: () => void; investigation: Investigation; set: SampleSet; selection: { fileRef: string; line: number }; onClose: () => void }) {
   const t = useMessages(EXPLORER_MESSAGES);
   const { can } = usePlatform();
   const uid = useId();
@@ -224,7 +224,7 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   const parsedRead = useSourceRead(parsedEndpoint, { sourceOwner: set.sourceOwner, ...location }, !blocked);
   const add = useMenuAction(evidenceAdd);
   const [notice, setNotice] = useState<MessageRef | null>(null);
-  const [lineDraft, setLineDraft] = useState<{ ref: EvidenceRef; held: boolean } | null>(null);
+  const [lineDraftOpen, setLineDraftOpen] = useState(false);
   const writeLineButtonRef = useRef<HTMLButtonElement>(null);
   const windowOutcome = windowRead.cancelled ? null : windowRead.response;
   const parsedOutcome = parsedRead.cancelled ? null : parsedRead.response;
@@ -237,6 +237,7 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   const row = !denied && windowData && sourceReadable(windowData.state) ? windowData.rows.find(r => r.fileRef === selection.fileRef && r.line === selection.line) : null;
   const ref = evidenceFor(set, selection);
   const held = investigation.evidence.find(e => e.ref.fileRef === selection.fileRef && e.ref.line === selection.line);
+  const draftRef = held?.ref ?? ref;
   const full = investigation.evidence.length >= EVIDENCE_REFS_MAX;
   const writable = investigation.canInvestigate && investigation.status === 'open' && !!row && !!ref && !held && !full;
   let writeBlock: ExplorerMessageKey | null = null;
@@ -250,7 +251,7 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   async function addLine(evidence: EvidenceRef) {
     setNotice(null);
     try {
-      const result = await add.run({ id: investigation.id, ref: evidence }, { expectedVersion: investigation.version });
+      const result = await add.run({ id: investigation.id, ref: evidence }, { expectedVersion: writeVersion });
       if (result.outcome === 'ok' && result.version) {
         onVersion?.(result.version);
         setNotice(msg('evidenceAddedNotice'));
@@ -275,7 +276,9 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
   function startDraft() {
     if (writeBlock || !ref || add.pending) return;
     setNotice(null);
-    setLineDraft(held ? { ref: held.ref, held: true } : { ref, held: false });
+    if (lineDraftOpen) return;
+    refreshDetail?.();
+    setLineDraftOpen(true);
   }
   const selectedFile = set.files.find(item => item.fileRef === selection.fileRef);
   const startFocus = selectedFile ? String(selectedFile.order) + ':' + selection.line : undefined;
@@ -285,7 +288,7 @@ export function RecordDrawer({ investigation, set, selection, blocked, embedded 
       {!embedded && <><Button variant="secondary" size="toolbar" disabled={!writable || add.pending} onClick={() => { if (ref) void addLine(ref); }}>{held ? t('evidenceAddedLabel') : t('addEvidenceButton')}</Button>
       <Button ref={writeLineButtonRef} variant="secondary" size="toolbar" disabled={writeBlock !== null || add.pending} aria-describedby={writeBlock ? `${uid}-line-draft` : undefined} onClick={startDraft}>{t('writeLineObservation')}</Button>
       {writeBlock && <p id={`${uid}-line-draft`} className="text-text-secondary">{t(writeBlock)}</p>}
-      {lineDraft && investigation.handoff.knowledgeDraft && can(evidenceHandoff.permission) && <KnowledgeHandoffDialog lineDraft={lineDraft} sourceDenied={denied} onSourceDenied={onDenied} investigation={investigation} onClose={() => setLineDraft(null)} onDone={(message, version) => { if (version) onVersion?.(version); setLineDraft(null); setNotice(message); }} onCloseAutoFocus={focusWriteLineButton} />}
+      {lineDraftOpen && draftRef && investigation.handoff.knowledgeDraft && can(evidenceHandoff.permission) && <KnowledgeHandoffDialog lineDraft={{ ref: draftRef, held: held !== undefined }} detailRefreshing={detailRefreshing} sourceDenied={denied || held?.state.code === 'no_access'} onSourceDenied={onDenied} investigation={investigation} onClose={() => setLineDraftOpen(false)} onDone={(message, version) => { if (version) onVersion?.(version); setLineDraftOpen(false); setNotice(message); }} onCloseAutoFocus={focusWriteLineButton} />}
       {!investigation.canInvestigate && <p>{t('roundInvestigationPermission')}</p>}<p role="status">{notice ? t(notice.key, notice.params) : ''}</p></>}
     </section>
     {windowRead.loading || parsedRead.loading ? <div aria-busy="true"><Skeleton className="h-16" /><p>{t('loadingSource')}</p></div> : null}

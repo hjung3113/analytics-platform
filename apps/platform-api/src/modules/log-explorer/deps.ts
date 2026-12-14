@@ -32,7 +32,7 @@ export interface LogExplorerDeps {
  * default refuses every owner (fail closed) until the owner-scoped grant model is decided (in-house ACL follow-up #1705; explicit secret allowlist #1817).
  */
 export interface SourceOwnerAccess {
-  allows(actor: { actor_id: string; workspace_id: string }, sourceOwner: string): Promise<boolean>;
+  allows(actor: { actor_id: string; workspace_id: string }, sourceOwner: string, options?: { tx: Tx }): Promise<boolean>;
 }
 
 export const denyAllSourceOwners: SourceOwnerAccess = { allows: async () => false };

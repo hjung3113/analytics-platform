@@ -141,6 +141,7 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
    */
   async function judgeFinalAuthority(
     declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor, input: Record<string, unknown>,
+    beforeCommit?: (freshActor: PlatformActor, tx: Tx) => Promise<void>,
   ) {
     const judge = declaration.authorizeAtCommit ?? declaration.authorize;
     await judgePreCommitAuthority({
@@ -148,7 +149,11 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
       actor,
       tokenIsActive,
       currentActor,
-      authorize: (fresh, handle) => judge.call(declaration, fresh, handle, input),
+      authorize: async (fresh, handle) => {
+        if (!(await judge.call(declaration, fresh, handle, input))) return false;
+        await beforeCommit?.(fresh, handle);
+        return true;
+      },
       onDenied: () => new MenuActionForbiddenError(),
     });
   }
@@ -277,11 +282,13 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         // the object the write collided with.
         await tx.execute(sql.raw(`SAVEPOINT ${WRITE_SAVEPOINT}`));
         let result: ActionAnswer;
+        let beforeCommit: Parameters<typeof judgeFinalAuthority>[4];
         try {
           const written = await declaration.handle(tx, actor, input, actionContext);
           if (spec.concurrency === 'version' && typeof written.version !== 'string') {
             throw new Error(`action ${spec.id}: a versioned write must return the new version`);
           }
+          beforeCommit = written.beforeCommit;
           const data: unknown = JSON.parse(JSON.stringify(written.data ?? null));
           result = answer(correlationId, 'ok', { data, version: written.version });
           // Never answer `ok` for a write that cannot replay: roll back the dispatcher's transaction.
@@ -299,7 +306,7 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         }
         // Last statement before COMMIT: nothing the write waited on can come after this judgment. The savepoint is left
         // open (COMMIT releases it), so the success path pays one extra statement only.
-        await judgeFinalAuthority(declaration, tx, actor, input);
+        await judgeFinalAuthority(declaration, tx, actor, input, beforeCommit);
         return result;
       });
     } catch (error) {

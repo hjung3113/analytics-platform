@@ -54,9 +54,20 @@ function summaries(params: { status?: 'open' | 'archived'; page: number; pageSiz
 const detailOf = (id: string, actor: string) => { const row = owned(id, actor); return row ? structuredClone(row) : null; };
 const modeOf = (owner: string): SourceAnswer => ({ state: owner === 'synthetic-revoked' ? 'permission_denied' : owner === 'synthetic-absent' ? 'source_absent' : owner === 'synthetic-partial' ? 'partial' : owner === 'synthetic-truncated' ? 'truncated' : owner === 'synthetic-unsupported' ? 'unsupported' : owner.startsWith('synthetic-') ? 'ok' : 'source_absent', reason: null, synthetic: owner.startsWith('synthetic-'), label: owner.startsWith('synthetic-') ? '합성' : null });
 const readable = (answer: SourceAnswer) => ['ok', 'partial', 'truncated'].includes(answer.state);
+const LINES_PER_FILE = 1250;
+function resolveWindow(sourceOwner: string, location: { fileRef: string; line: number; before?: number; after?: number }) {
+  const answer = modeOf(sourceOwner);
+  const known = files.find(file => file.fileRef === location.fileRef);
+  const file = known ?? { fileRef: location.fileRef, order: 1, sha256: '' };
+  const set = { sourceOwner, files: known ? files : [file] };
+  const firstLine = Math.max(1, location.line - (location.before ?? 0));
+  const lastLine = Math.min(LINES_PER_FILE, location.line + (location.after ?? 0));
+  const lineCount = readable(answer) ? Math.max(0, lastLine - firstLine + 1) : 0;
+  return { answer, set, start: (file.order - 1) * LINES_PER_FILE + firstLine - 1, lineCount };
+}
 function rowAt(set: SampleSet, index: number): SourceRow {
-  const file = [...set.files].sort((a, b) => a.order - b.order)[Math.floor(index / 1250)]!;
-  const line = index % 1250 + 1;
+  const file = [...set.files].sort((a, b) => a.order - b.order)[Math.floor(index / LINES_PER_FILE)]!;
+  const line = index % LINES_PER_FILE + 1;
   const truncated = set.sourceOwner === 'synthetic-truncated';
   return { fileRef: file.fileRef, fileOrder: file.order, line, timestamp: `2026-11-08T09:${String(Math.floor(line / 60) % 60).padStart(2, '0')}:${String(line % 60).padStart(2, '0')}`, text: `${line} Module ${line % 2 + 1} ${line % 2 ? 'Start' : 'End'} Job-${line % 3 + 1}${line === 1 ? ' payload="<script>synthetic</script>"' : ''}${truncated ? ' · '.repeat(2600) : ''}`.slice(0, 8000), truncated, timeReversal: line === 127, synthetic: true };
 }
@@ -90,23 +101,25 @@ export const logAnalysisMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(investigationDetailEndpoint, { mart: false, handle: ({ params, actor }) => detailOf(params.investigationId, actor), isEmpty: data => data === null, probeSample: ({ params }) => detailOf(params.investigationId, SEED_ACTOR) }),
   defineMockEndpoint(handoffCheckEndpoint, { mart: false, handle: ({ params, actor }) => {
     const row = owned(params.investigationId, actor); if (!row) return null;
-    if (row.sampleSet?.sourceOwner === 'synthetic-revoked') return { state: 'source_forbidden', refs: [] };
-    if (!row.sampleSet || !['synthetic-ok', 'synthetic-absent'].includes(row.sampleSet.sourceOwner)) return { state: 'source_unavailable', refs: [] };
+    if (!row.sampleSet) return { state: 'source_unavailable', refs: [] };
+    const sample = row.sampleSet;
+    const source = modeOf(sample.sourceOwner);
+    if (source.state === 'permission_denied') return { state: 'source_forbidden', refs: [] };
+    if (!source.synthetic || source.state === 'unsupported') return { state: 'source_unavailable', refs: [] };
     const selected = params.ref;
     const evidence = selected ? row.evidence.filter(({ ref }) => ref.fileRef === selected.fileRef && ref.line === selected.line) : row.evidence;
     if (selected && evidence.length === 0) {
       const sampleFile = row.canInvestigate && row.status === 'open' && row.evidence.length < EVIDENCE_REFS_MAX
-        ? row.sampleSet.files.find(file => file.fileRef === selected.fileRef)
+        ? sample.files.find(file => file.fileRef === selected.fileRef)
         : undefined;
       if (!sampleFile) return { state: 'ok', refs: [] };
-      const missing = row.sampleSet.sourceOwner === 'synthetic-absent' || selected.line > 1250 || !files.some(file => file.fileRef === selected.fileRef);
+      const missing = resolveWindow(sample.sourceOwner, selected).lineCount === 0;
       return { state: 'ok', refs: [{ fileRef: selected.fileRef, line: selected.line, status: missing ? 'unresolved' as const : 'ok' as const }] };
     }
     const refs = evidence.map(({ ref }) => {
       const location = { fileRef: ref.fileRef, line: ref.line };
-      const missing = row.sampleSet?.sourceOwner === 'synthetic-absent' || ref.line > 1250 || !files.some(file => file.fileRef === ref.fileRef);
-      if (missing) return { ...location, status: 'unresolved' as const };
-      const file = row.sampleSet?.files.find(file => file.fileRef === ref.fileRef);
+      const file = sample.files.find(file => file.fileRef === ref.fileRef);
+      if (resolveWindow(sample.sourceOwner, location).lineCount === 0) return { ...location, status: 'unresolved' as const };
       const status = file?.sha256 === ref.fileSha256 ? 'ok' as const : 'hash_mismatch' as const;
       return { ...location, status };
     });
@@ -122,7 +135,10 @@ export const logAnalysisMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(handoffModelsEndpoint, { mart: false, handle: ({ params }) => { const rows = models.filter(row => !params.q || `${row.code} ${row.name}`.toLocaleLowerCase().includes(params.q.toLocaleLowerCase())); return { rows: rows.slice(params.page * params.pageSize, (params.page + 1) * params.pageSize), total: rows.length }; } }),
   defineMockEndpoint(handoffSoftwareEndpoint, { mart: false, handle: ({ params }) => params.modelId === MODEL_ID ? software : [] }),
   defineMockEndpoint(recordsEndpoint, { mart: false, validate: pagedValidate, handle: ({ params, actor }) => records(params, actor) }),
-  defineMockEndpoint(windowEndpoint, { mart: false, handle: ({ params }) => { const answer = modeOf(params.sourceOwner); const known = files.find(f => f.fileRef === params.fileRef); const file = known ?? { fileRef: params.fileRef, order: 1, sha256: '' }; const set = { sourceOwner: params.sourceOwner, files: known ? files : [file] }; return { ...answer, rows: readable(answer) ? Array.from({ length: Math.min(1250, params.line + params.after) - Math.max(1, params.line - params.before) + 1 }, (_, i) => rowAt(set, (file.order - 1) * 1250 + Math.max(1, params.line - params.before) - 1 + i)) : [], truncated: answer.state === 'truncated' }; } }),
+  defineMockEndpoint(windowEndpoint, { mart: false, handle: ({ params }) => {
+    const { answer, set, start, lineCount } = resolveWindow(params.sourceOwner, params);
+    return { ...answer, rows: Array.from({ length: lineCount }, (_, i) => rowAt(set, start + i)), truncated: answer.state === 'truncated' };
+  } }),
   defineMockEndpoint(parsedEndpoint, { mart: false, handle: ({ params }) => { const answer = modeOf(params.sourceOwner); return { ...answer, extractedFields: readable(answer) ? { Module: `Module ${params.line % 2 + 1}`, Event: params.line % 2 ? 'Start' : 'End', 'Context 키': `Job-${params.line % 3 + 1}`, EquipmentId: `EQSYNTH (${MODEL_CODE})` } : null, parserIn: readable(answer) ? `${params.fileRef}:${params.line} · 합성 Parser` : null, parserOut: readable(answer) ? JSON.stringify({ module: `Module ${params.line % 2 + 1}`, event: params.line % 2 ? 'Start' : 'End' }) : null, truncated: answer.state === 'truncated' }; } }),
   defineMockEndpoint(periodsEndpoint, { mart: false, validate: pagedValidate, handle: ({ params }) => { const answer = modeOf(params.sampleSet.sourceOwner); return { ...answer, rows: readable(answer) ? params.sampleSet.files.flatMap(file => Array.from({ length: 8 }, (_, i) => ({ fileRef: file.fileRef, startLine: i * 150 + 1, endLine: i === 7 ? null : (i + 1) * 150, state: i === 0 || i === 7 ? 'incomplete' : 'period', incomplete: i === 0 || i === 7, synthetic: true }))).slice(0, params.limit) : [], nextCursor: null }; } }),
 ];
@@ -157,10 +173,14 @@ export const logAnalysisActionsMock: readonly AnyMockAction[] = [
         if (row.evidence.some(e => e.ref.fileRef === input.add!.fileRef && e.ref.line === input.add!.line)) return invalid('duplicate', ['add']);
         if (row.evidence.length >= EVIDENCE_REFS_MAX) return invalid('too_many', ['add']);
       }
-      if (row.sampleSet?.sourceOwner === 'synthetic-revoked') return invalid('source_forbidden', ['refs']);
+      const sample = row.sampleSet;
+      if (!sample) return invalid('source_unavailable', ['refs']);
+      const source = modeOf(sample.sourceOwner);
+      if (source.state === 'permission_denied') return invalid('source_forbidden', ['refs']);
+      if (!source.synthetic || source.state === 'unsupported') return invalid('source_unavailable', ['refs']);
       for (const [i, ref] of input.refs.entries()) {
         if (!input.add && !row.evidence.some(e => pointerKey(e.ref) === pointerKey(ref))) return invalid('not_in_investigation', ['refs', String(i)]);
-        if (row.sampleSet?.sourceOwner === 'synthetic-absent' || ref.line > 1250 || !files.some(f => f.fileRef === ref.fileRef)) return invalid('unresolved', ['refs', String(i)]);
+        if (resolveWindow(sample.sourceOwner, ref).lineCount === 0) return invalid('unresolved', ['refs', String(i)]);
       }
       if (target.mode === 'create') {
         if (target.title.includes('[conflict]')) return invalid('conflict', ['expectedVersion']);

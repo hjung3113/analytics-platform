@@ -267,6 +267,27 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     assertNoHangulInTextOrAccessibleNames();
   });
 
+  it('shows the English draft-list guidance when closing after an unknown save (C8)', async () => {
+    mountEn();
+    fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 details' }));
+    const action = await screen.findByRole('button', { name: 'Write an observation about this line' }) as HTMLButtonElement;
+    await waitFor(() => expect(action.disabled).toBe(false));
+    fireEvent.click(action);
+    const dialog = await screen.findByRole('dialog', { name: 'Hand off to knowledge draft' });
+    fireEvent.click(within(dialog).getByRole('combobox', { name: /Owner/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /MX-100/ }));
+    fireEvent.change(within(dialog).getByLabelText(/^Title/), { target: { value: 'Draft title' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Observation/), { target: { value: 'Observed delay' } });
+    const submit = within(dialog).getByRole('button', { name: 'Hand off to new draft' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    write.mockResolvedValueOnce({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'save-unknown' });
+    fireEvent.click(submit);
+    await within(dialog).findByRole('button', { name: 'Retry the same request' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(within(confirm).getByText('We could not confirm the save. Check the draft list before saving again.')).toBeTruthy();
+  });
+
   it.each(['fresh', 'held'] as const)('shows the English basket-on-save note for a fresh line only and uses the standard dirty-close message (%s) (#4038 b)', async kind => {
     if (kind === 'held') {
       investigation = {

@@ -5,11 +5,13 @@ import cookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { dbOnClient } from '../../../db/client.js';
 import { currentAuthContext } from '../../../lib/auth-context.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { installAuthStore, installTokenGate } from '../../api-tokens/gate.js';
 import type { ApiTokenService } from '../../api-tokens/service.js';
 import type { SessionService } from '../../auth/session-service.js';
+import { knowledgeLookup } from '../../log-knowledge/index.js';
 import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
 import { menuQueryDispatchRoutes } from '../../menu-dispatch/routes.js';
 import type { CheckService } from '../../permissions/check-service.js';
@@ -63,6 +65,7 @@ function gate(): Gate {
 type HarnessOptions = {
   origin: 'standalone' | 'round';
   deferSource?: boolean;
+  realLookup?: boolean;
 };
 
 let activeApp: FastifyInstance | undefined;
@@ -118,7 +121,16 @@ async function buildHarness(options: HarnessOptions) {
     ) as unknown as NonNullable<Awaited<ReturnType<typeof getOwned>>>;
   });
 
+  const modelStatements: { sql: string; params: unknown[] }[] = [];
+  const catalogDb = dbOnClient({
+    query: async ({ text }: { text: string }, params: unknown[]) => {
+      modelStatements.push({ sql: text, params });
+      if (text.includes('count(')) return { rows: [[0]] };
+      return { rows: [[MODEL.id, MODEL.code, MODEL.name, true, MODEL.vendorName]] };
+    },
+  } as unknown as Parameters<typeof dbOnClient>[0]);
   const db = {
+    select: catalogDb.select.bind(catalogDb),
     transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>, _config?: unknown) => {
       notePort('db.transaction');
       return fn(db);
@@ -145,6 +157,10 @@ async function buildHarness(options: HarnessOptions) {
     const snapshot = state.modelVisible ? [{ ...MODEL, active: state.modelActive }] : [];
     return { rows: snapshot, total: snapshot.length };
   });
+
+  const getActiveModelChoice = vi.fn(async () => state.modelVisible && state.modelActive
+    ? { id: MODEL.id, code: MODEL.code, name: MODEL.name }
+    : null);
 
   const getModel = vi.fn(async (_tx: unknown, _ws: string, id: string) => {
     notePort('knowledgeLookup.getModel');
@@ -212,7 +228,7 @@ async function buildHarness(options: HarnessOptions) {
     handoff: {
       roundIntake: { canAttach: async () => true, attach: vi.fn() },
       draftIntake: { canIntake, listOwnOpen: vi.fn(), intake: vi.fn() },
-      knowledgeLookup: { listModels, getModel, getVendor: vi.fn(), getSoftware: vi.fn(), getEffectiveSpecPin: vi.fn(), listSoftware: vi.fn(), listEffectiveRequirements: vi.fn() },
+      knowledgeLookup: options.realLookup ? knowledgeLookup : { listModels, getActiveModelChoice, getModel },
       sourceReadPort,
       sourceOwnerAccess,
       tokenIsActive,
@@ -312,7 +328,9 @@ async function buildHarness(options: HarnessOptions) {
     db,
     sendCheck,
     sendRoundModel,
+    modelStatements,
     listModels,
+    getActiveModelChoice,
     getModel,
     canIntake,
     getRoundSourceBinding,
@@ -521,7 +539,18 @@ describe('handoffCheck final delivery decision over HTTP (#4038 C1)', () => {
 });
 
 describe('handoffRoundModel short authorized read over HTTP (#4038 C1)', () => {
-  it.each(['cookie', 'token'] as const)('(%s): returns the verified Round model via listModels without reading Source or getModel', async (auth) => {
+  it('returns the exact visible active choice with one catalog statement', async () => {
+    const h = await buildHarness({ origin: 'round', realLookup: true });
+    const res = await h.sendRoundModel('cookie');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ outcome: 'ok', data: { roundModel: { id: MODEL.id, code: MODEL.code, name: MODEL.name } } });
+    expect(h.modelStatements).toHaveLength(1);
+    expect(h.modelStatements[0]?.sql).toMatch(/object_access_rule/);
+    expect(h.modelStatements[0]?.sql).toMatch(/"active" = /);
+    expect(h.modelStatements[0]?.params).toContain(MODEL_ID);
+  });
+
+  it.each(['cookie', 'token'] as const)('(%s): returns the verified Round model without reading Source or the model list', async (auth) => {
     const h = await buildHarness({ origin: 'round' });
     const res = await h.sendRoundModel(auth);
     expect(res.statusCode).toBe(200);
@@ -529,7 +558,8 @@ describe('handoffRoundModel short authorized read over HTTP (#4038 C1)', () => {
       outcome: 'ok',
       data: { roundModel: { id: MODEL.id, code: MODEL.code, name: MODEL.name } },
     });
-    expect(h.listModels).toHaveBeenCalledTimes(1);
+    expect(h.getActiveModelChoice).toHaveBeenCalledTimes(1);
+    expect(h.listModels).not.toHaveBeenCalled();
     expect(h.getModel).not.toHaveBeenCalled();
     expect(h.sourceReadPort.getWindow).not.toHaveBeenCalled();
   });

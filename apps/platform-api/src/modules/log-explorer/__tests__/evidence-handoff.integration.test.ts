@@ -972,6 +972,64 @@ describe.skipIf(!runIntegration)('log explorer evidence handoff (#1474 X-h)', ()
   });
 
   describe('atomic add on knowledge draft create (#4038 b)', () => {
+    it.each([
+      ['origin Round during Source resolution', ['roundId:not_found']],
+      ['Source owner during draft intake', ['refs:source_forbidden']],
+    ] as const)('uses current access at settlement for %s and rolls back the save', async (change, errors) => {
+      const roundId = await makeRound();
+      const created = await act('investigationCreate', { title: TAG, origin: 'round', roundId });
+      expect(created.outcome).toBe('ok');
+      const { id, version } = created.data as { id: string; version: string };
+      const receiverCode = `${TAG}-${randomUUID().slice(0, 6)}`;
+      const receiver = (await sql(
+        `insert into knowledge.equipment_model (workspace_id, created_by, updated_by, name, code, code_key, vendor_id, active)
+         select workspace_id, created_by, updated_by, $2, $2, $3, vendor_id, true from knowledge.equipment_model where id = $1 returning id`,
+        [modelId, receiverCode, toCodeKey(receiverCode)],
+      )).rows[0].id as string;
+      const ref = REF(2);
+      const key = randomUUID();
+      const input = { id, refs: [ref], add: ref, target: toNewDraft({ owner: { modelId: receiver } }) };
+      const before = await inv(id);
+      const draftTotal = await draftCount();
+      const audits = () => sql('select id from core.audit_log where actor_id = $1 order by id', [holder.id]).then(r => r.rows);
+      const priorAudits = await audits();
+      try {
+        let answer: Answer;
+        if (change === 'origin Round during Source resolution') {
+          const port = createSyntheticScenario('typical').port;
+          const changed = await buildServer({ config: loadConfig(), dbHandle, logExplorer: {
+            sourceOwnerAccess: access,
+            sourceReadPort: { ...port, getWindow: async (...args) => {
+              await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+              return port.getWindow(...args);
+            } },
+          } });
+          try {
+            await changed.ready();
+            answer = await act('evidenceHandoff', input, { expectedVersion: version, key, server: changed });
+          } finally {
+            await changed.close();
+          }
+        } else {
+          answer = await afterLockWait(
+            migrate.pool,
+            ['select 1 from knowledge.equipment_model where id = $1 for update', [receiver]],
+            () => act('evidenceHandoff', input, { expectedVersion: version, key }),
+            async () => { aclActors.delete(holder.id); },
+          );
+        }
+        expect(answer.outcome, JSON.stringify(answer)).toBe('invalid');
+        expect(fe(answer)).toEqual(errors);
+        expect(await inv(id)).toEqual(before);
+        expect(await draftCount()).toBe(draftTotal);
+        expect(await audits()).toEqual(priorAudits);
+        expect((await sql('select 1 from core.idempotency_keys where actor_id = $1 and key = $2', [holder.id, key])).rows).toEqual([]);
+      } finally {
+        aclActors.add(holder.id);
+        await sql("update knowledge.equipment_model set access_mode = 'internal' where id = $1", [modelId]);
+      }
+    });
+
     it('adds the line and creates the draft in one transaction, bumps version, writes both audits and replays once', async () => {
       const s = await seed([]);
       const line = REF(15);
@@ -983,10 +1041,11 @@ describe.skipIf(!runIntegration)('log explorer evidence handoff (#1474 X-h)', ()
       const row = await inv(s.id);
       expect(String(row.row_version)).toBe(first.version);
       expect(row.evidence).toEqual([line]);
-      expect((await allAudit(s.id)).map((a) => a.event_type)).toEqual([
-        'explorer.investigation.created',
+      // The two save events share one transaction timestamp, so their relative order is not defined.
+      expect((await allAudit(s.id)).map((a) => a.event_type).sort()).toEqual([
         'explorer.evidence.added',
         'explorer.evidence_handed_off',
+        'explorer.investigation.created',
       ]);
       const replay = await act('evidenceHandoff', input, { expectedVersion: s.version, key });
       expect(replay).toMatchObject({ outcome: 'ok', replayed: true, version: first.version, data: first.data });

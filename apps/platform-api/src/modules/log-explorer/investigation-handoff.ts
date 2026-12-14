@@ -222,7 +222,20 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
         detail,
       });
       // When `add` is absent the investigation row is unchanged and the current version is returned; with `add` the bumped version is returned.
-      return { data, version };
+      if (!request.add) return { data, version };
+      return {
+        data,
+        version,
+        async beforeCommit(freshActor, tx) {
+          if (row.origin === 'round') {
+            const currentSample = await sampleSetOf(tx, row, freshActor);
+            if (currentSample.sourceOwner !== sample.sourceOwner) throw invalid({ path: ['refs'], code: 'source_unavailable' });
+          }
+          if (!(await handoff.sourceOwnerAccess.allows(freshActor, sample.sourceOwner, { tx }))) {
+            throw invalid({ path: ['refs'], code: 'source_forbidden' });
+          }
+        },
+      };
     },
   };
 }

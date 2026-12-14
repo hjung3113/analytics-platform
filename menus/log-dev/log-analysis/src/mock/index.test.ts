@@ -1,4 +1,5 @@
-import { emptyGlobal } from '@ap/contracts';
+import { emptyGlobal, groupId, KERNEL_PERMISSIONS, menuPermission, type MenuMeta } from '@ap/contracts';
+import { createMockAdapter, setRole } from '@ap/mock-server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { logAnalysisMock, logAnalysisActionsMock, resetExplorer, ROUND_ID, ROUND_INVESTIGATION, setExplorerMockRoundHandoff } from './index';
 import { recordsEndpoint, investigationDetailEndpoint, evidenceAdd, evidenceHandoff, periodsEndpoint, windowEndpoint } from '../endpoints';
@@ -84,6 +85,31 @@ describe('knowledge handoff mock (#1474c)', () => {
     expect(endpoint('logExplorer.handoffRoundModel').handle({ ...input({ investigationId: ROUND_INVESTIGATION }), actor: 'viewer' })).toEqual({ roundModel: null });
     expect(call('handoffCheck', { investigationId: ROUND_INVESTIGATION })).not.toHaveProperty('roundModel');
     expect(call('handoffCheck', { investigationId: id })).not.toHaveProperty('roundModel');
+  });
+  it.each(['check', 'save'] as const)('uses a readable custom synthetic file in the adapter %s', async phase => {
+    const menu = { id: 'log-explorer', group: groupId('logAnalysis'), permission: 'platform:view', requiresScope: false } as MenuMeta;
+    const adapter = createMockAdapter({
+      endpoints: logAnalysisMock, actions: logAnalysisActionsMock, registry: { menus: [menu] },
+      permissions: [...KERNEL_PERMISSIONS, menuPermission('explorer:investigate'), menuPermission('explorer:handoff')], latency: 0,
+    });
+    setRole('engineer');
+    const sourceOwner = 'synthetic-ok';
+    const ref = { fileRef: 'custom.log', line: 1, fileSha256: 'a'.repeat(64) };
+    const act = (name: string, input: Record<string, unknown>, expectedVersion?: string) =>
+      adapter.menuAction({ action: `logExplorer.${name}`, context: {}, input, idempotencyKey: crypto.randomUUID(), expectedVersion });
+    const query = (name: string, params: Record<string, unknown>) =>
+      adapter.menuQuery({ endpoint: `logExplorer.${name}`, context: {}, params });
+    const created = await act('investigationCreate', { title: 'Custom sample', origin: 'standalone', sampleSet: { sourceOwner, files: [{ fileRef: ref.fileRef, sha256: ref.fileSha256, order: 1 }] } });
+    expect(created.outcome).toBe('ok');
+    const { id } = created.data as { id: string };
+    const location = { fileRef: ref.fileRef, line: ref.line };
+    expect(await query('window', { sourceOwner, ...location, before: 0, after: 0 })).toMatchObject({ outcome: 'ok', data: { rows: [expect.objectContaining(location)] } });
+    if (phase === 'check') {
+      expect(await query('handoffCheck', { investigationId: id, ref: location })).toMatchObject({ outcome: 'ok', data: { refs: [{ ...location, status: 'ok' }] } });
+    } else {
+      const target = { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: '14740000-0000-4000-8000-000000000010' }, title: 'Custom sample draft', observation: 'Observation' };
+      expect(await act('evidenceHandoff', { id, refs: [ref], add: ref, target }, '1')).toMatchObject({ outcome: 'ok', version: '2', data: { handedOff: 1 } });
+    }
   });
   it('checks a seeded mismatch and unresolved ref without source bodies', () => {
     const check = call('handoffCheck', { investigationId: id });

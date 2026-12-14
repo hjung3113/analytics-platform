@@ -1647,10 +1647,91 @@ describe('first-use investigation drafts (#4038)', () => {
     expect(cancel.disabled).toBe(false);
     fireEvent.click(cancel);
     const confirm = await screen.findByRole('alertdialog', { name: '작성 중인 내용이 사라집니다. 닫을까요?' });
-    expect(within(confirm).getByText('닫으면 이 창에서 입력하거나 고른 내용이 사라집니다. 바구니에 담은 근거 위치는 그대로 남습니다.')).toBeTruthy();
+    expect(within(confirm).getByText('저장됐는지 확인하지 못했습니다. 초안 목록에서 확인한 뒤 다시 저장하세요')).toBeTruthy();
     fireEvent.click(within(confirm).getByRole('button', { name: '닫기' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull());
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries the original fresh-line save after the basket advances (C8, C11)', async () => {
+    const { dialog } = await openLineDraft();
+    await chooseAlternative(dialog);
+    fireEvent.change(within(dialog).getByLabelText(/제목/), { target: { value: '합성 제목' } });
+    fireEvent.change(within(dialog).getByLabelText(/관찰 사실/), { target: { value: '합성 관찰' } });
+    const submit = within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    write.mockImplementationOnce(async () => {
+      investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+      return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'save-unknown' };
+    });
+    fireEvent.click(submit);
+    const retry = await within(dialog).findByRole('button', { name: '같은 요청 다시 시도' });
+    await waitFor(() => expect(screen.getByRole('button', { name: '근거 위치 바구니 · 1', hidden: true })).toBeTruthy());
+    write.mockResolvedValueOnce({ outcome: 'ok', data: { targetKind: 'knowledgeDraft', targetId: 'same-draft', handedOff: 1, draftVersion: '1' }, version: '2', fieldErrors: [], replayed: true, correlationId: 'save-replayed' });
+    fireEvent.click(retry);
+    await screen.findByText('새 초안에 1개 넘김');
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1]?.[0]).toEqual(write.mock.calls[0]?.[0]);
+  });
+
+  it.each(['before', 'after'] as const)('refetches on reopen when the pre-commit refresh finishes %s reopening (C8)', async refreshFinishes => {
+    const { action, dialog } = await openLineDraft();
+    await chooseAlternative(dialog);
+    fireEvent.change(within(dialog).getByLabelText(/제목/), { target: { value: '합성 제목' } });
+    fireEvent.change(within(dialog).getByLabelText(/관찰 사실/), { target: { value: '합성 관찰' } });
+    write.mockResolvedValueOnce({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'save-unknown' });
+    const previousRead = read.getMockImplementation()!;
+    let releaseRefresh: (() => void) | undefined;
+    read.mockImplementation(async (request, signal) => {
+      if (request.endpoint !== 'logExplorer.investigationDetail' || releaseRefresh) return previousRead(request, signal);
+      const preCommit = await previousRead(request, signal);
+      return new Promise(resolve => { releaseRefresh = () => resolve(preCommit); });
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }));
+    await within(dialog).findByRole('button', { name: '같은 요청 다시 시도' });
+    await waitFor(() => expect(releaseRefresh).toBeDefined());
+    fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '근거 위치 바구니 · 0' })).toBeTruthy());
+    if (refreshFinishes === 'before') await act(async () => releaseRefresh!());
+
+    investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+    fireEvent.click(action);
+    const reopened = await draft();
+    if (refreshFinishes === 'after') await act(async () => releaseRefresh!());
+    await waitFor(() => expect(screen.getByRole('button', { name: '근거 위치 바구니 · 1', hidden: true })).toBeTruthy());
+    expect(within(reopened).queryByText('저장하면 이 줄도 근거 위치 바구니에 담깁니다.')).toBeNull();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks a new basket snapshot while keeping the in-progress text (C11)', async () => {
+    function RefreshDetail() {
+      const detail = useMenuQuery(investigationDetailEndpoint, { investigationId: id });
+      return <button onClick={detail.refetch}>조사 갱신</button>;
+    }
+    const { dialog } = await openLineDraft(<><LogExplorer params={{}} /><RefreshDetail /></>);
+    await chooseAlternative(dialog);
+    const title = within(dialog).getByLabelText(/제목/);
+    const observation = within(dialog).getByLabelText(/관찰 사실/);
+    fireEvent.change(title, { target: { value: '합성 제목' } });
+    fireEvent.change(observation, { target: { value: '합성 관찰' } });
+    const submit = within(dialog).getByRole('button', { name: '새 초안으로 넘기기' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+
+    let releaseCheck: ((value: ReturnType<typeof checkAnswer>) => void) | undefined;
+    answer = () => new Promise(resolve => { releaseCheck = resolve; });
+    investigation = { ...investigation, version: '2', evidence: [entry(line)] };
+    fireEvent.click(screen.getByText('조사 갱신'));
+    await waitFor(() => expect(releaseCheck).toBeDefined());
+    expect(submit.disabled).toBe(true);
+    expect(observation).toHaveProperty('value', '합성 관찰');
+    expect(title).toHaveProperty('value', '합성 제목');
+    await act(async () => releaseCheck!(checkAnswer(line)));
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(write.mock.calls[0]?.[0]).toMatchObject({ expectedVersion: '2', input: { refs: [line], target: { title: '합성 제목', observation: '합성 관찰' } } });
+    expect(write.mock.calls[0]?.[0].input).not.toHaveProperty('add');
   });
 
   it('uses the shared evidence capacity for basket counter and full-basket direct action block (C5)', async () => {

@@ -75,6 +75,8 @@ export interface KnowledgeLookup {
    * Like `getModel`, hidden models are excluded before paging and counting (#1504).
    */
   listModels(tx: Tx, workspaceId: string, query: { q: string | null; page: number; pageSize: number; modelId?: string }, viewerActorId: string): Promise<{ rows: KnowledgeModelOption[]; total: number }>;
+  /** Exact model choice for a preselection, projected with visibility and active status in one statement. */
+  getActiveModelChoice(tx: Tx, workspaceId: string, modelId: string, viewerActorId: string): Promise<Pick<KnowledgeModelOption, 'id' | 'code' | 'name'> | null>;
   /** Software versions of one model in release order; empty for an unknown model. */
   listSoftware(tx: Tx, workspaceId: string, modelId: string, viewerActorId: string): Promise<KnowledgeSoftwareOption[]>;
   /**
@@ -121,6 +123,14 @@ export const knowledgeLookup: KnowledgeLookup = {
       .offset(page * pageSize);
     const [total] = await tx.select({ n: sql<number>`count(*)::int` }).from(t).where(where);
     return { rows, total: total?.n ?? 0 };
+  },
+  async getActiveModelChoice(tx, workspaceId, modelId, viewerActorId) {
+    const t = equipmentModels;
+    const [choice] = await tx
+      .select({ id: t.id, code: t.code, name: t.name })
+      .from(t)
+      .where(and(eq(t.workspaceId, workspaceId), eq(t.id, modelId), eq(t.active, true), visibleModelSql({ workspaceId, actorId: viewerActorId }, ref(t.id))));
+    return choice ?? null;
   },
   async listSoftware(tx, workspaceId, modelId, viewerActorId) {
     const s = softwareVersions;

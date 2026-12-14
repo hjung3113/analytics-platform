@@ -35,7 +35,7 @@ describe('handoffRoundModel projection (#4038 C1)', () => {
     'no intake permission',
     'standalone',
     'unknown investigation',
-  ] as const)('handles %s without exposing unpickable values and uses listModels only', async state => {
+  ] as const)('handles %s without exposing unpickable values and uses the exact model choice lookup', async state => {
     vi.mocked(getOwned).mockResolvedValue(
       state === 'unknown investigation'
         ? null
@@ -48,10 +48,10 @@ describe('handoffRoundModel projection (#4038 C1)', () => {
         ? null
         : { sampleSet, ownerModelId: state === 'no owner model' ? null : model.id },
     );
-    const listModels = vi.fn(async () => ({
-      rows: state === 'hidden model' ? [] : [{ ...model, active: state !== 'inactive' }],
-      total: state === 'hidden model' ? 0 : 1,
-    }));
+    const getActiveModelChoice = vi.fn(async () => state === 'hidden model' || state === 'inactive'
+      ? null
+      : { id: model.id, code: model.code, name: model.name });
+    const listModels = vi.fn();
     const getModel = vi.fn();
     const db = fakeDb();
     const deps = {
@@ -62,7 +62,7 @@ describe('handoffRoundModel projection (#4038 C1)', () => {
         sourceOwnerAccess: { allows: async () => true },
         currentActor: async (_tx: unknown, who: unknown) => who,
         draftIntake: { canIntake: async () => state !== 'no intake permission' },
-        knowledgeLookup: { listModels, getModel },
+        knowledgeLookup: { listModels, getModel, getActiveModelChoice },
       },
     } as unknown as InvestigationDeps;
     const endpoint = defined(handoffEndpoints(deps).find(item => item.spec.id === 'logExplorer.handoffRoundModel'));
@@ -76,15 +76,16 @@ describe('handoffRoundModel projection (#4038 C1)', () => {
       correlationId: 'test',
     });
     expect(getModel).not.toHaveBeenCalled();
+    expect(listModels).not.toHaveBeenCalled();
     if (state === 'verified') {
       expect(getRoundSourceBinding).toHaveBeenCalledWith(deps.db, actor.workspace_id, roundId, expect.anything());
-      expect(listModels).toHaveBeenCalledWith(deps.db, actor.workspace_id, { modelId: model.id, q: null, page: 0, pageSize: 1 }, actor.actor_id);
+      expect(getActiveModelChoice).toHaveBeenCalledWith(deps.db, actor.workspace_id, model.id, actor.actor_id);
       expect(result).toEqual({ outcome: 'ok', data: { roundModel: { id: model.id, code: model.code, name: model.name } } });
     } else {
       expect(result).toEqual({ outcome: 'ok', data: { roundModel: null } });
       expect(JSON.stringify(result)).not.toContain(model.id);
       if (state === 'unreadable Round' || state === 'no owner model' || state === 'no intake permission' || state === 'standalone' || state === 'unknown investigation') {
-        expect(listModels).not.toHaveBeenCalled();
+        expect(getActiveModelChoice).not.toHaveBeenCalled();
       }
     }
   });

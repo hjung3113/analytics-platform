@@ -146,22 +146,15 @@ export function handoffEndpoints(deps: InvestigationDeps): MenuEndpointDeclarati
     async handle({ actor, params }: EndpointHandlerArgs): Promise<EndpointResult<RoundModelData | null>> {
       const valid = parseDetailParams(params);
       if (!valid.ok) return { outcome: 'error', data: null, message: valid.message };
-      const row = await getOwned(deps.db, actor.workspace_id, actor.actor_id, String(params.investigationId).toLowerCase());
-      if (!row || row.origin !== 'round' || !row.roundId) return { outcome: 'ok', data: { roundModel: null } };
-      if (!(await canIntake(actor))) return { outcome: 'ok', data: { roundModel: null } };
-      const binding = await deps.lifecycleRead.getRoundSourceBinding(deps.db, actor.workspace_id, row.roundId, viewerOf(actor));
-      if (!binding?.ownerModelId) return { outcome: 'ok', data: { roundModel: null } };
-      const { rows } = await handoff.knowledgeLookup.listModels(
-        deps.db,
-        actor.workspace_id,
-        { modelId: binding.ownerModelId, q: null, page: 0, pageSize: 1 },
-        actor.actor_id,
-      );
-      const [model] = rows;
-      return {
-        outcome: 'ok',
-        data: { roundModel: model?.active ? { id: model.id, code: model.code, name: model.name } : null },
-      };
+      const roundModel = await deps.db.transaction(async (tx) => {
+        const row = await getOwned(tx, actor.workspace_id, actor.actor_id, String(params.investigationId).toLowerCase());
+        if (!row || row.origin !== 'round' || !row.roundId) return null;
+        if (!(await handoff.draftIntake.canIntake(tx, actor))) return null;
+        const binding = await deps.lifecycleRead.getRoundSourceBinding(tx, actor.workspace_id, row.roundId, viewerOf(actor));
+        if (!binding?.ownerModelId) return null;
+        return handoff.knowledgeLookup.getActiveModelChoice(tx, actor.workspace_id, binding.ownerModelId, actor.actor_id);
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      return { outcome: 'ok', data: { roundModel } };
     },
   });
   return [

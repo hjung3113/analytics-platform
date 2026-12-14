@@ -1,5 +1,7 @@
 import type { apiResponseSchema } from '@ap/contract-schemas';
 import type { z } from 'zod/v4';
+import type { Tx } from '../../db/tx.js';
+import type { PlatformActor } from '../platform-port/permissions.js';
 
 export type EndpointOutcome = 'ok' | 'empty' | 'error' | 'forbidden' | 'too_large' | 'timeout';
 type QueryRecovery = NonNullable<z.output<ReturnType<typeof apiResponseSchema>>['recovery']>;
@@ -21,6 +23,8 @@ export interface ActionHandlerResult<T> {
   data: T;
   /** Version after the write; required for `concurrency: 'version'`. */
   version: string | null;
+  /** Checks authority for inputs resolved during the write, inside the shared final judgment. Throw to refuse. */
+  beforeCommit?: (actor: PlatformActor, tx: Tx) => Promise<void>;
 }
 
 /** Erasure at the dispatch boundary, also used by legacy handler annotations during migration. */
