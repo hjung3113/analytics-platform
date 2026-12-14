@@ -759,7 +759,7 @@ describe('InboxScreen', () => {
   });
 
   it.each([
-    ['success', {}, {}, '직접 담당한 의견이 없습니다'],
+    ['success', {}, {}, '직접 담당한 VOC가 없습니다'],
     ['filtered', { 'filter.owner': 'unassigned' }, {}, '현재 조건에 맞는 VOC가 없습니다'],
     ['search', { q: 'pump' }, {}, '검색 결과가 없습니다.'],
     ['loading', {}, { data: undefined, isLoading: true }, 'VOC 목록 로딩 중'],
@@ -772,7 +772,7 @@ describe('InboxScreen', () => {
     render(<InboxTestHarness view="inbox" />);
     if (expected === 'VOC 목록 로딩 중') expect(screen.getByLabelText(expected)).toBeInTheDocument();
     else expect(screen.getByText(expected)).toBeInTheDocument();
-    if (_state !== 'success') expect(screen.queryByText('직접 담당한 의견이 없습니다')).not.toBeInTheDocument();
+    if (_state !== 'success') expect(screen.queryByText('직접 담당한 VOC가 없습니다')).not.toBeInTheDocument();
   });
 
   it('AC-E6a renders High · no link as the selected URL tab', async () => {

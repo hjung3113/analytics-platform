@@ -18,7 +18,7 @@ export const VOC_TRIAGE_EMPTY_DESCRIPTION =
 export const VOC_TRIAGE_TAB_EMPTY_LABEL = '이 탭에 해당하는 VOC가 없습니다';
 
 export const VOC_INBOX_ASSIGNMENT_COPY = {
-  ko: { all: '전체', mine: '내 담당', mineEmpty: '직접 담당한 의견이 없습니다' },
+  ko: { all: '전체', mine: '내 담당', mineEmpty: '직접 담당한 VOC가 없습니다' },
   en: { all: 'All', mine: 'Assigned to me', mineEmpty: 'No feedback is assigned to you' },
 } as const;
 
