@@ -18,7 +18,7 @@ import { chartDiagnostic } from './analysisChartData';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { chartPointKey, statusBorderColor, statusColor, statusKey, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { escapeHtml } from './chartText';
-import { barStatusBackingSeries } from './chartStatusBacking';
+import { barStatusBackingSeries, type SelectedLineValue } from './chartStatusBacking';
 import { barHasArea, barSelectionBleed, selectedBarPaint, type SelectedBarDecoration } from './barSelectionPaint';
 import { groupedRowText, MIN_LABEL_TEXT, MIN_PLOT_WIDTH, rowGroupLayout, rowGroupSeries, rowLabel, rowLabelSeries, type ChartRowGroups } from './chartRowGroups';
 import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories';
@@ -645,6 +645,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const plotEmptyLabels = emptyLabels && barEndLabelSeries
     ? new Map([...emptyLabels].filter(([category]) => !i.rowLabels?.byCategory.has(category)))
     : emptyLabels;
+  const selectedLineValues: SelectedLineValue[] = [];
+  const stackLineValues = !horizontal && i.stacked && i.explicitStack && selectedPoints.size
+    ? new Map<string | number, { positive: number; negative: number }>() : undefined;
   // Fallbacks use the same anchors and text as the native end labels. Build reservations only for selected stacks.
   const barLabelSpace = selectedPoints.size && i.stacked && (totalTexts || barEndLabelSeries || categoryMarks)
     ? (category: string) => {
@@ -863,8 +866,24 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             ...(selectedPaint && !horizontal ? { offset: [0, -barSelectionBleed(selectedPaint.innerStroke)] } : {}),
             formatter: (p: { data: { label: { text: string } } }) => p.data.label.text,
           } : undefined;
+          if (!horizontal && i.stacked && kind === 'line' && y !== null) {
+            let value = y;
+            if (stackLineValues && Number.isFinite(y) && y !== 0) {
+              // ECharts stacks time lines by index and category lines by name, within each sign.
+              const stackKey = isTime ? index : x;
+              const totals = stackLineValues.get(stackKey) ?? { positive: 0, negative: 0 };
+              const sign = y > 0 ? 'positive' : 'negative';
+              value = totals[sign] += y;
+              stackLineValues.set(stackKey, totals);
+            }
+            if (label) selectedLineValues.push({ category: x, value, text: label.text });
+          }
           const valueLabel = stackLabel && segments ? { show: false } : label;
           const hasOwnCue = isActive || mark || status;
+          // The outline and selected value contrast against the opaque native fill.
+          const selectedBlur = selectedPaint && i.emphasisFocus === 'series'
+            ? { blur: { itemStyle: { opacity: 1 }, label: { opacity: 1 } } }
+            : undefined;
           if (selectedPaint) barDecorations?.set(index, {
             label: stackLabel, replacesHighlight: Boolean(hasOwnCue), innerStroke: selectedPaint.innerStroke,
           });
@@ -876,7 +895,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             const itemStyle = kind === 'bar' ? { color, borderColor: itemAt(palette.series, n).stroke, borderWidth: 0 }
               : { borderColor: palette.selection, borderWidth: selectionRing(true) };
             const solidPoint = kind === 'line' ? { symbol: 'circle', symbolSize: CHART_MARKS.selectedPointSize } : {};
-            return { value: y, ...(valueLabel ? { label: valueLabel } : {}), ...solidPoint, itemStyle,
+            return { value: y, ...(valueLabel ? { label: valueLabel } : {}), ...solidPoint, ...selectedBlur, itemStyle,
               emphasis: { itemStyle: kind === 'bar' ? { ...itemStyle, borderWidth: 1 } : itemStyle } };
           }
           const ordinaryBorder = marker ? { borderWidth: 0 } : { borderColor: itemAt(palette.series, n).stroke, borderWidth: 2 };
@@ -887,7 +906,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           // Leave room for the status ring and highlight inside the native border.
           if (highlightBar || (isSelected && kind === 'bar') || (marker && mark)) nativeBarBorders.set(key, border.borderWidth);
           // The active row keeps a series-coloured glow where a min/max outline takes its place.
-          return { value: y, itemStyle: {
+          return { value: y, ...selectedBlur, itemStyle: {
             color: itemAt(palette.series, n).fill, ...border,
             ...(mark && isActive ? { shadowBlur: 6, shadowColor: itemAt(palette.series, n).stroke } : {}),
           }, emphasis: { itemStyle: isSelected && kind === 'bar' ? { ...border, color } : border }, ...(pointLabel ? { label: pointLabel } : {}) };
@@ -938,7 +957,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         }] : [];
         return [...spacer, real];
       }),
-      ...barStatusBackingSeries(i, statuses, lanes, highlightedValues, nativeBarBorders, takenSeriesIds, roundsEnd, selectedBars, barLabelSpace),
+      ...barStatusBackingSeries(i, statuses, lanes, highlightedValues, nativeBarBorders, takenSeriesIds, roundsEnd, selectedBars, barLabelSpace, selectedLineValues),
       ...lineStatusSeries(i, statuses, highlightedValues, takenSeriesIds),
       ...(bounds ? boundSeries(bounds, takenSeriesIds) : []),
       ...(totalTexts ? [totalSeries(totalTexts)] : []),

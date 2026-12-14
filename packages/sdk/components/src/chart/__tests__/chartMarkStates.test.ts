@@ -41,12 +41,12 @@ it('dims the other series to 30%, not ECharts’ 10%, only on a chart that opts 
   expect(vertical({ emphasisFocus: 'series' }).series.find(s => s.id === 'l')!.emphasis!.focus).toBe('series');
 });
 
-it('rings a selected point in the selection colour at 1.5px, keeps its fill and keeps the ring on hover', () => {
-  const series = vertical({ selectedPointKeys: [chartPointKey({ seriesId: 'b', x: 'R2' })] }).series;
-  const datum = series.find(s => s.id === 'b')!.data[1] as Datum;
+it('keeps the native selected line point ring on hover', () => {
+  const series = vertical({ selectedPointKeys: [chartPointKey({ seriesId: 'l', x: 'R2' })] }).series;
+  const datum = series.find(s => s.id === 'l')!.data[1] as Datum;
   expect(datum.itemStyle).toEqual({ borderColor: 'sel', borderWidth: 1.5 });
   expect(datum.emphasis!.itemStyle).toEqual(datum.itemStyle);
-  expect(series.find(s => s.id === 'b')!.data[0]).toBe(2);
+  expect(series.find(s => s.id === 'l')!.data[0]).toBe(1);
 });
 
 it('draws the selection label once, in the selection colour with no text outline (#2790)', () => {

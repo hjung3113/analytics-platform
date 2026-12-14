@@ -40,6 +40,9 @@ type Model = { getSeriesByIndex: (index: number) => { getData: () => {
 
 function normalized(color: string | undefined) {
   if (!color) return '';
+  if (/^#[\da-f]{3}$/i.test(color)) {
+    color = `#${[...color.slice(1)].map(channel => channel.repeat(2)).join('')}`;
+  }
   if (/^#[\da-f]{6}$/i.test(color)) {
     return `rgb(${[1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16)).join(',')})`;
   }
@@ -166,13 +169,15 @@ it.each(contrastCases)('bar-paint/$name/contrast', ({ mark, theme, surface, fill
     const bar = drawn.datum(id).element!;
     const actualFill = normalized(bar.style.fill);
     expect(actualFill).toBe(normalized(i.palette.series[mark.slot]!.fill));
+    if (hover) expect(bar.style.opacity ?? 1).toBe(1);
     const accents = outlineAt(drawn, bar.shape!, i.palette.selection);
     const surfaces = outlineAt(drawn, bar.shape!, i.palette.labelSurface);
     expect(accents, 'rendered accent on the native bar perimeter').toHaveLength(1);
     expect(surfaces, 'card stroke on both sides of the visible accent').toHaveLength(1);
     const [ring] = accents;
     const [halo] = surfaces;
-    expect(halo!.style.lineWidth).toBeGreaterThan(ring!.style.lineWidth!);
+    expect(ring!.style.lineWidth).toBe(CHART_MARKS.heatmapCompactSelectionWidth);
+    expect(halo!.style.lineWidth).toBe(CHART_MARKS.heatmapCompactSelectionWidth + 2 * CHART_MARKS.heatmapCompactSelectionHalo);
     const order = drawn.display();
     expect(order.indexOf(halo!)).toBeLessThan(order.indexOf(ring!));
     expect(chartColorContrast(normalized(ring!.style.stroke), normalized(i.palette.labelSurface))).toBeGreaterThanOrEqual(3);
@@ -496,12 +501,164 @@ it.each(marks.filter(mark => mark.stacked))('bar-paint/$name/series-dim/retains-
     const before = normalized(bar.style.fill);
     drawn.chart.dispatchAction({ type: 'highlight', seriesId: `s${1 - mark.slot}`, dataIndex: 0 });
     drawn.chart.getZr().animation.trigger('frame');
-    expect(bar.style.opacity).toBeCloseTo(0.3);
+    expect(bar.style.opacity).toBe(1);
+    expect(drawn.datum(`s${mark.slot}`, 1).element!.style.opacity).toBeCloseTo(0.3);
     expect(normalized(bar.style.fill)).toBe(before);
     const [ring] = outlineAt(drawn, drawn.datum(`s${mark.slot}`).layout, paints.blue);
     expect(ring?.style.opacity ?? 1).toBe(1);
     expect(ring).toBeDefined();
     expect(drawn.display().some(el => el.style.lineDash?.length)).toBe(true);
     visibleText(drawn, printed(61));
+  } finally { drawn.chart.dispose(); }
+});
+
+const peerCases = marks.flatMap(mark => (['blue', 'violet'] as const).flatMap(theme => {
+  const variants = !mark.stacked && mark.horizontal ? ['grouped'] as const
+    : !mark.stacked ? ['grouped', 'line peer'] as const : ['stacked'] as const;
+  return variants.flatMap(variant => (['plain', 'active row', 'min/max', 'status'] as const)
+    .filter(cue => cue === 'plain' || mark.horizontal)
+    .map(cue => ({ mark, theme, variant, cue })));
+}));
+
+it.each(peerCases)('keeps selected bar outline and value readable after peer series dimming ($mark.name, $theme, $variant, $cue)', ({ mark, theme, variant, cue }) => {
+  const i = input(mark, { theme, overrides: { emphasisFocus: 'series' } });
+  if (!mark.stacked) {
+    i.displayed = [...i.displayed, { ...bars(marks[2])[1]!, kind: variant === 'line peer' ? 'line' : 'bar' }];
+    i.palette.series.push({ fill: paints.neighbor, stroke: paints.neighbor });
+  }
+  const fill = theme === 'violet' ? paints.text : paints.series;
+  i.palette.series[mark.slot] = { fill, stroke: fill };
+  const id = `s${mark.slot}`;
+  if (cue === 'active row') i.activeCategory = 'Alpha';
+  if (cue === 'min/max') {
+    i.displayed[mark.slot]!.points[2] = ['Gamma', 70];
+    i.extremes = seriesExtremes(i.displayed);
+  }
+  if (cue === 'status') i.statuses = new Map([[pointKey(mark.slot, 'Alpha'), { tone: 'warning', label: 'Attention', marker: '◆' }]]);
+  const drawn = draw(i);
+  try {
+    drawn.chart.dispatchAction({ type: 'highlight', seriesId: `s${1 - mark.slot}`, dataIndex: 0 });
+    drawn.chart.getZr().animation.trigger('frame');
+    const bar = drawn.datum(id).element!;
+    expect.soft(bar.style.opacity).toBe(1);
+    expect(drawn.datum(id, 1).element!.style.opacity).toBeCloseTo(0.3);
+    expect(normalized(bar.style.fill)).toBe(fill);
+    if (cue === 'active row') expect(bar.style.lineWidth).toBe(2);
+    if (cue === 'min/max') expect(normalized(bar.style.stroke)).toBe(paints.min);
+    if (cue === 'status') expect(visibleText(drawn, '◆').style.opacity ?? 1).toBe(1);
+    const accent = outlineAt(drawn, drawn.datum(id).layout, i.palette.selection)[0]!;
+    const halo = outlineAt(drawn, drawn.datum(id).layout, i.palette.labelSurface)[0]!;
+    expect(accent.style.opacity ?? 1).toBe(1);
+    expect(chartColorContrast(normalized(accent.style.stroke), i.palette.labelSurface)).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...[accent, halo].map(el => chartColorContrast(normalized(el.style.stroke), fill)))).toBeGreaterThanOrEqual(3);
+    if (mark.stacked || cue !== 'status') {
+      const label = visibleText(drawn, printed(61));
+      expect(label.style.opacity ?? 1).toBe(1);
+      const background = mark.stacked || mark.horizontal ? fill : i.palette.labelSurface;
+      expect(chartColorContrast(normalized(label.style.fill), background), label.style.fill).toBeGreaterThanOrEqual(4.5);
+    }
+  } finally { drawn.chart.dispose(); }
+});
+
+function chipAt(drawn: Drawn, text: string, card = paints.surface) {
+  const label = visibleText(drawn, text);
+  const chip = drawn.display().find(el => el.type === 'rect' && normalized(el.style.fill) === card
+    && contains(atPoint(el), atPoint(label)));
+  expect(chip, text).toBeDefined();
+  return atPoint(chip!);
+}
+
+function mixedStackInput(room: 'full' | 'short' | 'none') {
+  const i = input(marks[2], { value: 1 });
+  const lineText = 'exact(50.00) kW';
+  const thin = room === 'short' ? 'A long equipment series name that takes the full category width' : 'Thin';
+  i.displayed[0]!.name = thin;
+  i.displayed[0]!.points[1] = ['Beta', 2];
+  i.displayed[1]!.points[0] = ['Alpha', 49];
+  i.displayed[1]!.points[1] = ['Beta', 48];
+  i.displayed = [...i.displayed, { id: 'line', name: 'Reference', color: 'chart-series-2', kind: 'line',
+    points: [['Alpha', 50], ['Beta', null], ['Gamma', null]] }];
+  i.palette.series.push({ fill: paints.neighbor, stroke: paints.neighbor });
+  const selected = [pointKey(0, 'Alpha'), pointKey(0, 'Beta'), chartPointKey({ seriesId: 'line', x: 'Alpha' })];
+  i.selectedPointKeys = selected;
+  i.selectedPointText = new Map([[selectedPointLabelKey('s0', 0), printed(1, 'kW')], [selectedPointLabelKey('s0', 1), printed(2, 'kW')],
+    [selectedPointLabelKey('line', 0), lineText]]);
+  return { i, axis: { max: room === 'none' ? 57 : 120 }, lineText, thin, selected };
+}
+
+it.each(['full', 'short', 'none'] as const)('keeps selected stack fallback separate from the selected line value (%s)', room => {
+  const { i, axis, lineText, thin, selected } = mixedStackInput(room);
+  const drawn = draw(i, { axis });
+  const baseline = draw({ ...i, selectedPointKeys: selected.slice(0, 2) }, { axis });
+  const lineOnly = draw({ ...i, selectedPointKeys: selected.slice(2) }, { axis });
+  try {
+    const line = atPoint(visibleText(drawn, lineText));
+    expect(line).toEqual(atPoint(visibleText(lineOnly, lineText)));
+    const neighbor = room === 'short' ? printed(2, 'kW') : `${thin} 2 kW`;
+    if (room !== 'none') expect(chipAt(drawn, neighbor)).toEqual(chipAt(baseline, neighbor));
+    if (room === 'none') {
+      chipAt(baseline, `${thin} 1 kW`);
+      expect(drawn.display().map(el => el.style.text)).not.toContain(`${thin} 1 kW`);
+      expect(drawn.display().map(el => el.style.text)).not.toContain('1 kW');
+    } else {
+      const chip = chipAt(drawn, room === 'full' ? `${thin} 1 kW` : '1 kW');
+      expect(overlaps(chip, line)).toBe(false);
+      expect(overlaps(chip, atPoint(drawn.datum('line').element!))).toBe(false);
+    }
+    expect(outlineAt(drawn, drawn.datum('s0').layout, paints.blue)).toHaveLength(1);
+  } finally { drawn.chart.dispose(); baseline.chart.dispose(); lineOnly.chart.dispose(); }
+});
+
+function compactStackInput() {
+  const i = input(marks[4], { value: 1 });
+  i.categories = [...rows, 'Delta', 'Epsilon'];
+  i.rowPitch = 26;
+  i.displayed[0]!.name = 'Thin';
+  i.displayed.forEach(series => series.points.push(['Delta', 12], ['Epsilon', 15]));
+  i.displayed[1]!.points[0] = ['Alpha', 50];
+  const both = [pointKey(0, 'Alpha'), pointKey(1, 'Alpha')];
+  i.selectedPointKeys = both;
+  i.selectedPointText = new Map([[selectedPointLabelKey('s0', 0), '1 kW'], [selectedPointLabelKey('s1', 0), '50 kW']]);
+  return { i, both };
+}
+
+it('only uses fallback slots for labels that need them', () => {
+  const { i, both } = compactStackInput();
+  const drawn = draw(i, { height: 180, axis: { max: 160 } });
+  try {
+    const chip = chipAt(drawn, 'Thin 1 kW');
+    const inside = atPoint(visibleText(drawn, '50 kW'));
+    expect(contains(boundsOf(drawn.datum('s1').layout), inside)).toBe(true);
+    expect(overlaps(chip, inside)).toBe(false);
+    drawn.set({ ...i, selectedPointKeys: both.slice(0, 1) });
+    drawn.chart.setOption({ xAxis: { max: 160 } });
+    expect(chipAt(drawn, 'Thin 1 kW')).toEqual(chip);
+
+    i.displayed[1]!.name = 'Narrow';
+    i.displayed[1]!.points[0] = ['Alpha', 2];
+    const narrow = { ...i, selectedPointText: new Map([[selectedPointLabelKey('s0', 0), '1 kW'], [selectedPointLabelKey('s1', 0), '2 kW']]) };
+    drawn.set(narrow);
+    drawn.chart.setOption({ xAxis: { max: 160 } });
+    expect(drawn.display().filter(el => ['Thin 1 kW', 'Narrow 2 kW', '1 kW', '2 kW'].includes(el.style.text ?? ''))).toHaveLength(0);
+    const twoChips = draw({ ...narrow, rowPitch: 44 }, { height: 270, axis: { max: 160 } });
+    try {
+      expect(overlaps(chipAt(twoChips, 'Thin 1 kW'), chipAt(twoChips, 'Narrow 2 kW'))).toBe(false);
+    } finally { twoChips.chart.dispose(); }
+  } finally { drawn.chart.dispose(); }
+});
+
+it('paints the native selected line point fill and 1.5px ring when hovered', () => {
+  const i = input(marks[0]);
+  i.displayed[0]!.kind = 'line';
+  const drawn = draw(i);
+  try {
+    const selectedSymbol = () => drawn.display().filter(el => normalized(el.style.stroke) === paints.blue && el.style.lineWidth === 1.5);
+    expect(selectedSymbol()).toHaveLength(1);
+    expect(normalized(selectedSymbol()[0]!.style.fill)).toBe(paints.series);
+    drawn.chart.dispatchAction({ type: 'highlight', seriesId: 's0', dataIndex: 0 });
+    drawn.chart.getZr().animation.trigger('frame');
+    expect(selectedSymbol()).toHaveLength(1);
+    // Keep ECharts' native hover tint while retaining the ring and opaque fill.
+    expect(normalized(selectedSymbol()[0]!.style.fill)).toBe('rgba(50,117,238,1)');
   } finally { drawn.chart.dispose(); }
 });

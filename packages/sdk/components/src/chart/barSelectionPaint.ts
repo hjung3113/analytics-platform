@@ -76,31 +76,34 @@ export type StackLabelRoom = {
   position: number;
   count: number;
   obstacles: Interval[];
+  occupied: LabelRect[];
 };
 
-export function selectedStackLabel({ label, piece, plot, border, hasStatus, font, palette, fallback }: {
-  label: NonNullable<SelectedBarDecoration['label']>;
+type StackValue = NonNullable<SelectedBarDecoration['label']>;
+
+export function fittedStackLabel({ label, piece, plot, border, hasStatus, font }: {
+  label: StackValue;
   piece: LabelRect;
   plot: LabelRect;
   border: number;
   hasStatus: boolean;
   font: string;
-  palette: ChartPalette;
-  fallback: () => StackLabelRoom | undefined;
-}): BarOverlayElement[] {
+}): BarOverlayElement | undefined {
   const visible = graphic.clipRectByRect(piece, plot);
-  if (!visible?.width || !visible.height) return [];
+  if (!visible?.width || !visible.height) return;
   const interior = inset(visible, border);
   // The native status label stays at the right of the mark.
   if (hasStatus) interior.width = Math.max(0, interior.width - STATUS_END_ROOM);
-  const style = { text: label.text, font, align: 'center' as const, verticalAlign: 'middle' as const };
-  const labelBox = new graphic.Text({ style }).getBoundingRect();
-  if (labelFitsSegment(labelBox, interior)) {
-    return [{ type: 'text', z2: LABEL_LAYER, blur: SELECTION_BLUR, style: { ...style, fill: label.ink, x: interior.x + interior.width / 2, y: interior.y + interior.height / 2 } }];
+  const style = stackText(label.text, font);
+  if (labelFitsSegment(new graphic.Text({ style }).getBoundingRect(), interior)) {
+    return { type: 'text', z2: LABEL_LAYER, blur: SELECTION_BLUR,
+      style: { ...style, fill: label.ink, x: interior.x + interior.width / 2, y: interior.y + interior.height / 2 } };
   }
+}
 
-  const room = fallback();
-  if (!room) return [];
+const stackText = (text: string, font: string) => ({ text, font, align: 'center' as const, verticalAlign: 'middle' as const });
+
+export function fallbackStackLabel(label: StackValue, piece: LabelRect, plot: LabelRect, font: string, palette: ChartPalette, room: StackLabelRoom): BarOverlayElement[] {
   const { horizontal, direction, end, band, position, count, obstacles } = room;
   const crossCenter = horizontal ? piece.y + piece.height / 2 : piece.x + piece.width / 2;
   const crossWidth = band / count;
@@ -110,27 +113,40 @@ export function selectedStackLabel({ label, piece, plot, border, hasStatus, font
   const bounds = inset(plot, CHIP_BORDER);
   const near = horizontal ? bounds.x : bounds.y;
   const far = near + (horizontal ? bounds.width : bounds.height);
-  let start = Math.max(direction * end + LABEL_GAP, direction > 0 ? near : -far);
+  const start = Math.max(direction * end + LABEL_GAP, direction > 0 ? near : -far);
   const limit = direction > 0 ? far : -near;
   if (start >= limit || crossEnd <= crossStart) return [];
-  const free: Interval[] = [];
-  const occupied = obstacles.map(interval => direction > 0 ? interval : { start: -interval.end, end: -interval.start });
-  for (const block of occupied.sort((a, b) => a.start - b.start)) {
-    if (block.start - LABEL_GAP > start) free.push({ start, end: Math.min(limit, block.start - LABEL_GAP) });
-    start = Math.max(start, block.end + LABEL_GAP);
-    if (start >= limit) break;
+
+  const style = stackText(label.text, font);
+  function firstGap(length: number, cross: number, crossSize: number) {
+    const blocks = [...obstacles];
+    for (const box of room.occupied) {
+      const crossAt = horizontal ? box.y : box.x;
+      const crossLength = horizontal ? box.height : box.width;
+      if (cross + crossSize <= crossAt || cross >= crossAt + crossLength) continue;
+      const at = horizontal ? box.x : box.y;
+      blocks.push({ start: at, end: at + (horizontal ? box.width : box.height) });
+    }
+    let cursor = start;
+    const occupied = blocks.map(interval => direction > 0 ? interval : { start: -interval.end, end: -interval.start });
+    for (const block of occupied.sort((a, b) => a.start - b.start)) {
+      if (length <= Math.min(limit, block.start - LABEL_GAP) - cursor) return cursor;
+      cursor = Math.max(cursor, block.end + LABEL_GAP);
+      if (cursor >= limit) return;
+    }
+    return length <= limit - cursor ? cursor : undefined;
   }
-  if (start < limit) free.push({ start, end: limit });
 
   const chip = (text: string, box: LabelRect, swatch: number): BarOverlayElement[] => {
     const width = box.width + swatch + 2 * CHIP_PADDING;
     const height = Math.max(box.height, swatch ? SWATCH_SIZE : 0) + 2 * CHIP_PADDING;
     const length = horizontal ? width : height;
-    if ((horizontal ? height : width) > crossEnd - crossStart) return [];
-    const gap = free.find(interval => length <= interval.end - interval.start);
-    if (!gap) return [];
-    const anchor = gap.start * direction;
-    const cross = (crossStart + crossEnd - (horizontal ? height : width)) / 2;
+    const crossSize = horizontal ? height : width;
+    if (crossSize > crossEnd - crossStart) return [];
+    const cross = (crossStart + crossEnd - crossSize) / 2;
+    const gap = firstGap(length, cross, crossSize);
+    if (gap === undefined) return [];
+    const anchor = gap * direction;
     const x = horizontal ? anchor - (direction < 0 ? width : 0) : cross;
     const y = horizontal ? cross : anchor - (direction < 0 ? height : 0);
     const shape = { x, y, width, height, r: 2 };
@@ -146,5 +162,5 @@ export function selectedStackLabel({ label, piece, plot, border, hasStatus, font
   const full = `${label.series} ${label.text}`;
   const fullBox = new graphic.Text({ style: { ...style, text: full } }).getBoundingRect();
   const expanded = chip(full, fullBox, 0);
-  return expanded.length ? expanded : chip(label.text, labelBox, SWATCH_SIZE + CHIP_PADDING);
+  return expanded.length ? expanded : chip(label.text, new graphic.Text({ style }).getBoundingRect(), SWATCH_SIZE + CHIP_PADDING);
 }

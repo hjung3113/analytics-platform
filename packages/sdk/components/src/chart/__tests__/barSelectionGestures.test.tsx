@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import type { EChartProps } from '../EChart';
+import { chartPointKey } from '../chartStatus';
 import { bars, marks, pointKey, type Mark } from './barSelectionCases';
 
 let plot: EChartProps;
@@ -235,4 +236,16 @@ it.each(['percent', 'signed-percent'] as const)('stack-h-lanes/$0-guard', async 
     expect(JSON.stringify(plot.option)).toContain('51.7 %');
     expect(screen.getByText('Alpha · Series 1 · exact(61.00) kW', { selector: 'p[aria-live]' })).toBeInTheDocument();
   }
+});
+
+it('keeps both exact values in the mixed-chart selection summary', async () => {
+  const series = bars(marks[2], { value: 1 });
+  series[0]!.name = 'Thin';
+  series[1]!.points[0] = ['Alpha', 49];
+  series.push({ id: 'line', name: 'Reference', kind: 'line', color: 'chart-series-2', points: [['Alpha', 50]] });
+  render(<I18nProvider><AnalysisChartFrame chartId="mixed-stack" title="Mixed stack" series={series} xType="category"
+    stacked unit="kW" valueFormat={v => v.toFixed(2)}
+    markSelection={{ pointKeys: [pointKey(0, 'Alpha'), chartPointKey({ seriesId: 'line', x: 'Alpha' })], onChange: vi.fn() }} /></I18nProvider>);
+  await screen.findByRole('img');
+  expect(screen.getByText('Alpha · Thin · 1.00 kW / Alpha · Reference · 50.00 kW', { selector: 'p[aria-live]' })).toBeInTheDocument();
 });
