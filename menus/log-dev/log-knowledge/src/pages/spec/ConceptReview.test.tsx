@@ -133,7 +133,7 @@ describe('production concept review', () => {
     suggestionRows = [[plain, joined], [joined, plain]].map(([source, candidate]) => ({
       kind: 'module', source: { modelId, targetKey: source!, name: source! },
       candidate: { modelId: other, modelName: 'B-10', targetKey: candidate!, name: candidate! },
-      score: 0.607, basis: {}, proposal: true,
+      score: 0.607, basis: { name_trgm: 0.607 }, proposal: true,
     }));
     mount();
     const [first, second] = await screen.findAllByRole('article');
