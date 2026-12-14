@@ -227,9 +227,11 @@ const EQUIPMENT_LIMIT: ConformanceCase['equipmentLimit'] = {
     selection: EQUIPMENT.filter(e => e.site === 'MEM' && ['PRC-CVD-0', 'PRC-CVD-1', 'PRC-ETCH-0', 'PRC-PHOTO-1', 'PRC-PHOTO-2'].includes(e.prcGroup)).map(e => e.equipmentId),
   },
 };
+// `EQUIPMENT_LIMIT` resolves to 20/21, so attach it only to specs declaring 20; 64-limit specs (HW Time) stay skipped here
+// because the synthetic world cannot resolve 65 equipment and are covered by dedicated 64/65 tests (#4057).
 const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => ({
   spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id], context: sampleContext(spec.id),
-  ...(spec.limits?.maxEquipment === undefined ? {} : { equipmentLimit: EQUIPMENT_LIMIT }),
+  ...(spec.limits?.maxEquipment === 20 ? { equipmentLimit: EQUIPMENT_LIMIT } : {}),
 }));
 
 // The SavedViewStore conformance sample (#1131): the browser-local store judged by the same checks as the real

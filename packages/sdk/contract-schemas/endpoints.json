@@ -1046,6 +1046,9 @@
       "processing_delay",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 64
+    },
     "mergeTimeDomain": true
   },
   {
@@ -1078,6 +1081,9 @@
       "processing_delay",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 64
+    },
     "mergeTimeDomain": true
   },
   {
@@ -1207,6 +1213,9 @@
       "processing_delay",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 64
+    },
     "mergeTimeDomain": true
   },
   {
@@ -1241,6 +1250,9 @@
       "processing_delay",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 64
+    },
     "mergeTimeDomain": true
   },
   {
@@ -1272,6 +1284,9 @@
       "processing_delay",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 64
+    },
     "mergeTimeDomain": true
   },
   {
@@ -1308,6 +1323,9 @@
       "processing_delay",
       "coverage"
     ],
+    "limits": {
+      "maxEquipment": 64
+    },
     "mergeTimeDomain": true
   },
   {

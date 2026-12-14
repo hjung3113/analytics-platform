@@ -288,21 +288,28 @@ describe('HW Time matrix equipment membership', () => {
   ] as const)('%s refuses 65 resolved equipment before generating observations', async (id, params) => {
     const endpoint = endpoints.find(entry => entry.spec.id === id);
     if (!endpoint) throw new Error(`Unregistered mock endpoint ${id}`);
-    // Inject the oversized population at the grounded handler seam, after the adapter's Scope and time-domain checks.
-    const equipment = EQUIPMENT.filter(item => item.site === 'MEM');
-    const oversized = [...equipment, ...Array.from({ length: 65 - equipment.length }, (_, index) => ({
-      ...equipment[0]!, equipmentId: `PHOTO${9000 + index}`,
-    }))];
-    const oversizedAdapter = createMockAdapter({ registry, permissions: registry.permissions, latency: 0, endpoints: [{
+    // Temporarily extend MEM/PHOTO in the world to 65 equipment so the mock engine's limits.maxEquipment gate runs before handle.
+    const photo = EQUIPMENT.filter(item => item.site === 'MEM' && item.room === 'PHOTO');
+    const extras = Array.from({ length: 65 - photo.length }, (_, index) => ({
+      ...photo[0]!, equipmentId: `PHOTO${9000 + index}`,
+    }));
+    let handled = false;
+    const probeAdapter = createMockAdapter({ registry, permissions: registry.permissions, latency: 0, endpoints: [{
       ...endpoint,
-      handle: input => endpoint.handle({ ...input, equipment: oversized }),
+      handle: input => { handled = true; return endpoint.handle(input); },
     }] });
     const global = { ...emptyGlobal, ...SAMPLE_CONTEXT, roomNames: ['PHOTO'] };
-    const response = await asRole(GRANTED, () => oversizedAdapter.menuQuery({
-      endpoint: id, context: projectContext(endpoint.spec, global), params,
-    }));
-    expect(response.outcome).toBe('too_large');
-    expect(response.data).toBeNull();
+    EQUIPMENT.push(...extras);
+    try {
+      const response = await asRole(GRANTED, () => probeAdapter.menuQuery({
+        endpoint: id, context: projectContext(endpoint.spec, global), params,
+      }));
+      expect(response.outcome).toBe('too_large');
+      expect(response.data).toBeNull();
+      expect(handled).toBe(false);
+    } finally {
+      EQUIPMENT.splice(EQUIPMENT.length - extras.length, extras.length);
+    }
   });
 
   const { drillMotion: _motion, ...alternateModule } = alternateDrill;
