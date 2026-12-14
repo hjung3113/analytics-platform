@@ -1,12 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { word, memberCountText, shareSummaryText, groupCreatedText } from './text';
-import { disambiguateLabels, personFallbackLabel, type GroupMember, type Result, type ViewGroupEntry } from '@ap/contracts';
+import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { SegmentedRadio } from '../RadioGroup';
 import { GroupEditor } from './GroupEditor';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
-import { toggleMember } from './people';
+import { prepareMemberLabels, toggleMember } from './people';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
 
 export type ShareMode = 'private' | 'people' | 'groups' | 'official';
@@ -80,23 +80,8 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
   const selectedGroups = draft.groupIds.map(id => entries.find(e => e.group.id === id)?.group.name ?? id);
   const unavailableName = word('personNameUnavailable', lang);
   const { displayResults, knownLabels } = useMemo(() => {
-    if (draft.mode !== 'people') {
-      return { displayResults: [] as GroupMember[], knownLabels: [] as string[] };
-    }
-    const toDisplay = (member: GroupMember): GroupMember => ({
-      ...member,
-      displayName: personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: unavailableName }),
-      affiliation: personFallbackLabel({ id: member.userId, displayName: member.affiliation, unavailableText: '' }),
-    });
-    const shownSelected = draft.people.map(toDisplay);
-    const shownResults = people.results.map(toDisplay);
-    const labels = disambiguateLabels(
-      [...shownSelected, ...shownResults].map(member => ({
-        id: member.userId,
-        text: member.affiliation ? `${member.displayName} (${member.affiliation})` : member.displayName,
-      })),
-    );
-    return { displayResults: shownResults, knownLabels: labels };
+    if (draft.mode !== 'people') return { displayResults: [], knownLabels: [] };
+    return prepareMemberLabels(draft.people, people.results, unavailableName);
   }, [draft.mode, draft.people, people.results, unavailableName]);
 
   useEffect(() => {
@@ -170,12 +155,12 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
         {people.status === 'ready' && people.results.length === 0 && <p className="text-xs text-text-secondary">{word('searchEmpty', lang)}</p>}
       </div>
       <ul className="grid max-h-40 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
-        {people.results.map((p, index) => {
-          const shownPerson = displayResults[index] ?? p;
-          const label = knownLabels[draft.people.length + index] ?? shownPerson.displayName;
+        {displayResults.map(({ member: p, displayName, affiliation, label, labelChanged }) => {
           return <li key={p.userId}><label className="flex items-center gap-2 text-sm">
             <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))} aria-label={label} />
-            <span>{shownPerson.displayName}</span><span className="text-xs text-text-secondary">{shownPerson.affiliation}</span>
+            {labelChanged ? <span className="min-w-0 wrap-anywhere">{label}</span> : <>
+              <span>{displayName}</span><span className="text-xs text-text-secondary">{affiliation}</span>
+            </>}
           </label></li>;
         })}
       </ul>

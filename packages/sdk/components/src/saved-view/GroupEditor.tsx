@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { word } from './text';
-import { disambiguateLabels, personFallbackLabel, type GroupMember, type Result, type ViewGroupEntry } from '@ap/contracts';
+import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
-import { toggleMember } from './people';
+import { prepareMemberLabels, toggleMember } from './people';
 
 export type GroupEditorProps = {
   /** Display language; defaults to Korean for existing standalone consumers. */
@@ -51,20 +51,7 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
   const iAmMember = members.some(member => member.userId === currentUserId);
   const unavailableName = word('personNameUnavailable', lang);
   const { displayResults, knownLabels } = useMemo(() => {
-    const toDisplay = (member: GroupMember): GroupMember => ({
-      ...member,
-      displayName: personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: unavailableName }),
-      affiliation: personFallbackLabel({ id: member.userId, displayName: member.affiliation, unavailableText: '' }),
-    });
-    const shownMembers = members.map(toDisplay);
-    const shownResults = search.results.map(toDisplay);
-    const labels = disambiguateLabels(
-      [...shownMembers, ...shownResults].map(member => ({
-        id: member.userId,
-        text: member.affiliation ? `${member.displayName} (${member.affiliation})` : member.displayName,
-      })),
-    );
-    return { displayResults: shownResults, knownLabels: labels };
+    return prepareMemberLabels(members, search.results, unavailableName);
   }, [members, search.results, unavailableName]);
 
   const submit = async () => {
@@ -131,12 +118,12 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
         {search.status === 'ready' && search.results.length === 0 && <p className="text-xs text-text-secondary">{word('searchEmpty', lang)}</p>}
       </div>
       <ul className="grid max-h-40 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
-        {search.results.map((person, index) => {
-          const shownPerson = displayResults[index] ?? person;
-          const label = knownLabels[members.length + index] ?? shownPerson.displayName;
+        {displayResults.map(({ member: person, displayName, affiliation, label, labelChanged }) => {
           return <li key={person.userId}><label className="flex items-center gap-2 text-sm">
             <Checkbox checked={members.some(member => member.userId === person.userId)} onCheckedChange={() => setMembers(list => toggleMember(list, person))} aria-label={label} />
-            <span>{shownPerson.displayName}</span><span className="text-xs text-text-secondary">{shownPerson.affiliation}</span>
+            {labelChanged ? <span className="min-w-0 wrap-anywhere">{label}</span> : <>
+              <span>{displayName}</span><span className="text-xs text-text-secondary">{affiliation}</span>
+            </>}
           </label></li>;
         })}
       </ul>

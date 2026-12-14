@@ -7,6 +7,22 @@ import { ShareTargetPicker, type ShareGroupsState, type ShareTargetDraft, type S
 
 afterEach(cleanup);
 
+it('visibly distinguishes choices whose text becomes equal and preserves the other row', async () => {
+  const people: GroupMember[] = [
+    { userId: 'sample-a', displayName: 'Alex', affiliation: 'Studio' },
+    { userId: 'sample-b', displayName: 'Alex', affiliation: 'Studio' },
+    { userId: 'sample-c', displayName: 'Riley', affiliation: 'Lab' },
+  ];
+  render(<Harness value={{ mode: 'people', people: [], groupIds: [] }} searchPeople={async () => people} />);
+  await userEvent.type(screen.getByLabelText('사람 검색'), 'a');
+
+  const results = within(screen.getByRole('list', { name: '검색 결과' }));
+  expect(await results.findByText('Riley')).toBeVisible();
+  expect(results.getByText('Lab')).toHaveClass('text-text-secondary');
+  expect(results.getByText('Alex (Studio) · sample-a')).toBeVisible();
+  expect(results.getByText('Alex (Studio) · sample-b')).toBeVisible();
+});
+
 const kim1: GroupMember = { userId: 'u1', displayName: '김민수', affiliation: '포토 1공정' };
 const kim2: GroupMember = { userId: 'u2', displayName: '김민수', affiliation: '식각 2공정' };
 const group = (id: string, name: string, kind: 'org-team' | 'custom'): ViewGroupEntry => ({

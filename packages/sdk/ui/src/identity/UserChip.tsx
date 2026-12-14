@@ -61,7 +61,8 @@ export function UserChip({
     const fallbackText = pending || usableName === PENDING_LABEL ? PENDING_LABEL : unavailableLabel;
     return (
       <span className={cn('inline-flex items-center gap-1.5', className)}>
-        <UserAvatar user={null} size={avatarSize} decorative />
+        {/* Give the empty avatar the same baseline as an initial so FieldRow aligns with the text. */}
+        <UserAvatar user={null} size={avatarSize} decorative className="before:invisible before:content-['A']" />
         <span className={cn(nameClass, 'text-text-muted')}>{fallbackText}</span>
       </span>
     );
