@@ -3,10 +3,9 @@
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { shortId } from '../../../../lib/identity';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { SeverityBadge, UnassignedBadge } from '../../../../ui/index';
-import { Button, FieldList, FieldRow, PanelSectionTitle, UserChip, cn } from '@ap/ui';
+import { Button, FieldList, FieldRow, PanelSectionTitle, UserChip, cn, personFallbackLabel } from '@ap/ui';
 import type * as React from 'react';
 
 export interface TriageBlockProps {
@@ -15,6 +14,8 @@ export interface TriageBlockProps {
   leading?: boolean;
   ownerTeamName?: string | null | undefined;
   ownerDisplayName?: string | null | undefined;
+  ownerEmail?: string | undefined;
+  ownerPending?: boolean | undefined;
   analyticsAreaName?: string | null | undefined;
   canTriage: boolean;
   /** Absent when the host has nowhere to open the triage console: the button is left out. */
@@ -25,11 +26,19 @@ export function TriageBlock({
   voc,
   leading = false,
   ownerDisplayName,
+  ownerEmail,
+  ownerPending = false,
   ownerTeamName,
   analyticsAreaName,
   canTriage,
   onOpenTriage,
 }: TriageBlockProps): React.ReactElement {
+  const ownerLabel = personFallbackLabel({
+    id: voc.owner_user_id,
+    displayName: ownerDisplayName,
+    email: ownerEmail,
+    unavailableText: '',
+  });
   return (
     <div className={cn(!leading && 'mt-8')}>
       <div className={cn('flex items-center justify-between', leading && 'mb-4 gap-2')}>
@@ -61,7 +70,7 @@ export function TriageBlock({
         {/* 담당자 */}
         <FieldRow label="담당자" inset="none">
           {voc.owner_user_id !== null ? (
-            <UserChip user={{ display_name: ownerDisplayName ?? GLOSSARY.owner }} size="sm" />
+            <UserChip user={ownerLabel ? { display_name: ownerLabel } : null} pending={ownerPending} size="sm" />
           ) : voc.owner_team_id != null ? (
             <span className="text-sm text-text-primary">
               {RESPONSIBILITY_COPY.teamMark} · {ownerTeamName ?? `팀 ${shortId(voc.owner_team_id)}`}

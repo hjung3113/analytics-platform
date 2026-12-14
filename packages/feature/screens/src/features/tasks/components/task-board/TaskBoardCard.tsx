@@ -1,4 +1,4 @@
-import { GLOSSARY } from '../../../../lib/copy/glossary';
+import { personFallbackLabel } from '@ap/ui';
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { TASK_BOARD_COPY } from '../../../../lib/copy/task-board';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
@@ -136,7 +136,10 @@ function TaskBoardCardContent({
         ) : assigneeName ? (
           <UserAvatar user={{ display_name: assigneeName }} size="sm" />
         ) : task.assignee_actor_id != null ? (
-          <span id={unresolvedAssigneeId}>{unknownActorLabel ?? GLOSSARY.unknownUser}</span>
+          <span id={unresolvedAssigneeId} className="inline-flex items-center gap-2">
+            <UserAvatar user={null} size="sm" />
+            {unknownActorLabel ?? personFallbackLabel({})}
+          </span>
         ) : (
           <UnassignedBadge />
         )}

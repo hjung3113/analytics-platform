@@ -170,12 +170,11 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     expect(screen.getByText('박')).toBeInTheDocument();
   });
 
-  it('keeps the em-dash Owner fallback when the actor is missing from the directory', async () => {
+  it('renders an unavailable Milestone owner when the actor is missing from the directory', async () => {
     renderPanel({ ...linkedDetail, owner_actor_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa9999' });
 
     await screen.findByRole('heading', { name: 'SSO Stabilization' });
-    // Missing-actor handling is preserved: no chip, no fabricated name.
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
     expect(screen.queryByText('박서연')).not.toBeInTheDocument();
   });
 
@@ -533,9 +532,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
       '[data-anchor="tasks"]',
     );
     if (!row) throw new Error('tasks section not found');
-    // The avatar renders the Korean assigned fallback; the badge stays
-    // specific to a genuinely null assignment.
-    expect(await within(row as HTMLElement).findByText('알')).toBeInTheDocument();
+    expect(await within(row as HTMLElement).findByText('이름 확인 불가')).toBeInTheDocument();
     expect(within(row as HTMLElement).queryByText('담당자 없음')).not.toBeInTheDocument();
 
     view.rerender(

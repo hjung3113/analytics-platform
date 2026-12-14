@@ -80,7 +80,7 @@ export const ADMIN_MESSAGES = {
   // AuditTrail
   auditTrailOriginal: { ko: '원본', en: 'Raw' },
   auditTrailOriginalView: { ko: '원본', en: 'View raw values' },
-  auditTrailUnknownActor: { ko: '이름 미확인', en: 'Name unavailable' },
+  auditTrailUnknownActor: { ko: '이름 확인 불가', en: 'Name unavailable' },
   auditTrailUnknownType: { ko: '알 수 없는 유형', en: 'Unknown type' },
   auditTrailRegistered: { ko: '등록', en: 'Registered' },
   auditTrailSubmitted: { ko: '제출', en: 'Submitted' },

@@ -11,7 +11,7 @@
 // authoritative — a denied read renders a permission-blocked panel).
 
 import { ApiError } from '../../../lib/api/types';
-import { GLOSSARY } from '../../../lib/copy/glossary';
+import { personFallbackLabel } from '@ap/ui';
 import type { FindingStatus, TaskStatus } from '@ap/feature-shared';
 import { Button, EmptyState, PermissionBlockedPanel } from '@ap/ui';
 import type * as React from 'react';
@@ -27,7 +27,6 @@ const COPY = {
     loadingMore: '불러오는 중…',
     loadError: '진행 메모를 불러올 수 없습니다.',
     blockedCategory: '진행 메모',
-    actorFallback: GLOSSARY.unknownUser,
     kindBadge: { note: '메모', status_change: '상태 변경' } as const,
   },
   task: {
@@ -37,7 +36,6 @@ const COPY = {
     loadingMore: '불러오는 중…',
     loadError: '진행 메모를 불러올 수 없습니다.',
     blockedCategory: '진행 메모',
-    actorFallback: GLOSSARY.unknownUser,
     kindBadge: { note: '메모', status_change: '상태 변경' } as const,
   },
 } as const;
@@ -47,6 +45,7 @@ type FindingNotesProps = {
   /** finding.manage hint — composer renders only when true; backend is authoritative. */
   canCompose: boolean;
   actorNamesById?: ReadonlyMap<string, string>;
+  actorsPending?: boolean | undefined;
   renderStatusBadge?: (status: FindingStatus) => React.ReactNode;
 };
 
@@ -54,13 +53,14 @@ type TaskNotesProps = {
   resource: { kind: 'task'; id: string };
   canCompose: boolean;
   actorNamesById?: ReadonlyMap<string, string>;
+  actorsPending?: boolean | undefined;
   renderStatusBadge?: (status: TaskStatus) => React.ReactNode;
 };
 
 export type ProgressNotesSectionProps = FindingNotesProps | TaskNotesProps;
 
 export function ProgressNotesSection(props: ProgressNotesSectionProps): React.ReactElement {
-  const { resource, canCompose, actorNamesById } = props;
+  const { resource, canCompose, actorNamesById, actorsPending } = props;
   const copy = COPY[resource.kind];
   const query = useProgressNotesList(resource);
 
@@ -114,7 +114,8 @@ export function ProgressNotesSection(props: ProgressNotesSectionProps): React.Re
             entry={entry}
             kindBadgeLabel={copy.kindBadge[entry.kind]}
             actorDisplayName={actorNamesById?.get(entry.actor_id)}
-            actorFallbackName={copy.actorFallback}
+            actorFallbackName={personFallbackLabel({})}
+            actorsPending={actorsPending}
             renderStatusBadge={statusBadge}
             isLast={index === entries.length - 1}
           />

@@ -30,7 +30,7 @@ import {
   SeverityBadge,
   UnassignedBadge,
 } from '../../../../ui/index';
-import { type AvatarUser, RowSelectionBar, UserAvatar, cn } from '@ap/ui';
+import { type AvatarUser, RowSelectionBar, UserAvatar, UserChip, cn } from '@ap/ui';
 import { Paperclip } from 'lucide-react';
 import type * as React from 'react';
 
@@ -70,6 +70,7 @@ export interface VocRowProps {
   owner?: AvatarUser | null;
   /** Resolved reporter identity (from the workspace-actors map). Null = not resolvable. */
   reporter?: AvatarUser | null;
+  actorsPending?: boolean | undefined;
   /** Resolved analytics-area display name. Null = no area linked (amber "No area"). */
   areaName?: string | null;
   className?: string;
@@ -91,6 +92,7 @@ export function VocRow({
   owner,
   ownerTeamName,
   reporter,
+  actorsPending,
   areaName,
   className,
 }: VocRowProps) {
@@ -193,6 +195,8 @@ export function VocRow({
             </span>
           ) : owner !== null && owner !== undefined ? (
             <UserAvatar user={owner} size="sm" />
+          ) : voc.owner_user_id ? (
+            <UserChip user={null} pending={actorsPending ?? false} size="sm" />
           ) : null}
           {reporter !== null && reporter !== undefined && <UserAvatar user={reporter} size="sm" />}
         </div>

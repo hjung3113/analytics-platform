@@ -1,3 +1,4 @@
+import { personFallbackLabel } from '@ap/ui';
 import { PermissionListNotice } from './permission-list-notice';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { PERMISSION_REVIEW_TEXT as COPY } from '../../../lib/copy/admin-permissions';
@@ -41,6 +42,7 @@ export function PermissionRequestsScreen({
     activeTab,
     selected,
     actorNames,
+    actorsPending,
     managedSystemNames,
     approvalSystemNames,
     systemNamesRead,
@@ -69,11 +71,12 @@ export function PermissionRequestsScreen({
       : {}),
   }));
 
-  const detail = selected?.batch_id ? <PermissionRequestBatchDetail key={selected.batch_id} id={selected.batch_id} rows={(selected as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems} managedSystemNames={managedSystemNames} approvalSystemNames={approvalSystemNames} systemNamesRead={systemNamesRead} onClose={handleClose} {...(renderDetail ? { renderDetail } : {})} /> : selected ? (
+  const detail = selected?.batch_id ? <PermissionRequestBatchDetail key={selected.batch_id} id={selected.batch_id} rows={(selected as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems} actorNames={actorNames} actorsPending={actorsPending} managedSystemNames={managedSystemNames} approvalSystemNames={approvalSystemNames} systemNamesRead={systemNamesRead} onClose={handleClose} {...(renderDetail ? { renderDetail } : {})} /> : selected ? (
     <SelectedPermissionRequestDetail
       key={selected.id}
       id={selected.id}
       actorNames={actorNames}
+      actorsPending={actorsPending}
       managedSystemNames={managedSystemNames}
       approvalSystemNames={approvalSystemNames}
       systemNamesRead={systemNamesRead}
@@ -113,7 +116,7 @@ export function PermissionRequestsScreen({
             <PermissionRequestRow
               key={request.id}
               request={request}
-              actorName={actorNames[request.requester_actor_id]}
+              actorName={personFallbackLabel({ id: request.requester_actor_id, displayName: actorNames[request.requester_actor_id], pending: actorsPending, unavailableText: COPY.unknownName[lang] })}
               managedSystemName={
                 request.requested_managed_system_id
                   ? managedSystemNames[request.requested_managed_system_id]

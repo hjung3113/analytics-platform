@@ -1,3 +1,4 @@
+import { personStates, testPersonId } from '../../../../../test/person-states';
 import { resolveActors } from '../../../../../lib/api';
 import { assignTaskRequestReviewer } from '../../../../../lib/api/task-requests';
 import type { ActorListItem, TaskRequestDto } from '@ap/feature-shared';
@@ -221,3 +222,24 @@ describe('TaskRequestPropertiesSection decider identity (#4085 row 4)', () => {
     expect(view.container.textContent).not.toContain('minsu.kim@example.test');
   });
 });
+
+it.each(['name', 'login', 'blank', 'uuid', 'lookingUp', 'failed'] as const)(
+  'renders the assigned reviewer in Task Request properties in the %s state',
+  state => {
+    const { displayName, email, pending, label } = personStates[state];
+    render(
+      <TaskRequestPropertiesSection
+        item={{ ...item, assigned_reviewer_actor_id: testPersonId }}
+        reviewer={undefined}
+        names={{
+          actorsById: displayName === undefined ? {} : {
+            [testPersonId]: { id: testPersonId, display_name: displayName, ...(email ? { email } : {}) },
+          },
+          managedSystemsById: {},
+          actorsPending: pending,
+        }}
+      />,
+    );
+    expect(screen.getByText(label)).toBeInTheDocument();
+  },
+);

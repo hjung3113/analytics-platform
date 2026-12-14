@@ -118,7 +118,9 @@ export function VocDetailBody({
     <div data-anchor="overview">
       <IdentitySection
         voc={voc}
-        reporterDisplayName={actorNamesById.get(voc.reporter_id)}
+        reporterDisplayName={actorsById.get(voc.reporter_id)?.display_name}
+        reporterEmail={actorsById.get(voc.reporter_id)?.email}
+        reporterPending={actorDirectoryState === 'pending'}
         {...(titleInHeader ? { titleInHeader } : {})}
       />
     </div>
@@ -128,9 +130,9 @@ export function VocDetailBody({
       <TriageBlock
         voc={voc}
         leading={renderRegions !== undefined}
-        ownerDisplayName={
-          voc.owner_user_id != null ? (actorNamesById.get(voc.owner_user_id) ?? null) : null
-        }
+        ownerDisplayName={voc.owner_user_id ? actorsById.get(voc.owner_user_id)?.display_name : undefined}
+        ownerEmail={voc.owner_user_id ? actorsById.get(voc.owner_user_id)?.email : undefined}
+        ownerPending={actorDirectoryState === 'pending'}
         ownerTeamName={ownerTeamName}
         analyticsAreaName={
           voc.analytics_area_id != null

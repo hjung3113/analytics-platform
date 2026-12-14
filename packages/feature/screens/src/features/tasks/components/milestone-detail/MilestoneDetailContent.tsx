@@ -17,6 +17,7 @@ interface MilestoneDetailContentProps {
   milestone: MilestoneDetailDto;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   actorNamesById: ReadonlyMap<string, string>;
+  actorsPending?: boolean | undefined;
   managedSystemNamesById: ReadonlyMap<string, string>;
   analyticsAreaNamesById: ReadonlyMap<string, string>;
   titleEdit: UseMilestoneTitleEditResult;
@@ -27,6 +28,7 @@ export function MilestoneDetailContent({
   milestone,
   scrollRef,
   actorNamesById,
+  actorsPending = false,
   managedSystemNamesById,
   analyticsAreaNamesById,
   titleEdit,
@@ -113,6 +115,7 @@ export function MilestoneDetailContent({
           <MilestonePropertiesPresenter
             milestone={milestone}
             ownerName={ownerName}
+            ownerPending={actorsPending}
             titleEdit={titleEdit}
             statusEdit={statusEdit}
           />
@@ -122,6 +125,7 @@ export function MilestoneDetailContent({
           childTasks={childTasks}
           error={childTasksError}
           actorNamesById={actorNamesById}
+          actorsPending={actorsPending}
         />
 
         <div data-anchor="evidence" className="mb-8 last:mb-0">

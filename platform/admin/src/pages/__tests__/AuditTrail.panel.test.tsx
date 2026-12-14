@@ -264,3 +264,16 @@ describe('audit change panel', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '운영 워크스페이스' })).toBeNull());
   });
 });
+
+it.each(['', '  ', 'internal-actor', UNRESOLVED_UUID])(
+  'renders unavailable audit actors and person targets consistently for %j',
+  actorLabel => {
+    renderAudit('/operations/admin-audit', () => [{
+      ...SYSTEM_EVENT,
+      actor: 'internal-actor',
+      actorLabel,
+      target: { type: 'actor', id: UNRESOLVED_UUID, scopeId: null },
+    }]);
+    return waitFor(() => expect(screen.getAllByText('이름 확인 불가')).toHaveLength(2));
+  },
+);

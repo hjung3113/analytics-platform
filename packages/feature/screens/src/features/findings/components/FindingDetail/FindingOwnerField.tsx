@@ -1,4 +1,4 @@
-import { readErrorMessage } from '../../../../lib/copy/rate-limit';
+import { personFallbackLabel } from '@ap/ui';
 import { apiPath } from '../../../../lib/api/path';
 import { resolveActors } from '../../../../lib/api/actors';
 import { apiRequest } from '../../../../lib/api/client';
@@ -42,13 +42,13 @@ export function FindingOwnerField({
   finding,
   canManage,
   actorsById,
-  actorsError,
+  actorsPending = false,
   eligibleOwners,
 }: {
   finding: FindingDto;
   canManage: boolean;
   actorsById: Map<string, string>;
-  actorsError?: unknown;
+  actorsPending?: boolean;
   eligibleOwners: ReadonlyArray<{ id: string; name: string }>;
 }) {
   const [editing, setEditing] = React.useState(false);
@@ -78,7 +78,7 @@ export function FindingOwnerField({
   });
   const teamLabel = team.data?.teams?.[0]?.name ?? `${COPY.team} · ${shortId(teamId ?? '')}`;
   const label = finding.owner_actor_id
-    ? (actorsById.get(finding.owner_actor_id) ?? readErrorMessage(actorsError, GLOSSARY.unknownUser))
+    ? personFallbackLabel({ id: finding.owner_actor_id, displayName: actorsById.get(finding.owner_actor_id), pending: actorsPending })
     : teamId
       ? teamLabel
       : GLOSSARY.unassigned;

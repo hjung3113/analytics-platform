@@ -1,5 +1,4 @@
 import { TaskBoardCardPreview } from '../../components/task-board/TaskBoardCard';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { ApiError } from '../../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
@@ -983,7 +982,7 @@ it('keeps an unresolved assigned actor distinct from unassigned on the board', a
   api.listTasks.mockImplementation(boardList([{ ...task, assignee_actor_id: actorId }]));
   renderBoard();
   const card = await screen.findByRole('button', { name: `${task.display_id}: ${task.title}` });
-  expect(within(card).getByText(GLOSSARY.unknownUser)).toBeInTheDocument();
+  expect(within(card).getByText('이름 확인 불가')).toBeInTheDocument();
   expect(within(card).queryByText('담당자 없음')).not.toBeInTheDocument();
 });
 
@@ -1013,7 +1012,7 @@ it('uses the unknown-user group title instead of the unresolved actor UUID', asy
   await screen.findByRole('button', { name: `${task.display_id}: ${task.title}` });
   fireEvent.click(screen.getByRole('button', { name: '그룹화' }));
   fireEvent.click(screen.getByRole('radio', { name: '담당자' }));
-  expect(await screen.findByLabelText(`${GLOSSARY.unknownUser} 열`)).toBeInTheDocument();
+  expect(await screen.findByLabelText(`이름 확인 불가 열`)).toBeInTheDocument();
   expect(screen.queryByText(actorId)).not.toBeInTheDocument();
 });
 
@@ -1025,6 +1024,6 @@ it('uses the unknown-user label in the drag preview for an unresolved assignee',
       managedSystemName="운영 시스템"
     />,
   );
-  expect(screen.getByText(GLOSSARY.unknownUser)).toBeInTheDocument();
+  expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
   expect(screen.queryByText('담당자 없음')).not.toBeInTheDocument();
 });

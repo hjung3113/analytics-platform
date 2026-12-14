@@ -1,3 +1,4 @@
+import { actorLabelsById } from '../../../../lib/cross-system/actor-labels';
 import { useResponsibilityIdentityNames } from '../../../tasks/components/ResponsibilityEditor';
 /**
  * VocList — composes VOC rows with loading / empty / error states (mirrors
@@ -25,7 +26,7 @@ import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermis
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import type { VocListItem } from '@ap/feature-shared';
 import { managedSystemMarkColor } from '../../../../ui/index';
-import { type AvatarUser, Button, EmptyState } from '@ap/ui';
+import { Button, EmptyState } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { useMemo } from 'react';
@@ -69,23 +70,6 @@ function useAnalyticsAreaMap(): Record<string, string> {
     }
     return map;
   }, [data]);
-}
-
-// ---------------------------------------------------------------------------
-// useActorMap — lifted map hook (actor id → AvatarUser)
-// ---------------------------------------------------------------------------
-
-function useActorMap(): Record<string, AvatarUser> {
-  const { actors } = useWorkspaceActors();
-
-  return useMemo(() => {
-    if (!actors) return {};
-    const map: Record<string, AvatarUser> = {};
-    for (const a of actors) {
-      map[a.id] = { display_name: a.display_name };
-    }
-    return map;
-  }, [actors]);
 }
 
 // ---------------------------------------------------------------------------
@@ -156,7 +140,8 @@ function VocListContent({
 }: VocListProps) {
   const msMap = useManagedSystemMap();
   const areaMap = useAnalyticsAreaMap();
-  const actorMap = useActorMap();
+  const { actors, isPending: actorsPending } = useWorkspaceActors();
+  const actorMap = useMemo(() => actorLabelsById(actors), [actors]);
   const teamIds = [...new Set(items.flatMap((voc) => voc.owner_team_id ? [voc.owner_team_id] : []))];
   const identity = useResponsibilityIdentityNames(null, teamIds);
 
@@ -234,6 +219,8 @@ function VocListContent({
   return (
     <div role="rowgroup" aria-label="VOC 목록">
       {items.map((voc) => {
+        const owner = voc.owner_user_id ? actorMap.get(voc.owner_user_id) : undefined;
+        const reporter = actorMap.get(voc.reporter_id);
         const rowProps = {
           voc,
           selected: selectedId === voc.id,
@@ -241,9 +228,10 @@ function VocListContent({
             onSelect(voc.id);
           },
           managedSystem: msMap[voc.primary_managed_system_id] ?? null,
-          owner: voc.owner_user_id != null ? (actorMap[voc.owner_user_id] ?? null) : null,
+          owner: owner ? { display_name: owner } : null,
+          actorsPending,
           ownerTeamName: voc.owner_team_id != null ? (identity.teamName(voc.owner_team_id) ?? null) : null,
-          reporter: actorMap[voc.reporter_id] ?? null,
+          reporter: reporter ? { display_name: reporter } : null,
           areaName: voc.analytics_area_id != null ? (areaMap[voc.analytics_area_id] ?? null) : null,
           ...(unassignedBadgeTone !== undefined ? { unassignedBadgeTone } : {}),
         };

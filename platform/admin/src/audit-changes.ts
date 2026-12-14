@@ -1,4 +1,4 @@
-import { isUuid, shortId, type AuditEvent, type Text } from '@ap/contracts';
+import { isUuid, personFallbackLabel, shortId, type AuditEvent, type Text } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
 import { ADMIN_MESSAGES } from './messages';
 
@@ -14,10 +14,13 @@ export type AuditChangeEntry = {
   rawAfter: string | null;
 };
 
-const ID_FIELDS: ReadonlySet<string> = new Set([
+const PERSON_FIELDS: ReadonlySet<string> = new Set([
   'default_owner_actor_id',
-  'default_owner_team_id',
   'default_reviewer_actor_id',
+]);
+
+const ID_FIELDS: ReadonlySet<string> = new Set([
+  'default_owner_team_id',
   'default_reviewer_team_id',
   'owner_team_id',
 ]);
@@ -136,6 +139,10 @@ function formatScopes(raw: string, lang: Lang): string {
 
 function formatValue(field: string, value: string | null, lang: Lang): { text: string; title?: string } {
   if (value === null) return { text: ADMIN_MESSAGES.auditTrailChangeNone[lang] };
+  if (PERSON_FIELDS.has(field)) {
+    const text = personFallbackLabel({ displayName: value, unavailableText: ADMIN_MESSAGES.auditTrailUnknownActor[lang] });
+    return isUuid(value.trim()) ? { text, title: value } : { text };
+  }
   if (ID_FIELDS.has(field) && isUuid(value)) {
     return {
       text: formatText(ADMIN_MESSAGES.auditTrailChangeUnknownId, lang, { id: shortId(value, { style: 'prefix' }) }),

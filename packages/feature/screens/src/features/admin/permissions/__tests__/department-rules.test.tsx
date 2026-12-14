@@ -46,8 +46,9 @@ const DENIED = { code: 'permission.denied', message: 'workspace.admin required' 
 const server = { listStatus: 200, denyPost: false, adminAllowed: true };
 let client: QueryClient;
 
-function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = SITES, fieldError, holdWrite, groups = GROUPS }: {
+function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = SITES, fieldError, holdWrite, creatorRead, groups = GROUPS }: {
   duplicate?: boolean;
+  creatorRead?: Promise<void>;
   groups?: typeof GROUPS;
   sites?: typeof SITES;
   fieldError?: { field: string; code: string };
@@ -95,7 +96,10 @@ function mount(initial: DepartmentRuleItem[] = [], { duplicate = false, sites = 
       { id: DECLARED_CAPABILITY, display_name: '배포 민감 조회', sensitive: true, requestable: true },
     ] });
     if (path === '/permission-requests/scope-candidates') return Response.json({ sites });
-    if (path === '/actors/resolve') return Response.json({ actors: [{ id: ACTOR, display_name: '운영 담당자', email: '' }], teams: [] });
+    if (path === '/actors/resolve') {
+      if (creatorRead) await creatorRead;
+      return Response.json({ actors: [{ id: ACTOR, display_name: '운영 담당자', email: '' }], teams: [] });
+    }
     return Response.json({ code: 'not_found.record' }, { status: 404 });
   });
   vi.stubGlobal('fetch', request);
@@ -488,4 +492,10 @@ it('blocks saving when the only operator group holds a capability that is no lon
   await expectSaveBlocked(request, '연결할 수 있는 운영자 권한 그룹이 없습니다. 권한 그룹 메뉴에서 관리자·민감 권한이 없는 운영자 그룹을 만드세요.');
   expect(screen.getByRole('radio', { name: '폐기된 확장' })).toBeDisabled();
   expect(screen.getByText('현재 사용할 수 없는 권한이 있어 연결할 수 없습니다.')).toBeInTheDocument();
+});
+
+it('renders the department rule creator while the existing lookup is pending', async () => {
+  mount([ROW], { creatorRead: new Promise(() => {}) });
+  fireEvent.click(await screen.findByText(ROW.department));
+  expect(await screen.findByText('…', { exact: true })).toBeInTheDocument();
 });

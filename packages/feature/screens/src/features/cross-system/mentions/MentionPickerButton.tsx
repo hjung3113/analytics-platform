@@ -13,9 +13,13 @@
 // so the picker can be tested without a live TipTap instance.
 
 import { type WorkspaceActor, useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
-import { Popover, PopoverContent, PopoverTrigger, cn } from '@ap/ui';
+import { Popover, PopoverContent, PopoverTrigger, cn, personFallbackLabel } from '@ap/ui';
 import { AtSign } from 'lucide-react';
 import * as React from 'react';
+
+function mentionLabel(actor: WorkspaceActor): string {
+  return personFallbackLabel({ id: actor.id, displayName: actor.display_name, email: actor.email });
+}
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
@@ -47,7 +51,7 @@ export function MentionPickerButton({
   }, [actors, search]);
 
   function handleSelect(actor: WorkspaceActor) {
-    onSelect({ id: actor.id, display_name: actor.display_name });
+    onSelect({ id: actor.id, display_name: mentionLabel(actor) });
     setOpen(false);
     setSearch('');
   }
@@ -124,7 +128,7 @@ export function MentionPickerButton({
                 onClick={() => handleSelect(actor)}
               >
                 <AtSign size={12} className="text-text-muted shrink-0" aria-hidden="true" />
-                <span>{actor.display_name}</span>
+                <span>{mentionLabel(actor)}</span>
               </li>
             ))
           )}

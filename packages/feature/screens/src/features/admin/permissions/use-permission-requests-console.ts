@@ -1,3 +1,4 @@
+import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
@@ -34,6 +35,7 @@ export function usePermissionRequestsConsole({
   selected: AdminPermissionRequestRow | null;
   selectedId: string | null;
   actorNames: Record<string, string>;
+  actorsPending: boolean;
   managedSystemNames: Record<string, string>;
   approvalSystemNames: Record<string, string>;
   systemNamesRead: SystemNamesRead;
@@ -54,9 +56,7 @@ export function usePermissionRequestsConsole({
     retry: false,
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
-  const actorNames = Object.fromEntries(
-    (actors.actors ?? []).map((actor) => [actor.id, actor.display_name]),
-  );
+  const actorNames = Object.fromEntries(actorLabelsById(actors.actors));
   const managedSystemsQuery = useQuery({ ...managedSystemsCatalogQuery(), retry: false });
   const managedSystemNames: Record<string, string> = {};
   const approvalSystemNames: Record<string, string> = {};
@@ -155,6 +155,7 @@ export function usePermissionRequestsConsole({
     selected,
     selectedId,
     actorNames,
+    actorsPending: actors.isPending,
     managedSystemNames,
     approvalSystemNames,
     systemNamesRead: { isFetching: managedSystemsQuery.isFetching, retry: () => void managedSystemsQuery.refetch() },

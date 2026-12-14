@@ -12,6 +12,7 @@ import {
   FieldLabel,
   FormField,
   Input,
+  personFallbackLabel,
   Select,
   SelectContent,
   SelectGroup,
@@ -29,6 +30,7 @@ import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
 import { ADMIN_REGISTRY_COPY } from '../../../lib/copy/admin-registry';
 import { hasFieldCode, slugFormatError } from '../lib/fieldErrors';
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
+import type { ResolvedActor } from '../../../lib/api/actors';
 import type {
   RegisterManagedSystemBody,
   UpdateManagedSystemBody,
@@ -39,6 +41,7 @@ import {
   updateManagedSystem,
 } from '../../../lib/api/registry-writes';
 import { ApiError } from '../../../lib/api/types';
+import { readableActorLabel } from '../../../lib/cross-system/actor-labels';
 import { ArchiveConfirmButton } from '../lib/ArchiveConfirmButton';
 import { envelopeMessage } from '../lib/envelopeMessage.js';
 
@@ -108,6 +111,8 @@ function OwnerSelect({
   value,
   onChange,
   knownTeamId,
+  knownActor,
+  knownActorPending = false,
   testId,
   reviewer = false,
   disabled = false,
@@ -119,6 +124,8 @@ function OwnerSelect({
   // `exactOptionalPropertyTypes` is on — callers pass `?? undefined` for systems
   // with no team owner, so the property must accept an explicit undefined.
   knownTeamId?: string | undefined;
+  knownActor?: ResolvedActor | undefined;
+  knownActorPending?: boolean;
   testId: string;
   reviewer?: boolean;
   disabled?: boolean;
@@ -127,6 +134,11 @@ function OwnerSelect({
 }) {
   const actorOptions = useRegistryActorOptions(managedSystemId, reviewer);
   const knownTeam = useKnownOwnerTeam(knownTeamId);
+  const currentActorMissing = value.kind === 'actor' && !actorOptions.data?.some((actor) => actor.id === value.id);
+  const currentActorLabel = personFallbackLabel({
+    displayName: knownActor ? readableActorLabel(knownActor) : undefined,
+    pending: actorOptions.isPending || knownActorPending,
+  });
 
   return (
     <div className="space-y-1">
@@ -144,7 +156,7 @@ function OwnerSelect({
           aria-invalid={Boolean(error)}
           aria-describedby={error ? `${testId}-error` : reviewer ? `${testId}-hint` : undefined}
         >
-          <SelectValue placeholder="(미지정)" />
+          <SelectValue placeholder="(미지정)">{currentActorMissing && !actorOptions.isSuccess ? currentActorLabel : undefined}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
@@ -154,15 +166,14 @@ function OwnerSelect({
             ) : null}
             {(actorOptions.data ?? []).map((actor) => (
               <SelectItem key={actor.id} value={`actor:${actor.id}`} disabled={!actor.eligible}>
-                {actor.display_name}
+                {readableActorLabel(actor) ||
+                  (value.kind === 'actor' && value.id === actor.id ? currentActorLabel : personFallbackLabel({}))}
                 {!actor.eligible ? ` · ${MANAGED_SYSTEM_COPY.categories.ineligible_actor}` : ''}
               </SelectItem>
             ))}
-            {actorOptions.isSuccess &&
-            value.kind === 'actor' &&
-            !actorOptions.data?.some((actor) => actor.id === value.id) ? (
+            {actorOptions.isSuccess && currentActorMissing ? (
               <SelectItem value={`actor:${value.id}`} disabled>
-                {MANAGED_SYSTEM_COPY.currentActor} ·{' '}
+                {currentActorLabel} ·{' '}
                 {MANAGED_SYSTEM_COPY.categories.ineligible_actor}
               </SelectItem>
             ) : null}
@@ -360,29 +371,37 @@ function RegisterDialog({
 
 function EditDialog({
   target,
+  resolvedActors,
+  actorsPending,
   onOpenChange,
   onCloseAutoFocus,
   onReregister,
   onSaved,
 }: {
   target: ManagedSystemDto | null;
+  resolvedActors: readonly ResolvedActor[] | undefined;
+  actorsPending: boolean;
   onOpenChange: (v: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
   onReregister: (target: ManagedSystemDto) => void;
   onSaved: () => Promise<void>;
 }) {
   if (!target) return null;
-  return <EditForm key={target.id} {...{ target, onOpenChange, onCloseAutoFocus, onReregister, onSaved }} />;
+  return <EditForm key={target.id} {...{ target, resolvedActors, actorsPending, onOpenChange, onCloseAutoFocus, onReregister, onSaved }} />;
 }
 
 function EditForm({
   target,
+  resolvedActors,
+  actorsPending,
   onOpenChange,
   onCloseAutoFocus,
   onReregister,
   onSaved,
 }: {
   target: ManagedSystemDto;
+  resolvedActors: readonly ResolvedActor[] | undefined;
+  actorsPending: boolean;
   onOpenChange: (open: boolean) => void;
   onCloseAutoFocus: ((event: Event) => void) | undefined;
   onReregister: (target: ManagedSystemDto) => void;
@@ -493,6 +512,8 @@ function EditForm({
             edit.clearError('owner');
           }}
           knownTeamId={target.default_owner_team_id ?? undefined}
+          knownActor={owner.kind === 'actor' ? resolvedActors?.find(actor => actor.id === owner.id) : undefined}
+          knownActorPending={owner.kind === 'actor' && owner.id === target.default_owner_actor_id && actorsPending}
           managedSystemId={target.id}
           {...(edit.errors.owner ? { error: edit.errors.owner } : {})}
           disabled={edit.pending}
@@ -505,6 +526,8 @@ function EditForm({
             edit.clearError('reviewer');
           }}
           knownTeamId={target.default_reviewer_team_id ?? undefined}
+          knownActor={reviewer.kind === 'actor' ? resolvedActors?.find(actor => actor.id === reviewer.id) : undefined}
+          knownActorPending={reviewer.kind === 'actor' && reviewer.id === target.default_reviewer_actor_id && actorsPending}
           managedSystemId={target.id}
           {...(edit.errors.reviewer ? { error: edit.errors.reviewer } : {})}
           disabled={edit.pending}

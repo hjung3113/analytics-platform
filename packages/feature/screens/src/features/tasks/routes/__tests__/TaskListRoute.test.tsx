@@ -3,10 +3,10 @@ import { getMilestone } from '../../../../lib/api/milestones';
 import { fetchManagedSystems } from '../../../../lib/api/registry-reads';
 import { ApiError } from '../../../../lib/api/types';
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
 import { TaskDetailPanel } from '../../../../test/host-adapters/features/tasks/components/TaskDetailPanel';
 import { TaskListRoute } from '../../../../test/screen-host/features/tasks/routes/TaskListRoute';
+import { personStates } from '../../../../test/person-states';
 import {
   type MilestoneDetailDto,
   type TaskDetailDto,
@@ -53,11 +53,12 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
-vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({
+const { readActors } = vi.hoisted(() => ({
+  readActors: vi.fn<() => { actors: { id: string; display_name: string; email?: string | undefined }[]; isPending?: boolean }>(() => ({
     actors: [{ id: '20000000-0000-0000-0000-000000000002', display_name: '담당자' }],
-  }),
+  })),
 }));
+vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({ useWorkspaceActors: readActors }));
 
 vi.mock('../../../../lib/api/registry-reads', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/registry-reads')>()),
@@ -151,6 +152,29 @@ function priorityTaskDetail(priority: TaskDetailDto['priority']): TaskDetailDto 
 }
 
 describe('TaskListRoute display ids', () => {
+  it.each([
+    ['backlog', 'login'],
+    ['backlog', 'lookingUp'],
+    ['my', 'name'],
+    ['my', 'uuid'],
+  ] as const)('renders the %s Task row assignee in the %s state', async (view, state) => {
+    const { displayName, email, pending, label } = personStates[state];
+    const task = { ...priorityTask('low'), assignee_actor_id: '60000000-0000-0000-0000-000000000006' };
+    vi.mocked(listTasks).mockResolvedValueOnce({ items: [task] });
+    const implementation = readActors.getMockImplementation();
+    readActors.mockReturnValue({
+      actors: displayName === undefined ? [] : [{ id: task.assignee_actor_id, display_name: displayName, email }],
+      isPending: pending,
+    });
+    try {
+      renderWithClient(<TaskListRoute view={view} />);
+      const title = await within(screen.getByRole('main')).findByText(task.title);
+      expect(title.closest('[data-list-row]')).toHaveTextContent(label);
+    } finally {
+      if (implementation) readActors.mockImplementation(implementation);
+    }
+  });
+
   it('renders Korean assignment fallbacks for unresolved and empty assignees', async () => {
     const unassigned = priorityTask('low');
     const unresolved = {
@@ -165,7 +189,7 @@ describe('TaskListRoute display ids', () => {
 
     await screen.findByText('TASK-1000');
     expect(screen.getByText('담당자 없음')).toBeInTheDocument();
-    expect(screen.getByText(GLOSSARY.unknownUser)).toBeInTheDocument();
+    expect(await screen.findByText('이름 확인 불가')).toBeInTheDocument();
     expect(screen.queryByText('Unassigned')).not.toBeInTheDocument();
     expect(screen.queryByText('Assigned')).not.toBeInTheDocument();
   });

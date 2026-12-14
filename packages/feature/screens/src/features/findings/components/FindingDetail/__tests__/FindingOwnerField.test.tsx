@@ -1,3 +1,4 @@
+import { personStates } from '../../../../../test/person-states';
 import type { FindingDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -240,4 +241,10 @@ it('accepts metadata-only owner mutation success without replacing detail cache'
   await user.click(screen.getByRole('button', { name: '저장' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument());
   expect(client.getQueryData(['finding', finding.id])).toEqual(finding);
+});
+
+it.each(['name', 'blank', 'uuid', 'failed'] as const)('renders finding detail owner in the %s state', state => {
+  const { displayName, label } = personStates[state];
+  renderField({ actorsById: displayName === undefined ? new Map() : new Map([[ACTOR, displayName]]) });
+  expect(screen.getByText(label, { exact: true })).toBeTruthy();
 });

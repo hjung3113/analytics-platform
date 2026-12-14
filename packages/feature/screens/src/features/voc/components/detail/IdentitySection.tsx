@@ -3,12 +3,11 @@
 // Reference: docs/design/history/feedbackops-prototype/screen-voc.jsx overview panel title.
 
 import { useMeBridge } from '../../../../lib/api/me';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { useManagedSystem } from '../../../../lib/cross-system/useManagedSystem';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { ManagedSystemPill, OutlineBadge, ReporterStatusBadge } from '../../../../ui/index';
-import { PanelTitleBlock } from '@ap/ui';
+import { PanelTitleBlock, personFallbackLabel } from '@ap/ui';
 import type * as React from 'react';
 
 // ── Source context labels ────────────────────────────────────────────────────
@@ -25,6 +24,8 @@ const SOURCE_CONTEXT_LABELS: Record<string, string> = {
 export interface IdentitySectionProps {
   voc: VocDetailEnvelope;
   reporterDisplayName?: string | undefined;
+  reporterEmail?: string | undefined;
+  reporterPending?: boolean | undefined;
   /** The host's frame already shows the title; the block keeps only the status · reporter · time row (#1168 C-1). */
   titleInHeader?: boolean;
 }
@@ -34,12 +35,22 @@ export interface IdentitySectionProps {
 export function IdentitySection({
   voc,
   reporterDisplayName,
+  reporterEmail,
+  reporterPending,
   titleInHeader,
 }: IdentitySectionProps): React.ReactElement {
   const { data: me } = useMeBridge();
-  const resolvedReporterDisplayName =
-    reporterDisplayName ??
-    (me?.actor.id === voc.reporter_id ? me.actor.display_name : GLOSSARY.unknownUser);
+  const directoryLabel = personFallbackLabel({
+    id: voc.reporter_id,
+    displayName: reporterDisplayName,
+    email: reporterEmail,
+    unavailableText: '',
+  });
+  const resolvedReporterDisplayName = directoryLabel || personFallbackLabel({
+    id: voc.reporter_id,
+    displayName: me?.actor.id === voc.reporter_id ? me.actor.display_name : undefined,
+    pending: reporterPending,
+  });
 
   // Title block: prototype .panel-title typography via PanelTitleBlock.
   // Rhythm:

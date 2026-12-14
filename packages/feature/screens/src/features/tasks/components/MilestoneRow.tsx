@@ -1,6 +1,6 @@
 import type { MilestoneDto } from '@ap/feature-shared';
 import type { AvatarUser } from '@ap/ui';
-import { ObjectRow } from '@ap/ui';
+import { ObjectRow, UserChip, personFallbackLabel } from '@ap/ui';
 import { Flag } from 'lucide-react';
 import {
   MilestoneManagedSystemPill,
@@ -16,6 +16,7 @@ export interface MilestoneRowProps {
   /** Resolved Analytics Area name; the badge is omitted when the area is absent or unresolved. */
   areaName?: string;
   owner?: AvatarUser;
+  ownerPending?: boolean;
   selected?: boolean;
   onSelect?: (id: string) => void;
 }
@@ -31,6 +32,7 @@ export function MilestoneRow({
   managedSystemName,
   areaName,
   owner,
+  ownerPending = false,
   selected = false,
   onSelect,
 }: MilestoneRowProps) {
@@ -51,9 +53,9 @@ export function MilestoneRow({
           {areaName !== undefined && <MilestoneOutlineBadge>{areaName}</MilestoneOutlineBadge>}
         </span>
       }
-      {...(owner !== undefined
-        ? { trailing: <MilestoneOwnerAvatar name={owner.display_name} /> }
-        : {})}
+      trailing={owner && personFallbackLabel({ id: milestone.owner_actor_id, displayName: owner.display_name, unavailableText: '' })
+        ? <MilestoneOwnerAvatar name={owner.display_name} />
+        : milestone.owner_actor_id ? <UserChip user={null} pending={ownerPending} size="sm" /> : null}
     >
       <div className="max-w-[540px] truncate text-xs text-text-secondary" title={milestone.why}>
         {milestone.why}

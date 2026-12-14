@@ -69,7 +69,7 @@ describe('formatAuditChanges', () => {
       ['이름', '구 시스템', '신 시스템'],
       ['기본 담당자', '김도윤 · doyun.kim', '김도윤 · dykim'],
       ['기본 담당 팀', '설비운영팀', '없음'],
-      ['기본 검토자', '알 수 없음 · 7c4e91a2', '이서연'],
+      ['기본 검토자', '이름 확인 불가', '이서연'],
       ['기본 검토 팀', '없음', '품질분석팀'],
       ['VOC 등록 권한', '모두', '지정한 사람만'],
     ]);
@@ -78,7 +78,7 @@ describe('formatAuditChanges', () => {
 
     const en = formatAuditChanges(msEvent, 'en');
     expect(en[2]?.after).toBe('None');
-    expect(en[3]?.before).toBe('Unknown · 7c4e91a2');
+    expect(en[3]?.before).toBe('Name unavailable');
     expect(en[5]).toMatchObject({ label: 'VOC registration permission', before: 'Everyone', after: 'Selected people only' });
 
     const aaEvent = baseEvent('analytics_area', {
@@ -119,3 +119,16 @@ describe('formatAuditChanges', () => {
     ]);
   });
 });
+
+it.each(['default_owner_actor_id', 'default_reviewer_actor_id'])(
+  'formats an unresolved %s in either change column and retains the full value',
+  field => {
+    const personId = '11111111-1111-4111-8111-000000000419';
+    expect(formatAuditChanges(baseEvent('managed_system', { [field]: [personId, '테스트 검토자'] }), 'ko')[0]).toMatchObject({
+      before: '이름 확인 불가', beforeTitle: personId, rawBefore: personId, after: '테스트 검토자',
+    });
+    expect(formatAuditChanges(baseEvent('managed_system', { [field]: ['테스트 검토자', personId] }), 'ko')[0]).toMatchObject({
+      before: '테스트 검토자', after: '이름 확인 불가', afterTitle: personId, rawAfter: personId,
+    });
+  },
+);

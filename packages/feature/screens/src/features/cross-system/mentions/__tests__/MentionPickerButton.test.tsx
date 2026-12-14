@@ -1,3 +1,5 @@
+import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
+import { testPersonId, unavailablePerson } from '../../../../test/person-states';
 // MentionPickerButton.test.tsx — TDD RED
 // Tests:
 //   1. Combobox lists workspace actors (by display_name)
@@ -92,4 +94,20 @@ describe('<MentionPickerButton>', () => {
     expect(screen.getAllByRole('option')[0]).toHaveClass('rounded-md', 'px-2', 'py-1.5', 'popup-search-option');
     expect(screen.getAllByRole('option')[0]).not.toHaveClass('ring-2', 'ring-focus-ring');
   });
+});
+
+it('keeps mention identity when selecting a fallback label', () => {
+  const onSelect = vi.fn();
+  const readActors = vi.mocked(useWorkspaceActors);
+  const original = readActors.getMockImplementation();
+  readActors.mockReturnValue({
+    actors: [{ id: testPersonId, display_name: testPersonId, email: '', role_level: 'user', actor_type: 'internal_member' }],
+  } as ReturnType<typeof useWorkspaceActors>);
+  render(<MentionPickerButton onSelect={onSelect} />, { wrapper: makeWrapper() });
+  fireEvent.click(screen.getByRole('button', { name: '@멘션' }));
+  const option = screen.queryByRole('option', { name: unavailablePerson });
+  if (original) readActors.mockImplementation(original);
+  expect(option).not.toBeNull();
+  if (option) fireEvent.click(option);
+  expect(onSelect).toHaveBeenCalledWith({ id: testPersonId, display_name: unavailablePerson });
 });

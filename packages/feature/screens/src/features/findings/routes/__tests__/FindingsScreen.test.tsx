@@ -1,3 +1,4 @@
+import { personStates } from '../../../../test/person-states';
 // FindingsScreen under a test host seam (#762 l): the screen reads and writes its URL only through the seam, has no router,
 // and leaves the whole detail slot to the host's `renderDetail`.
 
@@ -25,9 +26,8 @@ vi.mock('@ap/ui', async (original) => ({
     );
   },
 }));
-vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({ actors: [] }),
-}));
+const readActors = vi.hoisted(() => vi.fn<() => { actors: Array<{ id: string; display_name: string; email?: string | undefined }>; isPending: boolean }>());
+vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({ useWorkspaceActors: readActors }));
 
 const MS = '99999999-9999-9999-9999-999999999901';
 const F1_ID = '11111111-1111-4111-8111-111111111111';
@@ -192,6 +192,7 @@ beforeEach(() => {
   renderDetail.mockReset();
   renderDetail.mockReturnValue(undefined);
   installFetch();
+  readActors.mockReturnValue({ actors: [], isPending: false });
 });
 afterEach(() => {
   cleanup();
@@ -204,6 +205,25 @@ function expectAllFindingsCardTitle() {
 }
 
 describe('FindingsScreen under a host seam', () => {
+  it.each(['name', 'login', 'blank', 'uuid', 'lookingUp', 'failed'] as const)(
+    'renders the Finding list owner in the %s state',
+    async state => {
+      const { displayName, email, pending, label } = personStates[state];
+      const original = fetch;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), 'http://localhost').pathname;
+        if (path === '/findings') return json({ items: [{ ...F1, owner_actor_id: F1.created_by }], page: { total: 1, has_more: false } });
+        return original(input, init);
+      }) as typeof fetch;
+      readActors.mockReturnValue({
+        actors: displayName === undefined ? [] : [{ id: F1.created_by, display_name: displayName, email }],
+        isPending: pending,
+      });
+      mount({ managedSystem: MS });
+      await screen.findByText(`담당자: ${label}`);
+    },
+  );
+
   it('keeps the Finding list heading in mixed case on a successful read', async () => {
     mount({ managedSystem: MS });
     await screen.findByText('결제 실패 반복');

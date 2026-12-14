@@ -1,3 +1,4 @@
+import { groupPersonLabel } from './permission-group-parts';
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
@@ -46,7 +47,7 @@ export function PermissionGroupsScreen({ renderDetail }: { renderDetail?: (parts
       {!list.isPending && !list.isError && !list.data.length ? (
         <div className="px-5 py-3"><ListStateMessage variant="empty" align="start" title={COPY.empty} /></div>
       ) : null}
-      {!list.isError ? list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }} meta={<span>{COPY.count(item.capabilities.length)} · {item.owner.display_name} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · <FeatureTimestamp at={item.updated_at} notation="list" /></span>} />) : null}
+      {!list.isError ? list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }} meta={<span>{COPY.count(item.capabilities.length)} · {groupPersonLabel(item.owner, COPY.nameUnavailable)} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · <FeatureTimestamp at={item.updated_at} notation="list" /></span>} />) : null}
     </section>} {...(renderDetail ? {} : { detailPanel: detail })} />;
   return <>{hostOwnsTitle ? <HostPrimaryAction>{action}</HostPrimaryAction> : null}{shell}{renderDetail ? detail : null}</>;
 }
@@ -84,8 +85,8 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
         <PanelSectionTitle>{COPY.kind[group.kind]}</PanelSectionTitle>
         <FieldList>
           <FieldRow label={COPY.description} inset="none" wide>{group.description ?? '—'}</FieldRow>
-          <FieldRow label={COPY.creator} inset="none">{group.owner.display_name}</FieldRow>
-          {group.kind === 'personal' ? <FieldRow label={COPY.sharedWith} inset="none">{group.shared_with.map(actor => actor.display_name).join(', ') || COPY.none}</FieldRow> : <FieldRow label={COPY.grants} inset="none">{COPY.grantValue(group.grant_count)}</FieldRow>}
+          <FieldRow label={COPY.creator} inset="none">{groupPersonLabel(group.owner, COPY.nameUnavailable)}</FieldRow>
+          {group.kind === 'personal' ? <FieldRow label={COPY.sharedWith} inset="none">{group.shared_with.map(actor => groupPersonLabel(actor, COPY.nameUnavailable)).join(', ') || COPY.none}</FieldRow> : <FieldRow label={COPY.grants} inset="none">{COPY.grantValue(group.grant_count)}</FieldRow>}
           <FieldRow label={COPY.updated} inset="none"><FeatureTimestamp at={group.updated_at} notation="summary" /></FieldRow>
         </FieldList>
       </section>

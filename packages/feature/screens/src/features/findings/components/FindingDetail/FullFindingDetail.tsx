@@ -8,7 +8,6 @@ import {
   FINDING_STATUS_LABELS,
 } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
-import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
 import { shortId } from '../../../../lib/identity';
@@ -68,7 +67,7 @@ export function FullFindingDetail({
     linkTaskOpen,
     setLinkTaskOpen,
     actorsById,
-    actorsError,
+    actorsPending,
     eligibleOwners,
     managedSystemsById,
     analyticsAreasById,
@@ -82,6 +81,7 @@ export function FullFindingDetail({
     markNotActionableDisabled,
     notActionableHistory,
   } = useFindingDetailController(finding);
+  const creatorName = actorsById.get(finding.created_by);
   const executionController = useFindingExecutionSection(finding);
   const evidenceVocs = useFindingEvidenceVocs(finding.id);
   const { canLink } = useHostSeam();
@@ -164,15 +164,14 @@ export function FullFindingDetail({
               finding={finding}
               canManage={canManage}
               actorsById={actorsById}
-              actorsError={actorsError}
+              actorsPending={actorsPending}
               eligibleOwners={eligibleOwners}
             />
             <FieldList>
               <FieldRow label="생성자" inset="none">
                 <UserChip
-                  user={{
-                    display_name: actorsById.get(finding.created_by) ?? readErrorMessage(actorsError, GLOSSARY.unknownUser),
-                  }}
+                  user={creatorName ? { display_name: creatorName } : null}
+                  pending={actorsPending}
                   size="sm"
                 />
               </FieldRow>
@@ -355,6 +354,7 @@ export function FullFindingDetail({
               resource={{ kind: 'finding', id: finding.id }}
               canCompose={canManage}
               actorNamesById={actorsById}
+              actorsPending={actorsPending}
               renderStatusBadge={(status: FindingStatus) => (
                 <FitBadge>{FINDING_STATUS_LABELS[status]}</FitBadge>
               )}

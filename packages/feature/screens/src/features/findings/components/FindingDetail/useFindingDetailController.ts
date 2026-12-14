@@ -1,3 +1,5 @@
+import { readableActorLabel } from '../../../../lib/cross-system/actor-labels';
+import { personFallbackLabel } from '@ap/ui';
 // useFindingDetailController — state machine behind FullFindingDetail.
 // Owns modal open/close state, the detail queries (managed systems, analytics
 // areas, linked task, linked VOC, actors, permission check), derived lookups,
@@ -34,7 +36,7 @@ export interface FindingDetailController {
   linkTaskOpen: boolean;
   setLinkTaskOpen: (open: boolean) => void;
   actorsById: Map<string, string>;
-  actorsError: unknown;
+  actorsPending: boolean;
   /** Owner-picker candidates: Admin/Developer actors only, never User-level or the System audit actor. */
   eligibleOwners: Array<{ id: string; name: string }>;
   managedSystemsById: Map<string, string>;
@@ -69,16 +71,16 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
   const [linkEvidenceOpen, setLinkEvidenceOpen] = React.useState(false);
   const [linkTaskOpen, setLinkTaskOpen] = React.useState(false);
   const scrollRef = React.useRef<HTMLDivElement>(null);
-  const { actors, error: actorsError } = useWorkspaceActors();
+  const { actors, isPending: actorsPending } = useWorkspaceActors();
   const actorsById = React.useMemo(
-    () => new Map((actors ?? []).map((actor) => [actor.id, actor.display_name])),
+    () => new Map((actors ?? []).map((actor) => [actor.id, readableActorLabel(actor)])),
     [actors],
   );
   const eligibleOwners = React.useMemo(
     () =>
       filterEligibleResponsibilityActors(actors).map((actor) => ({
         id: actor.id,
-        name: actor.display_name,
+        name: readableActorLabel(actor) || personFallbackLabel({}),
       })),
     [actors],
   );
@@ -200,7 +202,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     linkTaskOpen,
     setLinkTaskOpen,
     actorsById,
-    actorsError,
+    actorsPending,
     eligibleOwners,
     managedSystemsById,
     analyticsAreasById,

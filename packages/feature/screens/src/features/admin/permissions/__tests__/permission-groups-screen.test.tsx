@@ -85,3 +85,18 @@ it('lists the shares of a personal group as a row beside its full-width descript
     pairRow('고친 날'),
   ]);
 });
+
+it('normalizes group owners in list and detail with the snapshot ID', async () => {
+  const unresolved = { ...group, owner: { ...group.owner, display_name: group.owner.actor_id } };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === '/permission-groups?scope=all') return json({ items: [unresolved] });
+    if (url === `/permission-groups/${group.id}`) return json(unresolved);
+    throw new Error(url);
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PermissionGroupsScreen /></QueryClientProvider>);
+  const row = await screen.findByRole('button', { name: /운영 조회/ });
+  expect(row).toHaveTextContent('이름 확인 불가');
+  fireEvent.click(row);
+  expect(await screen.findByText('이름 확인 불가', { exact: true })).toBeInTheDocument();
+});

@@ -5,7 +5,6 @@ export const MANAGED_SYSTEM_COPY = {
   reviewerOptional: '기본 검토자 (선택)',
   reviewer: '기본 검토자',
   reviewerHint: 'Task 요청 검토에 자동 배정됩니다. 비우면 기본 담당자가 검토합니다.',
-  currentActor: '현재 배정 대상',
   candidatesError: '배정 후보를 불러오지 못했습니다.',
   candidatesErrorHint: '다시 시도해 후보를 확인하세요.',
   diagnosticsHint:

@@ -60,7 +60,7 @@ describe('PermissionRequestDetail identity', () => {
       <PermissionRequestDetail request={adminDetailFixture(REQUEST)} onClose={() => undefined} />,
     );
 
-    expect(screen.getByText('이름 미확인')).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
     expect(screen.getByText('시스템')).toBeInTheDocument();
     expect(screen.getByText('원본').closest('details')).toHaveTextContent(REQUEST.requester_actor_id);
     expect(screen.getByText('원본').closest('details')).toHaveTextContent('30000000-0000-0000-0000-000000000003');

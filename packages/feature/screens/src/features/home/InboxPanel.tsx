@@ -1,3 +1,4 @@
+import { actorLabelsById } from '../../lib/cross-system/actor-labels';
 import { type DeclaredCapabilityItem, type NotificationDto, isCapability, isDeclaredCapabilityId } from '@ap/feature-shared';
 import {
   Button,
@@ -181,7 +182,7 @@ export function InboxPanel({
     enabled: actorIds.length > 0,
     retry: false,
   });
-  const actorNames = new Map((resolvedActors.data?.actors ?? []).map((actor) => [actor.id, actor.display_name]));
+  const actorNames = actorLabelsById(resolvedActors.data?.actors);
   const sectionRef = React.useRef<HTMLElement>(null);
   const emptyRef = React.useRef<HTMLDivElement>(null);
   // Where the row that was just acted on sat; set by an action, consumed once focus has fallen to <body>.

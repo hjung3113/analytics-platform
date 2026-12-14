@@ -1,3 +1,4 @@
+import { personStates } from '../../person-states';
 // /admin/managed-systems route tests (issue #87 registry rebuild).
 // Verifies admin sees the registry + header actions, non-admin sees the
 // PermissionGate fallback, the registry renders rows with owner chips +
@@ -309,6 +310,22 @@ describe('/admin/managed-systems route', () => {
       )).rejects.toBeInstanceOf(ApiError);
     });
     await waitFor(() => expect(result.current).toBeUndefined());
+  });
+
+  test.each(['login', 'blank', 'uuid'] as const)('renders default system owner and reviewer in the %s state', async state => {
+    const { displayName, email, label } = personStates[state];
+    installFetch({
+      permissionState: 'approved',
+      managedSystems: [{ ...TABLEAU, default_reviewer_actor_id: TABLEAU.default_owner_actor_id }],
+      resolve: { actors: [{ id: TABLEAU.default_owner_actor_id, display_name: displayName, email }], teams: [] },
+    });
+    renderRoute();
+    expect(await screen.findAllByText(label, { exact: true })).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Tableau 설정' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('edit-default-owner-tableau')).toHaveTextContent(label);
+      expect(screen.getByTestId('edit-default-reviewer-tableau')).toHaveTextContent(label);
+    });
   });
 
   test('admin sees the registry, owner chip, area pill, and requests count', async () => {
