@@ -57,7 +57,7 @@ export type PlatformQueryOptions = {
   refreshEpoch?: number;
   /**
    * Opt-in for protected single reads (contract §17): accepts only an answer from a read started after the current
-   * activation (mount, reopen, input or `refreshEpoch` change — including a return to earlier inputs — or `refetch`).
+   * activation (mount, reopen, mode/input/`refreshEpoch` change — including a return to earlier inputs — or `refetch`).
    * Withholds prior and cached answers while fetching, paused offline, or disabled. Default `false`.
    */
   freshOnActivation?: boolean;
@@ -70,7 +70,7 @@ export type PlatformQueryOptions = {
  * (session switch, dev response scenario). identity 'context' (default) includes the global Context; 'session' drops it —
  * a period/room/condition change neither refetches nor hides the result (destination single-row lookup, docs/06 §22).
  * A `refreshEpoch` change lets an in-flight read settle before fetching again, with the available result kept as `refreshing`.
- * With `freshOnActivation: true`, each activation (mount, reopen, input/epoch change including a return to earlier inputs,
+ * With `freshOnActivation: true`, each activation (mount, reopen, mode/input/epoch change including a return to earlier inputs,
  * or `refetch`) requires a fresh settled answer and hides prior/cached responses while fetching, paused offline, or disabled.
  * Refreshes of the same running input coalesce into one follow-up.
  * The key carries a per-instance id, because `run` is the caller's: no sharing across instances.
@@ -153,6 +153,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   const [cancelledKey, setCancelledKey] = useState<string | null>(null);
   const [activation, setActivation] = useState(() => ({
     baseHash,
+    freshOnActivation,
     ready,
     refreshEpoch,
     seq: 1,
@@ -160,24 +161,26 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     queued: false,
     cancelled: false,
   }));
+  const modeChanged = activation.freshOnActivation !== freshOnActivation;
   const activationKey = [...baseKey, activation.seq];
-  const running = freshOnActivation && client.getQueryState(activationKey)?.fetchStatus === 'fetching';
+  const running = freshOnActivation && !modeChanged && client.getQueryState(activationKey)?.fetchStatus === 'fetching';
   const activationCancelled = ready && activation.cancelled;
   let currentActivation = activation;
-  if (freshOnActivation) {
+  if (freshOnActivation || modeChanged) {
     const inputsChanged = activation.baseHash !== baseHash;
     const reopenedGate = ready && !activation.ready;
     const epochBumped = ready && !Object.is(activation.refreshEpoch, refreshEpoch);
     const activeRunning = running && !activationCancelled;
-    const replace = inputsChanged || reopenedGate || (ready && !activeRunning && (epochBumped || activation.queued));
+    const replace = modeChanged || inputsChanged || reopenedGate || (ready && !activeRunning && (epochBumped || activation.queued));
     if (replace || epochBumped) {
       currentActivation = {
         baseHash,
+        freshOnActivation,
         ready,
         refreshEpoch,
         seq: activation.seq + Number(replace),
         discardThrough: lastRequest,
-        queued: !replace,
+        queued: freshOnActivation && !replace,
         cancelled: false,
       };
       setActivation(currentActivation);
@@ -199,8 +202,8 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     });
   }, [client, freshOnActivation, hash]);
   const scopeHash = jsonHash([kind, gen, ...(keepScope ?? []), isIdle]);
-  const cancelled = freshOnActivation ? ready && currentActivation.cancelled : ready && cancelledKey === hash;
-  if (!freshOnActivation && cancelledKey !== null && !cancelled) setCancelledKey(null);
+  const cancelled = modeChanged ? false : freshOnActivation ? ready && currentActivation.cancelled : ready && cancelledKey === hash;
+  if (cancelledKey !== null && (freshOnActivation || !cancelled)) setCancelledKey(null);
   const active = ready && !cancelled;
   const [gate, setGate] = useState({ ready, discardThrough: 0 });
   const reopened = ready && !gate.ready;
@@ -247,8 +250,8 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     if (prior?.at !== live.at || prior.key !== live.key || prior.answer !== live.answer) setLastSuccess(live);
   } else if (lastSuccess && (!prior || revoked)) setLastSuccess(null);
 
-  const guard = useRef({ ready, hash });
-  useLayoutEffect(() => { guard.current = { ready, hash }; });
+  const guard = useRef({ ready, hash, freshOnActivation });
+  useLayoutEffect(() => { guard.current = { ready, hash, freshOnActivation }; });
   const { refetch: engineRefetch } = query;
   const trackedRefreshEpoch = freshOnActivation ? 0 : refreshEpoch;
   const [epoch, setEpoch] = useState({ value: trackedRefreshEpoch, after: 0 });
@@ -268,16 +271,16 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   // TanStack's `refetch()` ignores `enabled`; a closed gate (06 §19) stays closed. `cancelRefetch: false` lets observers of one key share the request.
   const refetch = useCallback(() => {
     if (!guard.current.ready) return;
-    if (freshOnActivation) {
+    if (guard.current.freshOnActivation) {
       setActivation(prev => {
-        const queued = client.getQueryCache().get(guard.current.hash)?.state.fetchStatus === 'fetching';
+        const queued = !prev.cancelled && client.getQueryCache().get(guard.current.hash)?.state.fetchStatus === 'fetching';
         return { ...prev, seq: prev.seq + Number(!queued), discardThrough: lastRequest, queued, cancelled: false };
       });
       return;
     }
     setCancelledKey(null);
     void engineRefetch({ cancelRefetch: false });
-  }, [client, engineRefetch, freshOnActivation]);
+  }, [client, engineRefetch]);
   const activationSeq = currentActivation.seq;
   const pause = useCallback(() => {
     if (freshOnActivation) {

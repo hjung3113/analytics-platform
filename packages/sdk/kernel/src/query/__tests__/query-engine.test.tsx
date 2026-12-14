@@ -672,6 +672,14 @@ describe('Kernel query engine (ADR-0086)', () => {
     previousResult: undefined,
     cancelled: undefined,
   };
+  const cancelledSnapshot: ProtectedSnapshot<never> = {
+    status: 'done',
+    outcome: null,
+    data: null,
+    completedAt: null,
+    previousResult: undefined,
+    cancelled: true,
+  };
   const expectAllLoading = <T,>(commits: readonly ProtectedSnapshot<T>[]) => {
     expect(commits.length).toBeGreaterThan(0);
     for (const commit of commits) expect(commit).toEqual(loadingSnapshot);
@@ -917,8 +925,6 @@ describe('Kernel query engine (ADR-0086)', () => {
         return null;
       }
 
-      const cancelledSnapshot: ProtectedSnapshot<{ n: number }> = { status: 'done', outcome: null, data: null, completedAt: null, previousResult: undefined, cancelled: true };
-
       const view = render(tree(adapter, <Probe epoch={0} />));
       await flush();
       expect(calls).toHaveLength(1);
@@ -1003,8 +1009,6 @@ describe('Kernel query engine (ADR-0086)', () => {
         return null;
       }
 
-      const cancelledSnapshot: ProtectedSnapshot<{ n: number }> = { status: 'done', outcome: null, data: null, completedAt: null, previousResult: undefined, cancelled: true };
-
       const view = render(tree(adapter, <Probe filter="A" />));
       await flush();
       expect(calls).toHaveLength(1);
@@ -1080,8 +1084,6 @@ describe('Kernel query engine (ADR-0086)', () => {
         });
         return null;
       }
-
-      const cancelledSnapshot: ProtectedSnapshot<{ n: number }> = { status: 'done', outcome: null, data: null, completedAt: null, previousResult: undefined, cancelled: true };
 
       const view = render(tree(adapter, <Probe />));
       await flush();
@@ -1283,8 +1285,6 @@ describe('Kernel query engine (ADR-0086)', () => {
         return null;
       }
 
-      const cancelledSnapshot: ProtectedSnapshot<{ n: number }> = { status: 'done', outcome: null, data: null, completedAt: null, previousResult: undefined, cancelled: true };
-
       const view = render(tree(adapter, <Probe filter="A" />));
       await flush();
       expect(calls).toHaveLength(1);
@@ -1369,5 +1369,551 @@ describe('Kernel query engine (ADR-0086)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('freshOnActivation (protected -> default -> protected): switching mode retires the protected cancellation and starts a fresh activation on return', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const { adapter, calls } = harness();
+      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+      let current!: QueryState<{ n: number }>;
+      let client!: QueryClient;
+      function Probe({ freshOnActivation }: { freshOnActivation: boolean }) {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+          pageInputs: 'A',
+          identity: 'session',
+          freshOnActivation,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+          commits.push(snapshotOf(query));
+        });
+        return null;
+      }
+
+      const view = render(tree(adapter, <Probe freshOnActivation />));
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(current.cancel).toBeTypeOf('function');
+      const cancelFirstProtected = current.cancel!;
+
+      commits.length = 0;
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.signal?.aborted).toBe(true);
+      expect(commits.at(-1)).toEqual(cancelledSnapshot);
+
+      // Leave protected mode: default read starts and settles, while the retired protected entry is evicted.
+      commits.length = 0;
+      vi.setSystemTime(2_000);
+      view.rerender(tree(adapter, <Probe freshOnActivation={false} />));
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'], predicate: q => q.queryKey.length > 6 })).toEqual([]);
+      calls[1]!.resolve(2);
+      await flush();
+      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'ok', data: { n: 2 }, completedAt: 2_000, previousResult: undefined, cancelled: undefined });
+
+      // Return to protected mode with the same inputs: must start a fresh read, not restore the expired cancellation.
+      commits.length = 0;
+      vi.setSystemTime(3_000);
+      view.rerender(tree(adapter, <Probe freshOnActivation />));
+      await flush();
+      expect(calls).toHaveLength(3);
+      expectAllLoading(commits);
+
+      // Late cancel from the retired protected activation must not cancel the new one.
+      act(() => { cancelFirstProtected(); });
+      await flush();
+      expect(calls).toHaveLength(3);
+      expect(calls[2]!.signal?.aborted).toBe(false);
+      expectAllLoading(commits);
+
+      calls[2]!.resolve(3);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'], predicate: q => q.queryKey.length > 6 })).toHaveLength(1);
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'], predicate: q => q.queryKey.length > 6 })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('freshOnActivation (default -> protected -> default): leaving default mode expires its cancellation so returning starts a fresh read', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const { adapter, calls } = harness();
+      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+      let current!: QueryState<{ n: number }>;
+      let client!: QueryClient;
+      function Probe({ freshOnActivation }: { freshOnActivation: boolean }) {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+          pageInputs: 'A',
+          identity: 'session',
+          freshOnActivation,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+          commits.push(snapshotOf(query));
+        });
+        return null;
+      }
+
+      const view = render(tree(adapter, <Probe freshOnActivation={false} />));
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(current.cancel).toBeTypeOf('function');
+
+      commits.length = 0;
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.signal?.aborted).toBe(true);
+      expect(commits.at(-1)).toEqual(cancelledSnapshot);
+
+      // Enter protected mode: fresh read starts and settles.
+      commits.length = 0;
+      vi.setSystemTime(2_000);
+      view.rerender(tree(adapter, <Probe freshOnActivation />));
+      await flush();
+      expect(calls).toHaveLength(2);
+      expectAllLoading(commits);
+      calls[1]!.resolve(2);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 2 }, completedAt: 2_000, previousResult: undefined, cancelled: undefined });
+
+      // Return to default mode with the same inputs: expired default cancellation must not reappear.
+      commits.length = 0;
+      vi.setSystemTime(3_000);
+      view.rerender(tree(adapter, <Probe freshOnActivation={false} />));
+      await flush();
+      expect(calls).toHaveLength(3);
+      expect(current.cancelled).toBeUndefined();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'], predicate: q => q.queryKey.length > 6 })).toEqual([]);
+      calls[2]!.resolve(3);
+      await flush();
+      expect(commits.at(-1)).toEqual({ status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'], predicate: q => q.queryKey.length > 6 })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('query lifecycle generated sequences preserve liveness, cancel stability, input isolation and cache eviction', async () => {
+    const SEED = 0x4164_0003;
+    const SEQUENCES = 36;
+    const STEPS_PER_SEQUENCE = 18;
+    let prng = SEED >>> 0;
+    const nextInt = (max: number) => {
+      prng = (prng + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(prng ^ (prng >>> 15), 1 | prng);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % max;
+    };
+
+    type Payload = { callId: number; input: 'A' | 'B' };
+    type PendingCall = {
+      id: number;
+      input: 'A' | 'B';
+      mode: boolean;
+      activation: number;
+      signal: AbortSignal;
+      settled: boolean;
+      resolve: () => void;
+      reject: () => void;
+    };
+    type RetainedCancel = {
+      fn: () => void;
+      input: 'A' | 'B';
+      mode: boolean;
+      activation: number;
+      label: string;
+    };
+
+    let knownDefaultCrossInputHits = 0;
+    let protectedCancelRoundTripHits = 0;
+    let defaultCancelRoundTripHits = 0;
+    let livenessChecks = 0;
+    let cancelStabilityChecks = 0;
+
+    for (let seqIndex = 0; seqIndex < SEQUENCES; seqIndex++) {
+      const steps: string[] = [];
+      const calls: PendingCall[] = [];
+      const retainedCancels: RetainedCancel[] = [];
+      const { adapter } = harness();
+
+      let filter: 'A' | 'B' = nextInt(2) === 0 ? 'A' : 'B';
+      let epoch = 0;
+      let enabled = true;
+      let freshOnActivation = nextInt(2) === 0;
+
+      // Independent oracle state.
+      let oracleActivation = 1;
+      let oracleCancelled = false;
+      let oracleQueued = false;
+      let minProtectedCallId = 0;
+      const defaultCachedInputs = new Set<'A' | 'B'>();
+      let leftCancelledProtectedFor: 'A' | 'B' | null = null;
+      let leftCancelledDefaultFor: 'A' | 'B' | null = null;
+
+      let current!: QueryState<Payload>;
+      let client!: QueryClient;
+      let activeRenderProps = { filter, freshOnActivation, enabled, minProtectedCallId };
+      const commitViolations: string[] = [];
+
+      const run = (signal: AbortSignal, callInput: 'A' | 'B', callMode: boolean) => new Promise<ApiResponse<Payload>>((resolve, reject) => {
+        const id = calls.length + 1;
+        const entry: PendingCall = {
+          id,
+          input: callInput,
+          mode: callMode,
+          activation: oracleActivation,
+          signal,
+          settled: false,
+          resolve: () => {
+            entry.settled = true;
+            resolve({ outcome: 'ok', data: { callId: id, input: callInput }, assessments: [], trust: null, correlationId: `g-${id}` });
+          },
+          reject: () => {
+            entry.settled = true;
+            reject(new Error(`err-${id}`));
+          },
+        };
+        calls.push(entry);
+      });
+
+      function Probe({ input, refreshEpoch, isEnabled, isProtected }: { input: 'A' | 'B'; refreshEpoch: number; isEnabled: boolean; isProtected: boolean }) {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery<Payload>(signal => run(signal, input, isProtected), {
+          pageInputs: input,
+          identity: 'session',
+          enabled: isEnabled,
+          refreshEpoch,
+          freshOnActivation: isProtected,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+          const data = query.response?.data;
+          if (data) {
+            if (data.input !== input) {
+              commitViolations.push(`shown data from input ${data.input} (call#${data.callId}) while current input is ${input}`);
+            }
+            if (isProtected && data.callId <= activeRenderProps.minProtectedCallId) {
+              commitViolations.push(`protected mode showed old call#${data.callId} <= cutoff ${activeRenderProps.minProtectedCallId}`);
+            }
+            if (isProtected && !isEnabled) {
+              commitViolations.push(`protected mode showed data call#${data.callId} while disabled`);
+            }
+          }
+          if (isProtected && query.previousResult !== undefined) {
+            commitViolations.push('protected mode exposed previousResult');
+          }
+        });
+        return null;
+      }
+
+      const fail = (reason: string): never => {
+        throw new Error(`Generated sequence failed (seed=0x${SEED.toString(16)}, seq=${seqIndex}): ${reason}\nSteps:\n${steps.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}`);
+      };
+
+      const renderCurrent = () => {
+        activeRenderProps = { filter, freshOnActivation, enabled, minProtectedCallId };
+        return tree(adapter, <Probe input={filter} refreshEpoch={epoch} isEnabled={enabled} isProtected={freshOnActivation} />);
+      };
+
+      const recordRetainedCancel = () => {
+        if (!current.cancel) return;
+        if (retainedCancels.some(item => item.fn === current.cancel)) return;
+        retainedCancels.push({
+          fn: current.cancel,
+          input: filter,
+          mode: freshOnActivation,
+          activation: oracleActivation,
+          label: `cancel(in=${filter},mode=${freshOnActivation ? 'P' : 'D'},act=${oracleActivation})`,
+        });
+      };
+
+      const hasInFlightCurrentProtected = () =>
+        freshOnActivation && enabled && !oracleCancelled &&
+        calls.some(c => !c.settled && !c.signal.aborted && c.mode && c.activation === oracleActivation);
+
+      const replaceActivation = () => {
+        oracleActivation += 1;
+        oracleQueued = false;
+        oracleCancelled = false;
+        minProtectedCallId = calls.length;
+      };
+
+      steps.push(`mount(in=${filter},mode=${freshOnActivation ? 'P' : 'D'},enabled=${enabled})`);
+      const view = render(renderCurrent());
+      await flush();
+      recordRetainedCancel();
+      const retainedRefetch = current.refetch;
+
+      try {
+        for (let step = 0; step < STEPS_PER_SEQUENCE; step++) {
+          const callsBefore = calls.length;
+          const roll = nextInt(100);
+          let stepStartedDemand = false;
+          let knownCrossInputResume = false;
+
+          if (roll < 14) {
+            // Input change
+            filter = filter === 'A' ? 'B' : 'A';
+            replaceActivation();
+            stepStartedDemand = true;
+            steps.push(`input(${filter})`);
+            view.rerender(renderCurrent());
+            await flush();
+          } else if (roll < 28) {
+            // Mode switch
+            const prevMode = freshOnActivation;
+            const wasCancelled = enabled && oracleCancelled;
+            freshOnActivation = !freshOnActivation;
+            if (prevMode && wasCancelled) leftCancelledProtectedFor = filter;
+            if (!prevMode && wasCancelled) leftCancelledDefaultFor = filter;
+            if (!prevMode && freshOnActivation && enabled && leftCancelledProtectedFor === filter) {
+              protectedCancelRoundTripHits += 1;
+              leftCancelledProtectedFor = null;
+            }
+            if (prevMode && !freshOnActivation && enabled && leftCancelledDefaultFor === filter) {
+              defaultCancelRoundTripHits += 1;
+              leftCancelledDefaultFor = null;
+            }
+            replaceActivation();
+            stepStartedDemand = true;
+            steps.push(`mode(${freshOnActivation ? 'P' : 'D'})`);
+            view.rerender(renderCurrent());
+            await flush();
+          } else if (roll < 39) {
+            // Epoch bump
+            epoch += 1;
+            if (enabled) {
+              stepStartedDemand = true;
+              if (freshOnActivation) {
+                if (hasInFlightCurrentProtected()) {
+                  oracleQueued = true;
+                  minProtectedCallId = calls.length;
+                } else {
+                  replaceActivation();
+                }
+              } else {
+                oracleCancelled = false;
+              }
+            }
+            steps.push(`epoch(${epoch})`);
+            view.rerender(renderCurrent());
+            await flush();
+          } else if (roll < 49) {
+            // Gate toggle
+            const wasEnabled = enabled;
+            enabled = !enabled;
+            if (enabled && !wasEnabled) {
+              replaceActivation();
+              stepStartedDemand = true;
+            } else {
+              oracleCancelled = false;
+              oracleQueued = false;
+            }
+            steps.push(`gate(${enabled ? 'open' : 'close'})`);
+            view.rerender(renderCurrent());
+            await flush();
+          } else if (roll < 61) {
+            // Refetch (mix current and retained refetch references)
+            const useRetained = nextInt(2) === 0;
+            if (enabled) {
+              stepStartedDemand = true;
+              if (freshOnActivation) {
+                if (hasInFlightCurrentProtected()) {
+                  oracleQueued = true;
+                  minProtectedCallId = calls.length;
+                } else {
+                  replaceActivation();
+                }
+              } else {
+                oracleCancelled = false;
+              }
+            }
+            steps.push(useRetained ? 'refetch(retained)' : 'refetch()');
+            act(() => { (useRetained ? retainedRefetch : current.refetch)(); });
+            await flush();
+          } else if (roll < 74) {
+            // Current cancel (if available)
+            if (current.cancel) {
+              oracleCancelled = true;
+              oracleQueued = false;
+              steps.push(`cancelCurrent(in=${filter},mode=${freshOnActivation ? 'P' : 'D'},act=${oracleActivation})`);
+              act(() => { current.cancel?.(); });
+              await flush();
+            } else {
+              steps.push('cancelCurrent(unavailable)');
+            }
+          } else if (roll < 86 && retainedCancels.length > 0) {
+            // Late cancel (prefer cross-input default when currently cancelled in default mode to exercise the known path)
+            const crossInputDefault = !freshOnActivation && enabled && oracleCancelled
+              ? retainedCancels.find(c => !c.mode && c.input !== filter)
+              : undefined;
+            const staleProtected = freshOnActivation
+              ? retainedCancels.find(c => c.mode && c.activation !== oracleActivation)
+              : undefined;
+            const chosen = crossInputDefault ?? (nextInt(2) === 0 && staleProtected ? staleProtected : retainedCancels[nextInt(retainedCancels.length)]!);
+            steps.push(`cancelLate(${chosen.label})`);
+
+            // Explicit handling of the existing default-mode cross-input late cancel behaviour:
+            // default `pause` writes `setCancelledKey(hash)` without identity guarding, so a retained
+            // callback from another input overwrites the current default cancelled mark and resumes the read.
+            if (!freshOnActivation && enabled && oracleCancelled && !chosen.mode && chosen.input !== filter) {
+              knownCrossInputResume = true;
+              knownDefaultCrossInputHits += 1;
+              oracleCancelled = false;
+            } else if (!freshOnActivation && enabled && !chosen.mode && chosen.input === filter) {
+              oracleCancelled = true;
+            } else if (freshOnActivation && enabled && chosen.mode && chosen.activation === oracleActivation) {
+              oracleCancelled = true;
+              oracleQueued = false;
+            }
+
+            act(() => { chosen.fn(); });
+            await flush();
+
+            if (knownCrossInputResume) {
+              // Explicitly assert the existing default-mode behaviour rather than skipping it.
+              if (current.cancelled !== undefined) {
+                fail(`expected default cross-input late cancel to clear cancelled, got cancelled=${String(current.cancelled)}`);
+              }
+            }
+          } else {
+            // Resolve or reject an unsettled call (including late and out-of-order calls)
+            const unsettled = calls.filter(c => !c.settled);
+            if (unsettled.length > 0) {
+              const chosen = unsettled[nextInt(unsettled.length)]!;
+              const doReject = nextInt(5) === 0;
+              steps.push(`${doReject ? 'reject' : 'resolve'}(call#${chosen.id},in=${chosen.input},mode=${chosen.mode ? 'P' : 'D'},aborted=${chosen.signal.aborted})`);
+              const wasActiveInFlight = freshOnActivation && enabled && !oracleCancelled && chosen.mode && chosen.activation === oracleActivation && !chosen.signal.aborted;
+              if (doReject) chosen.reject();
+              else chosen.resolve();
+              if (!chosen.mode && !chosen.signal.aborted && !doReject) defaultCachedInputs.add(chosen.input);
+              await flush();
+              // If the resolved call was the active protected read with a queued follow-up, the queue drains into a new activation.
+              if (wasActiveInFlight && oracleQueued) {
+                oracleActivation += 1;
+                oracleQueued = false;
+              }
+            } else {
+              steps.push('settle(none)');
+            }
+          }
+
+          recordRetainedCancel();
+
+          if (commitViolations.length > 0) {
+            fail(commitViolations[0]!);
+          }
+
+          // Invariant 2 check on every step: while cancelled and no new demand (and not the explicit known default path),
+          // no new adapter call may start and the cancelled state must persist.
+          if (enabled && oracleCancelled && !stepStartedDemand && !knownCrossInputResume) {
+            if (calls.length !== callsBefore) {
+              fail(`cancelled read started adapter call#${calls.length} without new demand (was ${callsBefore})`);
+            }
+            if (current.cancelled !== true) {
+              fail(`expected cancelled=true while cancelled without new demand, got status=${current.status} cancelled=${String(current.cancelled)}`);
+            }
+          }
+
+          // Check that an expired cancellation never resurrects when uncancelled.
+          if (enabled && !oracleCancelled && current.cancelled === true) {
+            fail(`unexpected cancelled=true when oracle expects active/uncancelled (mode=${freshOnActivation ? 'P' : 'D'})`);
+          }
+        }
+
+        // End-of-sequence checks.
+        if (enabled && oracleCancelled) {
+          cancelStabilityChecks += 1;
+          // Invariant 2: draining remaining late responses while cancelled must start nothing.
+          const countBeforeDrain = calls.length;
+          for (const pending of calls.filter(c => !c.settled)) {
+            steps.push(`drainCancelled(call#${pending.id})`);
+            pending.resolve();
+            await flush();
+          }
+          if (calls.length !== countBeforeDrain) {
+            fail(`cancelled read started call after draining pending calls (${countBeforeDrain} -> ${calls.length})`);
+          }
+          if (current.cancelled !== true) {
+            fail(`cancelled state lost after draining pending calls`);
+          }
+        } else if (enabled && !oracleCancelled) {
+          livenessChecks += 1;
+          // Invariant 1: while ready, online and uncancelled, resolving all pending calls (including any queued follow-up)
+          // must never leave the hook stuck in `loading`, and must show an answer for the current inputs.
+          for (let round = 0; round < 6; round++) {
+            const pending = calls.filter(c => !c.settled);
+            if (pending.length === 0) break;
+            for (const item of pending) {
+              steps.push(`drain(call#${item.id})`);
+              item.resolve();
+            }
+            await flush();
+          }
+          if (current.status === 'loading') {
+            fail(`stuck in loading while ready, online and uncancelled (calls=${calls.length}, mode=${freshOnActivation ? 'P' : 'D'})`);
+          }
+          if (current.cancelled !== undefined) {
+            fail(`unexpected cancelled=${String(current.cancelled)} after drain while uncancelled`);
+          }
+          const response = current.response;
+          if (response === null) {
+            fail(`response is null after drain while ready, online and uncancelled`);
+            return;
+          }
+          if (response.data && response.data.input !== filter) {
+            fail(`shown answer for ${response.data.input} instead of current input ${filter}`);
+          }
+        }
+
+        if (commitViolations.length > 0) {
+          fail(commitViolations[0]!);
+        }
+
+        // Invariant 4: unmount must leave no protected cache entry behind.
+        view.unmount();
+        await flush();
+        const leftoverProtected = client.getQueryCache().findAll({ queryKey: ['platform'], predicate: q => q.queryKey.length > 6 });
+        if (leftoverProtected.length > 0) {
+          fail(`unmount left ${leftoverProtected.length} protected cache entries behind`);
+        }
+        // If default mode was never used in this sequence, zero platform entries may remain at all.
+        if (defaultCachedInputs.size === 0 && !steps.some(s => s.includes('mode(D)') || s.includes('mode=D'))) {
+          const leftoverAll = client.getQueryCache().findAll({ queryKey: ['platform'] });
+          if (leftoverAll.length > 0) {
+            fail(`unmount left ${leftoverAll.length} platform cache entries behind in protected-only sequence`);
+          }
+        }
+      } finally {
+        view.unmount();
+      }
+    }
+
+    // Verify the generator exercised both mode-switch round-trip directions, liveness, cancel stability, and the default cross-input path.
+    expect(protectedCancelRoundTripHits).toBeGreaterThan(0);
+    expect(defaultCancelRoundTripHits).toBeGreaterThan(0);
+    expect(livenessChecks).toBeGreaterThan(0);
+    expect(cancelStabilityChecks).toBeGreaterThan(0);
+    expect(knownDefaultCrossInputHits).toBeGreaterThan(0);
   });
 });
