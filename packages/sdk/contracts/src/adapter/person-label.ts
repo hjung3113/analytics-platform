@@ -11,6 +11,43 @@ function labelComparisonKey(text: string): string {
 }
 
 /**
+ * Uses a supplied alternate label only where distinct IDs share the same shown label.
+ * Alternates must themselves distinguish the ID from every other label in the collection.
+ */
+export function preferDistinctLabels(
+  entries: readonly { id: string; text: string; alternate?: string | undefined }[],
+): string[] {
+  const owners = (items: readonly { id: string; text: string }[]) => {
+    const byLabel = new Map<string, string | typeof COLLIDED>();
+    for (const { id, text } of items) {
+      const key = labelComparisonKey(text);
+      const owner = byLabel.get(key);
+      byLabel.set(key, owner === undefined || owner === id ? id : COLLIDED);
+    }
+    return byLabel;
+  };
+  const base = owners(entries);
+  const proposed = entries.map(({ id, text, alternate }) => {
+    if (!alternate || base.get(labelComparisonKey(text)) !== COLLIDED) return { id, text };
+    const other = base.get(labelComparisonKey(alternate));
+    return { id, text: other === undefined || other === id ? alternate : text };
+  });
+  const final = owners(proposed);
+  return proposed.map(({ text }, index) =>
+    final.get(labelComparisonKey(text)) === COLLIDED ? entries[index]?.text ?? text : text,
+  );
+}
+
+/** When a login already supplies the name, a confirmed full address is the entire name. */
+export function personLabelAlternate(name: string, rest: string, value: string | undefined): { name: string; text: string } | undefined {
+  const suffix = value?.trim();
+  if (!suffix || isUuid(suffix) || suffix.toLowerCase() === name.toLowerCase()) return undefined;
+  return samePersonLoginId(name, suffix) && !name.includes('@') && suffix.includes('@')
+    ? { name: suffix, text: `${suffix}${rest}` }
+    : { name, text: `${name}${rest}${LABEL_SEPARATOR}${suffix}` };
+}
+
+/**
  * Ensures choices belonging to different IDs in one list never share the same comparison key
  * (NFC, collapsed whitespace, trimmed) while leaving each choice's shown base text unchanged.
  *
@@ -289,26 +326,22 @@ export function disambiguatePersonLabels(
   return disambiguateLabels(labelEntries);
 }
 
-function personBaseLabel(member: GroupMember): string {
+function personChoice(member: GroupMember) {
   const name = personFallbackLabel({ id: member.userId, displayName: member.displayName });
   const affiliation = personFallbackLabel({
     id: member.userId,
     displayName: member.affiliation,
     unavailableText: '',
   });
-  return affiliation ? `${name} (${affiliation})` : name;
+  const rest = affiliation ? ` (${affiliation})` : '';
+  return { id: member.userId, text: `${name}${rest}`, alternate: personLabelAlternate(name, rest, member.disambiguation)?.text };
 }
 
-/**
- * Name with the affiliation that tells same-named people apart. Delegates to
- * {@link disambiguateLabels} over `among` plus `member` so different IDs never share a comparison key.
- */
+/** Uses the visible search choices to distinguish people while preserving the exact member ID. */
 export function personLabel(member: GroupMember, among: readonly GroupMember[] = []): string {
-  const base = personBaseLabel(member);
-  const entries = [
-    ...among.map((other) => ({ id: other.userId, text: personBaseLabel(other) })),
-    { id: member.userId, text: base },
-  ];
-  const labels = disambiguateLabels(entries);
-  return labels[labels.length - 1] ?? base;
+  const choice = personChoice(member);
+  const entries = [...among.map(personChoice), choice];
+  const labels = preferDistinctLabels(entries);
+  const distinct = disambiguateLabels(entries.map(({ id, text }, index) => ({ id, text: labels[index] ?? text })));
+  return distinct[distinct.length - 1] ?? choice.text;
 }

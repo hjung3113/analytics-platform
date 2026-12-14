@@ -1,7 +1,7 @@
 import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform, useQueryContext, type Lang } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, createContext, useContext } from 'react';
-import { isAnswered, isUuid, personFallbackLabel, serializeGlobal, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
+import { isAnswered, isUuid, personFallbackLabel, personLabelAlternate, preferDistinctLabels, serializeGlobal, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
 import { Minus, ArrowRight, PanelRight } from 'lucide-react';
 import { DetailDrawer, useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, type TableCell, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
 import { Button, Popover, PopoverContent, PopoverTrigger, StatusBadge } from '@ap/ui';
@@ -13,7 +13,7 @@ import { viewerTimeZone } from '../audit-window';
 
 const NO_FILTERS: ColumnFilter[] = [];
 
-type AuditRow = AuditEvent & { targetDisplayId: string };
+type AuditRow = AuditEvent & { targetDisplayId: string; actorDisplayLabel?: string; targetDisplayLabel?: string };
 
 function actorLabel(row: AuditEvent, unavailableText: string): string {
   return personFallbackLabel({ id: row.actor, displayName: row.actorLabel, unavailableText });
@@ -21,7 +21,7 @@ function actorLabel(row: AuditEvent, unavailableText: string): string {
 
 function targetLabel(row: AuditRow, unavailableText: string): string {
   if (row.target.type !== 'actor') return row.target.label?.trim() || row.targetDisplayId;
-  return personFallbackLabel({ id: row.target.id, displayName: row.target.label, unavailableText });
+  return row.targetDisplayLabel ?? personFallbackLabel({ id: row.target.id, displayName: row.target.label, unavailableText });
 }
 
 /** Computes display labels for unnamed targets on one page: `shortId(id)`, or the full ID when its normalized label collides with another unnamed ID. */
@@ -45,22 +45,51 @@ function unnamedTargetLabels(rows: readonly AuditEvent[]): Map<string, string> {
   return labels;
 }
 
-function displayChoices(
-  rows: readonly AuditEvent[],
-  read: (row: AuditEvent) => { value: string; label?: string; context?: string | null; person?: boolean },
-  unavailableText: string,
-  exactIdHint: string,
-) {
-  const names = new Map<string, { label: string; context?: string | null; person?: boolean; unnamed: boolean }>();
-  for (const row of rows) {
-    const { value, label, context, person } = read(row);
-    if (names.has(value)) continue;
-    const name = label?.trim();
-    if (name || person) names.set(value, { label: name || unavailableText, context, person, unnamed: !name });
+type LabelChoice = {
+  value: string;
+  label?: string | undefined;
+  context?: string | null | undefined;
+  person?: boolean;
+  disambiguation?: string | undefined;
+};
+
+function actorChoice(row: AuditEvent, lang: Lang): LabelChoice {
+  return { value: row.actor, label: actorLabel(row, ''), context: SOURCE_LABEL[row.source][lang], person: true, disambiguation: row.actorDisambiguation };
+}
+
+function targetChoice(row: AuditEvent): LabelChoice {
+  return {
+    value: row.target.id,
+    label: row.target.type === 'actor'
+      ? personFallbackLabel({ id: row.target.id, displayName: row.target.label, unavailableText: '' })
+      : row.target.label,
+    context: row.target.scopeId,
+    person: row.target.type === 'actor',
+    disambiguation: row.target.disambiguation,
+  };
+}
+
+function personLabels(choices: readonly LabelChoice[]) {
+  const entries = choices.flatMap(({ value, label, person, disambiguation }) =>
+    person && label ? [{ id: value, text: label, alternate: personLabelAlternate(label, '', disambiguation)?.text }] : [],
+  );
+  const labels = preferDistinctLabels(entries);
+  return new Map(entries.map((entry, index) => [entry.id, labels[index] ?? entry.text]));
+}
+
+function displayChoices(choices: readonly LabelChoice[], unavailableText: string, exactIdHint: string) {
+  const names = new Map<string, LabelChoice & { label: string; unnamed: boolean }>();
+  for (const choice of choices) {
+    if (names.has(choice.value)) continue;
+    const label = choice.label?.trim();
+    if (label || choice.person) names.set(choice.value, { ...choice, label: label || unavailableText, unnamed: !label });
   }
-  const choices = [...names].map(([value, name]) => ({ value, ...name }));
-  const options = choices.flatMap(({ value, label, context, person, unnamed }) => {
-    const sameName = choices.filter(choice => choice.label === label);
+  const unique = [...names.values()];
+  const preferred = personLabels(unique);
+  const options = unique.flatMap(({ value, label, context, person, unnamed }) => {
+    const alternate = preferred.get(value);
+    if (alternate && alternate !== label) return [{ value, label: alternate }];
+    const sameName = unique.filter(choice => choice.label === label);
     if (sameName.length === 1) return [{ value, label }];
     if (unnamed) return [{ value, label, detail: value }];
     const distinctContext = context && sameName.filter(choice => choice.context === context).length === 1;
@@ -68,6 +97,36 @@ function displayChoices(
     return person ? [] : [{ value, label: `${label} · ${value}` }];
   });
   return { exactId: true, exactIdHint, options };
+}
+
+type VerifiedLabel = { base: string; disambiguation: string | undefined; text: string };
+
+function verifiedLabels(
+  choices: readonly LabelChoice[],
+  previous: ReadonlyMap<string, VerifiedLabel> | undefined,
+  appliedId: string | undefined,
+) {
+  const names = personLabels(choices);
+  const labels = new Map<string, VerifiedLabel>();
+  for (const { value, label, disambiguation } of choices) {
+    if (!label || labels.has(value)) continue;
+    const confirmed = value === appliedId ? previous?.get(value) : undefined;
+    const text = confirmed?.base === label && confirmed.disambiguation === disambiguation
+      ? confirmed.text
+      : names.get(value) ?? label;
+    labels.set(value, { base: label, disambiguation, text });
+  }
+  return labels;
+}
+
+function appliedLabels(labels: ReadonlyMap<string, VerifiedLabel> | undefined) {
+  const confirmedValueLabels = new Map<string, string>();
+  const appliedValueLabels = new Map<string, string>();
+  for (const [id, { base, text }] of labels ?? []) {
+    if (text !== base) confirmedValueLabels.set(id, text);
+    else appliedValueLabels.set(id, text);
+  }
+  return { confirmedValueLabels, appliedValueLabels };
 }
 
 function AuditOriginal({ event }: { event: AuditEvent }) {
@@ -137,7 +196,7 @@ function AuditChangesDrawer({ row, lang, timeZone, fullPageHref, returnFocusRef,
   const entries = useMemo(() => formatAuditChanges(row, lang), [row, lang]);
   const label = targetLabel(row, m('auditTrailUnknownActor'));
   const targetName = isUuid(label) ? auditTypeLabel(row.target.type)[lang] : label;
-  const actorName = actorLabel(row, m('auditTrailUnknownActor'));
+  const actorName = row.actorDisplayLabel ?? actorLabel(row, m('auditTrailUnknownActor'));
   return <DetailDrawer
     identity={row.id}
     title={row.target.type === 'actor' && row.target.id !== row.actor ? <span title={row.target.id}>{targetName}</span> : targetName}
@@ -204,10 +263,15 @@ function AuditTrailView() {
   const timeZone = viewerTimeZone();
   const { adapter, resolveLink, user, revision } = usePlatform();
   const context = useQueryContext();
-  const actorLabelScope = JSON.stringify([user.id, revision, serializeGlobal(context)]);
-  const [actorLabels, setActorLabels] = useState<{ scope: string; labels: ReadonlyMap<string, string> } | null>(null);
-  const appliedValueLabels = actorLabels?.scope === actorLabelScope ? actorLabels.labels : undefined;
-  if (actorLabels !== null && appliedValueLabels === undefined) setActorLabels(null);
+  const labelScope = JSON.stringify([user.id, revision, serializeGlobal(context)]);
+  const [labels, setLabels] = useState<{
+    scope: string;
+    actors: ReadonlyMap<string, VerifiedLabel>;
+    targets: ReadonlyMap<string, VerifiedLabel>;
+    targetType: string | undefined;
+  } | null>(null);
+  const verified = labels?.scope === labelScope ? labels : null;
+  if (labels !== null && verified === null) setLabels(null);
   const [selectedCell, setSelectedCell] = useState<TableCell | null>(null);
   const [openRow, setOpenRow] = useState<AuditRow | null>(null);
   const rowsById = useRef(new Map<string, AuditRow>());
@@ -251,7 +315,7 @@ function AuditTrailView() {
   useEffect(() => {
     if (invalid) {
       rowsById.current.clear();
-      setActorLabels(null);
+      setLabels(null);
       setSelectedCell(null);
       close();
     }
@@ -273,24 +337,20 @@ function AuditTrailView() {
     { ...filterColumnProps('at'), size: 160, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
     { ...filterColumnProps('actor'), size: 110, isCellEmpty: row => !actorLabel(row, ''),
       filterChoices: rows => ({
-        ...displayChoices(rows, row => ({ value: row.actor, label: actorLabel(row, ''), context: SOURCE_LABEL[row.source][lang], person: true }),
-          m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
-        appliedValueLabels,
+        ...displayChoices(rows.map(row => actorChoice(row, lang)), m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
+        ...appliedLabels(verified?.actors),
       }),
-      cell: row => <span title={row.actor}>{actorLabel(row, m('auditTrailUnknownActor'))}</span> },
+      cell: row => <span title={row.actor}>{row.actorDisplayLabel ?? actorLabel(row, m('auditTrailUnknownActor'))}</span> },
     { ...filterColumnProps('action'), size: AUDIT_WIDTHS[lang].action, cell: row => auditActionLabel(row)[lang] },
     { ...filterColumnProps('source'), size: 128, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
     { ...filterColumnProps('targetType'), value: row => row.target.type, size: AUDIT_WIDTHS[lang].targetType,
       filterChoices: () => ({ options: Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label: label[lang] })), fallbackLabel: m('auditTrailUnknownType') }),
       cell: row => auditTypeLabel(row.target.type)[lang] },
     { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 120,
-      filterChoices: rows => displayChoices(rows.filter(row => row.target.type === targetType), row => ({
-        value: row.target.id,
-        label: row.target.type === 'actor'
-          ? personFallbackLabel({ id: row.target.id, displayName: row.target.label, unavailableText: '' })
-          : row.target.label,
-        context: row.target.scopeId, person: row.target.type === 'actor',
-      }), m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
+      filterChoices: rows => ({
+        ...displayChoices(rows.filter(row => row.target.type === targetType).map(targetChoice), m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
+        ...appliedLabels(verified?.targetType === targetType ? verified?.targets : undefined),
+      }),
       cell: row => row.target.type === 'actor'
         ? <span title={row.target.id}>{targetLabel(row, m('auditTrailUnknownActor'))}</span>
         : row.target.label?.trim() || <span className="t-mono text-text-muted" title={row.target.id}>{row.targetDisplayId}</span> },
@@ -299,7 +359,7 @@ function AuditTrailView() {
     { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: AUDIT_WIDTHS[lang].original, cell: row => <AuditOriginal event={row} /> },
     { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 88, cellKind: 'longText',
       isCellEmpty: row => !row.reason, value: row => row.reason, cell: () => '—' },
-  ], [m, lang, timeZone, filterColumnProps, targetType, activateCell, appliedValueLabels]);
+  ], [m, lang, timeZone, filterColumnProps, targetType, activateCell, verified]);
   const destination = openRow && auditDestination(resolveLink, openRow.target);
   const drawer = !invalid && openRow && <AuditChangesDrawer
     row={openRow}
@@ -331,15 +391,21 @@ function AuditTrailView() {
             onActivateCell={activateCell}
             urlState={urlState}
             loadPage={async (pageQuery, signal) => {
+              const query = toAuditQuery(pageQuery.filters ?? NO_FILTERS, { page: pageQuery.page + 1, pageSize: 25, sorting: pageQuery.sorting });
               const settleRows = (rows: readonly AuditRow[]) => {
                 if (signal.aborted) return;
-                // Filter edits hide the prior grid page during the read. Keep its verified names for the applied filter until the new page settles.
-                const labels = new Map<string, string>();
-                for (const row of rows) {
-                  const label = actorLabel(row, '');
-                  if (label && !labels.has(row.actor)) labels.set(row.actor, label);
-                }
-                setActorLabels({ scope: actorLabelScope, labels });
+                // Keep exact labels through the pending read and revalidate against the settled projection.
+                const actors = rows.map(row => actorChoice(row, lang));
+                const targets = rows.filter(row => row.target.type === query.type).map(targetChoice);
+                setLabels(current => {
+                  const previous = current?.scope === labelScope ? current : null;
+                  return {
+                    scope: labelScope,
+                    actors: verifiedLabels(actors, previous?.actors, query.actor),
+                    targets: verifiedLabels(targets, previous?.targetType === query.type ? previous?.targets : undefined, query.targetId),
+                    targetType: query.type,
+                  };
+                });
                 const byId = new Map(rows.map(row => [row.id, row]));
                 rowsById.current = byId;
                 setOpenRow(current => current ? byId.get(current.id) ?? null : null);
@@ -347,7 +413,7 @@ function AuditTrailView() {
               };
               let response;
               try {
-                response = await adapter.auditTrail({ ...toAuditQuery(pageQuery.filters ?? NO_FILTERS, { page: pageQuery.page + 1, pageSize: 25, sorting: pageQuery.sorting }), includeLabels: true }, signal);
+                response = await adapter.auditTrail({ ...query, includeLabels: true }, signal);
               } catch (error) {
                 settleRows([]);
                 throw error; // PlatformDataTable displays the failed load and its recovery.
@@ -355,7 +421,18 @@ function AuditTrailView() {
               const { data } = response;
               const items = data?.items ?? [];
               const displayIds = unnamedTargetLabels(items);
-              const rows = items.map(item => ({ ...item, targetDisplayId: displayIds.get(item.target.id) ?? shortId(item.target.id) }));
+              const actorNames = personLabels(items.map(row => actorChoice(row, lang)));
+              const targetNames = personLabels(items.map(targetChoice));
+              const rows = items.map(item => {
+                const actorDisplayLabel = actorNames.get(item.actor);
+                const targetDisplayLabel = item.target.type === 'actor' ? targetNames.get(item.target.id) : undefined;
+                return {
+                  ...item,
+                  targetDisplayId: displayIds.get(item.target.id) ?? shortId(item.target.id),
+                  ...(actorDisplayLabel !== undefined && { actorDisplayLabel }),
+                  ...(targetDisplayLabel !== undefined && { targetDisplayLabel }),
+                };
+              });
               settleRows(isAnswered(response.outcome) ? rows : []);
               return { ...response, data: data && { rows, total: data.total } };
             }}

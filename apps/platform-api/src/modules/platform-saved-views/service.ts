@@ -14,6 +14,7 @@ import type { Db } from '../../db/client.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';
 import { createAuditService } from '../core/audit/index.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
+import { projectInternalPeople } from '../core/person-display.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { canonicalJson } from '../platform-port/session-version.js';
@@ -103,6 +104,13 @@ const asMember = (row: repo.PersonRow) => ({
   displayName: row.displayName,
   affiliation: row.department?.trim() ?? '',
 });
+
+function projectMember(
+  member: ReturnType<typeof asMember>,
+  people: Awaited<ReturnType<typeof projectInternalPeople>>,
+) {
+  return { ...member, ...people.get(member.userId) };
+}
 
 export function createSavedViewService(deps: SavedViewServiceDeps) {
   const now = deps.now ?? Date.now;
@@ -745,13 +753,21 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
     };
   };
 
+  const projectGroup = async (tx: Tx, actor: ActorContext, entry: ReturnType<typeof groupEntry>['entry']) => {
+    const people = await projectInternalPeople(tx, actor.workspaceId, entry.members.map(member => member.userId));
+    return { ...entry, members: entry.members.map(member => projectMember(member, people)) };
+  };
+
   const listGroups = (session: SavedViewSession) =>
-    read(session, async (tx, actor) =>
-      (await repo.groupsOf(tx, actor.workspaceId))
-        .map((g) => groupEntry(g, actor))
-        .filter((g) => g.canView)
-        .map((g) => g.entry),
-    );
+    read(session, async (tx, actor) => {
+      const entries = (await repo.groupsOf(tx, actor.workspaceId))
+        .map(group => groupEntry(group, actor))
+        .filter(group => group.canView)
+        .map(group => group.entry);
+      const people = await projectInternalPeople(tx, actor.workspaceId,
+        entries.flatMap(entry => entry.members.map(member => member.userId)));
+      return entries.map(entry => ({ ...entry, members: entry.members.map(member => projectMember(member, people)) }));
+    });
 
   const createGroup = (session: SavedViewSession, cmd: CommandOf<'createGroup'>) =>
     write(session, async (tx, _standings, actor) => {
@@ -779,10 +795,8 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         'Saved view group created',
         { group_id: id, member_count: memberIds.length },
       );
-      return ok(
-        groupEntry((await repo.groupById(tx, actor.workspaceId, id)) as repo.GroupRecord, actor)
-          .entry,
-      );
+      const entry = groupEntry((await repo.groupById(tx, actor.workspaceId, id)) as repo.GroupRecord, actor).entry;
+      return ok(await projectGroup(tx, actor, entry));
     });
 
   const updateGroup = (session: SavedViewSession, cmd: CommandOf<'updateGroup'>) =>
@@ -826,7 +840,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         return fail('invalid', 'unknown person');
       const renamed = name !== group.name;
       if (removedEffective.length === 0 && addedEffective.length === 0 && !renamed)
-        return ok(view.entry);
+        return ok(await projectGroup(tx, actor, view.entry));
       if (renamed) await repo.renameGroup(tx, actor.workspaceId, group.id, name);
       await repo.removeFromGroup(tx, group.id, removedEffective);
       await repo.addToGroup(tx, group.id, addedEffective);
@@ -844,12 +858,8 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
           renamed,
         },
       );
-      return ok(
-        groupEntry(
-          (await repo.groupById(tx, actor.workspaceId, group.id)) as repo.GroupRecord,
-          actor,
-        ).entry,
-      );
+      const entry = groupEntry((await repo.groupById(tx, actor.workspaceId, group.id)) as repo.GroupRecord, actor).entry;
+      return ok(await projectGroup(tx, actor, entry));
     });
 
   // ---- people ----
@@ -863,7 +873,9 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       const exact = exactId ? await repo.peopleByIds(tx, actor.workspaceId, [exactId]) : [];
       const named = await repo.searchPeopleByName(tx, actor.workspaceId, query, SEARCH_MAX);
       const seen = new Set(exact.map((p) => p.id));
-      return [...exact, ...named.filter((p) => !seen.has(p.id))].map(asMember);
+      const members = [...exact, ...named.filter((p) => !seen.has(p.id))].map(asMember);
+      const people = await projectInternalPeople(tx, actor.workspaceId, members.map(member => member.userId));
+      return members.map(member => projectMember(member, people));
     });
 
   /** Exact opaque ids (`POST /people/lookup`): a non-uuid or unknown id is simply omitted. */

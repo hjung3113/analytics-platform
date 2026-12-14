@@ -15,6 +15,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
 import { randomUUID, uid } from '../../../test-support/ids.js';
+import { measureQueries } from '../../../test-support/measure-queries.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -1491,6 +1492,86 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     });
   });
 
+  describe('authorized person display', () => {
+    let sequence = 0;
+    async function person(displayName: string, email: string, workspaceId = WORKSPACE_ID, actorType: 'internal_member' | 'system' = 'internal_member') {
+      const { id } = await insertActorRow(dbHandle, {
+        workspaceId, actorType, displayName, email, roleLevel: 'user',
+        externalId: `${PREFIX}-identity-${sequence++}`,
+      });
+      actorIds.push(id);
+      return id;
+    }
+
+    async function group(memberIds: string[]) {
+      const created = await call(alice, 'createGroup', { name: `${PREFIX} Identity`, memberIds });
+      expect(created.ok).toBe(true);
+      return created.value;
+    }
+
+    it.each([
+      ['projects a login ID for same-workspace internal name collisions', ['iris@example.test', 'reed@example.test', 'unconfirmed-collision'], ['iris', 'reed', undefined]],
+      ['uses confirmed addresses when case-insensitive login IDs also collide', ['Fern@example.test', 'fern@other.test'], ['Fern@example.test', 'fern@other.test']],
+    ] as const)('%s', async (title, emails, values) => {
+      const name = `${PREFIX} ${title}`;
+      const ids: string[] = [];
+      for (const email of emails) ids.push(await person(name, email));
+      const created = await group([...ids, bob.id]);
+      const listed = (await call(bob, 'listGroups')).find((entry: Any) => entry.group.id === created.group.id);
+      const updated = await call(alice, 'updateGroup', { id: created.group.id, patch: { name: `${name} updated`.slice(0, 80) } });
+      const results = await call(alice, 'searchPeople', { query: ids[0] });
+      const named = await call(alice, 'searchPeople', { query: name });
+      for (const rows of [created.members, listed.members, updated.value.members, named]) {
+        expect(ids.map(id => rows.find((row: Any) => row.userId === id)?.disambiguation)).toEqual(values);
+      }
+      expect(results[0]).toMatchObject({ userId: ids[0], disambiguation: values[0] });
+      expect(listed.capabilities.canEditMembers).toBe(false);
+      expect(await call(bob, 'updateGroup', { id: created.group.id, patch: { name: 'Denied' } })).toMatchObject({ reason: 'forbidden' });
+      expect(await call(carol, 'updateGroup', { id: created.group.id, patch: { name: 'Denied' } })).toMatchObject({ detail: 'not-found' });
+      expect((await call(carol, 'listGroups')).some((entry: Any) => entry.group.id === created.group.id)).toBe(false);
+      const lookup = await send(alice, '/api/v1/platform/people/lookup', { ids });
+      expect(lookup.json().items).toHaveLength(ids.length);
+      for (const row of lookup.json().items) expect(row).not.toHaveProperty('disambiguation');
+      expect((await send(alice, URL, { op: 'searchPeople', version: 1, query: name }, 'invalid')).statusCode).toBe(403);
+    });
+
+    it('counts only same-workspace internal collision peers and omits the value for a unique name', async () => {
+      const name = `${PREFIX} Isolated name`;
+      const id = await person(name, 'solo@example.test');
+      await person(name, 'neighbor@example.test', foreignWorkspaceId);
+      await person(name, 'automation@example.test', WORKSPACE_ID, 'system');
+      const expected = { userId: id, displayName: name, affiliation: '' };
+      expect(await call(alice, 'searchPeople', { query: name })).toEqual([expected]);
+      expect((await group([id])).members).toEqual([expected]);
+    });
+
+    it.each([
+      ['same@example.test', 'same@example.test', 'same'],
+      ['old@example.test', 'current@example.test', 'current'],
+      ['', 'blank@example.test', 'blank'],
+      ['unknown@example.test', 'unconfirmed-unknown', 'unknown@example.test'],
+      ['', '', ''],
+    ])('projects a confirmed login once or keeps the stored name without a confirmed address (%j, %j)', async (name, email, displayName) => {
+      const id = await person(name, email);
+      for (const rows of [(await group([id])).members, await call(alice, 'searchPeople', { query: id })]) {
+        expect(rows).toEqual([{ userId: id, displayName, affiliation: '' }]);
+      }
+      expect((await q('select display_name from core.actors where id = $1', [id])).rows).toEqual([{ display_name: name }]);
+    });
+
+    it('batches people collision resolution across each response', async () => {
+      const name = `${PREFIX} Measured colleagues`;
+      const ids: string[] = [];
+      for (let index = 0; index < 12; index++) ids.push(await person(name, `measure-${index}@example.test`));
+      await group(ids.slice(0, 1));
+      const small = await measureQueries('group list (one measured member)', () => call(alice, 'listGroups'));
+      await group(ids);
+      const large = await measureQueries('group list (13 measured memberships)', () => call(alice, 'listGroups'));
+      expect(large).toBe(small);
+      await measureQueries('search (12 collision peers)', () => call(alice, 'searchPeople', { query: name }));
+    });
+  });
+
   describe('people', () => {
     describe('department affiliation', () => {
       const displayName = `${PREFIX} Directory Colleague`;
@@ -1529,7 +1610,9 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
 
       it('distinguishes same-named members by department in search and excludes other workspaces and system actors', async () => {
         const found = await call(alice, 'searchPeople', { query: displayName });
-        expect(found).toEqual(expect.arrayContaining(members));
+        expect(found).toEqual(expect.arrayContaining(members.map(member => ({
+          ...member, disambiguation: expect.stringMatching(/-directory-\d$/),
+        }))));
         expect(found).toHaveLength(members.length);
       });
 
@@ -1553,7 +1636,9 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
           groups.find((entry: Any) => entry.group.id === created.value.group.id),
           'directory group',
         );
-        expect(listed.members).toEqual(expect.arrayContaining(members));
+        expect(listed.members).toEqual(expect.arrayContaining(members.map(member => ({
+          ...member, disambiguation: expect.stringMatching(/-directory-\d$/),
+        }))));
         expect(listed.members).toHaveLength(members.length);
       });
     });

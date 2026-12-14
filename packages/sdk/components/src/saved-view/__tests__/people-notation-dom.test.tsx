@@ -120,3 +120,42 @@ it.each(DIALOGS)(`keeps choices distinct and uses one notation in $search (seed 
     unmount();
   }
 }, 30_000);
+
+it.each(DIALOGS)('distinguishes duplicate selectable people and keeps selection by ID in $search', async dialog => {
+  const first = { userId: 'person-1', displayName: '김민수', affiliation: '포토', disambiguation: 'minsu.kim' };
+  const second = { ...first, userId: 'person-2', disambiguation: 'minsu.second' };
+  dialog.render([first, second], []);
+  const search = screen.getByLabelText(dialog.search);
+  await act(async () => { fireEvent.change(search, { target: { value: '김민수' } }); });
+  const pick = screen.getByRole('checkbox', { name: '김민수 포토 · minsu.second' });
+  pick.focus();
+  fireEvent.keyDown(pick, { key: ' ' });
+  fireEvent.keyUp(pick, { key: ' ' });
+  // JSDOM does not synthesize the native spacebar click.
+  fireEvent.click(pick);
+  fireEvent.change(search, { target: { value: '' } });
+  expect(within(screen.getByRole('list', { name: dialog.chosen })).getByRole('button', {
+    name: '김민수 포토 · minsu.second 제거',
+  })).toBeInTheDocument();
+});
+
+it.each(DIALOGS)('adds a suffix only to simultaneously visible duplicate labels in $search', dialog => {
+  const first = { userId: 'person-1', displayName: '김민수', affiliation: '포토', disambiguation: 'minsu.kim' };
+  const second = { ...first, userId: 'person-2', disambiguation: 'minsu.second' };
+  for (const member of [first, second]) {
+    const { unmount } = dialog.render([], [member]);
+    expect(within(screen.getByRole('list', { name: dialog.chosen })).getByRole('button', {
+      name: '김민수 포토 제거',
+    })).toBeInTheDocument();
+    unmount();
+  }
+});
+
+it.each(DIALOGS)('shows a confirmed full address once when it extends the projected login name in $search', async dialog => {
+  const first = { userId: 'person-1', displayName: 'minsu', affiliation: '포토', disambiguation: 'minsu@first.test' };
+  const second = { ...first, userId: 'person-2', disambiguation: 'minsu@second.test' };
+  dialog.render([first, second], []);
+  await act(async () => { fireEvent.change(screen.getByLabelText(dialog.search), { target: { value: 'minsu' } }); });
+  expect(screen.getByRole('checkbox', { name: 'minsu@first.test 포토' })).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: 'minsu@second.test 포토' })).toBeInTheDocument();
+});

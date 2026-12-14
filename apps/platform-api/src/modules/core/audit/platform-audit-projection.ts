@@ -3,6 +3,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { actors, teams } from '../../../db/schema/core.js';
 import type { Tx } from '../../../db/tx.js';
+import { loginComparisonKey, loginId, projectInternalPeople } from '../person-display.js';
 
 // platform ADR-0069 decision 6: the allowlisted audit projection for the platform audit screen.
 // `core.platform_audit_events` owns the row and field allowlists, including settings changes (migration 0180).
@@ -35,6 +36,8 @@ export interface PlatformAuditRow {
   at: string;
   actor: string;
   actorLabel?: string;
+  actorDisambiguation?: string;
+  personTarget?: { displayName: string; disambiguation?: string };
   actorType: string;
   eventType: string;
   subjectType: string;
@@ -53,6 +56,7 @@ const rowSchema = z.object({
   audit_id: z.string().uuid().nullable(),
   occurred_at: z.union([z.date(), z.string()]).nullable(),
   actor_label: z.string().nullable().optional(),
+  label_actor_id: z.string().uuid().nullable().optional(),
   actor_external_id: z.string().nullable(),
   actor_kind: z.string().nullable(),
   event_type: z.string().nullable(),
@@ -74,10 +78,6 @@ const nameKindByField = new Map<string, NameKind>([
   ['default_reviewer_team_id', 'team'],
   ['owner_team_id', 'team'],
 ]);
-
-function loginId(email: string): string {
-  return email.split('@', 1)[0] ?? email;
-}
 
 async function settingsActorLabels(tx: Tx, workspaceId: string, ids: Set<string>) {
   const labels = new Map<string, string>();
@@ -105,7 +105,7 @@ async function settingsActorLabels(tx: Tx, workspaceId: string, ids: Set<string>
     const full = `${name} · ${email}`;
     if (labels.get(id) === full) continue;
     const login = loginId(email);
-    const same = loginId(peerEmail).toLowerCase() === login.toLowerCase();
+    const same = loginComparisonKey(peerEmail) === loginComparisonKey(email);
     labels.set(id, same ? full : `${name} · ${login}`);
   }
   return labels;
@@ -159,7 +159,7 @@ export async function platformAuditEvents(
   f: PlatformAuditFilter,
 ): Promise<{ rows: PlatformAuditRow[]; total: number }> {
   const result = await tx.execute(sql`
-    SELECT p.*, a.display_name AS actor_label FROM core.platform_audit_events(
+    SELECT p.*, a.display_name AS actor_label, a.id AS label_actor_id FROM core.platform_audit_events(
       ${f.workspaceId}::uuid, ${f.subjectType ?? null}::text, ${f.subjectId ?? null}::uuid,
       ${f.actor ?? null}::text, ${f.action ?? null}::text, ${f.source ?? null}::text,
       ${f.from ? f.from.toISOString() : null}::timestamptz,
@@ -188,7 +188,38 @@ export async function platformAuditEvents(
     });
   }
   if (f.includeLabels) await labelSettingsChanges(tx, f.workspaceId, rows);
+  await labelAuditPeople(tx, f, parsed, rows);
   return { rows, total: parsed[0]?.total ?? 0 };
+}
+
+async function labelAuditPeople(
+  tx: Tx,
+  filter: PlatformAuditFilter,
+  parsed: readonly z.infer<typeof globalRowSchema>[],
+  rows: PlatformAuditRow[],
+) {
+  if (!filter.includeLabels) return;
+  const actorIds = new Map<string, string>();
+  for (const row of parsed) {
+    if (row.actor_external_id && row.label_actor_id && row.actor_kind === 'internal_member') {
+      actorIds.set(row.actor_external_id, row.label_actor_id);
+    }
+  }
+  const personIds = [...actorIds.values()];
+  for (const row of rows) if (row.subjectType === 'actor') personIds.push(row.subjectId);
+  const people = await projectInternalPeople(tx, filter.workspaceId, personIds);
+  for (const row of rows) {
+    const id = actorIds.get(row.actor);
+    const actor = id === undefined ? undefined : people.get(id);
+    if (actor) {
+      row.actorLabel = actor.displayName;
+      if (actor.disambiguation !== undefined) row.actorDisambiguation = actor.disambiguation;
+    }
+    if (row.subjectType === 'actor') {
+      const target = people.get(row.subjectId);
+      if (target) row.personTarget = target;
+    }
+  }
 }
 
 export interface PlatformEntityAuditPageFilter {

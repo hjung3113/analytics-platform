@@ -388,9 +388,11 @@ const deniedView = z.strictObject({ id, denied: z.literal(true), reason: z.strin
 export const savedViewListItemSchema = z.union([savedViewEntrySchema, deniedView]);
 // The server may omit approvedCopy until it checks access to the approved copy independently (#3251).
 const approvalRequest = z.strictObject({ viewId: id, requestedBy: z.string(), requestedAt: z.number(), targetVersion: version, changes: strings, approverSpace: id.optional(), rejectReason: z.string().optional(), approvedCopy: menuViewRecord.optional() });
+const savedViewPersonSchema = groupMemberSchema.extend({ disambiguation: z.string().optional() });
+
 const groupEntry = z.strictObject({
   group: z.strictObject({ id, kind: z.enum(['org-team', 'custom']), name: z.string(), memberCount: z.number().int(), managerIds: strings.optional() }),
-  members: z.array(groupMemberSchema),
+  members: z.array(savedViewPersonSchema),
   capabilities: z.strictObject({ canView: z.boolean(), canEditMembers: z.boolean(), canRename: z.boolean(), canDelete: z.boolean() }),
 });
 
@@ -427,7 +429,7 @@ export const savedViewResponseSchemas = {
   listGroups: z.array(groupEntry),
   createGroup: result(groupEntry),
   updateGroup: result(groupEntry),
-  searchPeople: z.array(groupMemberSchema),
+  searchPeople: z.array(savedViewPersonSchema),
   importLocal: result(savedViewImportOutcomeSchema),
 } as const;
 export type SavedViewOp = keyof typeof savedViewResponseSchemas;

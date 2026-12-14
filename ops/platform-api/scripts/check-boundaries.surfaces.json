@@ -25,6 +25,10 @@
       "reason": "Direct import of createAuditService and AuditService type (pre-existing callers bypassing core/audit/index)."
     },
     {
+      "target": "core/person-display",
+      "reason": "Projects internal person labels for authorized saved-view directory and group member IDs."
+    },
+    {
       "target": "core/audit/index",
       "reason": "Public barrel for Core audit service factory and audit projection queries."
     },

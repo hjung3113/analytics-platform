@@ -1,4 +1,5 @@
-import { disambiguateLabels, personFallbackLabel, type GroupMember } from '@ap/contracts';
+import { useMemo, useState } from 'react';
+import { disambiguateLabels, personFallbackLabel, personLabelAlternate, preferDistinctLabels, type GroupMember } from '@ap/contracts';
 
 /** Adds or removes one person by id; the list keeps its order and never holds a person twice. */
 export function toggleMember(list: readonly GroupMember[], member: GroupMember): GroupMember[] {
@@ -16,6 +17,7 @@ export function personNotations(
   selected: readonly GroupMember[],
   results: readonly GroupMember[],
   unavailableName: string,
+  confirmed?: ReadonlyMap<string, PersonNotation>,
 ): { selected: PersonNotation[]; results: PersonNotation[] } {
   const entries = [...selected, ...results].map((member, index) => {
     const name = personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: unavailableName });
@@ -38,12 +40,37 @@ export function personNotations(
   }
 
   const choices = entries.map(entry => ({ member: entry.member, preferred: preferredById.get(entry.member.userId) ?? entry }));
-  const labels = disambiguateLabels(choices.map(({ member, preferred }) => ({ id: member.userId, text: preferred.text })));
+  const alternatives = choices.map(({ preferred: { member, text, nameEnd } }) =>
+    personLabelAlternate(text.slice(0, nameEnd), text.slice(nameEnd), member.disambiguation),
+  );
+  const preferredLabels = preferDistinctLabels(choices.map(({ member, preferred }, index) => ({
+    id: member.userId, text: preferred.text, alternate: alternatives[index]?.text,
+  })));
+  const labels = disambiguateLabels(choices.map(({ member, preferred }, index) => ({ id: member.userId, text: preferredLabels[index] ?? preferred.text })));
   const notations = choices.map(({ member, preferred: { text: base, nameEnd } }, index): PersonNotation => {
-    const text = labels[index];
-    if (text === undefined) throw new Error('Expected a label for each person choice');
-    return { member, text, parts: [text.slice(0, nameEnd), text.slice(nameEnd)], suffixed: text !== base };
+    const text = labels[index] ?? base;
+    const held = index < selected.length ? confirmed?.get(member.userId) : undefined;
+    if (held && text === base) return held;
+    const alternate = alternatives[index];
+    const split = alternate && preferredLabels[index] === alternate.text ? alternate.name.length : nameEnd;
+    return { member, text, parts: [text.slice(0, split), text.slice(split)], suffixed: text !== base };
   });
 
   return { selected: notations.slice(0, selected.length), results: notations.slice(selected.length) };
+}
+
+/** A checked choice keeps its confirmed notation when the search narrows or clears. */
+export function usePersonNotations(selected: readonly GroupMember[], results: readonly GroupMember[], unavailableName: string) {
+  const [confirmed, setConfirmed] = useState<ReadonlyMap<string, PersonNotation>>(() => new Map());
+  const notations = useMemo(() => personNotations(selected, results, unavailableName, confirmed),
+    [selected, results, unavailableName, confirmed]);
+  const remember = (notation: PersonNotation, { checked }: { checked: boolean }) => {
+    setConfirmed(current => {
+      const next = new Map(current);
+      if (checked && notation.suffixed) next.set(notation.member.userId, notation);
+      else next.delete(notation.member.userId);
+      return next;
+    });
+  };
+  return { ...notations, remember };
 }

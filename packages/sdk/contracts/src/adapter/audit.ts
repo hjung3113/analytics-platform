@@ -11,6 +11,8 @@ export type AuditTarget = {
   type: string; // EntityRef.type vocabulary. Not a contracts union.
   /** Authorized human-readable name, when the producer can resolve it. */
   label?: string;
+  /** Labeled global audit only, for a person target with an internal namesake. */
+  disambiguation?: string;
   id: string; // opaque destination id. Callers must not parse it.
   scopeId: string | null; // site when the destination is site-partitioned; null when it has no site. Never inferred from id (ADR-0004).
 };
@@ -23,6 +25,8 @@ export type AuditEvent = {
   actor: string;
   /** Authorized human-readable name of the event principal, when available. */
   actorLabel?: string;
+  /** Labeled global audit only, for an internal principal with an internal namesake. */
+  actorDisambiguation?: string;
   action: AuditAction;
   source: AuditSource;
   /** Required. No persisted events exist, so there is no optional shim. */

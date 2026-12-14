@@ -93,7 +93,13 @@ export type SavedViewPatch = { name?: string; myMenu?: boolean; target?: CustomG
 
 export type ViewGroup = { id: string; kind: 'org-team' | 'custom'; name: string; memberCount: number; managerIds?: string[] };
 /** `affiliation` tells same-named people apart in people search and member lists. */
-export type GroupMember = { userId: string; displayName: string; affiliation: string };
+export type GroupMember = {
+  userId: string;
+  displayName: string;
+  affiliation: string;
+  /** Search and group responses only. A confirmed login ID or full address for an internal namesake. */
+  disambiguation?: string;
+};
 
 /** Per-object actions the store computes; the UI is built from these, never from a single role. */
 export type ViewCapabilities = { canView: boolean; canCopy: boolean; canEdit: boolean; canShare: boolean; canApprove: boolean; canRevoke: boolean; canWithdraw?: boolean; reason?: string };

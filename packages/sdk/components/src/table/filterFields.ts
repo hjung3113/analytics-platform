@@ -32,6 +32,8 @@ export type ExactTextFilterChoices = {
   options: readonly { value: string; label: string; detail?: string }[];
   /** Verified labels for exact values absent from the editor options, shown in the applied chip and Add Filter preview. */
   appliedValueLabels?: ReadonlyMap<string, string>;
+  /** Verified labels retained for applied exact values even when the current editor uses a shorter option label. */
+  confirmedValueLabels?: ReadonlyMap<string, string> | undefined;
   exactId?: boolean;
   exactIdHint?: string;
   fallbackLabel?: string;

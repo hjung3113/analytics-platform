@@ -31,9 +31,10 @@ export interface PlatformAuditEvent {
   at: string;
   actor: string;
   actorLabel?: string;
+  actorDisambiguation?: string;
   action: PlatformAuditAction;
   source: 'user' | 'system';
-  target: { type: string; id: string; scopeId: null; label?: string };
+  target: { type: string; id: string; scopeId: null; label?: string; disambiguation?: string };
   changes?: Record<string, [string | null, string | null]>;
 }
 
@@ -64,10 +65,16 @@ export function toAuditEvent(row: PlatformAuditRow, targetLabel?: string): Platf
     id: row.id,
     at: row.at,
     actor: row.actor,
-    ...(row.actorLabel && { actorLabel: row.actorLabel }),
+    ...(row.actorLabel !== undefined && { actorLabel: row.actorLabel }),
+    ...(row.actorDisambiguation !== undefined && { actorDisambiguation: row.actorDisambiguation }),
     action: AUDIT_ACTION_BY_EVENT_TYPE[row.eventType as keyof typeof AUDIT_ACTION_BY_EVENT_TYPE],
     source: row.actorType === 'system' ? 'system' : 'user',
-    target: { type: row.subjectType, id: row.subjectId, scopeId: null, ...(targetLabel && { label: targetLabel }) },
+    target: {
+      type: row.subjectType, id: row.subjectId, scopeId: null,
+      ...(targetLabel && { label: targetLabel }),
+      ...(row.personTarget && { label: row.personTarget.displayName }),
+      ...(row.personTarget?.disambiguation !== undefined && { disambiguation: row.personTarget.disambiguation }),
+    },
     ...(Object.keys(changes).length > 0 ? { changes } : {}),
   };
 }

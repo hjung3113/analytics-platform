@@ -40,6 +40,7 @@ type FixtureOptions = {
   filterWindow?: boolean;
   scopes?: typeof session.scopes;
   readExactActor?: (actor: string, signal?: AbortSignal) => Promise<AuditEvent[] | null>;
+  readExactTarget?: (targetId: string, signal?: AbortSignal) => Promise<AuditEvent[] | null>;
 };
 
 function holdActorRead() {
@@ -66,7 +67,8 @@ function fixture(items: AuditEvent[] = [], options?: FixtureOptions) {
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     auditTrail: async (query: AuditTrailQuery, signal?: AbortSignal) => {
       calls.push(query);
-      const exactRead = query.actor ? options?.readExactActor?.(query.actor, signal) : undefined;
+      const actorRead = query.actor ? options?.readExactActor?.(query.actor, signal) : undefined;
+      const exactRead = actorRead ?? (query.targetId ? options?.readExactTarget?.(query.targetId, signal) : undefined);
       const rows = exactRead ? await exactRead : rowsFor(query);
       const empty = exactRead !== undefined && rows?.length === 0;
       const response: ApiResponse<AuditTrailPage> = {
@@ -242,6 +244,72 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     } finally {
       offsetHeight.mockRestore();
     }
+  });
+
+  it('keeps the confirmed audit label while the selected ID lookup is pending and after it settles', async ({ onTestFinished }) => {
+    const viewport = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'row' ? 32 : 420;
+    });
+    onTestFinished(() => { viewport.mockRestore(); });
+    const items = duplicateActors(['user', 'user']).map((row, index) => ({
+      ...row, actorDisambiguation: index ? 'minseo.second' : 'minseo.first',
+    }));
+    const selected = items[1]!;
+    const read = holdActorRead();
+    const f = renderAudit('/admin/audit', items, { readExactActor: () => read.promise });
+    await screen.findByText(/^2건 ·/);
+    await applyOne('actor', '김민서 · minseo.second');
+    await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: selected.actor }));
+    expect(chip('actor')?.textContent).toBe('행위자 김민서 · minseo.second');
+    await act(async () => { read.resolve([selected]); });
+    expect(chip('actor')?.textContent).toBe('행위자 김민서 · minseo.second');
+    expect(await screen.findByRole('gridcell', { name: '김민서' })).toBeTruthy();
+  });
+
+  it('rejects the confirmed collision label when the viewer changes during the exact read', async () => {
+    const items = duplicateActors(['user', 'user']).map((row, index) => ({
+      ...row, actorDisambiguation: index ? 'minseo.second' : 'minseo.first',
+    }));
+    const selected = items[1]!;
+    const previous = holdActorRead();
+    const current = holdActorRead();
+    const readExactActor = vi.fn<NonNullable<FixtureOptions['readExactActor']>>()
+      .mockReturnValueOnce(previous.promise).mockReturnValue(current.promise);
+    const f = renderAudit('/admin/audit', items, { readExactActor });
+    await screen.findByText(/^2건 ·/);
+    await applyOne('actor', '김민서 · minseo.second');
+    await waitFor(() => expect(readExactActor).toHaveBeenCalledTimes(1));
+    expect(chip('actor')?.textContent).toBe('행위자 김민서 · minseo.second');
+    act(() => f.changeViewer('different-admin'));
+    await waitFor(() => expect(readExactActor).toHaveBeenCalledTimes(2));
+    await act(async () => { previous.resolve([selected]); });
+    expect(chip('actor')?.textContent).toBe(`행위자 ${selected.actor}`);
+  });
+
+  it('keeps the confirmed person target label while the exact target read is pending and after it settles', async ({ onTestFinished }) => {
+    const viewport = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'row' ? 32 : 420;
+    });
+    onTestFinished(() => { viewport.mockRestore(); });
+    const items = actorIds.map((id, index): AuditEvent => ({
+      ...EVENT, id, target: {
+        type: 'actor', id, scopeId: null, label: '김민서',
+        disambiguation: index ? 'minseo.second' : 'minseo.first',
+      },
+    }));
+    const selected = items[1]!;
+    const read = holdActorRead();
+    const f = renderAudit('/admin/audit?filter=targetType:equals:actor', items, { readExactTarget: () => read.promise });
+    await screen.findByText(/^2건 ·/);
+    fireEvent.click(screen.getByRole('button', { name: '대상 ID 필터' }));
+    const dialog = await screen.findByRole('dialog', { name: '대상 ID' });
+    fireEvent.click(within(dialog).getByRole('radio', { name: '김민서 · minseo.second' }));
+    apply(dialog);
+    await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ type: 'actor', targetId: selected.target.id }));
+    expect(chip('targetId')?.textContent).toBe('대상 ID 김민서 · minseo.second');
+    await act(async () => { read.resolve([selected]); });
+    expect(await screen.findByRole('gridcell', { name: '김민서' })).toBeTruthy();
+    expect(chip('targetId')?.textContent).toBe('대상 ID 김민서 · minseo.second');
   });
 
   it('keeps the known actor name on the chip and Add Filter preview while the exact-ID read is pending', async () => {

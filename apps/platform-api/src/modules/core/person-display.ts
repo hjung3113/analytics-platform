@@ -1,0 +1,67 @@
+import { sql } from 'drizzle-orm';
+import type { Tx } from '../../db/tx.js';
+import { UUID_REGEX } from '../../lib/http-headers.js';
+
+export function loginId(email: string): string {
+  return email.split('@', 1)[0] ?? email;
+}
+
+export function loginComparisonKey(email: string): string {
+  return loginId(email).toLowerCase();
+}
+
+type PersonDisplay = { displayName: string; disambiguation?: string };
+
+const emailShape = '^[^[:space:]@]+@[^[:space:]@]+$';
+const blank = '^[[:space:]]*$';
+
+/** The caller has already authorized the displayed IDs. Scope candidates and peers before comparing names. */
+export async function projectInternalPeople(tx: Tx, workspaceId: string, ids: readonly string[]) {
+  const projected = new Map<string, PersonDisplay>();
+  if (ids.length === 0) return projected;
+
+  // Displayed people and peers use one snapshot, including the exact projected names.
+  const result = await tx.execute<{ id: string; display_name: string; email: string | null; displayed: boolean }>(sql`
+    WITH directory AS (
+      SELECT id, display_name,
+        CASE WHEN email ~ ${emailShape} AND split_part(email, '@', 1) !~* ${UUID_REGEX.source}
+          THEN email END AS email
+      FROM core.actors
+      WHERE workspace_id = ${workspaceId}::uuid AND actor_type = 'internal_member'
+    ), people AS (
+      SELECT id, email, id = ANY(${sql.param([...new Set(ids)])}::uuid[]) AS displayed,
+        CASE WHEN email IS NOT NULL
+            AND (display_name ~ ${blank} OR btrim(display_name) ~ ${emailShape})
+          THEN split_part(email, '@', 1)
+          ELSE display_name END AS display_name
+      FROM directory
+    )
+    SELECT id, email, displayed, display_name FROM people
+    WHERE display_name IN (SELECT display_name FROM people WHERE displayed)
+  `);
+
+  const names = new Map<string, { count: number; logins: Map<string, number> }>();
+  for (const person of result.rows) {
+    let peers = names.get(person.display_name);
+    if (!peers) {
+      peers = { count: 0, logins: new Map() };
+      names.set(person.display_name, peers);
+    }
+    peers.count++;
+    if (person.email !== null) {
+      const key = loginComparisonKey(person.email);
+      peers.logins.set(key, (peers.logins.get(key) ?? 0) + 1);
+    }
+  }
+  for (const { id, display_name: displayName, email, displayed } of result.rows) {
+    if (!displayed) continue;
+    const person: PersonDisplay = { displayName };
+    const peers = names.get(displayName);
+    if (email !== null && peers && peers.count > 1) {
+      const sharedLogin = (peers.logins.get(loginComparisonKey(email)) ?? 0) > 1;
+      person.disambiguation = sharedLogin ? email : loginId(email);
+    }
+    projected.set(id, person);
+  }
+  return projected;
+}

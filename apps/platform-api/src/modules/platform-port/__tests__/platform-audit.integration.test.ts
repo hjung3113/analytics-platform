@@ -6,7 +6,8 @@
 
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -16,6 +17,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
+import { measureQueries } from '../../../test-support/measure-queries.js';
 import { denyCapability, insertPermissionRequestRow } from '../../../test-support/permissions-fixtures.js';
 import { insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 
@@ -31,7 +33,7 @@ type Envelope = {
   data: {
     items?: Array<Record<string, unknown>>;
     total?: number;
-    events?: Array<{ id: string }>;
+    events?: Array<{ id: string; actorDisambiguation?: string }>;
     nextCursor?: string | null;
   } | null;
   assessments: unknown[];
@@ -326,6 +328,133 @@ describe.skipIf(!runIntegration)('platform port audit reads (#621)', () => {
 
   const idsOf = (body: Envelope) => (body.data?.items ?? []).map((i) => i.id);
   const byIdAsc = (...keys: string[]) => keys.map((k) => seeded[k] as string).sort();
+
+  describe('authorized audit person display', () => {
+    let sequence = 0;
+    async function person(displayName: string, email: string, actorType: 'internal_member' | 'system' = 'internal_member', workspaceId = WORKSPACE_ID) {
+      const externalId = `${PREFIX}-identity-${sequence++}`;
+      const { id } = await insertActorRow(dbHandle, { workspaceId, actorType, externalId, displayName, email, roleLevel: 'user' });
+      actorIds.push(id);
+      return { id, externalId };
+    }
+
+    async function roleChange({ id }: { id: string }, subjectId = id) {
+      return seedAudit(`identity-${sequence}-${subjectId}`, {
+        actorId: id, eventType: 'actor_role_changed', subjectType: 'actor', subjectId, hours: 100,
+      });
+    }
+
+    it.each([
+      ['projects a login ID for same-workspace internal name collisions', ['iris@example.test', 'reed@example.test'], ['iris', 'reed']],
+      ['uses confirmed addresses when case-insensitive login IDs also collide', ['Fern@example.test', 'fern@other.test'], ['Fern@example.test', 'fern@other.test']],
+    ] as const)('%s', async (name, emails, values) => {
+      const { cookie } = await newActor('admin');
+      const first = await person(name, emails[0]);
+      const second = await person(name, emails[1]);
+      const eventId = await roleChange(first, second.id);
+      const query = { actor: first.externalId, type: 'actor', targetId: second.id };
+      const labeled = await search({ ...query, includeLabels: true }, cookie);
+      expect(labeled.data?.items).toEqual([expect.objectContaining({
+        id: eventId, actor: first.externalId, actorLabel: name, actorDisambiguation: values[0],
+        target: { type: 'actor', id: second.id, scopeId: null, label: name, disambiguation: values[1] },
+      })]);
+    });
+
+    it('keeps the value within the approved labeled projections', async () => {
+      const { cookie } = await newActor('admin');
+      const first = await person('Restricted collision', 'restricted-one@example.test');
+      const second = await person('Restricted collision', 'restricted-two@example.test');
+      const id = await roleChange(first, second.id);
+      const query = { actor: first.externalId, type: 'actor', targetId: second.id };
+      const sql = vi.spyOn(pg.Client.prototype, 'query');
+      const unlabeled = await search(query, cookie).then(result => {
+        const statements: readonly (readonly unknown[])[] = sql.mock.calls;
+        const auditStatement = statements.find(([statement]) =>
+          typeof statement === 'object' && statement !== null && 'text' in statement
+          && typeof statement.text === 'string' && statement.text.includes('FROM core.platform_audit_events'));
+        expect(auditStatement?.[0]).toMatchObject({
+          text: expect.stringMatching(/\$2::text, \$3::uuid,\s+\$4::text/),
+        });
+        expect(auditStatement?.[1]).toEqual(expect.arrayContaining(['actor', second.id, first.externalId]));
+        expect(JSON.stringify(auditStatement?.[0])).not.toContain(first.externalId);
+        return result;
+      }).finally(() => sql.mockRestore());
+      expect(unlabeled.data?.items).toEqual([expect.objectContaining({
+        id, target: { type: 'actor', id: second.id, scopeId: null },
+      })]);
+      expect(unlabeled.data?.items?.[0]).not.toHaveProperty('actorDisambiguation');
+      expect((await search({ ...query, includeLabels: true }, userCookie)).outcome).toBe('forbidden');
+      expect((await search({ ...query, targetId: first.id, includeLabels: true }, cookie)).outcome).toBe('empty');
+
+      const { id: voc } = await insertVocDirectly(dbHandle, WORKSPACE_ID, msId, seedActorId, 'identity audit');
+      vocIds.push(voc);
+      await seedAudit('identity-entity', { actorId: first.id, eventType: 'voc_created', subjectType: 'voc', subjectId: voc, hours: 100 });
+      const entity = await entityAudit({ type: 'voc', id: voc, scopeId: null }, cookie);
+      expect(entity.outcome).toBe('ok');
+      expect(entity.data?.events).not.toHaveLength(0);
+      for (const row of entity.data?.events ?? []) expect(row).not.toHaveProperty('actorDisambiguation');
+    });
+
+    it('counts only same-workspace internal collision peers', async () => {
+      const { cookie } = await newActor('admin');
+      const workspaceId = randomUUID();
+      await migrateHandle.pool.query('insert into core.workspaces (id, name) values ($1, $2)', [workspaceId, PREFIX]);
+      const name = `${PREFIX} isolated`;
+      const internal = await person(name, 'solo@example.test');
+      const system = await person(name, 'system@example.test', 'system');
+      const foreign = await person(name, 'foreign@example.test', 'internal_member', workspaceId);
+      try {
+        await roleChange(internal, foreign.id);
+        await roleChange(system, internal.id);
+        const internalRows = (await search({ actor: internal.externalId, includeLabels: true }, cookie)).data?.items;
+        expect(internalRows).toEqual([expect.objectContaining({
+          actorLabel: name, target: { type: 'actor', scopeId: null, id: foreign.id },
+        })]);
+        expect(internalRows?.[0]).not.toHaveProperty('actorDisambiguation');
+        const systemRows = (await search({ actor: system.externalId, includeLabels: true }, cookie)).data?.items;
+        expect(systemRows).toEqual([expect.objectContaining({
+          actorLabel: name, target: { type: 'actor', scopeId: null, id: internal.id, label: name },
+        })]);
+        expect(systemRows?.[0]).not.toHaveProperty('actorDisambiguation');
+      } finally {
+        await migrateHandle.pool.query('delete from core.actors where id = $1', [foreign.id]);
+        await migrateHandle.pool.query('delete from core.workspaces where id = $1', [workspaceId]);
+      }
+    });
+
+    it.each([
+      ['same@example.test', 'same@example.test', 'same'],
+      ['old@example.test', 'current@example.test', 'current'],
+      ['', 'blank@example.test', 'blank'],
+      ['unknown@example.test', 'no-confirmed-address', 'unknown@example.test'],
+      ['', '', ''],
+    ])('projects a confirmed login once or keeps the stored name without a confirmed address (%j, %j)', async (name, email, label) => {
+      const { cookie } = await newActor('admin');
+      const actor = await person(name, email);
+      await roleChange(actor);
+      const { data } = await search({ actor: actor.externalId, includeLabels: true }, cookie);
+      expect(data?.items).toEqual([expect.objectContaining({
+        actorLabel: label, target: { type: 'actor', id: actor.id, scopeId: null, label },
+      })]);
+      expect(data?.items?.[0]).not.toHaveProperty('actorDisambiguation');
+      const persisted = await migrateHandle.pool.query('select display_name from core.actors where id = $1', [actor.id]);
+      expect(persisted.rows).toEqual([{ display_name: name }]);
+    });
+
+    it('batches people collision resolution across each response', async () => {
+      const { cookie } = await newActor('admin');
+      const name = `${PREFIX} measured`;
+      const actor = await person(name, 'measure-actor@example.test');
+      for (let index = 0; index < 12; index++) {
+        const target = await person(name, `measure-${index}@example.test`);
+        await roleChange(actor, target.id);
+      }
+      const query = { actor: actor.externalId, type: 'actor', includeLabels: true };
+      const small = await measureQueries('audit (one row)', () => search({ ...query, pageSize: 1 }, cookie));
+      const large = await measureQueries('audit (12 rows, 13 people)', () => search({ ...query, pageSize: 12 }, cookie));
+      expect(large).toBe(small);
+    });
+  });
 
   describe('auditTrail', () => {
     it('401 without a session cookie', async () => {

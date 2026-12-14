@@ -91,8 +91,9 @@ function AssigneeSearch({ fields, required, choices, search }: Pick<AssigneeProp
   // A searched person stays named after the search text (and with it the results) is cleared.
   const [picked, setPicked] = useState<ComboboxOption | null>(null);
   const fixed = new Set(choices.map(choice => choice.value));
-  const options = [...choices, ...people.results.filter(person => !fixed.has(person.userId))
-    .map(person => ({ value: person.userId, label: personLabel(person, people.results) }))];
+  const results = people.results.filter(person => !fixed.has(person.userId));
+  const options = [...choices, ...results.map(person => ({ value: person.userId, label: personLabel(person, results) }))];
+  const pickedLabel = picked?.value === fields.values.assigneeActorId ? picked?.label : undefined;
   const error = fields.errors.assigneeActorId;
   let status: string | undefined;
   if (people.status === 'loading') status = tx(issueText.peopleSearching);
@@ -100,7 +101,7 @@ function AssigneeSearch({ fields, required, choices, search }: Pick<AssigneeProp
   return <FormField label={tx(issueText.assignee)} required={required} error={error}>
     {control => <>
       <Combobox {...control} options={options} value={fields.values.assigneeActorId || null} filterOptions={false} disabled={fields.disabled}
-        getLabel={value => picked?.value === value ? picked.label : undefined} loading={people.status === 'loading'}
+        selectedContent={pickedLabel} loading={people.status === 'loading'}
         onSearchChange={setQuery} onChange={value => { setPicked(options.find(option => option.value === value) ?? null); fields.setValue('assigneeActorId', value); }}
         placeholder={tx(issueText.assigneePlaceholder)} searchPlaceholder={tx(issueText.peopleSearchPlaceholder)} listboxLabel={tx(issueText.assignee)}
         emptyText={tx(issueText.peopleSearchEmpty)} loadingText={tx(issueText.peopleSearching)} footerText={status} />
