@@ -260,6 +260,15 @@ export async function resolveInBatches(run: ResolveRun, jobId: string, rowNos: r
   return { ok: true, version: current, planVersion };
 }
 
+export type CancelOutcome = 'ok' | 'forbidden' | 'not_found' | 'failed';
+export function cancelFailureCopy(outcome: Exclude<CancelOutcome, 'ok'>, fallback: Text): Text {
+  switch (outcome) {
+    case 'forbidden': return catalogMessages.forbidden;
+    case 'not_found': return importMessages.applyJobNotFound;
+    case 'failed': return fallback;
+  }
+}
+
 export type ApplyEnd =
   | { kind: 'done'; status: 'completed' | 'partial_failure'; planVersion: number; counts: ImportApplyCounts }
   | { kind: 'conflict'; reason: 'plan_version' | 'state' }
@@ -269,7 +278,34 @@ export type ApplyEnd =
   | { kind: 'failed'; status?: ImportJobStatus }
   | { kind: 'stalled' }
   | { kind: 'aborted' };
-export type ApplyProgress = { remaining: number; counts: ImportApplyCounts };
+export type ApplyProgress = { status: ImportJobStatus; remaining: number; counts: ImportApplyCounts };
+export type ObservedApply = { counts: ImportApplyCounts; status: ImportJobStatus };
+export type ApplySnapshot =
+  | { kind: 'current'; counts: ImportApplyCounts; status: ImportJobStatus }
+  | { kind: 'last_confirmed'; counts: ImportApplyCounts; status: ImportJobStatus }
+  | { kind: 'unconfirmed' };
+
+export function observedFromDetail(detail: ImportDetail | null | undefined): ObservedApply | null {
+  if (!detail?.applyCounts) return null;
+  return { counts: detail.applyCounts, status: detail.job.status };
+}
+
+export function resolveApplySnapshot(
+  after: ApiResponse<ImportDetail> | null,
+  outcome: ApplyEnd,
+  lastObserved: ObservedApply | null,
+): ApplySnapshot {
+  if (after?.outcome === 'ok' && after.data?.applyCounts) {
+    return { kind: 'current', counts: after.data.applyCounts, status: after.data.job.status };
+  }
+  if (outcome.kind === 'done') {
+    return { kind: 'current', counts: outcome.counts, status: outcome.status };
+  }
+  if (lastObserved) {
+    return { kind: 'last_confirmed', counts: lastObserved.counts, status: lastObserved.status };
+  }
+  return { kind: 'unconfirmed' };
+}
 type ApplyStep = (expectedPlanVersion: number) => Promise<ActionResult<ImportApplyResult>>;
 const RETRY_LIMIT = 2;
 const STALL_LIMIT = 5;
@@ -303,7 +339,7 @@ export async function runApplyLoop(input: {
       continue;
     }
     busy = 0; planVersion = data.planVersion;
-    input.onProgress?.({ remaining: data.remaining, counts: data.counts });
+    input.onProgress?.({ status: data.status, remaining: data.remaining, counts: data.counts });
     if (data.status === 'completed' || data.status === 'partial_failure') return { kind: 'done', status: data.status, planVersion, counts: data.counts };
     if (data.status === 'failed' || data.status === 'cancelled') return { kind: 'failed', status: data.status };
     if (data.remaining < lowest) { lowest = data.remaining; still = 0; } else { still += 1; if (still >= STALL_LIMIT) return { kind: 'stalled' }; }
@@ -314,7 +350,7 @@ export const APPLY_END_TEXT = {
   conflict_plan_version: importMessages.planVersionConflict,
   conflict_state: importMessages.stateConflict,
   forbidden: catalogMessages.forbidden,
-  not_found: importMessages.jobNotFound,
+  not_found: importMessages.applyJobNotFound,
   busy: importMessages.applyBusy,
   failed: importMessages.applyNoResponse,
   stalled: importMessages.applyStalled,

@@ -43,7 +43,7 @@ const row = (rowNo: number, appliedStatus: ImportRowView['applyStatus']): Import
 describe('runApplyLoop action-level refusals (#4191 addition)', () => {
   it.each([
     ['forbidden', 'forbidden', catalogMessages.forbidden.ko],
-    ['not_found', 'not_found', importMessages.jobNotFound.ko],
+    ['not_found', 'not_found', importMessages.applyJobNotFound.ko],
   ] as const)('stops immediately on action-level %s after partial progress without retrying', async (outcome, expectedKind, expectedText) => {
     const retry = vi.fn(async (): Promise<ActionResult<ImportApplyResult>> => ({
       outcome: 'ok',
@@ -176,8 +176,8 @@ function readSummaryCounts() {
 describe('ImportWizard apply-loop refusal handling (#4191 addition)', () => {
   it.each([
     ['forbidden', catalogMessages.forbidden.ko, false],
-    ['not_found', importMessages.jobNotFound.ko, false],
-    ['not_found', importMessages.jobNotFound.ko, true],
+    ['not_found', importMessages.applyJobNotFound.ko, false],
+    ['not_found', importMessages.applyJobNotFound.ko, true],
   ] as const)('stops on action-level %s (%s, detailFail=%s) after partial apply, shows true applied & remaining counts, and invites no retry/continue', async (outcome, expectedText, detailFails) => {
     nextApplyRefusal = outcome;
     failDetailAfterRefusal = detailFails;

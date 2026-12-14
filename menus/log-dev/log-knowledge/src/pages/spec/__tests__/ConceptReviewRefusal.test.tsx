@@ -231,6 +231,7 @@ describe('concept review not_found handling (#4191)', () => {
           return { outcome: 'ok', data: { mappingId: 'new-a' }, version: '2', fieldErrors: [], replayed: false, correlationId: 'test' } as unknown as ActionResponse<never>;
         }
         rows = rows.filter(r => r.id !== 'new-b');
+        suggestionRows = [];
         return { outcome: 'not_found', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'test' } as ActionResponse<never>;
       }
       return undefined;
