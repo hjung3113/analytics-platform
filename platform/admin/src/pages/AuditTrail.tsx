@@ -1,7 +1,7 @@
-import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform, type Lang } from '@ap/kernel';
+import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform, useQueryContext, type Lang } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, createContext, useContext } from 'react';
-import { isAnswered, isUuid, personFallbackLabel, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
+import { isAnswered, isUuid, personFallbackLabel, serializeGlobal, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
 import { Minus, ArrowRight, PanelRight } from 'lucide-react';
 import { DetailDrawer, useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, type TableCell, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
 import { Button, Popover, PopoverContent, PopoverTrigger, StatusBadge } from '@ap/ui';
@@ -202,7 +202,12 @@ function AuditTrailView() {
   const m = useMessages(ADMIN_MESSAGES);
   const { lang } = useI18n();
   const timeZone = viewerTimeZone();
-  const { adapter, resolveLink } = usePlatform();
+  const { adapter, resolveLink, user, revision } = usePlatform();
+  const context = useQueryContext();
+  const actorLabelScope = JSON.stringify([user.id, revision, serializeGlobal(context)]);
+  const [actorLabels, setActorLabels] = useState<{ scope: string; labels: ReadonlyMap<string, string> } | null>(null);
+  const appliedValueLabels = actorLabels?.scope === actorLabelScope ? actorLabels.labels : undefined;
+  if (actorLabels !== null && appliedValueLabels === undefined) setActorLabels(null);
   const [selectedCell, setSelectedCell] = useState<TableCell | null>(null);
   const [openRow, setOpenRow] = useState<AuditRow | null>(null);
   const rowsById = useRef(new Map<string, AuditRow>());
@@ -246,6 +251,7 @@ function AuditTrailView() {
   useEffect(() => {
     if (invalid) {
       rowsById.current.clear();
+      setActorLabels(null);
       setSelectedCell(null);
       close();
     }
@@ -266,8 +272,11 @@ function AuditTrailView() {
   const columns = useMemo<PlatformColumn<AuditRow>[]>(() => [
     { ...filterColumnProps('at'), size: 160, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
     { ...filterColumnProps('actor'), size: 110, isCellEmpty: row => !actorLabel(row, ''),
-      filterChoices: rows => displayChoices(rows, row => ({ value: row.actor, label: actorLabel(row, ''), context: SOURCE_LABEL[row.source][lang], person: true }),
-        m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
+      filterChoices: rows => ({
+        ...displayChoices(rows, row => ({ value: row.actor, label: actorLabel(row, ''), context: SOURCE_LABEL[row.source][lang], person: true }),
+          m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
+        appliedValueLabels,
+      }),
       cell: row => <span title={row.actor}>{actorLabel(row, m('auditTrailUnknownActor'))}</span> },
     { ...filterColumnProps('action'), size: AUDIT_WIDTHS[lang].action, cell: row => auditActionLabel(row)[lang] },
     { ...filterColumnProps('source'), size: 128, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
@@ -290,7 +299,7 @@ function AuditTrailView() {
     { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: AUDIT_WIDTHS[lang].original, cell: row => <AuditOriginal event={row} /> },
     { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 88, cellKind: 'longText',
       isCellEmpty: row => !row.reason, value: row => row.reason, cell: () => '—' },
-  ], [m, lang, timeZone, filterColumnProps, targetType, activateCell]);
+  ], [m, lang, timeZone, filterColumnProps, targetType, activateCell, appliedValueLabels]);
   const destination = openRow && auditDestination(resolveLink, openRow.target);
   const drawer = !invalid && openRow && <AuditChangesDrawer
     row={openRow}
@@ -324,6 +333,13 @@ function AuditTrailView() {
             loadPage={async (pageQuery, signal) => {
               const settleRows = (rows: readonly AuditRow[]) => {
                 if (signal.aborted) return;
+                // Filter edits hide the prior grid page during the read. Keep its verified names for the applied filter until the new page settles.
+                const labels = new Map<string, string>();
+                for (const row of rows) {
+                  const label = actorLabel(row, '');
+                  if (label && !labels.has(row.actor)) labels.set(row.actor, label);
+                }
+                setActorLabels({ scope: actorLabelScope, labels });
                 const byId = new Map(rows.map(row => [row.id, row]));
                 rowsById.current = byId;
                 setOpenRow(current => current ? byId.get(current.id) ?? null : null);

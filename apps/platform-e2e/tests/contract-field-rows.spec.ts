@@ -14,6 +14,24 @@ test.beforeEach(async ({ page }) => {
   await page.evaluate(async () => { await document.fonts.ready; });
 });
 
+test('FieldRow property keeps a long identifier inside the value column', async ({ page }) => {
+  const list = page.getByRole('region', { name: '행별 배치' });
+  const row = list.getByRole('term').filter({ hasText: /^공유 범위$/ }).locator('..');
+  const geometry = await row.evaluate(el => {
+    // Match the desktop Item property column. Force an identifier with no word breaks.
+    el.style.width = '288px';
+    const value = el.querySelector('dd')!;
+    value.textContent = 'syntheticPropertyIdentifier'.repeat(6);
+    const range = document.createRange();
+    range.selectNodeContents(value);
+    const lines = Array.from(range.getClientRects());
+    const right = el.getBoundingClientRect().right;
+    return { lineCount: lines.length, overflow: Math.max(...lines.map(line => line.right - right)) };
+  });
+  expect(geometry.lineCount).toBeGreaterThan(1);
+  expect(geometry.overflow).toBeLessThanOrEqual(PX_TOLERANCE);
+});
+
 test('FieldRow aligns wrapped text to the left on the label baseline (#4085)', async ({ page }, testInfo) => {
   const list = page.getByRole('region', { name: '좁은 상세' });
   const value = list.getByRole('definition').first();
