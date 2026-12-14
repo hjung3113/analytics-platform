@@ -46,7 +46,7 @@ const comparisonTone = {
   worsened: 'bg-accent-danger-soft text-text-danger-label',
 };
 const compactValueRow = 'col-span-full row-start-2 flex min-w-0 flex-wrap items-baseline gap-x-1.5 whitespace-nowrap';
-const wrapStatText = 'min-w-0 wrap-anywhere whitespace-normal';
+const statValuePiece = 'min-w-0 overflow-x-auto whitespace-nowrap';
 
 function ComparisonRows({ comparison, children }: { comparison: StatCardComparison; children: ReactNode }) {
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -169,9 +169,9 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
   const compactStat = comparison !== undefined || trend !== undefined || !Icon;
   const Tag = onClick ? 'button' : 'div';
   const values = <>
-    <span className={cn('t-stat', wrapStatText)}>{value}</span>
-    {secondary && <span className={cn('t-stat-2 text-text-secondary', wrapStatText)}>{secondary}</span>}
-    {unit && <span className={cn('font-medium', wrapStatText, compactStat ? 'text-xs text-text-secondary' : 'text-sm text-text-muted')}>{unit}</span>}
+    <span className={cn('t-stat', statValuePiece)}>{value}</span>
+    {secondary && <span className={cn('t-stat-2 text-text-secondary', statValuePiece)}>{secondary}</span>}
+    {unit && <span className={cn('font-medium', statValuePiece, compactStat ? 'text-xs text-text-secondary' : 'text-sm text-text-muted')}>{unit}</span>}
   </>;
   // The compact row can move the pill below the group. The group wraps its own contents when it exceeds the row width.
   const numbers = compactStat

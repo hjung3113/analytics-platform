@@ -34,6 +34,35 @@
   box-shadow: inset 0 0 0 1.5px var(--color-accent-primary);
 }
 
+/* Keep two readable cells per row between 16rem and 34rem of panel body width. */
+@container query-kpi (16rem <= width < 34rem) {
+  .query-kpi-grid:has(> :nth-child(3)) {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .query-kpi-grid > :nth-child(even) {
+    border-inline-end-width: 0;
+  }
+  .query-kpi-grid > :nth-child(n+3) {
+    @apply border-border-subtle;
+    border-block-start-width: 1px;
+  }
+}
+
+@container query-kpi (width < 16rem) {
+  .query-kpi-grid {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .query-kpi-grid > :not(:last-child) {
+    border-inline-end-width: 0;
+  }
+  .query-kpi-grid > :not(:first-child) {
+    @apply border-border-subtle;
+    border-block-start-width: 1px;
+  }
+}
+
 /* Two shared rows per chart pair: all heading/legend content precedes the plot. */
 [data-analysis-chart-grid] > [data-analysis-kind="chart"] {
   display: grid;

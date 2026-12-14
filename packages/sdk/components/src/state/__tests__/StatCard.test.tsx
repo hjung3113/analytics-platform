@@ -104,7 +104,7 @@ it.each([
   { variant: 'trend', props: { icon: Timer, trend: [8, 12] } },
   { variant: 'no icon', props: {} },
   { variant: 'large', props: { icon: Timer } },
-])('$variant tile: both values can wrap inside the card without ellipsis (#4037)', ({ props }) => {
+])('$variant tile: each number stays on one line without ellipsis (#4037)', ({ props }) => {
   const value = '1,234,567,890,123,456';
   const secondary = '9,876,543,210,987,654';
   render(<I18nProvider><StatCard label="누적" value={value} secondary={secondary} {...props} /></I18nProvider>);
@@ -112,15 +112,15 @@ it.each([
   for (const text of [value, secondary]) {
     const number = screen.getByText(text);
     expect(number).not.toHaveClass('truncate');
-    expect(number).toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere');
+    expect(number).toHaveClass('min-w-0', 'whitespace-nowrap', 'overflow-x-auto');
   }
 });
 
-it('compact tile: a long unit wraps within its own space (#4037)', () => {
+it('compact tile: a long unit stays on its own unbroken line (#4037)', () => {
   render(<I18nProvider><StatCard label="누적" value="12" secondary="34" unit="아주 긴 단위 문구 아주 긴 단위 문구" comparison={comparison} /></I18nProvider>);
   const unit = screen.getByText('아주 긴 단위 문구 아주 긴 단위 문구');
   expect(unit).not.toHaveClass('truncate');
-  expect(unit).toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere');
+  expect(unit).toHaveClass('min-w-0', 'whitespace-nowrap', 'overflow-x-auto');
   expect(unit.parentElement).toHaveClass('max-w-full', 'min-w-0', 'flex-wrap');
 });
 

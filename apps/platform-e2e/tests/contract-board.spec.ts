@@ -545,6 +545,82 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     await evidence(page, testInfo, 'board-dock-separator');
   });
 
+  test('KPI values stay on one line each at the narrowest dock pane (#4037)', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
+    await dockReady(page, 2);
+    const metrics = groupBody(page, 1).getByRole('region', { name: '지표 요약', exact: true });
+    const cards = metrics.getByRole('button', { pressed: false }).or(metrics.getByRole('button', { pressed: true }));
+    const values = cards.locator('.t-stat, .t-stat-2');
+    await expect(values).toHaveCount(5);
+    await expect.poll(() => values.allTextContents()).toEqual(Array.from({ length: 5 }, () => expect.stringMatching(/\d/)));
+    const originalValues = await values.allTextContents();
+    const cardRows = () => cards.evaluateAll(nodes => new Set(nodes.map(node => Math.round(node.getBoundingClientRect().top))).size);
+    await expect.poll(cardRows).toBe(1);
+
+    const separator = page.getByRole('separator', { name: '칸 1과 칸 2 너비 조절' });
+    await separator.press('Home');
+    await expect.poll(async () => {
+      const limit = await separator.getAttribute('aria-valuemin');
+      return Math.abs(Number(await separator.getAttribute('aria-valuenow')) - Number(limit));
+    }).toBeLessThan(1);
+    await expect.poll(cardRows).toBe(2);
+    expect(await values.allTextContents()).toEqual(originalValues);
+    expect(await values.evaluateAll(nodes => nodes.flatMap(node => {
+      const card = node.closest('button')!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = Array.from(range.getClientRects());
+      const enclosed = rects.every(rect => rect.left >= card.left - 1 && rect.right <= card.right + 1
+        && rect.top >= card.top - 1 && rect.bottom <= card.bottom + 1);
+      return rects.length === 1 && enclosed && node.scrollWidth <= node.clientWidth ? [] : [node.textContent];
+    }))).toEqual([]);
+    const selected = metrics.getByRole('button', { pressed: true });
+    await expect(selected).toBeVisible();
+    await expect(selected).toHaveCSS('box-shadow', /inset/);
+    await evidence(page, testInfo, 'kpi-values-narrow-dock');
+
+    // The real consumer has four cards. Reuse its rendered grid to exercise odd counts
+    // and widths below the board's pane minimum without changing the viewport.
+    const layouts = await selected.evaluate(card => {
+      const grid = card.parentElement!;
+      const plot = grid.parentElement!;
+      const probe = plot.cloneNode(false) as HTMLElement;
+      const sampleGrid = grid.cloneNode(false) as HTMLElement;
+      probe.append(sampleGrid);
+      document.body.append(probe);
+      try {
+        return [3, 5].map(count => {
+          sampleGrid.replaceChildren(...Array.from({ length: count }, () => card.cloneNode(true)));
+          return [640, 320, 240].map(width => {
+            probe.style.width = `${width}px`;
+            const cells = Array.from(sampleGrid.children);
+            const firstTop = cells[0].getBoundingClientRect().top;
+            return {
+              columns: cells.filter(cell => cell.getBoundingClientRect().top === firstTop).length,
+              vertical: cells.map(cell => parseFloat(getComputedStyle(cell).borderInlineEndWidth)),
+              horizontal: cells.map(cell => parseFloat(getComputedStyle(cell).borderBlockStartWidth)),
+            };
+          });
+        });
+      } finally {
+        probe.remove();
+      }
+    });
+    expect(layouts).toEqual([
+      [
+        { columns: 3, vertical: [1, 1, 0], horizontal: [0, 0, 0] },
+        { columns: 2, vertical: [1, 0, 0], horizontal: [0, 0, 1] },
+        { columns: 1, vertical: [0, 0, 0], horizontal: [0, 1, 1] },
+      ],
+      [
+        { columns: 5, vertical: [1, 1, 1, 1, 0], horizontal: [0, 0, 0, 0, 0] },
+        { columns: 2, vertical: [1, 0, 1, 0, 0], horizontal: [0, 0, 1, 1, 1] },
+        { columns: 1, vertical: [0, 0, 0, 0, 0], horizontal: [0, 1, 1, 1, 1] },
+      ],
+    ]);
+  });
+
   test('최대화는 칸 머리의 토글로 하고 Esc로 풀리며 포커스는 토글로 돌아온다', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
