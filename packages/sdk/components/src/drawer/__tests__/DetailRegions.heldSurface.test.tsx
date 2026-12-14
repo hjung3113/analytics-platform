@@ -225,8 +225,7 @@ describe('DetailRegions single-region page surface (b)', () => {
 
   it('legacy detail regions exclude the announcement option', () => {
     type Legacy = Extract<DetailRegionsProps, { regions: unknown }>;
-    type WithAnnouncement = { regions: { body: string }; announce: boolean };
-    expectTypeOf<WithAnnouncement extends Legacy ? true : false>().toEqualTypeOf<false>();
+    expectTypeOf<NonNullable<Legacy['announce']>>().toEqualTypeOf<never>();
   });
 
   it('updates the held indicator inset when an outer scrollport clips the inner one', () => {
