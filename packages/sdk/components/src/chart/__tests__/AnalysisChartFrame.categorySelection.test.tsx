@@ -39,7 +39,7 @@ it('restores an exact series point and writes point picks and reset through the 
   await screen.findByRole('img');
   expect(screen.getByText('a · B · 1 s')).toBeInTheDocument();
   expect(screen.queryByText('a · A · 1 s')).toBeNull();
-  expect(dataOf('b')[0]).toMatchObject({ itemStyle: { borderWidth: 1.5 } });
+  expect(dataOf('b')[0]).toMatchObject({ itemStyle: { borderWidth: 0 } });
   expect(dataOf('a')[0]).toBe(1);
   act(() => plot.onEvents?.click?.({ seriesId: 'a', dataIndex: 0 }, {} as never));
   expect(onChange).toHaveBeenLastCalledWith({ pointKeys: [JSON.stringify(['a', 'a'])] }, { replace: false });

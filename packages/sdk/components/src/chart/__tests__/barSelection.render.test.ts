@@ -1,0 +1,507 @@
+// @vitest-environment node
+import * as echarts from 'echarts/core';
+import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
+import { BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
+import { LabelLayout } from 'echarts/features';
+import { SVGRenderer } from 'echarts/renderers';
+import { expect, it } from 'vitest';
+import { bars, marks, pointKey, rows, type Mark } from './barSelectionCases';
+import { buildChartOption, resolveChartPalette, selectedPointLabelKey, type ChartOptionInput } from '../buildChartOption';
+import { baselineInput } from '../__fixtures__/baselineInput';
+import { chartColorContrast, chartPointKey } from '../chartStatus';
+import { chartEChartsTheme, CHART_MARKS } from '../chartMarks';
+import { resolveRowTotals, type LabelRect } from '../chartValueLabels';
+import { seriesExtremes } from '../chartLanes';
+import { projectStackShares } from '../analysisChartGeometry';
+
+echarts.use([BarChart, CustomChart, LineChart, ScatterChart, GridComponent, DataZoomComponent, BrushComponent, ToolboxComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, SVGRenderer]);
+
+// Shipped blue and violet accents, plus series-1, series-2 and the consumer's violet accent fill.
+const paints = { blue: 'rgb(20,40,160)', violet: 'rgb(99,91,206)', series: 'rgb(46,107,217)', neighbor: 'rgb(11,127,117)',
+  surface: 'rgb(255,255,255)', text: 'rgb(16,24,40)', min: 'rgb(87,130,43)', max: 'rgb(196,40,28)' };
+// The SDK ships accent themes on light surfaces. These dark tokens are synthetic.
+const surfaces = {
+  light: { card: paints.surface, text: paints.text, blue: paints.blue, violet: paints.violet },
+  dark: { card: 'rgb(24,30,43)', text: 'rgb(245,247,251)', blue: 'rgb(118,164,255)', violet: 'rgb(185,166,255)' },
+};
+const WIDTH = 760;
+const HEIGHT = 360;
+const printed = (value: number, unit = 'W') => `${value.toFixed(0)} ${unit}`;
+const geometry = chartEChartsTheme();
+
+type Shape = LabelRect & { r?: number | number[]; x1?: number; x2?: number; y1?: number; y2?: number };
+type Painted = {
+  type: string; ignore?: boolean; invisible?: boolean; shape?: Shape; __clipPaths?: Painted[]; style: { text?: string; fill?: string; stroke?: string; lineWidth?: number; lineDash?: number[]; opacity?: number };
+  getBoundingRect: () => LabelRect; getComputedTransform: () => number[] | null;
+};
+type Model = { getSeriesByIndex: (index: number) => { getData: () => {
+  getItemGraphicEl: (i: number) => Painted | undefined; getItemLayout: (i: number) => Shape; indexOfRawIndex: (i: number) => number;
+} }; getComponent: (name: string) => { coordinateSystem: { getRect: () => LabelRect } } };
+
+function normalized(color: string | undefined) {
+  if (!color) return '';
+  if (/^#[\da-f]{6}$/i.test(color)) {
+    return `rgb(${[1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16)).join(',')})`;
+  }
+  return color.replace(/\s/g, '');
+}
+function contains(outer: LabelRect, inner: LabelRect) {
+  const epsilon = 0.01;
+  return outer.x - epsilon <= inner.x && outer.y - epsilon <= inner.y
+    && outer.x + outer.width + epsilon >= inner.x + inner.width && outer.y + outer.height + epsilon >= inner.y + inner.height;
+}
+function atPoint(element: Painted) {
+  const { x, y, width, height } = element.getBoundingRect();
+  const t = element.getComputedTransform();
+  return { x: x + (t?.[4] ?? 0), y: y + (t?.[5] ?? 0), width, height };
+}
+
+function input(mark: Mark, { sign = 1, value = 61, theme = 'blue', surface = 'light', fill = 'series', selected = true, width = WIDTH,
+  overrides = {} }: { sign?: number; value?: number | null; theme?: 'blue' | 'violet'; surface?: keyof typeof surfaces; fill?: 'series' | 'consumer' | 'light';
+  selected?: boolean; width?: number; overrides?: Partial<ChartOptionInput> } = {}) {
+  const displayed = bars(mark, { sign, value, color: ({ series: 'chart-series-1', consumer: 'accent-primary', light: 'surface-card' } as const)[fill] });
+  const palette = resolveChartPalette(displayed);
+  const colors = surfaces[surface];
+  const color = { series: paints.series, consumer: colors[theme], light: colors.card }[fill];
+  return baselineInput({
+    displayed, categories: rows, stacked: mark.stacked, horizontal: mark.horizontal, startAlign: mark.lanes,
+    chartWidth: width, rowPitch: undefined, activeCategory: undefined, extremes: undefined, markLines: undefined,
+    unit: 'kW', valueFormat: v => v.toFixed(2),
+    selectedPointKeys: selected ? [pointKey(mark.slot, 'Alpha')] : [],
+    selectedPointText: selected && value !== null ? new Map([[selectedPointLabelKey(`s${mark.slot}`, 0), printed(value * sign)]]) : undefined,
+    palette: { ...palette, selection: colors[theme], labelSurface: colors.card, totalText: colors.text,
+      minMax: { min: paints.min, max: paints.max, neutral: paints.text },
+      series: displayed.map((_, i) => ({ fill: i === mark.slot ? color : paints.neighbor, stroke: i === mark.slot ? color : paints.neighbor })) },
+    ...overrides,
+  });
+}
+
+function draw(i: ChartOptionInput, { height = HEIGHT, axis, hover = false }: { height?: number; axis?: { min?: number; max?: number }; hover?: boolean } = {}) {
+  const chart = echarts.init(null, geometry, { renderer: 'svg', ssr: true, width: i.chartWidth, height });
+  const set = (next: ChartOptionInput) => chart.setOption({ ...buildChartOption(next), animation: false }, { notMerge: true });
+  set(i);
+  if (axis) chart.setOption(i.horizontal ? { xAxis: axis } : { yAxis: axis });
+  const model = () => (chart as unknown as { getModel: () => Model }).getModel();
+  const display = () => (chart.getZr().storage.getDisplayList(true) as unknown as Painted[]).filter(el => !el.ignore && !el.invisible);
+  const datum = (id: string, rawIndex = 0) => {
+    const series = (chart.getOption() as { series: { id: string }[] }).series;
+    const data = model().getSeriesByIndex(series.findIndex(s => s.id === id)).getData();
+    const index = data.indexOfRawIndex(rawIndex);
+    return { element: data.getItemGraphicEl(index), layout: data.getItemLayout(index) };
+  };
+  if (hover) chart.dispatchAction({ type: 'highlight', seriesId: 's0', dataIndex: 0 });
+  return { chart, set, datum, display, plot: () => model().getComponent('grid').coordinateSystem.getRect(),
+    svg: () => chart.renderToSVGString() };
+}
+type Drawn = ReturnType<typeof draw>;
+
+function visibleText(drawn: Drawn, text: string) {
+  const elements = drawn.display().filter(el => el.style.text === text);
+  expect(elements).toHaveLength(1);
+  expect(drawn.svg()).toContain(`>${text}</text>`);
+  return elements[0]!;
+}
+
+const stackCases = marks.filter(mark => mark.stacked).flatMap(mark =>
+  (mark.lanes ? [1] : [1, -1]).map(sign => ({ mark, sign, name: `${mark.name}/${sign > 0 ? 'positive' : 'negative'}` })));
+const rect = (drawn: Drawn, mark: Mark) => drawn.datum(`s${mark.slot}`).layout;
+const boundsOf = ({ x, y, width, height }: LabelRect) => ({ x: Math.min(x, x + width), y: Math.min(y, y + height),
+  width: Math.abs(width), height: Math.abs(height) });
+
+it.each(stackCases)('bar-paint/$name/inside', ({ mark, sign }) => {
+  const drawn = draw(input(mark, { sign }));
+  const unselected = draw(input(mark, { sign, selected: false }));
+  try {
+    const label = visibleText(drawn, printed(61 * sign));
+    expect.soft(contains(boundsOf(rect(drawn, mark)), atPoint(label))).toBe(true);
+    expect(rect(drawn, mark)).toEqual(rect(unselected, mark));
+    expect(chartColorContrast(normalized(label.style.fill), paints.series)).toBeGreaterThanOrEqual(4.5);
+    const neighbor = boundsOf(drawn.datum(`s${1 - mark.slot}`).layout);
+    expect(contains(neighbor, atPoint(label))).toBe(false);
+    const backs = drawn.display().filter(el => normalized(el.style.fill) === paints.surface && el.type !== 'tspan' && contains(atPoint(el), atPoint(label)));
+    expect(backs).toHaveLength(0);
+  } finally { drawn.chart.dispose(); unselected.chart.dispose(); }
+});
+
+it.each(stackCases)('bar-paint/$name/backed', ({ mark, sign }) => {
+  const drawn = draw(input(mark, { sign, value: 1, width: 370 }));
+  try {
+    const text = `${input(mark).displayed[mark.slot]!.name} ${printed(sign)}`;
+    const found = drawn.display().find(el => el.style.text === text || el.style.text === printed(sign));
+    // At this width the production axis can leave too little room after the stack.
+    if (!found) {
+      expect(outlineAt(drawn, drawn.datum(`s${mark.slot}`).element!.shape!, paints.blue)).toHaveLength(1);
+      return;
+    }
+    const box = atPoint(visibleText(drawn, found.style.text!));
+    const back = drawn.display().find(el => el.type === 'rect' && normalized(el.style.fill) === paints.surface && contains(atPoint(el), box));
+    expect(back).toBeDefined();
+    expect(contains(drawn.plot(), atPoint(back!))).toBe(true);
+    expect(overlaps(atPoint(back!), boundsOf(rect(drawn, mark)))).toBe(false);
+  } finally { drawn.chart.dispose(); }
+});
+
+const contrastCases = marks.flatMap(mark => (['blue', 'violet'] as const).flatMap(theme =>
+  (['light', 'dark'] as const).flatMap(surface => (['series', 'consumer', 'light'] as const).flatMap(fill =>
+    [false, true].map(hover => ({ mark, theme, surface, fill, hover, name: `${mark.name}/${theme}/${surface}/${fill}/${hover ? 'hover' : 'rest'}` }))))));
+
+function outlineAt(drawn: Drawn, native: Shape, stroke: string) {
+  const bar = boundsOf(native);
+  const width = CHART_MARKS.heatmapCompactSelectionWidth + 2 * CHART_MARKS.heatmapCompactSelectionHalo;
+  const perimeter = { x: bar.x - width / 2, y: bar.y - width / 2, width: bar.width + width, height: bar.height + width };
+  return drawn.display().filter(el => el.type === 'rect' && normalized(el.style.stroke) === normalized(stroke)
+    && el.style.fill === 'none' && el.shape && contains(el.shape, perimeter) && contains(perimeter, el.shape));
+}
+
+it.each(contrastCases)('bar-paint/$name/contrast', ({ mark, theme, surface, fill, hover }) => {
+  const i = input(mark, { theme, surface, fill });
+  const drawn = draw(i);
+  const id = `s${mark.slot}`;
+  try {
+    if (hover) {
+      drawn.chart.dispatchAction({ type: 'highlight', seriesId: id, dataIndex: 0 });
+      // SVG SSR does not schedule the browser frame that applies ECharts' interactive states.
+      drawn.chart.getZr().animation.trigger('frame');
+    }
+    const bar = drawn.datum(id).element!;
+    const actualFill = normalized(bar.style.fill);
+    expect(actualFill).toBe(normalized(i.palette.series[mark.slot]!.fill));
+    const accents = outlineAt(drawn, bar.shape!, i.palette.selection);
+    const surfaces = outlineAt(drawn, bar.shape!, i.palette.labelSurface);
+    expect(accents, 'rendered accent on the native bar perimeter').toHaveLength(1);
+    expect(surfaces, 'card stroke on both sides of the visible accent').toHaveLength(1);
+    const [ring] = accents;
+    const [halo] = surfaces;
+    expect(halo!.style.lineWidth).toBeGreaterThan(ring!.style.lineWidth!);
+    const order = drawn.display();
+    expect(order.indexOf(halo!)).toBeLessThan(order.indexOf(ring!));
+    expect(chartColorContrast(normalized(ring!.style.stroke), normalized(i.palette.labelSurface))).toBeGreaterThanOrEqual(3);
+    expect(Math.max(chartColorContrast(normalized(halo!.style.stroke), actualFill),
+      chartColorContrast(normalized(ring!.style.stroke), actualFill))).toBeGreaterThanOrEqual(3);
+    expect(drawn.svg()).toContain(`stroke="${i.palette.selection}"`);
+  } finally { drawn.chart.dispose(); }
+});
+
+const geometryCases = marks.flatMap(mark => (mark.lanes ? [1] : [1, -1]).map(sign => ({
+  mark, sign, name: `${mark.name}/${sign > 0 ? 'positive' : 'negative'}`,
+})));
+it.each(marks)('bar-paint/$name/violet/light/consumer-midtone/rest/contrast', mark => {
+  const i = input(mark, { theme: 'violet' });
+  const fill = 'rgb(162,162,162)';
+  i.palette.series[mark.slot] = { fill, stroke: fill };
+  const drawn = draw(i);
+  try {
+    const { shape } = drawn.datum(`s${mark.slot}`).element!;
+    const native = boundsOf(shape!);
+    const strokes = drawn.display().filter(el => el.type === 'rect' && el.shape && el.style.fill === 'none'
+      && contains(el.shape, native) && overlaps(el.shape, native));
+    for (const color of [i.palette.selection, i.palette.labelSurface]) {
+      expect(chartColorContrast(color, fill)).toBeLessThan(3);
+      expect(strokes.some(el => normalized(el.style.stroke) === normalized(color))).toBe(true);
+    }
+    expect(strokes.some(el => chartColorContrast(normalized(el.style.stroke), fill) >= 3),
+      'the visible inner edge is distinguishable against the consumer fill').toBe(true);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each(geometryCases)('bar-paint/$name/unchanged-fill', ({ mark, sign }) => {
+  for (const value of [61, 1]) {
+    const i = input(mark, { sign, value });
+    const drawn = draw(i);
+    const baseline = draw(input(mark, { sign, value, selected: false }));
+    try {
+      const native = drawn.datum(`s${mark.slot}`).element!;
+      const original = baseline.datum(`s${mark.slot}`).element!;
+      expect.soft(native.shape).toMatchObject(original.shape!);
+      const [ring] = outlineAt(drawn, original.shape!, i.palette.selection);
+      expect(ring, 'one complete rectangular perimeter').toBeDefined();
+      const radius = (r: Shape['r']) => r || [0, 0, 0, 0];
+      expect(radius(ring!.shape!.r)).toEqual(radius(original.shape!.r));
+      const order = drawn.display();
+      for (const s of i.displayed) expect(order.indexOf(ring!)).toBeGreaterThan(order.indexOf(drawn.datum(s.id).element!));
+      const halo = outlineAt(drawn, original.shape!, i.palette.labelSurface)[0]!;
+      const { x, y, width, height } = halo.shape!;
+      const stroke = halo.style.lineWidth!;
+      const painted = { x: x - stroke / 2, y: y - stroke / 2, width: width + stroke, height: height + stroke };
+      expect(halo.__clipPaths?.every(clip => contains(clip.shape!, painted)) ?? true).toBe(true);
+    } finally { drawn.chart.dispose(); baseline.chart.dispose(); }
+  }
+});
+
+it.each([
+  { sign: 1, theme: 'blue', name: 'positive' },
+  { sign: -1, theme: 'blue', name: 'negative' },
+  { sign: 1, theme: 'violet', name: 'consumer-midtone' },
+] as const)('bar-paint/bar-v/$name/ordinary-label-clearance', ({ sign, theme }) => {
+  const i = input(marks[0], { sign, theme });
+  if (theme === 'violet') i.palette.series[0] = { fill: 'rgb(162,162,162)', stroke: 'rgb(162,162,162)' };
+  const drawn = draw(i);
+  try {
+    const bar = boundsOf(drawn.datum('s0').element!.shape!);
+    const label = atPoint(visibleText(drawn, printed(61 * sign)));
+    const halo = drawn.display().find(el => el.type === 'rect' && el.style.stroke === i.palette.labelSurface
+      && el.style.fill === 'none' && el.shape && contains(el.shape, bar))!;
+    expect(halo).toBeDefined();
+    const outsideEdge = halo.shape!.y - halo.style.lineWidth! / 2;
+    const nativeLabelDistance = 5; // ECharts 6.1 labelStyle default
+    expect(outsideEdge - (label.y + label.height)).toBeGreaterThanOrEqual(nativeLabelDistance - 0.01);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each(marks)('bar-paint/$name/exact-point-status/contrast', mark => {
+  const i = input(mark, { overrides: { exactPointOutline: true,
+    statuses: new Map([[pointKey(mark.slot, 'Alpha'), { tone: 'warning', label: 'Attention', marker: '◆' }]]) } });
+  const drawn = draw(i, { axis: mark.horizontal ? undefined : { max: 360 } });
+  try {
+    const bar = drawn.datum(`s${mark.slot}`).element!;
+    const fill = normalized(bar.style.fill);
+    expect(outlineAt(drawn, bar.shape!, paints.blue)).toHaveLength(1);
+    expect(outlineAt(drawn, bar.shape!, paints.surface)).toHaveLength(1);
+    expect(chartColorContrast(paints.surface, fill)).toBeGreaterThanOrEqual(3);
+    expect(drawn.display().some(el => el.type === 'rect' && el.shape && contains(boundsOf(bar.shape!), el.shape)
+      && el.style.fill === 'none' && (el.style.lineWidth ?? 0) > 0)).toBe(true);
+    visibleText(drawn, '◆');
+    if (mark.stacked) {
+      const shown = drawn.display().filter(el => el.style.text === printed(61) || el.style.text === `Series ${mark.slot} ${printed(61)}`);
+      expect(shown).toHaveLength(1);
+    }
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each(['segment', 'total', 'both'] as const)('bar-paint/stack-h-inner/$0/preserves-labels', valueLabels => {
+  const mark = marks[4];
+  const initial = input(mark);
+  const totals = resolveRowTotals({ displayed: initial.displayed, categories: rows, mayClientSum: true, allShown: true });
+  const drawn = draw({ ...initial, valueLabels, totals });
+  try {
+    const box = atPoint(visibleText(drawn, printed(61)));
+    expect(contains(boundsOf(rect(drawn, mark)), box)).toBe(true);
+    expect(drawn.svg().includes('>83</text>')).toBe(valueLabels !== 'total');
+    expect(drawn.svg().includes('>165.00</text>')).toBe(valueLabels !== 'segment');
+    if (valueLabels !== 'total') expect(drawn.svg().match(/>61<\/text>/g) ?? []).toHaveLength(0);
+    drawn.chart.resize({ width: 270, height: HEIGHT });
+    expect(drawn.svg().includes('>165.00</text>')).toBe(valueLabels !== 'segment');
+    const selectedText = drawn.display().find(el => el.style.text === printed(61) || el.style.text === `Series 0 ${printed(61)}`);
+    if (selectedText) expect(contains(drawn.plot(), atPoint(selectedText))).toBe(true);
+    expect(outlineAt(drawn, drawn.datum('s0').element!.shape!, paints.blue)).toHaveLength(1);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each(marks.flatMap(mark => ['null', 'zero', 'inapplicable', 'filtered'].map(datum => ({ mark, datum, name: mark.name }))))(
+  'bar-paint/$name/$datum/no-phantom-selection', ({ mark, datum }) => {
+    const i = input(mark, { value: datum === 'zero' ? 0 : datum === 'filtered' ? 61 : null });
+    if (datum === 'inapplicable') i.displayed[mark.slot]!.notApplicable = new Set(['Alpha']);
+    if (datum === 'filtered') {
+      i.startAlign = false; // start-align has its own viewport and disables the range controls.
+      i.zoom = [50, 100];
+    }
+    const drawn = draw(i);
+    try {
+      expect(drawn.svg()).not.toContain(`>${printed(datum === 'zero' ? 0 : 61)}</text>`);
+      expect(drawn.svg()).not.toContain(`stroke="${paints.blue}"`);
+    } finally { drawn.chart.dispose(); }
+  });
+
+it('bar-paint/stack-h-outer/min-max-and-highlight/preserves-labels', () => {
+  const mark = marks[5];
+  const i = input(mark, { overrides: { exactPointOutline: true, highlightedValues: ['Alpha'] } });
+  i.extremes = seriesExtremes(i.displayed);
+  const drawn = draw(i);
+  try {
+    const markShape = drawn.datum('s1').element!;
+    const min = drawn.datum('s1', 2).element!;
+    const max = drawn.datum('s1', 1).element!;
+    expect(normalized(min.style.stroke)).toBe(paints.min);
+    expect(normalized(max.style.stroke)).toBe(paints.max);
+    expect(drawn.svg()).toContain('stroke-dasharray=');
+    expect(contains(boundsOf(markShape.shape!), atPoint(visibleText(drawn, printed(61))))).toBe(true);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each(stackCases.filter(({ mark, sign }) => !mark.lanes && sign > 0))('bar-paint/$name/percent/preserves-labels', ({ mark }) => {
+  const initial = input(mark);
+  const shares = projectStackShares([...initial.displayed]);
+  if (shares.kind !== 'shares') throw new Error('Fixture requires non-negative data');
+  const percentage = shares.displayed[mark.slot]!.points[0]![1]!.toFixed(0);
+  const text = `${percentage} %`;
+  const drawn = draw({ ...initial, displayed: shares.displayed, percent: true, unit: '%', valueLabels: mark.horizontal ? 'segment' : undefined,
+    selectedPointText: new Map([[selectedPointLabelKey(`s${mark.slot}`, 0), text]]) });
+  try {
+    const label = visibleText(drawn, text);
+    expect(contains(boundsOf(rect(drawn, mark)), atPoint(label))).toBe(true);
+    expect(drawn.svg()).not.toContain(`>${printed(61)}</text>`);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each([marks[3], marks[5]])('bar-paint/$name/signed-split/preserves-labels', mark => {
+  const initial = input(mark);
+  const values = [48, -49, 61, -62];
+  const displayed = values.map((value, slot) => ({
+    ...initial.displayed[slot % 2]!, id: `s${slot}`, points: rows.map((x): [string, number] => [x, value]),
+  }));
+  const palette = { ...initial.palette, series: [...initial.palette.series, ...initial.palette.series] };
+  const drawn = draw({ ...initial, displayed, palette, selectedPointKeys: [pointKey(2, 'Alpha'), pointKey(3, 'Alpha')],
+    selectedPointText: new Map(values.map((value, slot) => [selectedPointLabelKey(`s${slot}`, 0), printed(value)])) });
+  try {
+    const axis = mark.horizontal ? 'x' : 'y';
+    const span = mark.horizontal ? 'width' : 'height';
+    const positive = drawn.datum('s2').layout;
+    const negative = drawn.datum('s3').layout;
+    expect(positive[axis]).toBeCloseTo(drawn.datum('s0').layout[axis] + drawn.datum('s0').layout[span]);
+    expect(negative[axis]).toBeCloseTo(drawn.datum('s1').layout[axis] + drawn.datum('s1').layout[span]);
+    expect(Math.sign(positive[span])).toBe(-Math.sign(negative[span]));
+    expect(contains(boundsOf(positive), atPoint(visibleText(drawn, printed(61))))).toBe(true);
+    expect(contains(boundsOf(negative), atPoint(visibleText(drawn, printed(-62))))).toBe(true);
+  } finally { drawn.chart.dispose(); }
+});
+
+it('bar-paint/stack-h-inner/partially-clipped/preserves-labels', () => {
+  const mark = marks[4];
+  const i = input(mark, { overrides: { valueLabels: 'segment' } });
+  const drawn = draw(i);
+  try {
+    drawn.chart.setOption({ xAxis: { min: 55, max: 200 } });
+    const label = atPoint(visibleText(drawn, `Series 0 ${printed(61)}`));
+    expect(contains(drawn.plot(), label)).toBe(true);
+    const outline = outlineAt(drawn, drawn.datum('s0').layout, paints.blue)[0]!;
+    expect(outline.__clipPaths?.[0]?.shape?.x).toBeCloseTo(drawn.plot().x);
+    const back = drawn.display().find(el => el.type === 'rect' && normalized(el.style.fill) === paints.surface && contains(atPoint(el), label));
+    expect(back).toBeDefined();
+    expect(contains(drawn.plot(), atPoint(back!))).toBe(true);
+    drawn.chart.setOption({ xAxis: { min: 65, max: 200 } });
+    expect(drawn.svg()).not.toContain(`${printed(61)}</text>`);
+    expect(drawn.display().some(el => el.style.stroke === paints.blue)).toBe(false);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each([false, true])('bar-paint/stack-v-time/explicit=%s/preserves-labels', explicitStack => {
+  const mark = marks[3];
+  const initial = input(mark);
+  const time = rows.map((_, index) => `2026-11-0${index + 1}T00:00:00`);
+  const displayed = initial.displayed.map(series => ({ ...series, points: series.points.map(([, n], index): [string, number | null] => [time[index]!, n]) }));
+  const drawn = draw({ ...initial, displayed, xType: 'time', categories: [], explicitStack,
+    selectedPointKeys: [chartPointKey({ seriesId: `s${mark.slot}`, x: time[0]! })] });
+  try {
+    const text = visibleText(drawn, printed(61));
+    expect(contains(boundsOf(rect(drawn, mark)), atPoint(text))).toBe(true);
+  } finally { drawn.chart.dispose(); }
+});
+
+it('bar-paint/stack-h-inner/thin-band/preserves-labels', () => {
+  const mark = marks[4];
+  const i = input(mark);
+  const drawn = draw(i, { height: 112 });
+  try {
+    expect(drawn.svg()).not.toContain(`${printed(61)}</text>`);
+    expect(outlineAt(drawn, drawn.datum('s0').element!.shape!, paints.blue)).toHaveLength(1);
+    expect(drawn.display().some(el => el.type === 'rect' && normalized(el.style.fill) === paints.surface)).toBe(false);
+  } finally { drawn.chart.dispose(); }
+});
+
+function overlaps(a: LabelRect, b: LabelRect) {
+  return a.x < b.x + b.width - 0.01 && a.x + a.width > b.x + 0.01
+    && a.y < b.y + b.height - 0.01 && a.y + a.height > b.y + 0.01;
+}
+
+const fallbackCases = stackCases.flatMap(test => (['full', 'short', 'none', 'neighbor', 'total', 'multiple'] as const)
+  .map(room => ({ ...test, room, name: `${test.name}/${room}` })));
+
+it.each(fallbackCases)('bar-paint/$name/clear-fallback', ({ mark, sign, room }) => {
+  const i = input(mark, { sign, value: 1 });
+  if (room === 'short') i.displayed[mark.slot]!.name = 'A deliberately long equipment alarm series name for the narrow plot with limited room beyond the visible selection';
+  if (room === 'neighbor') {
+    i.valueLabels = 'segment';
+    i.displayed.forEach(series => { series.points[1] = ['Beta', 28 * sign]; });
+    if (!mark.horizontal) {
+      i.selectedPointKeys = [...i.selectedPointKeys!, pointKey(mark.slot, 'Beta')];
+      i.selectedPointText = new Map([...i.selectedPointText!, [selectedPointLabelKey(`s${mark.slot}`, 1), printed(28 * sign)]]);
+    }
+  }
+  if (room === 'total') {
+    i.valueLabels = 'both';
+    i.totals = resolveRowTotals({ displayed: i.displayed, categories: rows, mayClientSum: true, allShown: true });
+  }
+  if (room === 'multiple') {
+    i.displayed[mark.slot]!.points[1] = ['Beta', 2 * sign];
+    i.selectedPointKeys = [...i.selectedPointKeys!, pointKey(mark.slot, 'Beta')];
+    i.selectedPointText = new Map([...i.selectedPointText!, [selectedPointLabelKey(`s${mark.slot}`, 1), printed(2 * sign)]]);
+  }
+  if (mark.lanes && room === 'none') i.displayed[mark.slot]!.points = rows.map(x => [x, 1]);
+  const bound = room === 'none' ? 58 : 180;
+  const drawn = draw(i, { axis: mark.lanes ? undefined : sign > 0 ? { max: bound } : { min: -bound, max: 0 } });
+  try {
+    const full = `${i.displayed[mark.slot]!.name} ${printed(sign)}`;
+    const findText = (text: string) => drawn.display().find(el => el.style.text === text);
+    const label = findText(full);
+    const short = findText(printed(sign));
+    if (room === 'none') {
+      expect(label).toBeUndefined();
+      expect(short).toBeUndefined();
+      return;
+    }
+    const selected = room === 'short' ? short : label;
+    expect(selected, 'fallback with room beyond the same stack').toBeDefined();
+    if (room === 'short') expect(label).toBeUndefined();
+    const box = atPoint(selected!);
+    const back = drawn.display().find(el => el.type === 'rect' && normalized(el.style.fill) === paints.surface && contains(atPoint(el), box));
+    expect(back).toBeDefined();
+    const chip = atPoint(back!);
+    expect(contains(drawn.plot(), chip)).toBe(true);
+    for (const series of i.displayed) for (const index of rows.keys()) {
+      expect(overlaps(chip, boundsOf(drawn.datum(series.id, index).layout))).toBe(false);
+    }
+    const row = i.displayed.map(series => boundsOf(drawn.datum(series.id).layout));
+    if (mark.horizontal && sign > 0) expect(chip.x).toBeGreaterThan(Math.max(...row.map(r => r.x + r.width)));
+    else if (mark.horizontal) expect(chip.x + chip.width).toBeLessThan(Math.min(...row.map(r => r.x)));
+    else if (sign > 0) expect(chip.y + chip.height).toBeLessThan(Math.min(...row.map(r => r.y)));
+    else expect(chip.y).toBeGreaterThan(Math.max(...row.map(r => r.y + r.height)));
+    visibleText(drawn, 'Beta');
+    if (room === 'neighbor') {
+      if (mark.horizontal) expect(drawn.svg()).toContain(`>${28 * sign}</text>`);
+      else expect(overlaps(chip, atPoint(visibleText(drawn, printed(28 * sign))))).toBe(false);
+    }
+    for (const el of drawn.display().filter(el => el.type === 'tspan' && el.style.text !== selected!.style.text)) {
+      expect(overlaps(chip, atPoint(el)), el.style.text).toBe(false);
+    }
+    if (room === 'short') {
+      expect(drawn.display().some(el => el.type === 'rect' && normalized(el.style.fill) === paints.series && contains(chip, atPoint(el)))).toBe(true);
+    }
+    if (room === 'multiple') {
+      const second = findText(`${i.displayed[mark.slot]!.name} ${printed(2 * sign)}`);
+      expect(second).toBeDefined();
+      expect(overlaps(chip, atPoint(second!))).toBe(false);
+    }
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each([marks[2], marks[4]])('bar-paint/$name/same-row/clear-fallback', mark => {
+  const i = input(mark, { value: 1 });
+  i.displayed[1]!.points[0] = ['Alpha', 2];
+  i.selectedPointKeys = [pointKey(0, 'Alpha'), pointKey(1, 'Alpha')];
+  i.selectedPointText = new Map([[selectedPointLabelKey('s0', 0), printed(1)], [selectedPointLabelKey('s1', 0), printed(2)]]);
+  const drawn = draw(i, { axis: { max: 180 } });
+  try {
+    const chips = [visibleText(drawn, `Series 0 ${printed(1)}`), visibleText(drawn, `Series 1 ${printed(2)}`)].map(text =>
+      drawn.display().find(el => el.type === 'rect' && normalized(el.style.fill) === paints.surface && contains(atPoint(el), atPoint(text))));
+    expect(chips.every(Boolean)).toBe(true);
+    expect(overlaps(atPoint(chips[0]!), atPoint(chips[1]!))).toBe(false);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each(marks.filter(mark => mark.stacked))('bar-paint/$name/series-dim/retains-cue', mark => {
+  const i = input(mark, { overrides: { emphasisFocus: 'series', activeCategory: 'Alpha', highlightedValues: ['Alpha'] } });
+  const drawn = draw(i);
+  try {
+    const bar = drawn.datum(`s${mark.slot}`).element!;
+    const before = normalized(bar.style.fill);
+    drawn.chart.dispatchAction({ type: 'highlight', seriesId: `s${1 - mark.slot}`, dataIndex: 0 });
+    drawn.chart.getZr().animation.trigger('frame');
+    expect(bar.style.opacity).toBeCloseTo(0.3);
+    expect(normalized(bar.style.fill)).toBe(before);
+    const [ring] = outlineAt(drawn, drawn.datum(`s${mark.slot}`).layout, paints.blue);
+    expect(ring?.style.opacity ?? 1).toBe(1);
+    expect(ring).toBeDefined();
+    expect(drawn.display().some(el => el.style.lineDash?.length)).toBe(true);
+    visibleText(drawn, printed(61));
+  } finally { drawn.chart.dispose(); }
+});

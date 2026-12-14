@@ -76,7 +76,7 @@ it('keeps the selection, active-row and Min/Max borders when the chip outlines t
   const option = (highlightedValues?: string[]) => buildChartOption({ ...input, highlightedValues }) as unknown as Option;
   const nativeBars = (o: Option) => o.series.filter(s => s.id === 'a' || s.id === 'b').map(s => s.data);
   const plain = nativeBars(option());
-  expect(plain[0]?.[3]).toMatchObject({ itemStyle: { borderWidth: 1.5 } });
+  expect(plain[0]?.[3]).toMatchObject({ itemStyle: { borderWidth: 0 } });
   expect(plain[0]?.[0]).toMatchObject({ itemStyle: { borderColor: 'max', borderWidth: 3 } });
   expect(plain[0]?.[1]).toMatchObject({ itemStyle: { borderColor: 'min', borderWidth: 3 } });
   expect(plain[1]?.[2]).toMatchObject({ itemStyle: { borderColor: 'bStroke', borderWidth: 2 } });
