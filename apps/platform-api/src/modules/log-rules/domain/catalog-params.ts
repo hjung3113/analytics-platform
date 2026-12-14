@@ -1,13 +1,26 @@
 // Param judgments of the catalog reads (#1492 R-b). Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page. Filter and sort keys are allow-lists; nothing from a param reaches SQL as an identifier.
 
-import type { CatalogFilterFieldSpec } from '../../../lib/list-params/catalog-filters.js';
+import type { CatalogFilterFieldSpec, CatalogFilterOp, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { Q_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
-import type { ListQuery } from '../../../lib/list-params/types.js';
+import type { ListQuery, PageSort } from '../../../lib/list-params/types.js';
 import { unsafeText } from '../../../lib/text-safety.js';
+import type { WithWireInput } from '../../menu-dispatch/types.js';
 
 type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
+
+type ReadParams<Key extends string, Value> = {
+  keys: readonly Key[];
+  parse: (params: Record<string, unknown>) => { ok: true; value: Value } | Fail;
+};
+
+/** Check the key list against the phantom wire type and return the original parser unchanged. */
+export function readParams<Input>() {
+  return <Key extends keyof Input & string, Value>(
+    contract: ReadParams<Key, Value> & (Exclude<keyof Input, Key> extends never ? unknown : never),
+  ): WithWireInput<ReadParams<Key, Value>, Input> => contract;
+}
 
 export const SUPPORTS = ['supported', 'partial', 'unsupported', 'unknown'] as const;
 const SCALAR_OPS = ['in', 'notIn'] as const;
@@ -43,6 +56,9 @@ export const parseRuleSetParams = (params: Record<string, unknown>): RuleSetPars
   parseListParams(params, RULE_SET_SORT_IDS, RULE_SET_FILTER_SPECS);
 
 export interface RuleQuery extends ListQuery {
+  conditions: ListQuery['conditions'] & {
+    support?: Omit<FilterCondition, 'values'> & { values: (typeof RULE_FILTER_SPECS)['support']['allowed'][number][] };
+  };
   /** Substring of any declared target text (case-insensitive, matched verbatim: the text is never parsed); null = no constraint. */
   targetQ: string | null;
 }
@@ -54,7 +70,9 @@ export function parseRuleParams(params: Record<string, unknown>): RuleParse {
   }
   const base = parseListParams(params, RULE_SORT_IDS, RULE_FILTER_SPECS);
   if (!base.ok) return base;
-  return { ok: true, value: { ...base.value, targetQ: targetQ === null || targetQ.trim() === '' ? null : targetQ } };
+  // RULE_FILTER_SPECS validates every support value against SUPPORTS.
+  const conditions = base.value.conditions as RuleQuery['conditions'];
+  return { ok: true, value: { ...base.value, conditions, targetQ: targetQ === null || targetQ.trim() === '' ? null : targetQ } };
 }
 
 const hasControl = (text: string): boolean => [...text].some((c) => {
@@ -83,3 +101,38 @@ export function parseRuleDetailParams(
 export function parseCatalogStatusParams(_params: Record<string, unknown>): { ok: true } {
   return { ok: true };
 }
+
+type CatalogFilter =
+  | { id: string; op: Extract<CatalogFilterOp, 'in' | 'notIn'>; value: string[] }
+  | { id: string; op: Extract<CatalogFilterOp, 'isEmpty' | 'isNotEmpty'> };
+
+type RuleSetParamsWire = {
+  q?: string | null;
+  page?: number;
+  pageSize?: number;
+  sorting?: PageSort[];
+  filters?: CatalogFilter[];
+};
+type RuleParamsWire = RuleSetParamsWire & { targetQ?: string | null };
+type RuleDetailParamsWire = { ruleSetKey: string; ruleKey: string };
+type CatalogStatusParamsWire = Record<never, never>;
+
+export const ruleSetParams = readParams<RuleSetParamsWire>()({
+  keys: RULE_SET_PARAM_KEYS,
+  parse: parseRuleSetParams,
+});
+
+export const ruleParams = readParams<RuleParamsWire>()({
+  keys: RULE_PARAM_KEYS,
+  parse: parseRuleParams,
+});
+
+export const ruleDetailParams = readParams<RuleDetailParamsWire>()({
+  keys: RULE_DETAIL_PARAM_KEYS,
+  parse: parseRuleDetailParams,
+});
+
+export const catalogStatusParams = readParams<CatalogStatusParamsWire>()({
+  keys: CATALOG_STATUS_PARAM_KEYS,
+  parse: (params) => ({ ...parseCatalogStatusParams(params), value: {} as Record<never, never> }),
+});

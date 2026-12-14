@@ -3,6 +3,7 @@
 import { PAGE_SIZE_MAX } from '../../../lib/list-params/list-params.js';
 import { isUuid } from '../../../lib/input/fields.js';
 import { unsafeText } from '../../../lib/text-safety.js';
+import { readParams } from './catalog-params.js';
 
 type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
@@ -81,3 +82,28 @@ export function parseSoftwareOptionParams(params: Record<string, unknown>): { ok
   const modelId = parseId(params, 'modelId', false);
   return modelId.ok ? { ok: true, value: modelId.value as string } : modelId;
 }
+
+type CoverageParamsWire = { modelId: string; softwareId?: string | null; page?: number; pageSize?: number };
+type CoverageSummaryParamsWire = { modelIds: string[] };
+type ModelOptionParamsWire = { q?: string | null; page?: number; pageSize?: number };
+type SoftwareOptionParamsWire = { modelId: string };
+
+export const coverageParams = readParams<CoverageParamsWire>()({
+  keys: COVERAGE_PARAM_KEYS,
+  parse: parseCoverageParams,
+});
+
+export const coverageSummaryParams = readParams<CoverageSummaryParamsWire>()({
+  keys: COVERAGE_SUMMARY_PARAM_KEYS,
+  parse: parseCoverageSummaryParams,
+});
+
+export const modelOptionParams = readParams<ModelOptionParamsWire>()({
+  keys: MODEL_OPTION_PARAM_KEYS,
+  parse: parseModelOptionParams,
+});
+
+export const softwareOptionParams = readParams<SoftwareOptionParamsWire>()({
+  keys: SOFTWARE_OPTION_PARAM_KEYS,
+  parse: parseSoftwareOptionParams,
+});

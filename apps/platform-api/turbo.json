@@ -11,6 +11,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/platform/improvement-items/src/endpoints.ts",
+        "$TURBO_ROOT$/platform/home/src/endpoints.ts",
         "$TURBO_ROOT$/ops/platform-api/**",
         "$TURBO_ROOT$/docs/integration/examples/routed-declarations.example.json",
         "$TURBO_ROOT$/docs/integration/examples/routed-declarations.example.snapshot.json",
@@ -24,6 +25,8 @@
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/vf-review/model.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/endpoints.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/*.ts",
+        "$TURBO_ROOT$/menus/log-dev/log-rules/src/endpoints.ts",
+        "$TURBO_ROOT$/menus/log-dev/log-rules/src/messages.ts",
         "$TURBO_ROOT$/menus/tools/topview-studio/src/endpoints.ts",
         "$TURBO_ROOT$/menus/tools/topview/src/endpoints.ts",
         "$TURBO_ROOT$/menus/tools/topview/src/limits.ts",
@@ -55,6 +58,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/platform/improvement-items/src/endpoints.ts",
+        "$TURBO_ROOT$/platform/home/src/endpoints.ts",
         "$TURBO_ROOT$/ops/platform-api/**",
         "$TURBO_ROOT$/docs/integration/examples/routed-declarations.example.json",
         "$TURBO_ROOT$/docs/integration/examples/routed-declarations.example.snapshot.json",
@@ -68,6 +72,8 @@
         "$TURBO_ROOT$/menus/log-dev/log-models/src/endpoints.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/*.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/vf-review/model.ts",
+        "$TURBO_ROOT$/menus/log-dev/log-rules/src/endpoints.ts",
+        "$TURBO_ROOT$/menus/log-dev/log-rules/src/messages.ts",
         "$TURBO_ROOT$/menus/tools/topview-studio/src/endpoints.ts",
         "$TURBO_ROOT$/menus/tools/topview/src/endpoints.ts",
         "$TURBO_ROOT$/menus/tools/topview/src/limits.ts",

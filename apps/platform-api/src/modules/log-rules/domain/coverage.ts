@@ -118,50 +118,79 @@ export function coverageDigest(
   return sha256(COVERAGE_DIGEST_DOMAIN + canonicalJson(body));
 }
 
-export function computeCoverage(spec: CoverageSpecInput, catalog: CoverageCatalogInput): CoverageResult {
+function collectMatches<Rule extends { readonly requirementIds: readonly string[] }, Entry>(
+  rules: readonly Rule[],
+  known: ReadonlySet<string>,
+  dedupKeyOf: (rule: Rule) => string,
+  project: (rule: Rule) => Entry,
+) {
+  const byKey = new Map<string, Map<string, Entry>>();
+  for (const rule of rules) {
+    let dedupKey: string | undefined;
+    for (const id of rule.requirementIds) {
+      if (!known.has(id)) continue; // not in the effective spec: not counted
+      let bucket = byKey.get(id);
+      if (!bucket) byKey.set(id, (bucket = new Map()));
+      // A Rule naming the same id on two targets counts once.
+      if (dedupKey === undefined) dedupKey = dedupKeyOf(rule);
+      bucket.set(dedupKey, project(rule));
+    }
+  }
+  return byKey;
+}
+
+export function computeCoverage<
+  SpecPin extends CoverageSpecPin = CoverageSpecPin,
+  Revision extends CoverageRevision = CoverageRevision,
+>(
+  spec:
+    | { state: 'ok'; specPin: SpecPin; keys: readonly string[] }
+    | { state: 'no_spec' | 'model_unknown'; specPin: null }
+    | { state: 'ambiguous_key'; specPin: SpecPin; ambiguousKeys: readonly string[] },
+  catalog: { received: boolean; revisions: readonly Revision[]; rules: readonly CoverageRule[] },
+) {
   // Spec side first: a model-level fact, true whatever the catalog holds.
   if (spec.state === 'ambiguous_key') {
-    return { computable: false, reason: 'ambiguous_key', specPin: spec.specPin, ambiguousKeys: [...spec.ambiguousKeys] };
+    return { computable: false as const, reason: 'ambiguous_key' as const, specPin: spec.specPin, ambiguousKeys: [...spec.ambiguousKeys] };
   }
-  if (spec.state !== 'ok') return { computable: false, reason: spec.state, specPin: null };
-  if (!catalog.received) return { computable: false, reason: 'no_catalog', specPin: spec.specPin };
+  if (spec.state !== 'ok') return { computable: false as const, reason: spec.state, specPin: null };
+  if (!catalog.received) return { computable: false as const, reason: 'no_catalog' as const, specPin: spec.specPin };
   const declaring = catalog.rules.filter((r) => r.requirementIds.length > 0);
-  if (declaring.length === 0) return { computable: false, reason: 'no_requirement_ids', specPin: spec.specPin };
+  if (declaring.length === 0) return { computable: false as const, reason: 'no_requirement_ids' as const, specPin: spec.specPin };
 
   const keys = [...new Set(spec.keys)];
   const known = new Set(keys);
-  const byKey = new Map<string, Map<string, DeclaredRule>>();
-  for (const rule of declaring) {
-    for (const id of rule.requirementIds) {
-      if (!known.has(id)) continue; // not in the effective spec: not counted
-      let rules = byKey.get(id);
-      if (!rules) byKey.set(id, (rules = new Map()));
-      // A Rule naming the same id on two targets counts once.
-      rules.set(JSON.stringify([rule.ruleSetKey, rule.revision, rule.ruleKey]), {
-        ruleSetKey: rule.ruleSetKey,
-        revision: rule.revision,
-        ruleKey: rule.ruleKey,
-        support: rule.support,
-      });
-    }
-  }
-  const requirements: RequirementCoverage[] = keys.map((key) => {
+  const byKey = collectMatches(
+    declaring,
+    known,
+    (rule) => JSON.stringify([rule.ruleSetKey, rule.revision, rule.ruleKey]),
+    (rule) => ({
+      ruleSetKey: rule.ruleSetKey,
+      revision: rule.revision,
+      ruleKey: rule.ruleKey,
+      support: rule.support,
+    }),
+  );
+  const requirements = keys.map((key) => {
     const declaredBy = [...(byKey.get(key)?.values() ?? [])].sort(cmpRule);
     return { key, state: stateOf(declaredBy.map((d) => d.support)), declaredBy };
   });
   const ruleSetRevisions = [...catalog.revisions].sort((a, b) => cmp(a.ruleSetKey, b.ruleSetKey) || cmp(a.revision, b.revision));
-  return {
-    computable: true,
+  // Infer this object before forming the return union so internal requirements
+  // do not become an optional key on the non-computable wire branches.
+  const computed = {
+    computable: true as const,
     specPin: spec.specPin,
     requirements,
     counts: countStates(requirements),
     ruleSetRevisions,
     coverageDigest: coverageDigest(spec.specPin, requirements, ruleSetRevisions),
   };
+  return computed;
 }
 
-export function countStates(requirements: readonly { state: CoverageState }[]): CoverageCounts {
-  const counts: CoverageCounts = { no_rule: 0, unsupported: 0, unknown: 0, partial: 0, covered: 0, total: requirements.length };
+export function countStates(requirements: readonly { state: CoverageState }[]) {
+  const counts = { no_rule: 0, unsupported: 0, unknown: 0, partial: 0, covered: 0, total: requirements.length };
   for (const r of requirements) counts[r.state] += 1;
   return counts;
 }

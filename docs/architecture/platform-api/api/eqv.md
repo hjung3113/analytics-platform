@@ -12,7 +12,7 @@ Menu Dispatch declarations of the `eqv` module ([ADR-0135](../../../adr/0135-eqv
 
 Menu `eqv-studio` unless noted. Reads that find nothing by id answer `empty`; a bad id is `error`.
 
-Each typed `eqv` read declares its phantom wire input type, allowed param keys and existing hand parser together (`modules/eqv/domain/read-params.ts`). The API typecheck compares each typed read's inferred response and input contract against `menus/tools/topview-studio/src/endpoints.ts` and `menus/tools/topview/src/endpoints.ts` (`ClosedWire`), and `eqv-read-menu-drift.test.ts` checks the registered read inventory, allowed keys and input judgment without a DB.
+Each typed `eqv` read declares its phantom wire input type, allowed param keys and existing hand parser together (`modules/eqv/domain/read-params.ts`). The API typecheck compares each typed read's inferred response and input contract against `menus/tools/topview-studio/src/endpoints.ts` and `menus/tools/topview/src/endpoints.ts` (`WireDrift`), and `eqv-read-menu-drift.test.ts` checks the registered read inventory, allowed keys and input judgment without a DB.
 
 The ten `eqv` actions keep their receipt data inferred from the write or projection. The plain action input types and the dispatch allow-lists share their keys through `modules/eqv/domain/action-input.ts`. The API typecheck compares receipts, input types, and required and allowed keys against the Studio action specs. `eqv-action-menu-drift.test.ts` also checks the registered action inventory and the existing hand validators without a DB.
 
@@ -22,7 +22,7 @@ The ten `eqv` actions keep their receipt data inferred from the write or project
 - **L2 — Merge typing the ban does not reach:** a generic merge helper or code in another package (`@eqv/core`). The guard catches it when the type reduces to `never` or mixes a primitive or array with an object, but not an array type with extra own keys, two-sided `| undefined` collapse, or element collapse to `never[]` (identical to an empty array literal).
 - **L3 — Casts:** `as`, `db.execute<T>` and `sql<T>` (all 8 sites in `eqv` repositories project field by field), and `JSON.parse(...) as T`.
 - **L4 — Serialization the type does not show:** private fields, `toJSON`, and getters.
-- **L5 — Fail-closed, no leak:** a server-only branded primitive is rejected as `.<key>: object` (declared on both sides it passes; none exist today); an array under a declared `object` or `{}`; recursive declared types; tuple positions.
+- **L5 — Fail-closed, no leak:** a server-only branded primitive is rejected as `.<key>: object` (declared on both sides it passes; none exist today); an array under a declared `object` or `{}`; recursive declared types; empty tuples. One tuple shape is not fail-closed: a tuple whose slots differ is checked as the union of its element types, so a key declared for another slot passes (no typed endpoint's data uses a tuple).
 - **Stop rule:** A finding reopens `apps/platform-api/src/modules/menu-dispatch/wire-shape.ts` only if the reproduction's inferred `Actual` is a plain type (primitives, `null`, arrays, object types, unions of these; no intersection that mixes kinds or conflicts on a key) and the guard passes a key, `any`, or `never` that the printed type shows. Anything else is a recorded limit (L1–L4); new handler source of that kind is a lint or review item for that code, not a guard round. Reopen a runtime closed schema only when a fault of L1–L4 reaches `main` or menus get runtime schemas for another reason.
 
 | Endpoint | Params | Data |
