@@ -206,8 +206,8 @@ function AuditTrailView() {
   const context = useQueryContext();
   const actorLabelScope = JSON.stringify([user.id, revision, serializeGlobal(context)]);
   const [actorLabels, setActorLabels] = useState<{ scope: string; labels: ReadonlyMap<string, string> } | null>(null);
-  const chipLabels = actorLabels?.scope === actorLabelScope ? actorLabels.labels : undefined;
-  if (actorLabels !== null && chipLabels === undefined) setActorLabels(null);
+  const appliedValueLabels = actorLabels?.scope === actorLabelScope ? actorLabels.labels : undefined;
+  if (actorLabels !== null && appliedValueLabels === undefined) setActorLabels(null);
   const [selectedCell, setSelectedCell] = useState<TableCell | null>(null);
   const [openRow, setOpenRow] = useState<AuditRow | null>(null);
   const rowsById = useRef(new Map<string, AuditRow>());
@@ -275,7 +275,7 @@ function AuditTrailView() {
       filterChoices: rows => ({
         ...displayChoices(rows, row => ({ value: row.actor, label: actorLabel(row, ''), context: SOURCE_LABEL[row.source][lang], person: true }),
           m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
-        chipLabels,
+        appliedValueLabels,
       }),
       cell: row => <span title={row.actor}>{actorLabel(row, m('auditTrailUnknownActor'))}</span> },
     { ...filterColumnProps('action'), size: AUDIT_WIDTHS[lang].action, cell: row => auditActionLabel(row)[lang] },
@@ -299,7 +299,7 @@ function AuditTrailView() {
     { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: AUDIT_WIDTHS[lang].original, cell: row => <AuditOriginal event={row} /> },
     { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 88, cellKind: 'longText',
       isCellEmpty: row => !row.reason, value: row => row.reason, cell: () => '—' },
-  ], [m, lang, timeZone, filterColumnProps, targetType, activateCell, chipLabels]);
+  ], [m, lang, timeZone, filterColumnProps, targetType, activateCell, appliedValueLabels]);
   const destination = openRow && auditDestination(resolveLink, openRow.target);
   const drawer = !invalid && openRow && <AuditChangesDrawer
     row={openRow}
@@ -333,7 +333,7 @@ function AuditTrailView() {
             loadPage={async (pageQuery, signal) => {
               const settleRows = (rows: readonly AuditRow[]) => {
                 if (signal.aborted) return;
-                // Filter edits hide the prior grid page during the read. Keep its verified names for the chip until the new page settles.
+                // Filter edits hide the prior grid page during the read. Keep its verified names for the applied filter until the new page settles.
                 const labels = new Map<string, string>();
                 for (const row of rows) {
                   const label = actorLabel(row, '');

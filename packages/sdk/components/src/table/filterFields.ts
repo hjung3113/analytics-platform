@@ -28,10 +28,10 @@ export type InstantEntry = {
 
 /** One filterable field as the filter line and the editor see it, whether it came from a column or from `filterFields`. */
 export type ExactTextFilterChoices = {
-  /** Secondary text identifies a choice in the editor. The applied chip only uses its label. */
+  /** The editor shows secondary text. The applied chip and Add Filter preview use the option label. */
   options: readonly { value: string; label: string; detail?: string }[];
-  /** Verified labels for exact values absent from the editor options. These labels are only shown on the applied chip. */
-  chipLabels?: ReadonlyMap<string, string>;
+  /** Verified labels for exact values absent from the editor options, shown in the applied chip and Add Filter preview. */
+  appliedValueLabels?: ReadonlyMap<string, string>;
   exactId?: boolean;
   exactIdHint?: string;
   fallbackLabel?: string;

@@ -183,6 +183,48 @@ describe('filter line (#1217b)', () => {
 });
 
 describe('filter editor (#1217b)', () => {
+  it.each([
+    { id: 'Listed.ID', fallbackLabel: '확인 불가', label: '선택지 이름' },
+    { id: 'Held.ID', fallbackLabel: undefined, label: '이전 이름' },
+    { id: 'Held.ID', fallbackLabel: '확인 불가', label: '이전 이름' },
+    { id: 'held.id', fallbackLabel: '확인 불가', label: '확인 불가' },
+    { id: 'held.id', fallbackLabel: undefined, label: 'held.id' },
+  ])('shows the same applied label for exact ID $id on both surfaces while loading (fallback $fallbackLabel)', async ({ id, fallbackLabel, label }) => {
+    const pending = new Promise<ApiResponse<PageResult<Row>>>(() => {});
+    const load = makeLoad().mockResolvedValueOnce(ok()).mockReturnValue(pending);
+    const view = render(<Harness columns={[{
+      id: 'name', header: '이름', filter: { kind: 'text', ops: ['equals'] }, filterPinned: true,
+      filterChoices: () => ({
+        exactId: true,
+        options: [{ value: 'Listed.ID', label: '선택지 이름' }],
+        appliedValueLabels: new Map([['Listed.ID', '다른 이름'], ['Held.ID', '이전 이름']]),
+        fallbackLabel,
+      }),
+    }]} loadPage={load} />);
+    await ready();
+    const line = within(screen.getByRole('group', { name: '필터' }));
+    fireEvent.click(line.getByRole('button', { name: '이름' }));
+    const editor = within(await screen.findByRole('dialog', { name: '이름' }));
+    expect(editor.getAllByRole('radio')).toEqual([editor.getByRole('radio', { name: '선택지 이름' })]);
+    fireEvent.change(editor.getByRole('textbox', { name: '정확한 ID' }), { target: { value: id } });
+    fireEvent.click(editor.getByRole('button', { name: '적용' }));
+    await waitFor(() => expect(lastQuery(load).filters).toEqual([{ id: 'name', op: 'equals', value: id }]));
+    expect(view.container.querySelector('[data-filter-body="name"]')?.textContent).toBe(`이름 ${label}`);
+
+    fireEvent.click(screen.getByRole('button', { name: '필터 추가' }));
+    const picker = within(await screen.findByRole('dialog', { name: '필터 추가' }));
+    const field = picker.getByRole('button');
+    expect(field).toHaveAccessibleName(`이름 ${label}`);
+    expect(field).toHaveTextContent(label);
+    fireEvent.click(field);
+
+    const reopened = within(await screen.findByRole('dialog', { name: '이름' }));
+    expect(reopened.getByRole('textbox', { name: '정확한 ID' })).toHaveValue(id);
+    const expectedOptions = [reopened.getByRole('radio', { name: '선택지 이름' })];
+    if (fallbackLabel && id !== 'Listed.ID') expectedOptions.push(reopened.getByRole('radio', { name: fallbackLabel }));
+    expect(reopened.getAllByRole('radio')).toEqual(expectedOptions);
+  });
+
   it('lists only the operators the spec allows, in the shared Korean words', async () => {
     render(<Harness loadPage={makeLoad()} />);
     await ready();

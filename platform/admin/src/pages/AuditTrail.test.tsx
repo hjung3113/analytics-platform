@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { instantEpochMs, type ApiResponse, type AuditEvent, type AuditTrailPage, type AuditTrailQuery, groupId, spaceId } from '@ap/contracts';
 import { House } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
@@ -38,17 +38,20 @@ const TO = '2026-09-26T03:00:00.000Z';
 
 type FixtureOptions = {
   filterWindow?: boolean;
-  readExactActor?: (actor: string) => Promise<AuditEvent[]>;
+  scopes?: typeof session.scopes;
+  readExactActor?: (actor: string, signal?: AbortSignal) => Promise<AuditEvent[] | null>;
 };
 
 function holdActorRead() {
-  let resolve!: (rows: AuditEvent[]) => void;
-  const promise = new Promise<AuditEvent[]>(settle => { resolve = settle; });
+  let resolve!: (rows: AuditEvent[] | null) => void;
+  const promise = new Promise<AuditEvent[] | null>(settle => { resolve = settle; });
   return { promise, resolve };
 }
 
 function fixture(items: AuditEvent[] = [], options?: FixtureOptions) {
   const calls: AuditTrailQuery[] = [];
+  let viewer = options?.scopes ? { ...session, scopes: options.scopes } : session;
+  const listeners = new Set<() => void>();
   const rowsFor = (query: AuditTrailQuery): AuditEvent[] => {
     if (!options?.filterWindow) return items;
     return items.filter(row => {
@@ -59,20 +62,25 @@ function fixture(items: AuditEvent[] = [], options?: FixtureOptions) {
     });
   };
   const adapter = testAdapter({
-    session: () => session,
-    auditTrail: async (query: AuditTrailQuery) => {
+    session: () => viewer,
+    subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    auditTrail: async (query: AuditTrailQuery, signal?: AbortSignal) => {
       calls.push(query);
-      const exactRead = query.actor ? options?.readExactActor?.(query.actor) : undefined;
+      const exactRead = query.actor ? options?.readExactActor?.(query.actor, signal) : undefined;
       const rows = exactRead ? await exactRead : rowsFor(query);
-      const empty = exactRead !== undefined && rows.length === 0;
+      const empty = exactRead !== undefined && rows?.length === 0;
       const response: ApiResponse<AuditTrailPage> = {
-        outcome: empty ? 'empty' : 'ok', data: empty ? null : { items: rows, total: rows.length },
+        outcome: rows === null ? 'forbidden' : empty ? 'empty' : 'ok',
+        data: rows === null || empty ? null : { items: rows, total: rows.length },
         assessments: [], trust: null, correlationId: 'fixture',
       };
       return response;
     },
   });
-  return { adapter, calls };
+  return { adapter, calls, changeViewer(id: string) {
+    viewer = { ...viewer, user: { ...viewer.user, id } };
+    listeners.forEach(listener => listener());
+  } };
 }
 
 function renderAudit(path: string, items: AuditEvent[] = [], options?: FixtureOptions) {
@@ -236,7 +244,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     }
   });
 
-  it('Keeps the known actor name on the active chip while the exact-ID read is pending', async () => {
+  it('keeps the known actor name on the chip and Add Filter preview while the exact-ID read is pending', async () => {
     const items = duplicateActors(['user', 'user']);
     const selected = items[1]!;
     const read = holdActorRead();
@@ -246,10 +254,88 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     await applyText('actor', selected.actor);
     await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: selected.actor }));
     expect(chip('actor')?.textContent).toBe('행위자 김민서');
+    fireEvent.click(screen.getByRole('button', { name: '필터 추가' }));
+    expect((await pick('actor')).textContent).toBe('행위자김민서');
 
     read.resolve([{ ...selected, actorLabel: '김민서 새 이름' }]);
     await waitFor(() => expect(chip('actor')?.textContent).toBe('행위자 김민서 새 이름'));
     expect(f.calls.at(-1)?.actor).toBe(selected.actor);
+  });
+
+  it.each(['viewer', 'Scope'] as const)('drops the prior actor name when the active %s changes', async boundary => {
+    const items = duplicateActors(['user', 'user']);
+    const selected = items[1]!;
+    const oldRead = holdActorRead();
+    const newRead = holdActorRead();
+    const readExactActor = vi.fn<NonNullable<FixtureOptions['readExactActor']>>()
+      .mockReturnValueOnce(oldRead.promise).mockReturnValue(newRead.promise);
+    const scopes = ['MEM', 'FDRY'].map(id => ({ id, label: id, grantedRooms: 1, totalRooms: 1 }));
+    const f = renderAudit('/admin/audit?scopeId=MEM', items, { readExactActor, scopes });
+    await screen.findByText(/^2건 ·/);
+    await applyText('actor', selected.actor);
+    await waitFor(() => expect(readExactActor).toHaveBeenCalledTimes(1));
+    expect(chip('actor')?.textContent).toBe('행위자 김민서');
+
+    act(() => {
+      if (boundary === 'viewer') f.changeViewer('admin-b');
+      else {
+        const next = new URL(window.location.href);
+        next.searchParams.set('scopeId', 'FDRY');
+        window.history.pushState(window.history.state, '', next);
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+      }
+    });
+    expect(chip('actor')?.textContent).toBe(`행위자 ${selected.actor}`);
+    await waitFor(() => expect(readExactActor.mock.calls.length).toBeGreaterThan(1));
+    expect(readExactActor.mock.calls[0]?.[1]?.aborted).toBe(true);
+    expect(readExactActor.mock.calls.at(-1)?.[0]).toBe(selected.actor);
+    await act(async () => { oldRead.resolve(items); });
+    expect(chip('actor')?.textContent).toBe(`행위자 ${selected.actor}`);
+  });
+
+  it('drops the retained actor name when the active exact read is refused', async () => {
+    const items = duplicateActors(['user', 'user']);
+    const selected = items[1]!;
+    const read = holdActorRead();
+    const f = renderAudit('/admin/audit', items, { readExactActor: () => read.promise });
+    await screen.findByText(/^2건 ·/);
+    await applyText('actor', selected.actor);
+    await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: selected.actor }));
+    expect(chip('actor')?.textContent).toBe('행위자 김민서');
+
+    await act(async () => { read.resolve(null); });
+    expect(chip('actor')?.textContent).toBe(`행위자 ${selected.actor}`);
+  });
+
+  it.each(['answer', 'refusal'] as const)('ignores an aborted older actor %s after a newer exact read settles', async settlement => {
+    const items = duplicateActors(['user', 'user']);
+    const selected = items[1]!;
+    const oldRead = holdActorRead();
+    const newRead = holdActorRead();
+    const pendingRead = holdActorRead();
+    const readExactActor = vi.fn<NonNullable<FixtureOptions['readExactActor']>>()
+      .mockReturnValueOnce(oldRead.promise).mockReturnValueOnce(newRead.promise).mockReturnValue(pendingRead.promise);
+    const f = renderAudit('/admin/audit', items, { readExactActor });
+    await screen.findByText(/^2건 ·/);
+    await applyText('actor', selected.actor);
+    await waitFor(() => expect(readExactActor).toHaveBeenCalledTimes(1));
+    expect(chip('actor')?.textContent).toBe('행위자 김민서');
+
+    await applyOne('action', ACTION_KO.update);
+    await waitFor(() => expect(readExactActor).toHaveBeenCalledTimes(2));
+    expect(f.calls.at(-1)).toMatchObject({ actor: selected.actor, action: 'update' });
+    expect(readExactActor.mock.calls[0]?.[1]?.aborted).toBe(true);
+    expect(readExactActor.mock.calls[1]?.[1]?.aborted).toBe(false);
+
+    await act(async () => { newRead.resolve([{ ...selected, actorLabel: '새 이름' }]); });
+    expect(chip('actor')?.textContent).toBe('행위자 새 이름');
+
+    // While the next read is pending, the chip exposes the retained label without a current-page option.
+    fireEvent.click(screen.getByRole('button', { name: '작업 필터 지우기' }));
+    await waitFor(() => expect(readExactActor).toHaveBeenCalledTimes(3));
+    expect(chip('actor')?.textContent).toBe('행위자 새 이름');
+    await act(async () => { oldRead.resolve(settlement === 'answer' ? [selected] : null); });
+    expect(chip('actor')?.textContent).toBe('행위자 새 이름');
   });
 
   const unverifiedActor = 'unverified-id';

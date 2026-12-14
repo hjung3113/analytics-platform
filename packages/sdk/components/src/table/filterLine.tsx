@@ -29,12 +29,11 @@ function optionOutcomeSuffix(field: ResolvedFilterField, i18n: ReturnType<typeof
   return state ? ` · ${state.label}` : '';
 }
 
-/** Chip text: a set reads 「필드: 값, 값」, everything else 「필드 연산자 값」 (R2 captions). */
 function filterValue(filter: ColumnFilter, field: ResolvedFilterField, lang: Lang): string {
   const choices = field.choices;
   if (choices && filter.op === 'equals') {
     return choices.options.find(option => option.value === filter.value)?.label
-      ?? choices.chipLabels?.get(filter.value)
+      ?? choices.appliedValueLabels?.get(filter.value)
       ?? choices.fallbackLabel
       ?? filter.value;
   }
