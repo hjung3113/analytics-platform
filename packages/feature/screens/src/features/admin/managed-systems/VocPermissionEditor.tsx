@@ -55,7 +55,12 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
       })),
     ];
     // Disambiguate assigned people and eligible candidates together once before search filtering.
-    const labels = disambiguateLabels(entries);
+    const resolvedLabels = disambiguateLabels(entries);
+    const labels = new Map<string, string>();
+    entries.forEach((entry, index) => {
+      const text = resolvedLabels[index];
+      if (text !== undefined) labels.set(entry.id, text);
+    });
     return {
       actorById: byId,
       labelById: labels,

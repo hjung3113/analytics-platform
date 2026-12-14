@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as contracts from '@ap/contracts';
-import { shortId, shortUuidsIn, disambiguateLabels, personFallbackLabel, personLabel, personLoginId, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, type GroupMember, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
+import { shortId, shortUuidsIn, disambiguateLabels, disambiguatePersonLabels, personFallbackLabel, personLabel, personLoginId, samePersonLoginId, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, type GroupMember, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
 
 const UUID = 'ABCDEF12-3456-7890-ABCD-EF1234567890';
 
@@ -482,6 +482,18 @@ describe('personLoginId and personFallbackLabel', () => {
   it('keeps PERSON_NAME_UNAVAILABLE private and omits it from @ap/contracts exports', () => {
     expect('PERSON_NAME_UNAVAILABLE' in contracts).toBe(false);
   });
+
+  it('compares usable login IDs case-insensitively without NFC or whitespace folding', () => {
+    const nfc = '가';
+    const nfd = nfc.normalize('NFD');
+    expect(samePersonLoginId('Alice@corp-a.test', 'alice@corp-b.test')).toBe(true);
+    expect(samePersonLoginId('  ALICE@corp-a.test  ', 'alice')).toBe(true);
+    expect(samePersonLoginId(`${nfc}@corp-a.test`, `${nfd}@corp-b.test`)).toBe(false);
+    expect(samePersonLoginId('a  b@corp-a.test', 'a b@corp-b.test')).toBe(false);
+    expect(samePersonLoginId('', '')).toBe(false);
+    expect(samePersonLoginId(undefined, undefined)).toBe(false);
+    expect(samePersonLoginId(`${PERSON_ID}@corp-a.test`, `${PERSON_ID}@corp-b.test`)).toBe(false);
+  });
 });
 
 function permutations<T>(items: readonly T[]): T[][] {
@@ -498,26 +510,26 @@ function permutations<T>(items: readonly T[]): T[][] {
 
 describe('disambiguateLabels and personLabel', () => {
   it('appends IDs for equal choices and leaves a lone choice, distinct choices, or a repeated ID unchanged', () => {
-    expect(disambiguateLabels([])).toEqual(new Map());
-    expect(disambiguateLabels([{ id: 'a', text: 'Kim' }])).toEqual(new Map([['a', 'Kim']]));
+    expect(disambiguateLabels([])).toEqual([]);
+    expect(disambiguateLabels([{ id: 'a', text: 'Kim' }])).toEqual(['Kim']);
     expect(
       disambiguateLabels([
         { id: 'a', text: 'Kim' },
         { id: 'b', text: 'Lee' },
       ]),
-    ).toEqual(new Map([['a', 'Kim'], ['b', 'Lee']]));
+    ).toEqual(['Kim', 'Lee']);
     expect(
       disambiguateLabels([
         { id: 'a', text: 'Kim' },
         { id: 'a', text: 'Kim' },
       ]),
-    ).toEqual(new Map([['a', 'Kim']]));
+    ).toEqual(['Kim', 'Kim']);
     expect(
       disambiguateLabels([
         { id: 'a', text: 'Kim' },
         { id: 'b', text: 'Kim' },
       ]),
-    ).toEqual(new Map([['a', 'Kim · a'], ['b', 'Kim · b']]));
+    ).toEqual(['Kim · a', 'Kim · b']);
   });
 
   it('resolves a choice equal to an already extended text and a three-way equal group without extending anyone twice', () => {
@@ -526,27 +538,23 @@ describe('disambiguateLabels and personLabel', () => {
       { id: 'b', text: 'Kim' },
       { id: 'c', text: 'Kim · a' },
     ]);
-    expect(extendedMatch).toEqual(
-      new Map([
-        ['a', 'Kim · a'],
-        ['b', 'Kim · b'],
-        ['c', 'Kim · a · c'],
-      ]),
-    );
-    expect(extendedMatch.get('a')).not.toBe('Kim · a · a');
+    expect(extendedMatch).toEqual([
+      'Kim · a',
+      'Kim · b',
+      'Kim · a · c',
+    ]);
+    expect(extendedMatch[0]).not.toBe('Kim · a · a');
 
     const threeWay = disambiguateLabels([
       { id: 'a', text: 'Kim' },
       { id: 'b', text: 'Kim' },
       { id: 'c', text: 'Kim' },
     ]);
-    expect(threeWay).toEqual(
-      new Map([
-        ['a', 'Kim · a'],
-        ['b', 'Kim · b'],
-        ['c', 'Kim · c'],
-      ]),
-    );
+    expect(threeWay).toEqual([
+      'Kim · a',
+      'Kim · b',
+      'Kim · c',
+    ]);
   });
 
   it('resolves a five-choice chain across multiple rounds and terminates on non-conforming IDs', () => {
@@ -558,16 +566,14 @@ describe('disambiguateLabels and personLabel', () => {
       { id: 'e', text: 'Kim · a · c · d' },
     ];
     const resolved = disambiguateLabels(chain);
-    expect(resolved).toEqual(
-      new Map([
-        ['a', 'Kim · a'],
-        ['b', 'Kim · b'],
-        ['c', 'Kim · a · c'],
-        ['d', 'Kim · a · c · d'],
-        ['e', 'Kim · a · c · d · e'],
-      ]),
-    );
-    expect(new Set(resolved.values()).size).toBe(5);
+    expect(resolved).toEqual([
+      'Kim · a',
+      'Kim · b',
+      'Kim · a · c',
+      'Kim · a · c · d',
+      'Kim · a · c · d · e',
+    ]);
+    expect(new Set(resolved).size).toBe(5);
 
     // Bounded loop exits even when an ID contains the separator outside the documented precondition.
     const nonConforming = disambiguateLabels([
@@ -576,18 +582,21 @@ describe('disambiguateLabels and personLabel', () => {
       { id: 'x · y', text: 'T' },
       { id: 'p', text: 'T' },
     ]);
-    expect(nonConforming.size).toBe(4);
+    expect(nonConforming).toHaveLength(4);
   });
 
-  it('returns the same map for every input permutation', () => {
+  it('returns the same label per entry for every input permutation', () => {
     const threeChoice = [
       { id: 'a', text: 'Kim' },
       { id: 'b', text: 'Kim' },
       { id: 'c', text: 'Kim · a' },
     ];
-    const expectedThree = disambiguateLabels(threeChoice);
+    const expectedThree = new Map(
+      disambiguateLabels(threeChoice).map((text, index) => [threeChoice[index]!.id, text]),
+    );
     for (const perm of permutations(threeChoice)) {
-      expect(disambiguateLabels(perm)).toEqual(expectedThree);
+      const actual = disambiguateLabels(perm);
+      expect(actual).toEqual(perm.map((entry) => expectedThree.get(entry.id)));
     }
 
     const fiveChain = [
@@ -597,9 +606,12 @@ describe('disambiguateLabels and personLabel', () => {
       { id: 'd', text: 'Kim · a · c' },
       { id: 'e', text: 'Kim · a · c · d' },
     ];
-    const expectedFive = disambiguateLabels(fiveChain);
+    const expectedFive = new Map(
+      disambiguateLabels(fiveChain).map((text, index) => [fiveChain[index]!.id, text]),
+    );
     for (const perm of permutations(fiveChain)) {
-      expect(disambiguateLabels(perm)).toEqual(expectedFive);
+      const actual = disambiguateLabels(perm);
+      expect(actual).toEqual(perm.map((entry) => expectedFive.get(entry.id)));
     }
   });
 
@@ -608,12 +620,10 @@ describe('disambiguateLabels and personLabel', () => {
       { id: 'a', text: 'Kim  Lee' },
       { id: 'b', text: 'Kim Lee' },
     ]);
-    expect(spaced).toEqual(
-      new Map([
-        ['a', 'Kim  Lee · a'],
-        ['b', 'Kim Lee · b'],
-      ]),
-    );
+    expect(spaced).toEqual([
+      'Kim  Lee · a',
+      'Kim Lee · b',
+    ]);
 
     const nfc = '김민수';
     const nfd = nfc.normalize('NFD');
@@ -622,12 +632,10 @@ describe('disambiguateLabels and personLabel', () => {
       { id: 'a', text: nfc },
       { id: 'b', text: nfd },
     ]);
-    expect(unicode).toEqual(
-      new Map([
-        ['a', `${nfc} · a`],
-        ['b', `${nfd} · b`],
-      ]),
-    );
+    expect(unicode).toEqual([
+      `${nfc} · a`,
+      `${nfd} · b`,
+    ]);
 
     // No case folding.
     expect(
@@ -635,10 +643,39 @@ describe('disambiguateLabels and personLabel', () => {
         { id: 'a', text: 'Kim' },
         { id: 'b', text: 'kim' },
       ]),
-    ).toEqual(new Map([['a', 'Kim'], ['b', 'kim']]));
+    ).toEqual(['Kim', 'kim']);
   });
 
-  it('keeps personLabel as a thin wrapper where the passed member wins for its own ID', () => {
+  it('preserves multiple texts for the same ID regardless of order and resolves collisions across different IDs', () => {
+    const mixed = [
+      { id: 'uA', text: 'Kim Lee' },
+      { id: 'uB', text: 'Kim  Lee' },
+      { id: 'uB', text: 'Kim Park' },
+      { id: 'uC', text: 'Kim Lee · uA' },
+    ];
+    expect(disambiguateLabels(mixed)).toEqual([
+      'Kim Lee · uA',
+      'Kim  Lee · uB',
+      'Kim Park',
+      'Kim Lee · uA · uC',
+    ]);
+    const reversed = [...mixed].reverse();
+    expect(disambiguateLabels(reversed)).toEqual([
+      'Kim Lee · uA · uC',
+      'Kim Park',
+      'Kim  Lee · uB',
+      'Kim Lee · uA',
+    ]);
+    // Same ID with equal comparison keys across different raw texts does not collide with itself.
+    expect(
+      disambiguateLabels([
+        { id: 'uA', text: 'Kim  Lee' },
+        { id: 'uA', text: 'Kim Lee' },
+      ]),
+    ).toEqual(['Kim  Lee', 'Kim Lee']);
+  });
+
+  it('keeps personLabel as a thin wrapper over disambiguateLabels', () => {
     const among = [
       { userId: 'u1', displayName: 'Old Name', affiliation: 'Fab1' },
       { userId: 'u2', displayName: 'Kim', affiliation: 'Fab1' },
@@ -649,6 +686,40 @@ describe('disambiguateLabels and personLabel', () => {
       'Kim (Fab1) · u1 · u3',
     );
     expect(personLabel({ userId: 'u1', displayName: 'Unique', affiliation: 'Fab2' }, among)).toBe('Unique (Fab2)');
+  });
+
+  it('disambiguates person choices with case-insensitive login-ID matching and no NFC or whitespace login folding', () => {
+    const nfc = '가';
+    const nfd = nfc.normalize('NFD');
+    expect(
+      disambiguatePersonLabels([
+        { id: 'u1', displayName: '김민수', email: `${nfc}@corp-a.test` },
+        { id: 'u2', displayName: '김민수', email: `${nfd}@corp-b.test` },
+      ]),
+    ).toEqual([
+      `김민수 · ${nfc} · u1`,
+      `김민수 · ${nfd} · u2`,
+    ]);
+
+    expect(
+      disambiguatePersonLabels([
+        { id: 'u1', displayName: '김민수', email: 'Alice@corp-a.test' },
+        { id: 'u2', displayName: '김민수', email: 'alice@corp-b.test' },
+      ]),
+    ).toEqual([
+      '김민수 · Alice@corp-a.test',
+      '김민수 · alice@corp-b.test',
+    ]);
+
+    expect(
+      disambiguatePersonLabels([
+        { id: 'u1', displayName: '', email: 'Alice@corp-a.test' },
+        { id: 'u2', displayName: '', email: 'alice@corp-b.test' },
+      ]),
+    ).toEqual([
+      'Alice@corp-a.test',
+      'alice@corp-b.test',
+    ]);
   });
 
   it('matches disambiguateLabels across distinct, colliding, whitespace/NFD, separator, extended-text, and absent-member lists', () => {
@@ -717,10 +788,11 @@ describe('disambiguateLabels and personLabel', () => {
 
     for (const list of lists) {
       for (const member of [...list, ...absentMembers]) {
-        const expected = disambiguateLabels([
+        const resolved = disambiguateLabels([
           ...list.map(other => ({ id: other.userId, text: baseText(other) })),
           { id: member.userId, text: baseText(member) },
-        ]).get(member.userId);
+        ]);
+        const expected = resolved[resolved.length - 1];
         expect(personLabel(member, list)).toBe(expected);
       }
     }

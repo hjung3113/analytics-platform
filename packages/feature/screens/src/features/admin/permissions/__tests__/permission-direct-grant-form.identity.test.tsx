@@ -552,4 +552,40 @@ describe('PermissionDirectGrantForm identity & full-email rule (#4085 row 5)', (
     ]);
     unmount();
   });
+
+  it('does not show full email for distinct login IDs with equal display keys, and matches case-only login differences', async () => {
+    const nfcLogin = '가';
+    const nfdLogin = nfcLogin.normalize('NFD');
+    const actors = [
+      { id: ACTOR_A, display_name: '김민수', email: `${nfcLogin}@corp-a.test`, role_level: 'developer' as const, actor_type: 'internal_member' as const },
+      { id: ACTOR_B, display_name: '김민수', email: `${nfdLogin}@corp-b.test`, role_level: 'developer' as const, actor_type: 'internal_member' as const },
+      { id: ACTOR_C, display_name: '박지은', email: 'Jieun.Park@corp-a.test', role_level: 'user' as const, actor_type: 'internal_member' as const },
+      { id: ACTOR_D, display_name: '박지은', email: 'jieun.park@corp-b.test', role_level: 'user' as const, actor_type: 'internal_member' as const },
+    ];
+    mocks.actorsState.actors = [...actors];
+    mocks.fetchPermissionGrantOptions.mockImplementation(async (actorId) => {
+      const actor = actors.find((item) => item.id === actorId);
+      return optionsFor(actorId, actor?.display_name ?? '');
+    });
+
+    const { unmount } = renderForm();
+    const dialog = screen.getByRole('dialog');
+    const combobox = within(dialog).getByRole('combobox', { name: '대상자' });
+    fireEvent.click(combobox);
+
+    const options = await screen.findAllByRole('option');
+    expect(options.map((opt) => opt.textContent)).toEqual([
+      `김민수 · ${nfcLogin} · ${ACTOR_A}`,
+      `김민수 · ${nfdLogin} · ${ACTOR_B}`,
+      '박지은 · Jieun.Park@corp-a.test',
+      '박지은 · jieun.park@corp-b.test',
+    ]);
+    expect(document.body.textContent).not.toContain(`${nfcLogin}@corp-a.test`);
+    expect(document.body.textContent).not.toContain(`${nfdLogin}@corp-b.test`);
+
+    fireEvent.click(screen.getByRole('option', { name: `김민수 · ${nfdLogin} · ${ACTOR_B}` }));
+    expect(combobox.textContent).toContain(`김민수 · ${nfdLogin} · ${ACTOR_B}`);
+    expect(combobox.textContent).not.toContain(`${nfdLogin}@corp-b.test`);
+    unmount();
+  });
 });

@@ -27,9 +27,9 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
-  disambiguateLabels,
+  disambiguatePersonLabels,
   personFallbackLabel,
-  personLoginId,
+  type PersonLabelOption,
 } from '@ap/ui';
 import { GroupedSelectionList } from '@ap/ui';
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
@@ -106,88 +106,21 @@ type ActorOption = {
   actor_type: string;
 };
 
-function nameComparisonKey(text: string): string {
-  return text.normalize('NFC').replace(/\s+/g, ' ').trim();
-}
-
-function emailGroupKey(name: string, loginId: string): string {
-  const normalizedName = nameComparisonKey(name);
-  const normalizedLogin = nameComparisonKey(loginId);
-  return `${normalizedName.length}:${normalizedName}:${normalizedLogin}`;
-}
-
-function emailDisambiguatedLabel(
-  name: string,
-  loginId: string,
-  email: string,
-): string | null {
-  const trimmedEmail = email.trim();
-  if (!trimmedEmail) return null;
-  return trimmedEmail === name || name === loginId ? trimmedEmail : `${name} · ${trimmedEmail}`;
-}
-
 function buildRecipientOptionLabels(
   allActors: readonly ActorOption[],
 ): ReadonlyMap<string, string> {
-  const uniqueActors = new Map<string, ActorOption>();
-  for (const actor of allActors) {
-    uniqueActors.set(actor.id, actor);
-  }
-
-  const emailGroupCounts = new Map<string, number>();
-  const prepared = Array.from(uniqueActors.values(), (actor) => {
-    if (actor.actor_type === 'system') {
-      return {
-        id: actor.id,
-        kind: 'system' as const,
-        text: `${actor.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}`,
-      };
-    }
-    const name = personFallbackLabel({
-      id: actor.id,
-      displayName: actor.display_name,
-      email: actor.email,
-    });
-    const loginId = personLoginId(actor.email);
-    const groupKey = loginId === undefined ? null : emailGroupKey(name, loginId);
-    if (groupKey !== null) {
-      emailGroupCounts.set(groupKey, (emailGroupCounts.get(groupKey) ?? 0) + 1);
-    }
-    return {
-      id: actor.id,
-      kind: 'person' as const,
-      actor,
-      name,
-      loginId,
-      groupKey,
-    };
+  const entries: PersonLabelOption[] = allActors.map((actor) =>
+    actor.actor_type === 'system'
+      ? { id: actor.id, text: `${actor.display_name} · ${DIRECT_GRANT_COPY.systemActorTag}` }
+      : { id: actor.id, displayName: actor.display_name, email: actor.email },
+  );
+  const resolved = disambiguatePersonLabels(entries);
+  const labels = new Map<string, string>();
+  allActors.forEach((actor, index) => {
+    const text = resolved[index];
+    if (text !== undefined) labels.set(actor.id, text);
   });
-
-  // One pass: full email only inside a group of two or more sharing the same name key
-  // and the same usable login ID. Every resulting choice text then goes through the shared
-  // list helper so no two options in the Select read the same.
-  const entries = prepared.map((item) => {
-    if (item.kind === 'system') {
-      return { id: item.id, text: item.text };
-    }
-    if (
-      item.loginId !== undefined &&
-      item.groupKey !== null &&
-      (emailGroupCounts.get(item.groupKey) ?? 0) > 1
-    ) {
-      const expanded = emailDisambiguatedLabel(item.name, item.loginId, item.actor.email);
-      if (expanded !== null) {
-        return { id: item.id, text: expanded };
-      }
-    }
-    const base =
-      item.loginId === undefined || item.loginId === item.name
-        ? item.name
-        : `${item.name} · ${item.loginId}`;
-    return { id: item.id, text: base };
-  });
-
-  return disambiguateLabels(entries);
+  return labels;
 }
 
 function actorOptionLabel(
