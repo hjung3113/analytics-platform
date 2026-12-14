@@ -34,11 +34,12 @@ it('pins on either side of a flattened sibling band using its original preset sh
   }
 });
 
-it('returns a hidden tab beside the primary preset peer without stealing activation', () => {
+it('returns a legacy hidden tab beside the primary preset peer without stealing activation', () => {
   const ctx = context({ ...a, panels: ['a', 'b'] }, ['a', 'b']);
   const start = readWorkspace(null, ctx.spec, ctx);
   const hidden = applyCommand(start, { type: 'hide', panelId: 'b' }, ctx);
-  expect(applyCommand(hidden, { type: 'show', panelId: 'b' }, ctx)).toEqual(start);
+  const { hiddenLayout: _hiddenLayout, ...legacy } = hidden;
+  expect(applyCommand(legacy, { type: 'show', panelId: 'b' }, ctx)).toEqual(start);
 });
 
 it('uses the next available group when a hidden preset tab has no surviving peer', () => {

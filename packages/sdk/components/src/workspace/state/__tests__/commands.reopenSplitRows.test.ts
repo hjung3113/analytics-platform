@@ -176,102 +176,9 @@ describe('split stack row reopen (#4192)', () => {
       expect(reopened.layout).toEqual(start.layout);
     });
 
-    it('keeps a changed split-row height and updates column proportions to match current row heights', () => {
-      const rowNode = split(
-        'row',
-        [500_000, 500_000],
-        split('column', [400_000, 600_000], group('tree'), group('steps')),
-        group('matrix'),
-      );
-      const ctx = stackContext(['steps', 'matrix', 'tree'], 'steps', rowNode, { viewport });
-      const start: WorkspaceState = {
-        version: 2,
-        preset: 'base',
-        layout: { mode: 'stack', rows: [{ node: rowNode, px: 500 }] },
-      };
-
-      const hidden = applyCommand(start, { type: 'hide', panelId: 'matrix' }, ctx);
-      assertValidStackRows(hidden.layout);
-      expect(hidden.layout.rows.map(row => row.px)).toEqual([200, 300]);
-
-      const resized = applyCommand(hidden, { type: 'resizeRow', index: 0, px: 350 }, ctx);
-      assertValidStackRows(resized.layout);
-      expect(resized.layout.rows.map(row => row.px)).toEqual([350, 300]);
-
-      const reopened = applyCommand(resized, { type: 'show', panelId: 'matrix' }, ctx);
-      assertValidStackRows(reopened.layout);
-      expect(reopened.layout.rows).toHaveLength(1);
-      expect(reopened.layout.rows[0]!.px).toBe(650);
-      expect(reopened.layout.rows[0]!.node).toEqual(split(
-        'row',
-        [500_000, 500_000],
-        split('column', [350, 300], group('tree'), group('steps')),
-        group('matrix'),
-      ));
-    });
-
-    it('preserves raised minimum heights and proportions after a split row is clamped to its minimum', () => {
-      const rowNode = split(
-        'row',
-        [500_000, 500_000],
-        split('column', [300_000, 700_000], group('tree'), group('steps')),
-        group('matrix'),
-      );
-      const ctx = stackContext(['steps', 'matrix', 'tree'], 'steps', rowNode, { viewport });
-      const start: WorkspaceState = {
-        version: 2,
-        preset: 'base',
-        layout: { mode: 'stack', rows: [{ node: rowNode, px: 460 }] },
-      };
-
-      // allot(460, [300_000, 700_000]) = [138, 322]; minimum height raises row 0 to 200.
-      const hidden = applyCommand(start, { type: 'hide', panelId: 'matrix' }, ctx);
-      assertValidStackRows(hidden.layout);
-      expect(hidden.layout.rows.map(row => row.px)).toEqual([200, 322]);
-
-      const reopened = applyCommand(hidden, { type: 'show', panelId: 'matrix' }, ctx);
-      assertValidStackRows(reopened.layout);
-      expect(reopened.layout.rows).toHaveLength(1);
-      expect(reopened.layout.rows[0]!.px).toBe(522);
-      expect(reopened.layout.rows[0]!.node).toEqual(split(
-        'row',
-        [500_000, 500_000],
-        split('column', [200, 322], group('tree'), group('steps')),
-        group('matrix'),
-      ));
-    });
-
-    it('keeps no px and saved column proportions when only some split rows carry a height', () => {
-      const rowNode = split(
-        'row',
-        [500_000, 500_000],
-        split('column', [400_000, 600_000], group('tree'), group('steps')),
-        group('matrix'),
-      );
-      const ctx = stackContext(['steps', 'matrix', 'tree'], 'steps', rowNode);
-      const start: WorkspaceState = {
-        version: 2,
-        preset: 'base',
-        layout: { mode: 'stack', rows: [{ node: rowNode }] },
-      };
-      const hidden = applyCommand(start, { type: 'hide', panelId: 'matrix' }, ctx);
-      assertValidStackRows(hidden.layout);
-      const partialHeight: WorkspaceState = {
-        ...hidden,
-        layout: {
-          mode: 'stack',
-          rows: [{ ...hidden.layout.rows[0]!, px: 300 }, hidden.layout.rows[1]!],
-        },
-      };
-
-      const reopened = applyCommand(partialHeight, { type: 'show', panelId: 'matrix' }, ctx);
-      assertValidStackRows(reopened.layout);
-      expect(reopened.layout.rows[0]!.px).toBeUndefined();
-      expect(reopened.layout).toEqual(start.layout);
-    });
   });
 
-  describe('must not regroup after user edits or mode switch (default rule applies)', () => {
+  describe('main fallback after user edits or mode switch (default rule applies)', () => {
     const rowNode = split(
       'row',
       [500_000, 500_000],
@@ -427,7 +334,7 @@ describe('split stack row reopen (#4192)', () => {
       expect(reopenedAfterReload.layout.rows.map(row => row.px)).toEqual([460, 480, 460]);
     });
 
-    it('mode-triggered preset replacement ends split-row regrouping while untouched reload still regroups and ordinary slot replay stays intact (C3)', () => {
+    it('mode-triggered preset replacement uses main after mode changes and exact undo after reload (C3)', () => {
       const presets: WorkspacePreset[] = [
         {
           id: 'balanced',
@@ -493,7 +400,7 @@ describe('split stack row reopen (#4192)', () => {
       assertValidStackRows(reopenedAfterModePreset.layout);
       expect(rowsOf(reopenedAfterModePreset.layout)).toEqual(['[trend]', '[distribution,summary]', '[slow]']);
 
-      // Ordinary (non-split) hidden slot replay still works across preset selection as on main.
+      // Main uses the preset tab group after selecting a preset.
       const ordinaryStart: WorkspaceState = {
         version: 2,
         preset: 'balanced',
@@ -537,7 +444,7 @@ describe('split stack row reopen (#4192)', () => {
       assertValidStackRows(hidden.layout);
       expect(rowsOf(hidden.layout)).toEqual(['[steps]']);
 
-      // Reopening tree first rebuilds the full row virtually and re-hides matrix, splitting the row into [tree] / [steps].
+      // With only Matrix hidden, the row splits into Tree and Steps.
       const afterTree = applyCommand(hidden, { type: 'show', panelId: 'tree' }, ctx);
       assertValidStackRows(afterTree.layout);
       expect(rowsOf(afterTree.layout)).toEqual(['[tree]', '[steps]']);

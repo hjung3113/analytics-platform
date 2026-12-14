@@ -4,6 +4,7 @@ import { normalizeTree } from '../../dock/engine/normalize';
 import { isStackRowNode, locatePanel, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
 import { weightFromPercent } from '../../dock/schema';
 import { validPreferred } from '../../dock/workspaceGeometry';
+import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
 import { reconcileStage, singleGroup } from './stage';
@@ -97,7 +98,8 @@ export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowH
   // The primary comes to the front when the layout did not hold it (new, returning or put away) or when the front tab
   // of its group left here. Otherwise the user's tab stays.
   const front = locatePanel(seen ?? layout, spec.primaryId)?.group.active;
-  const next = front && locatePanel(staged.layout, front) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
+  const selectedTab = front && locatePanel(staged.layout, front) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
+  const next = keepUnchangedHiddenLayout(state.layout, selectedTab, spec);
   if (!next.maximized || next.layout === state.layout) return next;
   const { maximized: _snapshot, ...normal } = next;
   return normal;

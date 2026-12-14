@@ -316,8 +316,10 @@ it.each([
   const restored = applyCommand(stored, back, context);
   expect(restored.layout).toEqual(start.layout);
   expect(readWorkspace(preferences(restored), declared, context)).toEqual(restored);
-  if (away.type === 'hide') expect(applyCommand(absent, back, ctx).layout).toEqual(start.layout);
-  else expect(applyCommand(absent, back, ctx).layout).not.toEqual(start.layout);
+  // Older preferences have slots but no exact hide undo. Keep testing their opt-in policy.
+  const { hiddenLayout: _undo, ...legacy } = absent;
+  expect(applyCommand(legacy, back, context).layout).toEqual(start.layout);
+  expect(applyCommand(legacy, back, ctx).layout).not.toEqual(start.layout);
 });
 
 it('assigns opposing corners to declared strips and clamps oversize shell parts', () => {
