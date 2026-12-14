@@ -979,4 +979,395 @@ describe('Kernel query engine (ADR-0086)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('freshOnActivation (#4164 row 1b, input change): late cancel from an earlier input does not clear the current cancelled state or start a read', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const { adapter, calls } = harness();
+      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+      let current!: QueryState<{ n: number }>;
+      let client!: QueryClient;
+      function Probe({ filter }: { filter: string }) {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+          pageInputs: filter,
+          identity: 'session',
+          freshOnActivation: true,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+          commits.push(snapshotOf(query));
+        });
+        return null;
+      }
+
+      const cancelledSnapshot: ProtectedSnapshot<{ n: number }> = { status: 'done', outcome: null, data: null, completedAt: null, previousResult: undefined, cancelled: true };
+
+      const view = render(tree(adapter, <Probe filter="A" />));
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(current.cancel).toBeTypeOf('function');
+      const cancelA = current.cancel!;
+
+      view.rerender(tree(adapter, <Probe filter="B" />));
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(calls[0]!.signal?.aborted).toBe(true);
+      expect(calls[1]!.signal?.aborted).toBe(false);
+
+      commits.length = 0;
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.signal?.aborted).toBe(true);
+      expect(commits.at(-1)).toEqual(cancelledSnapshot);
+
+      commits.length = 0;
+      act(() => { cancelA(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      expect(commits.every(c => c.status !== 'loading')).toBe(true);
+      if (commits.length > 0) expect(commits.at(-1)).toEqual(cancelledSnapshot);
+
+      commits.length = 0;
+      calls[1]!.resolve(2);
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      expect(commits.every(c => c.status !== 'loading')).toBe(true);
+
+      commits.length = 0;
+      vi.setSystemTime(2_000);
+      act(() => { current.refetch(); });
+      await flush();
+      expect(calls).toHaveLength(3);
+      expectAllLoading(commits);
+      calls[2]!.resolve(3);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 2_000, previousResult: undefined, cancelled: undefined });
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toHaveLength(1);
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('freshOnActivation (#4164 row 1b, same input): late cancel from an earlier activation of the same input does not clear the current cancelled state', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const { adapter, calls } = harness();
+      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+      let current!: QueryState<{ n: number }>;
+      let client!: QueryClient;
+      function Probe() {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+          pageInputs: 'A',
+          identity: 'session',
+          freshOnActivation: true,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+          commits.push(snapshotOf(query));
+        });
+        return null;
+      }
+
+      const cancelledSnapshot: ProtectedSnapshot<{ n: number }> = { status: 'done', outcome: null, data: null, completedAt: null, previousResult: undefined, cancelled: true };
+
+      const view = render(tree(adapter, <Probe />));
+      await flush();
+      expect(calls).toHaveLength(1);
+      const cancel1 = current.cancel!;
+      calls[0]!.resolve(1);
+      await flush();
+      expect(snapshotOf(current)).toEqual({ status: 'done', outcome: 'ok', data: { n: 1 }, completedAt: 1_000, previousResult: undefined, cancelled: undefined });
+
+      commits.length = 0;
+      act(() => { current.refetch(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.signal?.aborted).toBe(true);
+      expect(commits.at(-1)).toEqual(cancelledSnapshot);
+
+      commits.length = 0;
+      act(() => { cancel1(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      expect(commits.every(c => c.status !== 'loading')).toBe(true);
+      if (commits.length > 0) expect(commits.at(-1)).toEqual(cancelledSnapshot);
+
+      calls[1]!.resolve(2);
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(snapshotOf(current)).toEqual(cancelledSnapshot);
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toHaveLength(1);
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('freshOnActivation (#4164 row 1a, input change): late cancel from an earlier input does not clear the current queued refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const { adapter, calls } = harness();
+      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+      let current!: QueryState<{ n: number }>;
+      let client!: QueryClient;
+      function Probe({ filter }: { filter: string }) {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+          pageInputs: filter,
+          identity: 'session',
+          freshOnActivation: true,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+          commits.push(snapshotOf(query));
+        });
+        return null;
+      }
+
+      const view = render(tree(adapter, <Probe filter="A" />));
+      await flush();
+      expect(calls).toHaveLength(1);
+      const cancelA = current.cancel!;
+
+      view.rerender(tree(adapter, <Probe filter="B" />));
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(calls[0]!.signal?.aborted).toBe(true);
+      expect(calls[1]!.signal?.aborted).toBe(false);
+
+      commits.length = 0;
+      act(() => { current.refetch(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+
+      act(() => { cancelA(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.signal?.aborted).toBe(false);
+      expectAllLoading(commits);
+
+      const commitsBeforeLateResolve = commits.length;
+      calls[0]!.resolve(1);
+      await flush();
+      expect(commits).toHaveLength(commitsBeforeLateResolve);
+      expect(calls).toHaveLength(2);
+
+      vi.setSystemTime(2_000);
+      calls[1]!.resolve(2);
+      await flush();
+      expectAllLoading(commits);
+      expect(calls).toHaveLength(3);
+
+      vi.setSystemTime(3_000);
+      calls[2]!.resolve(3);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toHaveLength(1);
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('freshOnActivation (#4164 row 1a, same input): late cancel from an earlier activation of the same input does not clear a queued refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const { adapter, calls } = harness();
+      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+      let current!: QueryState<{ n: number }>;
+      let client!: QueryClient;
+      function Probe() {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+          pageInputs: 'A',
+          identity: 'session',
+          freshOnActivation: true,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+          commits.push(snapshotOf(query));
+        });
+        return null;
+      }
+
+      const view = render(tree(adapter, <Probe />));
+      await flush();
+      expect(calls).toHaveLength(1);
+      const cancel1 = current.cancel!;
+      calls[0]!.resolve(1);
+      await flush();
+      expect(snapshotOf(current)).toEqual({ status: 'done', outcome: 'ok', data: { n: 1 }, completedAt: 1_000, previousResult: undefined, cancelled: undefined });
+
+      commits.length = 0;
+      act(() => { current.refetch(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      act(() => { current.refetch(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+
+      act(() => { cancel1(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.signal?.aborted).toBe(false);
+      expectAllLoading(commits);
+
+      vi.setSystemTime(2_000);
+      calls[1]!.resolve(2);
+      await flush();
+      expectAllLoading(commits);
+      expect(calls).toHaveLength(3);
+
+      vi.setSystemTime(3_000);
+      calls[2]!.resolve(3);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toHaveLength(1);
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('freshOnActivation (#4164 row 2): retained refetch keeps the same reference across activations, only adds demand, and never strands a read', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const { adapter, calls } = harness();
+      const commits: ProtectedSnapshot<{ n: number }>[] = [];
+      let current!: QueryState<{ n: number }>;
+      let client!: QueryClient;
+      function Probe({ filter, enabled = true }: { filter: string; enabled?: boolean }) {
+        const engine = useQueryEngine();
+        const query = usePlatformQuery(signal => adapter.menuQuery({} as MenuQuery, signal) as Promise<ApiResponse<{ n: number }>>, {
+          pageInputs: filter,
+          identity: 'session',
+          enabled,
+          freshOnActivation: true,
+        });
+        useLayoutEffect(() => {
+          client = engine.client;
+          current = query;
+          commits.push(snapshotOf(query));
+        });
+        return null;
+      }
+
+      const cancelledSnapshot: ProtectedSnapshot<{ n: number }> = { status: 'done', outcome: null, data: null, completedAt: null, previousResult: undefined, cancelled: true };
+
+      const view = render(tree(adapter, <Probe filter="A" />));
+      await flush();
+      expect(calls).toHaveLength(1);
+      const refetchA = current.refetch;
+
+      view.rerender(tree(adapter, <Probe filter="B" />));
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(calls[0]!.signal?.aborted).toBe(true);
+      expect(calls[1]!.signal?.aborted).toBe(false);
+      expect(current.refetch).toBe(refetchA);
+
+      // Late call through A's retained refetch queues behind B's running read without aborting or stranding it.
+      commits.length = 0;
+      act(() => { refetchA(); });
+      await flush();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.signal?.aborted).toBe(false);
+      expectAllLoading(commits);
+
+      calls[0]!.resolve(1);
+      await flush();
+      expect(calls).toHaveLength(2);
+      expectAllLoading(commits);
+
+      vi.setSystemTime(2_000);
+      calls[1]!.resolve(2);
+      await flush();
+      expectAllLoading(commits);
+      expect(calls).toHaveLength(3);
+
+      vi.setSystemTime(3_000);
+      calls[2]!.resolve(3);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 3 }, completedAt: 3_000, previousResult: undefined, cancelled: undefined });
+
+      // Across a refetch-started activation, the reference stays identical and a late call resumes a cancelled read.
+      const refetchBefore = current.refetch;
+      expect(refetchBefore).toBe(refetchA);
+      commits.length = 0;
+      act(() => { current.refetch(); });
+      await flush();
+      expect(calls).toHaveLength(4);
+      expect(current.refetch).toBe(refetchBefore);
+
+      act(() => { current.cancel?.(); });
+      await flush();
+      expect(calls).toHaveLength(4);
+      expect(calls[3]!.signal?.aborted).toBe(true);
+      expect(commits.at(-1)).toEqual(cancelledSnapshot);
+
+      commits.length = 0;
+      vi.setSystemTime(4_000);
+      act(() => { refetchBefore(); });
+      await flush();
+      expect(calls).toHaveLength(5);
+      expectAllLoading(commits);
+
+      calls[3]!.resolve(4);
+      await flush();
+      expect(calls).toHaveLength(5);
+      expectAllLoading(commits);
+
+      calls[4]!.resolve(5);
+      await flush();
+      expectTransitionTo(commits, { status: 'done', outcome: 'ok', data: { n: 5 }, completedAt: 4_000, previousResult: undefined, cancelled: undefined });
+
+      // A closed gate ignores the retained refetch without starting a request.
+      commits.length = 0;
+      view.rerender(tree(adapter, <Probe filter="B" enabled={false} />));
+      await flush();
+      expectAllLoading(commits);
+      act(() => { refetchA(); });
+      await flush();
+      expect(calls).toHaveLength(5);
+      expectAllLoading(commits);
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toHaveLength(1);
+
+      view.unmount();
+      await flush();
+      expect(client.getQueryCache().findAll({ queryKey: ['platform'] })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
