@@ -370,7 +370,7 @@ _Avoid_: 동작(단독) — CLAS의 `설비 동작시간` 메뉴와 섞인다.
 CLAS 합성 동작 흐름에 쓰는 Module 행 이름의 약어. LL은 Load Lock(대기압 ↔ 진공 전환실), TM은 Transfer Module(이송 로봇실), CH는 Chamber(공정실)이고 뒤 숫자는 같은 종류 Module의 순번이다(LL1·LL2, CH1–CH3). 실데이터의 Module 이름이 다르면 이 항목을 그에 맞춘다(#3764 소유자 확인).
 
 **HTM**:
-Motion 동작 1회 소요시간의 상·하한 기준. 기준은 Motion에만 두며 키는 Maker + Model + PPID + Recipe + Module + Motion이다. 판정은 서버가 정상/상한 초과/하한 미달/판정 불가로 제공한다(판정 `HtmStatus`: normal·over·under·unjudgeable). 화면 문구는 `HTM` 그대로 쓴다.
+Motion 동작 1회 소요시간의 상·하한 기준. 기준은 Motion에만 두며 키는 Maker + Model + PPID + Recipe + Module + Motion이다. 판정은 서버가 정상/상한 초과/하한 미달/판정 불가로 제공한다(판정 `HtmStatus`: normal·over·under·unjudgeable). Module 롤업 우선순위는 상한 초과 > 하한 미달 > 미측정(값 없음, 판정 불가) > 정상 > 기준 없음(값 있음, 판정 불가)이며, 판정 불가 사유(`HtmUnjudgeableReason`)는 Recipe 미분리(`recipe-unsplit`) > 기준 없음(`no-criteria`) > 미측정(`not-measured`) 순이다. 일부 Motion만 측정되고 나머지가 미측정이면 `partial: true`로 «일부 미측정 — 판정 불가»를, 전부 또는 단일 Motion이 미측정이면 «미측정 — 판정 불가»를 쓴다. 화면 문구는 `HTM` 그대로 쓴다.
 
 **동작시간분석** (`hwTime` 메뉴 그룹, en `Operation time analysis`):
 MARS의 메뉴 그룹이자 MARS 대표 메뉴. Module·Motion의 동작 시간 산포를 분석하고, 기본 단위는 설비 하나다(소유자 2026-11-05). Module 타입 → Motion → Module 드릴 깊이에 따라 네 단계의 패널을 보여 주는 HW Time 메뉴 하나다. 화면 배치는 [ADR-0078](docs/adr/0078-hw-time-layout-recipes.md), 단계별 패널·추가·고정은 [ADR-0165](docs/adr/0165-workspace-per-step-panels-add-and-pin.md).

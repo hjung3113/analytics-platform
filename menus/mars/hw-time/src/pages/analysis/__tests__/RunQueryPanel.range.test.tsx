@@ -10,6 +10,7 @@ import { testAdapter, testSession } from '@ap/kernel/testing';
 import { manifests } from '../../../index';
 import { MOTION_EQUIPMENT_KEY, type HtmJudgement, type HwTimeRuns } from '../../../endpoints';
 import { fixtureHierarchy } from '../hierarchy.fixtures';
+import type { HwTimeModuleType } from '../../../endpoints';
 import { useHwTimeFilter } from '../../../shared/useHwTimeFilter';
 import { RunQueryPanel } from '../AdditionalPanels';
 
@@ -150,7 +151,7 @@ it('keeps the HTM limit columns as «미측정» when no day of Motion time has 
 it('names the Module roll-up in the split grid and its table when the value is Module time (#3096)', async () => {
   Object.assign(Element.prototype, { hasPointerCapture: () => false, releasePointerCapture: () => {} });
   const pump: HtmJudgement = { value: 3, lower: 2, upper: 4, status: 'normal' };
-  const vent: HtmJudgement = { value: 4.5, lower: 1, upper: 5, status: 'normal' };
+  const vent: HtmJudgement = { value: 4.5, lower: 1, upper: 4, status: 'over' };
   const module: HtmJudgement = { value: 7.5, lower: null, upper: null, status: 'over' };
   const daily = data.daily.slice(0, 2).map(row => ({ ...row, judgement: pump, motions: { Pump: pump, Vent: vent }, module }));
   const panel = await mountSplit(daily, `${trendUrl}&motion=PM/Pump&motion=PM/Vent`);
@@ -164,7 +165,7 @@ it('names the Module roll-up in the split grid and its table when the value is M
   const toggle = panel.getByRole('button', { name: '표로 보기' });
   fireEvent.click(toggle);
   const table = panel.getByRole('table');
-  expect(within(table).getByText('Module 시간은 선택한 Motion의 합이며, 상태는 전체 Motion의 서버 판정입니다.')).toBeTruthy();
+  expect(within(table).getByText('Module 시간은 선택한 Motion의 합이며, 상태는 선택한 Motion의 서버 판정을 모은 결과입니다.')).toBeTruthy();
   const row = within(table).getAllByRole('row', { name: /2026-09-23/ })[0]!;
   expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual([equipment[0], '2026-09-23', '7.50', 'HTM 상한 초과']);
   fireEvent.click(toggle);
@@ -243,4 +244,150 @@ it('places the trend selection row after both charts at the panel bottom', async
   const verdict = within(panel).getByRole('region', { name: '일별 HTM 판정 건수' });
   expect(clear.tabIndex).toBe(0);
   expect(verdict.compareDocumentPosition(clear)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+it('ignores unchecked over Motion in Module time split table status column', async () => {
+  Object.assign(Element.prototype, { hasPointerCapture: () => false, releasePointerCapture: () => {} });
+  const pump: HtmJudgement = { value: 3, lower: 2, upper: 4, status: 'normal' };
+  const vent: HtmJudgement = { value: 9, lower: 1, upper: 5, status: 'over' };
+  const module: HtmJudgement = { value: 12, lower: null, upper: null, status: 'over' };
+  const daily = data.daily.slice(0, 2).map(row => ({ ...row, judgement: pump, motions: { Pump: pump, Vent: vent }, module }));
+  const panel = await mountSplit(daily, `${trendUrl}&motion=PM/Pump`);
+  fireEvent.click(panel.getByRole('button', { name: '패널 표시 설정' }));
+  const settings = screen.getByRole('dialog', { name: '패널 표시 설정' });
+  fireEvent.keyDown(within(settings).getByRole('combobox', { name: '값' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Module 시간' }));
+  await panel.findByRole('region', { name: 'PM1 · Module 일 평균' });
+  fireEvent.click(panel.getByRole('button', { name: '표로 보기' }));
+  const table = panel.getByRole('table');
+  const row = within(table).getAllByRole('row', { name: /2026-09-23/ })[0]!;
+  expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual([equipment[0], '2026-09-23', '3.00', '정상']);
+});
+
+it('uses only the target Module applicable checked Motions in Module-mode trend and scatter while flagging missing applicable entries', async () => {
+  Object.assign(Element.prototype, { hasPointerCapture: () => false, releasePointerCapture: () => {} });
+  const sparseHierarchy: readonly HwTimeModuleType[] = [{
+    id: 'PM',
+    modules: ['PM1', 'PM2'],
+    motions: ['Pump', 'Chuck', 'Vent'],
+    modulesByMotion: { Pump: ['PM1', 'PM2'], Chuck: ['PM1'], Vent: ['PM2'] },
+  }];
+  const pump: HtmJudgement = { value: 3, lower: 2, upper: 4, status: 'normal' };
+  const sparseData: HwTimeRuns = {
+    daily: data.daily.slice(0, 2).map(row => ({
+      ...row,
+      judgement: pump,
+      motions: { Pump: pump },
+      module: { value: 3, lower: null, upper: null, status: 'normal' },
+    })),
+    points: [
+      {
+        id: 'r1',
+        equipmentId: 'PHOTO0103',
+        moduleId: 'PM1',
+        motion: 'Pump',
+        at: '2026-09-23T10:00:00',
+        seconds: 3,
+        judgement: pump,
+        motions: { Pump: pump },
+        module: { value: 3, lower: null, upper: null, status: 'normal' },
+      },
+      {
+        id: 'r2',
+        equipmentId: 'PHOTO0105',
+        moduleId: 'PM1',
+        motion: 'Pump',
+        at: '2026-09-23T11:00:00',
+        seconds: 3,
+        judgement: pump,
+        motions: { Pump: pump, Chuck: pump },
+        module: { value: 6, lower: null, upper: null, status: 'normal' },
+      },
+    ],
+    bounds: [{ equipmentId: 'PHOTO0103', moduleId: 'PM1', motion: 'Pump', lower: 2, upper: 4 }],
+    total: 1,
+    shown: 1,
+  };
+  const sparseAdapter = testAdapter({
+    session: () => session,
+    menuQuery: async () => ({
+      outcome: 'ok',
+      data: sparseData,
+      trust: null,
+      correlationId: 'sparse-fixture',
+      assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }],
+    }),
+  });
+  function SparseRunPanels({ kind }: { kind: 'trend' | 'scatter' }) {
+    const filter = useHwTimeFilter(sparseHierarchy);
+    return <RunQueryPanel kind={kind} target="PM1/Pump" filter={filter} equipmentSelectionInstanceId={kind === 'trend' ? 'trend' : undefined} />;
+  }
+
+  // 1) Vent belongs only to PM2 and is checked; Chuck is unchecked. PM1's applicable checked list is ['Pump'], so PM1 is 3.00 / 정상.
+  restoreSplitGeometry = stubCompactTableGeometry();
+  window.history.replaceState(null, '', `${trendUrl}&motion=PM/Pump&motion=PM/Vent`);
+  render(<I18nProvider><PlatformProvider adapter={sparseAdapter} registry={registry}>
+    <AnalysisSelectionChipZone />
+    <SparseRunPanels kind="trend" />
+    <SparseRunPanels kind="scatter" />
+  </PlatformProvider></I18nProvider>);
+
+  const trendPanel = within(await screen.findByTestId('hw-overview-trend'));
+  fireEvent.click(trendPanel.getByRole('button', { name: '패널 표시 설정' }));
+  const trendSettings = screen.getByRole('dialog', { name: '패널 표시 설정' });
+  fireEvent.keyDown(within(trendSettings).getByRole('combobox', { name: '값' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Module 시간' }));
+  await trendPanel.findByRole('region', { name: 'PM1 · Module 일 평균' });
+  fireEvent.click(trendPanel.getByRole('button', { name: '표로 보기' }));
+  const trendRow = within(trendPanel.getByRole('table')).getAllByRole('row', { name: /2026-09-23/ })[0]!;
+  expect(within(trendRow).getAllByRole('cell').map(cell => cell.textContent)).toEqual([equipment[0], '2026-09-23', '3.00', '정상']);
+
+  const scatterPanel = within(screen.getByTestId('hw-overview-scatter'));
+  fireEvent.click(scatterPanel.getByText('패널 표시 설정'));
+  fireEvent.keyDown(scatterPanel.getByRole('combobox', { name: '색' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: '상태' }));
+  fireEvent.keyDown(scatterPanel.getByRole('combobox', { name: '값' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Module 시간' }));
+  expect(scatterPanel.queryByText(/미측정 Motion이 있는 행/)).toBeNull();
+  expect(scatterPanel.getByText('정상')).toBeTruthy();
+  expect(scatterPanel.queryByText('판정 불가')).toBeNull();
+  fireEvent.click(scatterPanel.getByRole('button', { name: '표로 보기' }));
+  expect(within(scatterPanel.getByRole('table')).getAllByText('3 초')).toHaveLength(2);
+
+  // 2) When Chuck (applicable to PM1) is also checked but has no entry, Module-mode trend and scatter count it as not measured; Motion mode is unchanged.
+  cleanup();
+  window.history.replaceState(null, '', trendUrl);
+  render(<I18nProvider><PlatformProvider adapter={sparseAdapter} registry={registry}>
+    <AnalysisSelectionChipZone />
+    <SparseRunPanels kind="trend" />
+    <SparseRunPanels kind="scatter" />
+  </PlatformProvider></I18nProvider>);
+  const missingPanel = within(await screen.findByTestId('hw-overview-trend'));
+  fireEvent.click(missingPanel.getByRole('button', { name: '표로 보기' }));
+  const motionRow = within(missingPanel.getByRole('table')).getAllByRole('row', { name: /2026-09-23/ })[0]!;
+  expect(within(motionRow).getAllByRole('cell').map(cell => cell.textContent)).toEqual([equipment[0], '2026-09-23', '3.00', '2.00', '4.00', '정상']);
+  fireEvent.click(missingPanel.getByRole('button', { name: '표로 보기' }));
+
+  fireEvent.click(missingPanel.getByRole('button', { name: '패널 표시 설정' }));
+  const missingSettings = screen.getByRole('dialog', { name: '패널 표시 설정' });
+  fireEvent.keyDown(within(missingSettings).getByRole('combobox', { name: '값' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Module 시간' }));
+  await missingPanel.findByRole('region', { name: 'PM1 · Module 일 평균' });
+  fireEvent.click(missingPanel.getByRole('button', { name: '표로 보기' }));
+  const missingRow = within(missingPanel.getByRole('table')).getAllByRole('row', { name: /2026-09-23/ })[0]!;
+  expect(within(missingRow).getAllByRole('cell').map(cell => cell.textContent)).toEqual([equipment[0], '2026-09-23', '미측정', '일부 미측정 — 판정 불가']);
+
+  const missingScatter = within(screen.getByTestId('hw-overview-scatter'));
+  fireEvent.click(missingScatter.getByText('패널 표시 설정'));
+  fireEvent.keyDown(missingScatter.getByRole('combobox', { name: '색' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: '상태' }));
+  fireEvent.keyDown(missingScatter.getByRole('combobox', { name: '값' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Module 시간' }));
+  expect(missingScatter.getAllByText(/미측정 Motion이 있는 행/).length).toBeGreaterThan(0);
+  expect(missingScatter.getByText('일부 미측정 — 판정 불가')).toBeTruthy();
+  fireEvent.click(missingScatter.getByRole('button', { name: '표로 보기' }));
+  const missingScatterTable = within(missingScatter.getByRole('table'));
+  expect(missingScatterTable.getByText('미확인')).toBeTruthy();
+  expect(missingScatterTable.getByText('6 초')).toBeTruthy();
+  expect(missingScatterTable.getByText('일부 미측정 — 판정 불가')).toBeTruthy();
 });

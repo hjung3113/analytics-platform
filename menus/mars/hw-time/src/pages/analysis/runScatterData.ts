@@ -1,8 +1,8 @@
 import { formatText } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { HW_TIME_MOTION_COLORS, type HwTimeRunObservation, type HwTimeRuns, type HtmJudgement } from '../../endpoints';
+import { HW_TIME_MOTION_COLORS, rollUpHtm, type HwTimeRunObservation, type HwTimeRuns, type HtmJudgement } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
-import { htmStatusText, htmStatusView } from '../../shared/htm';
+import { checkedHtmJudgement, htmGroupStatusText, htmStatusView } from '../../shared/htm';
 
 export type RunScatterSettings = {
   axis: 'equipment-module' | 'equipment' | 'module';
@@ -17,12 +17,14 @@ const STATUS_COLORS: Record<HtmJudgement['status'], ThemeColorToken> = {
   over: 'chart-status-critical', under: 'chart-status-warn', normal: 'chart-status-good', unjudgeable: 'chart-series-4',
 };
 
-/** Values change with visibility; judgement remains the server's full Module roll-up, just as in the matrix. */
+/** Sums checked Motions and rolls up only their server judgements via the shared rule. */
 export function runValue(point: HwTimeRunObservation, value: RunValueSettings['value'], motions: readonly string[]) {
   if (value === 'motion') return { value: point.seconds, judgement: point.judgement, motion: point.motion };
-  const values = motions.map(motion => point.motions[motion]?.value ?? null);
-  const total = values.length && values.every(v => v !== null) ? values.reduce<number>((sum, v) => sum + v!, 0) : null;
-  return { value: total, judgement: point.module, motion: null };
+  const checked = motions.map(motion => checkedHtmJudgement(point.motions, motion));
+  const total = checked.length && checked.every(item => item.value !== null)
+    ? checked.reduce<number>((sum, item) => sum + item.value!, 0)
+    : null;
+  return { value: total, judgement: rollUpHtm(total, checked), motion: null };
 }
 export function runColorKey(point: HwTimeRunObservation, judgement: HtmJudgement, color: RunValueSettings['color']): string {
   switch (color) {
@@ -52,16 +54,21 @@ function categoryOf(point: Pick<HwTimeRunObservation, 'equipmentId' | 'moduleId'
 export function shapeRunScatter(data: Pick<HwTimeRuns, 'points' | 'bounds'>, requested: RunScatterSettings, motions: readonly string[], lang: 'ko' | 'en') {
   // One Module on screen (the usual drilled case): its label adds nothing under every equipment, so the axis lists equipment only.
   const settings: RunScatterSettings = requested.axis === 'equipment-module' && new Set(data.points.map(point => point.moduleId)).size <= 1 ? { ...requested, axis: 'equipment' } : requested;
-  const groups = new Map<string, { id: string; label: string; color: ThemeColorToken }>();
+  const groups = new Map<string, { id: string; color: ThemeColorToken; judgements: HtmJudgement[] }>();
   const points = data.points.map(point => {
     const { value, judgement, motion } = runValue(point, settings.value, motions);
     const groupColorKey = runColorKey(point, judgement, settings.color);
-    if (!groups.has(groupColorKey)) groups.set(groupColorKey, { id: groupColorKey,
-      label: settings.color === 'status' ? htmStatusText(judgement, lang) : settings.color === 'single' ? formatText(HW_TIME_OVERVIEW_MESSAGES.runsLegend, lang) : groupColorKey,
-      color: runColor(groupColorKey, groups.size, settings.color) });
+    const group = groups.get(groupColorKey) ?? { id: groupColorKey, color: runColor(groupColorKey, groups.size, settings.color), judgements: [] };
+    group.judgements.push(judgement);
+    groups.set(groupColorKey, group);
     return { id: point.id, category: categoryOf(point, settings.axis), groupColorKey, value, status: htmStatusView(judgement, lang),
       motion, x: null, y: value, group: groupColorKey };
   });
+  const legendGroups = [...groups.values()].map(({ id, color, judgements }) => ({
+    id,
+    color,
+    label: settings.color === 'status' ? htmGroupStatusText(judgements, lang) : settings.color === 'single' ? formatText(HW_TIME_OVERVIEW_MESSAGES.runsLegend, lang) : id,
+  }));
   const order = [...new Set(points.map(point => point.category))];
   const byCategory = new Map(data.points.map(point => [categoryOf(point, settings.axis), { group: point.equipmentId, label: point.moduleId }]));
   const records = new Map<string, HwTimeRuns['bounds']>();
@@ -78,7 +85,7 @@ export function shapeRunScatter(data: Pick<HwTimeRuns, 'points' | 'bounds'>, req
     else if (first.lower !== null || first.upper !== null) bounds.set(category, runBound(first));
   }
   const boundLabels = { lower: formatText(HW_TIME_OVERVIEW_MESSAGES.lower, lang), upper: formatText(HW_TIME_OVERVIEW_MESSAGES.upper, lang), band: formatText(HW_TIME_OVERVIEW_MESSAGES.htm, lang) };
-  return { axis: settings.axis, points, boundLabels, groups: [...groups.values()], boundConflicts,
+  return { axis: settings.axis, points, boundLabels, groups: legendGroups, boundConflicts,
     xCategories: { order, jitter: CATEGORY_JITTER, bounds, boundLabels,
       ...(settings.axis === 'equipment-module' ? { groups: { header: formatText(HW_TIME_OVERVIEW_MESSAGES.equipment, lang), byCategory } } : {}) } };
 }

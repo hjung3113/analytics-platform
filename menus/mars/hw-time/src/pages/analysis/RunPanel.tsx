@@ -55,7 +55,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   const n = useMessages(N);
   const { lang, tx } = useI18n();
   const [settings, setSettings] = useState<RunScatterSettings>(DEFAULT_SETTINGS[kind]);
-  // Module time sums the checked Motions under the server's Module judgement, so the trend title must not name one Motion (#3096).
+  // Module time sums and rolls up only the checked Motions, so the trend title must not name one Motion (#3096).
   const moduleTrend = kind === 'trend' && settings.value === 'module';
   const subtitle = kind !== 'trend' ? m('runs', { module: moduleId, motion: motionId })
     : moduleTrend ? n('dailyModuleRuns', { module: moduleId }) : n('dailyRuns', { module: moduleId, motion: motionId });

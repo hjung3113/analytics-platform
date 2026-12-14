@@ -20,8 +20,8 @@ import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import { modulesForMotion } from '../../shared/hierarchy';
 import { filterRow } from '../../shared/filterData';
 import { worstJudgement } from '../../shared/JudgementSummary';
-import { htmStatusText, htmStatusView } from '../../shared/htm';
-import { MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HwTimeLevelData, type HwTimeRow, type HwTimeTableRow } from '../../endpoints';
+import { checkedHtmJudgement, htmStatusText, htmStatusView } from '../../shared/htm';
+import { MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HtmJudgement, type HwTimeLevelData, type HwTimeRow, type HwTimeTableRow } from '../../endpoints';
 import { MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { shownDrill } from '../../shared/shownDrill';
 import { useHwTimeLevel } from '../../shared/data';
@@ -33,6 +33,10 @@ import {
 import { formatPeriod, isAnswered } from '@ap/contracts';
 
 const NO_ROWS: HwTimeRow[] = [];
+
+function ownValue(values: Readonly<Record<string, number | null>>, id: string): number | null {
+  return Object.hasOwn(values, id) ? (values[id] ?? null) : null;
+}
 
 function EnterButton({ ko, value, onClick }: { ko: boolean; value: string; onClick: () => void }) {
   const m = (key: keyof typeof HW_TIME_MESSAGES, params?: TextParams) => formatText(HW_TIME_MESSAGES[key], (ko ? 'ko' : 'en'), params);
@@ -47,16 +51,30 @@ export function useRawTableColumns(level: TableLevel, motion: string | null, act
   const { lang } = useI18n();
   return useMemo<PlatformColumn<HwTimeTableRow>[]>(() => {
     const project = (row: HwTimeTableRow) => projected ? filterRow(row, activeSeries) : row;
+    const rowVerdict = (row: HwTimeTableRow) => {
+      if (row.auxiliary) return undefined;
+      const visible = project(row);
+      if (level === 0) return worstJudgement(visible.judgements);
+      const judgements = new Map<string, HtmJudgement>(
+        Object.entries(visible.judgements ?? {}).filter(([id]) => activeSeries.includes(id) && (level !== 2 || id === motion)),
+      );
+      for (const [id, value] of Object.entries(visible.values)) {
+        if (activeSeries.includes(id) && (level !== 2 || id === motion) && value === null) {
+          judgements.set(id, checkedHtmJudgement(visible.judgements, id));
+        }
+      }
+      return worstJudgement([...judgements.values()]);
+    };
     const unit = unitOf(lang);
     const size = columnSizeOf(level);
     const series: PlatformColumn<HwTimeTableRow>[] = activeSeries.filter(id => level !== 2 || id === motion).map(id => ({
       id: seriesColumnId(id), header: `${id} (${unit})`, align: 'right', size: size.value,
-      value: row => project(row).values[id] ?? null,
+      value: row => ownValue(project(row).values, id),
       cell: row => row.auxiliary ? null : <span className="inline-flex items-center justify-end gap-1">
-        <span className="tabular whitespace-nowrap">{valueText(project(row).values[id], lang)}</span>
+        <span className="tabular whitespace-nowrap">{valueText(ownValue(project(row).values, id), lang)}</span>
         {level < 2 && enter && <EnterButton ko={(lang === 'ko')} value={id} onClick={() => enter(id)} />}
       </span>,
-      exportValue: row => row.auxiliary ? null : exportNumber(project(row).values[id], lang),
+      exportValue: row => row.auxiliary ? null : exportNumber(ownValue(project(row).values, id), lang),
     }));
     return [
       { id: 'equipmentId', header: 'EquipmentID', size: size.equipmentId, cell: row => <span className="t-mono">{row.equipmentId}</span> },
@@ -68,10 +86,10 @@ export function useRawTableColumns(level: TableLevel, motion: string | null, act
       ...series,
       {
         id: 'judgement', header: m('judgement'), size: 160, sortable: false,
-        value: row => { const judgement = worstJudgement(project(row).judgements); return judgement ? htmStatusText(judgement, lang) : ''; },
+        value: row => { const judgement = rowVerdict(row); return judgement ? htmStatusText(judgement, lang) : ''; },
         cell: row => {
-          const judgement = worstJudgement(project(row).judgements);
-          if (!judgement || row.auxiliary) return null;
+          const judgement = rowVerdict(row);
+          if (!judgement) return null;
           const status = htmStatusView(judgement, lang);
           return <StatusBadge tone={status?.tone ?? 'neutral'} className="min-w-0 whitespace-normal">{htmStatusText(judgement, lang)}</StatusBadge>;
         },
@@ -111,7 +129,11 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const module = linked ? null : pageParam('drillModule');
   const motion = linked ? null : pageParam('drillMotion');
   const level = levelOf(module, motion);
-  const checkedSeries = level === 0 ? filter?.modules : filter?.motions;
+  const checkedSeries = level === 0
+    ? filter?.modules
+    : filter?.motions && module && filter.moduleType
+      ? filter.motions.filter(id => modulesForMotion(filter.moduleType, id).includes(module))
+      : filter?.motions;
   const queryDrill = { ...drillParams(module, motion), ...(filter?.moduleType ? { moduleType: filter.moduleType.id } : {}), ...(equipment ? { [MOTION_EQUIPMENT_KEY]: equipment } : {}) };
   const [localFocus, setLocalFocus] = useState<string | null>(null);
   const focus = local ? localFocus : pageParam('focus');

@@ -70,3 +70,53 @@ it('names the year on every day with fullDates, for a range another menu receive
   expect(shaped.categories).toEqual(['2026-09-19', '2026-09-20']);
   expect(shaped.series[0]).toMatchObject({ points: [['2026-09-19', 8], ['2026-09-20', 1]] });
 });
+
+it('shows partly not measured status for Module time in split table when the server Module roll-up is partly unmeasured', () => {
+  const partlyMeasured = {
+    ...data.daily[0]!,
+    motions: {
+      Pump: { value: 3, lower: 2, upper: 4, status: 'normal' as const },
+      Vent: { value: null, lower: 1, upper: 5, status: 'unjudgeable' as const, reason: 'not-measured' as const },
+    },
+    module: { value: null, lower: null, upper: null, status: 'unjudgeable' as const, reason: 'not-measured' as const, partial: true },
+  };
+  const shaped = shapeRunTrend([partlyMeasured], { color: 'equipment', value: 'module' }, ['Pump', 'Vent'], 'ko');
+  expect(shaped.pointStatusOf({ x: '09-19', seriesId: 'PHOTO0103', value: null })?.label).toBe('일부 미측정 — 판정 불가');
+  const table = shaped.smallMultiples().table;
+  const statusCol = table.columns?.([]).find(col => col.id === 'judgement');
+  const rowText = statusCol?.cell({ series: 'PHOTO0103', seriesId: 'PHOTO0103', x: '2026-09-19T00:00:00', y: null });
+  expect(rowText).toBe('일부 미측정 — 판정 불가');
+});
+
+it('judges Module time from checked Motions only across pointStatus, color key, verdictSeries, and split table', () => {
+  const uncheckedOver = shapeRunTrend(data.daily, { color: 'status', value: 'module' }, ['Vent'], 'ko');
+  expect(uncheckedOver.pointStatusOf({ x: '09-19', seriesId: 'PHOTO0103', value: 3 })).toBeUndefined();
+  expect(uncheckedOver.pointColorKeyOf({ x: '09-19', seriesId: 'PHOTO0103', value: 3 })).toBe('normal');
+  expect(uncheckedOver.verdictSeries.every(s => s.points.every(([, value]) => value === 0))).toBe(true);
+  const overTableCol = uncheckedOver.smallMultiples().table.columns?.([]).find(col => col.id === 'judgement');
+  expect(overTableCol?.cell({ series: 'PHOTO0103', seriesId: 'PHOTO0103', x: '2026-09-19T00:00:00', y: 3 })).toBe('정상');
+
+  const uncheckedMissing = {
+    ...data.daily[0]!,
+    motions: {
+      Pump: { value: null, lower: 2, upper: 4, status: 'unjudgeable' as const, reason: 'not-measured' as const },
+      Vent: { value: 3, lower: 1, upper: 5, status: 'normal' as const },
+    },
+    module: { value: null, lower: null, upper: null, status: 'unjudgeable' as const, reason: 'not-measured' as const, partial: true },
+  };
+  const normalChecked = shapeRunTrend([uncheckedMissing], { color: 'status', value: 'module' }, ['Vent'], 'ko');
+  expect(normalChecked.pointStatusOf({ x: '09-19', seriesId: 'PHOTO0103', value: 3 })).toBeUndefined();
+  expect(normalChecked.pointColorKeyOf({ x: '09-19', seriesId: 'PHOTO0103', value: 3 })).toBe('normal');
+  const normalCol = normalChecked.smallMultiples().table.columns?.([]).find(col => col.id === 'judgement');
+  expect(normalCol?.cell({ series: 'PHOTO0103', seriesId: 'PHOTO0103', x: '2026-09-19T00:00:00', y: 3 })).toBe('정상');
+
+  const checkedMissing = {
+    ...data.daily[0]!,
+    motions: { Vent: { value: 3, lower: 1, upper: 5, status: 'normal' as const } },
+    module: { value: 3, lower: null, upper: null, status: 'normal' as const },
+  };
+  const missingChecked = shapeRunTrend([checkedMissing], { color: 'status', value: 'module' }, ['Pump', 'Vent'], 'ko');
+  expect(missingChecked.pointStatusOf({ x: '09-19', seriesId: 'PHOTO0103', value: null })?.label).toBe('일부 미측정 — 판정 불가');
+  const missingCol = missingChecked.smallMultiples().table.columns?.([]).find(col => col.id === 'judgement');
+  expect(missingCol?.cell({ series: 'PHOTO0103', seriesId: 'PHOTO0103', x: '2026-09-19T00:00:00', y: null })).toBe('일부 미측정 — 판정 불가');
+});

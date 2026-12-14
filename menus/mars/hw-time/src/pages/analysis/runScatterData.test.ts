@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HwTimeRuns } from '../../endpoints';
-import { shapeRunScatter, type RunScatterSettings } from './runScatterData';
+import { runValue, shapeRunScatter, type RunScatterSettings } from './runScatterData';
 
 const normal = { value: 3, lower: 2, upper: 4, status: 'normal' as const };
 const data: HwTimeRuns = {
@@ -53,7 +53,7 @@ describe('categorical run scatter shaping for #2332', () => {
     expect(shaped.points.map(p => p.value)).toEqual([3, 3]);
     expect(shaped.points.map(p => p.motion)).toEqual([null, null]);
     expect(shaped.xCategories.bounds.size).toBe(0);
-    expect(shaped.points[0]!.status?.tone).toBe('danger'); // server Module roll-up, never rejudged by the client
+    expect(shaped.points[0]!.status).toBeUndefined(); // checked Vent is normal; unchecked Pump over does not reach Module time
   });
   it('keeps a missing checked Motion unknown, and keeps distinct conflicting bounds visible to the integrator', () => {
     const changed = { ...data, bounds: [{ ...data.bounds[0]! }, { ...data.bounds[1]!, lower: 3, upper: 5 }] };
@@ -62,5 +62,78 @@ describe('categorical run scatter shaping for #2332', () => {
     const shaped = shapeRunScatter(changed, { ...settings, axis: 'module' }, ['Pump'], 'ko');
     expect(shaped.xCategories.bounds.has('LK1')).toBe(false);
     expect(shaped.boundConflicts).toEqual([{ category: 'LK1', bounds: changed.bounds }]);
+  });
+
+  it('judges Module time from checked Motions only, ignoring unchecked over or missing Motions', () => {
+    const uncheckedOver = shapeRunScatter(data, { ...settings, color: 'status', value: 'module' }, ['Vent'], 'ko');
+    expect(uncheckedOver.points.map(p => p.status)).toEqual([undefined, undefined]);
+    expect(uncheckedOver.points.map(p => p.groupColorKey)).toEqual(['normal', 'normal']);
+    expect(uncheckedOver.groups).toEqual([{ id: 'normal', label: '정상', color: 'chart-status-good' }]);
+
+    const missingUnchecked: HwTimeRuns = {
+      ...data,
+      points: [{
+        ...data.points[0]!,
+        motions: { Pump: { value: null, lower: 2, upper: 4, status: 'unjudgeable', reason: 'not-measured' }, Vent: normal },
+        module: { value: null, lower: null, upper: null, status: 'unjudgeable', reason: 'not-measured', partial: true },
+      }],
+    };
+    const checkedNormal = shapeRunScatter(missingUnchecked, { ...settings, color: 'status', value: 'module' }, ['Vent'], 'ko');
+    expect(checkedNormal.points[0]!.value).toBe(3);
+    expect(checkedNormal.points[0]!.status).toBeUndefined();
+    expect(checkedNormal.points[0]!.groupColorKey).toBe('normal');
+
+    const checkedMissing: HwTimeRuns = {
+      ...data,
+      points: [{ ...data.points[0]!, motions: { Vent: normal }, module: { value: 3, lower: null, upper: null, status: 'normal' } }],
+    };
+    const partlyMissing = shapeRunScatter(checkedMissing, { ...settings, color: 'status', value: 'module' }, ['Pump', 'Vent'], 'ko');
+    expect(partlyMissing.points[0]!.value).toBeNull();
+    expect(partlyMissing.points[0]!.status).toMatchObject({ tone: 'neutral', label: '일부 미측정 — 판정 불가' });
+    expect(partlyMissing.points[0]!.groupColorKey).toBe('unjudgeable');
+  });
+
+  it('uses plain unjudgeable for status legend when grouped points have differing reasons and keeps shared reason otherwise', () => {
+    const notMeasured = { value: null, lower: 2, upper: 4, status: 'unjudgeable' as const, reason: 'not-measured' as const };
+    const noCriteria = { value: null, lower: null, upper: null, status: 'unjudgeable' as const, reason: 'no-criteria' as const };
+    const sharedReason: HwTimeRuns = {
+      ...data,
+      points: [
+        { ...data.points[0]!, judgement: notMeasured },
+        { ...data.points[1]!, judgement: notMeasured },
+      ],
+    };
+    expect(shapeRunScatter(sharedReason, { ...settings, color: 'status' }, ['Pump'], 'ko').groups)
+      .toEqual([{ id: 'unjudgeable', label: '미측정 — 판정 불가', color: 'chart-series-4' }]);
+
+    const mixedReasons: HwTimeRuns = {
+      ...data,
+      points: [
+        { ...data.points[0]!, judgement: notMeasured },
+        { ...data.points[1]!, judgement: noCriteria },
+      ],
+    };
+    const mixed = shapeRunScatter(mixedReasons, { ...settings, color: 'status' }, ['Pump'], 'ko');
+    expect(mixed.groups).toEqual([{ id: 'unjudgeable', label: '판정 불가', color: 'chart-series-4' }]);
+    expect(mixed.points[0]!.status?.label).toBe('미측정 — 판정 불가');
+    expect(mixed.points[1]!.status?.label).toBe('HTM 미등록 — 판정 불가');
+  });
+
+  it('treats an absent Object.prototype-named Motion as not measured in runValue', () => {
+    const missingProto = { ...data.points[0]!, motions: { Pump: normal } };
+    expect(runValue(missingProto, 'module', ['Pump', 'toString'])).toEqual({
+      value: null,
+      motion: null,
+      judgement: { value: null, lower: null, upper: null, status: 'unjudgeable', reason: 'not-measured', partial: true },
+    });
+  });
+
+  it('honours an own toString entry with status over in runValue', () => {
+    const ownOver = { ...data.points[0]!, motions: { Pump: normal, toString: { ...normal, value: 9, status: 'over' as const } } };
+    expect(runValue(ownOver, 'module', ['Pump', 'toString'])).toEqual({
+      value: 12,
+      motion: null,
+      judgement: { value: 12, lower: null, upper: null, status: 'over' },
+    });
   });
 });

@@ -1,7 +1,7 @@
 import type { HeatmapCategory, HeatmapCell } from '@ap/components';
-import { HTM_STATUSES, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
+import { HTM_STATUSES, rollUpHtm, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
-import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
+import { checkedHtmJudgement, htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
 import { modulesForMotion } from '../../shared/hierarchy';
 import { excludedChecks, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { matrixRows } from './matrixRows';
@@ -80,16 +80,9 @@ export function heatmapValues(data: HwTimeMatrix, checks: Checks, motion: string
   return matrixRows(data, modules).map(({ equipmentId, moduleId, observation: cell }) => {
     if (!cell) return { x: moduleId, y: equipmentId, value: null, actionable: false, markSelectable: false };
     const checked = checks.motionsByModule.get(moduleId)!;
-    const picked = motion ? cell.motions[motion] : undefined;
-    const value = motion ? picked?.value ?? null : checkedSum(cell, checked);
-    const statuses = checked.map(id => cell.motions[id]).filter((item): item is HtmJudgement => !!item);
-    const worst = statuses.find(item => item.status === 'over') ?? statuses.find(item => item.status === 'under') ?? cell.module;
-    // The Module judgement also covers unchecked Motions. Only use it when at least one checked
-    // Motion was measured; a partial selection still uses the existing Module judgement.
-    let judgement = picked && (picked.status === 'unjudgeable' || picked.value !== null) ? picked : undefined;
-    if (!motion) {
-      judgement = statuses.some(item => item.value !== null) ? worst : statuses.find(item => item.status === 'unjudgeable');
-    }
-    return { x: moduleId, y: equipmentId, value, category: judgement?.status ?? 'unjudgeable', status: verdictEmphasis(judgement, verdict, lang) };
+    const value = motion ? cell.motions[motion]?.value ?? null : checkedSum(cell, checked);
+    const judgedSet = motion ? [checkedHtmJudgement(cell.motions, motion)] : checked.map(id => checkedHtmJudgement(cell.motions, id));
+    const judgement = rollUpHtm(value, judgedSet);
+    return { x: moduleId, y: equipmentId, value, category: judgement.status, status: verdictEmphasis(judgement, verdict, lang) };
   });
 }

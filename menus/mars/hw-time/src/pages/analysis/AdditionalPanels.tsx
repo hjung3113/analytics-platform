@@ -14,6 +14,8 @@ import { RunPanel } from './RunPanel';
 import type { MotionRangeLink, TrendQuery } from './motionRangeSelection';
 import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice, filterExclusion } from './PanelNotice';
 
+const NO_MOTIONS: readonly string[] = [];
+
 type MotionRow = HwTimeMotionStats['rows'][number];
 function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwTimeMotionStats; filter: HwTimeFilter; moduleId: string; motionId: string | null; onMotion: (motionId: string) => void }) {
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
@@ -67,6 +69,7 @@ export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSe
     ...(kind === 'scatter' && verdict ? { verdict } : {}), ...(kind === 'scatter' && date ? { date } : {}) }, { enabled: type !== undefined && !sharedTrendQuery });
   const query = sharedTrendQuery ?? panelQuery;
   const checks = filter.selectionFor(type?.id ?? '');
+  const moduleMotions = checks.motionsByModule.get(moduleId!) ?? NO_MOTIONS;
   const exclusion = type && filterExclusion(filter, type.id, moduleId ?? null, motionId ?? null);
   const hidden = exclusion !== undefined;
   const trendOutput = query.showingPrevious ? null : TREND_RANGE_OUTPUT;
@@ -75,7 +78,7 @@ export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSe
     : { panelId: panelDeclarations.moduleMotions.id, key: MOTION_EQUIPMENT_KEY, instanceId: equipmentSelectionInstanceId };
   if (!type) return <PanelNotice title={tx(P.noTarget)} />;
   return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
-    <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId!} motionId={motionId!} motions={checks.motions} date={kind === 'trend' ? date : undefined}
+    <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId!} motionId={motionId!} motions={moduleMotions} date={kind === 'trend' ? date : undefined}
       analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale}
       motionLink={motionLink} markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} />}</QueryView>
   </div></>;

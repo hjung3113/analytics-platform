@@ -19,3 +19,40 @@ it.each(['ko', 'en'] as const)('emphasises only out-of-bound HTM statuses in %s'
   }
   expect(htmEmphasisStatus(undefined)).toBeUndefined();
 });
+
+it.each(['ko', 'en'] as const)('formats all three unjudgeable reasons and partly measured wording in %s', lang => {
+  const expected = lang === 'ko'
+    ? {
+      recipe: 'Recipe 미구분 — 판정 불가',
+      noCriteria: 'HTM 미등록 — 판정 불가',
+      notMeasured: '미측정 — 판정 불가',
+      partly: '일부 미측정 — 판정 불가',
+      word: '미측정',
+    }
+    : {
+      recipe: 'Recipe not split — not judgeable',
+      noCriteria: 'No HTM registered — not judgeable',
+      notMeasured: 'Not measured — not judgeable',
+      partly: 'Partly not measured — not judgeable',
+      word: /not measured/i,
+    };
+
+  expect(htmStatusView({ status: 'unjudgeable', reason: 'recipe-unsplit' }, lang)?.label).toBe(expected.recipe);
+  expect(htmStatusView({ status: 'unjudgeable', reason: 'no-criteria' }, lang)?.label).toBe(expected.noCriteria);
+
+  const single = htmStatusView({ status: 'unjudgeable', reason: 'not-measured' }, lang);
+  expect(single?.label).toBe(expected.notMeasured);
+  expect(single?.reason).toMatch(expected.word);
+  expect(single?.label).not.toContain('미등록');
+  expect(single?.label).not.toContain('값 없음');
+
+  const partly = htmStatusView({ status: 'unjudgeable', reason: 'not-measured', partial: true }, lang);
+  expect(partly?.label).toBe(expected.partly);
+  expect(partly?.reason).toMatch(expected.word);
+  expect(partly?.label).not.toContain('미등록');
+  expect(partly?.label).not.toContain('값 없음');
+
+  const withoutReason = htmStatusView({ status: 'unjudgeable' }, lang);
+  expect(withoutReason).toEqual({ tone: 'neutral', label: lang === 'ko' ? '판정 불가' : 'Unjudgeable' });
+  expect(htmStatusText({ status: 'unjudgeable' }, lang)).toBe(lang === 'ko' ? '판정 불가' : 'Unjudgeable');
+});
