@@ -84,7 +84,7 @@ describe('BatchActionBar', () => {
 
   it.each([
     { lang: 'ko', name: '사유', placeholder: '사유 (필수)', required: '필수', error: '사유를 입력해 주세요.' },
-    { lang: 'en', name: 'Reason', placeholder: 'Reason (required)', required: 'Required', error: 'Enter a reason.' },
+    { lang: 'en', name: 'Reason', placeholder: 'Reason (req.)', required: 'Required', error: 'Enter a reason.' },
   ])('keeps the compact $lang reason name visible after an empty submit', ({ lang, name, placeholder, required, error }) => {
     localStorage.setItem('platform:lang', lang);
     const run = vi.fn<Run>();
@@ -109,6 +109,21 @@ describe('BatchActionBar', () => {
     reason('Annual review');
     expect(field).not.toHaveAttribute('aria-invalid');
     expect(field).toHaveAttribute('placeholder', placeholder);
+  });
+
+  it('shows the toolbar reason error at the end of the controls row', () => {
+    render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id}
+      getRowLabel={row => row.name} actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(vi.fn()) }]}
+      onRowsSucceeded={vi.fn()} onClear={vi.fn()} renderToolbar={controls => controls} />, { wrapper: I18nProvider });
+    const controls = screen.getByRole('group', { name: '1개 선택' });
+    fireEvent.click(within(controls).getByRole('button', { name: 'Revoke' }));
+
+    const field = within(controls).getByRole('textbox', { name: '사유' });
+    const error = within(controls).getByText('사유를 입력해 주세요.');
+    expect(error).toBe(controls.lastElementChild);
+    expect(error).toHaveClass('min-w-0', 'flex-1', 'truncate', '@max-xl/batch:sr-only');
+    expect(error).toHaveAttribute('aria-live', 'polite');
+    expect(field).toHaveAttribute('aria-describedby', error.id);
   });
 
   it('runs the three selected rows with one shared reason and reports one success', async () => {

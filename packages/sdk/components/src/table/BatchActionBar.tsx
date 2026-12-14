@@ -13,7 +13,7 @@ const messages = {
   selected: { ko: '{count}개 선택', en: '{count} selected' },
   reason: { ko: '사유', en: 'Reason' },
   required: { ko: '필수', en: 'Required' },
-  requiredReasonPlaceholder: { ko: '사유 (필수)', en: 'Reason (required)' },
+  requiredReasonPlaceholder: { ko: '사유 (필수)', en: 'Reason (req.)' },
   reasonRequired: { ko: '사유를 입력해 주세요.', en: 'Enter a reason.' },
   running: { ko: '처리 중', en: 'Working' },
   resume: { ko: '{seconds}초 뒤 이어서 처리합니다', en: 'Resuming in {seconds} seconds' },
@@ -339,13 +339,15 @@ export function BatchActionBar<Row, Request>({
                     compactPlaceholder
                     aria-required={action.reason === 'required' || undefined}
                     aria-describedby={reasonError ? reasonErrorId : undefined} />
-                  <p id={reasonErrorId} aria-live="polite" className={reasonError ? 'truncate text-xs leading-none text-text-danger-label @max-xl/batch:sr-only' : 'sr-only'}>
-                    {reasonError && t('reasonRequired')}
-                  </p>
                 </div>
               </div>
             )}
           {actionButtons}
+          {!pending && action && action.reason !== 'forbidden' && (
+            <p id={reasonErrorId} aria-live="polite" className="min-w-0 flex-1 truncate text-xs leading-none text-text-danger-label @max-xl/batch:sr-only">
+              {reasonError && t('reasonRequired')}
+            </p>
+          )}
         </div>
       </div>,
     )}
