@@ -65,6 +65,10 @@ const WATCHED = [
 // The Storybook suite checks table rendering, including the shared theme and typography CSS.
 const STORYBOOK_INPUTS = [
   sdkSource('components/src/table'),
+  // These files directly produce appearance or geometry the suite measures. Main always runs the suite for other changes.
+  /^packages\/sdk\/ui\/src\/data\/RowSelectionBar\.tsx$/,
+  /^packages\/sdk\/ui\/src\/components\/shadcn\/checkbox\.tsx$/,
+  /^packages\/sdk\/components\/src\/visibleArea\.ts$/,
   /^packages\/sdk\/(?:components\/src\/styles\.css|ui\/src\/styles\/[^/]+\.css)$/,
   /^tooling\/storybook\//,
   /^apps\/platform-e2e\/(?:tests-storybook\/|(?:package\.json|playwright\.storybook\.config\.ts|tests\/(?:origin-guard|support)\.ts|tests-real\/port\.ts)$)/,
@@ -511,6 +515,19 @@ function selfTest() {
     check('storybook: unrelated PR with a failed main estimate keeps Storybook off',
       cli({ EVENT: 'pull_request', BASE: basePathCommit, HEAD: estimateFailure }).out.match(/^e2e(?:_storybook)?=.*$/gm),
       ['e2e=all', 'e2e_storybook=false']);
+    let producerBase = commit('Storybook producer selection baseline', [weights], [], { [weights]: WEIGHTS });
+    for (const path of [
+      'packages/sdk/ui/src/data/RowSelectionBar.tsx',
+      'packages/sdk/ui/src/components/shadcn/checkbox.tsx',
+      'packages/sdk/components/src/visibleArea.ts',
+    ]) {
+      const producerCommit = commit(`Storybook producer only: ${path}`, [path]);
+      check(`storybook: PR changes only ${path}`,
+        cli({ EVENT: 'pull_request', BASE: producerBase, HEAD: producerCommit }).out
+          .match(/^e2e(?:_base_path|_shards|_total|_storybook)?=.*$/gm)?.sort(),
+        [`e2e=${HELD_TABLE_SPEC}`, 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
+      producerBase = producerCommit;
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
