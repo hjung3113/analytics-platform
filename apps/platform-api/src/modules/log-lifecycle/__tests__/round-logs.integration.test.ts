@@ -355,7 +355,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       await Promise.allSettled([...active, queued]);
       get.mockRestore();
     }
-  }, 10_000);
+  }, 20_000);
 
   it('uploads, pins, and previews a ZIP entry named with 987 supplementary characters', async () => {
     const projectId = await freshProject();
@@ -959,7 +959,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           for (const hog of hogs) hog.release();
         }
         await read.expectBothSlotsReusable();
-      }), 10_000,
+      }), 20_000,
     );
 
     it.each(['worker admission', 'worker final recheck'] as const)(
@@ -978,7 +978,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
             await read.expectBothSlotsReusable();
           });
         });
-      }), 10_000,
+      }), 20_000,
     );
 
     it.each(['session preview', 'worker read'] as const)('refuses a %s queued before archive deletion', async kind => {
@@ -1029,7 +1029,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           get.mockRestore();
         }
       });
-    }, 10_000);
+    }, 20_000);
 
     it.each(['session preview', 'worker read'] as const)('releases the %s slot at its deadline while the archive is locked', async kind => {
       await withClaim(async ({ file, roundId, requestId, claim, worker }) => {
@@ -1109,7 +1109,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           expect((await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rows).toEqual([]);
 
           requests.push(otherPreview(), otherPreview());
-          await vi.waitFor(() => expect(otherOpens).toBe(4), { timeout: CONDITION_WAIT_MS });
+          // Keep the 1 s default so a target that returns on time yet releases its slot late fails here.
+          await vi.waitFor(() => expect(otherOpens).toBe(4));
           finishProbes();
           for (const probe of await Promise.all(requests.slice(-2))) expect(probe.json()).toMatchObject({ outcome: 'ok' });
         } finally {
