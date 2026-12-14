@@ -258,7 +258,10 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
   const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue } : undefined;
   const sourceMotion = allMotions ? null : motionId;
-  const sourceColumns = useRawTableColumns(levelOf(moduleId, sourceMotion), sourceMotion, filter.motions, { projected: true });
+  const sourceType = filter.types.find(type => type.id === typeId) ?? filter.moduleType;
+  const sourceMotions = sourceType ? filter.selectionFor(sourceType.id).motions : filter.motions;
+  const sourceSeries = sourceType && moduleId ? sourceMotions.filter(id => modulesForMotion(sourceType, id).includes(moduleId)) : sourceMotions;
+  const sourceColumns = useRawTableColumns(levelOf(moduleId, sourceMotion), sourceMotion, sourceSeries, { projected: true });
   const sourceRows: NextAnalysisRows<HwTimeTableParams, HwTimeTableRow> | undefined = analysisSelectionOutput && moduleId ? {
     endpoint: hwTime.tableRows,
     params: selection => ({

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { rollUpHtm } from '../endpoints';
 import { htmBounds, judge, rollUp } from './htm';
 
 describe('mock HTM judging', () => {
@@ -34,5 +35,32 @@ describe('mock HTM judging', () => {
       value: null, lower: null, upper: null, status: 'unjudgeable', reason: 'no-criteria',
     });
     expect(rollUp(null, [judge('PM', 'Pump', 3), judge('PM', 'Vent', null)]).reason).toBe('recipe-unsplit');
+  });
+
+  it('chooses reason independently of value-sensitive status priority and keeps reasonless responses plain', () => {
+    const normal = judge('LK', 'Pump', 3);
+    const notMeasured = judge('LK', 'Vent', null);
+    const noCriteriaWithValue = { value: 3.5, lower: null, upper: null, status: 'unjudgeable' as const, reason: 'no-criteria' as const };
+    const recipeUnsplitWithValue = { value: 3.5, lower: null, upper: null, status: 'unjudgeable' as const, reason: 'recipe-unsplit' as const };
+    const reasonless = { value: null, lower: null, upper: null, status: 'unjudgeable' as const };
+
+    expect(rollUpHtm(null, [normal, notMeasured, noCriteriaWithValue])).toEqual({
+      value: null, lower: null, upper: null, status: 'unjudgeable', reason: 'no-criteria',
+    });
+    expect(rollUpHtm(null, [normal, notMeasured, recipeUnsplitWithValue])).toEqual({
+      value: null, lower: null, upper: null, status: 'unjudgeable', reason: 'recipe-unsplit',
+    });
+    expect(rollUpHtm(null, [reasonless])).toEqual({
+      value: null, lower: null, upper: null, status: 'unjudgeable',
+    });
+    expect(rollUpHtm(null, [normal, reasonless])).toEqual({
+      value: null, lower: null, upper: null, status: 'unjudgeable',
+    });
+    expect(rollUpHtm(null, [])).toEqual({
+      value: null, lower: null, upper: null, status: 'unjudgeable',
+    });
+    expect(rollUpHtm(6.5, [normal, noCriteriaWithValue])).toEqual({
+      value: 6.5, lower: null, upper: null, status: 'normal',
+    });
   });
 });

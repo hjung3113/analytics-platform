@@ -97,8 +97,9 @@ export function validPanelDate(raw: string, from?: string | null, to?: string | 
 export type HtmUnjudgeableReason = 'recipe-unsplit' | 'no-criteria' | 'not-measured';
 /**
  * One server judgement: the averaged value (seconds), the HTM bounds of its key (Maker + Model + PPID + Recipe + Module + Motion; `null` when
- * unknown) and the status. `reason` is present exactly when `status` is `unjudgeable`. On a rolled-up Module with `reason: 'not-measured'`,
- * `partial: true` marks a partly measured set (some Motions measured, some unmeasured); omitted means a single Motion or all unmeasured.
+ * unknown) and the status. `reason`, when present, explains an `unjudgeable` status; omitted means plain unjudgeable. On a rolled-up Module
+ * with `reason: 'not-measured'`, `partial: true` marks a partly measured set (some Motions measured, some unmeasured); omitted means a single
+ * Motion or all unmeasured.
  */
 export type HtmJudgement = {
   value: number | null;
@@ -122,20 +123,16 @@ function htmItemPriority(item: HtmJudgement): number {
 export function rollUpHtm(value: number | null, items: readonly HtmJudgement[]): HtmJudgement {
   const worst = items.reduce<HtmJudgement | null>((best, item) => {
     if (!best) return item;
-    const diff = htmItemPriority(item) - htmItemPriority(best);
-    if (diff > 0) return item;
-    if (diff < 0) return best;
-    if (item.status === 'unjudgeable' && best.status === 'unjudgeable') {
-      const left = item.reason ? HTM_REASON_PRIORITY[item.reason] : 0;
-      const right = best.reason ? HTM_REASON_PRIORITY[best.reason] : 0;
-      return left > right ? item : best;
-    }
-    return best;
+    return htmItemPriority(item) > htmItemPriority(best) ? item : best;
   }, null);
   if (!worst || worst.status === 'unjudgeable') {
-    const reason = worst?.reason ?? 'recipe-unsplit';
+    let reason: HtmUnjudgeableReason | undefined;
+    for (const item of items) {
+      if (item.status !== 'unjudgeable' || !item.reason) continue;
+      if (!reason || HTM_REASON_PRIORITY[item.reason] > HTM_REASON_PRIORITY[reason]) reason = item.reason;
+    }
     const partial = reason === 'not-measured' && items.some(item => item.value !== null || item.partial === true);
-    return { value, lower: null, upper: null, status: 'unjudgeable', reason, ...(partial ? { partial: true } : {}) };
+    return { value, lower: null, upper: null, status: 'unjudgeable', ...(reason ? { reason } : {}), ...(partial ? { partial: true } : {}) };
   }
   return { value, lower: null, upper: null, status: worst.status };
 }
