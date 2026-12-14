@@ -1,5 +1,5 @@
 export { createMockAdapter } from './adapter';
-export { MockActionInvalid, MockActionNotFound, defineMockAction, defineMockAsyncAction, type AnyMockAction, type MockAction } from './actions/actions';
+export { MockActionForbidden, MockActionInvalid, MockActionNotFound, defineMockAction, defineMockAsyncAction, type AnyMockAction, type MockAction } from './actions/actions';
 export { inspectStagedRoundLogs, previewClaimedLogEntry, type UploadContent } from './services/services';
 export { defineMockEndpoint, defineMockAsyncEndpoint, MockRegistrationError, MockRequestError, type AnyMockEndpoint, type MockEndpoint } from './query/endpoints';
 export { compareFields, keysetPage, mockDigest, signedCursor, type CompareField, type SignedCursor } from './query/keyset';

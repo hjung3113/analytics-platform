@@ -222,7 +222,8 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     await grant(who, 'lifecycle.issue.contribute');
     const comment = await act('validationIssueComment', { issueId, body: 'Issue only' }, who);
     expect(comment.outcome).toBe('ok');
-    expect((await act('roundDiscussionComment', { roundId, body: 'Round only' }, who)).outcome).toBe('ok');
+    const discussion = await act('roundDiscussionComment', { roundId, body: 'Round only' }, who);
+    expect(discussion.outcome).toBe('ok');
     const issueComments = pageOf(await read('validationIssueActivity', { issueId, categories: ['comment'] })).rows.map(r => r.body);
     expect(issueComments).toContain('Issue only');
     expect(issueComments).not.toContain('Round only');
@@ -230,6 +231,10 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     expect(defined(pageOf(await read('validationIssues')).rows.find(r => r.id === issueId)).commentCount).toBe(1);
     expect((await act('validationIssueComment', { issueId, body: 'Own correction', correctsCommentId: idOf(comment) }, who)).outcome).toBe('ok');
     expect((await act('validationIssueComment', { issueId, body: 'Foreign correction', correctsCommentId: idOf(comment) }, writer)).outcome).toBe('forbidden');
+    expect((await act('roundDiscussionComment', { roundId, body: 'Foreign correction', correctsCommentId: idOf(discussion) }, writer)).outcome)
+      .toBe('forbidden');
+    expect(await act('roundDiscussionComment', { roundId, body: 'Unknown correction', correctsCommentId: id() }, who))
+      .toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['correctsCommentId'], code: 'not_found' }] });
   });
   it('links occurrences and evidence without Source rights and corrects only own text', async () => {
     expect((await act('validationIssueLinkOccurrence', input('validationIssueLinkOccurrence'), linker)).outcome).toBe('ok');
@@ -321,6 +326,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     expect(await read('validationIssues', { projectId, limit: 1, cursor: pageOf(page).nextCursor })).toMatchObject({ outcome: 'ok', data: { rows: [] } });
     expect(await read('validationIssues', { roundId })).toMatchObject({ outcome: 'ok', data: { rows: [] } });
     const res = await app.inject({ method: 'POST', url: '/api/v1/menu-action', headers: headers(who, true), payload: { action: 'logLifecycle.validationIssueComment', context: {}, input: value, idempotencyKey: key } });
-    expect(res.statusCode === 404 || res.json<Answer>().outcome === 'not_found', res.body).toBe(true);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json<Answer>(), res.body).toMatchObject({ outcome: 'not_found', data: null });
   });
 });

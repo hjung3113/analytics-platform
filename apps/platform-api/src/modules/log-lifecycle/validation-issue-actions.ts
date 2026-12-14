@@ -5,7 +5,7 @@ import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { MenuActionForbiddenError, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { MenuActionForbiddenError, MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { parseValidationIssueInput, type ValidationIssueAction } from './domain/validation-issue-input.js';
@@ -41,7 +41,7 @@ async function visibleTarget(tx: Tx, actor: PlatformActor, op: ValidationIssueAc
   const v = p.data;
   const viewer = viewerOf(actor);
   if ('issueId' in v) await issueOwner(tx, viewer, v.issueId);
-  if ('occurrenceId' in v && v.occurrenceId) await occurrenceOwner(tx, viewer, v.occurrenceId);
+  if (op !== 'changeState' && 'occurrenceId' in v && v.occurrenceId) await occurrenceOwner(tx, viewer, v.occurrenceId);
   if ('roundId' in v) await roundOwner(tx, viewer, v.roundId);
   if ('firstRoundId' in v) {
     if (await roundOwner(tx, viewer, v.firstRoundId) !== v.projectId.toLowerCase()) missing();
@@ -76,6 +76,26 @@ export function fieldErrors(e: unknown): never {
     throw new MenuActionInvalidError(e.detail.fields.map(f => ({ path: f.path.map(String), code: f.code })));
   }
   throw e;
+}
+
+/** Translates target-miss `not_found.record` errors at the action boundary into `MenuActionNotFoundError`. */
+async function translateNotFound<T>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn(); }
+  catch (e) {
+    if (notFound(e)) throw new MenuActionNotFoundError();
+    throw e;
+  }
+}
+function withNotFoundTranslation(declaration: MenuActionDeclaration): MenuActionDeclaration {
+  const { authorizeKeyMismatch } = declaration;
+  return {
+    ...declaration,
+    authorize: (actor, tx, input) => translateNotFound(() => declaration.authorize(actor, tx, input)),
+    handle: (tx, actor, input, context) => translateNotFound(() => declaration.handle(tx, actor, input, context)),
+    ...(authorizeKeyMismatch
+      ? { authorizeKeyMismatch: (actor, tx, input) => translateNotFound(() => authorizeKeyMismatch(actor, tx, input)) }
+      : {}),
+  };
 }
 
 /** #1808 H3: the state change. Rights come from `transitionPolicy` only (triage; waived adds the Gate right and a human). */
@@ -196,5 +216,5 @@ export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclar
         catch (e) { return fieldErrors(e); }
       },
     };
-  }).concat(changeStateAction(deps, service));
+  }).concat(changeStateAction(deps, service)).map(withNotFoundTranslation);
 }

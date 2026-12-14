@@ -946,3 +946,98 @@ describe('a move off a typed state change is one write, its effect only when it 
     expect(dialog('항목 등록')).toBeNull();
   });
 });
+
+describe('issue state refusal invalidation and focus (#4201)', () => {
+  it('derives re-read focus restoration from spec.invalidatesOnRefusal: restores focus after not_found re-read and does not invalidate on forbidden', async () => {
+    let first = true;
+    const nfServer = mount({
+      respond: () => {
+        if (!first) return undefined;
+        first = false;
+        return answer('not_found');
+      },
+    });
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    await waitFor(() => expect(radio('나', properties())).toBeTruthy());
+    choose(radio('나', properties()));
+    const nfSubmit = stateChangeSubmit('조사 중');
+    act(() => nfSubmit.focus());
+    const fixup = focusFixup();
+    let release!: () => void;
+    nfServer.detailGate = new Promise(done => { release = done; });
+    try {
+      click(nfSubmit);
+      await waitFor(() => expect(nfServer.actions).toHaveLength(1));
+      await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
+      await act(async () => { await settleQueries(); });
+      expect(properties().contains(document.activeElement)).toBe(false);
+      nfServer.detailGate = null;
+      await act(async () => release());
+      await waitFor(() => {
+        expect(properties().closest('[hidden]')).toBeNull();
+        expect(document.activeElement).toBe(stateChangeSubmit('조사 중'));
+      });
+    } finally { fixup.disconnect(); }
+
+    act(() => root.unmount());
+    container.remove();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    const forbiddenServer = mount({ respond: () => answer('forbidden') });
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    const readsBefore = detailReads(forbiddenServer);
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    await waitFor(() => expect(radio('나', properties())).toBeTruthy());
+    choose(radio('나', properties()));
+    const forbiddenSubmit = stateChangeSubmit('조사 중');
+    act(() => forbiddenSubmit.focus());
+    click(forbiddenSubmit);
+    await waitFor(() => expect(forbiddenServer.actions).toHaveLength(1));
+    await act(async () => { await settleQueries(); });
+    expect(detailReads(forbiddenServer)).toBe(readsBefore);
+    expect(properties().closest('[hidden]')).toBeNull();
+  });
+
+  it('drops protected detail, clears body and activity, shows missing state with no retry, and keeps focus inside dialog when changeState answers not_found and re-read finds no issue', async () => {
+    let missing = false;
+    const server = mount({
+      respond: () => {
+        missing = true;
+        return answer('not_found');
+      },
+      readAnswer: q => (missing && q.endpoint === 'logLifecycle.validationIssueDetail'
+        ? ok(null)
+        : undefined),
+    });
+    const note = 'Existing protected activity';
+    server.activity.push({ kind: 'comment', id: OTHER, at: AT, actorId: ID, body: note, bodyRichContent: null, correctsCommentId: null, references: [] });
+    await waitFor(() => expect(visibleText(find('[role="dialog"]'))).toContain(note));
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    await waitFor(() => expect(radio('나', properties())).toBeTruthy());
+    choose(radio('나', properties()));
+    const submit = stateChangeSubmit('조사 중');
+    act(() => submit.focus());
+    const fixup = focusFixup();
+    try {
+      click(submit);
+      await waitFor(() => expect(server.actions).toHaveLength(1));
+      await waitFor(() => {
+        const dialog = find('[role="dialog"]');
+        expect(dialog.textContent).toContain('선택한 사람 등록 항목을 찾을 수 없거나 읽을 수 없습니다.');
+      });
+      const dialog = find('[role="dialog"]');
+      expect(visibleText(dialog)).not.toContain('합성 설명');
+      expect(dialog.textContent).not.toContain(note);
+      expect(dialog.querySelector('[data-detail-region="properties"]')).toBeNull();
+      expect([...dialog.querySelectorAll('button')].some(b => b.textContent?.trim() === '다시 시도')).toBe(false);
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    } finally { fixup.disconnect(); }
+  });
+});

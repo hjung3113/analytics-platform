@@ -282,7 +282,7 @@ describe('log knowledge item writes vs the server', () => {
     const activityId = 'logKnowledge.itemActivity';
     const narrowerInvalidations: Record<string, readonly string[]> = {
       'logKnowledge.itemComment': [activityId],
-      'logKnowledge.itemAttachFiles': [activityId],
+      'logKnowledge.itemAttachFiles': [activityId, 'logKnowledge.itemDetail'],
       'logKnowledge.itemDeleteFile': [activityId, 'logKnowledge.itemDetail'],
       'logKnowledge.itemSetArchived': itemReadIds.filter((id) => id !== activityId),
     };

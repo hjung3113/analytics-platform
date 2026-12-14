@@ -1,6 +1,7 @@
 import { readRoundLogWindow, roundLogSampleSet, type RoundLogEntryPreviewRequest } from '@ap/contracts';
 import type { RuleResult } from '../endpoints';
-import { DEVELOPER, events, fixtureId, projects, requests, roundOwner, rounds } from './fixtures';
+import { ATTEMPT_ID, OPINION_ATTEMPT_ID, DEVELOPER, events, fixtureId, projects, requests, roundOwner, rounds, rules } from './fixtures';
+import { opinionRules } from './opinions';
 import { seedProjectMaterial } from './project-materials';
 import { seedWorkspaceVfSnapshot } from './vf-review/model';
 
@@ -15,7 +16,9 @@ const passedFile = { ...file, attachmentId: fixtureId(393381) };
 const fileRef = `${attachmentId}#${entryName}`;
 async function* fixtureText() { yield logText; }
 const failedAttempt = fixtureId(393371);
-export const workspaceFixtureRules: Record<string, RuleResult[]> = {
+export const ruleResultsByAttempt: Record<string, RuleResult[]> = {
+  [ATTEMPT_ID]: rules,
+  [OPINION_ATTEMPT_ID]: opinionRules,
   [failedAttempt]: [{ id: fixtureId(393372), ruleId: 'SYN-01', result: 'FAIL', required: true, expected: '합성 기대값', observed: '합성 실패',
     evidence: [{ fileRef, fileSha256: hash, line: 2, hasExcerpt: false }], hasExcerpt: false }],
 };
@@ -50,14 +53,14 @@ export function seedWorkspaceFixtures() {
     const verdict = requestState === 'succeeded' ? (state === 'failed' ? 'fail' : 'pass') : null;
     const attemptId = state === 'failed' ? failedAttempt : fixtureId(393390 + index);
     const waiting = requestState === 'queued';
-    if (verdict === 'pass') workspaceFixtureRules[attemptId] = [{ id: fixtureId(393410 + index), ruleId: 'SYN-01',
+    if (verdict === 'pass') ruleResultsByAttempt[attemptId] = [{ id: fixtureId(393410 + index), ruleId: 'SYN-01',
       result: 'PASS', required: true, expected: '합성 기대값', observed: '합성 일치', evidence: [], hasExcerpt: false }];
     const endedAt = waiting || requestState === 'claimed' ? null : at;
     const requestId = fixtureId(393350 + index);
     requests.push({ ...structuredClone(template), id: requestId, roundId, projectId, modelId: project.modelId,
       modelCode: project.model.code, roundSeq: seq, state: requestState, attemptCount: waiting ? 0 : 1, createdAt: at, endedAt, latestVerdict: verdict,
-      attempts: waiting ? [] : [{ ...template.attempts[0]!, id: attemptId, outcome, verdict, counts: workspaceFixtureRules[attemptId]?.[0] ? { [workspaceFixtureRules[attemptId][0].result]: 1 } : {},
-        ruleCount: workspaceFixtureRules[attemptId]?.length ?? 0, requiredUnchecked: 0, startedAt: at, endedAt }] });
+      attempts: waiting ? [] : [{ ...template.attempts[0]!, id: attemptId, outcome, verdict, counts: ruleResultsByAttempt[attemptId]?.[0] ? { [ruleResultsByAttempt[attemptId][0].result]: 1 } : {},
+        ruleCount: ruleResultsByAttempt[attemptId]?.length ?? 0, requiredUnchecked: 0, startedAt: at, endedAt }] });
     if (state === 'complete') {
       rounds.push({ ...structuredClone(round), id: fixtureId(393360), seq: 1, status: 'closed',
         hasReceivedLogs: false, receivedEntries: [], sampleSet: roundLogSampleSet([]) });

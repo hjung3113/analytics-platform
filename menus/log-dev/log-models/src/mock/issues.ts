@@ -2,13 +2,14 @@
  * Synthetic human validation records (#1808): the server's wire shapes (cursor pages without totals, ids only,
  * reference-only evidence) for the mock app. Nothing here touches rule results, verdicts, opinions or the Gate.
  */
-import { COMMENT_BODY_MAX, isUuid, normalizeCommentDocument, randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type FieldError } from '@ap/contracts';
-import { rowReferenceFileErrors, rowReferenceShapeErrors, MockActionInvalid, MockActionNotFound, MockRequestError, mockFileDeleteReasonErrors, mockReasonNamesFile, scrubFileDeleteReason, type UploadContent } from '@ap/mock-server';
+import { COMMENT_BODY_MAX, isRecord, isUuid, isWellFormedText, normalizeCommentDocument, randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type FieldError } from '@ap/contracts';
+import { rowReferenceFileErrors, rowReferenceShapeErrors, MockActionForbidden, MockActionInvalid, MockActionNotFound, MockRequestError, mockFileDeleteReasonErrors, mockReasonNamesFile, scrubFileDeleteReason, type RoleId, type UploadContent } from '@ap/mock-server';
 import type { RowReference, RowReferenceRead } from '@ap/contracts';
-import type { CursorPage, DiscussionComment, IssueHistoryEvent, IssueOccurrence, RoundDetail, RuleResult, ValidationIssueRow } from '../endpoints';
+import type { CursorPage, DiscussionComment, IssueHistoryEvent, IssueOccurrence, RoundDetail, ValidationIssueRow } from '../endpoints';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type TipTapDoc, type ValidationIssueDetail } from '../endpoints';
-import { DEVELOPER, fixtureId, RECURRING_ROUND_ID, ATTEMPT_ID, PROJECT_ID, ROUND_ID } from './fixtures';
+import { DEVELOPER, fixtureId, RECURRING_ROUND_ID, ATTEMPT_ID, PROJECT_ID, ROUND_ID, findMaterialProject, requests, visibleMockLogRound } from './fixtures';
 import { TRANSITION_FIELDS, allowedTransitionsFor, isMockIssueState, judgeTransition, transitionPolicy, type TransitionCapability, type TransitionField, type TransitionRights } from './issue-states';
+import { ruleResultsByAttempt } from './workspace-fixtures';
 
 type Params = Record<string, unknown>;
 /** Stored originals; state, assignee, version and allowed moves are derived from the transitions on every read, as on the server. */
@@ -140,9 +141,9 @@ function pageOf<T extends { id: string; createdAt: string }>(params: Params, sco
 }
 const until = (snapshot: string) => (value: { createdAt: string }) => ms(value.createdAt) <= ms(snapshot);
 /** A list row as of the snapshot: counts and visible activity only include what existed at the cutoff. */
-function row(issue: Issue, snapshot: string): ValidationIssueRow {
+function row(issue: Issue, snapshot: string, actor: RoleId): ValidationIssueRow {
   const seen = until(snapshot);
-  const occ = store.occurrences.filter(o => o.issueId === issue.id && seen(o));
+  const occ = visibleOccurrences(issue, actor).filter(seen);
   const comments = store.comments.filter(c => c.target === `issue:${issue.id}` && seen(c));
   const times = [issue.createdAt, ...occ.map(o => o.createdAt), ...occ.flatMap(o => o.evidence.filter(seen).map(e => e.createdAt)), ...comments.map(c => c.createdAt), ...store.events.filter(e => e.issueId === issue.id && seen(e)).map(e => e.createdAt), ...store.transitions.filter(t => t.issueId === issue.id && seen(t)).map(t => t.createdAt)];
   const lastActivityAt = times.reduce((a, b) => ms(b) > ms(a) ? b : a);
@@ -150,10 +151,37 @@ function row(issue: Issue, snapshot: string): ValidationIssueRow {
   return { id: issue.id, displayNo: issue.displayNo, state: head?.toState ?? 'reported', assigneeActorId: head?.assigneeActorId ?? null, projectId: issue.projectId, firstRoundId: issue.firstRoundId, title: issue.title, reporterActorId: issue.reporterActorId, createdAt: issue.createdAt, lastActivityAt, commentCount: comments.length, occurrenceCount: occ.length, roundCount: new Set(occ.map(o => o.roundId)).size };
 }
 const strip = <T extends { issueId?: string; target?: string }>(value: T) => { const { issueId: _issueId, target: _target, ...rest } = value; return rest; };
-const issueOf = (input: Params) => {
-  const issueId = typeof input.issueId === 'string' ? input.issueId.toLowerCase() : undefined;
-  return store.issues.find(i => i.id === issueId);
-};
+const issueVisible = (issue: Issue, actor: RoleId) =>
+  Boolean(findMaterialProject(issue.projectId, actor) && visibleMockLogRound(issue.firstRoundId, actor));
+
+function visibleIssue(issueId: unknown, actor: RoleId) {
+  const issue = typeof issueId === 'string' ? store.issues.find(i => i.id === issueId.toLowerCase()) : undefined;
+  return issue && issueVisible(issue, actor) ? issue : undefined;
+}
+
+const occurrenceRound = (occurrence: StoredOccurrence, actor: RoleId) => visibleMockLogRound(occurrence.roundId, actor);
+const visibleOccurrences = (issue: Issue, actor: RoleId) =>
+  store.occurrences.filter(occurrence => occurrence.issueId === issue.id && occurrenceRound(occurrence, actor));
+
+function visibleOccurrence(occurrenceId: unknown, actor: RoleId) {
+  const occurrence = typeof occurrenceId === 'string' ? store.occurrences.find(o => o.id === occurrenceId.toLowerCase()) : undefined;
+  const round = occurrence && occurrenceRound(occurrence, actor);
+  return occurrence && round && visibleIssue(occurrence.issueId, actor) ? { occurrence, round } : undefined;
+}
+
+function visibleRegistrationRound(input: Params, actor: RoleId) {
+  const round = visibleMockLogRound(input.firstRoundId, actor);
+  return round && round.projectId === String(input.projectId).toLowerCase() && findMaterialProject(round.projectId, actor) ? round : undefined;
+}
+
+function visibleTransition(transition: Transition, actor: RoleId) {
+  const { occurrenceId, duplicateOfIssueId } = transition;
+  return {
+    ...strip(transition),
+    occurrenceId: visibleOccurrence(occurrenceId, actor)?.occurrence.id ?? null,
+    duplicateOfIssueId: visibleIssue(duplicateOfIssueId, actor)?.id ?? null,
+  };
+}
 const headOf = (issueId: string) => store.transitions.filter(t => t.issueId === issueId).at(-1) ?? null;
 
 /** The menu permission each server capability of `transitionPolicy` maps to (`validation-issue-actions.ts` VALIDATION_ISSUE_PERMISSIONS). */
@@ -167,15 +195,15 @@ function transitionRights(actor: string): TransitionRights {
   return { capabilities: { 'lifecycle.issue.triage': held, 'lifecycle.gate.decide': held }, isHuman: true };
 }
 /** State, assignee, version and this viewer's moves, derived from the last transition as the server's detail read does. */
-function stateOf(issue: Issue, actor: string): Pick<ValidationIssueDetail, 'state' | 'assigneeActorId' | 'stateVersion' | 'lastTransition' | 'allowedTransitions'> {
+function stateOf(issue: Issue, actor: RoleId): Pick<ValidationIssueDetail, 'state' | 'assigneeActorId' | 'stateVersion' | 'lastTransition' | 'allowedTransitions'> {
   const head = headOf(issue.id);
-  const lastTransition = head && strip(head);
+  const lastTransition = head && visibleTransition(head, actor);
   const state = head?.toState ?? 'reported';
   return { state, assigneeActorId: head?.assigneeActorId ?? null, stateVersion: String(head?.seq ?? 0), lastTransition, allowedTransitions: allowedTransitionsFor(state, head?.seq ?? 0, transitionRights(actor)) };
 }
 /** The `version` concurrency key of `validationIssueChangeState`: the issue's last transition seq, null for a missing issue. */
-export function issueStateVersion(input: Params): string | null {
-  const issue = issueOf(input);
+export function issueStateVersion(input: Params, actor: RoleId = 'admin'): string | null {
+  const issue = visibleIssue(input.issueId, actor);
   return issue ? String(headOf(issue.id)?.seq ?? 0) : null;
 }
 /** The server's `transitionPolicy` as the action's input-dependent right; an unknown target is judged with the triage rule. */
@@ -184,7 +212,7 @@ export function mayChangeState(input: Params, can: (permission: string) => boole
   return policy.capabilities.every(capability => can(CAPABILITY_PERMISSION[capability]));
 }
 /** The server's `changeState` (`validation-issue-service.ts`): table refusals first, then the cited rows. */
-function changeState(issue: Issue, input: Params, actor: string, rounds: RoundDetail[]): { data: Record<string, unknown>; version: string } {
+function changeState(issue: Issue, input: Params, actor: RoleId): { data: Record<string, unknown>; version: string } {
   const head = headOf(issue.id);
   const fromState = head?.toState ?? 'reported';
   const seq = (head?.seq ?? 0) + 1;
@@ -196,17 +224,16 @@ function changeState(issue: Issue, input: Params, actor: string, rounds: RoundDe
   if (refusals.length) throw new MockActionInvalid(refusals.map(r => field(r.path, r.code)));
   if (given.basisCommentId && !store.comments.some(c => c.target === `issue:${issue.id}` && c.id === given.basisCommentId?.toLowerCase())) throw new MockActionInvalid([field('basisCommentId', 'not_found')]);
   if (given.duplicateOfIssueId) {
-    const other = issueOf({ issueId: given.duplicateOfIssueId });
+    const other = visibleIssue(given.duplicateOfIssueId, actor);
     if (other?.id === issue.id) throw new MockActionInvalid([field('duplicateOfIssueId', 'self')]);
     if (!other) throw new MockActionInvalid([field('duplicateOfIssueId', 'not_found')]);
     if (other.projectId !== issue.projectId) throw new MockActionInvalid([field('duplicateOfIssueId', 'other_project')]);
   }
   if (given.occurrenceId) {
     // fix_verified comes only from fix_requested, so the head is the entry into fix_requested.
-    const occurrence = store.occurrences.find(o => o.issueId === issue.id && o.id === given.occurrenceId?.toLowerCase());
-    const round = rounds.find(r => r.id === occurrence?.roundId);
-    if (!head || !occurrence || !round) throw new MockActionInvalid([field('occurrenceId', 'not_found')]);
-    if (ms(round.createdAt) <= ms(head.createdAt)) throw new MockActionInvalid([field('occurrenceId', 'round_too_early')]);
+    const target = visibleOccurrence(given.occurrenceId, actor);
+    if (!head || target?.occurrence.issueId !== issue.id) throw new MockActionInvalid([field('occurrenceId', 'not_found')]);
+    if (ms(target.round.createdAt) <= ms(head.createdAt)) throw new MockActionInvalid([field('occurrenceId', 'round_too_early')]);
   }
   const transition: Transition = { id: crypto.randomUUID(), issueId: issue.id, seq, fromState, toState, ...given, actorId: actor, createdAt: now() };
   store.transitions.push(transition);
@@ -232,16 +259,19 @@ const fileDeleted = (attachmentId: string) => issueFiles.get(attachmentId)?.arch
 const activeFiles = (issueId: string) => new Map(store.attachments
   .filter(a => a.issueId === issueId && a.action === 'attached' && !fileDeleted(a.attachmentId))
   .map(a => [a.attachmentId, issueFiles.get(a.attachmentId)!.sha256]));
-export function findIssuePreviewFile(issueId: string, attachmentId: string) {
-  const id = attachmentId.toLowerCase();
-  return activeFiles(issueId.toLowerCase()).has(id) ? issueFiles.get(id) : undefined;
+function findActiveIssueFile(issueId: string, attachmentId: string) {
+  return activeFiles(issueId).has(attachmentId) ? issueFiles.get(attachmentId) : undefined;
+}
+export function findIssuePreviewFile(issueId: string, attachmentId: string, actor: RoleId) {
+  const issue = visibleIssue(issueId, actor);
+  return issue && findActiveIssueFile(issue.id, attachmentId.toLowerCase());
 }
 function citationRead(ref: RowReference): RowReferenceRead {
   const deleted = fileDeleted(ref.attachmentId);
   const file = issueFiles.get(ref.attachmentId);
   return { ...ref, fileName: deleted ? null : file?.fileName ?? null, deleted };
 }
-function activityPage(issue: Issue, params: Params, actor: string, rounds: RoundDetail[]): IssueActivityPage {
+function activityPage(issue: Issue, params: Params, actor: RoleId): IssueActivityPage {
   const categories = [...(params.categories as ActivityCategory[] | undefined ?? [])].sort();
   const includes = (category: ActivityCategory) => categories.length === 0 || categories.includes(category);
   const page = pageOf(params, `activity|${issue.id}|${categories.join(',')}`, actor, 'desc', snapshot => {
@@ -255,16 +285,17 @@ function activityPage(issue: Issue, params: Params, actor: string, rounds: Round
     if (includes('history')) {
       for (const t of store.transitions) {
         if (t.issueId !== issue.id || !seen(t)) continue;
+        const { occurrenceId, duplicateOfIssueId } = visibleTransition(t, actor);
         entries.push({ kind: 'transition', id: t.id, actorId: t.actorId, at: t.createdAt, createdAt: t.createdAt, from: t.fromState, to: t.toState,
-          reason: t.reason, assigneeActorId: t.assigneeActorId, basisCommentId: t.basisCommentId, occurrenceId: t.occurrenceId, duplicateOfIssueId: t.duplicateOfIssueId });
+          reason: t.reason, assigneeActorId: t.assigneeActorId, basisCommentId: t.basisCommentId, occurrenceId, duplicateOfIssueId });
       }
       for (const e of store.events) {
         if (e.issueId !== issue.id || !seen(e)) continue;
         entries.push({ kind: 'correction', id: e.id, actorId: e.actorId, at: e.createdAt, createdAt: e.createdAt,
           field: e.field, body: e.body, correctsEventId: e.correctsEventId });
       }
-      for (const o of store.occurrences) {
-        if (o.issueId !== issue.id || !seen(o) || !rounds.some(r => r.id === o.roundId)) continue;
+      for (const o of visibleOccurrences(issue, actor)) {
+        if (!seen(o)) continue;
         entries.push({ kind: 'occurrence', id: o.id, actorId: o.linkerActorId, at: o.createdAt, createdAt: o.createdAt,
           roundId: o.roundId, attemptId: o.attemptId, ruleResultId: o.ruleResultId, evidenceCount: o.evidence.filter(seen).length });
       }
@@ -281,18 +312,25 @@ function activityPage(issue: Issue, params: Params, actor: string, rounds: Round
     ...(page.nextCursor ? { olderCursor: page.nextCursor } : {}) };
 }
 
-export function readIssues(name: string, p: Params, actor: string, rounds: RoundDetail[]): unknown {
+export function readIssues(name: string, p: Params, actor: RoleId): unknown {
   const byTime = (value: { createdAt: string }) => value.createdAt;
   if (name === 'validationIssues') {
     return pageOf(p, `issues|${String(p.projectId ?? '')}|${String(p.roundId ?? '')}`, actor, 'desc', snapshot => store.issues
-      .filter(i => until(snapshot)(i) && (!p.projectId || i.projectId === p.projectId) && (!p.roundId || i.firstRoundId === p.roundId || store.occurrences.some(o => o.issueId === i.id && o.roundId === p.roundId && until(snapshot)(o))))
-      .map(i => row(i, snapshot)), r => r.lastActivityAt);
+      .filter(i => issueVisible(i, actor) && until(snapshot)(i) && (!p.projectId || i.projectId === p.projectId)
+        && (!p.roundId || i.firstRoundId === p.roundId || visibleOccurrences(i, actor).some(o => o.roundId === p.roundId && until(snapshot)(o))))
+      .map(i => row(i, snapshot, actor)), r => r.lastActivityAt);
   }
-  if (name === 'roundDiscussion') return rounds.some(r => r.id === p.roundId) ? pageOf(p, `round|${String(p.roundId)}`, actor, 'asc', snapshot => store.comments.filter(c => c.target === `round:${String(p.roundId)}` && until(snapshot)(c)).map(strip), byTime) : null;
-  const issue = issueOf(p);
+  if (name === 'roundDiscussion') {
+    const round = visibleMockLogRound(p.roundId, actor);
+    return round ? pageOf(p, `round|${round.id}`, actor, 'asc', snapshot =>
+      store.comments.filter(c => c.target === `round:${round.id}` && until(snapshot)(c)).map(strip), byTime) : null;
+  }
+  const issue = visibleIssue(p.issueId, actor);
   if (!issue) return null;
-  if (name === 'validationIssueActivity') return activityPage(issue, p, actor, rounds);
-  return { ...issue, ...stateOf(issue, actor), occurrences: pageOf(p, `occurrences|${issue.id}`, actor, 'asc', snapshot => store.occurrences.filter(o => o.issueId === issue.id && until(snapshot)(o)).map(o => ({ ...strip(o), evidence: o.evidence.filter(until(snapshot)).map(({ fileRef, line, fileSha256 }) => ({ fileRef, line, fileSha256 })) })), byTime) };
+  if (name === 'validationIssueActivity') return activityPage(issue, p, actor);
+  const occurrences = pageOf(p, `occurrences|${issue.id}`, actor, 'asc', snapshot => visibleOccurrences(issue, actor)
+    .filter(until(snapshot)).map(o => ({ ...strip(o), evidence: o.evidence.filter(until(snapshot)).map(({ fileRef, line, fileSha256 }) => ({ fileRef, line, fileSha256 })) })), byTime);
+  return { ...issue, ...stateOf(issue, actor), occurrences };
 }
 
 /** A rich comment goes through the server's own check (`@ap/contracts`): surface `comment` nodes and marks, safe text, plain-text length. */
@@ -319,27 +357,113 @@ function validateIssueFileAction(name: string, input: Params): FieldError[] {
   return errors;
 }
 
+export const uuidError = (input: Params, key: string, required = true): FieldError[] => {
+  const value = input[key];
+  if (value === undefined || value === null) return required ? [field(key, 'malformed')] : [];
+  return typeof value === 'string' && isUuid(value) ? [] : [field(key, 'malformed')];
+};
+
+function evidenceRefErrors(refs: unknown): FieldError[] {
+  if (!Array.isArray(refs)) return [field('refs', 'malformed')];
+  if (refs.length === 0) return [field('refs', 'required')];
+  if (refs.length > LIMIT.evidence) return [field('refs', 'too_long')];
+  const seen = new Set<string>();
+  return refs.flatMap((ref: unknown, index) => {
+    const path = `refs.${index}`;
+    if (!isRecord(ref)) return [field(path, 'malformed')];
+    const { fileRef, line, fileSha256 } = ref;
+    const errors: FieldError[] = [];
+    if (Object.keys(ref).some(key => !['fileRef', 'line', 'fileSha256'].includes(key))) errors.push(field(path, 'malformed'));
+    if (typeof fileRef !== 'string' || !isWellFormedText(fileRef) || [...fileRef].some(c => c.charCodeAt(0) < 32 || (c.charCodeAt(0) >= 127 && c.charCodeAt(0) <= 159))) {
+      errors.push(field(`${path}.fileRef`, 'malformed'));
+    } else if (!fileRef) errors.push(field(`${path}.fileRef`, 'required'));
+    else if ([...fileRef].length > 1024) errors.push(field(`${path}.fileRef`, 'too_long'));
+    if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1) errors.push(field(`${path}.line`, 'malformed'));
+    if (typeof fileSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(fileSha256)) errors.push(field(`${path}.fileSha256`, 'malformed'));
+    if (errors.length) return errors;
+    const key = JSON.stringify([fileRef, line, String(fileSha256).toLowerCase()]);
+    if (seen.has(key)) return [field(path, 'duplicate')];
+    seen.add(key);
+    return [];
+  });
+}
+
 export function validateIssueAction(name: string, input: Params): FieldError[] {
   if (name === 'validationIssueAttachFiles' || name === 'validationIssueDeleteFile') return validateIssueFileAction(name, input);
   if (name === 'validationIssueRegister') return [...prose(input, 'title', LIMIT.title, true), ...prose(input, 'body', LIMIT.body, true), ...['expected', 'actual', 'repro'].flatMap(k => prose(input, k, LIMIT.body, false))];
-  if (name === 'validationIssueComment') return [...commentErrors(input, richComment(input)), ...rowReferenceShapeErrors(input.references)];
-  if (name === 'roundDiscussionComment') return prose(input, 'body', COMMENT_BODY_MAX, true);
-  if (name === 'validationIssueCorrect') return [...(['title', 'body', 'expected', 'actual', 'repro'].includes(String(input.field)) ? [] : [field('field', 'malformed')]), ...prose(input, 'body', input.field === 'title' ? LIMIT.title : LIMIT.body, input.field === 'title' || input.field === 'body')];
-  if (name === 'validationIssueLinkOccurrence') return input.ruleResultId && !input.attemptId ? [field('attemptId', 'required')] : [];
-  if (name === 'validationIssueLinkEvidence') return !Array.isArray(input.refs) || input.refs.length === 0 ? [field('refs', 'required')] : input.refs.length > LIMIT.evidence ? [field('refs', 'too_long')] : [];
-  if (name === 'validationIssueChangeState') return [...(isMockIssueState(input.toState) ? [] : [field('toState', 'malformed')]), ...prose(input, 'reason', LIMIT.reason, false), ...TRANSITION_FIELDS.filter(key => key !== 'reason' && input[key] !== undefined && input[key] !== null && typeof input[key] !== 'string').map(key => field(key, 'malformed'))];
+  if (name === 'validationIssueComment') return [...uuidError(input, 'issueId'), ...uuidError(input, 'correctsCommentId', false), ...commentErrors(input, richComment(input)), ...rowReferenceShapeErrors(input.references)];
+  if (name === 'roundDiscussionComment') return [...uuidError(input, 'roundId'), ...uuidError(input, 'correctsCommentId', false), ...prose(input, 'body', COMMENT_BODY_MAX, true)];
+  if (name === 'validationIssueCorrect') return [...uuidError(input, 'issueId'), ...uuidError(input, 'correctsEventId', false), ...(['title', 'body', 'expected', 'actual', 'repro'].includes(String(input.field)) ? [] : [field('field', 'malformed')]), ...prose(input, 'body', input.field === 'title' ? LIMIT.title : LIMIT.body, input.field === 'title' || input.field === 'body')];
+  if (name === 'validationIssueLinkOccurrence') return [...uuidError(input, 'issueId'), ...uuidError(input, 'roundId'), ...uuidError(input, 'attemptId', false), ...uuidError(input, 'ruleResultId', false), ...(input.ruleResultId && !input.attemptId ? [field('attemptId', 'required')] : [])];
+  if (name === 'validationIssueLinkEvidence') return [...uuidError(input, 'occurrenceId'), ...evidenceRefErrors(input.refs)];
+  if (name === 'validationIssueChangeState') return [
+    ...uuidError(input, 'issueId'), ...(isMockIssueState(input.toState) ? [] : [field('toState', 'malformed')]),
+    ...prose(input, 'reason', LIMIT.reason, false),
+    ...['basisCommentId', 'occurrenceId', 'duplicateOfIssueId'].flatMap(key => uuidError(input, key, false)),
+    ...(input.assigneeActorId != null && typeof input.assigneeActorId !== 'string' ? [field('assigneeActorId', 'malformed')] : []),
+  ];
   return [];
 }
+
+/** Pre-capability target visibility check (`visibleTarget` parity): defers malformed inputs to permission/validation. */
+export function isIssueTargetVisible(name: string, input: Params, actor: RoleId, allowedKeys?: Readonly<Record<string, true>>): boolean {
+  if (allowedKeys && Object.keys(input).some(k => !Object.hasOwn(allowedKeys, k))) return true;
+  if (name === 'validationIssueRegister' && (uuidError(input, 'projectId').length > 0 || uuidError(input, 'firstRoundId').length > 0)) return true;
+  if (validateIssueAction(name, input).length > 0) return true;
+  switch (name) {
+    case 'validationIssueRegister':
+      return Boolean(visibleRegistrationRound(input, actor));
+    case 'roundDiscussionComment':
+      return Boolean(visibleMockLogRound(input.roundId, actor));
+    case 'validationIssueLinkEvidence':
+      return Boolean(visibleOccurrence(input.occurrenceId, actor));
+    case 'validationIssueLinkOccurrence':
+      return Boolean(visibleIssue(input.issueId, actor) && visibleMockLogRound(input.roundId, actor));
+    case 'validationIssueComment':
+    case 'validationIssueCorrect':
+    case 'validationIssueChangeState':
+    case 'validationIssueAttachFiles':
+    case 'validationIssueDeleteFile':
+      return Boolean(visibleIssue(input.issueId, actor));
+    default:
+      return true;
+  }
+}
+
+/** Replay target visibility check (`replayTargets` parity), including `changeState` optional `occurrenceId`. */
+export function isIssueReplayTargetVisible(name: string, input: Params, actor: RoleId): boolean {
+  if (name === 'validationIssueChangeState') {
+    if (!visibleIssue(input.issueId, actor)) return false;
+    if (typeof input.occurrenceId === 'string' && input.occurrenceId && !visibleOccurrence(input.occurrenceId, actor)) return false;
+    if (typeof input.duplicateOfIssueId === 'string' && input.duplicateOfIssueId && !visibleIssue(input.duplicateOfIssueId, actor)) return false;
+  }
+  return true;
+}
+
 /** Body-free answers: ids and counts only, as the server's receipts; the state change answers its new `stateVersion`. */
 type IssueUploads = {
   readUpload?(id: string): UploadContent | null;
   claimUploads?(ids: readonly string[]): void;
 };
 
-export function handleIssueAction(name: string, input: Params, actor: string, rounds: RoundDetail[], rules: RuleResult[], uploads?: IssueUploads): { data: Record<string, unknown>; version: string | null } {
+const issueText = (input: Params, key: string) => typeof input[key] === 'string' ? input[key].trim() || null : null;
+
+/** The caller resolves the Round according to its declaration's visibility policy. */
+export function createMockValidationIssue(round: Pick<RoundDetail, 'id' | 'projectId'>, input: Params, actor: RoleId) {
+  const issue: Issue = {
+    displayNo: store.issues.length + 1, id: crypto.randomUUID(), projectId: round.projectId, firstRoundId: round.id,
+    title: issueText(input, 'title') ?? '', body: issueText(input, 'body') ?? '', expected: issueText(input, 'expected'),
+    actual: issueText(input, 'actual'), repro: issueText(input, 'repro'), reporterActorId: actor, createdAt: now(),
+  };
+  store.issues.push(issue);
+  return issue.id;
+}
+
+export function handleIssueAction(name: string, input: Params, actor: RoleId, uploads?: IssueUploads): { data: Record<string, unknown>; version: string | null } {
   if (name === 'validationIssueAttachFiles' || name === 'validationIssueDeleteFile') {
-    const issueId = String(input.issueId).toLowerCase();
-    if (!store.issues.some(issue => issue.id === issueId)) throw new MockActionNotFound();
+    const issue = visibleIssue(input.issueId, actor);
+    if (!issue) throw new MockActionNotFound();
+    const issueId = issue.id;
     if (name === 'validationIssueAttachFiles') {
       const files = (input.attachmentIds as string[]).map(id => uploads?.readUpload?.(id.toLowerCase()) ?? null);
       const createdAt = now();
@@ -357,32 +481,38 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
       return { data: { id: issueId, issueId, count: linked.length }, version: null };
     }
     const attachmentId = String(input.attachmentId).toLowerCase();
-    const file = findIssuePreviewFile(issueId, attachmentId);
+    const file = findActiveIssueFile(issueId, attachmentId);
     if (!file) throw new MockActionNotFound();
     const reason = scrubFileDeleteReason(String(input.reason));
     if (mockReasonNamesFile(reason, file.fileName)) throw new MockActionInvalid([field('reason', 'contains_file_name')]);
     const id = recordIssueFileDeletion(attachmentId, reason, actor);
     return { data: { id, issueId }, version: null };
   }
-  const text = (key: string) => typeof input[key] === 'string' && (input[key] as string).trim() ? (input[key] as string).trim() : null;
   if (name === 'validationIssueRegister') {
-    const round = rounds.find(r => r.id === input.firstRoundId);
-    if (!round || round.projectId !== input.projectId) throw new MockActionInvalid([field('firstRoundId', 'not_found')]);
-    const issue: Issue = { displayNo: store.issues.length + 1, id: crypto.randomUUID(), projectId: round.projectId, firstRoundId: round.id, title: text('title') ?? '', body: text('body') ?? '', expected: text('expected'), actual: text('actual'), repro: text('repro'), reporterActorId: actor, createdAt: now() };
-    store.issues.push(issue);
-    return { data: { id: issue.id }, version: null };
+    const round = visibleRegistrationRound(input, actor);
+    if (!round) throw new MockActionNotFound();
+    return { data: { id: createMockValidationIssue(round, input, actor) }, version: null };
   }
   if (name === 'roundDiscussionComment') {
-    if (!rounds.some(r => r.id === input.roundId)) throw new MockActionInvalid([field('roundId', 'not_found')]);
-    const c: Comment = { id: crypto.randomUUID(), target: `round:${String(input.roundId)}`, authorActorId: actor, body: text('body') ?? '', correctsCommentId: (input.correctsCommentId as string | undefined) ?? null, createdAt: now() };
+    const round = visibleMockLogRound(input.roundId, actor);
+    if (!round) throw new MockActionNotFound();
+    const correctsCommentId = typeof input.correctsCommentId === 'string' ? input.correctsCommentId.toLowerCase() : null;
+    if (correctsCommentId) {
+      const target = store.comments.find(comment => comment.target === `round:${round.id}` && comment.id === correctsCommentId);
+      if (target && target.authorActorId !== actor) throw new MockActionForbidden();
+      if (!target) throw new MockActionInvalid([field('correctsCommentId', 'not_found')]);
+    }
+    const c: Comment = { id: crypto.randomUUID(), target: `round:${round.id}`, authorActorId: actor, body: issueText(input, 'body') ?? '', correctsCommentId, createdAt: now() };
     store.comments.push(c);
     return { data: { id: c.id }, version: null };
   }
   if (name === 'validationIssueLinkEvidence') {
-    const occ = store.occurrences.find(o => o.id === input.occurrenceId);
-    if (!occ) throw new MockActionInvalid([field('occurrenceId', 'not_found')]);
-    const files = rounds.find(r => r.id === occ.roundId)?.sampleSet.files ?? [];
-    const refs = input.refs as { fileRef: string; line: number; fileSha256: string }[];
+    const target = visibleOccurrence(input.occurrenceId, actor);
+    if (!target) throw new MockActionNotFound();
+    const { occurrence: occ, round } = target;
+    const files = round.sampleSet.files;
+    const refs = (input.refs as { fileRef: string; line: number; fileSha256: string }[])
+      .map(ref => ({ ...ref, fileSha256: ref.fileSha256.toLowerCase() }));
     const errors = refs.flatMap((ref, i) => files.some(f => f.fileRef === ref.fileRef) ? [] : [field(`refs.${i}.fileRef`, 'not_in_sample')]);
     if (errors.length) throw new MockActionInvalid(errors);
     const fresh = refs.filter(ref => !occ.evidence.some(e => e.fileRef === ref.fileRef && e.line === ref.line && e.fileSha256 === ref.fileSha256));
@@ -391,10 +521,16 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
     occ.evidence.push(...fresh.map(({ fileRef, line, fileSha256 }) => ({ fileRef, line, fileSha256, createdAt: linkedAt })));
     return { data: { id: occ.id, issueId: occ.issueId, count: fresh.length }, version: null };
   }
-  const issue = issueOf(input);
-  if (!issue) throw new MockActionInvalid([field('issueId', 'not_found')]);
-  if (name === 'validationIssueChangeState') return changeState(issue, input, actor, rounds);
+  const issue = visibleIssue(input.issueId, actor);
+  if (!issue) throw new MockActionNotFound();
+  if (name === 'validationIssueChangeState') return changeState(issue, input, actor);
   if (name === 'validationIssueComment') {
+    const correctsCommentId = typeof input.correctsCommentId === 'string' ? input.correctsCommentId.toLowerCase() : null;
+    if (correctsCommentId) {
+      const target = store.comments.find(comment => comment.target === `issue:${issue.id}` && comment.id === correctsCommentId);
+      if (target && target.authorActorId !== actor) throw new MockActionForbidden();
+      if (!target) throw new MockActionInvalid([field('correctsCommentId', 'not_found')]);
+    }
     const rich = richComment(input);
     const errors = [...commentErrors(input, rich), ...rowReferenceShapeErrors(input.references)];
     if (errors.length) throw new MockActionInvalid(errors);
@@ -403,24 +539,34 @@ export function handleIssueAction(name: string, input: Params, actor: string, ro
     const fileErrors = rowReferenceFileErrors(references, activeFiles(issue.id));
     if (fileErrors.length) throw new MockActionInvalid(fileErrors);
     const c: Comment = { id: crypto.randomUUID(), target: `issue:${issue.id}`, authorActorId: actor,
-      body: rich?.ok ? rich.body : text('body') ?? '', ...(rich?.ok ? { bodyRichContent: rich.bodyRichContent as TipTapDoc } : {}),
-      correctsCommentId: (input.correctsCommentId as string | undefined) ?? null, references, createdAt: now() };
+      body: rich?.ok ? rich.body : issueText(input, 'body') ?? '', ...(rich?.ok ? { bodyRichContent: rich.bodyRichContent as TipTapDoc } : {}),
+      correctsCommentId, references, createdAt: now() };
     store.comments.push(c);
     return { data: { id: c.id, issueId: issue.id }, version: null };
   }
   if (name === 'validationIssueCorrect') {
-    if (issue.reporterActorId !== actor) throw new MockActionInvalid([field('issueId', 'forbidden')]);
-    const e = { id: crypto.randomUUID(), issueId: issue.id, kind: 'field_corrected' as const, field: String(input.field), body: text('body') ?? '', correctsEventId: (input.correctsEventId as string | undefined) ?? null, actorId: actor, createdAt: now() };
+    if (issue.reporterActorId !== actor) throw new MockActionForbidden();
+    const correctsEventId = typeof input.correctsEventId === 'string' ? input.correctsEventId.toLowerCase() : null;
+    if (correctsEventId && !store.events.some(event => event.issueId === issue.id && event.id === correctsEventId && event.field === String(input.field))) {
+      throw new MockActionInvalid([field('correctsEventId', 'not_found')]);
+    }
+    const e = { id: crypto.randomUUID(), issueId: issue.id, kind: 'field_corrected' as const, field: String(input.field), body: issueText(input, 'body') ?? '', correctsEventId, actorId: actor, createdAt: now() };
     store.events.push(e);
     const key = e.field as 'title' | 'body' | 'expected' | 'actual' | 'repro';
     issue[key] = e.body;
     return { data: { id: e.id, issueId: issue.id }, version: null };
   }
   // validationIssueLinkOccurrence: the same (issue, Round, attempt, rule result) tuple answers the existing occurrence.
-  const round = rounds.find(r => r.id === input.roundId);
-  if (!round || round.projectId !== issue.projectId) throw new MockActionInvalid([field('roundId', 'not_found')]);
-  if (input.ruleResultId && !rules.some(r => r.id === input.ruleResultId)) throw new MockActionInvalid([field('ruleResultId', 'not_found')]);
-  const tuple = { attemptId: (input.attemptId as string | undefined) ?? null, ruleResultId: (input.ruleResultId as string | undefined) ?? null };
+  const round = visibleMockLogRound(input.roundId, actor);
+  if (!round || round.projectId !== issue.projectId) throw new MockActionNotFound();
+  const attemptId = typeof input.attemptId === 'string' ? input.attemptId.toLowerCase() : null;
+  const ruleResultId = typeof input.ruleResultId === 'string' ? input.ruleResultId.toLowerCase() : null;
+  if (attemptId) {
+    const attemptFound = requests.some(q => q.roundId === round.id && q.attempts.some(a => a.id === attemptId));
+    const ruleFound = !ruleResultId || ruleResultsByAttempt[attemptId]?.some(r => r.id === ruleResultId);
+    if (!attemptFound || !ruleFound) throw new MockActionInvalid([field('attemptId', 'invalid_location')]);
+  }
+  const tuple = { attemptId, ruleResultId };
   const existing = store.occurrences.find(o => o.issueId === issue.id && o.roundId === round.id && o.attemptId === tuple.attemptId && o.ruleResultId === tuple.ruleResultId);
   if (existing) return { data: { id: existing.id, issueId: issue.id, added: false }, version: null };
   const occ: StoredOccurrence = { id: crypto.randomUUID(), issueId: issue.id, roundId: round.id, ...tuple, linkerActorId: actor, createdAt: now(), evidence: [] };

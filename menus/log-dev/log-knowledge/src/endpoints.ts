@@ -672,11 +672,12 @@ export const itemComment = defineAction<ItemCommentInput, ItemCommentResult>({
 export const ITEM_FILES_PER_ATTACH = 10;
 export type ItemAttachFilesInput = { id: string; attachmentIds: string[] };
 export type ItemAttachFilesResult = { id: string; count: number };
-/** Links the caller's data-file uploads to the Item (#3808 f): publish right, no version (an attach never conflicts with an open form). */
+/** Links the caller's data-file uploads to the Item (#3808 f): publish right, no version (an attach never conflicts with an open form); refreshes item detail and activity on success or target refusal. */
 export const itemAttachFiles = defineAction<ItemAttachFilesInput, ItemAttachFilesResult>({
   id: 'logKnowledge.itemAttachFiles', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
   inputKeys: { id: true, attachmentIds: true }, permission: ITEM_PUBLISH_PERMISSION,
-  requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint],
+  requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint, itemDetailEndpoint],
+  invalidatesOnRefusal: { codes: ['not_found', 'archived'] },
 });
 export type ItemDeleteFileInput = { id: string; attachmentId: string; reason: string };
 export type ItemDeleteFileResult = { id: string; itemId: string };

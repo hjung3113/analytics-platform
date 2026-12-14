@@ -80,7 +80,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file d
   const sql = (text: string, values: unknown[] = []) => migrate.pool.query(text, values);
   const cookie = (who: Person) => ({ cookie: `${SESSION_COOKIE_NAME}=${who.cookie}` });
   const fieldCodes = (reply: Reply) => (reply.answer?.fieldErrors ?? []).map(e => `${e.path.join('.')}:${e.code}`);
-  const notFound = (reply: Reply) => reply.status === 404 || reply.answer?.outcome === 'not_found';
+  const notFound = (reply: Reply) => reply.status === 200 && reply.answer?.outcome === 'not_found' && reply.answer.data === null;
 
   async function person(roleLevel: 'admin' | 'user' = 'user', workspace = WORKSPACE): Promise<Person> {
     const externalId = `${tag}-${people.length}`;

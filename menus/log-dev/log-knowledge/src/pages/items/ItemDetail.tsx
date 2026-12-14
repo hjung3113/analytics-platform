@@ -1,15 +1,15 @@
 import { catalogMessages, commonMessages, fileMessages, itemMessages } from '../../messages';
 import { SearchX } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ApiResponse } from '@ap/contracts';
-import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, type PageProps } from '@ap/kernel';
+import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useQueryContext, type PageProps } from '@ap/kernel';
 import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
 import { Button, Callout } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemAttachFiles, itemAttachmentPreviewEndpoint, itemComment, itemDeleteFile, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
 import { itemWriteDraftKey, ItemWriteDrawer, useItemWriteDraft, type ItemWriteTarget } from './ItemWriteDrawer';
 import { EvidenceList, ItemBodyBlocks, LinkList, RevisionList, Section } from './ItemDetailParts';
-import { ItemActivity, useItemComments } from './ItemActivity';
+import { ItemActivity, useItemComments, type ItemActivityAttachments, type ItemActivityFiles } from './ItemActivity';
 import { ItemProperties, type PropertiesWrite } from './ItemProperties';
 import { SubjectChips } from './ItemSubjects';
 import { isRevisionParam, itemNoLabel, revisionOf } from './itemModel';
@@ -149,33 +149,72 @@ export default function ItemDetail({ params }: PageProps) {
   return <PeopleNamesScope><ItemDetailScreen key={`${epoch}:${params.itemId}`} params={params} /></PeopleNamesScope>;
 }
 
-function ItemDetailRegions({ detail, write, canAttach, canDelete, canComment, waitingReason, refetch }: {
+type ItemDetailRegionsProps = {
   detail: ItemDetailData; write: PropertiesWrite | null;
   canAttach: boolean; canDelete: boolean; canComment: boolean; waitingReason: string | undefined; refetch: () => void;
+};
+
+/** Activity keeps its own lifetime while borrowing the current attachment owner's citation and preview bindings. */
+function createActivityAttachments(): ItemActivityAttachments & { publish: (files: ItemActivityFiles) => void } {
+  let view: ItemActivityFiles | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => view,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    publish(files) {
+      view = files;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+function ItemDetailRegions({ write, ...props }: ItemDetailRegionsProps) {
+  const { detail } = props;
+  const itemId = detail.item.id;
+  const { scopeId } = useQueryContext();
+  const [draft, updateDraft] = useState<FileCitationDraft | null>(null);
+  const comments = useItemComments(itemId, () => updateDraft(null));
+  const [attachments] = useState(createActivityAttachments);
+  return <DetailRegions regions={{
+    body: <ItemAttachmentOwner key={scopeId ?? undefined} {...props} draft={draft} updateDraft={updateDraft}
+      commentLocked={comments.locked} publish={attachments.publish} />,
+    properties: <ItemProperties detail={detail} write={write} />,
+    activity: <ItemActivity item={detail.item} hasFiles={detail.files.length > 0} attachments={attachments} comments={comments} />,
+  }} />;
+}
+
+function ItemAttachmentOwner({
+  detail, canAttach, canDelete, canComment, waitingReason, refetch, draft, updateDraft, commentLocked, publish,
+}: Omit<ItemDetailRegionsProps, 'write'> & {
+  draft: FileCitationDraft | null;
+  updateDraft: Dispatch<SetStateAction<FileCitationDraft | null>>;
+  commentLocked: boolean;
+  publish: (files: ItemActivityFiles) => void;
 }) {
   const { lang } = useI18n();
   const itemId = detail.item.id;
-  const [draft, updateDraft] = useState<FileCitationDraft | null>(null);
-  const comments = useItemComments(itemId, () => updateDraft(null));
   const attach = useMenuAction(itemAttachFiles);
   const remove = useMenuAction(itemDeleteFile);
   const { fetch } = useMenuFetch(itemAttachmentPreviewEndpoint);
   const files = useFileAttachments({
-    files: detail.files, canCite: canComment && !comments.locked, draft, updateDraft,
+    files: detail.files, canCite: canComment && !commentLocked, draft, updateDraft,
     archivedAttachmentIds: new Set(detail.archivedAttachmentIds),
     linkFile: id => attach.run({ id: itemId, attachmentIds: [id] }), linkPending: attach.pending, onLinked: refetch,
     fetchPreview: (request, signal) => fetch({ ...request, itemId }, signal),
   });
+  const { composer, openFile, readChip, references, submitBlockedReason } = files;
+  useLayoutEffect(() => {
+    publish({ composer, openFile, readChip, references, submitBlockedReason });
+  }, [composer, openFile, publish, readChip, references, submitBlockedReason]);
   return <>
-    <DetailRegions regions={{
-      body: <Body detail={detail} preview={files} attachments={<FileAttachmentRegion generation={itemId} files={detail.files}
-        appearance="card" canAttach={canAttach} canDelete={canDelete} onPreview={files.openFile} link={files.link}
-        linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} disabledReason={waitingReason}
-        deletePending={remove.pending} deleteFile={(attachmentId, reason) => remove.run({ id: itemId, attachmentId, reason })}
-        renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · <ActorName id={file.uploadedBy} /></>} />} />,
-      properties: <ItemProperties detail={detail} write={write} />,
-      activity: <ItemActivity item={detail.item} hasFiles={detail.files.length > 0} files={files} comments={comments} />,
-    }} />
+    <Body detail={detail} preview={files} attachments={<FileAttachmentRegion generation={itemId} files={detail.files}
+      appearance="card" canAttach={canAttach} canDelete={canDelete} onPreview={files.openFile} link={files.link}
+      linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} disabledReason={waitingReason}
+      deletePending={remove.pending} deleteFile={(attachmentId, reason) => remove.run({ id: itemId, attachmentId, reason })}
+      renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · <ActorName id={file.uploadedBy} /></>} />} />
     {files.dialog}
   </>;
 }

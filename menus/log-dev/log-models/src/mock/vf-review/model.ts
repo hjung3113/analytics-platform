@@ -7,7 +7,7 @@ import {
 } from '../../endpoints';
 import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, LIFECYCLE_PEOPLE, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture, visibleMockLogRound } from '../fixtures';
 import { roundSoftwareLabel } from '../software';
-import { handleIssueAction, isMockIssueVisible, issueProject, mockIssueFirstRoundId, stageValidationIssue, validateIssueAction } from '../issues';
+import { createMockValidationIssue, isMockIssueVisible, issueProject, mockIssueFirstRoundId, stageValidationIssue, validateIssueAction } from '../issues';
 
 type Params = Record<string, unknown>;
 type VfCommand = 'itemDecide' | 'vfFollowupCreate' | 'vfFollowupCancel';
@@ -498,9 +498,12 @@ export function handleVfIssueCommand(name: VfIssueCommand, input: Params, actor:
   if (!target) return invalid('itemId', 'not_found');
   // Insert-only like the server: a re-send with the version a conflict returned is refused and never re-points the link.
   if (issueLinks.has(linkKey(target.requestId, target.itemId))) return invalid('expectedVersion', 'already_linked');
-  const issueId = name === 'vfItemCreateIssue'
-    ? String(handleIssueAction('validationIssueRegister', { projectId: target.projectId, firstRoundId: target.roundId, title: input.title, body: input.body ?? input.title }, actor, rounds, []).data.id)
-    : String(input.issueId).toLowerCase();
+  let issueId = String(input.issueId).toLowerCase();
+  if (name === 'vfItemCreateIssue') {
+    const round = rounds.find(row => row.id === target.roundId && row.projectId === target.projectId);
+    if (!round) return invalid('firstRoundId', 'not_found');
+    issueId = createMockValidationIssue(round, { title: input.title, body: input.body ?? input.title }, actor);
+  }
   issueLinks.set(linkKey(target.requestId, target.itemId), {
     requestId: target.requestId, itemId: target.itemId, issueId, hidden: false, createdAt: new Date().toISOString(),
   });

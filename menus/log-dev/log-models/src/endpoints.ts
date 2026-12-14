@@ -26,7 +26,7 @@ export function isDiagnosticSelection(value: string) {
   return separator > 0 && isDiagnosticProducer(value.slice(0, separator)) && isDiagnosticItemKey(value.slice(separator + 1));
 }
 type Params = Record<string, unknown>;
-const keys = (names: string[]) => Object.fromEntries(names.map(n => [n, true as const]));
+const keys = (names: readonly string[]) => Object.fromEntries(names.map(n => [n, true as const]));
 const reads = {
   validationIssues: ['projectId', 'roundId', 'states', 'cursor', 'limit'], validationIssueDetail: ['issueId', 'cursor', 'limit'], validationIssueActivity: ['issueId', 'categories', 'cursor', 'limit'], roundDiscussion: ['roundId', 'cursor', 'limit'],
   hierarchy: ['op', 'parentId', 'nodeId', 'query', 'cursor', 'limit'],
@@ -82,11 +82,6 @@ export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>
     })];
   }),
 );
-/** Human validation record writes (#1808 N2): concurrency `none`, invalidating only the four discussion reads. */
-const issueInputs: Record<string, string[]> = {
-  validationIssueRegister: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'], validationIssueComment: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId', 'references'], validationIssueCorrect: ['issueId', 'field', 'body', 'correctsEventId'],
-  validationIssueLinkOccurrence: ['issueId', 'roundId', 'attemptId', 'ruleResultId'], validationIssueLinkEvidence: ['occurrenceId', 'refs'], roundDiscussionComment: ['roundId', 'body', 'correctsCommentId'],
-};
 /** The read endpoint `name`; a name outside `reads` is a programming error, so it fails at module load instead of later. */
 export function endpointNamed(name: string): EndpointSpec<Params, unknown> {
   const spec = endpoints[name];
@@ -109,18 +104,23 @@ actions.roundLogFileDelete = defineAction<Params, Record<string, unknown>>({
   invalidates: [roundLogFiles, endpointNamed('projectEvents'), roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint, endpointNamed('models')],
 });
 const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'models'].map(endpointNamed);
-for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: 'log-models', permission: name.startsWith('validationIssueLink') ? ISSUE_LINK : ISSUE_CONTRIBUTE, requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: issueReads });
-export const validationIssueAttachFiles = defineAction<Params, Record<string, unknown>>({
-  id: 'logLifecycle.validationIssueAttachFiles', menuId: 'log-models', permission: ISSUE_CONTRIBUTE, requiresScope: false,
-  concurrency: 'none', inputKeys: keys(['issueId', 'attachmentIds']), invalidates: issueReads,
-  invalidatesOnRefusal: { outcomes: ['not_found'] },
+const issueActions = [
+  ['validationIssueRegister', ISSUE_CONTRIBUTE, 'none', ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro']],
+  ['validationIssueComment', ISSUE_CONTRIBUTE, 'none', ['issueId', 'body', 'bodyRichContent', 'correctsCommentId', 'references']],
+  ['validationIssueCorrect', ISSUE_CONTRIBUTE, 'none', ['issueId', 'field', 'body', 'correctsEventId']],
+  ['validationIssueLinkOccurrence', ISSUE_LINK, 'none', ['issueId', 'roundId', 'attemptId', 'ruleResultId']],
+  ['validationIssueLinkEvidence', ISSUE_LINK, 'none', ['occurrenceId', 'refs']],
+  ['roundDiscussionComment', ISSUE_CONTRIBUTE, 'none', ['roundId', 'body', 'correctsCommentId']],
+  ['validationIssueAttachFiles', ISSUE_CONTRIBUTE, 'none', ['issueId', 'attachmentIds']],
+  ['validationIssueDeleteFile', 'console:access', 'none', ['issueId', 'attachmentId', 'reason']],
+  ['validationIssueChangeState', ISSUE_TRIAGE, 'version', ['issueId', 'toState', 'reason', 'assigneeActorId', 'basisCommentId', 'occurrenceId', 'duplicateOfIssueId']],
+] as const;
+for (const [name, permission, concurrency, input] of issueActions) actions[name] = defineAction<Params, Record<string, unknown>>({
+  id: `logLifecycle.${name}`, menuId: 'log-models', permission, concurrency, requiresScope: false,
+  inputKeys: keys(input), invalidates: issueReads, invalidatesOnRefusal: { outcomes: ['not_found'] },
 });
-export const validationIssueDeleteFile = defineAction<Params, Record<string, unknown>>({
-  id: 'logLifecycle.validationIssueDeleteFile', menuId: 'log-models', permission: 'console:access', requiresScope: false,
-  concurrency: 'none', inputKeys: keys(['issueId', 'attachmentId', 'reason']), invalidates: issueReads,
-});
-actions.validationIssueAttachFiles = validationIssueAttachFiles;
-actions.validationIssueDeleteFile = validationIssueDeleteFile;
+export const validationIssueAttachFiles = actionNamed('validationIssueAttachFiles');
+export const validationIssueDeleteFile = actionNamed('validationIssueDeleteFile');
 const projectMaterials = defineEndpoint<{ projectId: string }, ProjectMaterials | null>({
   id: 'logLifecycle.projectMaterials', menuId: 'log-models', permission: 'platform:view',
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { projectId: true },
@@ -134,11 +134,6 @@ actions.projectMaterialAttach = defineAction<Params, Record<string, unknown>>({
 actions.projectMaterialDelete = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.projectMaterialDelete', menuId: 'log-models', permission: 'console:access',
   requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentId', 'reason']), invalidates: [projectMaterials, roundWorkspaceEndpoint, endpointNamed('models')],
-});
-/** The state change: `version` concurrency on the issue's `stateVersion` (last transition seq, "0" before the first). */
-actions.validationIssueChangeState = defineAction<Params, Record<string, unknown>>({
-  id: 'logLifecycle.validationIssueChangeState', menuId: 'log-models', permission: ISSUE_TRIAGE, requiresScope: false,
-  inputKeys: keys(['issueId', 'toState', 'reason', 'assigneeActorId', 'basisCommentId', 'occurrenceId', 'duplicateOfIssueId']), concurrency: 'version', invalidates: issueReads,
 });
 export const VF_BINDING_KEYS = ['verdictRevision', 'snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const;
 const vfInputs = {

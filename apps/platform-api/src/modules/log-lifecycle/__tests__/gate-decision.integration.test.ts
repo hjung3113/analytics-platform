@@ -654,7 +654,7 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
         const response = await app.inject({ method: 'POST', url: '/api/v1/menu-action',
           headers: { ...cookieHeader(who.cookie), 'x-csrf-token': who.csrf },
           payload: { action: 'logLifecycle.roundDiscussionComment', context: {}, input, idempotencyKey: key } });
-        expect([200, 404], response.body).toContain(response.statusCode);
+        expect(response.statusCode, response.body).toBe(200);
         return response.json<Answer & { replayed?: boolean }>();
       };
       const cleanComments = async () => {
@@ -692,14 +692,14 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
         const corrected = await comment(correction, contributor, correctionKey);
         expect(corrected.outcome).toBe('ok');
         expect(await comment(correction, contributor, correctionKey)).toMatchObject({ outcome: 'ok', replayed: true, data: corrected.data });
-        expect(await comment({ roundId: round.roundId, body: 'Hidden A' }, denied)).toMatchObject({ code: 'not_found.record' });
+        expect(await comment({ roundId: round.roundId, body: 'Hidden A' }, denied)).toMatchObject({ outcome: 'not_found', data: null, replayed: false });
         const otherRule = await sql(`insert into knowledge.object_access_rule
           (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
           values ($1,'software',$2,'actor',$3,'allow',$4) returning rule_id`, [WORKSPACE_ID, round.softwareId, denied.id, admin.id]);
         ruleIds.push(otherRule.rows[0].rule_id as string);
         expect((await comment(correction, denied)).outcome).toBe('forbidden');
         await sql('delete from knowledge.object_access_rule where rule_id = any($1)', [ruleIds]);
-        expect(await comment(input, contributor, key)).toMatchObject({ code: 'not_found.record' });
+        expect(await comment(input, contributor, key)).toMatchObject({ outcome: 'not_found', data: null, replayed: false });
         expect((await sql('select id from log_lifecycle.round_comment where round_id = $1', [round.roundId])).rows).toHaveLength(3);
         const audits = (await sql("select detail from core.audit_log where subject_id = $1 and event_type = 'lifecycle.round.commented'", [round.roundId])).rows;
         expect(audits.map(row => row.detail.commentId).sort()).toEqual([original.data.id, added.data.id, corrected.data.id].sort());
