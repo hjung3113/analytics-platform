@@ -313,4 +313,50 @@ describe('useActorLabels', () => {
     await flush();
     expect(label(meId)).toBe('나');
   });
+
+  it('keeps an overlapping standalone lookup pending until the latest request settles, including when returning to an earlier id set', async () => {
+    const first = deferred<readonly GroupMember[]>();
+    const second = deferred<readonly GroupMember[]>();
+    const third = deferred<readonly GroupMember[]>();
+    const signals: AbortSignal[] = [];
+    const lookupPeople = vi.fn((_ids: readonly string[], signal?: AbortSignal) => {
+      if (signal) signals.push(signal);
+      if (lookupPeople.mock.calls.length === 1) return first.promise;
+      if (lookupPeople.mock.calls.length === 2) return second.promise;
+      return third.promise;
+    });
+    const session = testSession([], { user: { id: 'me' } });
+    const adapter = testAdapter({ lookupPeople, session: () => session });
+    const ui = (ids: readonly string[]) => (
+      <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Labels ids={ids} /></PlatformProvider></I18nProvider>
+    );
+
+    const view = render(ui(['target', 'missing']));
+    first.resolve([person('target', '김개발')]);
+    await flush();
+    expect(label('target')).toBe('김개발');
+    expect(label('missing')).toBe('이름 확인 불가');
+
+    view.rerender(ui(['target', 'missing', 'new']));
+    expect(lookupPeople).toHaveBeenCalledTimes(2);
+    expect(label('target')).toBe('김개발');
+    expect(label('missing')).toBe('…');
+    expect(label('new')).toBe('…');
+
+    view.rerender(ui(['target', 'missing']));
+    expect(signals[1]?.aborted).toBe(true);
+    expect(lookupPeople).toHaveBeenCalledTimes(3);
+    expect(label('target')).toBe('김개발');
+    expect(label('missing')).toBe('…');
+
+    third.resolve([person('target', '김개발')]);
+    await flush();
+    expect(label('target')).toBe('김개발');
+    expect(label('missing')).toBe('이름 확인 불가');
+
+    view.rerender(ui(['missing', 'target']));
+    await flush();
+    expect(lookupPeople).toHaveBeenCalledTimes(3);
+    expect(label('missing')).toBe('이름 확인 불가');
+  });
 });

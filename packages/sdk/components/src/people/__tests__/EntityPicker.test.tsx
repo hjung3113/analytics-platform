@@ -7,6 +7,7 @@ import { EntityPicker, type EntityOption, type EntityPickerProps } from '../../i
 
 const release = { id: 'opaque-release', label: '제어 SW', detail: 'v3.2' };
 const uuid = 'abcdef12-3456-4000-8000-000000000002';
+const otherUuid = '11111111-2222-4333-8444-555555555555';
 
 function mount(props: Partial<EntityPickerProps> = {}) {
   function Harness() {
@@ -131,6 +132,18 @@ it.each([
   [{ id: 'OPAQUE-42', label: 'SW [OPAQUE-42]' }, 'SW [OPAQUE-42]', 'SW [OPAQUE-42]'],
   [{ id: uuid, label: `설비기술팀 (${uuid})` }, `설비기술팀 (${uuid})`, `설비기술팀 (${uuid})`],
 ] as const)('preserves the supplied name and detail verbatim after trimming (%j)', (entity, line, name) => {
+  mount({ value: entity, initialOptions: [entity] });
+  fireEvent.click(field());
+  expect(screen.getByRole('option', { name: line }).textContent).toBe(line);
+  expect(field()).toHaveAccessibleDescription(line);
+  expect(screen.getByRole('button', { name: `${name} 선택 해제` })).toBeVisible();
+});
+
+it.each([
+  [{ id: 'release-1', label: otherUuid, detail: 'v3.2' }, `${otherUuid} (v3.2)`, otherUuid],
+  [{ id: 'release-2', label: '제어 SW', detail: otherUuid }, `제어 SW (${otherUuid})`, '제어 SW'],
+  [{ id: 'release-3', label: ` ${otherUuid} `, detail: ` ${uuid} ` }, `${otherUuid} (${uuid})`, otherUuid],
+] as const)('keeps supplied UUID-shaped label and detail when distinct from the option id (%j)', (entity, line, name) => {
   mount({ value: entity, initialOptions: [entity] });
   fireEvent.click(field());
   expect(screen.getByRole('option', { name: line }).textContent).toBe(line);

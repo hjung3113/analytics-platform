@@ -375,4 +375,67 @@ describe('useTaskRequestsQueue tab counts (#706)', () => {
     expect(badgeFor(result.current.tabs, 'approved')).toBe(0);
     expect(badgeFor(result.current.tabs, 'rejected')).toBe(0);
   });
+
+  it('keeps settled team names and conversion candidates through a failed background refetch on the same key while gating person labels', async () => {
+    const assignedTeamId = '50000000-0000-0000-0000-000000000001';
+    const candidateTeamId = '50000000-0000-0000-0000-000000000002';
+    const firstRequest: TaskRequestDto = {
+      ...taskRequest,
+      assigned_reviewer_team_id: assignedTeamId,
+    };
+    const secondRequest: TaskRequestDto = {
+      ...taskRequest,
+      id: '10000000-0000-0000-0000-000000000002',
+      display_id: 'REQ-43',
+      assigned_reviewer_team_id: candidateTeamId,
+    };
+    fetchTaskRequestsMock.mockResolvedValue({ items: [firstRequest, secondRequest] });
+    resolveActorsMock.mockResolvedValueOnce({
+      actors: [
+        {
+          id: taskRequest.requester_actor_id,
+          display_name: '김요청',
+          email: 'kim@example.com',
+        },
+      ],
+      teams: [
+        { id: assignedTeamId, name: '담당팀' },
+        { id: candidateTeamId, name: '후보팀' },
+      ],
+    });
+
+    const { result, queryClient } = renderQueue();
+    await waitFor(() =>
+      expect(result.current.names.teamsById).toEqual({
+        [assignedTeamId]: { name: '담당팀' },
+        [candidateTeamId]: { name: '후보팀' },
+      }),
+    );
+    expect(result.current.names.actorsById[taskRequest.requester_actor_id]?.display_name).toBe(
+      '김요청',
+    );
+
+    const activeResolveQuery = () =>
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: ['actors-resolve'] })
+        .find((query) => query.state.data !== undefined);
+    const initialQuery = activeResolveQuery();
+    if (!initialQuery) throw new Error('Expected active actors-resolve query');
+    const sameKey = initialQuery.queryKey;
+
+    resolveActorsMock.mockRejectedValueOnce(new Error('500 internal error'));
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: sameKey, exact: true });
+    });
+
+    await waitFor(() => expect(activeResolveQuery()?.state.status).toBe('error'));
+    expect(activeResolveQuery()?.queryKey).toEqual(sameKey);
+    expect(resolveActorsMock).toHaveBeenCalledTimes(2);
+    expect(result.current.names.actorsById).toEqual({});
+    expect(result.current.names.teamsById).toEqual({
+      [assignedTeamId]: { name: '담당팀' },
+      [candidateTeamId]: { name: '후보팀' },
+    });
+  });
 });

@@ -179,7 +179,16 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const groupNames = useMemo(() => new Map(groups.entries.map(entry => [entry.group.id, entry.group.name] as const)), [groups.entries]);
 
   const { modified, unsaved, unapplied } = views.state;
-  const ownerName = (id: string) => (id === userId ? host.user.name : memberNames.get(id) ?? actorLabel(id));
+  const ownerName = useCallback(
+    (id: string) => (id === userId ? host.user.name : memberNames.get(id) ?? actorLabel(id)),
+    [userId, host.user.name, memberNames, actorLabel],
+  );
+  const ownerNameRef = useRef(ownerName);
+  const ownerNameListeners = useRef<Set<() => void> | null>(null);
+  useLayoutEffect(() => {
+    ownerNameRef.current = ownerName;
+    ownerNameListeners.current?.forEach(listener => listener());
+  }, [ownerName]);
   const readPending = async (id: string) => {
     const item = await store.get(id);
     if (!item || item.denied || !item.capabilities.canView || item.view.id !== id || item.view.kind !== 'menu-view'
@@ -206,12 +215,20 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       const copy = request?.approvedCopy;
       const previous = copy?.id === id && copy.approval === 'approved' ? prepareSavedViewPreview(copy, support, host) : null;
       const scope = host.session.scopes.find(option => option.id === host.scope.scopeId)?.label ?? host.scope.scopeId ?? t('scopeNone');
+      const requesterId = item.view.ownerId;
       openReview({ proposal: canApprove
         ? { view: item.view, href: proposal.href }
         : { view: item.view, reason: pickFailureText(proposal.reason) },
         ...(copy && previous && 'href' in previous ? { approved: { view: copy, href: previous.href } } : {}),
         ...(request && { request }),
-        requester: ownerName(item.view.ownerId),
+        requester: {
+          get: () => ownerNameRef.current(requesterId),
+          subscribe: listener => {
+            const listeners = (ownerNameListeners.current ??= new Set());
+            listeners.add(listener);
+            return () => { listeners.delete(listener); };
+          },
+        },
         frame: { scope, canDecide: !ownRequest, canApprove, canWithdraw: ownRequest, onAction: async (action, reason) => {
           if (!current()) return unavailable;
           let result: Result<unknown>;

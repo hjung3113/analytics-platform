@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
+import { groupId, spaceId, type GroupMember, type PlatformAdapter, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
 import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
@@ -892,7 +892,7 @@ describe('the selection survives folding the query bar (C5)', () => {
 describe('approval review', () => {
   const frame = () => screen.queryByRole('region', { name: '승인 검토' });
 
-  function setup({ requester = 'u9', schema = 1 } = {}) {
+  function setup({ requester = 'u9', schema = 1, lookupPeople }: { requester?: string; schema?: number; lookupPeople?: PlatformAdapter['lookupPeople'] } = {}) {
     const user = userEvent.setup();
     if (L1.kind !== 'menu-view') throw new Error('Expected menu view fixture');
     const approved = { ...L1, id: 'request', ownerId: requester, approval: 'approved' as const };
@@ -905,7 +905,11 @@ describe('approval review', () => {
       menus: [menu('home', '/', { component: Conditions }), menu('live', '/live', { requiresScope: false })] });
     let currentSession = session;
     let notify = () => {};
-    const adapter = testAdapter({ session: () => currentSession, subscribe: listener => { notify = listener; return () => {}; } });
+    const adapter = testAdapter({
+      session: () => currentSession,
+      subscribe: listener => { notify = listener; return () => {}; },
+      ...(lookupPeople ? { lookupPeople } : {}),
+    });
     mount(store, `/?scopeId=MEM&${period}&roomNames=PHOTO`, <AppShell><Conditions /><GlobalContextBar /></AppShell>, reviewRegistry, adapter);
     const replaceSession = () => {
       currentSession = currentSession === session ? testSession(['platform:view'], { user: { id: 'u2' } }) : session;
@@ -1065,6 +1069,34 @@ describe('approval review', () => {
     expect(decide).toHaveBeenCalledWith(waiting.id, 'approve', undefined, { expectedVersion: waiting.version });
     expect(store.rows.get(waiting.id)).toEqual(newer);
   });
+
+  it.each(['resolved', 'rejected'] as const)(
+    'updates the open review requester from «…» when the existing lookup %s without starting another read',
+    async outcome => {
+      let resolveLookup!: (members: readonly GroupMember[]) => void;
+      let rejectLookup!: (reason: Error) => void;
+      const pending = new Promise<readonly GroupMember[]>((resolve, reject) => {
+        resolveLookup = resolve;
+        rejectLookup = reject;
+      });
+      const lookupPeople = vi.fn(() => pending);
+      const { open } = setup({ requester: 'u9', lookupPeople });
+
+      await open();
+      const panel = screen.getByRole('complementary', { name: '승인 검토' });
+      expect(within(panel).getByText('…')).toBeVisible();
+      expect(lookupPeople).toHaveBeenCalledTimes(1);
+
+      if (outcome === 'resolved') resolveLookup([{ userId: 'u9', displayName: '김신청', affiliation: '' }]);
+      else rejectLookup(new Error('403 forbidden'));
+
+      const expected = outcome === 'resolved' ? '김신청' : '이름 확인 불가';
+      await waitFor(() => expect(within(panel).getByText(expected)).toBeVisible());
+      expect(within(panel).queryByText('…')).toBeNull();
+      expect(frame()).toBeInTheDocument();
+      expect(lookupPeople).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe('approval detail comes from the store (C6)', () => {

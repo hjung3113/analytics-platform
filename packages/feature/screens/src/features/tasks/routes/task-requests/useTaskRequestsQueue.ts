@@ -347,7 +347,7 @@ export function useTaskRequestsQueue({
       };
     }
     const teamsById = Object.fromEntries(
-      (actorsQuery.isError ? [] : (actorsQuery.data?.teams ?? [])).map((team) => [
+      (actorsQuery.data?.teams ?? []).map((team) => [
         team.id,
         { name: team.name },
       ]),

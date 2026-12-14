@@ -11,6 +11,7 @@ const NO_IDS = '[]';
 
 type PeopleState = { names: ReadonlyMap<string, string>; settled: ReadonlySet<string> };
 type Answer = PeopleState & { adapter: PlatformAdapter; revision: number; userId: string };
+type StandaloneAnswer = Answer & { token: number };
 /** Adds (a list) or withdraws (`null`) one caller's ids in the nearest scope. */
 type Declare = (owner: string, ids: readonly string[] | null) => void;
 
@@ -26,19 +27,25 @@ const idSetKey = (ids: Iterable<string>) => JSON.stringify([...new Set(ids)].sor
 function useNamesOf(key: string): PeopleState {
   const { adapter, revision, user } = usePlatform();
   const userId = user.id;
-  const [answer, setAnswer] = useState<Answer>();
+  const [request, setRequest] = useState(() => ({ adapter, revision, userId, key, token: 1 }));
+  let current = request;
+  if (request.adapter !== adapter || request.revision !== revision || request.userId !== userId || request.key !== key) {
+    current = { adapter, revision, userId, key, token: request.token + 1 };
+    setRequest(current);
+  }
+  const { token } = current;
+  const [answer, setAnswer] = useState<StandaloneAnswer>();
   useEffect(() => {
     const wanted = JSON.parse(key) as string[];
     if (wanted.length === 0) return;
     const controller = new AbortController();
     void lookupPeopleNames(adapter, wanted, controller.signal).then(names => {
-      if (!controller.signal.aborted) setAnswer({ adapter, revision, userId, names, settled: new Set(wanted) });
+      if (!controller.signal.aborted) setAnswer({ adapter, revision, userId, token, names, settled: new Set(wanted) });
     });
     return () => controller.abort();
-  }, [adapter, revision, userId, key]);
-  return answer?.adapter === adapter && answer.revision === revision && answer.userId === userId
-    ? { names: answer.names, settled: answer.settled }
-    : EMPTY_STATE;
+  }, [adapter, revision, userId, key, token]);
+  if (answer?.adapter !== adapter || answer.revision !== revision || answer.userId !== userId) return EMPTY_STATE;
+  return { names: answer.names, settled: answer.token === token ? answer.settled : NO_SETTLED };
 }
 
 function usePeopleState(ids: readonly string[]): PeopleState {

@@ -29,7 +29,7 @@ export function PersonPicker({ value, onChange, search, initialOptions, ...props
   const message = useMessages(COMPONENTS_MESSAGES);
   const searchEntities = useCallback(async (query: string, signal: AbortSignal) =>
     (await search(query, signal)).map(asEntity), [search]);
-  return <NamedEntityPicker {...props} value={value ? asEntity(value) : null}
+  return <NamedEntityPicker {...props} kind="person" value={value ? asEntity(value) : null}
     onChange={entity => onChange(entity?.person ?? null)} search={searchEntities}
     initialOptions={initialOptions?.map(asEntity)} placeholder={message('personPickerPlaceholder')} />;
 }
