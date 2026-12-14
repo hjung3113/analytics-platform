@@ -75,6 +75,10 @@ export type WorkspaceSpec = {
     panels?: Readonly<Record<string, { dock?: Edge; autoHide?: true; popout?: true }>>;
     corners?: ShellIntent['align'];
     persistMaximize?: true;
+    /**
+     * Hidden panels restore their saved slot by default; `'slot'` additionally restores saved slots for
+     * edge (`pinOpen`), floating (`dock`), popout (`popin`), and flattened stage departures.
+     */
     returnTo?: 'slot';
   };
   rowMinimum?: (node: import('../../dock/engine/tree').FreeNode) => number;

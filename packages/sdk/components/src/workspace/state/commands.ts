@@ -4,7 +4,7 @@ import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type L
 import { normalizeWorkspace, presetOf, presetRoot } from './read';
 import { allocateStackRows, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
 import { intentOf, layoutPanelOrder, singleGroup } from './stage';
-import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
+import { matchesPlacement, projectDeparturesToStack, restoreHiddenPlacement, restorePlacement, sameStructure } from './placement';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceState } from './types';
 
 const half: Share = { ofTarget: FULL / 2 };
@@ -89,10 +89,10 @@ function show(state: WorkspaceState, id: string, ctx: Ctx, { pin }: { pin: boole
   const edge = intent.edge;
   const declaration = ctx.spec.sharedRows?.find(({ panels }) => panels.includes(id));
   const next = setIntent(state, id, edge ? { place: { at: 'free' }, edge, ...(intent.slot ? { slot: intent.slot } : {}) } : undefined);
-  const returningHiddenRow = !pin && intent.place.at === 'hidden' && declaration;
-  if ((ctx.spec.features?.returnTo === 'slot' || returningHiddenRow) && intent.slot) {
-    const restored = restorePlacement(next.layout, { panelId: id, slot: intent.slot });
-    if (restored) return { ...next, layout: restored.layout };
+  const returningHidden = !pin && intent.place.at === 'hidden';
+  if ((ctx.spec.features?.returnTo === 'slot' || returningHidden) && intent.slot) {
+    const restored = restoreHiddenPlacement(next, id, intent.slot, { hidden: returningHidden });
+    if (restored) return restored;
   }
   const below = ctx.spec.below?.includes(id);
   const preset = below && state.layout.mode === 'fit'

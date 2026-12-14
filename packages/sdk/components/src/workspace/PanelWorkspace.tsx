@@ -170,8 +170,9 @@ export type PanelWorkspaceProps = {
    * changes for an existing panel: a hidden panel stays hidden, another panel's maximize is kept (it is a no-op, not queued)
    * and focus stays where it is by default. A panel added with the reveal request becomes active, ending maximize if it joins a different group.
    * An explicit user action can opt into `restoreHidden` to show a hidden panel, ending another panel's maximize so the restored
-   * panel is visible. Use `exitMaximize` to end another panel's maximize for an already placed target. A restored panel
-   * uses its declared placement when it has no preset sibling to rejoin. Collapsed and
+   * panel is visible. Use `exitMaximize` to end another panel's maximize for an already placed target. A restored hidden panel
+   * returns to the place it was hidden from (regardless of reopen order or whether its whole group was hidden), falling back to
+   * its default placement only when that place is gone. Collapsed and
    * floating panels keep their placement. Pass `focus: true` for an explicit open action to focus the tab and scroll its row into view.
    * A newer request, a cleared request (`null`), a Scope change or user input cancels pending focus.
    * An unknown `panelId` and a repeated `seq` do not activate a panel. A request present on mount is not applied.
@@ -688,7 +689,6 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     current: state.preset,
     hidden: hiddenIds.filter(id => edgesNarrow || (!edgeOf(id) && !isFloating(id))).map(id => [id, titleOf(id), badgeOf(id)?.description ?? null, badgeOf(id)?.tone === 'warning', null]),
   });
-  const hostedRef = useRef(false);
   const commands = useMemo<readonly WorkspaceCommand[]>(() => {
     const parsed = JSON.parse(shape) as { narrow: boolean; temporary: boolean; stack: boolean; presets: [string, string][]; current: string; hidden: [string, string, string | null, boolean, string | null][] };
     const presetReason = parsed.temporary ? 'workspaceTemporaryLayout' : 'workspaceCompactPresetOff';
@@ -704,17 +704,16 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
       })),
       ...parsed.hidden.map(([id, text, description, warning, chip]): WorkspaceCommand => ({
         id: `${SHOW_PREFIX}${id}`, label: m('workspaceShowPanel', { title: text }), kind: 'action', description: description ?? undefined, warning: warning || undefined, chip: chip ?? undefined,
-        // Standalone toolbar runs `onShown` (`focusReveal`) after close, so drop saved scroll; a command host does not (follow-up C7), so restore it.
-        run: () => { revealPanel(id, { show: true, exitMaximize: true, clearSavedScroll: !hostedRef.current }); },
+        run: () => { revealPanel(id, { show: true, exitMaximize: true, clearSavedScroll: true }); },
+        afterClose: () => { focusReveal(id); },
       })),
       {
         id: RESET_ID, label: m('workspaceResetLayout'), kind: 'action',
         run: () => { dispatch({ type: 'reset' }); },
       },
     ];
-  }, [shape, dispatch, revealPanel, setMode, m]);
+  }, [shape, dispatch, revealPanel, focusReveal, setMode, m]);
   const hosted = useRegisterWorkspaceCommands(commands, depth);
-  useLayoutEffect(() => { hostedRef.current = hosted; });
 
   useWorkspacePreference({
     keys, storageTarget, session, stored, edit, declaredIds: seenPanels.ids,

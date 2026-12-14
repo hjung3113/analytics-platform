@@ -1,8 +1,10 @@
-import { flattenOf, insert, type Slot } from '../../dock/engine/edit';
+import { flattenOf, insert, removePanels, type Slot } from '../../dock/engine/edit';
 import { locate, locatePanel, nodeAt, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
 import type { DepartureRecord, WorkspaceState } from './types';
 
 export const departureLimit = 16;
+/** Maximum `restorePlacement` attempts when searching for a reopen order across multiple hidden panels. */
+export const HIDDEN_RESTORE_BUDGET = 2000;
 
 export function sameStructure(left: FreeNode, right: FreeNode, { ignoreTabOrder = false } = {}): boolean {
   if (left === right) return true;
@@ -99,6 +101,174 @@ export function restorePlacement(layout: Layout, record: DepartureRecord, target
   const id = record.panelId;
   const next = insert(layout, { type: 'group', panels: [id], active: id }, { ...target, ...options }, { ofTarget: 0 });
   return next.layout === layout ? undefined : next;
+}
+
+function isReadableNode(node: unknown): node is FreeNode {
+  if (!node || typeof node !== 'object') return false;
+  const record = node as Record<string, unknown>;
+  if (record.type === 'group') {
+    return Array.isArray(record.panels) && record.panels.length > 0 && record.panels.every(id => typeof id === 'string');
+  }
+  if (record.type === 'branch') {
+    return (record.dir === 'row' || record.dir === 'column')
+      && Array.isArray(record.children) && record.children.length >= 2
+      && Array.isArray(record.sizes) && record.sizes.length === record.children.length
+      && record.children.every(isReadableNode);
+  }
+  return false;
+}
+
+function isReadableSlot(slot: unknown): slot is Slot {
+  if (!slot || typeof slot !== 'object') return false;
+  const candidate = slot as Record<string, unknown>;
+  if (!Array.isArray(candidate.panels) || !candidate.panels.length || !candidate.panels.every(id => typeof id === 'string')) return false;
+  if (!Array.isArray(candidate.path) || !candidate.path.every(index => Number.isInteger(index) && index >= 0)) return false;
+  if (candidate.remaining !== undefined && !isReadableNode(candidate.remaining)) return false;
+  if (candidate.rowsAfter !== undefined && (!Array.isArray(candidate.rowsAfter) || !candidate.rowsAfter.every(isReadableNode))) return false;
+  if ('tab' in candidate && candidate.tab !== undefined) {
+    const tab = candidate.tab as Record<string, unknown>;
+    return typeof tab === 'object' && tab !== null
+      && Array.isArray(tab.group) && tab.group.every(id => typeof id === 'string')
+      && Number.isInteger(tab.at) && (tab.at as number) >= 0;
+  }
+  if (!candidate.share || typeof candidate.share !== 'object') return false;
+  if ('branch' in candidate && !isReadableNode(candidate.branch)) return false;
+  if ('collapsed' in candidate && candidate.collapsed !== undefined && !isReadableNode(candidate.collapsed)) return false;
+  return true;
+}
+
+function collectNodePanels(node: FreeNode | undefined, out: Set<string>): void {
+  if (!node) return;
+  if (node.type === 'group') {
+    for (const panelId of node.panels) out.add(panelId);
+    return;
+  }
+  for (const child of node.children) collectNodePanels(child, out);
+}
+
+function slotMentions(slot: Slot): Set<string> {
+  const out = new Set<string>();
+  collectNodePanels(slot.remaining, out);
+  if ('branch' in slot) {
+    collectNodePanels(slot.branch, out);
+    collectNodePanels(slot.collapsed, out);
+  }
+  if (slot.rowsAfter) {
+    for (const row of slot.rowsAfter) collectNodePanels(row, out);
+  }
+  if ('tab' in slot) {
+    for (const panelId of slot.tab.group) out.add(panelId);
+  }
+  for (const panelId of slot.panels) out.delete(panelId);
+  return out;
+}
+
+function slotInPlace(layout: Layout, slot: Slot): boolean {
+  if (slot.rowsAfter) return matchingRows(layout, slot.rowsAfter);
+  if (!slot.remaining) return false;
+  const root = layout.mode === 'fit' ? layout.root : layout.rows[slot.row ?? 0]?.node;
+  const node = root && nodeAt(root, slot.path);
+  return Boolean(node && sameStructure(node, slot.remaining));
+}
+
+function comparePanelIds(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function rankPending(layout: Layout, pending: ReadonlyMap<string, Slot>, left: readonly string[]): string[] {
+  const ids = [...left].sort(comparePanelIds);
+  const mentions = new Map(ids.map(panelId => [panelId, slotMentions(pending.get(panelId)!)]));
+  const inPlace = new Map(ids.map(panelId => [panelId, slotInPlace(layout, pending.get(panelId)!)]));
+  const dependents = new Map(ids.map(panelId => [
+    panelId,
+    ids.reduce((count, other) =>
+      count + Number(other !== panelId && mentions.get(other)!.has(panelId) && !mentions.get(panelId)!.has(other)), 0),
+  ]));
+  return ids.sort((a, b) =>
+    Number(inPlace.get(b)!) - Number(inPlace.get(a)!)
+    || dependents.get(b)! - dependents.get(a)!
+    || mentions.get(a)!.size - mentions.get(b)!.size
+    || comparePanelIds(a, b));
+}
+
+/**
+ * Restores a panel from its saved slot. For hidden panels (`hidden: true`), virtually restores all hidden panels with
+ * readable slots in a deterministic order independent of `state.panels` key order, re-hides the non-target panels
+ * (last restored first) with refreshed slots, and falls back to a surviving tab-group member when the target slot
+ * cannot be replayed directly. Non-hidden returns (`edge`/`float`/`popout` under `returnTo: 'slot'`) replay the single slot.
+ */
+export function restoreHiddenPlacement(
+  state: WorkspaceState,
+  id: string,
+  slot: Slot,
+  { hidden }: { hidden: boolean },
+): WorkspaceState | undefined {
+  if (!isReadableSlot(slot)) return undefined;
+  if (!hidden) {
+    const restored = restorePlacement(state.layout, { panelId: id, slot });
+    return restored ? { ...state, layout: restored.layout } : undefined;
+  }
+
+  const pending = new Map<string, Slot>([[id, slot]]);
+  for (const [panelId, intent] of Object.entries(state.panels ?? {})) {
+    if (panelId === id || intent.place.at !== 'hidden' || !isReadableSlot(intent.slot)) continue;
+    if (locatePanel(state.layout, panelId)) continue;
+    pending.set(panelId, intent.slot);
+  }
+
+  let budget = HIDDEN_RESTORE_BUDGET;
+  let best: { layout: Layout; used: string[] } | undefined;
+  const solve = (current: Layout, left: readonly string[], used: readonly string[]): { layout: Layout; used: string[] } | undefined => {
+    if (used.includes(id) && (!best || used.length > best.used.length)) {
+      best = { layout: current, used: [...used] };
+    }
+    if (!left.length) return { layout: current, used: [...used] };
+    for (const panelId of rankPending(current, pending, left)) {
+      if (budget <= 0) return undefined;
+      budget--;
+      const restored = restorePlacement(current, { panelId, slot: pending.get(panelId)! });
+      if (!restored) continue;
+      const done = solve(restored.layout, left.filter(candidate => candidate !== panelId), [...used, panelId]);
+      if (done) return done;
+    }
+    return undefined;
+  };
+
+  const solved = solve(state.layout, [...pending.keys()], []) ?? best;
+  if (solved) {
+    const others = solved.used.filter(panelId => panelId !== id).reverse();
+    if (!others.length) return { ...state, layout: solved.layout };
+    let layout = solved.layout;
+    const panels = new Map(Object.entries(state.panels ?? {}));
+    for (const panelId of others) {
+      const removed = removePanels(layout, new Set([panelId]));
+      if (!removed.layout) return undefined;
+      layout = removed.layout;
+      const refreshed = removed.slots.find(candidate => candidate.panels.includes(panelId));
+      const existing = panels.get(panelId);
+      if (existing && refreshed) panels.set(panelId, { ...existing, slot: refreshed });
+    }
+    const { panels: _previous, ...base } = state;
+    return panels.size ? { ...base, layout, panels: Object.fromEntries(panels) } : { ...base, layout };
+  }
+
+  if ('tab' in slot) {
+    const peer = slot.tab.group.find(member => member !== id && locatePanel(state.layout, member) !== undefined);
+    if (peer !== undefined) {
+      const match = locatePanel(state.layout, peer)!;
+      const present = new Set(match.group.panels);
+      const tabIndex = slot.tab.group.slice(0, slot.tab.at).reduce((count, member) => count + Number(present.has(member)), 0);
+      const placed = insert(
+        state.layout,
+        { type: 'group', panels: [id], active: id },
+        { panelId: peer, position: 'center' },
+        { ofTarget: 0 },
+        { tabIndex },
+      );
+      if (placed.layout !== state.layout) return { ...state, layout: placed.layout };
+    }
+  }
+  return undefined;
 }
 
 /** Apply matches made on the same tree, working from rightmost descendants toward their ancestors. */

@@ -316,7 +316,8 @@ it.each([
   const restored = applyCommand(stored, back, context);
   expect(restored.layout).toEqual(start.layout);
   expect(readWorkspace(preferences(restored), declared, context)).toEqual(restored);
-  expect(applyCommand(absent, back, ctx).layout).not.toEqual(start.layout);
+  if (away.type === 'hide') expect(applyCommand(absent, back, ctx).layout).toEqual(start.layout);
+  else expect(applyCommand(absent, back, ctx).layout).not.toEqual(start.layout);
 });
 
 it('assigns opposing corners to declared strips and clamps oversize shell parts', () => {

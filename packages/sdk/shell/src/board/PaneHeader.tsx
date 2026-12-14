@@ -340,7 +340,7 @@ export function PaneHeader(props: PaneHeaderProps) {
         </>}
         {workspaceCommands.length > 0 && <>
           {hasContentMenu && <DockMenuSeparator />}
-          <WorkspaceCommandItems commands={workspaceCommands} label={text.screenLayout} id={id} />
+          <WorkspaceCommandItems commands={workspaceCommands} label={text.screenLayout} id={id} afterMenuClose={afterMenuClose} />
         </>}
         {dock && props.dockMenu && <>
           {(hasContentMenu || workspaceCommands.length > 0) && <DockMenuSeparator />}
@@ -429,7 +429,9 @@ export function PaneHeader(props: PaneHeaderProps) {
 }
 
 /** The workspace commands of this pane (ADR-0067 decision 3): radio groups in the dropdown, pressed-state buttons in a merged chart `⋯`. */
-function WorkspaceCommandItems({ commands, label, id }: { commands: readonly WorkspaceCommand[]; label: string; id: string }) {
+function WorkspaceCommandItems({ commands, label, id, afterMenuClose }: {
+  commands: readonly WorkspaceCommand[]; label: string; id: string; afterMenuClose: RefObject<(() => void) | null>;
+}) {
   const inline = useDockMenuInline();
   // Independent radio groups (the presets, the workspace's height mode), each with its own checked item.
   const radioGroups = radioGroupsOf(commands);
@@ -459,6 +461,9 @@ function WorkspaceCommandItems({ commands, label, id }: { commands: readonly Wor
         {offReason && <p id={describedBy} className="px-2 py-1.5 text-xs text-text-secondary">{offReason}</p>}
       </Fragment>;
     })}
-    {otherCommands.map(command => <DockMenuItem key={command.id} disabled={command.disabled} onSelect={() => command.run()}>{command.description ? <span className="grid">{command.label}<span className="text-tiny text-text-muted">{command.description}</span></span> : command.label}</DockMenuItem>)}
+    {otherCommands.map(command => <DockMenuItem key={command.id} disabled={command.disabled} onSelect={() => {
+      if (command.afterClose) afterMenuClose.current = command.afterClose;
+      command.run();
+    }}>{command.description ? <span className="grid">{command.label}<span className="text-tiny text-text-muted">{command.description}</span></span> : command.label}</DockMenuItem>)}
   </>;
 }
