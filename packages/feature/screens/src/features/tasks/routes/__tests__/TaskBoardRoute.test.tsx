@@ -185,7 +185,11 @@ vi.mock('../../../../ui/index', async () => {
     },
   };
 });
-const readActors = vi.hoisted(() => vi.fn<() => { actors: never[]; error?: Error }>(() => ({ actors: [] })));
+const readActors = vi.hoisted(() => vi.fn<() => {
+  actors: { id: string; display_name: string }[];
+  error?: Error;
+  isPending?: boolean;
+}>(() => ({ actors: [] })));
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
   useWorkspaceActors: readActors,
 }));
@@ -976,6 +980,42 @@ describe('TaskBoardRoute', () => {
   });
 });
 
+
+it.each([
+  ['known', '합성 담당자'],
+  ['missing', '이름 확인 불가'],
+] as const)('describes the pending assignee once, then the %s lookup result', async (result, label) => {
+  const actorId = '00000000-0000-4000-8000-000000000051';
+  api.listTasks.mockImplementation(boardList([{ ...task, assignee_actor_id: actorId }, {
+    ...task, id: 'unassigned', display_id: 'TASK-UNASSIGNED', assignee_actor_id: null,
+  }, {
+    ...task, id: 'team-assigned', display_id: 'TASK-TEAM', assignee_team_id: '00000000-0000-4000-8000-000000000052',
+  }]));
+  readActors.mockReturnValue({ actors: [], isPending: true });
+  try {
+    const view = renderBoard();
+    const card = await screen.findByRole('button', { name: `${task.display_id}: ${task.title}` });
+    expect(within(card).getByText('…')).toBeInTheDocument();
+    expect(card).toHaveAccessibleDescription(/…/);
+    expect(card).not.toHaveAccessibleDescription(/이름 확인 불가/);
+    expect(within(card).queryByRole('img', { name: '이름 확인 불가' })).not.toBeInTheDocument();
+    readActors.mockReturnValue({
+      actors: result === 'known' ? [{ id: actorId, display_name: label }] : [],
+    });
+    view.rerender(<QueryClientProvider client={view.client}><TaskBoardRoute /></QueryClientProvider>);
+    expect(card).toHaveAccessibleDescription(new RegExp(label));
+    const descriptionIds = card.getAttribute('aria-describedby')?.split(' ') ?? [];
+    const description = descriptionIds.map(id => document.getElementById(id)?.textContent).join(' ');
+    expect(description.split(label)).toHaveLength(2);
+    expect(within(card).queryByRole('img', { name: '이름 확인 불가' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: /^TASK-UNASSIGNED:/ })).getByText('담당자 없음')).toBeInTheDocument();
+    const team = screen.getByRole('button', { name: /^TASK-TEAM:/ });
+    expect(team).toHaveTextContent(/팀 ·/);
+    expect(team).not.toHaveAccessibleDescription(/이름 확인 불가|…|합성 담당자/);
+  } finally {
+    readActors.mockReturnValue({ actors: [] });
+  }
+});
 
 it('keeps an unresolved assigned actor distinct from unassigned on the board', async () => {
   const actorId = '00000000-0000-4000-8000-000000000051';

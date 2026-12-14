@@ -1,10 +1,9 @@
-import { personFallbackLabel } from '@ap/ui';
+import { personFallbackLabel, UserAvatar } from '@ap/ui';
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { TASK_BOARD_COPY } from '../../../../lib/copy/task-board';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import type { TaskDto } from '@ap/feature-shared';
 import { SeverityBadge, UnassignedBadge } from '../../../../ui/index';
-import { UserAvatar } from '@ap/ui';
 import { useDraggable } from '@dnd-kit/core';
 import { useId } from 'react';
 
@@ -34,10 +33,10 @@ export function TaskBoardCard({
     attributes: { roleDescription: TASK_BOARD_COPY.roleDescription },
   });
   const disabledHintId = useId();
-  const unresolvedAssigneeId = useId();
-  const hasUnresolvedAssignee = !task.assignee_team_id && !assigneeName && task.assignee_actor_id != null;
+  const assigneeDescriptionId = useId();
+  const hasPersonAssignee = !task.assignee_team_id && task.assignee_actor_id != null;
   const dragHintId = enabled ? draggable.attributes['aria-describedby'] : disabledHintId;
-  const description = [dragHintId, hasUnresolvedAssignee ? unresolvedAssigneeId : undefined]
+  const description = [dragHintId, hasPersonAssignee ? assigneeDescriptionId : undefined]
     .filter(Boolean).join(' ');
   return (
     <button
@@ -57,7 +56,7 @@ export function TaskBoardCard({
         managedSystemName={managedSystemName}
         assigneeName={assigneeName}
         unknownActorLabel={unknownActorLabel}
-        unresolvedAssigneeId={unresolvedAssigneeId}
+        assigneeDescriptionId={hasPersonAssignee ? assigneeDescriptionId : undefined}
       />
       {!enabled && (
         <span id={disabledHintId} className="sr-only">
@@ -101,13 +100,13 @@ function TaskBoardCardContent({
   managedSystemName,
   assigneeName,
   unknownActorLabel,
-  unresolvedAssigneeId,
+  assigneeDescriptionId,
 }: {
   task: TaskDto;
   managedSystemName: string;
   assigneeName?: string | undefined;
   unknownActorLabel?: string | undefined;
-  unresolvedAssigneeId?: string;
+  assigneeDescriptionId?: string | undefined;
 }) {
   return (
     <>
@@ -134,10 +133,13 @@ function TaskBoardCardContent({
             {RESPONSIBILITY_COPY.teamMark} · {assigneeName}
           </span>
         ) : assigneeName ? (
-          <UserAvatar user={{ display_name: assigneeName }} size="sm" />
+          <>
+            <UserAvatar user={{ display_name: assigneeName }} size="sm" />
+            {assigneeDescriptionId && <span id={assigneeDescriptionId} className="sr-only">{assigneeName}</span>}
+          </>
         ) : task.assignee_actor_id != null ? (
-          <span id={unresolvedAssigneeId} className="inline-flex items-center gap-2">
-            <UserAvatar user={null} size="sm" />
+          <span id={assigneeDescriptionId} className="inline-flex items-center gap-2">
+            <UserAvatar user={null} size="sm" decorative />
             {unknownActorLabel ?? personFallbackLabel({})}
           </span>
         ) : (

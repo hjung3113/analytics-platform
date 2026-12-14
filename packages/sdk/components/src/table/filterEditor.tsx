@@ -11,7 +11,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { OutcomeContent, OutcomeView } from '../StateView';
 import { addDays, inclusiveDay, type FilterLimit } from './columnFilters';
 import { FILTER_OP_LABELS } from './filterOps';
-import { unavailableOptions, type InstantEntry, type ResolvedFilterField } from './filterFields';
+import { unavailableOptions, type ExactTextFilterChoices, type InstantEntry, type ResolvedFilterField } from './filterFields';
 import { instantToLocalField, localFieldToInstant, type LocalFieldFailure } from './zonedInstant';
 
 /** `keep`: the instant bounds the draft opened with (full ISO), used while the user has not edited that bound's text. */
@@ -196,7 +196,7 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   const choiceOptions = choices?.options ?? (spec.kind === 'enum' ? spec.options : []);
   const fallbackLabel = choices?.fallbackLabel;
   const unlisted = fallbackLabel && draft.a && !choiceOptions.some(option => option.value === draft.a);
-  const available = unlisted ? [...choiceOptions, { value: draft.a, label: fallbackLabel }] : choiceOptions;
+  const available: ExactTextFilterChoices['options'] = unlisted ? [...choiceOptions, { value: draft.a, label: fallbackLabel }] : choiceOptions;
   const word = (op: ColumnFilterOp) => FILTER_OP_LABELS[op][lang];
 
   let value: ReactNode = null;
@@ -264,23 +264,25 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
         {choices?.exactId && <p className="text-xs text-text-muted">{m('tableFilterPageNames')}</p>}
         {(choices?.exactId || available.length >= SEARCH_FROM) && <Input data-editor-focus type="search" aria-label={searchLabel} placeholder={searchLabel} value={query}
           onChange={e => setQuery(e.target.value)} />}
-        <ul className="max-h-48 space-y-1 overflow-auto">
-          {options.map(o => {
+        <ul className={cn('max-h-48 overflow-auto', options[0]?.detail && 'pt-1')}>
+          {options.map((o, index) => {
             const checked = choices ? draft.a === o.value : draft.picked.includes(o.value);
             const id = `${baseId}-v-${o.value}`;
-            return <li key={o.value} className="flex min-h-7 items-center gap-2">
+            const spacing = o.detail || options[index - 1]?.detail ? 'mt-2' : 'mt-1';
+            return <li key={o.value} className={cn('flex min-h-7 gap-2', o.detail ? 'items-start' : 'items-center', index > 0 && spacing)}>
               {single
                 ? <input id={id} type="radio" name={`${baseId}-one`} className="size-3.5 accent-accent-primary" checked={checked} onChange={() => patch(choices ? { a: o.value } : { picked: [o.value] })} />
                 : <Checkbox id={id} className="size-3.5" checked={checked}
                     onCheckedChange={v => patch({ picked: v === true ? [...draft.picked, o.value] : draft.picked.filter(x => x !== o.value) })} />}
-              <Label htmlFor={id}>{o.label}</Label>
+              <Label htmlFor={id}>{o.label}{o.detail && <span className="mt-1 block wrap-anywhere text-xs font-normal leading-normal text-text-secondary">{o.detail}</span>}</Label>
             </li>;
           })}
           {options.length === 0 && <li className="text-xs text-text-muted">{m('tableFilterNoMatchingValues')}</li>}
         </ul>
         {choices?.exactId && <div className="space-y-1">
           <Label htmlFor={`${baseId}-exact`}>{m('tableFilterExactId')}</Label>
-          <Input id={`${baseId}-exact`} value={draft.a} onChange={e => patch({ a: e.target.value })} />
+          <Input id={`${baseId}-exact`} aria-describedby={choices.exactIdHint ? `${baseId}-exact-hint` : undefined} value={draft.a} onChange={e => patch({ a: e.target.value })} />
+          {choices.exactIdHint && <p id={`${baseId}-exact-hint`} className="text-xs text-text-secondary">{choices.exactIdHint}</p>}
         </div>}
       </div>;
     }

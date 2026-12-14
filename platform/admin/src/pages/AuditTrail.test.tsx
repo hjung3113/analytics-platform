@@ -178,6 +178,67 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: 'Park.Seo' }));
   });
 
+  const actorIds = [
+    '14810000-0000-4000-8000-000000000501',
+    '14810000-0000-4000-8000-000000000502',
+  ] as const;
+  const duplicateActors = (sources: AuditEvent['source'][]): AuditEvent[] => actorIds.map((actor, index) => ({
+    ...EVENT, id: actor, actor, actorLabel: '김민서', source: sources[index]!,
+  }));
+
+  it('selects the exact actor behind a duplicate name with distinct source context', async () => {
+    const f = renderAudit('/admin/audit', duplicateActors(['user', 'system']));
+    const dialog = await openField('actor');
+    expect(await within(dialog).findByRole('radio', { name: '김민서 · 사용자' })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('radio', { name: '김민서 · 연동' }));
+    apply(dialog);
+    await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: actorIds[1] }));
+  });
+
+  it('uses raw evidence and exact ID for duplicate named actors without distinct context', async () => {
+    const offsetHeight = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'row' ? 32 : 420;
+    });
+    try {
+      const f = renderAudit('/admin/audit', duplicateActors(['user', 'user']));
+      const raw = await screen.findAllByRole('button', { name: '원본' });
+      fireEvent.click(raw[1]!);
+      const evidence = await screen.findByRole('dialog', { name: '원본' });
+      const selectedId = JSON.parse(evidence.querySelector('pre')!.textContent!).actor;
+      expect(selectedId).toBe(actorIds[1]);
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '원본' })).toBeNull());
+      const dialog = await openField('actor');
+      expect(within(dialog).queryAllByRole('radio', { name: /김민서/ })).toHaveLength(0);
+      const exactId = within(dialog).getByRole('textbox', { name: '정확한 ID' });
+      expect(document.getElementById(exactId.getAttribute('aria-describedby')!)?.textContent).toContain('«원본»에서 ID를 확인해 입력하세요');
+      fireEvent.change(exactId, { target: { value: selectedId } });
+      expect(within(dialog).queryByRole('alert')?.textContent).toBeUndefined();
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: '적용' })).toHaveProperty('disabled', false));
+      apply(dialog);
+      await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: actorIds[1] }));
+    } finally {
+      offsetHeight.mockRestore();
+    }
+  });
+
+  it.each(actorIds)('selects the exact ID for colliding unnamed Audit people (%s)', async selectedId => {
+    const f = renderAudit('/admin/audit?filter=targetType:equals:actor', actorIds.map(id => ({
+      ...EVENT, id, target: { type: 'actor', id, scopeId: null },
+    })));
+    await waitFor(() => expect(f.calls[0]).toMatchObject({ type: 'actor' }));
+    fireEvent.click(screen.getByRole('button', { name: '대상 ID 필터' }));
+    const dialog = await screen.findByRole('dialog', { name: '대상 ID' });
+    for (const id of actorIds) {
+      expect(await within(dialog).findByRole('radio', { name: `이름 확인 불가 ${id}` })).toBeTruthy();
+    }
+    fireEvent.click(within(dialog).getByRole('radio', { name: `이름 확인 불가 ${selectedId}` }));
+    apply(dialog);
+    await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ type: 'actor', targetId: selectedId }));
+    expect(chip('targetId')?.textContent).toContain('이름 확인 불가');
+    expect(chip('targetId')?.textContent).not.toContain(selectedId);
+  });
+
   it('looks up a visible target by name after a type has been selected', async () => {
     const f = renderAudit('/admin/audit?filter=targetType:equals:permission_request', [{
       ...EVENT, target: { type: 'permission_request', id: 'request-a', scopeId: null, label: 'Finding 조회' },

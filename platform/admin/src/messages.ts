@@ -89,6 +89,8 @@ export const ADMIN_MESSAGES = {
   auditTrailLinked: { ko: '연결', en: 'Linked' },
   auditTrailAt: { ko: '시각', en: 'At' },
   auditTrailActor: { ko: '행위자', en: 'Actor' },
+  auditTrailActorID: { ko: '행위자 ID', en: 'Actor ID' },
+  auditTrailExactIDHint: { ko: '이름으로 구분하기 어려우면 감사 행의 «원본»에서 ID를 확인해 입력하세요.', en: 'If the names are hard to tell apart, enter the ID from the audit row’s Raw view.' },
   auditTrailAction: { ko: '작업', en: 'Action' },
   auditTrailSource: { ko: '출처', en: 'Source' },
   auditTrailTargetType: { ko: '대상 유형', en: 'Target type' },
