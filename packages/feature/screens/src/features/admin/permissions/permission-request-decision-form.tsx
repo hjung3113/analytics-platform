@@ -32,32 +32,35 @@ import { scopeRoomsFor } from '../../../components/PermissionScopeTargetFields';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { useMeBridge } from '../../../lib/api/me';
 import type { PermissionRequestDecisionAction } from '../../../lib/api/permission-admin';
-import { ADMIN_PERMISSIONS_COPY, PERMISSION_APPROVAL_SCOPE_COPY } from '../../../lib/copy/admin-permissions';
-import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
-import { GLOSSARY } from '../../../lib/copy/glossary';
+import {
+  PERMISSION_APPROVAL_SCOPE_COPY,
+  PERMISSION_DECISION_TEXT,
+  PERMISSION_SELF_APPROVAL_CAPTURE_TEXT,
+} from '../../../lib/copy/admin-permissions';
+import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
+import { GRANT_DATE_MESSAGES } from '../../../lib/copy/permission-grants';
 import { usePermissionScopeCandidates } from '../../../lib/api/permission-scope-candidates';
 import {
-  PERMISSION_SCOPE_COPY,
+  GRANT_SCOPE_TEXT,
   formatPermissionScopeTarget,
   requestedScopeTargetLabel,
 } from '../../../lib/copy/permission-scope';
 import { formatDateOnly } from '../../../lib/format/datetime';
-import { useHostSeam } from '../../../lib/host/host-seam';
+import { useHostLang, useHostSeam } from '../../../lib/host/host-seam';
 
 import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
 import { ReviewCapabilityName } from './declared-capability-name.js';
 import { hasPermissionDecisionActions } from './permission-decision-actions';
 import { useDecidePermissionRequest } from './useDecidePermissionRequest.js';
 
-const ACTIONS: Array<{
+const ACTION_CONFIG: Array<{
   value: PermissionRequestDecisionAction;
-  label: string;
   needsReason: boolean;
 }> = [
-  { value: 'approve', label: '승인', needsReason: false },
-  { value: 'need-more-info', label: '추가 정보 요청', needsReason: true },
-  { value: 'reject', label: '거절', needsReason: true },
-  { value: 'deny', label: '명시적 거부', needsReason: true },
+  { value: 'approve', needsReason: false },
+  { value: 'need-more-info', needsReason: true },
+  { value: 'reject', needsReason: true },
+  { value: 'deny', needsReason: true },
 ];
 
 type ApprovalExpirationMode = 'keep' | 'change' | 'clear';
@@ -67,8 +70,6 @@ type ManagedScopeChoice = { kind: 'requested' } | { kind: 'picked' | 'unavailabl
 // the only change the server allows (ADR-0154; permissions.md «Request and decision fields»).
 const REQUESTED_SCOPE = 'requested';
 const ROOM_PREFIX = 'room:';
-
-const APPROVAL_EXPIRATION_ERROR = '만료일은 현재 시각보다 이후여야 합니다.';
 
 function localDateInputValue(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -151,6 +152,13 @@ export function PermissionRequestDecisionForm({
 }) {
   const { lang = 'ko' } = useHostSeam();
   const copy = PERMISSION_APPROVAL_SCOPE_COPY[lang];
+  const decisionCopy = PERMISSION_DECISION_TEXT[lang];
+  const groupCopy = PERMISSION_GROUP_TEXT[lang];
+  const captureCopy = PERMISSION_SELF_APPROVAL_CAPTURE_TEXT[lang];
+  const actions = ACTION_CONFIG.map((item) => ({
+    ...item,
+    label: decisionCopy.actions[item.value],
+  }));
   const [reviewBlocked, setReviewBlocked] = React.useState(false);
   const batchDecidable = batch?.items.filter(item => item.status === 'pending' || item.status === 'needs_more_info') ?? [];
   const grantable = batchDecidable.filter(item => item.allowed_actions.includes('approve') && !item.effective_access.decision.allow);
@@ -188,7 +196,7 @@ export function PermissionRequestDecisionForm({
   if (pickedScopeUnsupported) setScopeChoice({ kind: 'unavailable', value: pickedScope });
   const scopeUnavailable = scopeChoice.kind === 'unavailable' || pickedScopeUnsupported;
   const scope = scopeUnavailable ? '' : pickedScope ?? REQUESTED_SCOPE;
-  const hasManagedScope = approvedItems.some(item => requestedScopeTargetLabel(item) === null);
+  const hasManagedScope = approvedItems.some(item => requestedScopeTargetLabel(item, lang) === null);
   const overriddenSystem = pickedScope === 'workspace' ? null : pickedScope;
   const grantedManagedSystemId = hasManagedScope && pickedScope !== null && !scopeUnavailable
     && approvedItems.some(item => item.requested_managed_system_id !== overriddenSystem)
@@ -197,15 +205,23 @@ export function PermissionRequestDecisionForm({
     grantedManagedSystemId === undefined ? item.requested_managed_system_id : grantedManagedSystemId;
   const needsName = (id: string | null) => id !== null && !approvalSystemNames?.[id];
   const unresolvedGrant = approvedItems.some(item =>
-    requestedScopeTargetLabel(item) === null && needsName(effectiveSystemId(item)));
+    requestedScopeTargetLabel(item, lang) === null && needsName(effectiveSystemId(item)));
   const unresolvedCandidate = managedScopeCandidates.some(candidate => needsName(candidate.managed_system_id));
   const missingName = systemNamesRead?.isFetching ? copy.loading : copy.unavailable;
   const systemLabel = (id: string | null) => id === null ? copy.allSystems : approvalSystemNames?.[id] ?? missingName;
   const approvalTargetLabel = (item: PermissionRequestAdminDetail) =>
-    requestedScopeTargetLabel(item) ?? systemLabel(effectiveSystemId(item));
+    requestedScopeTargetLabel(item, lang) ?? systemLabel(effectiveSystemId(item));
   const pickScope = (value: string) =>
     setScopeChoice(value === REQUESTED_SCOPE ? { kind: 'requested' } : { kind: 'picked', value });
   const previewId = React.useId();
+  const refusalHelpId = React.useId();
+  const availableActions = actions.filter(({ value }) =>
+    request.allowed_actions.includes(value === 'need-more-info' ? 'need_more_info' : value) &&
+    // Site·공정 grants have no explicit deny (ADR-0154 decision 2); revocation does that job.
+    !(value === 'deny' && (batch || request.requested_capability === 'scope.read')),
+  );
+  const showRefusalHelp = availableActions.some(({ value }) => value === 'reject') &&
+    availableActions.some(({ value }) => value === 'deny');
   const showApprovalPreview = action === 'approve' && !scopeUnavailable
     && approvedItems.length > 0 && (batch !== undefined || hasManagedScope);
   // The scope and system-name blocks describe the button through its disabled reason below; the preview only when neither applies.
@@ -274,10 +290,9 @@ export function PermissionRequestDecisionForm({
   const siteCandidateOffered = approvalScopeCandidates.some(
     (candidate) => candidate.scope_kind === 'site' && candidate.scope_site === siteRequest,
   );
-  const captureCopy = ADMIN_PERMISSIONS_COPY.selfApprovalCapture;
   const workspaceSettings = useWorkspaceSettings();
   const minExpirationDate = localDateInputValue(new Date());
-  const selectedAction = ACTIONS.find((candidate) => candidate.value === action) ?? null;
+  const selectedAction = actions.find((candidate) => candidate.value === action) ?? null;
   // A declared capability (ADR-0157): the server's registry marks it sensitive through the selected read's risk signals.
   const declaredSensitive =
     isDeclaredCapabilityId(request.requested_capability) &&
@@ -314,12 +329,12 @@ export function PermissionRequestDecisionForm({
     expirationNeedsValidation &&
     !isFutureApprovalExpiration(expirationDate) &&
     (expirationValidationAttempted || expirationFieldTouched)
-      ? APPROVAL_EXPIRATION_ERROR
+      ? decisionCopy.expirationError
       : action === 'approve' &&
           expirationMode === 'change' &&
           expirationDraftValid &&
           hasExpirationFieldError(mutation.error)
-        ? APPROVAL_EXPIRATION_ERROR
+        ? decisionCopy.expirationError
         : null;
   const submitDisabled =
     !hasDecisionActions ||
@@ -359,9 +374,9 @@ export function PermissionRequestDecisionForm({
 
   let reasonError: string | null = null;
   if (reasonAttempted && batch && action === 'approve' && !selectedBatchItems.length)
-    reasonError = PERMISSION_GROUP_COPY.selectionRequired;
+    reasonError = groupCopy.selectionRequired;
   else if (reasonAttempted && needsReason && !reason.trim())
-    reasonError = action === 'reject' ? ADMIN_PERMISSIONS_COPY.rejectReasonRequired : ADMIN_PERMISSIONS_COPY.reasonRequired;
+    reasonError = action === 'reject' ? decisionCopy.rejectReasonRequired : decisionCopy.reasonRequired;
 
   function submit() {
     if (action === null || submitDisabled || submitting.current) return;
@@ -420,10 +435,10 @@ export function PermissionRequestDecisionForm({
         className="text-sm text-text-secondary"
         data-testid="permission-decision-reset-notice"
       >
-        <span className="block">{ADMIN_PERMISSIONS_COPY.decisionDraftReset}</span>
+        <span className="block">{decisionCopy.decisionDraftReset}</span>
         {discardedReason ? (
           <span className="block whitespace-pre-wrap">
-            {ADMIN_PERMISSIONS_COPY.discardedDecisionReason}: {discardedReason}
+            {decisionCopy.discardedDecisionReason}: {discardedReason}
           </span>
         ) : null}
       </output>
@@ -444,15 +459,14 @@ export function PermissionRequestDecisionForm({
         aria-describedby={approvalDescriptionId}
         data-testid="permission-decision-submit"
       >
-        {batch && action === 'approve' ? PERMISSION_GROUP_COPY.approve(selectedBatchItems.length) : showSelfApprovalCapture
-          ? '직접 승인 확정 · 감사 캡처'
+        {batch && action === 'approve' ? groupCopy.approve(selectedBatchItems.length) : showSelfApprovalCapture
+          ? decisionCopy.submitSelfApproval
           : selectedAction
-            ? `${selectedAction.label} 처리`
-            : '결정을 선택하세요'}
+            ? decisionCopy.submitWithAction(selectedAction.label)
+            : decisionCopy.submitSelect}
       </Button>
       <p className="text-xs text-text-muted">
-        승인은 차단된 액션을 자동으로 실행하지 않습니다. 요청자는 다시 동일 액션을 명시적으로
-        실행해야 합니다.
+        {decisionCopy.postApprovalNote}
       </p>
     </div>
   );
@@ -462,7 +476,7 @@ export function PermissionRequestDecisionForm({
       className="flex flex-col gap-3 border-t border-border-subtle pt-5"
       data-testid="permission-decision-section"
     >
-      <PanelSectionTitle>결정</PanelSectionTitle>
+      <PanelSectionTitle>{decisionCopy.panelTitle}</PanelSectionTitle>
       {resetNotice}
       {/* The shared single-choice control, so the choices read as selectable and the pick shows (#2674). */}
       <ToggleGroup
@@ -471,7 +485,8 @@ export function PermissionRequestDecisionForm({
         size="sm"
         appearance="filter"
         className="w-fit flex-wrap justify-start"
-        aria-label="결정 선택"
+        aria-label={decisionCopy.choiceLabel}
+        aria-describedby={showRefusalHelp ? refusalHelpId : undefined}
         value={action ?? ''}
         disabled={
           reviewBlocked ||
@@ -480,7 +495,7 @@ export function PermissionRequestDecisionForm({
           mutation.error?.code === 'conflict.stale_write'
         }
         onValueChange={(value) => {
-          const picked = ACTIONS.find((candidate) => candidate.value === value);
+          const picked = actions.find((candidate) => candidate.value === value);
           // A single choice stays picked: clicking the current one again does not clear it.
           if (!picked || picked.value === action) return;
           setAction(picked.value);
@@ -490,14 +505,7 @@ export function PermissionRequestDecisionForm({
           onActionPicked?.();
         }}
       >
-        {ACTIONS.filter(
-          (candidate) =>
-            request.allowed_actions.includes(
-              candidate.value === 'need-more-info' ? 'need_more_info' : candidate.value,
-            ) &&
-            // Site·공정 grants have no explicit deny (ADR-0154 decision 2); revocation does that job.
-            !(candidate.value === 'deny' && request.requested_capability === 'scope.read'),
-        ).filter(candidate => !batch || candidate.value !== 'deny').map((candidate) => (
+        {availableActions.map((candidate) => (
           <ToggleGroupItem
             key={candidate.value}
             value={candidate.value}
@@ -508,9 +516,10 @@ export function PermissionRequestDecisionForm({
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-      {batch && action === 'approve' ? <fieldset className="flex flex-col gap-2"><legend className="text-sm font-medium">{PERMISSION_GROUP_COPY.checklist}</legend>{batch.items.map(item => <div key={item.id} className="flex items-center gap-2"><Checkbox id={`batch-approve-${item.id}`} checked={approveIds.includes(item.id) && grantable.some(candidate => candidate.id === item.id)} disabled={mutation.isPending || !grantable.some(candidate => candidate.id === item.id)} onCheckedChange={checked => {
+      {showRefusalHelp && <p id={refusalHelpId} className="text-xs text-text-secondary">{decisionCopy.refusalChoices}</p>}
+      {batch && action === 'approve' ? <fieldset className="flex flex-col gap-2"><legend className="text-sm font-medium">{groupCopy.checklist}</legend>{batch.items.map(item => <div key={item.id} className="flex items-center gap-2"><Checkbox id={`batch-approve-${item.id}`} checked={approveIds.includes(item.id) && grantable.some(candidate => candidate.id === item.id)} disabled={mutation.isPending || !grantable.some(candidate => candidate.id === item.id)} onCheckedChange={checked => {
         setApproveIds(previous => checked ? [...previous, item.id] : previous.filter(id => id !== item.id));
-      }} /><label htmlFor={`batch-approve-${item.id}`}><ReviewCapabilityName id={item.requested_capability} />{item.effective_access.decision.allow ? ` · ${PERMISSION_GROUP_COPY.held}` : ''}</label></div>)}<p className="text-xs text-text-secondary">{PERMISSION_GROUP_COPY.unchecked}</p></fieldset> : null}
+      }} /><label htmlFor={`batch-approve-${item.id}`}><ReviewCapabilityName id={item.requested_capability} />{item.effective_access.decision.allow ? ` · ${groupCopy.held}` : ''}</label></div>)}<p className="text-xs text-text-secondary">{groupCopy.unchecked}</p></fieldset> : null}
       {selfApprovalBlockedByPolicy ? (
         <p className="text-xs text-text-danger-label">{captureCopy.forbidden}</p>
       ) : null}
@@ -518,7 +527,7 @@ export function PermissionRequestDecisionForm({
         className="flex flex-col gap-2 text-sm text-text-secondary"
         htmlFor="permission-decision-reason"
       >
-        사유{needsReason ? ' · 필수' : ' · 선택'}
+        {decisionCopy.reasonLabel}{needsReason ? decisionCopy.reasonRequiredMark : decisionCopy.reasonOptionalMark}
         <Textarea
           id="permission-decision-reason"
           ref={reasonRef}
@@ -532,7 +541,7 @@ export function PermissionRequestDecisionForm({
             setReasonAttempted(false);
             onActionPicked?.();
           }}
-          placeholder="검토 사유 또는 요청할 정보를 입력하세요."
+          placeholder={decisionCopy.reasonPlaceholder}
         />
       </label>
       {reasonError ? (
@@ -546,7 +555,7 @@ export function PermissionRequestDecisionForm({
       ) : null}
       {!staleNoticeShown && (reviewBlocked || mutation.error?.code === 'conflict.stale_write') ? (
         <p role="alert" className="text-sm text-text-danger-label">
-          {ADMIN_PERMISSIONS_COPY.reviewAgain}
+          {decisionCopy.reviewAgain}
         </p>
       ) : null}
       {action === 'approve' && siteRequest !== null && siteCandidateOffered ? (
@@ -622,9 +631,9 @@ export function PermissionRequestDecisionForm({
       {action === 'approve' ? (
         <fieldset className="flex flex-col gap-2" data-testid="permission-approval-expiration">
           {/* FR-PERM-002 adds expiration decisions beyond the prototype's static decision actions. */}
-          <legend className="text-sm font-medium text-text-secondary">승인 만료일</legend>
+          <legend className="text-sm font-medium text-text-secondary">{decisionCopy.approvalExpiration}</legend>
           <RadioGroup
-            aria-label="승인 만료일"
+            aria-label={decisionCopy.approvalExpiration}
             disabled={mutation.isPending || reviewBlocked}
             value={expirationMode}
             onValueChange={(value) => {
@@ -637,27 +646,29 @@ export function PermissionRequestDecisionForm({
             <div className="flex items-center gap-2 text-sm text-text-secondary">
               <RadioGroupItem id="permission-approval-expiration-keep" value="keep" />
               <label htmlFor="permission-approval-expiration-keep" className="cursor-pointer">
-                요청 만료일 유지 ·{' '}
+                {decisionCopy.keepExpirationPrefix}
                 {request.requested_expiration
                   ? formatDateOnly(request.requested_expiration.slice(0, 10))
-                  : '만료 없음'}
+                  : decisionCopy.noExpiration}
               </label>
             </div>
             <div className="flex items-center gap-2 text-sm text-text-secondary">
               <RadioGroupItem id="permission-approval-expiration-change" value="change" />
               <label htmlFor="permission-approval-expiration-change" className="cursor-pointer">
-                만료일 변경
+                {decisionCopy.changeExpiration}
               </label>
             </div>
             <label
               className="flex flex-col gap-2 pl-6 text-sm text-text-secondary"
               htmlFor="permission-approval-expiration-date"
             >
-              새 만료일
+              {decisionCopy.newExpiration}
               <DatePicker
+                locale={lang}
+                messages={GRANT_DATE_MESSAGES[lang]}
                 id="permission-approval-expiration-date"
                 min={minExpirationDate}
-                aria-label="새 만료일"
+                aria-label={decisionCopy.newExpiration}
                 value={expirationDate}
                 showValidation={expirationValidationAttempted || expirationFieldTouched}
                 onBlur={() => setExpirationFieldTouched(true)}
@@ -686,7 +697,7 @@ export function PermissionRequestDecisionForm({
             <div className="flex items-center gap-2 text-sm text-text-secondary">
               <RadioGroupItem id="permission-approval-expiration-clear" value="clear" />
               <label htmlFor="permission-approval-expiration-clear" className="cursor-pointer">
-                만료 없음
+                {decisionCopy.noExpiration}
               </label>
             </div>
           </RadioGroup>
@@ -699,35 +710,35 @@ export function PermissionRequestDecisionForm({
         >
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold uppercase tracking-wide text-text-primary">
-              직접 승인 감사 기록
+              {decisionCopy.selfApprovalTitle}
             </span>
-            <OutlineBadge>민감</OutlineBadge>
+            <OutlineBadge>{decisionCopy.sensitiveBadge}</OutlineBadge>
           </div>
           <p className="text-xs leading-5 text-text-secondary">{captureCopy.intro}</p>
           <label
             className="flex flex-col gap-2 text-sm text-text-secondary"
             htmlFor="self-approval-policy-citation"
           >
-            정책 근거 <span className="text-text-danger-label">· 필수 (≥ 8자)</span>
+            {decisionCopy.policyCitationLabel} <span className="text-text-danger-label">{decisionCopy.requiredMin8}</span>
             <Input
               id="self-approval-policy-citation"
               disabled={mutation.isPending || reviewBlocked}
               value={policyCitation}
               onChange={(event) => setPolicyCitation(event.target.value)}
-              placeholder="예: task.self_approve_request 범위 내 권한 — 운영 정책 §4.3"
+              placeholder={decisionCopy.policyCitationPlaceholder}
             />
           </label>
           <label
             className="flex flex-col gap-2 text-sm text-text-secondary"
             htmlFor="self-approval-peer-reviewer-absence"
           >
-            동료 검토자 부재 사유 <span className="text-text-danger-label">· 필수 (≥ 8자)</span>
+            {decisionCopy.peerReviewerAbsenceLabel} <span className="text-text-danger-label">{decisionCopy.requiredMin8}</span>
             <Textarea
               id="self-approval-peer-reviewer-absence"
               disabled={mutation.isPending || reviewBlocked}
               value={peerReviewerAbsence}
               onChange={(event) => setPeerReviewerAbsence(event.target.value)}
-              placeholder="예: 같은 범위의 다른 검토자가 모두 부재중이라 릴리스 마감까지 기다릴 수 없습니다."
+              placeholder={decisionCopy.peerReviewerAbsencePlaceholder}
               rows={2}
             />
           </label>
@@ -737,9 +748,9 @@ export function PermissionRequestDecisionForm({
             </span>
             <span>{captureCopy.recordedAs}</span>
             <span>
-              {captureCopy.approver}: {me.data?.actor.display_name ?? GLOSSARY.unknownUser}
+              {captureCopy.approver}: {me.data?.actor.display_name ?? decisionCopy.unknownUser}
               {' · '}
-              {captureCopy.requester}: {actorName ?? GLOSSARY.unknownUser}
+              {captureCopy.requester}: {actorName ?? decisionCopy.unknownUser}
             </span>
             <span>
               {captureCopy.permission}: <ReviewCapabilityName id={request.requested_capability} />
@@ -761,8 +772,7 @@ export function PermissionRequestDecisionForm({
             <p className="text-xs text-text-danger-label">{captureCopy.forbidden}</p>
           ) : null}
           <p className="text-xs text-text-muted">
-            이 감사 기록은 관리자 감사 내역과 규정 준수 내보내기에 모두 포함됩니다.
-            정책 근거가 모호하면 직접 승인 대신 추가 정보 요청을 선택하세요.
+            {decisionCopy.auditFooterNote}
           </p>
         </section>
       ) : null}
@@ -784,6 +794,9 @@ function SiteApprovalScopeSelect({
   onChange: (value: string) => void;
   disabled: boolean;
 }) {
+  const lang = useHostLang();
+  const decisionCopy = PERMISSION_DECISION_TEXT[lang];
+  const scopeCopy = GRANT_SCOPE_TEXT[lang];
   const candidates = usePermissionScopeCandidates(true);
   const rooms = candidates.data ? scopeRoomsFor(candidates.data, site, 'grant') : [];
   return (
@@ -791,24 +804,24 @@ function SiteApprovalScopeSelect({
       htmlFor="permission-approval-scope"
       className="flex flex-col gap-2 text-sm text-text-secondary"
     >
-      {ADMIN_PERMISSIONS_COPY.approvalScope}
+      {decisionCopy.approvalScope}
       <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id="permission-approval-scope" aria-label={ADMIN_PERMISSIONS_COPY.approvalScope}>
+        <SelectTrigger id="permission-approval-scope" aria-label={decisionCopy.approvalScope}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
-            <SelectItem value={REQUESTED_SCOPE}>{formatPermissionScopeTarget('site', site)}</SelectItem>
+            <SelectItem value={REQUESTED_SCOPE}>{formatPermissionScopeTarget('site', site, undefined, lang)}</SelectItem>
             {rooms.map((room) => (
               <SelectItem key={room} value={`${ROOM_PREFIX}${room}`}>
-                {formatPermissionScopeTarget('site_room', site, room)}
+                {formatPermissionScopeTarget('site_room', site, room, lang)}
               </SelectItem>
             ))}
           </SelectGroup>
         </SelectContent>
       </Select>
       {candidates.isError ? (
-        <span className="text-xs text-text-danger-label">{PERMISSION_SCOPE_COPY.loadError}</span>
+        <span className="text-xs text-text-danger-label">{scopeCopy.loadError}</span>
       ) : null}
     </label>
   );

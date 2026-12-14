@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { type CapabilityName, isCapability, isOrdinarilyRequestable, isTokenOnlyCapability } from '../enums/capabilities.js';
 import { PERMISSION_DECISION_STATUSES, PERMISSION_GROUP_KINDS } from '../enums/permissions.js';
 
 import { capabilityNameSchema, PERMISSION_BATCH_MAX_ITEMS } from './admin.js';
@@ -13,6 +14,11 @@ export { PERMISSION_GROUP_KINDS, type PermissionGroupKind } from '../enums/permi
 export const PERMISSION_GROUP_NAME_MAX = 80;
 export const PERMISSION_GROUP_DESCRIPTION_MAX = 500;
 export const PERMISSION_GROUP_SHARE_MAX = 50;
+
+/** Personal groups store ordinary feature requests. Caller-specific Role Level eligibility is checked when applying the template. */
+export function canIncludeInPersonalPermissionGroup({ id, sensitive }: { id: CapabilityName; sensitive: boolean }): boolean {
+  return !sensitive && (!isCapability(id) || (isOrdinarilyRequestable(id) && !isTokenOnlyCapability(id)));
+}
 
 const actorRefSchema = z.object({ actor_id: z.string().uuid(), display_name: z.string() }).strict();
 

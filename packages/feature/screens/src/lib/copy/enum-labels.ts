@@ -28,6 +28,14 @@ export const ROLE_LEVEL_DISPLAY_LABELS: Record<RoleLevel, string> = {
   developer: '개발자',
   user: '사용자',
 };
+export const ROLE_LEVEL_DISPLAY_TEXT: Record<'ko' | 'en', Record<RoleLevel, string>> = {
+  ko: ROLE_LEVEL_DISPLAY_LABELS,
+  en: {
+    admin: 'Admin',
+    developer: 'Developer',
+    user: 'User',
+  },
+};
 
 export const TRIAGE_STATE_LABELS: Record<TriageStateEnum, string> = {
   untriaged: '미분류',

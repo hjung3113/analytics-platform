@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { PermissionRequestsScreen } from '../PermissionRequestsScreen';
 import { SharePermissionGroupDialog } from '../../../admin/permissions/permission-group-parts';
 import { configureApiClient } from '../../../../lib/api/client';
 import { PermissionGroupCatalog } from '../PermissionGroupCatalog';
+import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { ownerDetailFixture } from '../../../../test/permission-details';
 
 const group = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: '조회 권한', description: null, kind: 'personal' as const, owner: { actor_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', display_name: '작성자' }, capabilities: ['workspace.read', 'workspace.admin', 'voc.read'], shared_with: [], grant_count: null, can_edit: true, updated_at: '2026-11-17T00:00:00.000Z' };
@@ -63,6 +65,40 @@ it('catalog fills the existing picker, shows only missing capabilities and sends
   fireEvent.change(screen.getByLabelText(/사유.*필수/), { target: { value: '업무에 필요합니다' } });
   fireEvent.click(screen.getByRole('button', { name: '요청 보내기' }));
   await waitFor(() => expect(calls.find(call => call.url === '/permission-requests/batch')?.body).toEqual({ items: [{ requested_capability: 'workspace.read' }], reason: '업무에 필요합니다', permission_group_id: group.id }));
+});
+
+it.each(['manual', 'linked'] as const)('translates %s group exclusions without checking access again on the same mount', async mode => {
+  const check = vi.fn(() => json({ state: 'approved', decision: { allow: true } }));
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path === '/permission-groups') return json({ items: [group] });
+    if (path === `/permission-groups/${group.id}`) return json(group);
+    if (path === '/me/permissions/check') return check();
+    throw new Error(path);
+  }));
+  const seam: HostSeam = {
+    canLink: () => true, Link: ({ to, children }) => <a href={to}>{children}</a>, notifyError: vi.fn(), notifySuccess: vi.fn(),
+  };
+  const requestable = ['voc.read'];
+  function Catalog({ lang }: { lang: 'ko' | 'en' }) {
+    const [selected, setSelected] = useState<string | null>(null);
+    return <HostSeamProvider value={{ ...seam, lang }}>
+      <PermissionGroupCatalog selected={selected} requestable={requestable} disabled={false}
+        {...(mode === 'linked' ? { linkId: group.id } : {})}
+        onPick={item => setSelected(item.id)} />
+    </HostSeamProvider>;
+  }
+  const client = new QueryClient();
+  const node = (lang: 'ko' | 'en') => <QueryClientProvider client={client}><Catalog lang={lang} /></QueryClientProvider>;
+  const view = render(node('ko'));
+  if (mode === 'manual') fireEvent.click(await screen.findByRole('radio', { name: /조회 권한/ }));
+  expect(await screen.findByText(/빠짐:.*신청할 수 없음.*이미 가짐/)).toBeInTheDocument();
+  expect(check).toHaveBeenCalledTimes(1);
+
+  await act(async () => { view.rerender(node('en')); });
+  expect(screen.getByText(/Excluded:.*Not requestable.*Already held/)).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: /조회 권한/ })).toBeChecked();
+  expect(check).toHaveBeenCalledTimes(1);
 });
 
 it('share dialog focuses the labelled name search, uses workspace actors and preserves the copy link', async () => {

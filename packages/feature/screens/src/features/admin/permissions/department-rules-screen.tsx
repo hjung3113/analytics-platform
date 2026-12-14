@@ -6,7 +6,7 @@ import { resolveActors } from '../../../lib/api/actors';
 import { useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 import { useDepartmentRules } from '../../../lib/api/department-rules';
 import { isApiPathId } from '../../../lib/api/path';
-import { DEPARTMENT_RULE_COPY as COPY } from '../../../lib/copy/department-rules';
+import { DEPARTMENT_RULE_TEXT } from '../../../lib/copy/department-rules';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
@@ -34,7 +34,8 @@ function standaloneDetail(parts: ClosableDetailParts) {
 export function DepartmentRulesScreen({ renderDetail }: {
   renderDetail?: (parts: ClosableDetailParts) => ReactNode;
 }) {
-  const { hostOwnsTitle } = useHostSeam();
+  const { hostOwnsTitle, lang = 'ko' } = useHostSeam();
+  const COPY = DEPARTMENT_RULE_TEXT[lang];
   const { search, write } = useHostSearchWriter(SCREEN_PATH, validateSearch);
   const [creating, setCreating] = useState(false);
   const rules = useDepartmentRules();
@@ -72,7 +73,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
   if (creating && admin.allowed) detail = <DepartmentRuleCreate renderDetail={drawer} onClose={close} />;
   else if (search.selected) detail = <DepartmentRuleDetail key={search.selected} rule={selected}
     creator={creators.get(selected?.created_by_actor_id ?? '') ?? COPY.actorUnavailable}
-    scope={selected ? departmentRuleScopeLabel(selected, systemNames) : ''}
+    scope={selected ? departmentRuleScopeLabel(selected, systemNames, lang) : ''}
     pending={listState === 'loading'} failed={listState === 'error'} denied={listState === 'denied'} renderDetail={drawer} onClose={close} />;
 
   const list = <section aria-label={COPY.title}>
@@ -82,7 +83,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
     {rows.map(rule => <ObjectRow
       key={rule.id} title={rule.department}
       selected={rule.id === selected?.id}
-      meta={`${rule.group_name} · ${departmentRuleScopeLabel(rule, systemNames)}`}
+      meta={`${rule.group_name} · ${departmentRuleScopeLabel(rule, systemNames, lang)}`}
       trailing={<span className="text-xs text-text-secondary">{creators.get(rule.created_by_actor_id) ?? COPY.actorUnavailable} · <FeatureTimestamp at={rule.created_at} notation="list" /></span>}
       onClick={() => { setCreating(false); write(() => ({ selected: rule.id })); }}
     />)}

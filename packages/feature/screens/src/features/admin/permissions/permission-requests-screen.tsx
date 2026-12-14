@@ -7,14 +7,13 @@ import { ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
 import type { ReactNode } from 'react';
 
 import type { AdminPermissionRequestRow } from '../../../lib/api/permission-reads';
-import { UNDECLARED_CAPABILITY_LABEL } from '../../../lib/copy/capabilities';
 import { requestedScopeTargetLabel } from '../../../lib/copy/permission-scope';
 import { formatDateOnly } from '../../../lib/format/datetime';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { ReviewCapabilityName } from './declared-capability-name';
 import { PermissionRequestBatchDetail } from './permission-request-batch-detail';
-import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
+import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 
 import {
   permissionRequestTabs,
@@ -154,9 +153,10 @@ function PermissionRequestRow({
   onSelect: () => void;
 }) {
   const { lang = 'ko' } = useHostSeam();
-  const scopeTarget = requestedScopeTargetLabel(request);
+  const groupCopy = PERMISSION_GROUP_TEXT[lang];
+  const scopeTarget = requestedScopeTargetLabel(request, lang);
   const requestLabel = request.batch_id
-    ? (request.permission_group ? PERMISSION_GROUP_COPY.origin(request.permission_group.name) : PERMISSION_GROUP_COPY.count((request as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems.length))
+    ? (request.permission_group ? groupCopy.origin(request.permission_group.name) : groupCopy.count((request as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems.length))
     : <ReviewCapabilityName id={request.requested_capability} />;
   return (
     <ObjectRow
@@ -168,13 +168,13 @@ function PermissionRequestRow({
         <>
           <OutlineBadge>{permissionRequestStatusText[request.status][lang]}</OutlineBadge>
           {/* ADR-0157 decision 7: a request for a capability the bundle no longer declares stays listed for rejection. */}
-          {request.in_declarations === false ? <OutlineBadge>{UNDECLARED_CAPABILITY_LABEL}</OutlineBadge> : null}
+          {request.in_declarations === false ? <OutlineBadge>{COPY.undeclared[lang]}</OutlineBadge> : null}
         </>
       }
       meta={
         <>
-          {request.batch_id ? <><span>{PERMISSION_GROUP_COPY.count((request as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems.length)}</span><span>·</span></> : null}
-          {request.batch_id && (request.status === 'approved' || request.status === 'rejected') ? <><span>{PERMISSION_GROUP_COPY.outcome((request as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems.filter(item => item.status === 'approved').length, (request as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems.filter(item => item.status === 'rejected').length)}</span><span>·</span></> : null}
+          {request.batch_id ? <><span>{groupCopy.count((request as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems.length)}</span><span>·</span></> : null}
+          {request.batch_id && (request.status === 'approved' || request.status === 'rejected') ? <><span>{groupCopy.outcome((request as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems.filter(item => item.status === 'approved').length, (request as AdminPermissionRequestRow & { batchItems: AdminPermissionRequestRow[] }).batchItems.filter(item => item.status === 'rejected').length)}</span><span>·</span></> : null}
           <span>
             {scopeTarget ??
               (request.requested_managed_system_id ? (managedSystemName ?? COPY.system[lang]) : COPY.all[lang])}

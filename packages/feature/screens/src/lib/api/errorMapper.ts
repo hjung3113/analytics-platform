@@ -9,11 +9,96 @@ import { ApiError, type ApiErrorEnvelope, type MappedError, type Tone } from './
 import { UnauthenticatedError } from './unauthenticated';
 
 export const GENERIC_ERROR_MESSAGE = '일시적 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+const GENERIC_ERROR_MESSAGE_EN = 'A temporary error occurred. Try again shortly.';
 
 interface CatalogEntry {
   tone: Tone;
   message: string | ((detail?: Record<string, unknown>) => string);
 }
+
+const CATALOG_EN: Partial<Record<ErrorCode, CatalogEntry>> = {
+  'auth.email_conflict': { tone: 'error', message: 'Your account email is already in use, so sign-in cannot proceed. Contact an administrator.' },
+  'auth.session_invalid': { tone: 'error', message: 'Your session is invalid. Sign in again.' },
+  'auth.session_required': { tone: 'error', message: 'Sign-in is required.' },
+  'auth.session_expired': { tone: 'warning', message: 'Your session has expired. Sign in again.' },
+  'auth.token_invalid': { tone: 'error', message: 'The API token is invalid.' },
+  'auth.workspace_mismatch': { tone: 'error', message: 'You do not have access.' },
+
+  'permission.denied': { tone: 'error', message: 'You do not have permission.' },
+  'permission.session_required': { tone: 'error', message: 'This action requires a signed-in session.' },
+  'permission.cross_site_request': { tone: 'error', message: 'Cross-site requests are blocked. Try again from the app.' },
+  'permission.scope_required': { tone: 'error', message: 'You do not have permission for this Managed System.' },
+
+  'rate_limited.actor': {
+    tone: 'warning',
+    message: (detail) => {
+      if (detail?.budget_period) return previewRateLimitedMessage('actor', detail, 'en');
+      const wait = formatRetryAfter(detail, 'en');
+      return rateLimitedMessage(wait, 'en');
+    },
+  },
+  'rate_limited.workspace': {
+    tone: 'warning',
+    message: (detail) => previewRateLimitedMessage('workspace', detail, 'en'),
+  },
+  'rate_limited.ip': {
+    tone: 'warning',
+    message: (detail) => ipRateLimitedMessage(formatRetryAfter(detail, 'en'), 'en'),
+  },
+
+  'validation.failed': { tone: 'error', message: 'The entered values are invalid.' },
+  'validation.malformed_request': { tone: 'error', message: 'The request format is invalid.' },
+  'validation.unknown_capability': { tone: 'error', message: 'Unknown permission.' },
+  'validation.malformed_idempotency_key': { tone: 'error', message: 'The Idempotency-Key format is invalid. Refresh and try again.' },
+  'validation.sensitive_reason_required': { tone: 'error', message: 'This action is sensitive. Enter a reason.' },
+  'validation.immutable_field': { tone: 'error', message: 'This field cannot be changed.' },
+  'validation.unexpected_field': { tone: 'error', message: 'The request contains an unsupported field.' },
+
+  'conflict.idempotency_key_reuse': { tone: 'error', message: 'A different action was attempted with the same request key. Refresh and try again.' },
+  'conflict.capability_already_granted': { tone: 'info', message: 'This permission is already granted.' },
+  'conflict.capability_already_denied': { tone: 'info', message: 'This permission is already denied.' },
+  'conflict.permission_request_duplicate': { tone: 'info', message: 'An identical permission request is already in review.' },
+  'conflict.space_grants_disabled': { tone: 'error', message: 'This server has not enabled workspace approver assignments yet. Contact an operator.' },
+  'conflict.permission_not_active': { tone: 'info', message: 'This permission has already been settled or expired and is no longer active.' },
+  'conflict.duplicate_slug': { tone: 'error', message: 'This identifier is already in use.' },
+  'conflict.parent_archived': { tone: 'error', message: 'The parent item is archived and can no longer be changed.' },
+  'conflict.record_archived': { tone: 'error', message: 'This item is archived and can no longer be changed.' },
+  'conflict.system_managed': { tone: 'error', message: 'Platform-managed systems cannot be archived.' },
+  'conflict.saved_view_name_taken': { tone: 'error', message: 'This saved view name is already in use.' },
+  'conflict.permission_group_name_taken': { tone: 'error', message: 'This permission group name is already in use.' },
+  'conflict.stale_write': {
+    tone: 'warning',
+    message: (detail) =>
+      Number.isInteger(detail?.current_revision) && Number(detail?.current_revision) > 0
+        ? 'The request has changed. Review the latest request and try again.'
+        : 'Another user updated this record first. Load the latest version?',
+  },
+  'conflict.triage_already_committed': { tone: 'error', message: 'Triage is already complete and cannot be edited directly.' },
+  'conflict.survey_not_open': { tone: 'error', message: 'This survey is not accepting responses right now.' },
+  'conflict.survey_response_already_submitted': { tone: 'info', message: 'You have already submitted a response to this survey.' },
+  'conflict.survey_results_unavailable': { tone: 'error', message: 'Results for this survey are not available yet.' },
+
+  'not_found.record': { tone: 'error', message: 'The item does not exist or cannot be accessed.' },
+  'internal.unexpected': { tone: 'error', message: GENERIC_ERROR_MESSAGE_EN },
+
+  'voc.severity_not_user_settable': { tone: 'error', message: 'Severity can only be set during triage.' },
+  'voc.reporter_status_via_public_update_only': { tone: 'error', message: 'Public status can only be changed through an owner update.' },
+
+  'rich_content.disallowed_node': { tone: 'error', message: 'The content includes a disallowed element.' },
+  'rich_content.disallowed_attr': { tone: 'error', message: 'The content includes a disallowed attribute.' },
+  'rich_content.invalid_attr_value': { tone: 'error', message: 'An attribute value in the content is invalid.' },
+  'rich_content.missing_required_attr': { tone: 'error', message: 'A required attribute is missing from the content.' },
+  'rich_content.external_image_forbidden': { tone: 'error', message: 'External image links are not allowed.' },
+
+  'attachment.too_large': { tone: 'error', message: 'The attachment exceeds the size limit.' },
+  'attachment.unsupported_type': { tone: 'error', message: 'Unsupported file type.' },
+
+  'storage.unavailable': { tone: 'error', message: 'File storage is unavailable. Try again shortly.' },
+  'service.unavailable': { tone: 'error', message: 'The server could not complete the request in time. Try again shortly.' },
+
+  'reporter_facing_status.invalid_transition': { tone: 'warning', message: 'This status transition is not allowed.' },
+  'reporter_facing_status.gate_blocked': { tone: 'warning', message: 'The status cannot be changed due to a permission gate.' },
+};
 
 export const CATALOG: Partial<Record<ErrorCode, CatalogEntry>> = {
   // auth.*
@@ -115,15 +200,30 @@ export const CATALOG: Partial<Record<ErrorCode, CatalogEntry>> = {
   'reporter_facing_status.gate_blocked':       { tone: 'warning', message: '권한 게이트로 상태를 변경할 수 없습니다.' },
 };
 
+const GENERIC_ERROR_MESSAGES = {
+  ko: GENERIC_ERROR_MESSAGE,
+  en: GENERIC_ERROR_MESSAGE_EN,
+} as const;
+const RETRY_LABELS = {
+  ko: '최신 내용 불러오기',
+  en: 'Load latest',
+} as const;
+const CATALOGS = {
+  ko: CATALOG,
+  en: CATALOG_EN,
+} as const;
+
 export function errorMapper(
   envelope: ApiErrorEnvelope | null | undefined,
-  opts?: { onRetry?: () => void },
+  opts?: { onRetry?: () => void; lang?: 'ko' | 'en' },
 ): MappedError {
+  const lang = opts?.lang ?? 'ko';
+  const fallbackMessage = GENERIC_ERROR_MESSAGES[lang];
   if (!envelope || typeof envelope.code !== 'string') {
-    return { tone: 'error', message: GENERIC_ERROR_MESSAGE };
+    return { tone: 'error', message: fallbackMessage };
   }
 
-  const entry = CATALOG[envelope.code];
+  const entry = CATALOGS[lang][envelope.code];
   let message: string;
   let tone: Tone;
   let action: MappedError['action'];
@@ -132,12 +232,12 @@ export function errorMapper(
     message = typeof entry.message === 'function' ? entry.message(envelope.detail) : entry.message;
     tone = entry.tone;
   } else {
-    message = GENERIC_ERROR_MESSAGE;
+    message = fallbackMessage;
     tone = 'error';
   }
 
   if (envelope.code === 'conflict.stale_write' && opts?.onRetry) {
-    action = { label: '최신 내용 불러오기', run: opts.onRetry };
+    action = { label: RETRY_LABELS[lang], run: opts.onRetry };
   }
 
   return { tone, message, action };
@@ -145,7 +245,7 @@ export function errorMapper(
 
 export function mapUnknownError(
   error: unknown,
-  opts?: { onRetry?: () => void },
+  opts?: { onRetry?: () => void; lang?: 'ko' | 'en' },
 ): MappedError {
   if (error instanceof ApiError) return errorMapper(error.envelope, opts);
   if (error instanceof UnauthenticatedError) {

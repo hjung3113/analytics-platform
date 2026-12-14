@@ -26,13 +26,53 @@ export const PERMISSION_SCOPE_COPY = {
   unknownSpace: { ko: '알 수 없는 업무 시스템', en: 'Unknown space' },
 } as const;
 
+export const GRANT_SCOPE_TEXT = {
+  ko: { ...PERMISSION_SCOPE_COPY, requiredText: '· 필수' },
+  en: {
+    kind: 'Scope type',
+    kindPlaceholder: 'Select an option',
+    kindCapability: 'Feature permission',
+    requiredText: '· Required',
+    kindSystem: 'Managed System',
+    kindSite: 'Entire Site (including future processes)',
+    kindSiteRoom: 'Site and process',
+    target: 'Request target',
+    site: 'Site',
+    sitePlaceholder: 'Select a Site',
+    room: 'Process',
+    roomPlaceholder: 'Select a process',
+    loading: 'Loading Sites and processes.',
+    loadError: 'Could not load Sites and processes.',
+    retry: 'Try again',
+    noSites: 'There are no Sites to select.',
+    noRooms: 'There are no processes to select.',
+    kindMissing: 'Select a scope type.',
+    siteMissing: 'Select a Site.',
+    roomMissing: 'Select a process.',
+    notInCatalog: 'Missing from catalog',
+    unknownSpace: 'Unknown space',
+  },
+} as const;
+
+const scopeTargetText = {
+  ko: {
+    site: (site: string) => `Site ${site} 전체`,
+    site_room: (site: string, room: string) => `Site ${site} · 공정 ${room}`,
+  },
+  en: {
+    site: (site: string) => `Entire Site ${site}`,
+    site_room: (site: string, room: string) => `Site ${site} · Process ${room}`,
+  },
+};
+
 /** One-line target label for rows, drawers and summaries: `Site SITE-A 전체` / `Site SITE-A · 공정 RA1`. */
 export function formatPermissionScopeTarget(
   kind: PermissionScopeTargetKind,
   site: string,
   room?: string | null,
+  lang: keyof typeof scopeTargetText = 'ko',
 ): string {
-  return kind === 'site' ? `Site ${site} 전체` : `Site ${site} · 공정 ${room ?? ''}`;
+  return scopeTargetText[lang][kind](site, room ?? '');
 }
 
 /** Display the explicit Site or room target. Managed System and Space labels are resolved by the caller. */
@@ -42,35 +82,42 @@ export function scopeTargetLabelOf(
     scope_site?: string | null | undefined;
     scope_room?: string | null | undefined;
   },
+  lang: keyof typeof scopeTargetText = 'ko',
 ): string | null {
   if ((row.scope_kind === 'site' || row.scope_kind === 'site_room') && row.scope_site) {
-    return formatPermissionScopeTarget(row.scope_kind, row.scope_site, row.scope_room);
+    return formatPermissionScopeTarget(row.scope_kind, row.scope_site, row.scope_room, lang);
   }
   return null;
 }
 
 /** Same as `scopeTargetLabelOf` for request rows (`requested_scope_*`). */
-export function requestedScopeTargetLabel(row: {
-  requested_scope_kind?: string | undefined;
-  requested_scope_site?: string | null | undefined;
-  requested_scope_room?: string | null | undefined;
-}): string | null {
+export function requestedScopeTargetLabel(
+  row: {
+    requested_scope_kind?: string | undefined;
+    requested_scope_site?: string | null | undefined;
+    requested_scope_room?: string | null | undefined;
+  },
+  lang: keyof typeof scopeTargetText = 'ko',
+): string | null {
   return scopeTargetLabelOf({
     scope_kind: row.requested_scope_kind,
     scope_site: row.requested_scope_site,
     scope_room: row.requested_scope_room,
-  });
+  }, lang);
 }
 
 /** Same as `scopeTargetLabelOf` for a held grant (`granted_scope_*`), e.g. a request detail's covering grant. */
-export function grantedScopeTargetLabel(row: {
-  granted_scope_kind?: string | undefined;
-  granted_scope_site?: string | null | undefined;
-  granted_scope_room?: string | null | undefined;
-}): string | null {
+export function grantedScopeTargetLabel(
+  row: {
+    granted_scope_kind?: string | undefined;
+    granted_scope_site?: string | null | undefined;
+    granted_scope_room?: string | null | undefined;
+  },
+  lang: keyof typeof scopeTargetText = 'ko',
+): string | null {
   return scopeTargetLabelOf({
     scope_kind: row.granted_scope_kind,
     scope_site: row.granted_scope_site,
     scope_room: row.granted_scope_room,
-  });
+  }, lang);
 }

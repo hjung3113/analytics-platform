@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PERMISSION_REQUEST_FLOW_COPY } from '../../../../lib/copy/permission-requests';
+import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { PERMISSION_SCOPE_COPY } from '../../../../lib/copy/permission-scope';
 import { scopeCandidatesBody, scopeCreateResultBody } from '../../../../test/fixtures/permission-scope';
 import { RequestAccessButton, type RequestAccessButtonProps } from '../../../../components/request-access-button';
@@ -189,6 +190,34 @@ describe('<RequestAccessButton> Site·공정 target', () => {
     expect(posts()[0]?.body).toMatchObject({ requested_scope_room: 'RB4', reason: '공정 확인' });
     expect(screen.getByText('Site SITE-B · 공정 RB4')).toBeInTheDocument();
     expect(screen.getByText('공정 확인')).toBeInTheDocument();
+  });
+
+  it('translates the submitted site and process label when language changes on the same mount', async () => {
+    const client = new QueryClient();
+    const seam: HostSeam = {
+      canLink: () => true, Link: ({ to, children }) => <a href={to}>{children}</a>, notifyError: vi.fn(), notifySuccess: vi.fn(),
+    };
+    const node = (lang: 'ko' | 'en') => (
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={{ ...seam, lang }}>
+          <RequestAccessButton scopeTarget={{ kind: 'site_room', site: 'SITE-B', room: 'RB4' }}
+            returnRouteIntent={RETURN_ROUTE} />
+        </HostSeamProvider>
+      </QueryClientProvider>
+    );
+    const view = render(node('ko'));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '권한 요청' }));
+    expect(await screen.findByRole('combobox', { name: '공정' })).toHaveTextContent('RB4');
+    await user.type(screen.getByTestId('permission-request-reason'), 'Inspect the process');
+    await user.click(screen.getByRole('button', { name: '요청 제출' }));
+    expect(await screen.findByText('Site SITE-B · 공정 RB4')).toBeInTheDocument();
+
+    view.rerender(node('en'));
+    expect(screen.getByText('Site SITE-B · Process RB4')).toBeInTheDocument();
+    expect(screen.queryByText('Site SITE-B · 공정 RB4')).not.toBeInTheDocument();
+    expect(screen.getByTestId('permission-request-id')).toHaveTextContent(REQUEST_ID);
+    expect(posts()).toHaveLength(1);
   });
 
   it('a capability target keeps today\'s form and never reads Site·공정 candidates', async () => {

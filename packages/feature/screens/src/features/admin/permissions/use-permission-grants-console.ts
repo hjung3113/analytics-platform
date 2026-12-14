@@ -14,6 +14,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
+import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
+import { useHostLang } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import {
   type PermissionGrantTab,
@@ -83,6 +85,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
         : {},
     [actorDirectoryState, actors.actors],
   );
+  const lang = useHostLang();
+  const unavailableText = PERMISSION_GRANTS_COPY[lang].personNameUnavailable;
   const actorNames = React.useMemo(
     () =>
       Object.fromEntries(
@@ -92,10 +96,11 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
             id: actor.id,
             displayName: actor.display_name,
             email: actor.email,
+            unavailableText,
           }),
         ]),
       ),
-    [directoryActorsById],
+    [directoryActorsById, unavailableText],
   );
   const resolveActorName = React.useCallback(
     (id: string) => {
@@ -105,9 +110,10 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
         displayName: actor?.display_name,
         email: actor?.email,
         pending: actorDirectoryState === 'pending',
+        unavailableText,
       });
     },
-    [actorDirectoryState, directoryActorsById],
+    [actorDirectoryState, directoryActorsById, unavailableText],
   );
   const managedSystemsQuery = useQuery({ ...managedSystemsCatalogQuery(), retry: false });
   const managedSystemNames = Object.fromEntries(

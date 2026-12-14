@@ -11,11 +11,12 @@ import {
 } from '../../../lib/api/permission-requests';
 import type { ApiError } from '../../../lib/api/types';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
-import { useHostNotice } from '../../../lib/host/host-seam';
+import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import { decidePermissionRequestBatch } from '../../../lib/api/permission-groups';
 import { fetchPermissionRequestAdminDetail } from '../../../lib/api/permission-admin';
-import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
+import { PERMISSION_DECISION_TEXT } from '../../../lib/copy/admin-permissions';
+import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import type { ApprovePermissionRequest, PermissionDecisionResult } from '@ap/feature-shared';
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
@@ -43,6 +44,9 @@ export function useDecidePermissionRequest(
 ): UseMutationResult<ReviewDecisionResult, ApiError, DecidePermissionRequestArgs> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
+  const lang = useHostLang();
+  const groupCopy = PERMISSION_GROUP_TEXT[lang];
+  const decisionCopy = PERMISSION_DECISION_TEXT[lang];
 
   return useMutation({
     mutationFn: async ({
@@ -93,7 +97,7 @@ export function useDecidePermissionRequest(
     onSuccess: async (data, args, boundary) => {
       if (!canAcceptAdminWrite(queryClient, boundary)) return;
       onSucceeded?.(data);
-      notify({ tone: 'success', message: args.batch && args.action === 'approve' ? PERMISSION_GROUP_COPY.decided(args.batch.approveIds.length, Object.keys(args.batch.revisions).length - args.batch.approveIds.length) : '권한 요청이 처리되었습니다.' });
+      notify({ tone: 'success', message: args.batch && args.action === 'approve' ? groupCopy.decided(args.batch.approveIds.length, Object.keys(args.batch.revisions).length - args.batch.approveIds.length) : decisionCopy.decided });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: permissionRequestsReviewKey }),
         queryClient.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(args.id) }),
@@ -109,7 +113,7 @@ export function useDecidePermissionRequest(
     onError: async (error: ApiError, args, boundary) => {
       if (!isCurrentAdminData(queryClient, boundary)) return;
       adminWriteDenied(queryClient, permissionRequestsReviewKey, error);
-      notify({ tone: 'error', message: mapUnknownError(error).message });
+      notify({ tone: 'error', message: mapUnknownError(error, { lang }).message });
       if (error.code === 'conflict.stale_write') {
         onStale?.();
         await Promise.all([

@@ -4,8 +4,9 @@ import * as React from 'react';
 
 import { fetchPermissionRequestAdminDetail } from '../../../lib/api/permission-admin';
 import { permissionRequestAdminDetailKey } from '../../../lib/api/permission-requests';
-import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
+import { PERMISSION_REVIEW_TEXT as COPY } from '../../../lib/copy/admin-permissions';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
+import { useHostLang } from '../../../lib/host/host-seam';
 import type { SystemNamesRead } from './permission-request-decision-form';
 import { PermissionRequestDetail } from './permission-request-detail';
 
@@ -62,6 +63,7 @@ export function SelectedPermissionRequestDetail({
   /** Absent = the standalone panel. Present = the host draws the parts in place (the screen stays mounted, so the draft survives). */
   renderDetail?: (parts: ClosableDetailParts) => React.ReactNode;
 }) {
+  const lang = useHostLang();
   const query = useQuery({
     queryKey: permissionRequestAdminDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestAdminDetail(id, signal),
@@ -73,16 +75,16 @@ export function SelectedPermissionRequestDetail({
   if (query.isError || !detail || !query.isFetchedAfterMount) {
     if (renderDetail) {
       return renderDetail({
-        title: '권한 요청',
+        title: COPY.request[lang],
         body: (
           <div className="flex flex-col gap-3" data-testid="permission-request-detail-panel">
             <p role={query.isError ? 'alert' : 'status'}>
               {query.isError
-                ? ADMIN_PERMISSIONS_COPY.detailError
-                : ADMIN_PERMISSIONS_COPY.detailLoading}
+                ? COPY.detailError[lang]
+                : COPY.detailLoading[lang]}
             </p>
             {query.isError ? (
-              <Button onClick={() => void query.refetch()}>{ADMIN_PERMISSIONS_COPY.retry}</Button>
+              <Button onClick={() => void query.refetch()}>{COPY.retry[lang]}</Button>
             ) : null}
           </div>
         ),
@@ -91,16 +93,16 @@ export function SelectedPermissionRequestDetail({
     }
     return (
       <aside className="flex flex-col gap-3 p-5" data-testid="permission-request-detail-panel">
-        <Button variant="ghost" aria-label="패널 닫기" onClick={onClose}>
-          닫기
+        <Button variant="ghost" aria-label={COPY.closePanel[lang]} onClick={onClose}>
+          {COPY.close[lang]}
         </Button>
         <p role={query.isError ? 'alert' : 'status'}>
           {query.isError
-            ? ADMIN_PERMISSIONS_COPY.detailError
-            : ADMIN_PERMISSIONS_COPY.detailLoading}
+            ? COPY.detailError[lang]
+            : COPY.detailLoading[lang]}
         </p>
         {query.isError ? (
-          <Button onClick={() => void query.refetch()}>{ADMIN_PERMISSIONS_COPY.retry}</Button>
+          <Button onClick={() => void query.refetch()}>{COPY.retry[lang]}</Button>
         ) : null}
       </aside>
     );

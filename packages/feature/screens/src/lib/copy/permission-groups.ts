@@ -33,12 +33,108 @@ export const PERMISSION_GROUP_COPY = {
   decided: (approved: number, rejected: number) => `권한 ${approved}개를 부여하고 ${rejected}개를 거절했습니다.`,
 } as const;
 
-export function pickGroupCapabilities(capabilities: readonly string[], requestable: ReadonlySet<string>, held: ReadonlySet<string>) {
+export const PERMISSION_GROUP_TEXT = {
+  ko: {
+    ...PERMISSION_GROUP_COPY,
+    editTitle: (name: string) => `${name} · ${PERMISSION_GROUP_COPY.edit}`,
+    shareTitle: (name: string) => `«${name}» ${PERMISSION_GROUP_COPY.share}`,
+    addPerson: (name: string) => `${name} ${PERMISSION_GROUP_COPY.add}`,
+    editItemLabel: (name: string) => `«${name}» ${PERMISSION_GROUP_COPY.edit}`,
+    shareItemLabel: (name: string) => `«${name}» ${PERMISSION_GROUP_COPY.share}`,
+  },
+  en: {
+    title: 'Permission groups',
+    create: 'Create permission group',
+    personalCreate: 'Create personal permission group',
+    catalog: 'Request from a permission group',
+    catalogLabel: 'Permission group to request',
+    edit: 'Edit',
+    share: 'Share',
+    name: 'Name',
+    description: 'Description',
+    capabilities: 'Permissions',
+    save: 'Save',
+    make: 'Create',
+    cancel: 'Cancel',
+    archive: 'Archive',
+    personalNotice: 'Personal permission groups are bundles for submitting requests. Sensitive and administrator permissions cannot be included.',
+    nonRetroactive: 'Editing or archiving a permission group does not change existing grants or requests. Changes apply from the next request or grant.',
+    loading: 'Loading permission groups.',
+    error: 'Could not load permission groups.',
+    empty: 'There are no permission groups to show.',
+    retry: 'Try again',
+    unavailable: 'Could not open this permission group. Check whether it is shared with you.',
+    searchPeople: 'Add by person name',
+    search: 'Search name',
+    link: 'Link',
+    copy: 'Copy',
+    copied: 'Copied',
+    copyFailed: 'Could not copy the link.',
+    shareNotice: 'Only people this group is shared with can open and request it. Permissions take effect after an administrator approves them.',
+    close: 'Close',
+    add: 'Add',
+    noPeople: 'No matching people.',
+    peopleError: 'Could not load people.',
+    missing: 'Excluded',
+    held: 'Already held',
+    unrequestable: 'Not requestable',
+    grantMissing: 'Unavailable permissions',
+    reasonRequired: 'Reason · Required',
+    checklist: 'Permissions to approve',
+    unchecked: 'Unchecked permissions will be rejected',
+    selectionRequired: 'Select at least one permission to approve.',
+    creator: 'Created by',
+    sharedWith: 'Shared with',
+    grants: 'Grants',
+    updated: 'Updated',
+    none: 'None',
+    unknown: 'Unknown',
+    origin: (name: string) => `Permission group “${name}”`,
+    grantCount: (count: number | null) => `${count ?? 'Unknown'} grants`,
+    shareCount: (count: number) => `Shared with ${count}`,
+    grantValue: (count: number | null) => `${count ?? 'Unknown'}`,
+    unshare: (name: string) => `Remove ${name}`,
+    shareLimit: (max: number) => `You can share with up to ${max} people.`,
+    unavailableCapability: 'This permission is currently unavailable. Remove it before saving.',
+    remove: 'Remove',
+    requestTitle: 'Permission request',
+    searchCapabilities: 'Search permission names and descriptions',
+    noGrantCandidate: 'Unavailable for this recipient',
+    system: 'Managed System',
+    batchFootnote: 'Approved permissions are granted individually with this permission group recorded as the source.',
+    source: 'Source',
+    batchAnswer: 'Send more info',
+    answer: 'Additional information',
+    answered: 'Sent additional information.',
+    pickSystemFirst: 'Choose a Managed System to select the permissions in this group.',
+    grantSystem: 'Managed System for the permission group',
+    selectSystem: 'Select a Managed System',
+    kind: { operator: 'Operator permission group', personal: 'Personal permission group' },
+    tabs: { all: 'All', operator: 'Operator', personal: 'Personal' },
+    count: (n: number) => (n === 1 ? '1 permission' : `${n} permissions`),
+    approve: (n: number) => `Approve ${n} selected`,
+    outcome: (approved: number, rejected: number) => `Approved ${approved} · Rejected ${rejected}`,
+    decided: (approved: number, rejected: number) => `Granted ${approved} and rejected ${rejected} permissions.`,
+    editTitle: (name: string) => `${name} · Edit`,
+    shareTitle: (name: string) => `Share “${name}”`,
+    addPerson: (name: string) => `Add ${name}`,
+    editItemLabel: (name: string) => `Edit “${name}”`,
+    shareItemLabel: (name: string) => `Share “${name}”`,
+  },
+} as const;
+
+type GroupCapabilityExclusion = { capability: string; reason: 'held' | 'unrequestable' };
+
+export function pickGroupCapabilities(
+  capabilities: readonly string[],
+  requestable: ReadonlySet<string>,
+  held: ReadonlySet<string>,
+): { selected: string[]; missing: GroupCapabilityExclusion[] } {
   const selected: string[] = [];
-  const missing: { capability: string; reason: string }[] = [];
+  const missing: GroupCapabilityExclusion[] = [];
   for (const capability of capabilities) {
-    if (held.has(capability)) missing.push({ capability, reason: PERMISSION_GROUP_COPY.held });
-    else if (!requestable.has(capability)) missing.push({ capability, reason: PERMISSION_GROUP_COPY.unrequestable });
+    if (held.has(capability)) missing.push({ capability, reason: 'held' });
+    else if (!requestable.has(capability)) missing.push({ capability, reason: 'unrequestable' });
     else selected.push(capability);
   }
   return { selected, missing };
