@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { useMessages } from '@ap/kernel';
-import { Button, FormField, Input } from '@ap/ui';
+import { Button, FieldLabel, FormField, Input } from '@ap/ui';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
 import {
   hasRetryableRows, planRun, rememberConfirmations, settledAttempts, waitingRows,
@@ -77,6 +77,8 @@ export type BatchActionBarProps<Row, Request> = {
   /** Report settled outcomes when an unmount interrupts a wait. */
   onLeaveDuringWait?: LeaveNotice;
   onClear?(): void;
+  /** Places compact selection controls in a caller-owned toolbar. Results stay where the bar is mounted. */
+  renderToolbar?(controls: ReactNode): ReactNode;
 };
 
 type LeaveNotice = (succeeded: number, failures: readonly { label: string; reason: string }[]) => void;
@@ -105,12 +107,16 @@ function summarize<Request>(records: AttemptRecords<Request>) {
 }
 
 export function BatchActionBar<Row, Request>({
-  rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, onClear,
+  rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, onClear, renderToolbar,
 }: BatchActionBarProps<Row, Request>) {
   const t = useMessages(messages);
   const reasonId = useId();
   const reasonInput = useRef<HTMLInputElement>(null);
   const focusOnReveal = useRef(false);
+  const runFocusOrigin = useRef<Element | null>(null);
+  const progressRef = useRef<HTMLDivElement>(null);
+  const summaryRef = useRef<HTMLParagraphElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
   const activeRun = useRef<ActiveRun<Request> | null>(null);
   const [confirmations, setConfirmations] = useState<ConfirmationLedger<Request>>(() => new Map());
   const [draft, setDraft] = useState<{ actionId: string; reason: string; showReasonError?: boolean } | null>(null);
@@ -149,6 +155,18 @@ export function BatchActionBar<Row, Request>({
     if (reasonError || focusOnReveal.current) reasonInput.current?.focus();
     focusOnReveal.current = false;
   }, [reasonError, action?.id]);
+  useLayoutEffect(() => {
+    const origin = runFocusOrigin.current;
+    const summary = summaryRef.current;
+    if (!origin || !summary) return;
+    if (!pending) runFocusOrigin.current = null;
+    const progress = progressRef.current;
+    const { activeElement, body } = summary.ownerDocument;
+    if (activeElement !== origin && activeElement !== progress && activeElement !== summary && activeElement !== body) return;
+    const retry = retryRef.current;
+    if (!pending && retry && !retry.disabled) retry.focus();
+    else (progress ?? summary).focus();
+  }, [phase, selectedIds.length, pending]);
 
   function press(target: BatchAction<Row, Request>) {
     const current = target.id === action?.id;
@@ -174,6 +192,7 @@ export function BatchActionBar<Row, Request>({
     const unlock = () => onRunChange?.(null);
     const succeededBefore = mode === 'retry' ? summarize(prior).succeeded : 0;
     const run: ActiveRun<Request> = { controller, unlock, onLeaveDuringWait, succeededBefore };
+    if (renderToolbar) runFocusOrigin.current = summaryRef.current?.ownerDocument.activeElement ?? null;
     activeRun.current = run;
     onRunChange?.(controller.signal);
     setPhase({ kind: 'running' });
@@ -209,6 +228,7 @@ export function BatchActionBar<Row, Request>({
     const active = activeRun.current;
     const wait = active?.wait;
     if (active && !wait) return;
+    runFocusOrigin.current = null;
     active?.controller.abort();
     activeRun.current = null;
     active?.unlock();
@@ -244,7 +264,7 @@ export function BatchActionBar<Row, Request>({
     const selectedCount = [...earlier.keys()].filter(id => selection.has(id)).length;
     return [{ target, records: earlier, selectedCount }];
   });
-  const actionButtons = <div className="flex flex-wrap items-center gap-2">
+  const actionButtons = <div className={renderToolbar ? 'flex shrink-0 items-center gap-2' : 'flex flex-wrap items-center gap-2'}>
     {actions.map(target => <Button key={target.id} type="button" size="toolbar" variant={target.tone === 'danger' ? 'destructive' : 'secondary'}
       disabled={pending || displayedSelectionCount === 0} onClick={() => press(target)}>
       {typeof target.label === 'function' ? target.label(displayedSelectionCount) : target.label}
@@ -252,44 +272,86 @@ export function BatchActionBar<Row, Request>({
     {onClear && <Button type="button" variant="ghost" size="toolbar" disabled={phase.kind === 'running'} onClick={clear}>{t('clear')}</Button>}
   </div>;
   const reasonErrorId = `${reasonId}-error`;
-  return <div className={hasSelection || report || earlierConfirmations.length > 0 ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined}>
-    {hasSelection && <div className="flex flex-wrap items-start gap-2" aria-busy={pending}>
+  const reasonProps = {
+    ref: reasonInput,
+    inputSize: 'toolbar' as const,
+    maxLength: action?.reasonMaxLength,
+    value: reason,
+    'aria-invalid': reasonError || undefined,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => {
+      if (!action) return;
+      const value = event.target.value;
+      setDraft({ actionId: action.id, reason: value, showReasonError: Boolean(reasonError && !value.trim()) });
+    },
+  };
+  const progress = <>
+    {phase.kind === 'running' && t('running')}
+    {phase.kind === 'waiting' && <>
+      <span className="block">{t('resume', { seconds: phase.seconds })}</span>
+      <span className="block">{t('remaining', { count: waiting.length })}</span>
+    </>}
+  </>;
+  const inToolbar = Boolean(renderToolbar && hasSelection);
+  const resultListProps = renderToolbar ? { tabIndex: 0 } : {};
+  const resultScrollClass = renderToolbar ? ' max-h-24 overflow-y-auto wrap-anywhere' : '';
+  const hasResults = report || earlierConfirmations.length > 0;
+  const showPanel = renderToolbar ? hasResults || pending && !inToolbar || waiting.length > 0 : hasResults || hasSelection;
+  return <div className={showPanel ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined}>
+    {inToolbar && renderToolbar?.(
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="shrink-0 text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>
+        {pending ?
+          <div ref={progressRef} tabIndex={-1} role="status" className="min-w-0 text-xs leading-tight">{progress}</div>
+          : action && action.reason !== 'forbidden' && (
+            <>
+              <FieldLabel htmlFor={reasonId} className="shrink-0" required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}>
+                {t('reason')}
+              </FieldLabel>
+              <div className="w-44 min-w-0">
+                <Input {...reasonProps} id={reasonId}
+                  aria-required={action.reason === 'required' || undefined}
+                  aria-describedby={reasonError ? reasonErrorId : undefined} />
+                <p id={reasonErrorId} aria-live="polite" className={reasonError ? 'truncate text-xs leading-none text-text-danger-label' : 'sr-only'}>
+                  {reasonError && t('reasonRequired')}
+                </p>
+              </div>
+            </>
+          )}
+        {actionButtons}
+      </div>,
+    )}
+    {hasSelection && !renderToolbar && <div className="flex flex-wrap items-start gap-2" aria-busy={pending}>
       <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>
       <div className="flex min-w-0 flex-col gap-1.5">
         {action && action.reason !== 'forbidden' ? <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}
           action={actionButtons} {...(reasonError ? { describedBy: reasonErrorId } : {})}>
-          {control => <Input {...control} ref={reasonInput} inputSize="toolbar" maxLength={action.reasonMaxLength} value={reason} disabled={pending}
-            aria-invalid={reasonError || undefined}
-            onChange={event => setDraft({ actionId: action.id, reason: event.target.value, showReasonError: Boolean(reasonError && !event.target.value.trim()) })} />}
+          {control => <Input {...control} {...reasonProps} disabled={pending} />}
         </FormField> : actionButtons}
         <p id={reasonErrorId} aria-live="polite" className={reasonError ? 'text-xs text-text-danger-label break-keep' : 'sr-only'}>
           {reasonError && t('reasonRequired')}
         </p>
       </div>
     </div>}
-    <p role="status" aria-live="polite" className={pending || report ? 'text-sm' : 'sr-only'}>
-      {phase.kind === 'running' && t('running')}
-      {phase.kind === 'waiting' && <>
-        <span className="block">{t('resume', { seconds: phase.seconds })}</span>
-        <span className="block">{t('remaining', { count: waiting.length })}</span>
-      </>}
+    <p ref={renderToolbar ? summaryRef : undefined} tabIndex={renderToolbar ? -1 : undefined}
+      role="status" aria-live="polite" className={pending && !inToolbar || report ? 'text-sm' : 'sr-only'}>
+      {!inToolbar && progress}
       {report && <span className="block">{t('results', { succeeded: report.succeeded, failed: report.failures.length })}</span>}
     </p>
-    {phase.kind === 'waiting' && <ul className="space-y-1 text-sm text-text-secondary">
+    {phase.kind === 'waiting' && <ul {...resultListProps} className={`space-y-1 text-sm text-text-secondary${resultScrollClass}`}>
       {waiting.map(row => <li key={row.rowId}>{row.label} · {t('waiting')}</li>)}
     </ul>}
     {report && phase.batch && report.failures.length > 0 && <>
-      <ul className="space-y-1 text-sm text-accent-danger">
+      <ul {...resultListProps} className={`space-y-1 text-sm text-accent-danger${resultScrollClass}`}>
         {report.failures.map(failure => <li key={failure.rowId}><strong>{failure.label}</strong> · {failure.reason}</li>)}
       </ul>
-      <Button type="button" variant="secondary" size="toolbar" disabled={pending || !retryAction || !hasRetryableRows(phase.batch.records, selection)}
+      <Button ref={renderToolbar ? retryRef : undefined} type="button" variant="secondary" size="toolbar" disabled={pending || !retryAction || !hasRetryableRows(phase.batch.records, selection)}
         onClick={() => {
           if (retryAction) void execute(retryAction, 'retry', undefined, phase.batch?.records);
         }}>{t('retry')}</Button>
     </>}
     {earlierConfirmations.map(({ target, records, selectedCount }) => <div key={target.id} className="space-y-1">
       <p className="text-sm text-text-secondary">{t('earlierUnknown')}</p>
-      <ul aria-label={t('earlierUnknown')} className="space-y-1 text-sm text-text-secondary">
+      <ul {...resultListProps} aria-label={t('earlierUnknown')} className={`space-y-1 text-sm text-text-secondary${resultScrollClass}`}>
         {Array.from(records.values(), attempt =>
           <li key={attempt.rowId}><strong>{attempt.label}</strong> · {attempt.message}</li>)}
       </ul>

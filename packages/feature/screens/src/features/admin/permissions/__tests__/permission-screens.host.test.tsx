@@ -36,7 +36,7 @@ vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
   useWorkspaceActors: () => ({ isPending: false, isError: false, actors: [] }),
 }));
 
-import { PermissionGrantsScreen } from '../permission-grants-screen';
+import { PermissionGrantsScreen, type PermissionGrantBatchParts } from '../permission-grants-screen';
 import { PermissionRequestsScreen } from '../permission-requests-screen';
 import { usePermissionGrantsConsole } from '../use-permission-grants-console';
 import { approveWorkspaceAdmin } from '../../../../test/workspace-admin';
@@ -252,6 +252,23 @@ describe('PermissionRequestsScreen over the host seam', () => {
 });
 
 describe('PermissionGrantsScreen over the host seam', () => {
+  it('gives the batch renderer a selection slot in the tab row', async () => {
+    function BatchProbe({ toolbar }: PermissionGrantBatchParts) {
+      return <>
+        {toolbar?.render(<span>Batch controls</span>)}
+        <button type="button" onClick={() => toolbar?.setOccupied(true)}>Select grants</button>
+      </>;
+    }
+    mount({}, () => <PermissionGrantsScreen autoSelect={false} renderBatch={parts => <BatchProbe {...parts} />} />);
+    expect(await screen.findByRole('tablist')).toBeInTheDocument();
+    const controls = screen.getByText('Batch controls');
+    const panel = screen.getByRole('tabpanel');
+    expect(controls.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Select grants' }));
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByText('Batch controls')).toBeVisible();
+  });
+
   it('autoSelect=false: opening writes nothing', async () => {
     mount({}, () => <PermissionGrantsScreen autoSelect={false} renderDetail={() => null} />);
     await waitFor(() => expect(screen.getAllByText('voc.triage')).toHaveLength(2));

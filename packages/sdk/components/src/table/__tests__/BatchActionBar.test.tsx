@@ -1,8 +1,8 @@
 import { I18nProvider } from '@ap/kernel';
 import { useState } from 'react';
-import { cleanup, act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BatchActionBar, type BatchAction, type BatchRowOutcome } from '../BatchActionBar';
+import { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from '../BatchActionBar';
 
 afterEach(cleanup);
 
@@ -50,6 +50,24 @@ describe('BatchActionBar', () => {
     const count = screen.getByText('3개 선택');
     expect(count).toHaveClass('h-8', 'items-center');
     expect(count).not.toHaveClass('self-center');
+  });
+
+  it('hands only selection controls to the toolbar renderer', async () => {
+    const run = vi.fn<Run>().mockResolvedValue({ kind: 'refused', message: 'Try later' });
+    const renderToolbar: BatchActionBarProps<Row, Request>['renderToolbar'] = controls =>
+      <div role="group" aria-label="Selection controls">{controls}</div>;
+    render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id}
+      getRowLabel={row => row.name} actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(run) }]}
+      onRowsSucceeded={vi.fn()} renderToolbar={renderToolbar} />, { wrapper: I18nProvider });
+    const toolbar = within(screen.getByRole('group', { name: 'Selection controls' }));
+    fireEvent.change(toolbar.getByRole('textbox'), { target: { value: 'Annual review' } });
+    const action = toolbar.getByRole('button', { name: 'Revoke' });
+    action.focus();
+    fireEvent.click(action);
+    const retry = await screen.findByRole('button', { name: '실패한 행만 다시 시도' });
+    expect(toolbar.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
+    expect(screen.getByRole('listitem')).toHaveTextContent('Try later');
+    expect(retry).toHaveFocus();
   });
 
   it('runs the three selected rows with one shared reason and reports one success', async () => {

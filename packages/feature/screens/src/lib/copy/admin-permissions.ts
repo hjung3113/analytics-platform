@@ -201,6 +201,11 @@ export const ADMIN_PERMISSIONS_COPY = {
   },
 } as const;
 
+export const BATCH_REVOKE_ACTION_COPY = {
+  ko: ADMIN_PERMISSIONS_COPY.batchRevoke.action,
+  en: (count: number) => count === 1 ? 'Revoke 1 grant' : `Revoke ${count} grants`,
+};
+
 export const PERMISSION_REVIEW_TEXT = {
   title: { ko: '권한 요청 검토', en: 'Permission request review' },
   subtitle: { ko: '권한 요청을 검토하고 결정합니다.', en: 'Review and decide permission requests.' },
