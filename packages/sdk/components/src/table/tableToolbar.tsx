@@ -3,14 +3,14 @@
  * menu (replaces the native select), the `⋯` overflow menu and the width rule that decides what moves into it.
  * Internal module: not exported from `index.ts`.
  */
-import { useRef, useState, type ReactNode, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { ChevronDown, Columns3, Copy, Download, FileSpreadsheet, FileText, Loader2, MoreHorizontal } from 'lucide-react';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { TABLE_SIZES, parseTableSize, type TableSize } from './tableSize';
 import {
   Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
-  DropdownMenuTrigger, InfoTip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, shortcutLabel,
+  DropdownMenuTrigger, InfoTip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope, shortcutLabel,
 } from '@ap/ui';
 import { ColumnsPopover, ColumnsPopoverStateProvider, type ColumnsPopoverProps } from './ColumnsPopover';
 import { exportItemName, exportTarget, FORMAT_LABEL, type ExportFormat, type ExportScopeKind } from './tableMessages';
@@ -112,22 +112,42 @@ export function TableSizeSubmenu({ value, onChange }: { lang: Lang; value: Table
 }
 
 /** `⋯`: the controls that no longer fit, as menu items in toolbar order. Rendered only when something collapsed. */
-export function MoreMenu({ children, onCloseAutoFocus, triggerRef, compact }: { lang: Lang; children: ReactNode; onCloseAutoFocus?: (event: Event) => void; triggerRef?: Ref<HTMLButtonElement>; compact?: boolean }) {
+function MoreMenu({ children, onColumns, withholding, triggerRef, compact }: {
+  children: (chooseColumns: () => void) => ReactNode;
+  onColumns: () => void;
+  withholding?: boolean;
+  triggerRef?: Ref<HTMLButtonElement>;
+  compact?: boolean;
+}) {
   const m = useMessages(COMPONENTS_MESSAGES);
+  const [opening, setOpening] = useState(0);
+  const pendingColumns = useRef<number | null>(null);
+  // Discard the request when eligibility changes or the toolbar drops this menu.
+  useLayoutEffect(() => () => { pendingColumns.current = null; }, [withholding]);
   const label = m(compact ? 'tableSettings' : 'tableMore');
   const trigger = (
     <DropdownMenuTrigger asChild>
       <Button ref={triggerRef} variant="secondary" size="toolbar" data-table-more aria-label={label}><MoreHorizontal className="size-3.5" aria-hidden /></Button>
     </DropdownMenuTrigger>
   );
-  return <DropdownMenu>
+  return <DropdownMenu onOpenChange={open => {
+    if (!open) return;
+    pendingColumns.current = null;
+    setOpening(previous => previous + 1);
+  }}>
     {compact ? <TooltipProvider delayDuration={200}>
       <Tooltip>
         <TooltipTrigger asChild>{trigger}</TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
     </TooltipProvider> : trigger}
-    <DropdownMenuContent align="end" className="min-w-48" onCloseAutoFocus={onCloseAutoFocus}>{children}</DropdownMenuContent>
+    {/* Radix returns focus asynchronously. Each opening owns its callbacks, even if the previous close is pending. */}
+    <DropdownMenuContent key={opening} align="end" className="min-w-48" onCloseAutoFocus={event => {
+      if (pendingColumns.current !== opening) return;
+      pendingColumns.current = null;
+      event.preventDefault();
+      onColumns();
+    }}>{children(() => { pendingColumns.current = opening; })}</DropdownMenuContent>
   </DropdownMenu>;
 }
 
@@ -179,6 +199,8 @@ type TableToolbarProps<T> = {
   tableSize: TableSize;
   setTableSize: (size: TableSize) => void;
   canExport: boolean;
+  /** Present only when the given-rows table opts into withholding. */
+  withholding?: boolean;
   exporting: boolean;
   copying: boolean;
   exportNote: string | null;
@@ -194,19 +216,19 @@ type TableToolbarProps<T> = {
 
 export function TableToolbar<T>({
   visible, toolbarRef, className, children, summary, pageControls, merged, controlsRef, overflow, compact, columns,
-  groupColumns, groupBy, changeGroup, tableSize, setTableSize, canExport, exporting, copying,
+  groupColumns, groupBy, changeGroup, tableSize, setTableSize, canExport, withholding, exporting, copying,
   exportNote, copyNote, selectedCount, copySelectionCount, allSelected, filteredCount, runExport, runCopy, onExportOpenChange,
 }: TableToolbarProps<T>) {
   const { t, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   // The inline copy trigger unmounts when its action moves into the overflow menu.
   const [copyTip, setCopyTip] = useState(false);
-  const openColumnsAfterMenu = useRef(false);
+  if (withholding && copyTip) setCopyTip(false);
   // 「컬럼」 in `⋯`: the popover has only an anchor (no trigger), so `⋯` is the focus-return target and a pointer-outside close keeps the pointer's focus.
   const moreButton = useRef<HTMLButtonElement>(null);
   const columnsOutside = useRef(false);
   const exportItems = (kind: ExportScopeKind, count: number | null) => (['xlsx', 'csv'] as const).map(format =>
-    <DropdownMenuItem key={format} className={exportItemClass} disabled={exporting} aria-label={exportItemName(kind, count, format, lang)} onSelect={() => { void runExport(format, kind); }}>
+    <DropdownMenuItem key={format} className={exportItemClass} disabled={exporting || withholding} aria-label={exportItemName(kind, count, format, lang)} onSelect={() => { void runExport(format, kind); }}>
       {format === 'xlsx' ? <FileSpreadsheet className="mr-2 size-3.5" aria-hidden /> : <FileText className="mr-2 size-3.5" aria-hidden />}{FORMAT_LABEL[format]}
     </DropdownMenuItem>);
   const groupIn = groupColumns.length > 0 && overflow.has('group');
@@ -236,22 +258,20 @@ export function TableToolbar<T>({
       {exportItems('filtered', filteredCount)}
     </DropdownMenuGroup>
   </>;
-  const moreMenu = hasMore ? <MoreMenu lang={lang} compact={compact} triggerRef={moreButton} onCloseAutoFocus={event => {
-    // 「컬럼」 chosen in `⋯`: the popover opens after the menu closed, so the menu's focus return does not take focus from it.
-    if (!openColumnsAfterMenu.current) return;
-    openColumnsAfterMenu.current = false;
-    event.preventDefault();
+  const moreMenu = hasMore ? <MoreMenu compact={compact} triggerRef={moreButton} withholding={withholding} onColumns={() => {
     columnsOutside.current = false;
     columns.onOpenChange(true);
   }}>
-    {groupIn && <GroupSubmenu lang={lang} value={groupBy ?? ''} options={groupColumns} onChange={changeGroup} />}
-    {sizeIn && <TableSizeSubmenu lang={lang} value={tableSize} onChange={setTableSize} />}
-    {columnsIn && <DropdownMenuItem className={exportItemClass} onSelect={() => { openColumnsAfterMenu.current = true; }}><Columns3 className="mr-2 size-3.5" aria-hidden />{m('tableColumns')}</DropdownMenuItem>}
-    {copyIn && <DropdownMenuItem className={exportItemClass} disabled={copySelectionCount === 0 || copying} aria-label={copyLabel} aria-describedby={copyHelpId} aria-keyshortcuts={copySelectionCount > 0 ? 'Control+C Meta+C' : undefined} onSelect={() => { void runCopy(); }}><Copy className="mr-2 size-3.5" aria-hidden />{copyLabel}</DropdownMenuItem>}
-    {exportIn && <DropdownMenuSub>
-      <DropdownMenuSubTrigger><Download className="mr-2 size-3.5" aria-hidden />{t('export')}</DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="min-w-56">{exportBody}</DropdownMenuSubContent>
-    </DropdownMenuSub> }
+    {chooseColumns => <>
+      {groupIn && <GroupSubmenu lang={lang} value={groupBy ?? ''} options={groupColumns} onChange={changeGroup} />}
+      {sizeIn && <TableSizeSubmenu lang={lang} value={tableSize} onChange={setTableSize} />}
+      {columnsIn && <DropdownMenuItem className={exportItemClass} onSelect={chooseColumns}><Columns3 className="mr-2 size-3.5" aria-hidden />{m('tableColumns')}</DropdownMenuItem>}
+      {copyIn && <DropdownMenuItem className={exportItemClass} disabled={copySelectionCount === 0 || copying} aria-label={copyLabel} aria-describedby={copyHelpId} aria-keyshortcuts={copySelectionCount > 0 ? 'Control+C Meta+C' : undefined} onSelect={() => { void runCopy(); }}><Copy className="mr-2 size-3.5" aria-hidden />{copyLabel}</DropdownMenuItem>}
+      {exportIn && <DropdownMenuSub>
+        <DropdownMenuSubTrigger><Download className="mr-2 size-3.5" aria-hidden />{t('export')}</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-56">{exportBody}</DropdownMenuSubContent>
+      </DropdownMenuSub>}
+    </>}
   </MoreMenu> : null;
   const columnsPopover = <ColumnsPopover {...columns} columnsIn={columnsIn}
     moreMenu={moreMenu} moreButton={moreButton} columnsOutside={columnsOutside} />;
@@ -261,14 +281,14 @@ export function TableToolbar<T>({
     {!columnsIn && columnsPopover}
     {/* Toolbar D (#172): fixed order [컬럼] [복사] [내보내기 ▾]; the opt-in 「그룹」 menu (#556d) sits before 「컬럼」 — both change what the rows show, and a table without a groupable column keeps the order above. */}
     {canExport && !copyIn && <TableCopyButton hasSelection={copySelectionCount > 0} copying={copying}
-      copyLabel={copyLabel} copyHelp={copyHelp} runCopy={runCopy} open={copyTip} onOpenChange={setCopyTip} />}
+      copyLabel={copyLabel} copyHelp={copyHelp} runCopy={runCopy} open={copyTip} onOpenChange={open => setCopyTip(!withholding && open)} />}
     {canExport && !exportIn && <DropdownMenu onOpenChange={onExportOpenChange}>
       <DropdownMenuTrigger asChild>
         {/* aria-disabled, not native disabled (#173 UX P2-2): the trigger stays focusable so Radix can return
             focus here after an item runs. The keyboard can still open the menu while busy, so its items are disabled
             then (#173 review N-P3-1); runExport also guards re-entry. The polite status is announced separately. */}
         <Button variant="secondary" size="toolbar" className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-          aria-disabled={exporting || undefined} aria-busy={exporting || undefined}>
+          aria-disabled={exporting || withholding || undefined} aria-busy={exporting || undefined}>
           <Download className="size-3.5" aria-hidden />{t('export')}
           {exporting ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
         </Button>
@@ -283,12 +303,13 @@ export function TableToolbar<T>({
     {canExport && <span role="status" className="sr-only" data-testid="export-status">{[exportNote, copyNote].filter(Boolean).join(' · ')}</span>}
   </>;
 
+  const actions = withholding === undefined ? toolbarActions : <TransientOverlayScope active={!withholding}>{toolbarActions}</TransientOverlayScope>;
   return <ColumnsPopoverStateProvider>
     {visible && <div ref={toolbarRef} data-table-toolbar className={className}>
       {children}
       <div className={cn('flex items-center gap-2', merged ? 'ml-auto min-w-0 max-w-full flex-wrap justify-end' : 'shrink-0')}>
         {summary}
-        {controlsRef ? <div ref={controlsRef} data-table-controls className={cn('flex shrink-0 items-center gap-2', pageControls && 'max-w-full flex-wrap justify-end')}>{pageControls}{toolbarActions}</div> : toolbarActions}
+        {controlsRef ? <div ref={controlsRef} data-table-controls className={cn('flex shrink-0 items-center gap-2', pageControls && 'max-w-full flex-wrap justify-end')}>{pageControls}{actions}</div> : actions}
       </div>
     </div>}
   </ColumnsPopoverStateProvider>;

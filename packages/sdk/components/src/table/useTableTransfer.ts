@@ -23,6 +23,7 @@ import { isAnswered } from '@ap/contracts';
 /** A copy that stops with a message for the user (refusal, reconciliation to zero rows, cap, serializer bug). */
 class CopyStop extends Error { constructor(message: string, readonly detail?: string) { super(message); } }
 type CopyPayload = { tsv: string; html: string; count: number };
+type CopyTransfer = { controller: AbortController; cancelHandoff?: () => void };
 /** The clipboard write itself was rejected (not the row read): carries the browser's error. */
 class ClipboardRejected extends Error { constructor(readonly cause: unknown) { super('clipboard rejected'); } }
 
@@ -50,6 +51,8 @@ type TransferInput<T> = {
   preferences: Preferences;
   /** Column popover / export menu open: the Ctrl/⌘+C shortcut stays native while either is open. */
   overlayOpen: { columns: boolean; export: boolean };
+  /** Present for given rows opting in to withholding. True blocks new transfers. */
+  withholding?: boolean;
 };
 
 /**
@@ -71,12 +74,24 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
   const exportAbort = useRef<AbortController | null>(null);
   /** Row copy (#174): busy flag + its own abort (a Context change abandons the read). */
   const [copying, setCopying] = useState(false);
-  const copyAbort = useRef<AbortController | null>(null);
-  useEffect(() => () => { exportAbort.current?.abort(); copyAbort.current?.abort(); }, []);
-  /** An in-flight export/copy belongs to the old result set. */
-  function abortTransfers() {
+  const copyTransfer = useRef<CopyTransfer | null>(null);
+  useEffect(() => () => {
     exportAbort.current?.abort();
-    copyAbort.current?.abort();
+    copyTransfer.current?.controller.abort();
+    copyTransfer.current?.cancelHandoff?.();
+  }, []);
+  /** An in-flight export/copy belongs to the old result set. */
+  function abortTransfers({ release = false }: { release?: boolean } = {}) {
+    exportAbort.current?.abort();
+    copyTransfer.current?.controller.abort();
+    if (!release) return;
+    copyTransfer.current?.cancelHandoff?.();
+    exportAbort.current = null;
+    copyTransfer.current = null;
+    setExporting(false);
+    setCopying(false);
+    setExportNote(null);
+    setCopyNote(null);
   }
 
   /** Export serializer for rows already read: header + cells of the visible exportable columns. Throws on a column bug. */
@@ -90,7 +105,7 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
   // a selection never hides "all filtered". The menu only supplies the row read; outcome handling, reconciliation,
   // size guard, file and toasts live here.
   async function runExport(format: ExportFormat, kind: ExportScopeKind) {
-    if (exportAbort.current) return; // busy guard (#173 review P3-3): the trigger uses aria-disabled, so re-entry is possible
+    if (input.withholding || exportAbort.current) return; // busy guard (#173 review P3-3): the trigger uses aria-disabled, so re-entry is possible
     const allSelection = kind === 'selected' ? input.allSelection : null;
     const scope: TableExportRequest['scope'] = allSelection ? { kind: 'all', excludedIds: allSelection.excludedIds }
       : kind === 'selected' ? { kind: 'selected', ids: selectedIds } : { kind: 'filtered' };
@@ -225,23 +240,33 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
   }
   /** Must run synchronously inside the click/keydown: `clipboard.write` / `execCommand` are called before any await. */
   function runCopy() {
-    if (!canExport || input.allSelection || selectedIds.length === 0 || copyAbort.current) return; // gate + busy guard
+    if (input.withholding || !canExport || input.allSelection || selectedIds.length === 0 || copyTransfer.current) return; // gate + busy guard
     if (!hasAsyncClipboard()) { copyLoaded(); return; }
     const ids = selectedIds;
     const controller = new AbortController();
-    const content = readSelection(ids, controller.signal);
+    const transfer: CopyTransfer = { controller };
+    // A promised ClipboardItem must reject when withholding starts, even if the read ignores abort.
+    const content = input.withholding === undefined ? readSelection(ids, controller.signal) : new Promise<CopyPayload>((resolve, reject) => {
+      transfer.cancelHandoff = () => reject(new DOMException('Aborted', 'AbortError'));
+      copyTransfer.current = transfer;
+      void readSelection(ids, controller.signal).then(resolve, reject);
+    });
     content.catch(() => {}); // observed below; avoids an unhandled rejection while the clipboard write is pending
+    if (controller.signal.aborted) return;
     let write: Promise<void>;
     try {
       write = writeClipboard(content);
     } catch (error) {
+      if (copyTransfer.current === transfer) copyTransfer.current = null;
       controller.abort(); // the read is not needed
+      transfer.cancelHandoff?.();
       // A browser that refuses promised values still has the gesture: copy the loaded rows synchronously (review P3-2).
       if (error instanceof TypeError) copyLoaded();
       else toast(clipboardFailure(error, lang), { tone: 'warning' });
       return;
     }
-    copyAbort.current = controller;
+    if (controller.signal.aborted) { void write.catch(() => {}); return; }
+    copyTransfer.current = transfer;
     setCopying(true);
     setCopyNote(copyingNote(ids.length, lang));
     void (async () => {
@@ -261,7 +286,7 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
         else if (error instanceof ClipboardRejected) toast(error.cause instanceof TypeError ? copyUnavailable(lang) : clipboardFailure(error.cause, lang), { tone: 'warning' });
         else toast(EXPORT_REFUSAL.error[lang], { tone: 'warning' }); // the row read threw (network…)
       } finally {
-        if (copyAbort.current === controller) { copyAbort.current = null; setCopying(false); setCopyNote(null); }
+        if (copyTransfer.current === transfer) { copyTransfer.current = null; setCopying(false); setCopyNote(null); }
       }
     })();
   }
@@ -282,7 +307,7 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
   }
   /** Ctrl/⌘+C belongs to the table only with a selection, focus in the table section, and nothing native to copy. */
   function shortcutApplies(target: EventTarget | null): boolean {
-    if (!canExport || input.allSelection || selectedIds.length === 0 || overlayOpen.columns || overlayOpen.export) return false;
+    if (input.withholding || !canExport || input.allSelection || selectedIds.length === 0 || overlayOpen.columns || overlayOpen.export) return false;
     if (target instanceof Element && target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [data-radix-popper-content-wrapper]')) return false;
     if (target instanceof HTMLElement && target.isContentEditable) return false;
     return !(window.getSelection()?.toString());
@@ -293,5 +318,11 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
     e.preventDefault();
     runCopy();
   }
-  return { exporting, copying, exportNote, copyNote, runExport, runCopy, onShortcut, abortTransfers };
+  return {
+    exporting: !input.withholding && exporting,
+    copying: !input.withholding && copying,
+    exportNote: input.withholding ? null : exportNote,
+    copyNote: input.withholding ? null : copyNote,
+    runExport, runCopy, onShortcut, abortTransfers,
+  };
 }

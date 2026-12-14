@@ -1,13 +1,14 @@
-import { createContext, useContext, useMemo, type ReactNode, type RefObject } from 'react';
+import { Component, createContext, useContext, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type Row, type Table } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { cn, RowSelectionBar, Skeleton } from '@ap/ui';
+import { cn, RowSelectionBar, Skeleton, TransientOverlayScope } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { MATRIX_TONE_CLASS } from '../matrix/tones';
 import { SCROLLPORT_LABEL } from '../scrollportLabel';
 import { itemAt } from '../itemAt';
+import { followScrollOffset, restoreScrollOffset } from '../visibleArea';
 import type { PlatformColumn, PlatformDataTableProps, TableCell } from './PlatformDataTable';
 import { useColumnResize } from './useColumnResize';
 import { VirtualRows, type VirtualRowsHandle } from './VirtualRows';
@@ -28,6 +29,7 @@ import { AnalysisSelectionCell, isSelectionValue, type AnalysisCellHandlers } fr
 type ColumnMeta = { align?: 'right' };
 /** Cell px-4 padding on both sides; a group label must fit the declared clip span. */
 const CELL_INLINE_PADDING = 32;
+const DEFAULT_LOADING_BARS = 8;
 
 export const CellSelection = createContext<TableCell | null>(null);
 
@@ -52,6 +54,91 @@ function SelectableDataRow({ rowId, tabStops, render }: {
   const fallbackColumn = rowId === tabStops.fallbackRow ? tabStops.fallbackColumn : undefined;
   const tabColumn = valid(focus) ? (focus.row === rowId ? focus.column : undefined) : fallbackColumn;
   return useMemo(() => render(selectedColumn, tabColumn), [render, selectedColumn, tabColumn]);
+}
+
+type TableHold = {
+  scope: string;
+  /** The settled page envelope stays stable across renders of the same result. */
+  result: object | null;
+  withholding: boolean;
+  keepBody: boolean;
+  reveal: boolean;
+  focus: RefObject<EventTarget | null>;
+};
+
+type TableHoldSnapshot = {
+  geometry: { height: number; scrollTop: number } | null;
+  focused: Element | null;
+};
+
+/** Measure before React removes the data rows, including any row pinned in the header. */
+class TableHoldGeometry extends Component<{
+  hold: TableHold;
+  viewport: RefObject<HTMLDivElement | null>;
+  headerRef: RefObject<HTMLDivElement | null>;
+  bodyRef: RefObject<HTMLDivElement | null>;
+  placeholderRef: RefObject<HTMLDivElement | null>;
+  skeletonRef: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+}> {
+  private held: TableHoldSnapshot['geometry'] = null;
+  private stopFollow: (() => void) | undefined;
+
+  override getSnapshotBeforeUpdate(prev: this['props']): TableHoldSnapshot | null {
+    const { hold, viewport, bodyRef, headerRef } = this.props;
+    if (!hold.withholding || prev.hold.withholding) return null;
+
+    const active = viewport.current?.ownerDocument.activeElement ?? null;
+    const focused = active === hold.focus.current ? active : null;
+    if (!hold.keepBody) return { geometry: null, focused };
+
+    const body = bodyRef.current;
+    const bodyHeight = body?.getBoundingClientRect().height || parseFloat(body?.style.height ?? '') || 0;
+    const pinnedHeight = headerRef.current?.querySelector('[data-row-id]')?.getBoundingClientRect().height ?? 0;
+    return { geometry: { height: bodyHeight + pinnedHeight, scrollTop: viewport.current?.scrollTop ?? 0 }, focused };
+  }
+
+  override componentDidUpdate(prev: this['props'], _state: unknown, snapshot: TableHoldSnapshot | null) {
+    const { hold, viewport, placeholderRef, skeletonRef, headerRef } = this.props;
+    const current = viewport.current;
+    const sameScope = prev.hold.scope === hold.scope;
+    if (!sameScope || prev.hold.result !== hold.result || prev.hold.withholding !== hold.withholding) this.cancelFollow();
+
+    if (snapshot?.geometry && current && placeholderRef.current && skeletonRef.current) {
+      const { height, scrollTop } = snapshot.geometry;
+      this.held = snapshot.geometry;
+      if (height > 0) placeholderRef.current.style.height = `${height}px`;
+      skeletonRef.current.style.top = `${headerRef.current?.getBoundingClientRect().height ?? 0}px`;
+      if (scrollTop > 0) this.stopFollow = followScrollOffset(current, scrollTop, { until: { frames: 2 } });
+    } else if (!hold.keepBody) {
+      const saved = this.held;
+      this.held = null;
+      if (sameScope && hold.reveal && saved && current && saved.scrollTop > 0) {
+        this.stopFollow = restoreScrollOffset(current, saved.scrollTop);
+      }
+    }
+
+    if (snapshot?.focused && current) {
+      const active = current.ownerDocument.activeElement;
+      // A child, a native click or Tab may already have moved focus to a valid destination.
+      if (active === current.ownerDocument.body || (active === snapshot.focused && active.matches(':disabled'))) {
+        current.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  private cancelFollow() {
+    this.stopFollow?.();
+    this.stopFollow = undefined;
+  }
+
+  override componentWillUnmount() {
+    this.cancelFollow();
+  }
+
+  override render() {
+    return this.props.children;
+  }
 }
 
 type TableBodyProps<T> = {
@@ -91,6 +178,7 @@ type TableBodyProps<T> = {
   loading: boolean;
   pageReady: boolean;
   shownResult: boolean;
+  hold?: TableHold;
   showOutcome: boolean;
   outcomeContent: ReactNode;
   groupResize: ReturnType<typeof useColumnGroupResize>;
@@ -104,9 +192,13 @@ export function TableBody<T>({
   p, table, onColumnSizingChange, columnGroups, columnLayout, tableSize, widthScale, rowHeight, viewport, viewportRef, rowsHandle, chainWheel,
   fitCap, fade, updateFade, columnPrefsId, declarations, actionCompact, selectable, grid, hasOutputs,
   cellNavigation, tabStopsFor, onGridLayout, pinnedRow, items, groupedItems, toggleGroup, highlightedRows, uniformBadges, shownPage,
-  pageSize, total, loading, pageReady, shownResult, showOutcome, outcomeContent, groupResize, setGroupWidth,
+  pageSize, total, loading, pageReady, shownResult, hold, showOutcome, outcomeContent, groupResize, setGroupWidth,
   filterFields, columnFilters, droppedNote,
 }: TableBodyProps<T>) {
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const placeholderRef = useRef<HTMLDivElement | null>(null);
+  const skeletonRef = useRef<HTMLDivElement | null>(null);
   const { lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const { paths, hasColumnGroups, inWidthGroup } = columnGroups;
@@ -233,7 +325,9 @@ export function TableBody<T>({
         : <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>}
       {(() => {
         const field = filterFields.find(f => f.origin === 'column' && f.id === h.column.id);
-        return field ? <HeaderFunnel field={field} lang={lang} limit={columnFilters.limit} check={fieldCheck(field, columnFilters.filters, filterFields, p.urlState?.validate)} active={columnFilters.filters.find(f => f.id === field.id)} onApply={next => droppedNote.change(field, next)} /> : null;
+        if (!field) return null;
+        const funnel = <HeaderFunnel field={field} lang={lang} limit={columnFilters.limit} check={fieldCheck(field, columnFilters.filters, filterFields, p.urlState?.validate)} active={columnFilters.filters.find(f => f.id === field.id)} onApply={next => droppedNote.change(field, next)} />;
+        return hold ? <TransientOverlayScope active={!hold.withholding}>{funnel}</TransientOverlayScope> : funnel;
       })()}
       {h.column.id === '_action' && p.showRowActionOverflowCue && fade.right &&
         <span data-table-more-right="" aria-hidden className="pointer-events-none absolute right-full top-1/2 -translate-y-1/2 rounded-sm bg-surface-sunken text-text-secondary">
@@ -246,21 +340,34 @@ export function TableBody<T>({
     </div>;
   })}</div>);
 
+  const keepBody = hold?.keepBody ?? false;
+  const withholding = hold?.withholding ?? false;
+  const rowCount = groupedItems || p.externalPagination || withholding ? -1 : total + headerRowCount;
+  const loadingBars = withholding ? Math.min(DEFAULT_LOADING_BARS, pageSize) : DEFAULT_LOADING_BARS;
+  const skeleton = shownResult ? undefined : <div ref={keepBody ? skeletonRef : undefined} data-table-held-loader={keepBody || undefined}
+    className={cn('space-y-2 p-3', keepBody && 'sticky')} aria-hidden>
+    {Array.from({ length: loadingBars }, (_, i) => <Skeleton key={i} className="h-5" />)}
+  </div>;
+  const placeholderNode = keepBody
+    ? <div ref={placeholderRef} data-table-held-body className="relative overflow-clip" aria-hidden>{skeleton}</div>
+    : skeleton;
+
   // Keep one busy wrapper across the outcome/rows switch, matching QueryView.
-  return <div aria-busy={loading} className={p.fill ? 'flex min-h-0 flex-col' : undefined}>
+  const content =
+    <div aria-busy={loading} className={p.fill ? 'flex min-h-0 flex-col' : undefined}>
     {showOutcome && !grid ? outcomeContent :
       // eslint-disable-next-line shadcn/no-inline-styles -- viewport max height comes from the height prop or the measured page fit at runtime
       <div ref={viewportRef} data-table-auto-fit={p.height === undefined && !p.fill ? '' : undefined} tabIndex={0} aria-label={SCROLLPORT_LABEL[lang]} className={cn('scrollbar-panel overflow-auto border-t border-border-subtle [overflow-anchor:none]', p.fill && 'min-h-0', chainWheel ? 'overscroll-auto' : 'overscroll-contain')} onScroll={() => updateFade()} {...(grid ? cellNavigation.focusHandlers : {})} style={{ maxHeight: p.height ?? (p.fill ? undefined : fitCap ?? ROW_AREA_FALLBACK) }}>
         {showOutcome ? outcomeContent :
         // eslint-disable-next-line shadcn/no-inline-styles -- table width is the total column size computed at runtime
-        <div ref={pan.ref} role={grid ? 'grid' : 'table'} aria-label={p.ariaLabel} aria-multiselectable={(grid && (hasOutputs || selectable)) || undefined} aria-rowcount={groupedItems || p.externalPagination ? -1 : total + headerRowCount} aria-busy={loading} className={cn('min-w-full', pan.groups.size > 0 && 'group/pan-table')} style={{ width: tableWidth }}>
-          <VirtualRows count={items.length} getKey={index => itemAt(items, index).key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle}
+        <div ref={pan.ref} role={grid ? 'grid' : 'table'} aria-label={p.ariaLabel} aria-multiselectable={(grid && (hasOutputs || selectable)) || undefined} aria-rowcount={rowCount} aria-busy={loading} className={cn('min-w-full', pan.groups.size > 0 && 'group/pan-table')} style={{ width: tableWidth }}>
+          <VirtualRows count={items.length} getKey={index => itemAt(items, index).key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle} bodyRef={hold ? bodyRef : undefined}
             onLayout={onGridLayout}
-            renderHeader={mounted => <div role="rowgroup" data-table-sticky-rows={grid ? true : undefined} className="sticky top-0 z-[5]">
+            renderHeader={mounted => <div ref={hold ? headerRef : undefined} role="rowgroup" data-table-sticky-rows={grid ? true : undefined} className="sticky top-0 z-[5]">
               {columnHeaders}
               {pinnedRow && dataRow(pinnedRow, tabStopsFor(mounted))}
             </div>}
-            placeholder={!shownResult ? <div className="space-y-2 p-3" aria-hidden>{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-5" />)}</div> : undefined}
+            placeholder={placeholderNode}
             renderItems={(mountedItems, measure, mounted) => {
               const tabStops = tabStopsFor(mounted);
               return mountedItems.map(item => {
@@ -291,4 +398,7 @@ export function TableBody<T>({
         </div>}
       </div>}
     </div>;
+  return hold ? <TableHoldGeometry hold={hold} viewport={viewport} headerRef={headerRef} bodyRef={bodyRef} placeholderRef={placeholderRef} skeletonRef={skeletonRef}>
+    {content}
+  </TableHoldGeometry> : content;
 }

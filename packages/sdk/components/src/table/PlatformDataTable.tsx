@@ -12,7 +12,7 @@ import { useEndpointWatchSnapshot, useHostPlatform } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
-import { Button, Checkbox, ToolbarSearchSizeProvider, cn } from '@ap/ui';
+import { Button, Checkbox, ToolbarSearchSizeProvider, TransientOverlayScope, cn } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { toColumnDef, toGroupedColumnDefs } from './columnDef';
 import { uniformBadgeColumns } from './columnPresentation';
@@ -57,7 +57,7 @@ export type { TableFilterField } from './filterFields';
 export type { TableExportParams, TableExportRequest, TableSelection } from './useTableSelection';
 
 /** Read by the stable `_select` header renderer from `table.options.meta`. */
-type SelectionMeta = { headerState: 'all' | 'partial' | null; clear: () => void };
+type SelectionMeta = { headerState: 'all' | 'partial' | null; clear: () => void; withholding: boolean };
 export { exportScopeIds, tableExportParams } from './useTableSelection';
 
 /** A data cell of the table's cell selection: the same coordinate as TreeMatrix's `MatrixCell` (#2549). */
@@ -304,18 +304,25 @@ export type PlatformDataTableProps<T> = TableBaseProps<T> & (
     cacheKey?: string;
     /** Reports whether the current page has answered successfully, including an empty result. Retained rows, failures and pending reads report false. */
     onPageReadyChange?: (ready: boolean) => void;
-    rows?: never; rowsLoading?: never;
+    rows?: never; rowsLoading?: never; withholdRowsWhileLoading?: never;
   }
   | {
     /** Rows the page already holds. The table filters, groups, sorts and pages them itself (or shows them all with `externalPagination`) and answers its own §19 envelope. A successful result: a failed read stays with `QueryView`, never `rows={[]}`. Memoize it: a new reference reads again. */
     rows: readonly T[];
-    /** The read behind `rows` is in flight: the table shows its loading state (previous rows stay visible) until it turns false. */
+    /** The read behind `rows` is in flight. Previous rows stay visible unless `withholdRowsWhileLoading` is enabled. */
     rowsLoading?: boolean;
+    /**
+     * While rowsLoading is true, withhold previous rows and close table-owned menus and filter editors.
+     * Keep column headers and widths. Keep the measured body size for the same Context, page, sort and group.
+     * Consumers withhold row-derived content in caller-owned slots. Default false.
+     */
+    withholdRowsWhileLoading?: boolean;
     loadPage?: never; refreshOn?: never; selectAllResults?: never; cacheKey?: never; onPageReadyChange?: never;
   }
 );
 
 const ALL_COLUMNS_VISIBLE: Readonly<Record<string, boolean>> = {};
+const EMPTY_PAGE_DATA: GroupedPageResult<never> = { rows: [], total: 0, groups: undefined };
 
 /** §15: platform owns interaction, loading/error, column preference, selection model, toolbar layout; domain owns columns/cells/actions/filters. */
 export function PlatformDataTable<T>({ selectedCell, ...props }: PlatformDataTableProps<T>) {
@@ -407,9 +414,22 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const groupColumns = useMemo(() => p.columns.filter(c => c.groupable), [p.columns]);
   const [groupChoice, setGroupChoice] = useState('');
   const groupBy = groupColumns.some(c => c.id === groupChoice) ? groupChoice : null;
-  const { retry, shown, shownPage, loading, data, pageCount, success, outOfRange } = usePagedRows<T>({
+  const pageResult = usePagedRows<T>({
     source: source.pageSource, contextIdentity: tableContext.contextIdentity, view, pageSize, groupBy, dataVersion, cacheKey: p.cacheKey,
   });
+  const holdScope = p.rows !== undefined && p.withholdRowsWhileLoading
+    ? JSON.stringify([tableContext.contextIdentity, effectivePage, activeSorting, groupBy, pageSize, tableSize])
+    : null;
+  const withholding = holdScope !== null && p.rowsLoading === true;
+  const [priorScope, setPriorScope] = useState<string | null>(null);
+  const keepBody = withholding && priorScope === holdScope;
+  const nextPriorScope = (withholding ? keepBody : pageResult.data.rows.length > 0) ? holdScope : null;
+  if (priorScope !== nextPriorScope) setPriorScope(nextPriorScope);
+  const { retry, shownPage, loading, pageCount } = pageResult;
+  const { shown, data, success, outOfRange } = withholding
+    ? { shown: null, data: EMPTY_PAGE_DATA, success: false, outOfRange: false }
+    : pageResult;
+  const tableFocus = useRef<EventTarget | null>(null);
   // The mounted grid recovers focus in child layout before the fade measurement. Reset scroll before notifying page readiness.
   useLayoutEffect(() => {
     if (tableContext.getScopeChange() === 'context') view.scrollToTop();
@@ -444,16 +464,17 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const emptyText = loading ? undefined : p.emptyText;
   const ownEmpty = hasDeclaredEmptyText(shown, p.emptyText);
   const { grouped: groupedOutcome, bannerId: outcomeBannerId } = useSharedOutcomeNotice(ownEmpty ? null : shown, retry, p.ariaLabel, loading ? (shown ? 'refreshing' : 'loading') : 'done');
-  const selectionState = useTableSelection<T>({ enabled: selectable, selectAllResults: !!p.selectAllResults, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok' }, tableContext.selection);
+  const selectionState = useTableSelection<T>({ enabled: selectable, withholding, selectAllResults: !!p.selectAllResults, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok' }, tableContext.selection);
   const { selectedIds, rowSelection: effectiveSelection } = selectionState;
   const selectedCount = selectionState.count;
   const { headerState, clear: clearSelection } = selectionState;
   const { exporting, copying, exportNote, copyNote, runExport, runCopy, onShortcut, abortTransfers } = useTableTransfer<T>({
     columns: p.columns, columnGroups: p.columnGroups, getRowId: p.getRowId, exportOptions: p.export,
-    canExport, selectedIds, selection: effectiveSelection, allSelection: selectionState.all ? { excludedIds: selectionState.excludedIds, count: selectedCount } : null, columnFilters: effectiveFilters, filterFields, loadedRows: data.rows, total: data.total, resultOk: shown?.outcome === 'ok', activeSorting, preferences, overlayOpen,
+    canExport, selectedIds, selection: effectiveSelection, allSelection: selectionState.all ? { excludedIds: selectionState.excludedIds, count: selectedCount } : null, columnFilters: effectiveFilters, filterFields, loadedRows: data.rows, total: data.total, resultOk: shown?.outcome === 'ok', activeSorting, preferences, overlayOpen, withholding: holdScope === null ? undefined : withholding,
   });
   useLayoutEffect(() => {
-    if (tableContext.getScopeChange() === 'context') abortTransfers();
+    if (withholding) abortTransfers({ release: true });
+    else if (tableContext.getScopeChange() === 'context') abortTransfers();
   });
 
   const visibility = p.pageOwnedToolbar ? p.pageOwnedToolbar.columnVisibility ?? ALL_COLUMNS_VISIBLE : preferences.visibility;
@@ -506,8 +527,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       // #556c: while a select-all-results selection is active the header speaks for the whole result; clicking it clears the selection.
       // The changing state arrives through `table.options.meta` so this renderer keeps its identity (a new component type would remount the focused checkbox).
       header: ({ table }) => {
-        const { headerState, clear } = table.options.meta as SelectionMeta;
+        const { headerState, clear, withholding } = table.options.meta as SelectionMeta;
         return <Checkbox aria-label={headerState ? m('tableSelectAllClear') : m('tableSelectAllPage')}
+          disabled={withholding}
           checked={headerState ? (headerState === 'all' ? true : 'indeterminate') : table.getIsAllPageRowsSelected() ? true : table.getIsSomePageRowsSelected() ? 'indeterminate' : false}
           onCheckedChange={v => headerState ? clear() : table.toggleAllPageRowsSelected(v === true)} className="size-3.5" />;
       },
@@ -527,7 +549,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
 
   const table = useReactTable({
     data: data.rows, columns: allColumns, getRowId: p.getRowId, getCoreRowModel: getCoreRowModel(),
-    meta: { headerState, clear: clearSelection } satisfies SelectionMeta,
+    meta: { headerState, clear: clearSelection, withholding } satisfies SelectionMeta,
     manualSorting: true, manualPagination: true, enableRowSelection: selectable,
     enableMultiSort: !view.controlled,
     defaultColumn: { size: DEFAULT_COLUMN_WIDTH, minSize: MIN_COLUMN_WIDTH, maxSize: MAX_COLUMN_WIDTH },
@@ -620,7 +642,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   // No `ok` result yet (new Context loading, refused page): the count is unknown, so the group label says “필터 결과 전체” with no number.
   const filteredCount = shown?.outcome === 'ok' ? data.total : null;
   const descriptionId = `${columnPrefsId}-description`;
-  const filterLine = filterFields.length > 0 && <div className={cn('min-w-0 flex-1', mergeToolbar && hasLead ? 'basis-40' : (!mergeToolbar || hasLeftPageControls) && 'basis-80')}><FilterLine fields={filterFields} filters={columnFilters.filters} lang={lang} dropped={droppedNote.dropped} onChange={droppedNote.change} onClear={() => { columnFilters.clear(); droppedNote.reset(); }} limit={columnFilters.limit} check={p.urlState?.validate} /></div>;
+  const filters = filterFields.length > 0 && <div className={cn('min-w-0 flex-1', mergeToolbar && hasLead ? 'basis-40' : (!mergeToolbar || hasLeftPageControls) && 'basis-80')}><FilterLine fields={filterFields} filters={columnFilters.filters} lang={lang} dropped={droppedNote.dropped} onChange={droppedNote.change} onClear={() => { columnFilters.clear(); droppedNote.reset(); }} limit={columnFilters.limit} check={p.urlState?.validate} /></div>;
+  const filterLine = holdScope === null ? filters : <TransientOverlayScope active={!withholding}>{filters}</TransientOverlayScope>;
   const pageControlsNode = p.pageControls && <div ref={pageControlsOnRight ? undefined : pageControls.ref} data-table-page-controls className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{p.pageControls}</div>;
   let resultSummary: ReactNode = t('loading');
   let resultSummaryText: ReactNode;
@@ -666,7 +689,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const outcomeContent = showOutcome ? <div ref={pager.outcome} onFocus={pager.onOutcomeFocus} onBlur={pager.onOutcomeBlur} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyText={emptyText} emptyBody={p.emptyBody} emptyAction={p.additionalEmptyAction ? <>{emptyAction}{p.additionalEmptyAction}</> : emptyAction} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
 
   const toolbarSearch = p.search && <ToolbarSearchSizeProvider>{p.search}</ToolbarSearchSizeProvider>;
-  const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
+  const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut}
+    onFocusCapture={holdScope === null ? undefined : event => { tableFocus.current = event.target; }}
+    onBlurCapture={holdScope === null ? undefined : () => { tableFocus.current = null; }} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
     {p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
     {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels use two bands by default. */}
     <TableToolbar visible={!p.pageOwnedToolbar} toolbarRef={toolbar.ref} className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', (embedded || p.compact) ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}
@@ -679,7 +704,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
         hasSavedOrder: preferences.order.length > 0, onColumnOrderChange, resetPreferences, columnPrefsId, preferenceKey: p.preferenceKey,
         open: overlayOpen.columns, onOpenChange: open => setOverlayOpen(o => ({ ...o, columns: open })),
       }}
-      canExport={canExport} exporting={exporting} copying={copying} exportNote={exportNote} copyNote={copyNote}
+      canExport={canExport} withholding={holdScope === null ? undefined : withholding} exporting={exporting} copying={copying} exportNote={exportNote} copyNote={copyNote}
       selectedCount={selectedCount} copySelectionCount={selectedIds.length} allSelected={!!selectionState.all} filteredCount={filteredCount}
       runExport={runExport} runCopy={runCopy} onExportOpenChange={open => setOverlayOpen(o => ({ ...o, export: open }))}>
       {/* With page controls the merged left group wraps: the filters (basis 320) drop under the controls instead of shrinking to nothing. */}
@@ -725,7 +750,12 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       onGridLayout={grid ? () => cellNavigation.reconcileFocus({ reset: tableContext.getScopeChange() !== 'none' }) : undefined}
       pinnedRow={pinnedRow} items={items} groupedItems={!!groupedItems} toggleGroup={toggleGroup} highlightedRows={highlightedRows}
       uniformBadges={uniformBadges} shownPage={shownPage} pageSize={pageSize} total={data.total} loading={loading}
-      pageReady={pageReady} shownResult={shown !== null} showOutcome={showOutcome} outcomeContent={outcomeContent}
+      pageReady={pageReady} shownResult={shown !== null}
+      hold={holdScope === null ? undefined : {
+        scope: holdScope, result: pageResult.shown, withholding, keepBody,
+        reveal: pageReady && data.rows.length > 0, focus: tableFocus,
+      }}
+      showOutcome={showOutcome} outcomeContent={outcomeContent}
       groupResize={groupResize} setGroupWidth={setGroupWidth} filterFields={filterFields}
       columnFilters={columnFilters} droppedNote={droppedNote} />
 
