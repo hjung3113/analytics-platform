@@ -9,20 +9,18 @@ import { Button, EmptyState } from '@ap/ui';
 import { FilePlus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Survey } from '../../types';
-import type { SurveyDraftWrite } from '../../hooks/useSurveyDraftWrite';
 import {
   CreateFindingDraftPanel,
-  type FindingDraftInput,
   excerptsByResponse,
 } from './CreateFindingDraftPanel';
 
+type FindingRead = 'confirmed' | 'withheld' | 'unavailable';
+
 export interface SurveyResultsSummaryProps {
   survey: Survey;
-  results: SurveyResultDto;
+  results: SurveyResultDto | null;
   followUpRead?: OutcomeFollowUpReadDto | null | undefined;
-  findingDraft?: FindingDraftInput | null | undefined;
-  findingWrite?: SurveyDraftWrite | undefined;
-  onFindingDraftChange?: ((next: FindingDraftInput | null) => void) | undefined;
+  findingRead?: FindingRead;
 }
 
 function SurveyResultsAccessRequest({
@@ -169,40 +167,30 @@ function SelectedFindingRequest({
 }
 
 function NextActions({
-  actions,
   results,
   surveyId,
-  findingDraft,
-  findingWrite,
-  onFindingDraftChange,
+  findingRead,
 }: {
-  actions: SurveyResultDto['next_actions'];
-  results: SurveyResultDto;
+  results: SurveyResultDto | null;
   surveyId: string;
-  findingDraft?: FindingDraftInput | null | undefined;
-  findingWrite?: SurveyDraftWrite | undefined;
-  onFindingDraftChange?: ((next: FindingDraftInput | null) => void) | undefined;
+  findingRead: FindingRead;
 }) {
+  const actions = results?.next_actions ?? [];
   const { notify } = useHostNotice();
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [readyFindingId, setReadyFindingId] = useState<string | null>(null);
   const [loadErrorFindingId, setLoadErrorFindingId] = useState<string | null>(null);
-  const groups = excerptsByResponse(results);
-  const excerptsSuppressed = results.questions.some(
+  const groups = findingRead === 'confirmed' && results ? excerptsByResponse(results) : [];
+  const excerptsSuppressed = results?.questions.some(
     (question) => 'excerpts_suppressed' in question && question.excerpts_suppressed,
   );
   const hasCreateFinding = actions.some(
     (action) => action.id === 'create_finding' && action.availability === 'allowed',
   );
-  const draftResponseEligible =
-    findingDraft?.responseId === undefined ||
-    groups.some((group) => group[0]?.response_id === findingDraft.responseId);
-  const canRestoreDraft =
-    hasCreateFinding && groups.length > 0 && draftResponseEligible;
-
-  useEffect(() => {
-    if (findingDraft && !canRestoreDraft) onFindingDraftChange?.(null);
-  }, [canRestoreDraft, findingDraft, onFindingDraftChange]);
+  const [editorKey, setEditorKey] = useState(0);
+  const editorAvailable = findingRead === 'withheld' || (hasCreateFinding && groups.length > 0);
+  if (!editorAvailable && editorKey !== 0) setEditorKey(0);
+  const closeEditor = useCallback(() => setEditorKey(0), []);
 
   const activeSelectedFindingId =
     selectedFindingId !== null &&
@@ -226,7 +214,26 @@ function NextActions({
     setLoadErrorFindingId(null);
   }, []);
 
-  if (actions.length === 0) return null;
+  useEffect(() => {
+    if (selectedFindingId && !activeSelectedFindingId) handleClose();
+  }, [activeSelectedFindingId, handleClose, selectedFindingId]);
+
+  const editor = editorAvailable && editorKey !== 0 ? (
+    <CreateFindingDraftPanel
+      groups={groups}
+      key={editorKey}
+      onClose={closeEditor}
+      onCreated={(finding) => {
+        notify({ tone: 'success', message: `Finding 생성 완료: ${finding.display_id}` });
+        closeEditor();
+      }}
+      readUnavailable={findingRead === 'withheld'}
+      surveyId={surveyId}
+    />
+  ) : null;
+  if (actions.length === 0 && !editor) return null;
+  // The Finding slot is shared by the authorized action and the withheld editor.
+  const actionSlots = hasCreateFinding || !editor ? actions : [null, ...actions];
 
   return (
     <aside
@@ -235,7 +242,8 @@ function NextActions({
     >
       <h2 className="text-sm font-semibold uppercase tracking-wide text-text-muted">후속 조치</h2>
       <div className="mt-3 space-y-2">
-        {actions.map((action) => {
+        {actionSlots.map((action) => {
+          if (!action) return <div className="space-y-1" key="create_finding">{editor}</div>;
           const label = action.id === 'create_finding' ? 'Finding 생성' : 'Task 요청';
           const actionKey =
             action.id === 'request_task'
@@ -264,7 +272,6 @@ function NextActions({
             );
           }
           if (action.id === 'create_finding') {
-            if (!onFindingDraftChange) return null;
             const unavailable = groups.length === 0;
             return (
               <div
@@ -276,10 +283,7 @@ function NextActions({
                   className="w-full justify-start text-left"
                   data-action-id={action.id}
                   disabled={unavailable}
-                  onClick={() => {
-                    if (findingDraft) onFindingDraftChange(null);
-                    onFindingDraftChange({ excerptIds: [], severity: 'medium' });
-                  }}
+                  onClick={() => setEditorKey((key) => key + 1)}
                   type="button"
                   variant={unavailable ? 'secondary' : 'primary'}
                 >
@@ -293,22 +297,7 @@ function NextActions({
                       : '접근 가능한 응답에 승인된 발췌가 없습니다.'}
                   </p>
                 )}
-                {canRestoreDraft && findingDraft && (
-                  <CreateFindingDraftPanel
-                    draft={findingDraft}
-                    draftWrite={findingWrite}
-                    onDraftChange={onFindingDraftChange}
-                    groups={groups}
-                    onCreated={(finding) => {
-                      notify({
-                        tone: 'success',
-                        message: `Finding 생성 완료: ${finding.display_id}`,
-                      });
-                      onFindingDraftChange(null);
-                    }}
-                    surveyId={surveyId}
-                  />
-                )}
+                {editor}
               </div>
             );
           }
@@ -352,6 +341,7 @@ function NextActions({
             </div>
           );
         })}
+
       </div>
     </aside>
   );
@@ -361,10 +351,29 @@ export function SurveyResultsSummary({
   survey,
   results,
   followUpRead,
-  findingDraft,
-  findingWrite,
-  onFindingDraftChange,
+  findingRead = 'confirmed',
 }: SurveyResultsSummaryProps) {
+  return (
+    <main
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+      data-testid={results ? 'survey-results-summary' : undefined}
+    >
+      <div className="mx-auto w-full max-w-6xl p-6">
+        {results && <SummaryHeader followUpRead={followUpRead} results={results} survey={survey} />}
+        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+          {results && <ResultQuestions results={results} survey={survey} />}
+          <NextActions findingRead={findingRead} results={results} surveyId={survey.id} />
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function SummaryHeader({ survey, results, followUpRead }: {
+  survey: Survey;
+  results: SurveyResultDto;
+  followUpRead: OutcomeFollowUpReadDto | null | undefined;
+}) {
   const { canLink } = useHostSeam();
   // The aggregate DTO has no outcome score or poor-result flag. Keep this
   // annotation tied to backend-provided follow-up availability rather than
@@ -387,121 +396,109 @@ export function SurveyResultsSummary({
   // tests, which keep the in-body title below.
   const directRender = followUpRead === undefined;
   return (
-    <main
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
-      data-testid="survey-results-summary"
-    >
-      <div className="mx-auto w-full max-w-6xl p-6">
-        <header className="border-b border-border-subtle pb-5">
-          {directRender && (
-            <>
-              <p className="text-sm text-text-muted">{survey.display_id}</p>
-              <h1 className="mt-1 text-xl font-semibold text-text-primary">{survey.title}</h1>
-            </>
-          )}
-          <p className="mt-2 text-sm text-text-muted">질문 요약과 응답 분포입니다.</p>
-          {results.identity_protected && (
-            <p className="mt-3 text-sm text-text-muted">신원 보호 응답</p>
-          )}
-          {!results.identity_protected && results.response_count !== undefined && (
-            <p className="mt-3 text-sm text-text-muted">
-              {SURVEY_RESULTS_COPY.responseTotal(results.response_count)}
-            </p>
-          )}
-          {showPersonalAccessCallout && (
-            <div
-              className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-card p-3 text-sm text-text-secondary"
-              data-testid="survey-personal-access-callout"
-            >
-              <p>
-                {SURVEY_RESULTS_COPY.approvedExcerptsOnly}
-                {!hasOutcomeFollowUp && (
-                  <> {SURVEY_RESULTS_COPY.personalResponseAccessNotice}</>
-                )}
-              </p>
-              {results.personal_response_access === 'requestable' &&
-                !showFollowUpPersonalRequest && (
-                  <SurveyResultsAccessRequest
-                    capability="survey.read_personal_responses"
-                    managedSystemId={survey.primary_managed_system_id}
-                  />
-                )}
-            </div>
-          )}
-          {hasOutcomeFollowUp &&
-            (followUpRead === undefined ? (
-              // Legacy direct-render branch keeps the develop-era Summary test green.
-              <p className="mt-3 rounded-md border border-accent-danger/30 bg-surface-card p-3 text-sm text-text-primary">
-                후속 조치 검토 사용 가능
-              </p>
-            ) : (
-              <div
-                className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-accent-danger/30 bg-surface-card p-3 text-sm text-text-primary"
-                data-testid="outcome-follow-up-callout"
-              >
-                <div>
-                  <p className="font-medium">후속 조치가 필요한 저조한 응답이 있습니다</p>
-                  {followUpRead?.personal_access !== true && (
-                    <p className="mt-1 text-text-muted">
-                      개인 응답 열람 권한이 있어야 응답별로 검토할 수 있습니다.
-                    </p>
-                  )}
-                </div>
-                {showFollowUpPersonalRequest && (
-                  <SurveyResultsAccessRequest
-                    capability="survey.read_personal_responses"
-                    managedSystemId={survey.primary_managed_system_id}
-                  />
-                )}
-                {followUpRead?.personal_access === true &&
-                  canLink(`/surveys/${survey.id}/follow-up`) && (
-                    <HostLink
-                      className="shrink-0 font-medium text-accent-primary underline-offset-2 hover:underline"
-                      to={`/surveys/${survey.id}/follow-up`}
-                    >
-                      후속 조치 검토
-                    </HostLink>
-                  )}
-              </div>
-            ))}
-        </header>
-        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div className="space-y-4">
-            {results.response_state === 'none' ? (
-              <EmptyState
-                body={
-                  results.identity_protected
-                    ? `응답이 ${results.anonymity_threshold}건 이상 모이면 결과가 표시됩니다.`
-                    : SURVEY_RESULTS_COPY.unprotectedEmpty[results.status]
-                }
-                title="아직 응답이 없습니다"
-              />
-            ) : results.response_state === 'below_threshold' ? (
-              <EmptyState
-                body={`익명 보호를 위해 ${results.anonymity_threshold}건 미만일 때는 집계와 정확한 응답 수를 숨깁니다.`}
-                title={`응답이 ${results.anonymity_threshold}건 이상 모이면 결과가 표시됩니다`}
-              />
-            ) : (
-              results.questions.map((result, index) => (
-                <QuestionResult
-                  index={index}
-                  key={result.question_id}
-                  result={result}
-                  survey={survey}
-                />
-              ))
+    <header className="border-b border-border-subtle pb-5">
+      {directRender && (
+        <>
+          <p className="text-sm text-text-muted">{survey.display_id}</p>
+          <h1 className="mt-1 text-xl font-semibold text-text-primary">{survey.title}</h1>
+        </>
+      )}
+      <p className="mt-2 text-sm text-text-muted">질문 요약과 응답 분포입니다.</p>
+      {results.identity_protected && (
+        <p className="mt-3 text-sm text-text-muted">신원 보호 응답</p>
+      )}
+      {!results.identity_protected && results.response_count !== undefined && (
+        <p className="mt-3 text-sm text-text-muted">
+          {SURVEY_RESULTS_COPY.responseTotal(results.response_count)}
+        </p>
+      )}
+      {showPersonalAccessCallout && (
+        <div
+          className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-card p-3 text-sm text-text-secondary"
+          data-testid="survey-personal-access-callout"
+        >
+          <p>
+            {SURVEY_RESULTS_COPY.approvedExcerptsOnly}
+            {!hasOutcomeFollowUp && (
+              <> {SURVEY_RESULTS_COPY.personalResponseAccessNotice}</>
             )}
-          </div>
-          <NextActions
-            actions={results.next_actions}
-            findingDraft={findingDraft}
-            findingWrite={findingWrite}
-            onFindingDraftChange={onFindingDraftChange}
-            results={results}
-            surveyId={survey.id}
-          />
+          </p>
+          {results.personal_response_access === 'requestable' &&
+            !showFollowUpPersonalRequest && (
+              <SurveyResultsAccessRequest
+                capability="survey.read_personal_responses"
+                managedSystemId={survey.primary_managed_system_id}
+              />
+            )}
         </div>
-      </div>
-    </main>
+      )}
+      {hasOutcomeFollowUp &&
+        (followUpRead === undefined ? (
+          // Legacy direct-render branch keeps the develop-era Summary test green.
+          <p className="mt-3 rounded-md border border-accent-danger/30 bg-surface-card p-3 text-sm text-text-primary">
+            후속 조치 검토 사용 가능
+          </p>
+        ) : (
+          <div
+            className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-accent-danger/30 bg-surface-card p-3 text-sm text-text-primary"
+            data-testid="outcome-follow-up-callout"
+          >
+            <div>
+              <p className="font-medium">후속 조치가 필요한 저조한 응답이 있습니다</p>
+              {followUpRead?.personal_access !== true && (
+                <p className="mt-1 text-text-muted">
+                  개인 응답 열람 권한이 있어야 응답별로 검토할 수 있습니다.
+                </p>
+              )}
+            </div>
+            {showFollowUpPersonalRequest && (
+              <SurveyResultsAccessRequest
+                capability="survey.read_personal_responses"
+                managedSystemId={survey.primary_managed_system_id}
+              />
+            )}
+            {followUpRead?.personal_access === true &&
+              canLink(`/surveys/${survey.id}/follow-up`) && (
+                <HostLink
+                  className="shrink-0 font-medium text-accent-primary underline-offset-2 hover:underline"
+                  to={`/surveys/${survey.id}/follow-up`}
+                >
+                  후속 조치 검토
+                </HostLink>
+              )}
+          </div>
+        ))}
+    </header>
+  );
+}
+
+function ResultQuestions({ results, survey }: { results: SurveyResultDto; survey: Survey }) {
+  return (
+    <div className="space-y-4">
+      {results.response_state === 'none' ? (
+        <EmptyState
+          body={
+            results.identity_protected
+              ? `응답이 ${results.anonymity_threshold}건 이상 모이면 결과가 표시됩니다.`
+              : SURVEY_RESULTS_COPY.unprotectedEmpty[results.status]
+          }
+          title="아직 응답이 없습니다"
+        />
+      ) : results.response_state === 'below_threshold' ? (
+        <EmptyState
+          body={`익명 보호를 위해 ${results.anonymity_threshold}건 미만일 때는 집계와 정확한 응답 수를 숨깁니다.`}
+          title={`응답이 ${results.anonymity_threshold}건 이상 모이면 결과가 표시됩니다`}
+        />
+      ) : (
+        results.questions.map((result, index) => (
+          <QuestionResult
+            index={index}
+            key={result.question_id}
+            result={result}
+            survey={survey}
+          />
+        ))
+      )}
+    </div>
   );
 }

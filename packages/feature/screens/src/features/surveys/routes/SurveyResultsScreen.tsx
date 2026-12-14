@@ -2,11 +2,9 @@
 // (platform ADR-0071; #764 q). The route hands `surveyId` in; every link goes through the host seam.
 
 import { ListStateMessage } from '../../../components/ListStateMessage';
-import type { FindingDraftInput } from '../components/results/CreateFindingDraftPanel';
 import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { SurveyResultsSummary } from '../components/results/SurveyResultsSummary';
-import { useScopedSurveyDraft } from '../hooks/useOutcomeFollowUp';
 import { useSurveyResultsController } from '../hooks/useSurveyResultsController';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
@@ -23,15 +21,9 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
     resultsAreSuccessful,
     canRetryDeniedReads,
     securityEpoch,
-    discardDrafts,
+    findingRead,
     refetchResults,
   } = useSurveyResultsController(surveyId);
-  const [findingDraft, setFindingDraft, findingWrite] = useScopedSurveyDraft<FindingDraftInput>({
-    surveyId,
-    actorId: gate.actorId,
-    epoch: securityEpoch,
-    discard: !gate.canRead || discardDrafts,
-  });
 
   if (isPermissionDenied(survey.error)) {
     return (
@@ -96,13 +88,13 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
       {SURVEY_RESULTS_COPY.retry}
     </Button>
   ) : undefined;
-  let resultsContent: ReactNode;
+  let notice: ReactNode;
   switch (content.kind) {
     case 'permission-denied':
-      resultsContent = <SurveyPermissionDeniedState retryAction={retryAction} />;
+      notice = <SurveyPermissionDeniedState retryAction={retryAction} />;
       break;
     case 'not-found':
-      resultsContent = (
+      notice = (
         <EmptyState
           action={retryAction}
           body="결과를 불러올 수 없습니다."
@@ -111,10 +103,10 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
       );
       break;
     case 'loading':
-      resultsContent = <div className="p-6 text-sm text-text-muted">결과를 불러오는 중…</div>;
+      notice = <div className="p-6 text-sm text-text-muted">결과를 불러오는 중…</div>;
       break;
     case 'error':
-      resultsContent = (
+      notice = (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
           <ListStateMessage
             variant="error"
@@ -133,20 +125,14 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
         content.reason === 'disagreed'
           ? SURVEY_RESULTS_COPY.personalAccessUnconfirmedBody
           : SURVEY_RESULTS_COPY.personalAccessUnknownBody;
-      resultsContent = content.results ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <ResultsNoticeBanner
-            body={body}
-            onRetry={refetchResults}
-            role="alert"
-            testId="survey-personal-access-unconfirmed"
-            title={SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle}
-          />
-          <SurveyResultsSummary
-            results={content.results}
-            survey={survey.data}
-          />
-        </div>
+      notice = content.results ? (
+        <ResultsNoticeBanner
+          body={body}
+          onRetry={refetchResults}
+          role="alert"
+          testId="survey-personal-access-unconfirmed"
+          title={SURVEY_RESULTS_COPY.personalAccessUnconfirmedTitle}
+        />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
           <ListStateMessage
@@ -160,39 +146,33 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
       break;
     }
     case 'follow-up-error':
-      resultsContent = (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <ResultsNoticeBanner
-            body={SURVEY_RESULTS_COPY.followUpStatusUnavailableNotice}
-            onRetry={refetchResults}
-            role="status"
-            testId="survey-follow-up-unavailable-notice"
-          />
-          <SurveyResultsSummary
-            results={content.results}
-            survey={survey.data}
-          />
-        </div>
-      );
-      break;
-    case 'ready':
-      resultsContent = (
-        <SurveyResultsSummary
-          findingDraft={findingDraft}
-          findingWrite={findingWrite}
-          followUpRead={followUp}
-          onFindingDraftChange={setFindingDraft}
-          results={content.results}
-          survey={survey.data}
+      notice = (
+        <ResultsNoticeBanner
+          body={SURVEY_RESULTS_COPY.followUpStatusUnavailableNotice}
+          onRetry={refetchResults}
+          role="status"
+          testId="survey-follow-up-unavailable-notice"
         />
       );
       break;
+    case 'ready':
+      break;
   }
 
+  const results = 'results' in content ? content.results : null;
   return (
     <ResultsWorkbench ariaLive={resultsAreSuccessful ? 'off' : 'polite'}>
       <SurveyResultHeader activeTab="results" followUpRead={followUp} survey={survey.data} />
-      {resultsContent}
+      {notice}
+      {(results || findingRead === 'withheld') && (
+        <SurveyResultsSummary
+          findingRead={findingRead}
+          followUpRead={followUp}
+          key={JSON.stringify([surveyId, survey.data.type, gate.actorId, securityEpoch])}
+          results={results}
+          survey={survey.data}
+        />
+      )}
     </ResultsWorkbench>
   );
 }

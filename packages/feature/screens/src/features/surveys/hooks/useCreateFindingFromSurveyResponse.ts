@@ -13,7 +13,7 @@ export interface CreateFindingFromSurveyResponseVariables {
   body: CreateFindingFromSurveyResponseRequest;
   idempotencyKey?: string;
   onCreated?: (finding: FindingDto) => void;
-  onFailure?: () => void;
+  onFailure?: (error: ApiError) => void;
 }
 
 export function useCreateFindingFromSurveyResponse(
@@ -29,7 +29,7 @@ export function useCreateFindingFromSurveyResponse(
           ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         })
       ).data,
-    onError: (_, variables) => variables.onFailure?.(),
+    onError: (error, variables) => variables.onFailure?.(error),
     onSuccess: (finding, variables) => {
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);

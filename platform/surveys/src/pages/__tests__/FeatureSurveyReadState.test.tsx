@@ -424,10 +424,14 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
     if (endpoint === 'Results') triggerTabReturn();
     else await act(refreshOutcome);
     expect(await screen.findByText('후속 검토를 불러오지 못했습니다.')).toBeTruthy();
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByTestId('follow-up-decision-reason')).toBeNull();
+    expect(screen.getByTestId('follow-up-mark-dialog')).toBeTruthy();
+    expect(screen.getByTestId('follow-up-decision-reason')).toBe(reasonInput);
+    expect(screen.queryByRole('dialog', { name: '응답 #04' })).toBeNull();
+    expect(screen.queryByTestId('follow-up-row-4')).toBeNull();
+    expect(within(screen.getByTestId('follow-up-mark-dialog')).getByRole('button', { name: '후속 조치 없음' }))
+      .toHaveProperty('disabled', true);
     expect(getFocus()).toBe(responseId);
-    expect(document.activeElement).not.toBe(reasonInput);
+    expect(document.activeElement).toBe(reasonInput);
     const followUpReadsAfterFailure = endpoint === 'Results' ? 1 : 2;
     expect(readResults).toHaveBeenCalledTimes(2);
     expect(readFollowUp).toHaveBeenCalledTimes(followUpReadsAfterFailure);
@@ -436,15 +440,18 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
       actorId = 'a2';
       await act(() => featureQueryClient.invalidateQueries({ queryKey: ['me'], exact: true }));
       expect(getFocus()).toBe(responseId);
+      await waitFor(() => expect(reasonInput.isConnected).toBe(false));
     }
     failed = false;
     await user.click(screen.getByRole('button', { name: '다시 시도' }));
-    const recoveredDrawer = await screen.findByRole('dialog', { name: '응답 #04' });
+    await screen.findByTestId('follow-up-row-4');
     if (actor === 'changed') {
       expect(screen.queryByTestId('follow-up-mark-dialog')).toBeNull();
+      const recoveredDrawer = await screen.findByRole('dialog', { name: '응답 #04' });
       await user.click(within(recoveredDrawer).getByRole('button', { name: '후속 조치 없음…' }));
     }
     expect(await screen.findByTestId('follow-up-mark-dialog')).toBeTruthy();
+    if (actor === 'same') expect(screen.getByTestId('follow-up-decision-reason')).toBe(reasonInput);
     expect((screen.getByTestId('follow-up-decision-reason') as HTMLTextAreaElement).value).toBe(
       actor === 'same' ? '브리지 일시 오류 전 사유' : '',
     );
@@ -453,6 +460,7 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
 
     // Dismiss dialog, then intentionally close the bridge drawer -> URL focus clears via parts.requestClose.
     await user.click(screen.getByRole('button', { name: '취소' }));
+    const recoveredDrawer = await screen.findByRole('dialog', { name: '응답 #04' });
     await user.click(within(recoveredDrawer).getByRole('button', { name: '상세 닫기' }));
     expect(screen.queryByRole('dialog', { name: '응답 #04' })).toBeNull();
     expect(getFocus()).toBeNull();

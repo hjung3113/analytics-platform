@@ -2,7 +2,7 @@ import { findingDtoSchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const { apiClient, apiRequest } = vi.hoisted(() => ({
@@ -49,18 +49,7 @@ vi.mock('../../../../../components/request-access-button', () => ({
 
 import { ApiParseError } from '../../../../../lib/api';
 import { registerAnchorLinkHostAt } from '../../../../../test/anchor-link-host';
-import { type FindingDraftInput } from '../CreateFindingDraftPanel';
-import {
-  SurveyResultsSummary as Summary,
-  type SurveyResultsSummaryProps,
-} from '../SurveyResultsSummary';
-
-function SurveyResultsSummary(
-  props: Omit<SurveyResultsSummaryProps, 'findingDraft' | 'onFindingDraftChange'>,
-) {
-  const [draft, setDraft] = useState<FindingDraftInput | null>(null);
-  return <Summary {...props} findingDraft={draft} onFindingDraftChange={setDraft} />;
-}
+import { SurveyResultsSummary } from '../SurveyResultsSummary';
 import { HostSeamProvider, registerDefaultHost, useHostSeam } from '../../../../../lib/host/host-seam';
 import { noticeHost, noticeMessages } from '../../../../../test/notice-host';
 import { tanstackHost } from '../../../../../test/host-adapters/lib/host/tanstack-host';

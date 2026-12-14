@@ -13,9 +13,8 @@ import {
   surveyResultDtoSchema,
 } from '@ap/feature-shared';
 import { type QueryClient, type UseQueryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useState } from 'react';
+import { useLayoutEffect } from 'react';
 import { surveyKeys } from './useSurveys';
-import { type SurveyDraftWrite, useSurveyDraftWrite } from './useSurveyDraftWrite';
 import {
   type SurveyRead,
   type SurveyReadDenial,
@@ -56,7 +55,7 @@ export type OutcomeReadProjection =
   | { kind: 'not-found' }
   | { kind: 'loading' }
   | { kind: 'error'; error: unknown }
-  | { kind: 'follow-up-error'; results: SurveyResultDto }
+  | { kind: 'follow-up-error'; results: SurveyResultDto; editorAccessConfirmed: boolean }
   | { kind: 'unconfirmed'; reason: 'disagreed' | 'unknown-access'; results: SurveyResultDto | null }
   | { kind: 'agreed'; access: 'holder' | 'non-holder'; results: SurveyResultDto; followUp: OutcomeFollowUpReadDto };
 
@@ -107,7 +106,11 @@ export function classifyOutcomeRead(
     case 'agreed':
       return read.data;
     case 'follow-up-error':
-      return { kind: 'follow-up-error', results: projectAggregateOnlyResults(read.data.results) };
+      return {
+        kind: 'follow-up-error',
+        results: projectAggregateOnlyResults(read.data.results),
+        editorAccessConfirmed: getResultsPersonalAccess(read.data.results) === 'holder',
+      };
     case 'disagreed':
       return {
         kind: 'unconfirmed',
@@ -120,56 +123,6 @@ export function classifyOutcomeRead(
     case 'unknown-access':
       return { kind: 'unconfirmed', reason: 'unknown-access', results: null };
   }
-}
-
-export function useScopedSurveyDraft<T>(scope: {
-  surveyId: string;
-  actorId: string | undefined;
-  epoch: number;
-  discard: boolean;
-}) {
-  type Entry = { surveyId: string; actorId: string | undefined; epoch: number; value: T };
-  const [entry, setEntry] = useState<Entry | null>(null);
-  const valid =
-    entry !== null &&
-    !scope.discard &&
-    entry.surveyId === scope.surveyId &&
-    entry.actorId === scope.actorId &&
-    entry.epoch === scope.epoch;
-
-  const { pending, start, edit, discard } = useSurveyDraftWrite();
-  useLayoutEffect(() => {
-    if (entry !== null && !valid) {
-      discard();
-      setEntry(null);
-    }
-  }, [discard, entry, valid]);
-
-  const setDraft = useCallback(
-    (value: T | null) => {
-      if (value === null) discard();
-      else edit();
-      setEntry(
-        value === null
-          ? null
-          : { surveyId: scope.surveyId, actorId: scope.actorId, epoch: scope.epoch, value },
-      );
-    },
-    [discard, edit, scope.actorId, scope.epoch, scope.surveyId],
-  );
-  const startWrite = useCallback<SurveyDraftWrite['start']>((responseId, operation, body) => {
-    const write = start(responseId, operation, body);
-    if (!write) return;
-    return {
-      key: write.key,
-      finish: (outcome) => {
-        const current = write.finish(outcome);
-        if (current && outcome === 'success') setEntry(null);
-        return current;
-      },
-    };
-  }, [start]);
-  return [valid ? entry.value : null, setDraft, { pending, start: startWrite }] as const;
 }
 
 function throwIfAborted(signal: AbortSignal): void {

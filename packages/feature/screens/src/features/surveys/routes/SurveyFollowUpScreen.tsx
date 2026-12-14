@@ -4,8 +4,6 @@
 // in its drawer, the standalone (absent) in the aside it always had.
 
 import {
-  type FollowUpDecisionDraft,
-  type FollowUpFindingDraft,
   OutcomeFollowUpReview,
   type OutcomeFollowUpSelection,
   SurveyFollowUpUnavailable,
@@ -14,7 +12,6 @@ import { SurveyPermissionDeniedState } from '../components/results/SurveyPermiss
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import {
   classifyOutcomeRead,
-  useScopedSurveyDraft,
   useSurveyOutcomeRead,
 } from '../hooks/useOutcomeFollowUp';
 import { useSurvey } from '../hooks/useSurveys';
@@ -48,21 +45,6 @@ export function SurveyFollowUpScreen({
   const outcomeRead = useSurveyOutcomeRead(surveyId, canReadOutcome);
   const denial = useSurveyReadDenial(surveyId, canReadOutcome ? outcomeRead : undefined);
   const state = classifyOutcomeRead(outcomeRead, denial);
-  const discardDrafts =
-    !gate.canRead ||
-    state.kind === 'permission-denied' ||
-    state.kind === 'not-found' ||
-    state.kind === 'unconfirmed' ||
-    (state.kind === 'agreed' && (state.access === 'non-holder' || !state.followUp.classifiable));
-  const draftScope = {
-    surveyId,
-    actorId: gate.actorId,
-    epoch: surveyReadSecurityEpoch(denial),
-    discard: discardDrafts,
-  };
-  const [findingDraft, setFindingDraft, findingWrite] = useScopedSurveyDraft<FollowUpFindingDraft>(draftScope);
-  const [decisionDraft, setDecisionDraft, decisionWrite] = useScopedSurveyDraft<FollowUpDecisionDraft>(draftScope);
-
   useHostTitle(
     surveyQuery.isSuccess && !surveyQuery.isFetching && gate.canRead
       ? formatRecordDocumentTitle({
@@ -98,6 +80,27 @@ export function SurveyFollowUpScreen({
     </div>
   );
 
+  const readFailure = (
+    <EmptyState
+      action={retryAction}
+      body="잠시 후 다시 시도해 주세요."
+      title="후속 검토를 불러오지 못했습니다."
+    />
+  );
+  const survey = surveyQuery.data;
+  const reviewKey = JSON.stringify([surveyId, gate.actorId, surveyReadSecurityEpoch(denial)]);
+  const review = (data: Extract<typeof state, { kind: 'agreed' }> | null) => (
+    <OutcomeFollowUpReview
+      key={reviewKey}
+      followUpRead={data?.followUp ?? null}
+      readFailure={data ? null : readFailure}
+      results={data?.results ?? null}
+      survey={survey}
+      selection={selection}
+      renderDetail={renderDetail}
+    />
+  );
+
   switch (state.kind) {
     case 'permission-denied':
       return shell(<SurveyPermissionDeniedState retryAction={retryAction} />);
@@ -124,31 +127,10 @@ export function SurveyFollowUpScreen({
         />,
       );
     case 'error':
+      return review(null);
     case 'follow-up-error':
-      return shell(
-        <EmptyState
-          action={retryAction}
-          body="잠시 후 다시 시도해 주세요."
-          title="후속 검토를 불러오지 못했습니다."
-        />,
-      );
+      return state.editorAccessConfirmed ? review(null) : shell(readFailure);
     case 'agreed':
-      return (
-        <OutcomeFollowUpReview
-          drafts={{
-            finding: findingDraft,
-            findingWrite,
-            setFinding: setFindingDraft,
-            decision: decisionDraft,
-            decisionWrite,
-            setDecision: setDecisionDraft,
-          }}
-          followUpRead={state.followUp}
-          results={state.results}
-          survey={surveyQuery.data}
-          {...(selection !== undefined ? { selection } : {})}
-          {...(renderDetail !== undefined ? { renderDetail } : {})}
-        />
-      );
+      return review(state);
   }
 }

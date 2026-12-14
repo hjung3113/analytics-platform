@@ -141,7 +141,7 @@ function controller(overrides: Record<string, unknown>) {
     followUp: null,
     resultsAreSuccessful: false,
     securityEpoch: 0,
-    discardDrafts: false,
+    findingRead: 'confirmed',
     refetchResults: vi.fn(),
     ...overrides,
   });

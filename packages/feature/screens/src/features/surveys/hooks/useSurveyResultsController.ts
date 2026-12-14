@@ -1,4 +1,4 @@
-import { classifyOutcomeRead, useSurveyOutcomeRead } from './useOutcomeFollowUp';
+import { classifyOutcomeRead, getResultsPersonalAccess, useSurveyOutcomeRead } from './useOutcomeFollowUp';
 import { useSurvey, useSurveyResults } from './useSurveys';
 import {
   type SurveyResultsReadContent,
@@ -14,7 +14,7 @@ import type { SurveyResultDto } from '@ap/feature-shared';
 
 export type SurveyResultsScreenContent =
   | SurveyResultsReadContent<SurveyResultDto>
-  | { kind: 'follow-up-error'; results: SurveyResultDto }
+  | { kind: 'follow-up-error'; results: SurveyResultDto; editorAccessConfirmed: boolean }
   | { kind: 'unconfirmed'; reason: 'disagreed' | 'unknown-access'; results: SurveyResultDto | null };
 
 export function useSurveyResultsController(surveyId: string) {
@@ -42,7 +42,9 @@ export function useSurveyResultsController(surveyId: string) {
       resultsAreSuccessful: discoveryResults.isSuccess,
       canRetryDeniedReads: denial?.at !== undefined,
       securityEpoch,
-      discardDrafts: content.kind === 'permission-denied' || content.kind === 'not-found',
+      findingRead: content.kind === 'error' ? 'withheld' as const
+        : content.kind === 'ready' && getResultsPersonalAccess(content.results) === 'holder'
+          ? 'confirmed' as const : 'unavailable' as const,
       refetchResults: () => {
         if (
           gate.canRead &&
@@ -60,12 +62,6 @@ export function useSurveyResultsController(surveyId: string) {
   const content: SurveyResultsScreenContent =
     state.kind === 'agreed' ? { kind: 'ready', results: state.results } : state;
   const followUp = state.kind === 'agreed' ? state.followUp : null;
-  const discardDrafts =
-    state.kind === 'permission-denied' ||
-    state.kind === 'not-found' ||
-    state.kind === 'unconfirmed' ||
-    (state.kind === 'agreed' && state.access === 'non-holder');
-
   return {
     survey,
     gate,
@@ -78,7 +74,10 @@ export function useSurveyResultsController(surveyId: string) {
     canRetryDeniedReads:
       denial?.at !== undefined || state.kind === 'permission-denied' || state.kind === 'not-found',
     securityEpoch,
-    discardDrafts,
+    findingRead: state.kind === 'error' || (state.kind === 'follow-up-error' && state.editorAccessConfirmed)
+      ? 'withheld' as const
+      : state.kind === 'agreed' && state.access === 'holder'
+        ? 'confirmed' as const : 'unavailable' as const,
     refetchResults: () => {
       if (gate.canRead) outcomeRead.retry();
     },

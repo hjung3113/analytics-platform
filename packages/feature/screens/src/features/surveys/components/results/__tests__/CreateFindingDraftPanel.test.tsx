@@ -1,5 +1,4 @@
 import { render, screen } from '@testing-library/react';
-import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 const mutation = vi.hoisted(() => ({
@@ -12,15 +11,13 @@ vi.mock('../../../hooks/useCreateFindingFromSurveyResponse', () => ({
   useCreateFindingFromSurveyResponse: () => mutation,
 }));
 
-import { CreateFindingDraftPanel, type FindingDraftInput } from '../CreateFindingDraftPanel';
+import { CreateFindingDraftPanel } from '../CreateFindingDraftPanel';
 
 function FindingDraftFixture() {
-  const [draft, setDraft] = useState<FindingDraftInput>({ excerptIds: [], severity: 'medium' });
   return (
     <CreateFindingDraftPanel
-      draft={draft}
       groups={[[{ id: 'excerpt-1', response_id: 'response-1', text: '응답 발췌' }]]}
-      onDraftChange={setDraft}
+      onClose={vi.fn()}
       scopedResponseId="response-1"
       surveyId="survey-1"
     />

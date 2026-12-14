@@ -1,6 +1,7 @@
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
-import { useLayoutEffect } from 'react';
-import { type SurveyDraftWrite, useSurveyDraftWrite } from '../../hooks/useSurveyDraftWrite';
+import { useLayoutEffect, useState } from 'react';
+import { isSurveyWriteKeyConflict, useSurveyEditorAttempt } from '../../hooks/useSurveyEditorAttempt';
+import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { FINDING_SEVERITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { CREATE_OR_LINK_FINDING_LABEL } from '../../../../lib/copy/glossary';
 import {
@@ -25,12 +26,6 @@ import { useCreateFindingFromSurveyResponse } from '../../hooks/useCreateFinding
 
 export type ResponseExcerpt = { id: string; text: string; response_id: string };
 
-export interface FindingDraftInput {
-  readonly responseId?: string | undefined;
-  readonly excerptIds: readonly string[];
-  readonly severity: FindingSeverity;
-}
-
 export function excerptsByResponse(results: SurveyResultDto): ResponseExcerpt[][] {
   const grouped = new Map<string, ResponseExcerpt[]>();
   for (const question of results.questions) {
@@ -49,64 +44,65 @@ export function CreateFindingDraftPanel({
   surveyId,
   groups,
   scopedResponseId,
-  draft,
-  draftWrite,
-  onDraftChange,
+  readUnavailable = false,
+  onClose,
   onCreated,
 }: {
   surveyId: string;
   groups: ResponseExcerpt[][];
   scopedResponseId?: string | undefined;
-  draft: FindingDraftInput;
-  draftWrite?: SurveyDraftWrite | undefined;
-  onDraftChange: (next: FindingDraftInput) => void;
+  readUnavailable?: boolean;
+  onClose: () => void;
   onCreated?: ((finding: FindingDto, responseId: string) => void) | undefined;
 }) {
-  const responseId = scopedResponseId ?? draft.responseId;
-  const { excerptIds, severity } = draft;
+  const [chosenResponseId, setChosenResponseId] = useState<string>();
+  const [excerptIds, setExcerptIds] = useState<string[]>([]);
+  const [severity, setSeverity] = useState<FindingSeverity>('medium');
+  const responseId = scopedResponseId ?? chosenResponseId;
   const selectedGroup = groups.find((group) => group[0]?.response_id === responseId);
   const selectedExcerptIds = excerptIds.filter((id) =>
     selectedGroup?.some((excerpt) => excerpt.id === id),
   );
-  const localWrite = useSurveyDraftWrite();
-  const { edit, discard } = localWrite;
-  useLayoutEffect(edit, [draft, edit]);
-  useLayoutEffect(discard, [discard, surveyId]);
-  const writes = draftWrite ?? localWrite;
+  const writes = useSurveyEditorAttempt();
   const mutation = useCreateFindingFromSurveyResponse(surveyId);
+  const ineligible = !readUnavailable && responseId !== undefined && !selectedGroup;
+  const { discard } = writes;
+  useLayoutEffect(() => {
+    if (ineligible) onClose();
+  }, [ineligible, onClose]);
 
   function selectResponse(nextResponseId: string) {
-    onDraftChange({ responseId: nextResponseId, excerptIds: [], severity });
+    if (writes.pending || readUnavailable) return;
+    discard();
+    mutation.reset();
+    setChosenResponseId(nextResponseId);
+    setExcerptIds([]);
   }
 
   function setExcerptSelected(id: string, checked: boolean) {
-    const nextExcerptIds = checked
-      ? [...excerptIds, id]
-      : excerptIds.filter((excerptId) => excerptId !== id);
-    onDraftChange({ ...draft, responseId, excerptIds: nextExcerptIds });
-  }
-
-  function updateSeverity(nextSeverity: FindingSeverity) {
-    onDraftChange({ ...draft, responseId, severity: nextSeverity });
+    if (writes.pending || readUnavailable) return;
+    setExcerptIds((ids) => checked ? [...ids, id] : ids.filter((excerptId) => excerptId !== id));
   }
 
   function submit() {
-    if (!selectedGroup || selectedExcerptIds.length === 0) return;
+    if (readUnavailable || !selectedGroup || selectedExcerptIds.length === 0) return;
     const first = selectedGroup[0];
     if (!first) return;
     const body = { severity, approved_excerpt_ids: selectedExcerptIds };
-    const write = writes.start(first.response_id, 'create-finding', body);
+    const write = writes.start(body);
     if (!write) return;
     mutation.mutate({
       responseId: first.response_id,
       body,
       idempotencyKey: write.key,
       onCreated: (finding) => {
-        if (write.finish('success')) onCreated?.(finding, first.response_id);
+        if (write.finish({ keepKey: false })) onCreated?.(finding, first.response_id);
       },
-      onFailure: () => { write.finish('failure'); },
+      onFailure: (error) => { write.finish({ keepKey: !isSurveyWriteKeyConflict(error) }); },
     });
   }
+
+  if (ineligible) return null;
 
   return (
     <section
@@ -114,7 +110,7 @@ export function CreateFindingDraftPanel({
       data-testid="survey-create-finding-draft"
     >
       <p className="text-sm font-medium text-text-primary">{CREATE_OR_LINK_FINDING_LABEL}</p>
-      {scopedResponseId ? (
+      {!readUnavailable && (scopedResponseId ? (
         <p className="text-sm text-text-secondary">선택한 응답의 승인된 발췌</p>
       ) : (
         <fieldset className="space-y-2">
@@ -123,6 +119,7 @@ export function CreateFindingDraftPanel({
           </legend>
           <RadioGroup
             aria-labelledby="survey-finding-response-label"
+            disabled={writes.pending}
             onValueChange={selectResponse}
             value={responseId ?? ''}
           >
@@ -146,30 +143,27 @@ export function CreateFindingDraftPanel({
             })}
           </RadioGroup>
         </fieldset>
-      )}
-      {scopedResponseId && !selectedGroup ? (
-        <p className="text-sm text-text-muted">접근 가능한 응답에 승인된 발췌가 없습니다.</p>
-      ) : (
-        selectedGroup && (
-          <fieldset className="space-y-2">
-            <legend className="text-sm text-text-secondary">승인된 발췌</legend>
-            {selectedGroup.map((excerpt) => (
-              <label
-                className="flex gap-2 text-sm text-text-secondary"
-                htmlFor={`survey-finding-excerpt-${excerpt.id}`}
-                key={excerpt.id}
-              >
-                <Checkbox
-                  checked={selectedExcerptIds.includes(excerpt.id)}
-                  data-testid={`survey-finding-excerpt-${excerpt.id}`}
-                  id={`survey-finding-excerpt-${excerpt.id}`}
-                  onCheckedChange={(checked) => setExcerptSelected(excerpt.id, checked === true)}
-                />
-                <span>{excerpt.text}</span>
-              </label>
-            ))}
-          </fieldset>
-        )
+      ))}
+      {!readUnavailable && selectedGroup && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm text-text-secondary">승인된 발췌</legend>
+          {selectedGroup.map((excerpt) => (
+            <label
+              className="flex gap-2 text-sm text-text-secondary"
+              htmlFor={`survey-finding-excerpt-${excerpt.id}`}
+              key={excerpt.id}
+            >
+              <Checkbox
+                checked={selectedExcerptIds.includes(excerpt.id)}
+                data-testid={`survey-finding-excerpt-${excerpt.id}`}
+                disabled={writes.pending}
+                id={`survey-finding-excerpt-${excerpt.id}`}
+                onCheckedChange={(checked) => setExcerptSelected(excerpt.id, checked === true)}
+              />
+              <span>{excerpt.text}</span>
+            </label>
+          ))}
+        </fieldset>
       )}
       <FieldLabel
         tone="secondary"
@@ -182,7 +176,11 @@ export function CreateFindingDraftPanel({
       >
         심각도
       </FieldLabel>
-      <Select onValueChange={(value) => updateSeverity(value as FindingSeverity)} value={severity}>
+      <Select
+        disabled={writes.pending}
+        onValueChange={(value) => { if (!writes.pending) setSeverity(value as FindingSeverity); }}
+        value={severity}
+      >
         <SelectTrigger
           aria-labelledby="survey-finding-severity-label"
           className="mt-1"
@@ -201,18 +199,21 @@ export function CreateFindingDraftPanel({
       </Select>
       {mutation.error && (
         <p className="text-sm text-text-danger" role="alert">
-          {mapUnknownError(mutation.error).message}
+          {isSurveyWriteKeyConflict(mutation.error)
+            ? SURVEY_RESULTS_COPY.writeKeyExpired
+            : mapUnknownError(mutation.error).message}
         </p>
       )}
       <Button
         data-testid="survey-create-finding-submit"
-        disabled={!selectedGroup || selectedExcerptIds.length === 0}
+        disabled={readUnavailable || !selectedGroup || selectedExcerptIds.length === 0}
         loading={writes.pending}
         onClick={submit}
         type="button"
       >
         선택한 응답으로 Finding 생성
       </Button>
+      <Button onClick={onClose} type="button" variant="secondary">취소</Button>
     </section>
   );
 }
