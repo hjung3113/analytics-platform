@@ -5,7 +5,7 @@ import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { MenuActionForbiddenError, MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { MenuActionForbiddenError, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { parseValidationIssueInput, type ValidationIssueAction } from './domain/validation-issue-input.js';
@@ -70,11 +70,6 @@ async function ownCorrection(tx: Tx, actor: PlatformActor, op: ValidationIssueAc
 
 /** A storage miss (`not_found.record`): the target is hidden or absent. */
 export const notFound = (e: unknown) => e instanceof HttpError && e.code === 'not_found.record';
-/** Translates a judged issue miss (`not_found.record`) into the dispatcher's `not_found` envelope; rethrows anything else. */
-function translateIssueNotFound(e: unknown): never {
-  if (notFound(e)) throw new MenuActionNotFoundError();
-  throw e;
-}
 /** Rethrows the storage service's `validation.failed` as the menu action's field errors; anything else as is. */
 export function fieldErrors(e: unknown): never {
   if (e instanceof HttpError && e.code === 'validation.failed' && e.detail && 'fields' in e.detail) {
@@ -165,13 +160,6 @@ export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclar
   return Object.entries(operations).map(([name, op]): MenuActionDeclaration => {
     const gate = writeGate(deps, op);
     const allowed = (actor: PlatformActor, tx: Tx) => currentAuthContext().kind === 'session' && gate.holds(actor, tx);
-    const translateAttachMiss = async (read: () => Promise<unknown>) => {
-      try { await read(); }
-      catch (e) {
-        if (op === 'attachFiles') translateIssueNotFound(e);
-        throw e;
-      }
-    };
     return {
       receiptPaths: issueReceiptPaths[op],
       replayTargets: (input, receipt) => replayTargetsOf(
@@ -187,7 +175,7 @@ export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclar
       spec: { id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: inputKeys[op], permission: gate.permission, requiresScope: false, concurrency: 'none', invalidates: INVALIDATES },
       async authorize(actor, tx, input) {
         if (currentAuthContext().kind !== 'session') return false;
-        await translateAttachMiss(() => visibleTarget(tx, actor, op, input));
+        await visibleTarget(tx, actor, op, input);
         return allowed(actor, tx);
       },
       async authorizeAtCommit(actor, tx, input) {
@@ -201,7 +189,7 @@ export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclar
       },
       async handle(tx, actor, input) {
         // Stabilize project -> Round -> owner ACL before the last permission judgment.
-        await translateAttachMiss(() => lockValidationIssueTarget(tx, viewerOf(actor), op, input));
+        await lockValidationIssueTarget(tx, viewerOf(actor), op, input);
         if (!await allowed(actor, tx)) throw new MenuActionForbiddenError();
         await ownCorrection(tx, actor, op, input);
         try { return { data: await service.handle(tx, actor, op, input), version: null }; }

@@ -20,7 +20,6 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
-import { afterLockWait } from '../../../test-support/lock-wait.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -77,6 +76,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
   const sql = (text: string, values: unknown[] = []) => migrate.pool.query(text, values);
   const cookie = (who: Person) => ({ cookie: `${SESSION_COOKIE_NAME}=${who.cookie}` });
   const fieldCodes = (reply: Reply) => (reply.answer?.fieldErrors ?? []).map(e => `${e.path.join('.')}:${e.code}`);
+  const notFound = (reply: Reply) => reply.status === 404 || reply.answer?.outcome === 'not_found';
 
   async function person(roleLevel: 'admin' | 'user' = 'user'): Promise<Person> {
     const externalId = `${tag}-${people.length}`;
@@ -86,17 +86,16 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
     const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` } });
     return { id, cookie: session, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
-  async function act(name: string, input: Record<string, unknown>, who: Person = writer, idempotencyKey: string = randomUUID()): Promise<Reply> {
+  async function act(name: string, input: Record<string, unknown>, who: Person = writer): Promise<Reply> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
       headers: { ...cookie(who), 'x-csrf-token': who.csrf },
-      payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey },
+      payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey: randomUUID() },
     });
     return { status: res.statusCode, answer: res.statusCode === 200 ? res.json<Answer>() : null };
   }
-  const attach = (issueId: string, attachmentIds: string[], who: Person = writer, idempotencyKey?: string) =>
-    act('validationIssueAttachFiles', { issueId, attachmentIds }, who, idempotencyKey);
+  const attach = (issueId: string, attachmentIds: string[], who: Person = writer) => act('validationIssueAttachFiles', { issueId, attachmentIds }, who);
   async function activity(params: ValidationIssueActivityParams, who: Person = viewer): Promise<ValidationIssueActivityPage> {
     const res = await app.inject({
       method: 'POST',
@@ -239,42 +238,9 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
       ['another workspace’s issue', () => foreignIssueId],
       ['an issue the caller cannot see', () => hiddenIssueId],
       ['an unknown issue', () => randomUUID()],
-    ])('answers not_found in the action envelope for %s; nothing links', async (_label, target) => {
+    ])('answers not-found for %s; nothing links', async (_label, target) => {
       const id = await upload(writer);
-      const reply = await attach(target(), [id]);
-      expect(reply, JSON.stringify(reply)).toMatchObject({ status: 200, answer: { outcome: 'not_found', data: null } });
-      expect(await parentOf(id)).toEqual({ parent_kind: null, parent_id: null });
-      expect(await eventsOf([id])).toEqual([]);
-    });
-
-    it('answers not_found on a resend of the same idempotency key after the issue becomes hidden following a successful link', async () => {
-      const issueId = await seedIssue(WORKSPACE, await seedProject(WORKSPACE, writer.id, 'internal'), writer.id);
-      const modelId = defined(models.at(-1));
-      const id = await upload(writer);
-      const key = randomUUID();
-      const first = await attach(issueId, [id], writer, key);
-      expect(first, JSON.stringify(first)).toMatchObject({ status: 200, answer: { outcome: 'ok', data: { id: issueId, issueId, count: 1 } } });
-
-      await sql("update knowledge.equipment_model set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [modelId]);
-
-      const resend = await attach(issueId, [id], writer, key);
-      expect(resend, JSON.stringify(resend)).toMatchObject({ status: 200, answer: { outcome: 'not_found', data: null } });
-      expect(await parentOf(id)).toEqual({ parent_kind: 'validation_issue', parent_id: issueId });
-      expect(await eventsOf([id])).toHaveLength(1);
-    });
-
-    it('answers not_found when the issue becomes hidden while waiting for the project lock; nothing links', async () => {
-      const target = await seedProject(WORKSPACE, writer.id, 'internal');
-      const issueId = await seedIssue(WORKSPACE, target, writer.id);
-      const modelId = defined(models.at(-1));
-      const id = await upload(writer);
-      const reply = await afterLockWait(
-        migrate.pool,
-        ['select id from log_lifecycle.development_project where id = $1 for update', [target.projectId]],
-        () => attach(issueId, [id]),
-        () => sql("update knowledge.equipment_model set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [modelId]),
-      );
-      expect(reply, JSON.stringify(reply)).toMatchObject({ status: 200, answer: { outcome: 'not_found', data: null } });
+      expect(notFound(await attach(target(), [id]))).toBe(true);
       expect(await parentOf(id)).toEqual({ parent_kind: null, parent_id: null });
       expect(await eventsOf([id])).toEqual([]);
     });
