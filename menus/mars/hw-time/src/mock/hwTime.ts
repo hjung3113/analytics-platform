@@ -1,4 +1,4 @@
-import { hasModuleType, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
+import { applicableMotionsFor, hasModuleMotion, hasModuleType, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
 /** Deterministic synthetic HW Time data. The package mock never reads real equipment names or records. */
 import { parseDateTime, periodDates, shift, type PageSort } from '@ap/contracts';
 import { defineMockEndpoint, MockRequestError, type AnyMockEndpoint } from '@ap/mock-server';
@@ -7,7 +7,7 @@ import {
   type HwTimeBlock, type HwTimeDrill, type HwTimeRow, type HwTimeSeries, type HwTimeTableFilter, type HwTimeTableRow,
 } from '../endpoints';
 import { judge, rollUp } from './htm';
-import { hasMotionObservations, motionAverage } from './overview';
+import { motionAverage } from './overview';
 import { equipmentNumber as numberOf, syntheticEquipmentIds } from './syntheticEquipment';
 
 type HwTimeModuleType = typeof MOCK_MODULE_TYPES[number];
@@ -35,9 +35,11 @@ function totalOf(values: Record<string, number | null>): number | null {
 }
 
 function moduleMotions(equipmentId: string, module: string, type: HwTimeModuleType) {
-  return type.motions.flatMap((motion, index) => hasMotionObservations(module, motion)
-    ? [{ motion, index, judgement: motionAverage([equipmentId], { moduleType: type.id, drillModule: module, drillMotion: motion }) }]
-    : []);
+  return applicableMotionsFor(type, module).map(motion => ({
+    motion,
+    index: (type.motions as readonly string[]).indexOf(motion),
+    judgement: motionAverage([equipmentId], { moduleType: type.id, drillModule: module, drillMotion: motion }),
+  }));
 }
 
 function subItemJudgements(equipmentId: string, module: string, type: HwTimeModuleType) {
@@ -97,7 +99,7 @@ function moduleRows(equipmentIds: readonly string[], module: string, includeMeg:
 }
 
 function detailRows(equipmentIds: readonly string[], module: string, motion: string, type: HwTimeModuleType): HwTimeRow[] {
-  if (!hasMotionObservations(module, motion)) return [];
+  if (!hasModuleMotion(type.id, module, motion)) return [];
   return moduleRows(equipmentIds, module, false, type).map(row => {
     const value = row.values[motion] ?? null;
     const values = { [motion]: value };

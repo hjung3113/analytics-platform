@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import type { MenuQuery } from '@ap/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { HwTimeMatrix } from '../../../endpoints';
 import { fixtureHierarchy } from '../hierarchy.fixtures';
 import { answer, fixtureMatrix, renderOverview } from '../test-support';
 
@@ -175,5 +176,82 @@ it.each([
     fireEvent.click(chart.getByRole('checkbox', { name: /^Chuck/ }));
     expect(totals()).toEqual(['3.00', '—', '—']);
     expect(rows()[0]?.textContent).toContain(completeEquipment);
+  }
+});
+
+it('keeps default PHOTO root PM bars non-null and matches PM4 heatmap total to the matrix when PM4 excludes Vent', async () => {
+  const pmModules = ['PM1', 'PM2', 'PM3', 'PM4'];
+  const pmMotions = ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'];
+  const pmHierarchy = [
+    {
+      id: 'PM',
+      modules: pmModules,
+      motions: pmMotions,
+      modulesByMotion: {
+        Chuck: pmModules,
+        Dechuck: pmModules,
+        Pump: pmModules,
+        Vent: ['PM1', 'PM2', 'PM3'],
+        Transfer: pmModules,
+      },
+    },
+    ...fixtureHierarchy.filter(type => type.id !== 'PM'),
+  ];
+  const basePm = fixtureMatrix('PM');
+  const pmMatrix: HwTimeMatrix = {
+    ...basePm,
+    modules: pmModules,
+    motions: pmMotions.map((id, i) => ({ id, color: basePm.motions[i % basePm.motions.length]!.color })),
+    cells: basePm.equipment.flatMap(equipmentId => pmModules.map(moduleId => {
+      const applicable = moduleId === 'PM4' ? pmMotions.filter(m => m !== 'Vent') : pmMotions;
+      const motions = Object.fromEntries(applicable.map((motion, i) => [motion, {
+        value: i + 2, lower: null, upper: null, status: 'unjudgeable' as const, reason: 'recipe-unsplit' as const,
+      }]));
+      const total = applicable.reduce((sum, motion) => sum + motions[motion]!.value!, 0);
+      return {
+        equipmentId,
+        moduleId,
+        motions,
+        module: { value: total, lower: null, upper: null, status: 'unjudgeable' as const, reason: 'recipe-unsplit' as const },
+      };
+    })),
+  };
+  const respond = (request: MenuQuery) => {
+    const response = answer(request);
+    if (request.endpoint === 'hwTime.hierarchy') return { ...response, data: pmHierarchy };
+    if (request.endpoint === 'hwTime.matrix' && (request.params as { moduleType: string }).moduleType === 'PM') {
+      return { ...response, data: pmMatrix };
+    }
+    return response;
+  };
+
+  // Step 1 default PHOTO screen: every PHOTO equipment's root PM bar is non-null.
+  await renderOverview('', respond, { realChart: 'hw-current' });
+  const rootChart = within(screen.getByRole('region', { name: 'hw-current' }));
+  fireEvent.click(await rootChart.findByRole('button', { name: '표로 보기' }));
+  const rootTable = within(await rootChart.findByRole('table'));
+  const pmHeader = rootTable.getByRole<HTMLTableCellElement>('columnheader', { name: /^PM/ });
+  const photoRows = rootTable.getAllByRole('row', { name: /PHOTO\d{4}/ });
+  expect(photoRows).toHaveLength(pmMatrix.equipment.length);
+  for (const row of photoRows) {
+    const pmCell = within(row).getAllByRole('cell')[pmHeader.cellIndex]?.textContent;
+    expect(pmCell).not.toBe('—');
+    expect(Number.parseFloat(pmCell ?? '')).toBeGreaterThan(0);
+  }
+  expect(rootTable.queryByText(/미측정/)).toBeNull();
+  cleanup();
+
+  // Step 2 PM heatmap: PM4 total for every equipment equals the matrix cell.module.value.
+  await renderOverview('&moduleType=PM&pins=heatmap', respond);
+  const heatmapPanel = screen.getByRole('region', { name: 'panel heatmap' });
+  const heatmapSpec = JSON.parse(heatmapPanel.querySelector('pre')?.textContent ?? '{}') as {
+    cells: { x: string; y: string; value: number | null }[];
+  };
+  const pm4Cells = pmMatrix.cells.filter(c => c.moduleId === 'PM4');
+  expect(pm4Cells).toHaveLength(pmMatrix.equipment.length);
+  for (const expected of pm4Cells) {
+    const rendered = heatmapSpec.cells.find(c => c.x === 'PM4' && c.y === expected.equipmentId);
+    expect(rendered?.value).not.toBeNull();
+    expect(rendered?.value).toBeCloseTo(expected.module.value!, 10);
   }
 });

@@ -2003,6 +2003,213 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
     });
   });
 
+  describe('show + activate + focus matrix across L2, L4, L5, L6 (C6, S2, S3)', () => {
+    type MatrixPlacement = 'row' | 'below' | 'none';
+    type LayoutCase = {
+      id: 'L2' | 'L4' | 'L5' | 'L6-target' | 'L6-other';
+      mode: 'fit' | 'stack';
+      sharedGroup: boolean;
+      active: 'selector' | 'detail';
+    };
+    const cases: readonly LayoutCase[] = [
+      { id: 'L2', mode: 'stack', sharedGroup: false, active: 'detail' },
+      { id: 'L4', mode: 'fit', sharedGroup: true, active: 'detail' },
+      { id: 'L5', mode: 'fit', sharedGroup: true, active: 'selector' },
+      { id: 'L6-target', mode: 'stack', sharedGroup: true, active: 'detail' },
+      { id: 'L6-other', mode: 'stack', sharedGroup: true, active: 'selector' },
+    ];
+    const presets: PanelWorkspaceProps['presets'] = [{
+      id: 'matrix', label: { ko: '행렬', en: 'Matrix' },
+      layout: { type: 'branch', dir: 'column', sizes: [1, 1], children: [group(['trend']), group(['selector'])] },
+    }];
+    const makePanels = (placement: MatrixPlacement): PanelWorkspaceProps['panels'] => [
+      { ...PANELS[0]!, preferredHeight: 320 },
+      { ...PANELS[1]!, preferredHeight: 320 },
+      {
+        ...PANELS[2]!,
+        preferredHeight: 320,
+        ...(placement === 'row' ? { placement: { row: 'table-pair' } } : placement === 'below' ? { placement: 'below' as const } : {}),
+      },
+    ];
+    const seedCase = (layoutCase: LayoutCase, placement: MatrixPlacement) => {
+      const top = group(['trend']);
+      const second = layoutCase.sharedGroup ? group(['selector', 'detail'], layoutCase.active) : group(['selector']);
+      const layout: PanelWorkspaceLayout = layoutCase.sharedGroup
+        ? { type: 'branch', dir: 'column', sizes: [50, 50], children: [top, second] }
+        : { type: 'branch', dir: 'column', sizes: [34, 33, 33], children: [top, second, group(['detail'])] };
+      save({
+        preset: 'matrix',
+        mode: layoutCase.mode,
+        layout,
+        rows: layoutCase.mode === 'stack' ? (layoutCase.sharedGroup ? [360, 360] : [360, 360, 360]) : undefined,
+      }, {
+        spec: {
+          panelIds: ['trend', 'selector', 'detail'],
+          primaryId: 'trend',
+          presets,
+          initialPreset: 'matrix',
+          initialMode: layoutCase.mode,
+          ...(placement === 'row' ? { sharedRows: [{ id: 'table-pair', panels: ['detail'] }] } : placement === 'below' ? { below: ['detail'] } : {}),
+        },
+      });
+    };
+    const renderMatrix = (layoutCase: LayoutCase, placement: MatrixPlacement, request: PanelWorkspaceProps['revealRequest'] = null) => (
+      shell(<div data-test-scrollport style={{ overflowY: 'auto' }} ref={element => {
+        if (element) Object.defineProperty(element, 'clientHeight', { configurable: true, value: 900 });
+      }}>
+        <PanelWorkspace {...BASE} {...FOCUS_PROPS} panels={makePanels(placement)} presets={presets} initialPreset="matrix"
+          initialMode={layoutCase.mode} compactBelow={0} revealRequest={request} />
+      </div>)
+    );
+    const matrixScrollHarness = (targetId: string) => {
+      const scrollport = document.querySelector<HTMLElement>('[data-test-scrollport]')!;
+      const scrollTo = vi.fn(({ top }: ScrollToOptions) => { scrollport.scrollTop = top!; });
+      Object.defineProperty(scrollport, 'scrollTo', { value: scrollTo });
+      const measure = HTMLElement.prototype.getBoundingClientRect;
+      const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+      rect.mockImplementation(function (this: HTMLElement) {
+        if (this === scrollport) return new DOMRect(0, 0, 1200, 600);
+        if (this.hasAttribute('data-panel-workspace')) return new DOMRect(0, -scrollport.scrollTop, 1200, 600);
+        if (this.matches('.dv-groupview') && document.querySelector(`[data-tab-panel-id="${targetId}"]`) && this.contains(document.querySelector(`[data-tab-panel-id="${targetId}"]`))) {
+          return new DOMRect(0, 460 - scrollport.scrollTop, 1200, 300);
+        }
+        return measure.call(this);
+      });
+      return { scrollport, scrollTo, restore: () => rect.mockRestore() };
+    };
+
+    it.each(cases)('Load ($id): moves neither focus nor scroll on initial render', async layoutCase => {
+      seedCase(layoutCase, 'row');
+      const outside = document.createElement('button');
+      document.body.append(outside);
+      outside.focus();
+      render(renderMatrix(layoutCase, 'row'));
+      await ready();
+      const scroll = matrixScrollHarness('detail');
+      try {
+        await sleep(250);
+        expect(document.activeElement).toBe(outside);
+        expect(scroll.scrollTo).not.toHaveBeenCalled();
+        expect(tab('detail')).toHaveAttribute('aria-selected', layoutCase.active === 'detail' ? 'true' : 'false');
+      } finally {
+        scroll.restore();
+        outside.remove();
+      }
+    });
+
+    it.each(cases)('Open via revealRequest ($id): selects, focuses and applies layout-aware scroll', async layoutCase => {
+      seedCase(layoutCase, 'row');
+      const view = render(renderMatrix(layoutCase, 'row'));
+      await ready();
+      const scroll = matrixScrollHarness('detail');
+      try {
+        view.rerender(renderMatrix(layoutCase, 'row', { panelId: 'detail', seq: 1, focus: true }));
+        await sleep(250);
+        expect(tab('detail')).toHaveAttribute('aria-selected', 'true');
+        expect(tab('detail')).toHaveFocus();
+        if (layoutCase.mode === 'stack') {
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+        } else {
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+        }
+      } finally { scroll.restore(); }
+    });
+
+    const reopenMatrix = cases.flatMap(layoutCase =>
+      (['row', 'below', 'none'] as const).map(placement => ({ ...layoutCase, placement })));
+
+    it.each(reopenMatrix)('Reopen from Hidden Panels ($id, placement=$placement): activates, focuses and aligns by mode', async ({ placement, ...layoutCase }) => {
+      seedCase(layoutCase, placement);
+      render(renderMatrix(layoutCase, placement));
+      await ready();
+      // Activate detail first if inactive so its group menu hides detail, leaving selector active in shared groups.
+      if (tab('detail').getAttribute('aria-selected') !== 'true') {
+        await userEvent.click(tab('detail'));
+        await waitFor(() => expect(tab('detail')).toHaveAttribute('aria-selected', 'true'));
+      }
+      await chooseFromMenu('상세 동작', '숨기기');
+      await waitFor(() => expect(screen.queryByRole('tab', { name: '상세' })).toBeNull());
+      if (layoutCase.sharedGroup) expect(tab('selector')).toHaveAttribute('aria-selected', 'true');
+
+      const scroll = matrixScrollHarness('detail');
+      try {
+        await chooseFromMenu('숨긴 패널 1', '상세 다시 보기');
+        await sleep(350);
+        expect(tab('detail')).toHaveAttribute('aria-selected', 'true');
+        expect(tab('detail')).toHaveFocus();
+        if (layoutCase.mode === 'stack') {
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+        } else {
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+        }
+        if (layoutCase.sharedGroup && placement === 'row') {
+          // Saved slot is preserved: detail returns beside selector in the same tab group.
+          expect(tab('detail').closest('.dv-groupview')).toBe(tab('selector').closest('.dv-groupview'));
+        }
+      } finally { scroll.restore(); }
+    });
+
+    it.each(cases)('Reopen via revealRequest restoreHidden ($id): activates, focuses and aligns by mode', async layoutCase => {
+      seedCase(layoutCase, 'row');
+      const view = render(renderMatrix(layoutCase, 'row'));
+      await ready();
+      if (tab('detail').getAttribute('aria-selected') !== 'true') {
+        await userEvent.click(tab('detail'));
+        await waitFor(() => expect(tab('detail')).toHaveAttribute('aria-selected', 'true'));
+      }
+      await chooseFromMenu('상세 동작', '숨기기');
+      await waitFor(() => expect(screen.queryByRole('tab', { name: '상세' })).toBeNull());
+      const scroll = matrixScrollHarness('detail');
+      try {
+        view.rerender(renderMatrix(layoutCase, 'row', { panelId: 'detail', seq: 1, restoreHidden: true, exitMaximize: true, focus: true }));
+        await sleep(350);
+        expect(tab('detail')).toHaveAttribute('aria-selected', 'true');
+        expect(tab('detail')).toHaveFocus();
+        if (layoutCase.mode === 'stack') {
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+        } else {
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+        }
+      } finally { scroll.restore(); }
+    });
+
+    it.each([
+      { mode: 'stack' as const, placement: 'row' as const },
+      { mode: 'stack' as const, placement: 'none' as const },
+      { mode: 'fit' as const, placement: 'row' as const },
+      { mode: 'fit' as const, placement: 'none' as const },
+    ])('Reopen from Hidden Panels ends another panel maximize regardless of placement ($mode, placement=$placement)', async ({ mode, placement }) => {
+      const layoutCase: LayoutCase = mode === 'stack'
+        ? { id: 'L6-other', mode: 'stack', sharedGroup: true, active: 'selector' }
+        : { id: 'L5', mode: 'fit', sharedGroup: true, active: 'selector' };
+      seedCase(layoutCase, placement);
+      render(renderMatrix(layoutCase, placement));
+      await ready();
+      await userEvent.click(tab('detail'));
+      await waitFor(() => expect(tab('detail')).toHaveAttribute('aria-selected', 'true'));
+      await chooseFromMenu('상세 동작', '숨기기');
+      await waitFor(() => expect(screen.queryByRole('tab', { name: '상세' })).toBeNull());
+      const scroll = matrixScrollHarness('detail');
+      try {
+        if (mode === 'stack') scroll.scrollport.scrollTop = 40;
+        fireEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
+        expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument();
+        if (mode === 'stack') scroll.scrollport.scrollTop = 0;
+        await chooseFromMenu('숨긴 패널 1', '상세 다시 보기');
+        await sleep(350);
+        expect(screen.queryByRole('button', { name: '원래 크기로' })).toBeNull();
+        expect(tab('detail')).toHaveAttribute('aria-selected', 'true');
+        expect(tab('detail')).toHaveFocus();
+        if (mode === 'stack') {
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+          expect(scroll.scrollport.scrollTop).toBe(460);
+        } else {
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+        }
+      } finally { scroll.restore(); }
+    });
+  });
+
   it('works the same inside the board host', async () => {
     const hosted = (request: PanelWorkspaceProps['revealRequest']) => shell(<WorkspaceCommandsHost><PanelWorkspace {...BASE} {...FOCUS_PROPS} revealRequest={request} /></WorkspaceCommandsHost>);
     const view = render(hosted(null));

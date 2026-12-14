@@ -93,7 +93,6 @@ export function focusRevealedTab(root: HTMLElement, panelId: string, done: () =>
   return stop;
 }
 
-
 /**
  * Keeps focus on a menu trigger inside a workspace panel after its menu added panel `panelId`. The engine lays the addition out a moment
  * later: it may rebuild the trigger, found again in the same dock panel by its `data-focus-key`, or put the new panel in front of the

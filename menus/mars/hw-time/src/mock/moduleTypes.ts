@@ -17,6 +17,30 @@ const standardTypes = [
 const alternateTypeEquipment = 'CVD0150';
 export const MOCK_MODULE_TYPES = [...standardTypes, alternateType] as const;
 
+/**
+ * Module–Motion pairs absent from the synthetic hardware topology (not applicable, never unmeasured).
+ * Hierarchy, matrix, runs, Motion stats and raw table all read this one table.
+ */
+const ABSENT_MODULE_MOTIONS: readonly (readonly [moduleType: string, moduleId: string, motion: string])[] = [
+  ['PM', 'PM4', 'Vent'],
+];
+
+export function hasModuleMotion(moduleType: string, moduleId: string, motion: string): boolean {
+  const type = MOCK_MODULE_TYPES.find(item => item.id === moduleType);
+  if (!type) return false;
+  if (!(type.modules as readonly string[]).includes(moduleId)) return false;
+  if (!(type.motions as readonly string[]).includes(motion)) return false;
+  return !ABSENT_MODULE_MOTIONS.some(([t, mod, mot]) => t === moduleType && mod === moduleId && mot === motion);
+}
+
+export function applicableModulesFor(type: MockModuleType, motion: string): string[] {
+  return type.modules.filter(moduleId => hasModuleMotion(type.id, moduleId, motion));
+}
+
+export function applicableMotionsFor(type: MockModuleType, moduleId: string): string[] {
+  return type.motions.filter(motion => hasModuleMotion(type.id, moduleId, motion));
+}
+
 export function moduleTypesOf(equipmentId: string): readonly MockModuleType[] {
   return equipmentId === alternateTypeEquipment ? [alternateType] : standardTypes;
 }
