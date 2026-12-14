@@ -694,7 +694,10 @@ type WriteTarget =
   | { kind: 'table'; symbol: ts.Symbol; insert: boolean }
   | { kind: 'sql'; text: SqlText };
 
-function isDrizzleSql(checker: ts.TypeChecker, expression: ts.Expression): boolean {
+function isSqlReference(checker: ts.TypeChecker, expression: ts.Expression): boolean {
+  // Preserve the original local-name check for tags and raw receivers.
+  if (ts.isIdentifier(expression) && expression.text === 'sql') return true;
+
   const namespaceAccess = ts.isPropertyAccessExpression(expression);
   if (namespaceAccess && expression.name.text !== 'sql') return false;
   const identifier = namespaceAccess ? expression.expression : expression;
@@ -715,13 +718,14 @@ function isDrizzleSql(checker: ts.TypeChecker, expression: ts.Expression): boole
   }
 
   const declaration = importClause.parent;
-  return ts.isImportDeclaration(declaration) && ts.isStringLiteral(declaration.moduleSpecifier) &&
-    declaration.moduleSpecifier.text === 'drizzle-orm';
+  if (!ts.isImportDeclaration(declaration) || !ts.isStringLiteral(declaration.moduleSpecifier)) return false;
+  const moduleName = declaration.moduleSpecifier.text;
+  return moduleName === 'drizzle-orm' || moduleName === 'drizzle-orm/sql' || moduleName === 'drizzle-orm/sql/sql';
 }
 
 function isSqlRaw(checker: ts.TypeChecker, callee: ts.Expression): boolean {
   return ts.isPropertyAccessExpression(callee) && callee.name.text === 'raw' &&
-    isDrizzleSql(checker, callee.expression);
+    isSqlReference(checker, callee.expression);
 }
 
 function literalSqlRaw(checker: ts.TypeChecker, node: ts.Expression): string | undefined {
@@ -731,7 +735,7 @@ function literalSqlRaw(checker: ts.TypeChecker, node: ts.Expression): string | u
 }
 
 function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | undefined {
-  const taggedSql = ts.isTaggedTemplateExpression(node) && isDrizzleSql(checker, node.tag);
+  const taggedSql = ts.isTaggedTemplateExpression(node) && isSqlReference(checker, node.tag);
   let sql: ts.Expression | undefined;
   if (taggedSql) {
     sql = node.template;
@@ -1048,6 +1052,9 @@ describe('state write boundary SQL scan', () => {
     ['a local namespace lookalike', 'const orm = { sql: logger }; orm.sql`DELETE FROM finding.findings`; orm.sql.raw("DELETE FROM finding.findings");', false],
     ['UPDATE ONLY with a qualified table', 'sql`UPDATE ONLY "finding"."findings" SET status = ${status}`', true],
     ['DELETE FROM ONLY with a qualified table', 'sql`DELETE FROM ONLY "finding"."findings"`', true],
+    ['a tag imported from drizzle-orm/sql', 'import { sql as statement } from "drizzle-orm/sql"; statement`UPDATE "finding"."findings" SET status = ${status}`', true],
+    ['a raw call imported from drizzle-orm/sql/sql', 'import { sql as statement } from "drizzle-orm/sql/sql"; statement.raw(\'DELETE FROM "finding"."findings"\')', true],
+    ['a local const sql bound to the Drizzle import', 'import { sql as statement } from "drizzle-orm"; { const sql = statement; sql`DELETE FROM finding.findings`; }', true],
   ] as const)('scans %s', (_label, code, writes, scanBoundary: StateWriteBoundary = boundary) => {
     const sources = new Map([
       [path.join(SRC, boundary.tableSource), 'export const findings = {}; export const other = {};'],
