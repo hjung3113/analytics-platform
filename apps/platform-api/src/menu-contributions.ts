@@ -1,4 +1,3 @@
-import type { Tx } from './db/tx.js';
 import { eqvContribution } from './modules/eqv/index.js';
 import { improvementItemsContribution } from './modules/improvement-items/index.js';
 import { logDatasetsContribution } from './modules/log-datasets/index.js';
@@ -27,7 +26,6 @@ interface BuiltInMenuDependencies extends Pick<KnowledgeDeps, 'applyBudgetMs' | 
   tokenIsActive: NonNullable<KnowledgeDeps['tokenIsActive']>;
   uploads: Parameters<typeof eqvContribution>[0]['uploads'];
   handoffSourceTotalMs?: number;
-  tokenIsActive?: (tokenId: string, tx?: Tx) => Promise<boolean>;
   datasetSourceRead: DatasetDeps['sourceRead'];
   datasetSourceOwnerAccess: DatasetDeps['sourceOwnerAccess'];
 }
@@ -54,7 +52,7 @@ export function builtInMenuContributions(deps: BuiltInMenuDependencies): readonl
         knowledgeLookup,
         sourceReadPort,
         sourceOwnerAccess,
-        ...(deps.tokenIsActive ? { tokenIsActive: deps.tokenIsActive } : {}),
+        tokenIsActive: deps.tokenIsActive,
         ...(deps.handoffSourceTotalMs !== undefined ? { sourceTotalMs: deps.handoffSourceTotalMs } : {}),
       },
     }),
