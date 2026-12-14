@@ -36,14 +36,18 @@ const systems = ([[ID_A, 'Alpha'], [ID_B, 'Beta']] as const).map(([id, name]) =>
   archived_by_actor_id: null, created_at: '2026-11-17T00:00:00Z', updated_at: '2026-11-17T00:00:00Z',
 }));
 
-async function chooseSystem(name: string) {
+async function openPicker(name: string) {
   const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   onTestFinished(() => {
     if (scroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scroll);
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   });
-  fireEvent.click(await screen.findByRole('combobox', { name: '시스템' }));
+  fireEvent.click(await screen.findByRole('combobox', { name }));
+}
+
+async function chooseSystem(name: string) {
+  await openPicker('시스템');
   fireEvent.click(await screen.findByRole('option', { name }));
 }
 
@@ -195,6 +199,57 @@ describe('Permission request exit and draft lifecycle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }));
     expect(screen.getByRole('alertdialog', { name: 'Discard draft?' })).toBeTruthy();
     expect(window.location.pathname).toBe('/permission-requests');
+  });
+
+  it('closes the request discard confirmation on Back while keeping the draft guarded', async () => {
+    const user = userEvent.setup();
+    mountRequest('tab=history');
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    const draft = 'Keep this reason';
+    await user.type(reason(), draft);
+    await user.keyboard('{Escape}');
+    const localConfirmation = await screen.findByRole('alertdialog');
+
+    await act(async () => { window.history.back(); });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('tab')).toBe('history'));
+    expect(localConfirmation.isConnected).toBe(false);
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect((reason() as HTMLTextAreaElement).value).toBe(draft);
+    expect(screen.queryByRole('alertdialog', { hidden: true })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }));
+    expect(screen.getByRole('alertdialog', { name: 'Discard draft?' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/permission-requests');
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect((reason() as HTMLTextAreaElement).value).toBe(draft);
+
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }));
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(window.location.pathname).toBe('/notifications');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('dismisses the request target picker on Back without reopening it on Forward', async () => {
+    const user = userEvent.setup();
+    mountRequest('tab=history');
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    await openPicker('요청 대상');
+    const picker = await screen.findByRole('listbox');
+
+    await act(async () => { window.history.back(); });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('tab')).toBe('history'));
+    expect(picker.isConnected).toBe(false);
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect(screen.queryByRole('listbox', { hidden: true })).toBeNull();
   });
 
   it('keeps an untouched linked group clean when its server exclusions are refreshed', async () => {

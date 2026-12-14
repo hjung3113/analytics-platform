@@ -74,7 +74,9 @@ import {
   SelectTrigger,
   SelectValue,
   Skeleton,
+  SurfacePauseScope,
   Textarea,
+  TransientOverlayScope,
 } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
@@ -113,16 +115,21 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
   const id = React.useId();
   const request = { value: 'request', label: COPY.newRequest, id: `${id}-request-tab`, controlsId: `${id}-request-panel` };
   const history = { value: 'history', label: HOME_PERMISSION_TEXT[lang].title, id: `${id}-history-tab`, controlsId: `${id}-history-panel` };
+  const requestActive = tab === request.value;
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 has-[[data-form-layout-summary]]:max-w-none" data-testid="permission-requests">
       <p className="text-sm text-text-muted">{COPY.notice}</p>
       <ListTabs className="break-keep" ariaLabel={PERMISSION_REQUEST_FLOW_COPY[lang].request} activeTab={tab} onTabChange={tabs?.onChange ?? setLocalTab} tabs={[request, history]} />
-      <div id={request.controlsId} role="tabpanel" aria-labelledby={request.id} hidden={tab !== request.value}>
-        <NewRequestForm
-          key={JSON.stringify([props.permissionGroup, props.initialCapability, props.initialManagedSystemId, props.returnTo])}
-          labelledBy={request.id}
-          {...props}
-        />
+      <div id={request.controlsId} role="tabpanel" aria-labelledby={request.id} hidden={!requestActive}>
+        <SurfacePauseScope paused={!requestActive}>
+          <TransientOverlayScope active={requestActive} keepModals>
+            <NewRequestForm
+              key={JSON.stringify([props.permissionGroup, props.initialCapability, props.initialManagedSystemId, props.returnTo])}
+              labelledBy={request.id}
+              {...props}
+            />
+          </TransientOverlayScope>
+        </SurfacePauseScope>
       </div>
       <MyRequests id={history.controlsId} labelledBy={history.id} hidden={tab !== history.value} />
     </div>
