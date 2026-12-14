@@ -153,6 +153,7 @@ const rows: Row[] = [
   { file: 'packages/sdk/contract-schemas/src/x.test.ts', code: `import { x } from '@ap/contracts/src/url';`, rule: 'no-restricted-imports' },
   { file: 'packages/sdk/ui/src/x.ts', code: `import { x } from '@ap/contracts';`, rule: 'no-restricted-imports' },
   { file: 'packages/sdk/ui/src/utils/motionPreference.ts', code: `import { parseMotionPreference } from '@ap/contracts';`, rule: '' },
+  { file: 'packages/sdk/ui/src/identity/personLabel.ts', code: `export { personFallbackLabel } from '@ap/contracts';`, rule: '' },
   { file: 'packages/sdk/ui/src/utils/motionPreference.ts', code: `import { x } from '@ap/kernel';`, rule: 'no-restricted-imports' },
   { file: 'packages/sdk/ui/src/x.ts', code: `import * as React from 'react';`, rule: '' },
   { file: 'packages/sdk/ui/src/x.ts', code: `import { cn } from './utils/cn';`, rule: '' },

@@ -1,5 +1,5 @@
 import { OutlineBadge } from '../../../ui/index';
-import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionTitle } from '@ap/ui';
+import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionTitle, personFallbackLabel, personLoginId } from '@ap/ui';
 import type { ReactNode } from 'react';
 
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
@@ -12,6 +12,7 @@ import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { formatDateOnly } from '../../../lib/format/datetime';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { shortId } from '../../../lib/identity';
+import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import { type PermissionDenyAdminItem, type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 
 import { DeclaredCapabilityName } from './declared-capability-name.js';
@@ -43,7 +44,17 @@ export function PermissionGrantDetail({
   renderDetail?: (parts: ClosableDetailParts) => ReactNode;
 }) {
   const { kind, item } = permission;
-  const actorName = actorNames[item.actor_id] ?? GLOSSARY.unknownUser;
+  const workspaceActors = useWorkspaceActors({ retry: false, staleTime: 0 });
+  const actorEmails = Object.fromEntries(
+    (workspaceActors.actors ?? []).map((actor) => [actor.id, actor.email]),
+  );
+  const targetName = actorNames[item.actor_id]?.trim() || undefined;
+  const targetLoginId = personLoginId(actorEmails[item.actor_id]);
+  const actorName = personFallbackLabel({
+    id: item.actor_id,
+    displayName: targetName,
+    email: actorEmails[item.actor_id],
+  });
   const systemName = item.managed_system_id ? managedSystemNames[item.managed_system_id] : undefined;
   const systemScope = systemName === undefined ? GLOSSARY.managedSystem : `${GLOSSARY.managedSystem} ${systemName}`;
   const revokeScope = scopeTarget ?? (item.managed_system_id
@@ -65,7 +76,9 @@ export function PermissionGrantDetail({
           <FieldRow label={ADMIN_PERMISSIONS_COPY.target} inset="none">
             <span className="flex flex-col gap-0.5">
               <span>{actorName}</span>
-              <span className="font-mono text-xs text-text-muted">{shortId(item.actor_id)}</span>
+              {targetName && targetLoginId ? (
+                <span className="font-mono text-xs text-text-muted">{targetLoginId}</span>
+              ) : null}
             </span>
           </FieldRow>
           <FieldRow label={ADMIN_PERMISSIONS_COPY.permission} inset="none">
@@ -97,9 +110,9 @@ export function PermissionGrantDetail({
             )}
           </FieldRow>
           {kind === 'grants' ? (
-            <GrantFields item={item} actorNames={actorNames} />
+            <GrantFields item={item} actorNames={actorNames} actorEmails={actorEmails} />
           ) : (
-            <DenyFields item={item} actorNames={actorNames} />
+            <DenyFields item={item} actorNames={actorNames} actorEmails={actorEmails} />
           )}
           <FieldRow label={ADMIN_PERMISSIONS_COPY.id} inset="none">
             <span className="font-mono text-xs text-text-muted">{shortId(item.id)}</span>
@@ -173,15 +186,17 @@ function PermissionScope({ id, name }: { id: string | null; name?: string | unde
 function GrantFields({
   item,
   actorNames,
+  actorEmails,
 }: {
   item: PermissionGrantAdminItem;
   actorNames: Record<string, string>;
+  actorEmails: Record<string, string>;
 }) {
   return (
     <>
       {item.permission_group ? <FieldRow label={PERMISSION_GROUP_COPY.source} inset="none">{PERMISSION_GROUP_COPY.origin(item.permission_group.name)}</FieldRow> : null}
       <FieldRow label={ADMIN_PERMISSIONS_COPY.grantor} inset="none">
-        <ActorValue id={item.granted_by_actor_id} actorNames={actorNames} />
+        <ActorValue id={item.granted_by_actor_id} actorNames={actorNames} actorEmails={actorEmails} />
       </FieldRow>
       <FieldRow label={ADMIN_PERMISSIONS_COPY.grantedAt} inset="none">
         <FeatureTimestamp at={item.granted_at} notation="summary" />
@@ -200,14 +215,16 @@ function GrantFields({
 function DenyFields({
   item,
   actorNames,
+  actorEmails,
 }: {
   item: PermissionDenyAdminItem;
   actorNames: Record<string, string>;
+  actorEmails: Record<string, string>;
 }) {
   return (
     <>
       <FieldRow label={ADMIN_PERMISSIONS_COPY.denier} inset="none">
-        <ActorValue id={item.created_by_actor_id} actorNames={actorNames} />
+        <ActorValue id={item.created_by_actor_id} actorNames={actorNames} actorEmails={actorEmails} />
       </FieldRow>
       <FieldRow label={ADMIN_PERMISSIONS_COPY.deniedAt} inset="none">
         <FeatureTimestamp at={item.created_at} notation="summary" />
@@ -219,13 +236,22 @@ function DenyFields({
   );
 }
 
-function ActorValue({ id, actorNames }: { id: string; actorNames: Record<string, string> }) {
+function ActorValue({
+  id,
+  actorNames,
+  actorEmails,
+}: {
+  id: string;
+  actorNames: Record<string, string>;
+  actorEmails: Record<string, string>;
+}) {
   return (
-    <span className="flex flex-col gap-0.5">
-      <span>{actorNames[id] ?? GLOSSARY.unknownUser}</span>
-      {!actorNames[id] ? (
-        <span className="font-mono text-xs text-text-muted">{shortId(id)}</span>
-      ) : null}
+    <span>
+      {personFallbackLabel({
+        id,
+        displayName: actorNames[id],
+        email: actorEmails[id],
+      })}
     </span>
   );
 }

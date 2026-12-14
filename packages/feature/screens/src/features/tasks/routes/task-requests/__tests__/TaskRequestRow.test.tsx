@@ -53,10 +53,35 @@ describe('TaskRequestRow identity', () => {
     expect(screen.getByText(REQUEST.requested_outcome)).toBeInTheDocument();
     expect(screen.getByText(/↔ Finding/)).toBeInTheDocument();
     expect(screen.getByText('시스템')).toBeInTheDocument();
-    expect(screen.getByText('알 수 없는 사용자')).toBeInTheDocument();
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
+    expect(screen.queryByText('20000000')).not.toBeInTheDocument();
     expect(screen.queryByText('40000000')).not.toBeInTheDocument();
     expect(screen.queryByText('근거 1')).not.toBeInTheDocument();
     expect(screen.queryByText('10000000')).not.toBeInTheDocument();
+  });
+
+  it('shows the requester login ID when display_name does not resolve and email is present', () => {
+    render(
+      <TaskRequestRow
+        item={REQUEST}
+        selected={false}
+        names={{
+          actorsById: {
+            [REQUEST.requester_actor_id]: {
+              id: REQUEST.requester_actor_id,
+              display_name: '',
+              email: 'kim.req@example.com',
+            },
+          },
+          managedSystemsById: {},
+        }}
+        onSelect={() => undefined}
+      />,
+    );
+
+    expect(screen.getByText('kim.req')).toBeInTheDocument();
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+    expect(screen.queryByText('20000000')).not.toBeInTheDocument();
   });
 
   it('shows the Finding display id and actual evidence count', () => {

@@ -1,5 +1,5 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { shortId, type PlatformAdapter } from '@ap/contracts';
+import { personFallbackLabel, type PlatformAdapter } from '@ap/contracts';
 import { useI18n } from '../i18n';
 import { usePlatform } from '../platform/hooks';
 import { lookupPeopleNames } from './lookupPeopleNames';
@@ -122,7 +122,7 @@ export function PeopleNamesScope({ children }: { children: ReactNode }) {
 
 /**
  * A person's label for each of the given ids: the looked-up name (`usePeopleNames`, so inside a `PeopleNamesScope` it joins the
- * scope's one lookup), else «나» for the session user, else «사용자 <first 8 characters of the id>». Every screen that names
+ * scope's one lookup), else «나» for the session user, else «이름 확인 불가». Every screen that names
  * people uses this one rule, so one person reads the same on every screen.
  */
 export function useActorLabels(ids: readonly string[]): (id: string) => string {
@@ -130,5 +130,12 @@ export function useActorLabels(ids: readonly string[]): (id: string) => string {
   const { user } = usePlatform();
   const { t } = useI18n();
   const me = user.id;
-  return useCallback((id: string) => names.get(id) ?? (id === me ? t('personSelf') : t('personUnnamed', { id: shortId(id, { style: 'prefix' }) })), [names, me, t]);
+  return useCallback(
+    (id: string) => {
+      const resolved = names.get(id);
+      if (id === me) return resolved ?? t('personSelf');
+      return personFallbackLabel({ id, displayName: resolved, unavailableText: t('personUnnamed') });
+    },
+    [names, me, t],
+  );
 }

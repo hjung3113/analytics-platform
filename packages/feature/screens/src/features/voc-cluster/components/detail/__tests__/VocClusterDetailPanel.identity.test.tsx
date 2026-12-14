@@ -188,11 +188,34 @@ describe('VocClusterDetailPanel identity', () => {
 
     render(<VocClusterDetailPanel clusterId={cluster.id} />);
 
-    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('알 수 없는 사용자');
-    expect(screen.getByTestId('cluster-detail-confirmed-by')).toHaveTextContent(
-      '알 수 없는 사용자',
-    );
-    expect(screen.getByText('20000000')).toHaveClass('text-text-muted');
+    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('이름 확인 불가');
+    expect(screen.getByTestId('cluster-detail-confirmed-by')).toHaveTextContent('이름 확인 불가');
+    expect(screen.queryByText('20000000')).not.toBeInTheDocument();
+    expect(screen.queryByText('30000000')).not.toBeInTheDocument();
+  });
+
+  it('falls back to login ID for owner and confirmer when display_name is blank and email is available', () => {
+    clusterState.actors = [
+      {
+        id: '20000000-0000-0000-0000-000000000002',
+        display_name: '',
+        email: 'owner.login@example.test',
+        role_level: 'developer',
+      },
+      {
+        id: '30000000-0000-0000-0000-000000000003',
+        display_name: '',
+        email: 'confirmer.login@example.test',
+        role_level: 'admin',
+      },
+    ];
+
+    render(<VocClusterDetailPanel clusterId={cluster.id} />);
+
+    expect(screen.getByTestId('cluster-detail-owner')).toHaveTextContent('owner.login');
+    expect(screen.getByTestId('cluster-detail-confirmed-by')).toHaveTextContent('confirmer.login');
+    expect(screen.queryByText('20000000')).not.toBeInTheDocument();
+    expect(screen.queryByText('30000000')).not.toBeInTheDocument();
   });
 
   it('uses the shared unassigned badge when the cluster has no owner', () => {

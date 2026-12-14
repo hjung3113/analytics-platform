@@ -215,9 +215,9 @@ describe('useActorLabels', () => {
     return null;
   }
   it.each([
-    ['ko', ['김개발', '나', '사용자 abcdef12']],
-    ['en', ['김개발', 'Me', 'User abcdef12']],
-  ] as const)('names a known person, the viewer as «나» and anyone else by a short id (%s)', async (lang, expected) => {
+    ['ko', ['김개발', '나', '이름 확인 불가']],
+    ['en', ['김개발', 'Me', 'Name unavailable']],
+  ] as const)('names a known person, the viewer as «나» and anyone else as unavailable (%s)', async (lang, expected) => {
     localStorage.setItem('platform:lang', lang);
     try {
       const lookupPeople = vi.fn(async (ids: readonly string[]) => ids.flatMap(id => id === 'known' ? [person(id, '김개발')] : []));

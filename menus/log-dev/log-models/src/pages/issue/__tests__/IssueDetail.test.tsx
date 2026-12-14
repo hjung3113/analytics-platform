@@ -133,7 +133,8 @@ it('names every person in the drawer from one people lookup and falls back for a
     expect(row('Reporter')).toBe('Reporter Kim');
     expect(row('Assignee')).toBe('Assignee Lee');
     const stream = dialog?.querySelector('[aria-label="Activity"]')?.textContent ?? '';
-    for (const name of ['Reporter Kim', 'Commenter Park', 'Mover Choi', `User ${unnamed.slice(0, 8)}`]) expect(stream).toContain(name);
+    for (const name of ['Reporter Kim', 'Commenter Park', 'Mover Choi', 'Name unavailable']) expect(stream).toContain(name);
+    expect(stream).not.toContain(unnamed.slice(0, 8));
     expect(dialog?.textContent).toContain('Linker Jung');
     // One lookup for the whole drawer: every person's id in one request, none per row.
     const live = asked.filter(call => !call.signal?.aborted);

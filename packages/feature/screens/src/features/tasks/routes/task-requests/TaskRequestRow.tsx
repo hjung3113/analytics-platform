@@ -1,7 +1,7 @@
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import type { TaskRequestDto, TaskRequestStatus } from '@ap/feature-shared';
 import { UnassignedBadge } from '../../../../ui/index';
-import { ObjectRow } from '@ap/ui';
+import { ObjectRow, personFallbackLabel } from '@ap/ui';
 import type { ReactNode } from 'react';
 
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
@@ -150,13 +150,12 @@ export function TaskRequestRow({ item, selected, names, onSelect, rowRef }: Task
           <span className="text-xs text-text-muted">
             요청자{' '}
             <span className="font-normal text-text-muted">
-              {requester?.display_name ?? GLOSSARY.unknownUser}
+              {personFallbackLabel({
+                id: item.requester_actor_id,
+                displayName: requester?.display_name,
+                email: requester?.email,
+              })}
             </span>
-            {!requester && (
-              <span className="block font-mono text-text-muted">
-                {shortId(item.requester_actor_id)}
-              </span>
-            )}
           </span>
           {reviewer ? (
             <span className="rounded border border-border-subtle px-2 py-1 text-xs text-text-muted">

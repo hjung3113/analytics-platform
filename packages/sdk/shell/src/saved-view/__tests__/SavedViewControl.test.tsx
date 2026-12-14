@@ -1082,7 +1082,8 @@ describe('approval detail comes from the store (C6)', () => {
     const detail = await within(dialog).findByRole('region', { name: '승인 요청 뷰' });
     expect(detail).toHaveTextContent('v3');
     expect(detail).toHaveTextContent('기간 24시간 → 72시간');
-    expect(detail).toHaveTextContent('u9');
+    expect(detail).toHaveTextContent('이름 확인 불가');
+    expect(detail).not.toHaveTextContent('u9');
   });
 });
 
@@ -1446,8 +1447,9 @@ describe('person names come from exact lookup (#1105)', () => {
     const lookup = vi.fn(async () => []);
     withLookup(lookup, createFakeViewStore([owned('a', 'u-far-away-owner')]));
     const dialog = await openManage(user);
-    await within(dialog).findAllByText(/사용자 u-far-aw/);
+    await within(dialog).findAllByText(/이름 확인 불가/);
     expect(dialog).not.toHaveTextContent('u-far-away-owner');
+    expect(dialog).not.toHaveTextContent('u-far-aw');
   });
 
   it('chunks more than 200 ids and falls back to the Kernel label when a lookup fails', async () => {
@@ -1458,7 +1460,7 @@ describe('person names come from exact lookup (#1105)', () => {
     await openManage(user);
     await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
     expect(lookup.mock.calls.map(c => c[0].length).sort()).toEqual([1, 200]);
-    expect(await screen.findAllByText(/사용자 u-\d{3}/)).not.toHaveLength(0);
+    expect(await screen.findAllByText(/이름 확인 불가/)).not.toHaveLength(0);
     expect(screen.queryByText(/Error|down/)).toBeNull();
   }, 15_000); // This 201-row rendering fixture exceeded 5s under CI's concurrent package suites (#1105).
 
@@ -1653,7 +1655,7 @@ describe('My Menus sidebar', () => {
     const link = within(section()).getByRole('link', { name: /포토 뷰.*home/ });
     expect(within(link).getByText('포토 뷰')).toBeVisible();
     expect(within(link).getByText('home')).toBeVisible();
-    expect(within(section()).getByRole('link', { name: /공유 뷰.*peer/ })).toBeVisible();
+    expect(within(section()).getByRole('link', { name: /공유 뷰.*이름 확인 불가/ })).toBeVisible();
     expect(within(section()).queryByText('없는 메뉴 뷰')).toBeNull();
     owned.focus();
     await user.keyboard('{Enter}');
@@ -1664,7 +1666,7 @@ describe('My Menus sidebar', () => {
   // The sidebar names the owner of a shared view as every screen does (Kernel `useActorLabels`, rq12 Q50).
   it.each([
     { found: [{ userId: 'peer-unnamed-owner', displayName: '공유한 사람', affiliation: '' }], label: '공유한 사람' },
-    { found: [], label: '사용자 peer-unn' },
+    { found: [], label: '이름 확인 불가' },
   ])('labels the owner of a shared view as $label', async ({ found, label }) => {
     const store = createFakeViewStore([viewOf({ ...shared, ownerId: 'peer-unnamed-owner' })]);
     mount(store, '/', <AppSidebar onToggle={() => {}} />, registry, testAdapter({ session: () => session, lookupPeople: async () => found }));

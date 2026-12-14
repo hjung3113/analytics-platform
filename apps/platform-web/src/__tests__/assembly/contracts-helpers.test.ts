@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shortId, shortUuidsIn, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
+import { shortId, shortUuidsIn, personFallbackLabel, personLoginId, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
 
 const UUID = 'ABCDEF12-3456-7890-ABCD-EF1234567890';
 
@@ -444,5 +444,32 @@ describe('formatWallClock (#2010)', () => {
   });
   it.each(['2026-02-30T09:00:00', '2026-09-26T24:00:00', '2026-09-26T09:00:00Z', '2026-09-26T09:00:00+09:00', '2026-09-26'])('rejects non-wall-clock values %s', value => {
     expect(() => formatWallClock(value)).toThrow(/time:/);
+  });
+});
+
+describe('personLoginId and personFallbackLabel', () => {
+  const PERSON_ID = '20000000-0000-4000-8000-000000000002';
+
+  it.each([
+    ['actor-one@example.com', 'actor-one'],
+    ['  kildong.hong@corp.local  ', 'kildong.hong'],
+    ['plain-login', 'plain-login'],
+    ['', undefined],
+    ['   ', undefined],
+    ['@example.com', undefined],
+    [null, undefined],
+    [undefined, undefined],
+    [`${PERSON_ID}@example.com`, undefined],
+  ])('extracts login ID from %j as %j', (email, expected) => {
+    expect(personLoginId(email)).toBe(expected);
+  });
+
+  it('prefers readable displayName, then login ID, then «이름 확인 불가» without any UUID fragment', () => {
+    expect(personFallbackLabel({ id: PERSON_ID, displayName: '홍길동', email: 'kildong@example.com' })).toBe('홍길동');
+    expect(personFallbackLabel({ id: PERSON_ID, displayName: '', email: 'kildong@example.com' })).toBe('kildong');
+    expect(personFallbackLabel({ id: PERSON_ID, displayName: PERSON_ID, email: 'kildong@example.com' })).toBe('kildong');
+    expect(personFallbackLabel({ id: PERSON_ID, displayName: '', email: '' })).toBe('이름 확인 불가');
+    expect(personFallbackLabel({ id: PERSON_ID })).toBe('이름 확인 불가');
+    expect(personFallbackLabel({ id: PERSON_ID, unavailableText: 'Name unavailable' })).toBe('Name unavailable');
   });
 });

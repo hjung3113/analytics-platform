@@ -30,14 +30,14 @@ const flush = () => act(async () => { await Promise.resolve(); await Promise.res
 
 afterEach(cleanup);
 
-it('reads the looked-up name, «나» for the viewer and a short id for anyone else, in one scoped lookup', async () => {
+it('reads the looked-up name, «나» for the viewer and «이름 확인 불가» for anyone else, in one scoped lookup', async () => {
   const lookupPeople = mount(<PeopleNamesScope>
     <ActorName id={KNOWN} /> <ActorName id={ME} /> <ActorName id={UNNAMED} />
   </PeopleNamesScope>);
   await flush();
   expect(screen.getByText('김개발')).toBeInTheDocument();
   expect(screen.getByText('나')).toBeInTheDocument();
-  expect(screen.getByText('사용자 abcdef12')).toBeInTheDocument();
+  expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
   expect(lookupPeople).toHaveBeenCalledTimes(1);
 });
 
@@ -49,13 +49,13 @@ it('shows a name the read already carries and asks nothing for it; an empty one 
   expect(lookupPeople.mock.calls.flatMap(([ids]) => ids)).toEqual([KNOWN]);
 });
 
-it('uses a generic name when the Kernel fallback would expose the whole id, and keeps a shortened fallback', async () => {
+it('uses «이름 확인 불가» when the lookup has no name and never exposes the id or a prefix', async () => {
   mount(<><ActorName id="opaque" /><ActorName id={UNNAMED} /></>);
   await flush();
-  expect(screen.getByText('이름 확인 불가')).toBeVisible();
-  expect(screen.getByText('사용자 abcdef12')).toBeVisible();
+  expect(screen.getAllByText('이름 확인 불가')).toHaveLength(2);
   expect(document.body.textContent).not.toContain('opaque');
   expect(document.body.textContent).not.toContain(UNNAMED);
+  expect(document.body.textContent).not.toContain('abcdef12');
 });
 
 it.each([
@@ -65,7 +65,7 @@ it.each([
   ['padded display', KNOWN, ' 김개발 ', '김개발'],
   ['case-sensitive opaque id', 'opaque', 'OPAQUE', 'OPAQUE'],
   ['opaque id padded on both sides', 'opa-42 ', 'opa-42 ', '이름 확인 불가'],
-  ['opaque id padded, the name is its Kernel fallback', 'opa-42 ', '사용자 opa-42', '이름 확인 불가'],
+  ['opaque id padded, the name is its Kernel fallback', 'opa-42 ', '이름 확인 불가', '이름 확인 불가'],
 ])('normalises %s text from both the read and the directory', async (_case, id, name, expected) => {
   const mountLookup = mount(<>
     <button type="button">읽기 <ActorName id={id} name={name} /></button>
@@ -116,7 +116,7 @@ it('keeps repeated names as text and Tab moves directly to the next control', as
     expect(name).not.toHaveAttribute('title');
     expect(name).not.toHaveAccessibleDescription();
   }
-  expect(screen.getByText('사용자 abcdef12')).toBeVisible();
+  expect(screen.getByText('이름 확인 불가')).toBeVisible();
   await user.tab();
   expect(screen.getByRole('button', { name: '다음 동작' })).toHaveFocus();
   expect(screen.queryByRole('tooltip')).toBeNull();

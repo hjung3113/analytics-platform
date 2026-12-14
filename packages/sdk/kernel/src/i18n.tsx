@@ -11,9 +11,9 @@ export const QUERY_TARGET_LABEL: Text = { ko: '조회할 설비나 그룹', en: 
 // UI copy only (docs/06 §23): master values and identifiers are never translated.
 const dict = {
   objectLinks: { ko: '다른 화면에서 열기', en: 'View in another screen' },
-  /** A person's label when the people lookup has no name (`useActorLabels`): the viewer, or anyone else by a short id. */
+  /** A person's label when the people lookup has no name (`useActorLabels`): the viewer, or anyone else as unavailable. */
   personSelf: { ko: '나', en: 'Me' },
-  personUnnamed: { ko: '사용자 {id}', en: 'User {id}' },
+  personUnnamed: { ko: '이름 확인 불가', en: 'Name unavailable' },
   objectLinksShort: { ko: '다른 화면', en: 'Other screens' },
   objectLinksAccessible: { ko: '{id} 다른 화면에서 열기', en: 'View {id} in another screen' },
   sessionDraftRestoredTitle: { ko: '입력 복원', en: 'Input restored' },

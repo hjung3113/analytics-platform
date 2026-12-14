@@ -187,9 +187,9 @@ export function LinksScreen() {
   }, [managedSystemsQuery.data]);
 
   const actorsById = React.useMemo(() => {
-    const out: Record<string, { display_name: string }> = {};
+    const out: Record<string, { display_name: string; email?: string | undefined }> = {};
     for (const actor of actorsQuery.data?.actors ?? []) {
-      out[actor.id] = { display_name: actor.display_name };
+      out[actor.id] = { display_name: actor.display_name, email: actor.email };
     }
     return out;
   }, [actorsQuery.data]);

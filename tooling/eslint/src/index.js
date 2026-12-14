@@ -548,8 +548,8 @@ export const ui = [
   BUILD_OUTPUT,
   layerConfig({ restriction: UI_RESTRICTION }),
   {
-    // Share the DOM-free motion vocabulary with Kernel while keeping the other primitives independent.
-    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts'],
+    // Share the DOM-free motion vocabulary and person-label rule with Kernel while keeping the other primitives independent.
+    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts', 'src/identity/personLabel.ts'],
     rules: {
       'no-restricted-imports': importRestrictions(UI_MOTION_RESTRICTION),
       'ap/restricted-import-source': ['error', importSourceOptions(UI_MOTION_RESTRICTION)],
