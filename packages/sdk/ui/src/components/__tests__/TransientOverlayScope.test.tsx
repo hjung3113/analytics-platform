@@ -290,6 +290,202 @@ describe('keepModals option for reading passes', () => {
   });
 });
 
+describe('admitted modals during a reading pass', () => {
+  const title = 'Held draft';
+  const exit = 'held-modal-exit';
+
+  function modelExitAnimation(role: string) {
+    const getStyles = window.getComputedStyle.bind(window);
+    // Radix reads a live animation name from the styles it captured on mount.
+    return vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const computed = getStyles(element, pseudo);
+      if (element.getAttribute('role') === role) {
+        Object.defineProperty(computed, 'animationName', {
+          get: () => element.getAttribute('data-state') === 'open' ? 'held-modal-enter' : exit,
+        });
+      }
+      return computed;
+    });
+  }
+
+  function finishExit(content: HTMLElement) {
+    const end = new Event('animationend', { bubbles: true });
+    Object.defineProperty(end, 'animationName', { value: exit });
+    fireEvent(content, end);
+  }
+
+  async function flushAutofocus() {
+    // Radix dispatches unmount autofocus in a zero-delay timer.
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+  }
+
+  it.each([
+    {
+      name: 'AlertDialog',
+      role: 'alertdialog',
+      view: (open: boolean, close: () => void) => <AlertDialog open={open}>
+        <AlertDialogContent onCloseAutoFocus={close}><AlertDialogTitle>{title}</AlertDialogTitle></AlertDialogContent>
+      </AlertDialog>,
+    },
+    {
+      name: 'Dialog',
+      role: 'dialog',
+      view: (open: boolean, close: () => void) => <Dialog open={open}>
+        <DialogContent onCloseAutoFocus={close}><DialogTitle>{title}</DialogTitle></DialogContent>
+      </Dialog>,
+    },
+    {
+      name: 'bare Dialog',
+      role: 'dialog',
+      view: (open: boolean, close: () => void) => <Dialog open={open}>
+        <DialogContentBare onCloseAutoFocus={close}><DialogTitle>{title}</DialogTitle></DialogContentBare>
+      </Dialog>,
+    },
+    {
+      name: 'Sheet',
+      role: 'dialog',
+      view: (open: boolean, close: () => void) => <Sheet open={open}>
+        <SheetContent onCloseAutoFocus={close}><SheetTitle>{title}</SheetTitle></SheetContent>
+      </Sheet>,
+    },
+  ])('keeps the same $name through its held exit and runs close autofocus after it', async ({ role, view }) => {
+    const styles = modelExitAnimation(role);
+    const onClose = vi.fn();
+    function Scene({ active, open }: { active: boolean; open: boolean }) {
+      return <TransientOverlayScope active={active} keepModals>{view(open, onClose)}</TransientOverlayScope>;
+    }
+    try {
+      const rendered = render(<Scene active open />);
+      const content = screen.getByRole(role, { name: title });
+      rendered.rerender(<Scene active={false} open />);
+      expect(screen.getByRole(role, { name: title })).toBe(content);
+      expect(content).toHaveAttribute('data-state', 'open');
+
+      rendered.rerender(<Scene active={false} open={false} />);
+      await flushAutofocus();
+      expect(content).toBeInTheDocument();
+      expect(content).toHaveAttribute('data-state', 'closed');
+      expect(onClose).not.toHaveBeenCalled();
+
+      finishExit(content);
+      await waitFor(() => expect(content).not.toBeInTheDocument());
+      await flushAutofocus();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      styles.mockRestore();
+    }
+  });
+
+  it('keeps the same force-mounted Dialog closed and connected after the held exit', async () => {
+    const styles = modelExitAnimation('dialog');
+    const onClose = vi.fn();
+    function Scene({ active, open }: { active: boolean; open: boolean }) {
+      return <TransientOverlayScope active={active} keepModals>
+        <Dialog open={open}>
+          <DialogContent forceMount onCloseAutoFocus={onClose}><DialogTitle>{title}</DialogTitle></DialogContent>
+        </Dialog>
+      </TransientOverlayScope>;
+    }
+    try {
+      const rendered = render(<Scene active open />);
+      const content = screen.getByRole('dialog', { name: title });
+      rendered.rerender(<Scene active={false} open />);
+      expect(screen.getByRole('dialog', { name: title })).toBe(content);
+
+      rendered.rerender(<Scene active={false} open={false} />);
+      expect(content).toBeInTheDocument();
+      expect(content).toHaveAttribute('data-state', 'closed');
+      await flushAutofocus();
+      expect(onClose).not.toHaveBeenCalled();
+
+      finishExit(content);
+      await flushAutofocus();
+      expect(screen.getByRole('dialog', { hidden: true })).toBe(content);
+      expect(content).toHaveAttribute('data-state', 'closed');
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      styles.mockRestore();
+    }
+  });
+
+  it('defers reopening a closed Dialog during the same hold and focuses once on reveal', async () => {
+    const onOpen = vi.fn();
+    function Scene({ active, open }: { active: boolean; open: boolean }) {
+      return <>
+        <input aria-label="Visible surface" />
+        <TransientOverlayScope active={active} keepModals>
+          <div hidden={!active} inert={!active}>
+            <Dialog open={open}>
+              <DialogContent onOpenAutoFocus={onOpen}>
+                <DialogTitle>{title}</DialogTitle><input aria-label="Draft input" />
+              </DialogContent>
+            </Dialog>
+          </div>
+        </TransientOverlayScope>
+      </>;
+    }
+    const rendered = render(<Scene active open />);
+    const content = screen.getByRole('dialog', { name: title });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    rendered.rerender(<Scene active={false} open />);
+    expect(screen.getByRole('dialog', { name: title })).toBe(content);
+    rendered.rerender(<Scene active={false} open={false} />);
+    expect(content).not.toBeInTheDocument();
+    await flushAutofocus();
+
+    const visible = screen.getByRole('textbox', { name: 'Visible surface' });
+    act(() => visible.focus());
+    rendered.rerender(<Scene active={false} open />);
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+    expect(visible).toHaveFocus();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+
+    rendered.rerender(<Scene active open />);
+    expect(screen.getByRole('dialog', { name: title })).not.toBe(content);
+    expect(screen.getByRole('textbox', { name: 'Draft input' })).toHaveFocus();
+    await flushAutofocus();
+    expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it('removes an open admitted Dialog on hard concealment and preserves outside focus', async () => {
+    const styles = modelExitAnimation('dialog');
+    const onClose = vi.fn();
+    function Scene({ visible, active }: { visible: boolean; active: boolean }) {
+      return <>
+        <input aria-label="Visible surface" />
+        <TransientOverlayScope active={visible}>
+          <div hidden={!visible} inert={!visible}>
+            <TransientOverlayScope active={active} keepModals>
+              <Dialog open>
+                <DialogContent onCloseAutoFocus={onClose}>
+                  <DialogTitle>{title}</DialogTitle><input aria-label="Draft input" />
+                </DialogContent>
+              </Dialog>
+            </TransientOverlayScope>
+          </div>
+        </TransientOverlayScope>
+      </>;
+    }
+    try {
+      const rendered = render(<Scene visible active />);
+      const content = screen.getByRole('dialog', { name: title });
+      rendered.rerender(<Scene visible active={false} />);
+      expect(screen.getByRole('dialog', { name: title })).toBe(content);
+      expect(screen.getByRole('textbox', { name: 'Draft input' })).toHaveFocus();
+
+      rendered.rerender(<Scene visible={false} active={false} />);
+      expect(content).not.toBeInTheDocument();
+      const visible = screen.getByRole('textbox', { name: 'Visible surface' });
+      act(() => visible.focus());
+      await flushAutofocus();
+      expect(visible).toHaveFocus();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      styles.mockRestore();
+    }
+  });
+});
+
 it.each(['tooltip', 'focus-tooltip'] as const)('preserves %s under a legacy inactive scope', kind => {
   function Fixture({ active }: { active: boolean }) {
     return <TransientOverlayScope active={active}>

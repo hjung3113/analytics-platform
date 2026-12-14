@@ -84,11 +84,15 @@ function HeldModalRoot<P extends OpenProps>({ Root, props, sourceVisible }: {
   sourceVisible: boolean;
 }) {
   const [wasOpen, setWasOpen] = useState(false);
-  const admitted = sourceVisible || wasOpen;
-  const open = admitted && props.open;
-  // Retention starts with a committed opening. A request made during concealment can stay pending until reveal.
-  useLayoutEffect(() => { setWasOpen(open); }, [open]);
-  return <ModalContentAdmission.Provider value={admitted}>{createElement(Root, { ...props, open })}</ModalContentAdmission.Provider>;
+  const [contentAdmitted, setContentAdmitted] = useState(sourceVisible);
+  const canOpen = sourceVisible || wasOpen;
+  const open = canOpen && props.open;
+  useLayoutEffect(() => {
+    setWasOpen(open);
+    if (canOpen) setContentAdmitted(true);
+  }, [canOpen, open]);
+  // Once admitted, Presence and forceMount own the closed content's lifetime.
+  return <ModalContentAdmission.Provider value={canOpen || contentAdmitted}>{createElement(Root, { ...props, open })}</ModalContentAdmission.Provider>;
 }
 
 export function useModalContentAdmitted(): boolean {
