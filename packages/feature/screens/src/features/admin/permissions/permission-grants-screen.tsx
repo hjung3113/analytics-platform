@@ -97,6 +97,34 @@ export function PermissionGrantsScreen({
   const [directGrantOpen, setDirectGrantOpen] = React.useState(false);
   const [batchToolbar, setBatchToolbar] = React.useState<HTMLDivElement | null>(null);
   const [batchToolbarOccupied, setBatchToolbarOccupied] = React.useState(false);
+  const batchFocusDocument = React.useRef<Document | null>(null);
+  const captureBatchFocusOnDetach = React.useCallback((region: HTMLDivElement | null) => {
+    if (!region) return;
+    return () => {
+      const doc = region.ownerDocument;
+      if (region.contains(doc.activeElement)) batchFocusDocument.current = doc;
+    };
+  }, []);
+  const attachBatchToolbar = React.useCallback((region: HTMLDivElement | null) => {
+    setBatchToolbar(region);
+    const captureFocus = captureBatchFocusOnDetach(region);
+    return () => {
+      captureFocus?.();
+      setBatchToolbar(null);
+    };
+  }, [captureBatchFocusOnDetach]);
+  React.useLayoutEffect(() => {
+    const doc = batchFocusDocument.current;
+    batchFocusDocument.current = null;
+    if (admin.allowed || !doc) return;
+    queueMicrotask(() => {
+      if (doc.activeElement !== doc.body) return;
+      doc.getElementById('platform-main')?.focus({ preventScroll: true });
+      if (doc.activeElement === doc.body) {
+        doc.getElementById(`permission-grant-tab-${activeTab}`)?.focus({ preventScroll: true });
+      }
+    });
+  });
   const [directGrantDraft, setDirectGrantDraft] = React.useState<DirectGrantDraft | null>(null);
   const [readFollowUp, setReadFollowUp] = React.useState<
     (DirectGrantReadFollowUp & { sourceGrantId: string }) | null
@@ -342,7 +370,7 @@ export function PermissionGrantsScreen({
         <>
           <div hidden={batchToolbarOccupied} className="min-w-0 flex-1">{tabList}</div>
           <div hidden={!batchToolbarOccupied} className="-mx-4 h-full min-w-0 flex-1">
-            <div ref={setBatchToolbar} className="flex h-full min-w-0 items-center border-b border-border-selected bg-surface-row-selected px-4" />
+            <div ref={attachBatchToolbar} className="flex h-full min-w-0 items-center border-b border-border-selected bg-surface-row-selected px-4" />
           </div>
         </>
       ) : tabList}
@@ -361,7 +389,7 @@ export function PermissionGrantsScreen({
             </div>
           )}
           <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={ADMIN_PERMISSIONS_COPY} />
-          {batch ?? rows.map(row => row.content)}
+          {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}
         </section>
       }
       {...(renderDetail ? {} : { detailPanel: detail })}

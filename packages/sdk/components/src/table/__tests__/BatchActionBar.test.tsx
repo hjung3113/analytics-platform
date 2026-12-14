@@ -70,6 +70,18 @@ describe('BatchActionBar', () => {
     expect(retry).toHaveFocus();
   });
 
+  it('gives the compact toolbar a width boundary and keeps clear and reason named', () => {
+    render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id}
+      getRowLabel={row => row.name} actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(vi.fn()) }]}
+      onRowsSucceeded={vi.fn()} onClear={vi.fn()} renderToolbar={controls => controls} />, { wrapper: I18nProvider });
+    const controls = screen.getByRole('group', { name: '1개 선택' });
+    expect(controls.parentElement).toHaveClass('@container/batch');
+    expect(within(controls).getByRole('button', { name: 'Revoke' })).toHaveClass('@max-xl/batch:max-w-36', '@max-xl/batch:whitespace-normal');
+    expect(within(controls).getByRole('button', { name: '선택 해제' })).toHaveClass('@max-xl/batch:w-8');
+    expect(within(controls).getByRole('textbox', { name: '사유' })).toBeRequired();
+    expect(within(controls).getByText('필수')).toHaveClass('text-text-secondary');
+  });
+
   it('runs the three selected rows with one shared reason and reports one success', async () => {
     const { run, feedback } = renderBar();
     reason();

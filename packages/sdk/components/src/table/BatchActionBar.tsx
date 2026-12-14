@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { useMessages } from '@ap/kernel';
 import { Button, FieldLabel, FormField, Input } from '@ap/ui';
+import { X } from 'lucide-react';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
 import {
   hasRetryableRows, planRun, rememberConfirmations, settledAttempts, waitingRows,
@@ -15,7 +16,9 @@ const messages = {
   reasonRequired: { ko: '사유를 입력해 주세요.', en: 'Enter a reason.' },
   running: { ko: '처리 중', en: 'Working' },
   resume: { ko: '{seconds}초 뒤 이어서 처리합니다', en: 'Resuming in {seconds} seconds' },
+  resumeShort: { ko: '{seconds}초 뒤 재개', en: 'In {seconds}s' },
   remaining: { ko: '남은 행 {count}개', en: 'Rows remaining: {count}' },
+  remainingShort: { ko: '{count}개 남음', en: '{count} left' },
   waiting: { ko: '대기 중', en: 'Waiting' },
   results: { ko: '{succeeded}개 완료 · {failed}개 실패', en: '{succeeded} succeeded · {failed} failed' },
   retry: { ko: '실패한 행만 다시 시도', en: 'Retry failed rows' },
@@ -111,6 +114,7 @@ export function BatchActionBar<Row, Request>({
 }: BatchActionBarProps<Row, Request>) {
   const t = useMessages(messages);
   const reasonId = useId();
+  const countId = useId();
   const reasonInput = useRef<HTMLInputElement>(null);
   const focusOnReveal = useRef(false);
   const runFocusOrigin = useRef<Element | null>(null);
@@ -264,12 +268,23 @@ export function BatchActionBar<Row, Request>({
     const selectedCount = [...earlier.keys()].filter(id => selection.has(id)).length;
     return [{ target, records: earlier, selectedCount }];
   });
-  const actionButtons = <div className={renderToolbar ? 'flex shrink-0 items-center gap-2' : 'flex flex-wrap items-center gap-2'}>
-    {actions.map(target => <Button key={target.id} type="button" size="toolbar" variant={target.tone === 'danger' ? 'destructive' : 'secondary'}
-      disabled={pending || displayedSelectionCount === 0} onClick={() => press(target)}>
-      {typeof target.label === 'function' ? target.label(displayedSelectionCount) : target.label}
-    </Button>)}
-    {onClear && <Button type="button" variant="ghost" size="toolbar" disabled={phase.kind === 'running'} onClick={clear}>{t('clear')}</Button>}
+  const actionButtons = <div className={renderToolbar ? 'flex shrink-0 items-center gap-2 @max-xl/batch:gap-1' : 'flex flex-wrap items-center gap-2'}>
+    {actions.map(target => {
+      const label = typeof target.label === 'function' ? target.label(displayedSelectionCount) : target.label;
+      return <Button key={target.id} type="button" size="toolbar" variant={target.tone === 'danger' ? 'destructive' : 'secondary'}
+        disabled={pending || displayedSelectionCount === 0} onClick={() => press(target)}
+        className={renderToolbar ? '@max-xl/batch:max-w-36 @max-xl/batch:whitespace-normal' : undefined}>
+        {renderToolbar ? <span className="@max-xl/batch:leading-none">{label}</span> : label}
+      </Button>;
+    })}
+    {onClear && <Button type="button" variant="ghost" size="toolbar" disabled={phase.kind === 'running'} onClick={clear}
+      className={renderToolbar ? '@max-xl/batch:w-8' : undefined}
+      aria-label={renderToolbar ? t('clear') : undefined} title={renderToolbar ? t('clear') : undefined}>
+      {renderToolbar ? <>
+        <span className="@max-xl/batch:hidden">{t('clear')}</span>
+        <X aria-hidden className="hidden size-4 shrink-0 @max-xl/batch:inline-block" />
+      </> : t('clear')}
+    </Button>}
   </div>;
   const reasonErrorId = `${reasonId}-error`;
   const reasonProps = {
@@ -298,26 +313,38 @@ export function BatchActionBar<Row, Request>({
   const showPanel = renderToolbar ? hasResults || pending && !inToolbar || waiting.length > 0 : hasResults || hasSelection;
   return <div className={showPanel ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined}>
     {inToolbar && renderToolbar?.(
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>
-        {pending ?
-          <div ref={progressRef} tabIndex={-1} role="status" className="min-w-0 text-xs leading-tight">{progress}</div>
-          : action && action.reason !== 'forbidden' && (
-            <>
-              <FieldLabel htmlFor={reasonId} className="shrink-0" required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}>
-                {t('reason')}
-              </FieldLabel>
-              <div className="w-44 min-w-0">
-                <Input {...reasonProps} id={reasonId}
-                  aria-required={action.reason === 'required' || undefined}
-                  aria-describedby={reasonError ? reasonErrorId : undefined} />
-                <p id={reasonErrorId} aria-live="polite" className={reasonError ? 'truncate text-xs leading-none text-text-danger-label' : 'sr-only'}>
-                  {reasonError && t('reasonRequired')}
-                </p>
+      <div className="@container/batch w-full min-w-0">
+        <div role="group" aria-labelledby={countId} className="flex min-w-0 items-center gap-2 @max-xl/batch:gap-1">
+          <span id={countId} className="shrink-0 text-sm font-medium tabular @max-xl/batch:sr-only">{t('selected', { count: displayedSelectionCount })}</span>
+          {pending ?
+            <div key="progress" ref={progressRef} tabIndex={-1} role="status" className="min-w-0 text-xs leading-tight @max-xl/batch:flex-1">
+              {phase.kind === 'waiting' ? <>
+                <div className="@max-xl/batch:sr-only">{progress}</div>
+                <div aria-hidden="true" className="hidden @max-xl/batch:block">
+                  <span className="block">{t('resumeShort', { seconds: phase.seconds })}</span>
+                  <span className="block">{t('remainingShort', { count: waiting.length })}</span>
+                </div>
+              </> : progress}
+            </div>
+            : action && action.reason !== 'forbidden' && (
+              <div className="flex min-w-16 items-center gap-2 @max-xl/batch:flex-1 @max-xl/batch:flex-col @max-xl/batch:items-stretch @max-xl/batch:gap-0">
+                <FieldLabel htmlFor={reasonId} className="shrink-0">
+                  <span className={reasonError ? '@max-xl/batch:sr-only' : undefined}>{t('reason')}</span>
+                  {action.reason === 'required' && <span aria-hidden="true" className="ml-1 text-xs font-normal text-text-secondary @max-xl/batch:hidden">{t('required')}</span>}
+                  {reasonError && <span aria-hidden="true" className="hidden text-text-danger-label @max-xl/batch:inline">{t('required')}</span>}
+                </FieldLabel>
+                <div className="w-44 min-w-16 @max-xl/batch:w-full">
+                  <Input {...reasonProps} id={reasonId}
+                    aria-required={action.reason === 'required' || undefined}
+                    aria-describedby={reasonError ? reasonErrorId : undefined} />
+                  <p id={reasonErrorId} aria-live="polite" className={reasonError ? 'truncate text-xs leading-none text-text-danger-label @max-xl/batch:sr-only' : 'sr-only'}>
+                    {reasonError && t('reasonRequired')}
+                  </p>
+                </div>
               </div>
-            </>
-          )}
-        {actionButtons}
+            )}
+          {actionButtons}
+        </div>
       </div>,
     )}
     {hasSelection && !renderToolbar && <div className="flex flex-wrap items-start gap-2" aria-busy={pending}>

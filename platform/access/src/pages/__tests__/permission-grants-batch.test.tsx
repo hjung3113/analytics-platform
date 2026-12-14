@@ -317,9 +317,10 @@ it('drops a selected grant that disappears before its first request', async () =
     return revokeSuccess(id);
   });
   start(0, 1);
+  expect(screen.getByRole('group', { name: '2개 선택' })).toBeTruthy();
   await list.findByText('1개 완료 · 0개 실패');
   expect(writes.map(write => write.id)).toEqual([first!.id]);
-  expect(list.queryByText('1개 선택')).toBeNull();
+  expect(screen.queryByRole('group', { name: /개 선택/ })).toBeNull();
   expect(list.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
 });
 
@@ -750,7 +751,8 @@ it('clears the revoke wait and selection when a new session replaces the adminis
   try {
     start(0, 1);
     await act(() => vi.advanceTimersByTimeAsync(500));
-    expect(screen.getByText('3초 뒤 이어서 처리합니다')).toBeTruthy();
+    const toolbar = screen.getByRole('group', { name: /개 선택/ });
+    expect(within(toolbar).getByText('3초 뒤 이어서 처리합니다')).toBeTruthy();
     act(() => {
       session = { ...session, user: { ...session.user, id: 'next-admin' } };
       for (const notify of listeners) notify();
@@ -760,9 +762,10 @@ it('clears the revoke wait and selection when a new session replaces the adminis
     const replacement = within(screen.getByTestId('permission-grants-list'));
     expect(replacement.getAllByRole('checkbox')).toHaveLength(grants.length - 1);
     expect(replacement.queryByRole('checkbox', { checked: true })).toBeNull();
-    expect(screen.queryByRole('textbox', { name: /사유/ })).toBeNull();
+    expect(toolbar.isConnected).toBe(false);
+    expect(screen.queryByRole('group', { name: /개 선택/ })).toBeNull();
     expect(replacement.queryByRole('listitem')).toBeNull();
-    expect(replacement.queryByText(/이어서 처리|완료.*실패/)).toBeNull();
+    expect(replacement.queryByText(/완료.*실패/)).toBeNull();
     expect(within(screen.getByRole('list', { name: '회수 알림' })).queryByRole('listitem')).toBeNull();
   } finally {
     vi.useRealTimers();
