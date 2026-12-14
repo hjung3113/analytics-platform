@@ -43,9 +43,8 @@ const emptyDraft: RejectionDraft = { open: false, reason: '' };
 type CardProps = { modelId: string; current: Spec | null; row?: ConceptMappingRow; suggestion?: ConceptSuggestion; all: ConceptMappingRow[]; reload: () => void; definitions: Map<string, DefinitionState>; onComplete: (id: string, action: 'confirm' | 'reject') => void; cardId: string; headingRef?: ((element: HTMLHeadingElement | null) => void) | undefined; draft: RejectionDraft; onDraft: (draft: RejectionDraft) => void; onRefusal: (message: Text) => void; checking: boolean };
 function ReviewCard({ modelId, current, row, suggestion, all, reload, definitions, onComplete, cardId, headingRef, draft: rejectionDraft, onDraft, onRefusal, checking }: CardProps) {
   const { t, tx } = useI18n(), { can } = usePlatform(), uid = useId(), actions = useConceptActions(), read = useMenuFetch(conceptMappingsEndpoint);
-  const { open: rejecting, reason } = rejectionDraft;
-  const setRejecting = (open: boolean) => onDraft({ open, reason });
-  const setReason = (value: string) => onDraft({ open: rejecting, reason: value });
+  const [rejecting, setRejecting] = useState(rejectionDraft.open);
+  const [reason, setReason] = useState(rejectionDraft.reason);
   const [errors, setErrors] = useState<Text[]>([]), [conflict, setConflict] = useState(false), [busy, setBusy] = useState(false);
   // A computed proposal is persisted once before review; retry never creates it twice.
   const [staged, setStaged] = useState<ConceptProposeResult | null>(null);
@@ -59,7 +58,7 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
   const score = active?.similarityScore ?? suggestion?.score, basis = active?.similarityBasis ?? suggestion?.basis;
   const allowed = can(SPEC_PUBLISH_PERMISSION), pending = busy || actions.pending || checking;
   const readRefused = recheck?.response.outcome === 'forbidden' || recheck?.response.outcome === 'too_large';
-  function stop(outcome: Exclude<ReturnType<typeof reviewOutcome>, { kind: 'done' }>, fallback: Text) {
+  function stop(outcome: Exclude<ReturnType<typeof reviewOutcome>, { kind: 'done' }>, fallback: Text, showRefusal: (message: Text) => void) {
     switch (outcome.kind) {
       case 'conflict': setConflict(true); return;
       case 'invalid': setErrors(Object.values(outcome.fieldErrors)); return;
@@ -67,12 +66,16 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
       case 'refresh':
         setFreshRow(null);
         setMaterialized(null);
-        onRefusal(outcome.message);
+        showRefusal(outcome.message);
     }
   }
   async function decide(action: 'confirm' | 'reject') {
     const draft = reviewDraft(action, reason);
     if (!draft.ok) { setErrors([draft.error === 'required' ? specMessages.conceptRejectionReasonRequired : specMessages.conceptRejectionReasonTooLong]); return; }
+    const showRefusal = (message: Text) => {
+      if (action === 'reject') onDraft({ open: true, reason });
+      onRefusal(message);
+    };
     setBusy(true); setErrors([]); setRecheck(null);
     try {
       let reviewRows = active ? [active] : materialized;
@@ -99,8 +102,8 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
           else {
             const proposed = await actions.propose({ modelId: first.modelId, targetKind: suggestion.kind, target: targetBodyOf(suggestion.kind, first.targetKey), ...(plan.conceptId ? { conceptId: plan.conceptId } : { canonicalLabel: suggestion.source.name }), relationKind: relation, ...(second ? { pairWith: { modelId: second.modelId, targetKind: suggestion.kind, target: targetBodyOf(suggestion.kind, second.targetKey) } } : {}) });
             const outcome = reviewOutcome(proposed);
-            if (outcome.kind !== 'done') { stop(outcome, specMessages.proposalWriteFailed); return; }
-            if (!proposed.data) { onRefusal(specMessages.conceptResultUnknown); return; }
+            if (outcome.kind !== 'done') { stop(outcome, specMessages.proposalWriteFailed, showRefusal); return; }
+            if (!proposed.data) { showRefusal(specMessages.conceptResultUnknown); return; }
             const reused = plan.existing.find(r => r.reviewState === 'proposed');
             saved = { ...proposed.data, ...(reused ? { pairMappingId: reused.id } : {}) }; setStaged(saved);
           }
@@ -116,13 +119,13 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
         if (r.reviewState !== 'proposed') continue;
         const result = action === 'confirm' ? await actions.confirm(r.id, r.version) : await actions.reject(r.id, draft.reason!, r.version);
         const outcome = reviewOutcome(result);
-        if (outcome.kind !== 'done') { stop(outcome, specMessages.conceptResultUnknown); return; }
+        if (outcome.kind !== 'done') { stop(outcome, specMessages.conceptResultUnknown, showRefusal); return; }
         if (!active) { reviewRows = reviewRows.map(old => old.id === r.id ? { ...old, reviewState: action === 'confirm' ? 'confirmed' : 'rejected' } : old); setMaterialized(reviewRows); }
       }
       onDraft(emptyDraft);
       onComplete(cardId, action); reload();
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) onRefusal(specMessages.reviewResultUnknown);
+      if (!(error instanceof DOMException && error.name === 'AbortError')) showRefusal(specMessages.reviewResultUnknown);
     }
     finally { setBusy(false); }
   }
@@ -170,7 +173,7 @@ function ReviewCard({ modelId, current, row, suggestion, all, reload, definition
     }}>{() => null}</OutcomeView>}
     <p role="alert" aria-live="assertive" className={errors.length ? 'text-sm text-text-danger-label' : 'sr-only'}>{errors.map(tx).join(' ')}</p>
     {waiting && allowed && <><div className="flex gap-2">{!readRefused && (!active || canConfirm(active)) && <Button size="sm" variant="secondary" disabled={pending || mustReload || !actions.ready} onClick={() => void decide('confirm')}>{tx(specMessages.confirmRelation(relationLabel))}</Button>}{!readRefused && (!active || canReject(active)) && <Button ref={rejectButton} size="sm" variant="secondary" disabled={pending || mustReload || !actions.ready} onClick={() => setRejecting(true)}>{tx(specMessages.reject)}</Button>}</div>
-      {rejecting && <div className="grid gap-2"><SpecField id={`${uid}-reason`} label={tx(specMessages.rejectionReason)} value={reason} onChange={setReason} required requiredText={t('requiredMark')} multiline disabled={pending} /><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={pending || mustReload || readRefused} onClick={() => void decide('reject')}>{tx(specMessages.rejectProposal)}</Button><Button size="sm" variant="ghost" disabled={pending} onClick={() => { setRejecting(false); rejectButton.current?.focus(); }}>{t('cancel')}</Button></div></div>}
+      {rejecting && <div className="grid gap-2"><SpecField id={`${uid}-reason`} label={tx(specMessages.rejectionReason)} value={reason} onChange={setReason} required requiredText={t('requiredMark')} multiline disabled={pending} /><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={pending || mustReload || readRefused} onClick={() => void decide('reject')}>{tx(specMessages.rejectProposal)}</Button><Button size="sm" variant="ghost" disabled={pending} onClick={() => { setRejecting(false); setReason(''); onDraft(emptyDraft); rejectButton.current?.focus(); }}>{t('cancel')}</Button></div></div>}
     </>}
   </article>;
 }
@@ -208,7 +211,14 @@ export function ConceptReview({ modelId, current, mappings, suggestions, reload,
   const conceptIds = [...new Set([...queue, ...history].map(r => r.conceptId))];
   const all = [...new Map([...conceptIds.flatMap(id => members.get(id)?.rows ?? []), ...(live ?? prior), ...history].map(r => [r.id, r])).values()];
   const computed = unmappedSuggestions(all, suggest?.outcome === 'ok' ? suggest.data?.rows ?? [] : []).filter(s => !event || s.source.targetKey === event).slice((page % 2) * 10, (page % 2 + 1) * 10);
-  const cards = [...queue.filter(r => r.targetState !== 'target_gone').map(row => ({ id: row.id, row, suggestion: undefined })), ...computed.map(suggestion => ({ id: `suggestion-${suggestion.source.targetKey}-${suggestion.candidate.modelId}-${suggestion.candidate.targetKey}`, row: undefined, suggestion }))];
+  const cards = [
+    ...queue.filter(r => r.targetState !== 'target_gone').map(row => ({ id: row.id, row, suggestion: undefined })),
+    ...computed.map(suggestion => {
+      const { kind, source, candidate } = suggestion;
+      const id = JSON.stringify(['suggestion', kind, source.modelId, source.targetKey, candidate.modelId, candidate.targetKey]);
+      return { id, row: undefined, suggestion };
+    }),
+  ];
   const queueTotal = Math.max(mappings.response?.data?.total ?? 0, suggest?.data?.total ?? 0);
   const historyTotal = Math.max(0, ...historyQueries.map((q, index) => {
     const data = q.response?.outcome === 'ok' ? q.response.data : null;

@@ -126,6 +126,38 @@ describe('production concept review', () => {
     expect((restored.getByLabelText(/거절 사유/) as HTMLTextAreaElement).value).toBe('나중에 돌아올 입력');
   });
 
+  it('keeps computed rejection drafts separate when target keys contain the candidate model ID', async () => {
+    rows = [];
+    const plain = 'FEED MATERIAL INSPECT POSITION STATUS';
+    const joined = `${plain}-${other}-${plain}`;
+    suggestionRows = [[plain, joined], [joined, plain]].map(([source, candidate]) => ({
+      kind: 'module', source: { modelId, targetKey: source!, name: source! },
+      candidate: { modelId: other, modelName: 'B-10', targetKey: candidate!, name: candidate! },
+      score: 0.607, basis: {}, proposal: true,
+    }));
+    mount();
+    const [first, second] = await screen.findAllByRole('article');
+    fireEvent.click(within(first!).getByRole('button', { name: '거절' }));
+    fireEvent.change(within(first!).getByLabelText(/거절 사유/), { target: { value: '첫 카드의 사유' } });
+    expect(within(second!).queryByLabelText(/거절 사유/)).toBeNull();
+    fireEvent.click(within(second!).getByRole('button', { name: '거절' }));
+    expect((within(second!).getByLabelText(/거절 사유/) as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('discards an unsubmitted rejection normally when paging away and back', async () => {
+    rows = Array.from({ length: 11 }, (_, i) => row(`p${i}`, { conceptId: `c${i}` }));
+    mount();
+    const original = await screen.findByRole('article', { name: '검토 p0' });
+    fireEvent.click(within(original).getByRole('button', { name: '거절' }));
+    fireEvent.change(within(original).getByLabelText(/거절 사유/), { target: { value: '아직 보내지 않은 입력' } });
+    fireEvent.click(screen.getByRole('button', { name: '다음' }));
+    await waitFor(() => expect(original.isConnected).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: '이전' }));
+    const restored = await screen.findByRole('article', { name: '검토 p0' });
+    expect(within(restored).queryByLabelText(/거절 사유/)).toBeNull();
+    expect(writes).toHaveLength(0);
+  });
+
   it.each([
     ['invalid', [{ path: ['targetKey'], code: 'not_found' }], '검토 대상을 찾을 수 없습니다.'],
     ['unknown', [], '결과를 확인하지 못했습니다. 최신 상태를 확인해 주세요.'],
@@ -139,6 +171,29 @@ describe('production concept review', () => {
     expect(await screen.findByText(message)).toBeTruthy();
     expect(writes.map(write => write.action)).toEqual(['logKnowledge.conceptPropose', 'logKnowledge.conceptConfirm']);
     expect(await screen.findByRole('article', { name: '검토 new-a' })).toBeTruthy();
+  });
+
+  it.each([true, false])('does not duplicate a proposal after its reply is lost (committed: %s)', async committed => {
+    rows = [];
+    suggestionRows = [{ kind: 'event', source: { modelId, targetKey: 'ROBOT/MOVE', name: 'Move' }, candidate: { modelId: other, modelName: 'B-10', targetKey: 'ROBOT/MOVE', name: 'Move' }, score: 0.8, basis: { name_trgm: 1 }, proposal: true }];
+    let lost = false;
+    mount('&tab=concept', undefined, undefined, req => {
+      if (lost || req.action !== 'logKnowledge.conceptPropose') return;
+      lost = true;
+      if (committed) rows = [row('committed-a', { conceptId: 'saved-c' }), row('committed-b', { conceptId: 'saved-c', modelId: other, modelName: 'B-10' })];
+      return { outcome: 'unknown', fieldErrors: [] } as unknown as ActionResponse<never>;
+    });
+    const suggestion = await screen.findByRole('article', { name: /검토 ROBOT\/MOVE/ });
+    fireEvent.click(within(suggestion).getByRole('button', { name: '같은 개념으로 확정' }));
+    await screen.findByText('결과를 확인하지 못했습니다. 최신 상태를 확인해 주세요.');
+    expect(writes.map(write => write.action)).toEqual(['logKnowledge.conceptPropose']);
+    const card = await screen.findByRole('article', { name: committed ? /검토 commit/ : /검토 ROBOT\/MOVE/ });
+    const confirm = within(card).getByRole('button', { name: '같은 개념으로 확정' });
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(writes.at(-1)?.action).toBe('logKnowledge.conceptConfirm'));
+    expect(writes.filter(write => write.action === 'logKnowledge.conceptPropose')).toHaveLength(committed ? 1 : 2);
+    expect(rows).toHaveLength(2);
   });
 
   it('opens the concept tab and filters exactly one Event, with a removable chip', async () => {
