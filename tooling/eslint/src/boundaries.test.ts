@@ -1569,6 +1569,21 @@ describe('bridge entry list (#1640)', () => {
   });
 });
 
+describe('switch exhaustiveness preset wiring', () => {
+  const productionPresets = Object.entries(allPresets).filter(
+    (entry): entry is [string, Linter.Config[]] => Array.isArray(entry[1]) &&
+      entry[0] !== 'hostModule' && entry[0] !== 'featureServerUntypedPreset',
+  );
+
+  it.each(productionPresets)('enables the rule in %s for production TypeScript', async (_name, preset) => {
+    const eslint = new ESLint({ cwd: REPO_ROOT, overrideConfigFile: true, overrideConfig: preset });
+    for (const file of ['src/exhaustiveness-probe.ts', 'src/exhaustiveness-probe.tsx']) {
+      const config = await eslint.calculateConfigForFile(file);
+      expect(config?.rules?.['ap-switch/switch-exhaustiveness-check']?.[0], file).toBe(2);
+    }
+  });
+});
+
 // Release units are folder boundaries, including packages added after this test (#2210). A package "uses" a preset when its
 // loaded config contains every config object of that preset (by identity), so comments, renames or an emptied copy cannot pass.
 describe('release-unit folder presets', () => {

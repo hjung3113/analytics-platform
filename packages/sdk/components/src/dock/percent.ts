@@ -246,6 +246,8 @@ function applyBoardEdit(layout: Layout, root: FreeNode, edit: import('./dockType
     }
     case 'structure':
       return fit(edit.root);
+    case 'float':
+    case 'resizeRow':
     default:
       return layout;
   }

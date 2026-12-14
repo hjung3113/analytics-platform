@@ -14,7 +14,7 @@
 | `noControlCharactersInRegex` 외 JS 정확성 규칙(`noConstAssign`·`noUnreachable`·`useIsNan`·`noDuplicateCase`·`noFallthroughSwitchClause`·`noSparseArray`·`noUnsafeFinally`·`useYield` 등) | `@eslint/js` recommended의 같은 이름 규칙 | |
 | `noInnerDeclarations`·`noConstructorReturn`·`noLabelVar`·`noConfusingLabels`·`noSelfCompare`·`useDefaultSwitchClauseLast`·`noUselessRename`·`noUselessLabel`·`noUselessTernary`·`noUselessLoneBlockStatements`·`useExponentiationOperator`·`noCommaOperator`·`noArguments`·`noVar`·`useConst`·`noGlobalEval` | `no-inner-declarations`·`no-constructor-return`·`no-label-var`·`no-labels`·`no-self-compare`·`default-case-last`·`no-useless-rename`·`no-extra-label`·`no-unneeded-ternary`·`no-lone-blocks`·`prefer-exponentiation-operator`·`no-sequences`·`prefer-rest-params`·`no-var`·`prefer-const`·`no-eval` | |
 | `noParameterAssign` | `no-param-reassign` | |
-| `noThenProperty`·`noStaticOnlyClass`·`noUselessSwitchCase`·`useNumberNamespace`·`useNodejsImportProtocol`(필요한 부분) | `unicorn/no-thenable`·`no-static-only-class`·`no-useless-switch-case`·`prefer-number-properties`·`prefer-node-protocol` | unicorn은 이 규칙들과 아래 `noMisrefactoredShorthandAssign` 한 개만 켠다(전체 recommended 아님) |
+| `noThenProperty`·`noStaticOnlyClass`·`noUselessSwitchCase`·`useNumberNamespace`·`useNodejsImportProtocol`(필요한 부분) | `unicorn/no-thenable`·`no-static-only-class`·`no-useless-switch-case`·`prefer-number-properties`·`prefer-node-protocol` | Unicorn은 표의 규칙만 켠다. `no-useless-switch-case`의 #4032 적용 범위는 아래에 기록했다. |
 | `noMisrefactoredShorthandAssign` | `unicorn/no-misrefactored-assignment` | `count += count + 1`처럼 복합 대입의 우변이 대상을 다시 쓰는 리팩터링 실수. 정확성 규칙이라 스타일 항목이 아니다. 현재 소스 진단 0, 양·음 `feature.test.ts` 고정 |
 | `noForEach` | `no-restricted-syntax` 선택자 | Biome는 매개변수 1개 이하인 인라인 콜백만 보고(함수 참조·인덱스 콜백은 통과)해서 같은 모양으로 맞춤. `unicorn/no-for-each`는 더 넓어 쓰지 않음 |
 | `useFlatMap` | `no-restricted-syntax` 선택자(`.map(…).flat()`) | `unicorn/prefer-array-flat-map`은 더 넓어(filter+flatMap 합치기) 쓰지 않음 |
@@ -33,6 +33,7 @@
 
 엔진 정책 차이(의도적, 이유와 함께):
 
+- #4032 L2a의 프로덕션 TypeScript 완전성 검사 범위에서는 `unicorn/no-useless-switch-case`를 끈다. 이 규칙이 마지막 `default`와 처리를 공유하는 빈 라벨을 지우면 union의 필수 분기가 사라질 수 있다. 이 범위에서는 `string` 같은 열린 타입의 switch도 해당 Unicorn 진단을 받지 않는다. 기능 프리셋의 나머지 파일에는 기존 설정을 적용한다.
 - screens(#1102 b)는 형식·import 정렬을 더 이상 검사하지 않는다(Biome 변경 파일 게이트에서 빠짐). 옛 게이트는 TS/TSX/JS/JSX/MJS/CJS/JSON/JSONC만 대상이었고 CSS는 대상이 아니었다. ESLint는 TS/TSX/JS/MJS 소스만 보므로 screens의 JSON 설정 파일(`components.json`·`package.json`·`tsconfig.json`)은 이제 아무 린터·포매터도 보지 않고, `src/styles.css`는 전과 같이 보지 않는다. CSS/JSON 동치를 새로 만들지 않았다(미구현, 필요하면 별도 결정).
 - `@typescript-eslint/no-invalid-void-type`은 호출식의 타입 인자(`useMutation<R, E, void>(...)`, `deferred<void>()`, `apiClient<void>(...)`)의 `void`도 보고한다. 옛 Biome 규칙은 보고하지 않았다. screens의 8곳은 기존 호출·반환 타입을 보존하도록 줄별 이유 주석으로 남겼다(`useMutation`의 `void` variables는 인자 없는 `mutate()`를 허용). `allowInGenericTypeArguments` 기본값은 이미 `true`지만 호출식은 별도로 거부하므로 이 옵션으로 해결되지 않는다.
 - 형식·import 정렬(`format`·`organizeImports`)과 순수 스타일 간소화는 ESLint 쪽에 대응하지 않는다. 이 패키지에는 새 포매터 게이트가 없다. 정확성과 무관한 문체 규칙이며 새 규칙 시스템을 만들지 않기로 했다(아래 「나머지 옛 규칙」 표의 `스타일` 항목).

@@ -99,6 +99,11 @@ export async function checkPermissionRequestTarget(
       if (pendingScopeSupported) requestAvailability = 'pending';
       break;
     }
+    case 'approved':
+    case 'blocked_non_requestable':
+    case 'hidden_existence':
+    case 'rejected':
+    case 'summary_visible': break;
   }
   return { state, decision: pointDecision, requestAvailability };
 }

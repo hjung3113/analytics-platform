@@ -132,6 +132,23 @@ function matches(filter: ColumnFilter, raw: unknown, spec: ColumnFilterSpec | un
   switch (filter.op) {
     case 'isEmpty': return blank;
     case 'isNotEmpty': return !blank;
+    case 'after':
+    case 'before':
+    case 'between':
+    case 'contains':
+    case 'endsWith':
+    case 'eq':
+    case 'equals':
+    case 'gt':
+    case 'gte':
+    case 'in':
+    case 'lt':
+    case 'lte':
+    case 'neq':
+    case 'notContains':
+    case 'notEquals':
+    case 'notIn':
+    case 'startsWith': break;
   }
   if (blank) return false; // every other op, negated ones included
   const sensitive = spec?.kind === 'text' && spec.caseSensitive === true;
@@ -315,6 +332,14 @@ export function encodeFilterParam(filter: ColumnFilter): string {
     case 'eq': case 'neq': case 'gt': case 'gte': case 'lt': case 'lte':
       if (!Number.isFinite(filter.value)) throw new RangeError('encodeFilterParam: non-finite number');
       return `${head}:${filter.value}`;
+    case 'after':
+    case 'before':
+    case 'contains':
+    case 'endsWith':
+    case 'equals':
+    case 'notContains':
+    case 'notEquals':
+    case 'startsWith':
     default: return `${head}:${escapeText(filter.value, false)}`;
   }
 }

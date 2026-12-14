@@ -66,6 +66,7 @@ export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }:
         Icon: guide.blocked ? SlidersHorizontal : ServerCrash,
       };
     }
+    case 'ok':
     default: return null;
   }
 }

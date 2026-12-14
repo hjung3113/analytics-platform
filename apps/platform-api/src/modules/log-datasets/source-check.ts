@@ -40,6 +40,7 @@ async function checkOne(port: DatasetSourceRead, sourceOwner: string, file: Samp
           return 'absent';
         case 'permission_denied':
           return 'permission_denied';
+        case 'unsupported':
         default:
           return 'unsupported';
       }
@@ -52,6 +53,7 @@ async function checkOne(port: DatasetSourceRead, sourceOwner: string, file: Samp
         return 'absent';
       case 'permission_denied':
         return 'permission_denied';
+      case 'unsupported':
       default:
         return 'unsupported';
     }

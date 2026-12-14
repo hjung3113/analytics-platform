@@ -121,6 +121,7 @@ export function step(state: State, event: Event, now: number): [State, Effect[]]
     case 'enabled':
       state = { ...state, enabled: event.enabled };
       break;
+    case 'wake': break;
   }
   if (!state.enabled || !state.waiting.length) return [state, effects];
   if (state.pause && state.pause.until > now) return [state, [...effects, { type: 'wake', at: state.pause.until }]];

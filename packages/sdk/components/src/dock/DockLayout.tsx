@@ -32,6 +32,7 @@ function previewTabIndex(key: string | undefined, index: number, length: number)
     case 'ArrowUp': return (index + length - 1) % length;
     case 'ArrowRight':
     case 'ArrowDown': return (index + 1) % length;
+    case undefined:
     default: return index;
   }
 }

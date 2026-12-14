@@ -223,6 +223,13 @@ export function decideEntry(state: EntryDecision, event: EntryEvent, policy: Ent
         commands: [{ type: 'clear-deadline', key }],
       };
     }
+    case 'deadline':
+    case 'default-id':
+    case 'prepare':
+    case 'restore-released':
+    case 'restore-started':
+    case 'view-ready':
+    case 'write': break;
   }
   const { key } = event;
   if (key !== state.key) return unchanged;

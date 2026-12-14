@@ -23,6 +23,7 @@ function shouldInvalidate(response: ActionResponse<unknown>, refusals: AnyAction
       const codes = refusals?.codes;
       return codes !== undefined && response.fieldErrors.some(({ code }) => codes.includes(code));
     }
+    case 'error':
     default:
       return false;
   }

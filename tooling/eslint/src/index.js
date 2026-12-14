@@ -22,6 +22,7 @@ import formFieldAction from './form-field-action.js';
 import noDirectLocaleFormat from './no-direct-locale-format.js';
 import requireApiPath from './require-api-path.js';
 import { featureServer, featureShared, featureUi, featureScreenPaths } from './feature.js';
+import { switchExhaustiveness } from './switch-exhaustiveness.js';
 
 const pkg = (name) => `${PACKAGE_PREFIX}${name}`;
 
@@ -487,6 +488,7 @@ export const contracts = [
     'src/values/instant.ts': 'formatInstant itself: the low-level instant formatter every notation goes through.',
     'src/values/number.ts': 'formatNumber itself: maps lang to its locale tag and formats with Intl.',
   }),
+  switchExhaustiveness,
 ];
 
 // contract-schemas (ADR-0096): production code imports no other platform package and no React; "zod only" is held by the manifest and review, not lint.
@@ -502,6 +504,7 @@ export const contractSchemas = [
   layerConfig({ restriction: CONTRACT_SCHEMAS_RESTRICTION }),
   testEntryOverride(CONTRACT_SCHEMAS_TEST_RESTRICTION, ['contracts/vocab.json', 'contracts/build', SAVED_VIEW_PANEL_TEST_ENTRY], ['**/*.test.ts']),
   directLocaleFormat(),
+  switchExhaustiveness,
 ];
 
 // #2955: SDK packages promise peer `react ^19.0.0`; `useEffectEvent` exists only from React 19.2, so a 19.0/19.1 consumer gets undefined.
@@ -555,6 +558,7 @@ export const ui = [
   designSystem({ componentSource: true }),
   IME_ENTER_GUARD,
   directLocaleFormat(),  NON_NULL,
+  switchExhaustiveness,
 ];
 
 // #2174: ko/en copy lives in a message table, not a language ternary (rule source: no-lang-copy-ternary.js). Tests may
@@ -571,6 +575,7 @@ export const kernel = [
   LANG_COPY,
   NON_NULL,
   directLocaleFormat({ 'src/notation/time.ts': 'the Kernel time notation itself (English month names in UTC).' }),
+  switchExhaustiveness,
 ];
 
 const COMPONENTS_RESTRICTION = { allow: ['contracts', 'kernel', 'ui'], denyReact: false, denyQueryEngine: true, mockAllowed: false, allowSubpaths: [...UI_THEME_SUBPATHS, HOST_ENTRY_SUBPATH], allowDockEngine: true };
@@ -611,6 +616,7 @@ export const components = [
   // design-system component here (relative imports never match componentImports), so it styles freely with tokens.
   designSystem(),
   directLocaleFormat({ 'src/table/zonedInstant.ts': 'reads the wall-clock fields of an instant in a zone for the strict instant filter input; prints nothing.' }),
+  switchExhaustiveness,
 ];
 
 /** @type {import('eslint').Linter.Config[]} */
@@ -627,6 +633,7 @@ export const shell = [
   IME_ENTER_GUARD,
   directLocaleFormat(),
   NON_NULL,
+  switchExhaustiveness,
 ];
 
 // Host assembly package (#1702, host-entry-contract §3): sits above the shell and is domain-free, so it sees exactly the SDK layers
@@ -641,6 +648,7 @@ export const appHost = [
   testEntryOverride(APP_HOST_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),
   NON_NULL,
+  switchExhaustiveness,
 ];
 
 const CONTRACTS_ONLY_RESTRICTION = { allow: ['contracts'], denyReact: true, mockAllowed: false };
@@ -651,6 +659,7 @@ export const httpAdapter = [
   layerConfig({ restriction: CONTRACTS_ONLY_RESTRICTION }),
   // Test files compare the response guards with the wire schemas and share stored-panel fixtures.
   testEntryOverride({ ...CONTRACTS_ONLY_RESTRICTION, allow: ['contracts', 'contract-schemas'] }, ['contract-schemas/source', SAVED_VIEW_PANEL_TEST_ENTRY], ['**/*.test.ts']),  NON_NULL,
+  switchExhaustiveness,
 ];
 
 /** @type {import('eslint').Linter.Config[]} */
@@ -658,6 +667,7 @@ export const mockServer = [
   BUILD_OUTPUT,
   layerConfig({ restriction: CONTRACTS_ONLY_RESTRICTION }),
   testEntryOverride(CONTRACTS_ONLY_RESTRICTION, [SAVED_VIEW_PANEL_TEST_ENTRY], ['**/*.test.ts']),
+  switchExhaustiveness,
 ];
 
 // Menu: mock-server is limited to src/mock/** (the step-11 removal of src/api.ts and serve, #132);
@@ -670,6 +680,7 @@ export const mockServer = [
 export const serverConformance = [
   BUILD_OUTPUT,
   layerConfig({ restriction: { allow: ['contracts'], denyReact: true, mockAllowed: false } }),
+  switchExhaustiveness,
 ];
 
 // Module package (ADR-0053): lives in another repository, sees only the host contract and the SDK UI (with its
@@ -710,6 +721,7 @@ export const eqvCore = [
   REACT_HOOKS,
   BUILD_OUTPUT,
   layerConfig({ restriction: EQV_CORE_RESTRICTION }),
+  switchExhaustiveness,
 ];
 
 // ui, replay, views, editor: the SDK design system (its ui package) only; EV siblings are free.
@@ -721,6 +733,7 @@ export const eqvUi = [
   layerConfig({ restriction: EQV_UI_RESTRICTION }),
   designSystem({ eqvComponents: true }),
   IME_ENTER_GUARD,
+  switchExhaustiveness,
 ];
 
 const menuMockOverride = {
@@ -740,6 +753,7 @@ const menuPreset = (restriction) => [
       'ap/no-menu-mock-import': 'error',
     },
   }),
+  switchExhaustiveness,
   testEntryOverride(restriction, ABOVE_COMPONENTS_TEST_ENTRIES),
   menuMockOverride,
   LANG_COPY,
@@ -793,6 +807,7 @@ export const featureBridgePreset = [
   designSystem(),
   directLocaleFormat(),
   NON_NULL,
+  switchExhaustiveness,
 ];
 
 // App: all package entries allowed, deep subpaths, mock-server and ./dev banned (#153). src/main.tsx keeps only
@@ -830,17 +845,19 @@ export const app = [
   designSystem(),
   IME_ENTER_GUARD,
   NON_NULL,
+  switchExhaustiveness,
 ];
 
 // Storybook (#2828, tooling/storybook): a dev-only consumer that sees the SDK like a menu (public entries only). Its story
 // fixtures (adapter, session, space) come from the kernel test entry (`TEST_ENTRY_SUBPATH`), the one subpath it adds.
 const STORYBOOK_RESTRICTION = { ...MENU_RESTRICTION, allowSubpaths: [...UI_THEME_SUBPATHS, TEST_ENTRY_SUBPATH] };
 /** @type {import('eslint').Linter.Config[]} */
-export const storybook = [REACT_HOOKS, layerConfig({ restriction: STORYBOOK_RESTRICTION }), designSystem(), IME_ENTER_GUARD];
+export const storybook = [REACT_HOOKS, layerConfig({ restriction: STORYBOOK_RESTRICTION }), designSystem(), IME_ENTER_GUARD, switchExhaustiveness];
 
 /** @type {import('eslint').Linter.Config[]} */
 export const tooling = [
   layerConfig({ restriction: { allow: [], denyReact: true, mockAllowed: false } }),
+  switchExhaustiveness,
 ];
 
 // Feature packages have no layer allowlist; they take the EV ban alone (static, dynamic, type). The server alone may use
@@ -861,17 +878,17 @@ const eqvBanOnly = eqvBanOnlyFor();
 // Feature full-source presets (#1102 a). Feature-only: no other preset reads them. Rules and the old Biome/Oxlint
 // correspondence: feature.js and docs/integration/platform-packages.md §6.
 /** @type {import('eslint').Linter.Config[]} */
-export const featureServerPreset = [...featureServer(), eqvBanOnlyFor(['@eqv/core'])];
+export const featureServerPreset = [...featureServer(), eqvBanOnlyFor(['@eqv/core']), switchExhaustiveness];
 
 /**
- * `featureServerPreset` without its type-aware block (#1972): only for tests that lint text under a path that does not
+ * `featureServerPreset` without its type-aware blocks: only for tests that lint text under a path that does not
  * exist, which the project service cannot open. Never a package's lint config.
  * @type {import('eslint').Linter.Config[]}
  */
 export const featureServerUntypedPreset = [...featureServer({ typed: false }), eqvBanOnlyFor(['@eqv/core'])];
 
 /** @type {import('eslint').Linter.Config[]} */
-export const featureSharedPreset = [...featureShared(), eqvBanOnly, directLocaleFormat()];
+export const featureSharedPreset = [...featureShared(), eqvBanOnly, directLocaleFormat(), switchExhaustiveness];
 
 // feature-screens (#1102 b): the former Oxlint pass over the screens (ops/platform-api/.oxlintrc.json, removed) restyled-component
 // checks included, so `no-restyle` and `require-static-classes` stay on (only packages that define the primitives turn them
@@ -890,7 +907,7 @@ export const featureScreensPreset = [...featureUi({
       },
     },
   },
-}), eqvBanOnly, featureScreenPaths, {
+}), switchExhaustiveness, eqvBanOnly, featureScreenPaths, {
   // #2017: `crypto.randomUUID` does not exist outside a secure context (plain HTTP on a non-localhost origin), so a direct
   // call throws and the write never leaves. Only the browser call is reported — the global receivers `crypto`,
   // `globalThis.crypto` and `window.crypto` — so feature detection (`crypto.randomUUID === undefined`) and Node test

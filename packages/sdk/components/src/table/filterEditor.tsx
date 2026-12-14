@@ -118,6 +118,7 @@ function toFilter(id: string, spec: ColumnFilterSpec, d: Draft, entry: InstantEn
       const to = fromLocalInput(d.b, d.keep?.b, entry).value;
       return from || to ? { id, op: 'between', value: { ...(from ? { from } : {}), ...(to ? { to } : {}) } } : null;
     }
+    case 'enum':
     default: return null;
   }
 }

@@ -41,6 +41,8 @@ export function classifyRule(expected: Expected | null, observed: Observed | nul
       if (observed === 'PASS') return 'unchanged';
       if (observed === 'WARN' || observed === 'FAIL' || observed === 'ERROR') return 'regressed';
       return 'not_comparable';
+    case 'FAIL':
+    case 'WARN':
     default: {
       // expected FAIL or WARN
       const want = SEVERITY[expected] as number;

@@ -343,6 +343,7 @@ export function openInspectedArchiveEntry(
       if (!entry) return null;
       return entry.method === STORED ? chunks(entry.body) : io.inflate(entry.body, 'deflate-raw');
     }
+    case undefined:
     default: return null;
   }
 }

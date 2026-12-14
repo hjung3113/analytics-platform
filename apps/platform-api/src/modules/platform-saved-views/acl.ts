@@ -183,6 +183,8 @@ export function visibilityOut(
   switch (view.visibilityKind) {
     case 'people': stored = { kind: 'people', userIds: view.people }; break;
     case 'groups': stored = { kind: 'groups', groupIds: view.groupIds }; break;
+    case 'official':
+    case 'private':
     default: stored = { kind: view.visibilityKind };
   }
   return projectSavedViewVisibility(stored, {

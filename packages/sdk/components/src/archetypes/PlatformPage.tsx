@@ -654,6 +654,8 @@ function ScopeGate({ root, selectorAvailable }: { root: React.RefObject<HTMLDivE
         action={<Button size="sm" variant="secondary" onClick={() => { focusPageFallback(root.current); retryScope(); }}><RotateCw className="size-3.5" />{t('retry')}</Button>} />;
     case 'unknown_scope':
       return <StateMessage icon={<MapPinOff className="size-4" aria-hidden />} title={t('scopeUnknownTitle')} body={t('scopeUnknownBody')} />;
+    case 'forbidden':
+    case 'valid':
     default: {
       let homeLink: string | null = null;
       for (const id of [registry.platformHome?.id, sidebarSpace?.homeMenuId]) {

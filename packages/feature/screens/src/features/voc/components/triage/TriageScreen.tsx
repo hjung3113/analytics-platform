@@ -361,6 +361,7 @@ function mapToPanelState(
       return 'request_access';
     case 'rejected':
       return 'denied';
+    case undefined:
     // 'approved' should never reach this mapper (handled above) — fall through.
     default:
       return 'blocked_not_requestable';
