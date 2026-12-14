@@ -154,6 +154,7 @@ export function allocateStackRows(
   const automatic = automaticRows(state, spec);
   const extent = Math.max(viewport?.fitBaseline ?? 0, layout.rows.length * NEW_ROW_HEIGHT);
   const allocations = entering && viewport ? entering.map(weight => roundProduct(extent, weight, sumWeights(entering))) : [];
+  let next = state;
   let sharedRows = state.sharedRows;
   const preferred = state.preferredSeen;
   const rows = layout.rows.map((row, index) => {
@@ -177,6 +178,11 @@ export function allocateStackRows(
       const raised = clampRow(asked, row.node, ctx);
       if (raised > height) {
         height = raised;
+        // The saved layout predates this visible row height.
+        if (next.hiddenLayout) {
+          const { hiddenLayout: _record, ...rest } = next;
+          next = rest;
+        }
         if (shared !== undefined && sharedHeight !== undefined && raised !== sharedHeight) {
           sharedRows = { ...sharedRows, [shared]: { ...sharedRows?.[shared], height: raised } };
         }
@@ -185,7 +191,7 @@ export function allocateStackRows(
     return reusePx(row, height);
   });
   const sized = rows.every((row, index) => row === layout.rows[index]) && sharedRows === state.sharedRows
-    ? state : { ...state, layout: { ...layout, rows }, ...(sharedRows ? { sharedRows } : {}) };
+    ? next : { ...next, layout: { ...layout, rows }, ...(sharedRows ? { sharedRows } : {}) };
   return viewport ? withDeclaredPreferencesSeen(sized, spec) : sized;
 }
 

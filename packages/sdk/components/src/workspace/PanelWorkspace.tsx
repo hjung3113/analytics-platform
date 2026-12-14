@@ -171,9 +171,10 @@ export type PanelWorkspaceProps = {
    * and focus stays where it is by default. A panel added with the reveal request becomes active, ending maximize if it joins a different group.
    * An explicit user action can opt into `restoreHidden` to show a hidden panel, ending another panel's maximize so the restored
    * panel is visible. Use `exitMaximize` to end another panel's maximize for an already placed target. A restored hidden panel
-   * returns to the place it was hidden from (regardless of reopen order or whether its whole group was hidden), falling back to
-   * its default placement only when that place is gone. Collapsed and
-   * floating panels keep their placement. Pass `focus: true` for an explicit open action to focus the tab and scroll its row into view.
+   * returns to the place it was hidden from until a layout edit or a declaration that raises a visible row. After that it uses
+   * its regular placement rules. Moving a floating box or an edge panel without resizing keeps the record when the free layout
+   * stays the same. Collapsed and floating panels keep their placement. Pass `focus: true` for an explicit open action to focus
+   * the tab and scroll its row into view.
    * A newer request, a cleared request (`null`), a Scope change or user input cancels pending focus.
    * An unknown `panelId` and a repeated `seq` do not activate a panel. A request present on mount is not applied.
    */
