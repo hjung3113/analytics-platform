@@ -13,6 +13,7 @@ const messages = {
   selected: { ko: '{count}개 선택', en: '{count} selected' },
   reason: { ko: '사유', en: 'Reason' },
   required: { ko: '필수', en: 'Required' },
+  requiredReasonPlaceholder: { ko: '사유 (필수)', en: 'Reason (required)' },
   reasonRequired: { ko: '사유를 입력해 주세요.', en: 'Enter a reason.' },
   running: { ko: '처리 중', en: 'Working' },
   resume: { ko: '{seconds}초 뒤 이어서 처리합니다', en: 'Resuming in {seconds} seconds' },
@@ -327,14 +328,15 @@ export function BatchActionBar<Row, Request>({
               </> : progress}
             </div>
             : action && action.reason !== 'forbidden' && (
-              <div className="flex min-w-16 items-center gap-2 @max-xl/batch:flex-1 @max-xl/batch:flex-col @max-xl/batch:items-stretch @max-xl/batch:gap-0">
-                <FieldLabel htmlFor={reasonId} className="shrink-0">
-                  <span className={reasonError ? '@max-xl/batch:sr-only' : undefined}>{t('reason')}</span>
+              <div className="flex min-w-16 items-center gap-2 @max-xl/batch:flex-1">
+                <FieldLabel htmlFor={reasonId} className="shrink-0 @max-xl/batch:sr-only">
+                  <span>{t('reason')}</span>
                   {action.reason === 'required' && <span aria-hidden="true" className="ml-1 text-xs font-normal text-text-secondary @max-xl/batch:hidden">{t('required')}</span>}
-                  {reasonError && <span aria-hidden="true" className="hidden text-text-danger-label @max-xl/batch:inline">{t('required')}</span>}
                 </FieldLabel>
                 <div className="w-44 min-w-16 @max-xl/batch:w-full">
                   <Input {...reasonProps} id={reasonId}
+                    placeholder={t(action.reason === 'required' ? 'requiredReasonPlaceholder' : 'reason')}
+                    compactPlaceholder
                     aria-required={action.reason === 'required' || undefined}
                     aria-describedby={reasonError ? reasonErrorId : undefined} />
                   <p id={reasonErrorId} aria-live="polite" className={reasonError ? 'truncate text-xs leading-none text-text-danger-label @max-xl/batch:sr-only' : 'sr-only'}>

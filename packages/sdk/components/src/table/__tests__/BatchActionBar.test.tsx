@@ -82,6 +82,35 @@ describe('BatchActionBar', () => {
     expect(within(controls).getByText('필수')).toHaveClass('text-text-secondary');
   });
 
+  it.each([
+    { lang: 'ko', name: '사유', placeholder: '사유 (필수)', required: '필수', error: '사유를 입력해 주세요.' },
+    { lang: 'en', name: 'Reason', placeholder: 'Reason (required)', required: 'Required', error: 'Enter a reason.' },
+  ])('keeps the compact $lang reason name visible after an empty submit', ({ lang, name, placeholder, required, error }) => {
+    localStorage.setItem('platform:lang', lang);
+    const run = vi.fn<Run>();
+    render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id}
+      getRowLabel={row => row.name} actions={[{ id: 'revoke', label: 'Revoke', reason: 'required', ...actionCallbacks(run) }]}
+      onRowsSucceeded={vi.fn()} renderToolbar={controls => controls} />, { wrapper: I18nProvider });
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name });
+    const label = field.labels?.[0];
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    expect(field).toHaveAttribute('placeholder', placeholder);
+    expect(field).toHaveAccessibleName(name);
+    expect(field).toHaveAccessibleDescription(error);
+    expect(field).toBeRequired();
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(field).toHaveClass('h-8', 'aria-invalid:border-accent-danger', '@xl:placeholder:opacity-0');
+    expect(label).toHaveClass('@max-xl/batch:sr-only');
+    expect(label?.parentElement).not.toHaveClass('@max-xl/batch:flex-col');
+    expect(screen.getByText(required)).toHaveClass('@max-xl/batch:hidden');
+    expect(screen.getByText(error)).toHaveClass('@max-xl/batch:sr-only');
+    expect(run).not.toHaveBeenCalled();
+    reason('Annual review');
+    expect(field).not.toHaveAttribute('aria-invalid');
+    expect(field).toHaveAttribute('placeholder', placeholder);
+  });
+
   it('runs the three selected rows with one shared reason and reports one success', async () => {
     const { run, feedback } = renderBar();
     reason();
