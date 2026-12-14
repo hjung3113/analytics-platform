@@ -169,8 +169,7 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     const createDialog = await screen.findByRole('dialog', { name: 'New investigation' });
     expect(within(createDialog).getByRole('button', { name: 'Cancel' })).toBeTruthy();
     expect(within(createDialog).getByRole('button', { name: 'Close' })).toBeTruthy();
-  });
-  it('renders the sequence view in English with singular counts', async () => {
+  });  it('renders the sequence view in English with singular counts', async () => {
     mountEn();
     fireEvent.keyDown(await screen.findByRole('tab', { name: 'Sequence' }), { key: 'Enter' });
     expect(await screen.findByRole('region', { name: 'Sequence' })).toBeTruthy();
