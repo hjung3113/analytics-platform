@@ -83,7 +83,7 @@ export default defineConfig(async ({ mode, command, isPreview = false }) => {
       __AP_MOCK_ADDRESS_MIDDLEWARE__: JSON.stringify(mockDevServer),
     },
     // Vite keys its command lock and optimized dependencies by cache directory.
-    ...(legacyE2e && choice.kind === 'mock' && { cacheDir: 'node_modules/.vite-address-v1' }),
+    ...(legacyE2e && choice.kind === 'mock' && { cacheDir: process.env.VITE_AP_WP8_MOCK === '1' ? 'node_modules/.vite-grants' : 'node_modules/.vite-address-v1' }),
     base: process.env.AP_BASE_PATH ?? '/',
     plugins: [eqvCoreZod(), tailwindcss(), ...(guardGraph(mode) ? [prodGraphGuard()] : []), ...(writesSnapshot(mode, command) ? [await loadSnapshotPlugin()] : []), ...(mockDevServer ? [await loadMockAddressStatePlugin()] : []), ...(mockDevServer && process.env.VITE_AP_WP8_MOCK === '1' ? [await loadWp8GrantsMockPlugin()] : [])],
     // Bare `echarts/*` entries are imported only inside a lazy chunk: without this list a warm dep cache that predates a new entry makes the dev server re-optimize and reload the page mid-interaction (#580 DIAG1).

@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { featureQueryClient } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
@@ -102,6 +102,54 @@ it('returns focus to main when a 403 dismisses the selected grant', async () => 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(row.isConnected).toBe(false);
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
+});
+
+it.each(['reason', 'retry', 'elsewhere'])('handles focus from %s when a 403 dismisses the batch', async focused => {
+  let denied = false;
+  const grant = {
+    id: ID, actor_id: ACTOR, capability: 'workspace.read', managed_system_id: null,
+    granted_by_actor_id: ACTOR, granted_at: CREATED, expires_at: null,
+  };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input), 'http://localhost');
+    if (pathname.endsWith('/me/permissions/check')) {
+      return Response.json({ state: denied ? 'blocked_non_requestable' : 'approved', decision: { allow: !denied } });
+    }
+    if (pathname.endsWith('/permissions/grants')) {
+      return denied
+        ? Response.json({ code: 'permission.denied' }, { status: 403 })
+        : Response.json({ items: [grant] });
+    }
+    if (pathname.endsWith('/revoke')) return Response.json({}, { status: 503 });
+    return Response.json({ items: [] });
+  }));
+  mountAt('/operations/permission-grants', {
+    extra: <main id="platform-main" tabIndex={-1}><button type="button">Outside the grants list</button></main>,
+  });
+  Object.assign(screen.getByRole('main'), { scrollTo: vi.fn() });
+
+  const box = await screen.findByRole('checkbox', undefined, LAZY_MOUNT_WAIT);
+  fireEvent.click(box);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const reason = screen.getByRole('textbox', { name: '사유' });
+  reason.focus();
+  let focusedControl = reason;
+  if (focused === 'retry') {
+    fireEvent.change(reason, { target: { value: '접근 검토' } });
+    fireEvent.click(screen.getByRole('button', { name: '1개 권한 회수' }));
+    focusedControl = await screen.findByRole('button', { name: '실패한 행만 다시 시도' });
+    focusedControl.focus();
+  }
+  const main = screen.getByRole('main');
+  const outside = screen.getByRole('button', { name: 'Outside the grants list' });
+  if (focused === 'elsewhere') outside.focus();
+  expect(document.activeElement).toBe(focused === 'elsewhere' ? outside : focusedControl);
+
+  denied = true;
+  await act(() => featureQueryClient.refetchQueries({ queryKey: ['permission-grants', 'admin'] }));
+  await waitFor(() => expect(focusedControl.isConnected).toBe(false));
+  const destination = focused === 'elsewhere' ? outside : main;
+  await waitFor(() => expect(document.activeElement).toBe(destination));
 });
 
 it.each([1, 2])('closes and returns focus to main after delete confirmation despite a failed list refresh (%s activations)', async activations => {

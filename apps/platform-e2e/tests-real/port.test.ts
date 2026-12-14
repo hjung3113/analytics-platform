@@ -20,10 +20,11 @@ test('mock, kit and base-path configs reserve distinct default ports', () => {
     const source = readFileSync(new URL(config, root), 'utf8');
     return [...source.matchAll(/parsePort\('([A-Z0-9_]+)', (\d+)\)/g)].map(([, name, fallback]) => [name!, Number(fallback)]);
   }));
-  assert.equal(new Set(Object.values(ports)).size, 5, JSON.stringify(ports));
+  assert.equal(new Set(Object.values(ports)).size, 6, JSON.stringify(ports));
   assert.deepEqual(ports, {
     E2E_PORT: 4190,
     E2E_STATE_PORT: 4194,
+    E2E_GRANTS_PORT: 4198,
     E2E_KIT_PORT: 4192,
     E2E_BASE_PATH_PORT: 4191,
     E2E_BASE_PATH_STATE_PORT: 4193,

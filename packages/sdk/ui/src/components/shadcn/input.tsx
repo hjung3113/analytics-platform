@@ -6,10 +6,12 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   inputSize?: 'default' | 'toolbar';
   /** Machine-readable values can opt into monospace; ordinary text keeps the default font. */
   inputFont?: 'default' | 'mono';
+  /** Show the placeholder only below the nearest container's `xl` breakpoint (36rem). Keep an accessible label at every width. */
+  compactPlaceholder?: boolean;
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, inputSize = 'default', inputFont = 'default', ...props }, ref) => {
+  ({ className, type, inputSize = 'default', inputFont = 'default', compactPlaceholder, ...props }, ref) => {
     return (
       <input
         type={type}
@@ -18,6 +20,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           'flex w-full rounded-md border border-border-control text-text-primary placeholder:text-text-muted aria-invalid:border-accent-danger',
           inputSize === 'toolbar' ? 'h-8 bg-surface-sunken px-2.5 py-0 text-sm' : 'h-10 bg-surface-field px-3 py-2 text-sm',
           inputFont === 'mono' && 'font-mono',
+          compactPlaceholder && '@max-xl:px-1 @max-xl:placeholder:text-xs @max-xl:placeholder:text-text-secondary @xl:placeholder:opacity-0',
           'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2',
           'disabled:cursor-not-allowed disabled:opacity-50',
           'file:border-0 file:bg-transparent file:text-sm file:font-medium',

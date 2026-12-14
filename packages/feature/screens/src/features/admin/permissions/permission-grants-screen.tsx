@@ -4,6 +4,7 @@ import { OutlineBadge } from '../../../ui/index';
 import { Button, Callout, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
 import { useMeBridge } from '../../../lib/api/me';
 import { grantTargetRefusal } from './permission-grant-target';
@@ -11,7 +12,7 @@ import { canReadAdminLists } from '../../../lib/api/admin-read-denial';
 import { useBatchRevokePermission } from './useRevokePermission';
 
 import { type DeclaredCapabilityItem, useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
-import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
+import { ADMIN_PERMISSIONS_COPY, BATCH_REVOKE_ACTION_COPY } from '../../../lib/copy/admin-permissions';
 import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
 import { UNDECLARED_CAPABILITY_LABEL, getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { GLOSSARY } from '../../../lib/copy/glossary';
@@ -44,6 +45,8 @@ export type PermissionGrantBatchParts = ReturnType<typeof useBatchRevokePermissi
   rows: readonly { id: string; label: string; content: React.ReactNode }[];
   onSuccess(count: number): void;
   onLeaveDuringWait(succeeded: number, failures: readonly { label: string; reason: string }[]): void;
+  /** The screen-owned slot in the tab row. Occupy it only while selection controls are present. */
+  toolbar?: { render(controls: React.ReactNode): React.ReactNode; setOccupied(occupied: boolean): void };
 };
 
 export type PermissionGrantsScreenProps = {
@@ -92,6 +95,36 @@ export function PermissionGrantsScreen({
     visiblePermissions.some((permission) => isDeclaredCapabilityId(permission.item.capability)),
   );
   const [directGrantOpen, setDirectGrantOpen] = React.useState(false);
+  const [batchToolbar, setBatchToolbar] = React.useState<HTMLDivElement | null>(null);
+  const [batchToolbarOccupied, setBatchToolbarOccupied] = React.useState(false);
+  const batchFocusDocument = React.useRef<Document | null>(null);
+  const captureBatchFocusOnDetach = React.useCallback((region: HTMLDivElement | null) => {
+    if (!region) return;
+    return () => {
+      const doc = region.ownerDocument;
+      if (region.contains(doc.activeElement)) batchFocusDocument.current = doc;
+    };
+  }, []);
+  const attachBatchToolbar = React.useCallback((region: HTMLDivElement | null) => {
+    setBatchToolbar(region);
+    const captureFocus = captureBatchFocusOnDetach(region);
+    return () => {
+      captureFocus?.();
+      setBatchToolbar(null);
+    };
+  }, [captureBatchFocusOnDetach]);
+  React.useLayoutEffect(() => {
+    const doc = batchFocusDocument.current;
+    batchFocusDocument.current = null;
+    if (admin.allowed || !doc) return;
+    queueMicrotask(() => {
+      if (doc.activeElement !== doc.body) return;
+      doc.getElementById('platform-main')?.focus({ preventScroll: true });
+      if (doc.activeElement === doc.body) {
+        doc.getElementById(`permission-grant-tab-${activeTab}`)?.focus({ preventScroll: true });
+      }
+    });
+  });
   const [directGrantDraft, setDirectGrantDraft] = React.useState<DirectGrantDraft | null>(null);
   const [readFollowUp, setReadFollowUp] = React.useState<
     (DirectGrantReadFollowUp & { sourceGrantId: string }) | null
@@ -271,9 +304,13 @@ export function PermissionGrantsScreen({
   const batchCopy = ADMIN_PERMISSIONS_COPY.batchRevoke;
   const batch = renderBatch && activeTab === 'grants' && admin.allowed ? renderBatch({
     rows,
-    copy: batchCopy,
+    copy: { ...batchCopy, action: BATCH_REVOKE_ACTION_COPY[lang] },
     reasonMaxLength: REVOKE_REASON_MAX_LENGTH,
     ...batchRevoke,
+    toolbar: {
+      render: controls => batchToolbar && createPortal(controls, batchToolbar),
+      setOccupied: setBatchToolbarOccupied,
+    },
     onSuccess: count => { notify({ tone: 'success', message: batchCopy.success(count) }); },
     onLeaveDuringWait: (succeeded, failures) => {
       queueMicrotask(() => {
@@ -284,6 +321,14 @@ export function PermissionGrantsScreen({
     },
   }) : null;
 
+  const tabList = (
+    <ListTabs
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={(next) => handleTabChange(next as typeof activeTab)}
+      ariaLabel={ADMIN_PERMISSIONS_COPY.tabLabel}
+    />
+  );
   const shell = (
     <ListShell
       toolbar={{
@@ -321,14 +366,14 @@ export function PermissionGrantsScreen({
           </>
         ),
       }}
-      tabs={
-        <ListTabs
-          tabs={tabs}
-          activeTab={activeTab}
-          onTabChange={(next) => handleTabChange(next as typeof activeTab)}
-          ariaLabel={ADMIN_PERMISSIONS_COPY.tabLabel}
-        />
-      }
+      tabs={batch ? (
+        <>
+          <div hidden={batchToolbarOccupied} className="min-w-0 flex-1">{tabList}</div>
+          <div hidden={!batchToolbarOccupied} className="-mx-4 h-full min-w-0 flex-1">
+            <div ref={attachBatchToolbar} className="flex h-full min-w-0 items-center border-b border-border-selected bg-surface-row-selected px-4" />
+          </div>
+        </>
+      ) : tabList}
       list={
         <section
           id={PERMISSION_GRANTS_PANEL_ID}
@@ -344,7 +389,7 @@ export function PermissionGrantsScreen({
             </div>
           )}
           <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={ADMIN_PERMISSIONS_COPY} />
-          {batch ?? rows.map(row => row.content)}
+          {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}
         </section>
       }
       {...(renderDetail ? {} : { detailPanel: detail })}
