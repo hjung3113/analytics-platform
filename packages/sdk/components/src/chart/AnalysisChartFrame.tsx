@@ -50,6 +50,7 @@ import { boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels 
 import { frameReferenceLines, isFiniteReferenceMark, type ChartReferenceOptions } from './referenceMarks';
 import { frameStatusCsvLabel } from './linePointStatus';
 import { pointStatuses, chartPointKey, distinctStatuses, type ChartStatus } from './chartStatus';
+import { barHasArea } from './barSelectionPaint';
 import { groupedRowText, rowGroup, rowLabel, type ChartRowGroups } from './chartRowGroups';
 export type { ChartStatus } from './chartStatus';
 export type { ChartRowGroups } from './chartRowGroups';
@@ -914,10 +915,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     const selected = new Set(selectedPointKeys);
     return plotSeries.flatMap(series => series.points.flatMap(([x, value], index) => {
       const key = chartPointKey({ seriesId: series.id, x });
-      if (value === null || x === plotOther?.key || !selected.has(key) || paintsStatusMarker(series, horizontal, statuses.get(key))) return [];
+      if (value === null || x === plotOther?.key || !selected.has(key)) return [];
+      const isBar = horizontal || series.kind === 'bar';
+      const stackedBar = stacked && isBar;
+      if (isBar && !barHasArea(value)) return [];
+      if (!stackedBar && paintsStatusMarker(series, horizontal, statuses.get(key))) return [];
       return [{ key: selectedPointLabelKey(series.id, index), series, value }];
     }));
-  }, [zoomOnly, selectedPointKeys, plotSeries, plotOther?.key, horizontal, statuses]);
+  }, [zoomOnly, selectedPointKeys, plotSeries, plotOther?.key, horizontal, stacked, statuses]);
   // Read this render's formats so the option depends on the painted text.
   const selectedPointTextKey = selectedLabelPoints.length ? JSON.stringify(selectedLabelPoints.map(({ key, series, value }) => {
     const labelFormat = percent ? plotFormat : fmtOf(series);

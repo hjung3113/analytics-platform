@@ -15,7 +15,7 @@ type FrameOverrides = Partial<Extract<AnalysisChartFrameProps, { orientation: 'h
 
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
 
-type PlottedSeries = { id?: string; markArea?: unknown; data?: unknown[] };
+type PlottedSeries = { id?: string; type?: string; markArea?: unknown; data?: unknown[] };
 let plotProps: EChartProps | null = null;
 const plotOption = () => plotProps!.option as unknown as { dataZoom?: unknown[]; grid: { containLabel?: boolean; top: number; bottom: number; left: number }; series: PlottedSeries[]; yAxis: { axisLabel: { formatter?: (v: string) => string } } };
 
@@ -47,8 +47,12 @@ function mount(props: FrameOverrides = {}) {
   const view = render(frame(props));
   return { ...view, update: (extra: FrameOverrides) => view.rerender(frame({ ...props, ...extra, horizontal: { ...props.horizontal, ...extra.horizontal } })) };
 }
-const bars = (category: string) => plotOption().series.filter(s => !s.markArea).map(s => s.data![['R1', 'R2', 'R3'].indexOf(category)]);
-const highlighted = () => ['R1', 'R2', 'R3'].filter(c => bars(c).every(d => typeof d === 'object' && d !== null));
+const bars = (category: string) => plotOption().series.filter(s => s.type === 'bar' && (s.id === 'a' || s.id === 'b'))
+  .map(s => s.data![['R1', 'R2', 'R3'].indexOf(category)] as { itemStyle?: { borderColor?: string; borderWidth?: number } } | null);
+const highlighted = () => ['R1', 'R2', 'R3'].filter(c => {
+  const native = bars(c);
+  return native.length === 2 && native.every(d => d?.itemStyle?.borderWidth === 2 && !!d.itemStyle.borderColor);
+});
 
 let warnSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { plotProps = null; warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}); });
