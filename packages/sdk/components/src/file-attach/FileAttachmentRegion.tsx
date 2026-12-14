@@ -48,7 +48,7 @@ export function FileAttachmentRegion<T extends AttachmentFileRow>({
       </div>
       {uploadRows}
       {link.failures.map(failure => <div key={failure.file.id} className="flex flex-wrap items-center gap-2">
-        <p role="alert" className="t-caption text-text-danger-label">
+        <p role="alert" className="t-caption break-keep text-text-danger-label">
           {failure.file.name} · {tx(linkFailed)}{failure.kind === 'refused' ? ` ${tx(failure.reason)}` : ''}
         </p>
         {failure.kind === 'retryable' && (
