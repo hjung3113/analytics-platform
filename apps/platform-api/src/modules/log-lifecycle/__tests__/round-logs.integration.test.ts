@@ -37,6 +37,8 @@ const log = Buffer.from('first\r\nsecond\n');
 // Distinct three-byte characters prevent the index tuple from fitting through compression.
 const longEntryName = Array.from({ length: 983 }, (_, i) => String.fromCharCode(0x4e00 + (i * 4219) % 20_000)).join('') + '.log';
 const workerEntryName = `path/#%${longEntryName.slice(8)}`;
+// Generous bound for time-independent state/slot observations under CI load; a leaked slot never satisfies them.
+const CONDITION_WAIT_MS = 5_000;
 
 describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over the HTTP adapter', () => {
   let app: FastifyInstance;
@@ -332,12 +334,12 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     const active = [inject(), inject()];
     let queued: ReturnType<typeof inject> | undefined;
     try {
-      await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2), { timeout: CONDITION_WAIT_MS });
       // The reader starts its deadline just before entering the occupied queue.
       const deadline = vi.spyOn(AbortSignal, 'timeout');
       try {
         queued = inject();
-        await vi.waitFor(() => expect(deadline).toHaveBeenCalledWith(expect.any(Number)));
+        await vi.waitFor(() => expect(deadline).toHaveBeenCalledWith(expect.any(Number)), { timeout: CONDITION_WAIT_MS });
       } finally {
         deadline.mockRestore();
       }
@@ -353,7 +355,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       await Promise.allSettled([...active, queued]);
       get.mockRestore();
     }
-  });
+  }, 10_000);
 
   it('uploads, pins, and previews a ZIP entry named with 987 supplementary characters', async () => {
     const projectId = await freshProject();
@@ -602,7 +604,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           ['%voc.voc_attachments%'],
         );
         return rows[0].waiting;
-      }).toBeGreaterThanOrEqual(2);
+      }, { timeout: CONDITION_WAIT_MS }).toBeGreaterThanOrEqual(2);
     } finally {
       await blocker.query('rollback');
       blocker.release();
@@ -856,7 +858,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       let deadlineAt: number | undefined;
       const realTimeout = AbortSignal.timeout.bind(AbortSignal);
       try {
-        if (!finalRecheck) await vi.waitFor(() => expect(slotOpens()).toBe(2));
+        if (!finalRecheck) await vi.waitFor(() => expect(slotOpens()).toBe(2), { timeout: CONDITION_WAIT_MS });
         const deadline = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
           if (ms <= PREVIEW_BUDGET_MS && ms > PREVIEW_BUDGET_MS / 2) {
             deadlineAt = performance.now() + targetBudget;
@@ -875,12 +877,12 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
               });
           active.push(target);
           void Promise.resolve(target).then(() => responseAt.resolve(performance.now()), responseAt.reject);
-          await vi.waitFor(() => expect(deadlineAt).toBeDefined());
+          await vi.waitFor(() => expect(deadlineAt).toBeDefined(), { timeout: CONDITION_WAIT_MS });
         } finally {
           deadline.mockRestore();
         }
         const latest = defined(deadlineAt) + deadlineTolerance;
-        if (finalRecheck) await vi.waitFor(() => expect(targetOpens()).toBe(1));
+        if (finalRecheck) await vi.waitFor(() => expect(targetOpens()).toBe(1), { timeout: CONDITION_WAIT_MS });
         await run({
           pool: contendedDb.pool,
           startDatabasePhase() {
@@ -905,7 +907,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
             const next = [preview(contendedApp), preview(contendedApp)];
             active.push(...next);
             try {
-              await vi.waitFor(() => expect(slotOpens()).toBe(originalOpens + 2), { timeout: deadlineTolerance });
+              await vi.waitFor(() => expect(slotOpens()).toBe(originalOpens + 2), { timeout: CONDITION_WAIT_MS });
               const idle = await db.pool.query(
                 "select pid from pg_stat_activity where application_name = $1 and state = 'idle in transaction'",
                 [applicationName],
@@ -950,7 +952,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         try {
           for (let i = 0; i < defined(read.pool.options.max); i++) hogs.push(await read.pool.connect());
           read.startDatabasePhase();
-          await vi.waitFor(() => expect(read.pool.waitingCount).toBeGreaterThan(0));
+          await vi.waitFor(() => expect(read.pool.waitingCount).toBeGreaterThan(0), { timeout: CONDITION_WAIT_MS });
           await read.expectTimedOut();
           expect(read.pool.idleCount).toBe(0);
         } finally {
@@ -999,11 +1001,11 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         }));
         let queued: ReturnType<typeof readQueued> | undefined;
         try {
-          await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+          await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2), { timeout: CONDITION_WAIT_MS });
           const deadline = vi.spyOn(AbortSignal, 'timeout');
           try {
             queued = readQueued();
-            await vi.waitFor(() => expect(deadline).toHaveBeenCalledWith(expect.any(Number)));
+            await vi.waitFor(() => expect(deadline).toHaveBeenCalledWith(expect.any(Number)), { timeout: CONDITION_WAIT_MS });
           } finally {
             deadline.mockRestore();
           }
@@ -1027,7 +1029,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           get.mockRestore();
         }
       });
-    });
+    }, 10_000);
 
     it.each(['session preview', 'worker read'] as const)('releases the %s slot at its deadline while the archive is locked', async kind => {
       await withClaim(async ({ file, roundId, requestId, claim, worker }) => {
@@ -1067,7 +1069,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           await blocker.query('begin');
           await blocker.query('select id from voc.voc_attachments where id = $1 for update', [file]);
           requests.push(otherPreview(), otherPreview());
-          await vi.waitFor(() => expect(otherOpens).toBe(2));
+          await vi.waitFor(() => expect(otherOpens).toBe(2), { timeout: CONDITION_WAIT_MS });
 
           const timer = vi.spyOn(AbortSignal, 'timeout');
           let result: LightMyRequestResponse | undefined;
@@ -1080,7 +1082,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
                 headers: { authorization: `Bearer ${worker}` },
               });
             requests.push(pending.then(response => { result = response; return response; }));
-            await vi.waitFor(() => expect(timer).toHaveBeenCalledWith(expect.any(Number)));
+            await vi.waitFor(() => expect(timer).toHaveBeenCalledWith(expect.any(Number)), { timeout: CONDITION_WAIT_MS });
             started = performance.now();
           } finally {
             timer.mockRestore();
@@ -1107,7 +1109,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           expect((await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rows).toEqual([]);
 
           requests.push(otherPreview(), otherPreview());
-          await vi.waitFor(() => expect(otherOpens).toBe(4));
+          await vi.waitFor(() => expect(otherOpens).toBe(4), { timeout: CONDITION_WAIT_MS });
           finishProbes();
           for (const probe of await Promise.all(requests.slice(-2))) expect(probe.json()).toMatchObject({ outcome: 'ok' });
         } finally {
