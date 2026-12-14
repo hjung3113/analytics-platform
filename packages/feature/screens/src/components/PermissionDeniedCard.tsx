@@ -28,7 +28,7 @@ export function PermissionDeniedCard({
   const catalog = useQuery({ ...managedSystemsCatalogQuery(), enabled: false }).data;
   const system = catalog?.items.find((item) => item.id === managedSystemId)?.name;
   const missing = capability === undefined ? undefined : {
-    permission: getCapabilityDisplayLabel(capability), ...(system ? { system } : {}),
+    permission: getCapabilityDisplayLabel(capability, [], lang), ...(system ? { system } : {}),
   };
   const card = layout === 'card';
   const body = card ? description ?? reason : description;

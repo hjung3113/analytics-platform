@@ -4,7 +4,7 @@ import type { DatabaseError } from 'pg';
 import {
   type ArchivePermissionGroup, type CreatePermissionGroup, type ListPermissionGroupsQuery,
   type PermissionGroupItem, type SharePermissionGroup, type UpdatePermissionGroup,
-  permissionGroupItemSchema,
+  canIncludeInPersonalPermissionGroup, permissionGroupItemSchema,
 } from '@ap/feature-shared';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
@@ -78,7 +78,7 @@ export function createGroupService(deps: { db: Db; checkService: CheckService; a
     const seen = new Set<string>();
     capabilities.forEach((capability, index) => {
       if (!registry.has(capability) || seen.has(capability) ||
-        (kind === 'personal' && (capability === 'workspace.admin' || registry.meta(capability).sensitive))) {
+        (kind === 'personal' && !canIncludeInPersonalPermissionGroup({ id: capability, sensitive: registry.meta(capability).sensitive }))) {
         throw new HttpError('validation.failed', 'invalid permission group capability', { fields: [{ path: ['capabilities', index], code: 'custom' }] });
       }
       seen.add(capability);

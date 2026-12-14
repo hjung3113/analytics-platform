@@ -19,7 +19,8 @@ import {
   type PermissionScopeCatalogCandidate,
   usePermissionScopeCandidates,
 } from '../lib/api/permission-scope-candidates';
-import { PERMISSION_SCOPE_COPY as COPY, type PermissionScopeTargetKind } from '../lib/copy/permission-scope';
+import { GRANT_SCOPE_TEXT, PERMISSION_SCOPE_COPY as COPY, type PermissionScopeTargetKind } from '../lib/copy/permission-scope';
+import { useHostLang } from '../lib/host/host-seam';
 
 export interface PermissionScopeTargetDraft {
   kind: PermissionScopeTargetKind;
@@ -67,12 +68,15 @@ export type ScopeCandidatesState =
   | { kind: 'loading' | 'error'; notice: string }
   | { kind: 'ready'; sites: readonly PermissionScopeCatalogCandidate[] };
 
-export function evaluateScopeCandidates(candidates: ScopeCandidatesRead): ScopeCandidatesState {
+export function evaluateScopeCandidates(
+  candidates: ScopeCandidatesRead,
+  copy: { loading: string; loadError: string } = COPY,
+): ScopeCandidatesState {
   if (candidates.isPending || (candidates.isFetching && !candidates.data)) {
-    return { kind: 'loading', notice: COPY.loading };
+    return { kind: 'loading', notice: copy.loading };
   }
   if (candidates.isError || !candidates.data) {
-    return { kind: 'error', notice: COPY.loadError };
+    return { kind: 'error', notice: copy.loadError };
   }
   return { kind: 'ready', sites: candidates.data };
 }
@@ -83,27 +87,35 @@ export function evaluateScopeTarget(
   candidates: ScopeCandidatesRead,
   draft: PermissionScopeTargetDraft,
   mode: 'request' | 'grant',
-  { showSite = true }: { showSite?: boolean } = {},
+  {
+    showSite = true,
+    copy = COPY,
+  }: {
+    showSite?: boolean;
+    copy?: { loading: string; loadError: string; noSites: string; noRooms: string; siteMissing: string; roomMissing: string };
+  } = {},
 ): ScopeTargetState {
-  const readState = evaluateScopeCandidates(candidates);
+  const readState = evaluateScopeCandidates(candidates, copy);
   if (readState.kind !== 'ready') return readState;
   const sites = scopeSitesFor(readState.sites, draft.kind, mode);
-  if (showSite && sites.length === 0) return { kind: 'no-sites', notice: COPY.noSites };
-  if (!(showSite ? sites.some((c) => c.site === draft.site) : draft.site !== '')) return { kind: 'missing-site', notice: COPY.siteMissing };
+  if (showSite && sites.length === 0) return { kind: 'no-sites', notice: copy.noSites };
+  if (!(showSite ? sites.some((c) => c.site === draft.site) : draft.site !== '')) return { kind: 'missing-site', notice: copy.siteMissing };
   if (draft.kind !== 'site_room') return { kind: 'ready' };
   const rooms = scopeRoomsFor(readState.sites, draft.site, mode);
-  if (rooms.length === 0) return { kind: 'no-rooms', notice: COPY.noRooms };
-  return rooms.includes(draft.room) ? { kind: 'ready' } : { kind: 'missing-room', notice: COPY.roomMissing };
+  if (rooms.length === 0) return { kind: 'no-rooms', notice: copy.noRooms };
+  return rooms.includes(draft.room) ? { kind: 'ready' } : { kind: 'missing-room', notice: copy.roomMissing };
 }
 
 export function PermissionScopeCandidatesStatus({
   id,
   candidates,
+  copy = COPY,
 }: {
   id: string;
   candidates: ScopeCandidatesRead & { refetch: () => unknown };
+  copy?: { loading: string; loadError: string; retry: string };
 }): React.ReactElement | null {
-  const readState = evaluateScopeCandidates(candidates);
+  const readState = evaluateScopeCandidates(candidates, copy);
   if (readState.kind === 'loading') {
     return (
       <output id={id} className="flex flex-col gap-2">
@@ -117,7 +129,7 @@ export function PermissionScopeCandidatesStatus({
       <div className="flex items-center gap-2 text-sm text-text-danger-label">
         <p id={id} role="alert">{readState.notice}</p>
         <Button type="button" size="sm" variant="ghost" onClick={() => void candidates.refetch()}>
-          {COPY.retry}
+          {copy.retry}
         </Button>
       </div>
     );
@@ -149,13 +161,15 @@ export function PermissionScopeTargetFields({
   siteRef?: React.Ref<HTMLButtonElement>;
   roomRef?: React.Ref<HTMLButtonElement>;
 }): React.ReactElement {
+  const lang = useHostLang();
+  const copy = GRANT_SCOPE_TEXT[lang];
   const candidates = usePermissionScopeCandidates(true);
 
   const statusId = `${idPrefix}-status`;
-  const readState = evaluateScopeCandidates(candidates);
+  const readState = evaluateScopeCandidates(candidates, copy);
 
   if (readState.kind !== 'ready') {
-    return <PermissionScopeCandidatesStatus id={statusId} candidates={candidates} />;
+    return <PermissionScopeCandidatesStatus id={statusId} candidates={candidates} copy={copy} />;
   }
 
   const sites = scopeSitesFor(readState.sites, draft.kind, mode);
@@ -167,10 +181,10 @@ export function PermissionScopeTargetFields({
   return (
     <>
       {/* No choice left: the notice alone, without a label, picker or "select" prompt (#2409). */}
-      {showSite && sites.length === 0 && <p id={statusId} className="text-sm text-text-muted">{COPY.noSites}</p>}
+      {showSite && sites.length === 0 && <p id={statusId} className="text-sm text-text-muted">{copy.noSites}</p>}
       {showSite && sites.length > 0 && (
         <div className="flex flex-col gap-2">
-          <FieldLabel htmlFor={siteId} required requiredMark="text">{COPY.site}</FieldLabel>
+          <FieldLabel htmlFor={siteId} required requiredMark="text" requiredText={copy.requiredText}>{copy.site}</FieldLabel>
           <Select
             value={draft.site}
             onValueChange={(site) => onChange({ ...draft, site, room: '' })}
@@ -179,12 +193,12 @@ export function PermissionScopeTargetFields({
             <SelectTrigger
               ref={siteRef}
               id={siteId}
-              aria-label={COPY.site}
+              aria-label={copy.site}
               aria-required="true"
               aria-invalid={siteError !== null}
               aria-describedby={siteError !== null ? `${siteId}-error` : undefined}
             >
-              <SelectValue placeholder={COPY.sitePlaceholder} />
+              <SelectValue placeholder={copy.sitePlaceholder} />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -204,11 +218,11 @@ export function PermissionScopeTargetFields({
         </div>
       )}
       {draft.kind === 'site_room' && !(showSite && sites.length === 0) && noRooms && (
-        <p id={statusId} className="text-sm text-text-muted">{COPY.noRooms}</p>
+        <p id={statusId} className="text-sm text-text-muted">{copy.noRooms}</p>
       )}
       {draft.kind === 'site_room' && !(showSite && sites.length === 0) && !noRooms && (
         <div className="flex flex-col gap-2">
-          <FieldLabel htmlFor={roomId} required requiredMark="text">{COPY.room}</FieldLabel>
+          <FieldLabel htmlFor={roomId} required requiredMark="text" requiredText={copy.requiredText}>{copy.room}</FieldLabel>
           <Select
             value={draft.room}
             onValueChange={(room) => onChange({ ...draft, room })}
@@ -217,12 +231,12 @@ export function PermissionScopeTargetFields({
             <SelectTrigger
               ref={roomRef}
               id={roomId}
-              aria-label={COPY.room}
+              aria-label={copy.room}
               aria-required="true"
               aria-invalid={roomError !== null}
               aria-describedby={roomError !== null ? `${roomId}-error` : undefined}
             >
-              <SelectValue placeholder={COPY.roomPlaceholder} />
+              <SelectValue placeholder={copy.roomPlaceholder} />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>

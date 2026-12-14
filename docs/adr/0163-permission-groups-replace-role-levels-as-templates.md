@@ -26,7 +26,7 @@
 ### 3. 개인 그룹은 신청 템플릿까지다
 
 - 누구나 그룹을 만들고 공유하고 «이 그룹으로 신청»할 수 있다. **부여는 운영자(`workspace.admin`)만** 한다.
-- 개인 그룹에는 민감 capability와 `workspace.admin`을 넣을 수 없다(`validation.failed`). 신청은 운영자의 승인을 거친다.
+- 개인 그룹에는 일반 기능 권한 중 민감하지 않고 서비스 토큰에 전용되지 않은 항목을 담는다. 가능한 항목과 검증 오류는 [권한 그룹 API](../architecture/platform-api/api/permissions.md#permission-groups-adr-0163-2408)에서 정의한다. 신청은 운영자의 승인을 거친다.
 
 ### 4. 부서 규칙은 자동 부여다
 

@@ -461,7 +461,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         const headerRect = header.getBoundingClientRect();
         const targetRect = event.target.getBoundingClientRect();
         const left = headerRect.left + header.clientLeft;
-        const right = left + header.clientWidth;
+        const actions = header.lastElementChild;
+        const right = actions && !actions.contains(event.target)
+          ? actions.getBoundingClientRect().left
+          : left + header.clientWidth;
         // scrollLeft is whole pixels; round away from the edge so a fractional rect lands fully inside.
         if (targetRect.left < left) header.scrollLeft += Math.floor(targetRect.left - left);
         else if (targetRect.right > right) header.scrollLeft += Math.ceil(targetRect.right - right);
@@ -499,7 +502,8 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
             </button> : <div ref={descriptionText} tabIndex={0} className="min-w-0 flex-1 basis-0 truncate text-xs text-text-muted" title={typeof descriptionResolved === 'string' ? descriptionResolved : undefined}>{descriptionResolved}</div>}
           </TooltipTrigger><TooltipContent portal className="max-w-72 wrap-anywhere">{descriptionResolved}</TooltipContent></Tooltip></TooltipProvider>}
         </div>
-        <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
+        {/* Keep the action group in the scrollport when a docked drawer leaves less room than the header needs. */}
+        <div className="sticky right-4 z-10 flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap bg-surface-canvas">
           {!gate && <HeaderTrustYieldContext.Provider value={headerYield.stages ?? []}>{dataTrustSummary}</HeaderTrustYieldContext.Provider>}
           {!gate && (headerActions || boardEntry || analysisActions || objectGroups.length > 0) && <HeaderOverflow actions={<>{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
           {!gate && primaryAction}

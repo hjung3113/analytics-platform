@@ -10,6 +10,16 @@ it('personal editor hides sensitive and administrator capabilities and explains 
   fireEvent.change(screen.getByLabelText('이름'), { target: { value: '업무 권한' } });
 });
 
+it.each([
+  { kind: 'personal', offered: false },
+  { kind: 'operator', offered: true },
+] as const)('offers Site and process access in the $kind group picker only when supported', ({ kind, offered }) => {
+  render(<GroupEditorFields kind={kind} draft={{ name: '', description: '', capabilities: [] }} onChange={vi.fn()} declared={[]} />);
+  const option = screen.queryByRole('checkbox', { name: /Site·공정 조회/ });
+  if (offered) expect(option).toBeVisible();
+  else expect(option).not.toBeInTheDocument();
+});
+
 it('catalog excludes held and unrequestable capabilities and preserves the missing explanation', () => {
   expect(pickGroupCapabilities(['voc.read', 'workspace.admin', 'task.manage'], new Set(['voc.read', 'task.manage']), new Set(['voc.read'])))
     .toEqual({ selected: ['task.manage'], missing: [{ capability: 'voc.read', reason: '이미 가짐' }, { capability: 'workspace.admin', reason: '신청할 수 없음' }] });

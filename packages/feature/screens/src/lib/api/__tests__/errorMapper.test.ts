@@ -223,3 +223,36 @@ it('maps authorized permission request revision conflicts while preserving gener
     }).message,
   ).toBe('다른 사용자가 먼저 변경했습니다. 최신 내용을 불러올까요?');
 });
+
+describe('errorMapper — English localization', () => {
+  const HANGUL = /[\uAC00-\uD7A3\u3131-\u318E]/;
+
+  it('maps every ERROR_CODES code in English without Hangul', () => {
+    for (const code of ERROR_CODES) {
+      if (RETIRED_OR_SERVER_ONLY_CODES.has(code)) continue;
+      const mapped = errorMapper({ code, message: '' }, { lang: 'en' });
+      expect(mapped.message, `code ${code}`).toBeTruthy();
+      expect(HANGUL.test(mapped.message), `code ${code}: ${mapped.message}`).toBe(false);
+    }
+  });
+
+  it('maps rate limits, stale write retry action, and unknown errors in English without Hangul', () => {
+    const rate = errorMapper(
+      { code: 'rate_limited.actor', message: '', detail: { retry_after_seconds: 75 } },
+      { lang: 'en' },
+    );
+    expect(rate.message).toContain('2 minutes');
+    expect(HANGUL.test(rate.message)).toBe(false);
+
+    const stale = errorMapper(
+      { code: 'conflict.stale_write', message: '', detail: { current_revision: 2 } },
+      { lang: 'en', onRetry: () => {} },
+    );
+    expect(HANGUL.test(stale.message)).toBe(false);
+    expect(stale.action?.label).toBeTruthy();
+    expect(HANGUL.test(stale.action?.label ?? '')).toBe(false);
+
+    const unknown = mapUnknownError(new Error('boom'), { lang: 'en' });
+    expect(HANGUL.test(unknown.message)).toBe(false);
+  });
+});

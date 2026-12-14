@@ -45,6 +45,8 @@ export type GroupedSelectionOptionMessages = {
   presetNothing: string;
   /** Accessible name of a compact row's ⓘ description tip. */
   description: (label: string) => string;
+  /** Localized text for `requiredMark="text"` on a lone field heading. */
+  requiredText?: string;
 };
 /**
  * ko/en copy. The piece takes copy as a prop instead of calling `useI18n` so that it stays in `@ap/ui`: feature packages
@@ -54,11 +56,11 @@ export const GROUPED_SELECTION_MESSAGES: Readonly<Record<'ko' | 'en', GroupedSel
   ko: { search: '검색…', clearSearch: '검색 지우기', clear: '모두 해제', all: '모두 선택', none: '선택 없음', empty: '검색 결과 없음',
     selectedCount: count => `선택 ${count}개`, selectedItem: label => `선택: ${label}`,
     hiddenItems: count => `선택할 수 없는 항목 ${count}개`, removeSelection: label => `${label} 선택 해제`, moreSelected: count => `+${count}`,
-    fewerSelected: '접기', presetAdds: count => `+${count}개`, presetNothing: '추가할 항목 없음', description: label => `${label} 설명` },
+    fewerSelected: '접기', presetAdds: count => `+${count}개`, presetNothing: '추가할 항목 없음', description: label => `${label} 설명`, requiredText: '· 필수' },
   en: { search: 'Search…', clearSearch: 'Clear search', clear: 'Clear all', all: 'Select all', none: 'No selection', empty: 'No results',
     selectedCount: count => `${count} selected`, selectedItem: label => `Selected: ${label}`,
     hiddenItems: count => `${count} unavailable items`, removeSelection: label => `Deselect ${label}`, moreSelected: count => `+${count}`,
-    fewerSelected: 'Show less', presetAdds: count => `+${count}`, presetNothing: 'Nothing to add', description: label => `About ${label}` },
+    fewerSelected: 'Show less', presetAdds: count => `+${count}`, presetNothing: 'Nothing to add', description: label => `About ${label}`, requiredText: '· Required' },
 };
 /** Chips shown before the rest fold into «+N» (`selectionSummary: 'chips'`). */
 const COLLAPSED_CHIPS = 6;
@@ -165,7 +167,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     </>;
   } else if (fieldHeader) {
     header = <div className="space-y-2">
-      {loneGroup ? <h3 id={`${prefix}-group-${loneGroup.id}`} className="border-b border-border-subtle pb-1 text-sm font-semibold">{loneGroup.label}{props.required ? <RequiredMark mark="text" /> : null}</h3> : null}
+      {loneGroup ? <h3 id={`${prefix}-group-${loneGroup.id}`} className="border-b border-border-subtle pb-1 text-sm font-semibold">{loneGroup.label}{props.required ? <RequiredMark mark="text" text={copy.requiredText ?? '· 필수'} /> : null}</h3> : null}
       {searchField}
     </div>;
   } else {

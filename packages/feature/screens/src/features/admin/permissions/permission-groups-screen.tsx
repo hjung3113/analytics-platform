@@ -6,16 +6,16 @@ import { PERMISSION_BATCH_MAX_ITEMS, createPermissionGroupSchema, updatePermissi
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
-import { useHostSeam } from '../../../lib/host/host-seam';
+import { useHostLang, useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { isApiPathId } from '../../../lib/api/path';
 import { fetchPermissionGroup, permissionGroupsKey, usePermissionGroups, usePermissionGroupWrite, createPermissionGroup, updatePermissionGroup, archivePermissionGroup } from '../../../lib/api/permission-groups';
-import { PERMISSION_REQUESTS_PAGE_COPY as PERMISSION_REQUEST_COPY } from '../../../lib/copy/permission-requests';
+import { PERMISSION_REQUESTS_PAGE_TEXT } from '../../../lib/copy/permission-requests';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError } from '../../../lib/api/types';
-import { PERMISSION_GROUP_COPY as COPY } from '../../../lib/copy/permission-groups';
+import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { GroupEditorFields, draftOf } from './permission-group-parts';
@@ -28,7 +28,8 @@ export function isPermissionGroupsSearchValueValid(key: string, value: string) {
   return key === 'selected' ? isApiPathId(value) : key === 'tab' ? ['all', 'operator', 'personal'].includes(value) : true;
 }
 export function PermissionGroupsScreen({ renderDetail }: { renderDetail?: (parts: ClosableDetailParts) => ReactNode }) {
-  const { hostOwnsTitle } = useHostSeam();
+  const { hostOwnsTitle, lang = 'ko' } = useHostSeam();
+  const COPY = PERMISSION_GROUP_TEXT[lang];
   const { search, write } = useHostSearchWriter('/admin/permissions/groups', validateSearch);
   const list = usePermissionGroups({ scope: 'all' });
   const [creating, setCreating] = useState(false);
@@ -51,16 +52,22 @@ export function PermissionGroupsScreen({ renderDetail }: { renderDetail?: (parts
 }
 
 function SelectedGroupDrawer({ id, placeholder, onClose, renderDetail }: { id: string; placeholder?: PermissionGroupItem; onClose: () => void; renderDetail?: (parts: ClosableDetailParts) => ReactNode }) {
+  const lang = useHostLang();
+  const COPY = PERMISSION_GROUP_TEXT[lang];
+  const requestCopy = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const [stale, setStale] = useState(false);
   const detail = useQuery({ queryKey: [...permissionGroupsKey, 'detail', id], queryFn: ({ signal }) => fetchPermissionGroup(id, signal), retry: false, staleTime: 0, ...(placeholder ? { placeholderData: placeholder } : {}) });
   if (!detail.isFetchedAfterMount || detail.isFetching || detail.isError || !detail.data) {
-    const body = <div>{stale ? <p role="alert">{PERMISSION_REQUEST_COPY.staleWrite}</p> : null}<p role={detail.isError ? 'alert' : 'status'}>{detail.isError ? COPY.error : COPY.loading}</p>{detail.isError ? <Button onClick={() => void detail.refetch()}>{COPY.retry}</Button> : null}</div>;
+    const body = <div>{stale ? <p role="alert">{requestCopy.staleWrite}</p> : null}<p role={detail.isError ? 'alert' : 'status'}>{detail.isError ? COPY.error : COPY.loading}</p>{detail.isError ? <Button onClick={() => void detail.refetch()}>{COPY.retry}</Button> : null}</div>;
     return renderDetail ? renderDetail({ title: COPY.title, body, requestClose: onClose }) : body;
   }
   return <GroupDrawer key={detail.data.updated_at} group={detail.data} onClose={onClose} stale={stale} onStale={() => { setStale(true); void detail.refetch(); }} {...(renderDetail ? { renderDetail } : {})} />;
 }
 
 function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: PermissionGroupItem | null; onClose: () => void; renderDetail?: (parts: ClosableDetailParts) => ReactNode; stale?: boolean; onStale?: () => void }) {
+  const lang = useHostLang();
+  const COPY = PERMISSION_GROUP_TEXT[lang];
+  const requestCopy = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const [editing, setEditing] = useState(group === null);
   const [draft, setDraft] = useState(() => draftOf(group));
   const declared = useDeclaredCapabilities();
@@ -71,7 +78,7 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
     return createPermissionGroup(createPermissionGroupSchema.parse({ ...draft, kind: 'operator' }), key);
   });
   const body = <div className="flex flex-col gap-5 break-keep">
-    {stale ? <p role="alert">{PERMISSION_REQUEST_COPY.staleWrite}</p> : null}
+    {stale ? <p role="alert">{requestCopy.staleWrite}</p> : null}
     {editing ? <GroupEditorFields kind={group?.kind ?? 'operator'} draft={draft} onChange={setDraft} declared={declared} disabled={mutation.isPending} /> : group ? <>
       <section className="flex flex-col gap-2">
         <PanelSectionTitle>{COPY.kind[group.kind]}</PanelSectionTitle>
@@ -82,9 +89,9 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
           <FieldRow label={COPY.updated} inset="none"><FeatureTimestamp at={group.updated_at} notation="summary" /></FieldRow>
         </FieldList>
       </section>
-      <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.count(group.capabilities.length)}</PanelSectionTitle><ul className="flex flex-col gap-1.5 text-sm">{group.capabilities.map(capability => <li key={capability} className="flex flex-wrap items-baseline gap-2">{getCapabilityDisplayLabel(capability, declared)} <span className="font-mono text-xs text-text-muted">{capability}</span></li>)}</ul></section><p className="text-xs text-text-secondary">{COPY.nonRetroactive}</p>
+      <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.count(group.capabilities.length)}</PanelSectionTitle><ul className="flex flex-col gap-1.5 text-sm">{group.capabilities.map(capability => <li key={capability} className="flex flex-wrap items-baseline gap-2">{getCapabilityDisplayLabel(capability, declared, lang)} <span className="font-mono text-xs text-text-muted">{capability}</span></li>)}</ul></section><p className="text-xs text-text-secondary">{COPY.nonRetroactive}</p>
     </> : null}
-    {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error).message}</p> : null}
+    {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error, { lang }).message}</p> : null}
   </div>;
   const footer = <div className="flex justify-end gap-2">
     <Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>{editing ? COPY.cancel : COPY.close}</Button>

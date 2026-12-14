@@ -1,6 +1,6 @@
 import { CAPABILITIES, CAPABILITY_META, TOKEN_ONLY_SCOPES, isCapability, isDeclaredCapabilityId, type Capability, type CapabilityName, type DeclaredCapabilityItem, type TokenOnlyScope } from '@ap/feature-shared';
 import type { GroupedSelectionGroup, GroupedSelectionItem } from '@ap/ui';
-import { CAPABILITY_LABELS, getCapabilityDisplayLabel } from './capabilities';
+import { getCapabilityDisplayLabel } from './capabilities';
 
 /** Categories in screen order (advisor decision #1842). A capability names one of these; there is no default category. */
 export const PERMISSION_CATEGORIES = ['공통', 'VOC·Finding·Task', '개선 아이템', '설문', '로그 지식 허브', '로그 개발·검증', '로그 탐색', '설비 시각화'] as const;
@@ -56,22 +56,98 @@ export const PERMISSION_DECLARATIONS: Record<Capability | TokenOnlyScope, { cate
   'validation.worker': { category: '로그 개발·검증', description: '서비스 토큰으로 검증 실행 요청을 점유하고 진행·결과를 보고합니다.' },
 };
 
-export function permissionSelectionItem(id: Capability | TokenOnlyScope): GroupedSelectionItem {
+const SELECTION_DESCRIPTIONS_EN: Record<Capability | TokenOnlyScope, string> = {
+  'workspace.read': 'Read accessible platform data.',
+  'workspace.admin': 'Manage platform settings and permissions.',
+  'scope.read': 'Read data for the Sites and processes you have access to.',
+  'saved_view.approve': 'Approve official saved views in the assigned space.',
+  'voc.triage': 'Triage and manage VOC in the system.',
+  'voc.read': 'Read VOC and internal handling details in the system.',
+  'voc.read_public': 'Read public VOC content and attachments.',
+  'voc.create': 'Create VOC in systems with restricted submission.',
+  'finding.read': 'Read Findings and their linked evidence.',
+  'finding.manage': 'Write and manage Findings.',
+  'task_request.self_approve': 'Approve your own Task requests.',
+  'survey.read': 'Read surveys in the system.',
+  'survey.manage': 'Create and manage surveys in the system.',
+  'survey.read_personal_responses': 'Read individual survey responses.',
+  'survey.export': 'Export survey response data.',
+  'knowledge.catalog.manage': 'Manage reference data for the log knowledge catalog.',
+  'knowledge.catalog.import': 'Import reference data into the log knowledge catalog.',
+  'knowledge.item.publish': 'Publish log knowledge items.',
+  'knowledge.spec.publish': 'Publish model specification revisions.',
+  'improvement.manage': 'Create and edit improvement items.',
+  'lifecycle.project.manage': 'Create and manage log development projects.',
+  'lifecycle.round.manage': 'Create and manage log validation rounds.',
+  'lifecycle.issue.contribute': 'Create manual items and write comments.',
+  'lifecycle.issue.link': 'Link manual items to round results and evidence.',
+  'lifecycle.issue.triage': 'Manage the status and assignees of manual items.',
+  'lifecycle.item.decide': 'Record confirmation, rejection, or closure without confirmation for log validation items.',
+  'lifecycle.followup.request': 'Request or cancel applying or remerging review batches.',
+  'lifecycle.gate.decide': 'Approve or reject log development gates.',
+  'knowledge.draft.create': 'Draft new knowledge items or revisions.',
+  'explorer.source.read': 'Read raw logs under the source owner’s access rules.',
+  'explorer.export': 'Export raw logs to CSV or JSONL.',
+  'explorer.investigate': 'Investigate raw logs and manage investigation details.',
+  'explorer.handoff': 'Hand off log evidence to a round or a knowledge draft.',
+  'validation.catalog.report': 'Report validator rule catalog status with a service token.',
+  'dataset.manage': 'Manage log test datasets, revisions, and candidates.',
+  'dataset.baseline.approve': 'Approve log test dataset baselines.',
+  'dataset.suite.run': 'Run regression checks on log test datasets.',
+  'knowledge.access.manage': 'Manage access rules for models, software versions, and items.',
+  'eqv.view': 'View equipment visualization layouts, revisions, and templates.',
+  'eqv.layout.edit': 'Edit equipment visualization layouts.',
+  'eqv.layout.publish': 'Approve and publish equipment visualization layouts.',
+  'eqv.rules.edit': 'Edit equipment scope aliases and Type Dictionaries.',
+  'eqv.dictionary.global_edit': 'Edit global dictionaries and rules.',
+  'eqv.mapping.publish': 'Publish equipment mappings and apply them to bindings.',
+  'eqv.window.import': 'Import, replace, or dispose of sample windows and register equipment.',
+  'validation.worker': 'Claim validation runs and report progress and results with a service token.',
+};
+
+const selectionLabels = {
+  ko: { worker: '검증 작업자', sensitive: '민감', declared: '배포 선언 권한' },
+  en: { worker: 'Validation worker', sensitive: 'Sensitive', declared: 'Deployment-declared permissions' },
+};
+
+const categoryLabelsEn: Record<PermissionCategory, string> = {
+  '공통': 'Common',
+  'VOC·Finding·Task': 'VOC, Finding, and Task',
+  '개선 아이템': 'Improvement items',
+  '설문': 'Surveys',
+  '로그 지식 허브': 'Log knowledge hub',
+  '로그 개발·검증': 'Log development and validation',
+  '로그 탐색': 'Log exploration',
+  '설비 시각화': 'Equipment visualization',
+};
+
+export function permissionSelectionItem(id: Capability | TokenOnlyScope, lang: keyof typeof selectionLabels = 'ko'): GroupedSelectionItem {
   const declaration = PERMISSION_DECLARATIONS[id];
-  return { id, label: isCapability(id) ? CAPABILITY_LABELS[id] : '검증 작업자', description: declaration.description,
-    ...(isCapability(id) && CAPABILITY_META[id].sensitive ? { badge: { label: '민감', tone: 'warning' as const } } : {}) };
+  return {
+    id,
+    label: isCapability(id) ? getCapabilityDisplayLabel(id, [], lang) : selectionLabels[lang].worker,
+    description: lang === 'en' ? SELECTION_DESCRIPTIONS_EN[id] : declaration.description,
+    ...(isCapability(id) && CAPABILITY_META[id].sensitive ? { badge: { label: selectionLabels[lang].sensitive, tone: 'warning' as const } } : {}),
+  };
 }
 /** ADR-0157: the deployment bundle's declared capabilities form one group after the platform categories. */
-export const DECLARED_PERMISSION_CATEGORY = '배포 선언 권한';
+export const DECLARED_PERMISSION_CATEGORY = selectionLabels.ko.declared;
 
 /** A declared capability row: display name with its id; marked 민감 unless the server read says otherwise (closed). */
-export function declaredSelectionItem(id: string, declared: readonly DeclaredCapabilityItem[]): GroupedSelectionItem {
+export function declaredSelectionItem(
+  id: string,
+  declared: readonly DeclaredCapabilityItem[],
+  lang: keyof typeof selectionLabels = 'ko',
+): GroupedSelectionItem {
   const item = declared.find(entry => entry.id === id);
-  return { id, label: getCapabilityDisplayLabel(id, declared), description: id,
-    ...(item?.sensitive === false ? {} : { badge: { label: '민감', tone: 'warning' as const } }) };
+  return { id, label: getCapabilityDisplayLabel(id, declared, lang), description: id,
+    ...(item?.sensitive === false ? {} : { badge: { label: selectionLabels[lang].sensitive, tone: 'warning' as const } }) };
 }
 
-export function groupPermissionItems(items: readonly (GroupedSelectionItem & { capability: CapabilityName | TokenOnlyScope })[]): GroupedSelectionGroup[] {
+export function groupPermissionItems(
+  items: readonly (GroupedSelectionItem & { capability: CapabilityName | TokenOnlyScope })[],
+  lang: keyof typeof selectionLabels = 'ko',
+): GroupedSelectionGroup[] {
   const groups = new Map<PermissionCategory, GroupedSelectionItem[]>();
   const declaredItems: GroupedSelectionItem[] = [];
   for (const item of items) {
@@ -85,9 +161,9 @@ export function groupPermissionItems(items: readonly (GroupedSelectionItem & { c
   return [
     ...PERMISSION_CATEGORIES.flatMap(category => {
       const members = groups.get(category);
-      return members ? [{ id: category, label: category, items: members }] : [];
+      return members ? [{ id: category, label: lang === 'en' ? categoryLabelsEn[category] : category, items: members }] : [];
     }),
-    ...(declaredItems.length > 0 ? [{ id: DECLARED_PERMISSION_CATEGORY, label: DECLARED_PERMISSION_CATEGORY, items: declaredItems }] : []),
+    ...(declaredItems.length > 0 ? [{ id: DECLARED_PERMISSION_CATEGORY, label: selectionLabels[lang].declared, items: declaredItems }] : []),
   ];
 }
 export function tokenSelectionGroups(service: boolean): GroupedSelectionGroup[] {

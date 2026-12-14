@@ -104,6 +104,11 @@ afterEach(() => {
 });
 
 describe('새 권한 요청 — Site·공정', () => {
+  it('announces Site and process requests alongside feature permissions', () => {
+    mount();
+    expect(screen.getByText(/기능 권한과 Site·공정 범위를 요청할 수 있습니다/)).toBeVisible();
+  });
+
   it('defaults to 기능 (today\'s form) and offers 기능 / Site 전체 / Site·공정', async () => {
     const { user } = mount();
     expect(screen.getByRole('combobox', { name: '요청 대상' })).toHaveTextContent('기능');

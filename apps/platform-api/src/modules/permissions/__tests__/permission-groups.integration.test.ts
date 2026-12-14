@@ -104,6 +104,17 @@ describe.skipIf(!runIntegration)('Permission groups (#2408)', () => {
     expect(r.statusCode).toBe(422);
     expect(r.json().detail.fields).toContainEqual({ path: ['capabilities', 1], code: 'custom' });
   });
+  it.each(['create', 'update'] as const)('rejects Site and process access on personal group %s', async (action) => {
+    const group = action === 'update' ? await create('personal') : null;
+    const capabilities = ['voc.read', 'scope.read'];
+    const response = group
+      ? await call('PATCH', `/permission-groups/${group.id}`, owner, { expected_updated_at: group.updated_at, capabilities })
+      : await call('POST', '/permission-groups', owner, { kind: 'personal', name: randomUUID(), capabilities });
+    if (response.statusCode === 201) groupIds.push(permissionGroupItemSchema.parse(response.json()).id);
+    expect(response.statusCode).toBe(422);
+    expect(response.json().detail.fields).toContainEqual({ path: ['capabilities', 1], code: 'custom' });
+  });
+
   it('enforces uniqueness, stale writes, write replay, archive and editor gates', async () => {
     const g = await create('personal');
     expect((await call('POST', '/permission-groups', owner, { kind: 'personal', name: g.name, capabilities: ['voc.read'] })).json().code).toBe('conflict.permission_group_name_taken');

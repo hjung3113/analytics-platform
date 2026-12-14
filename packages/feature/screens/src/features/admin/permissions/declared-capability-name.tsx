@@ -12,7 +12,8 @@ import { CAPABILITY_LABELS_EN, getCapabilityDisplayLabel } from '../../../lib/co
  */
 export function DeclaredCapabilityName({ id }: { id: string }) {
   const declared = useDeclaredCapabilities();
-  return <span>{getCapabilityDisplayLabel(id, declared)}</span>;
+  const { lang = 'ko' } = useHostSeam();
+  return <span>{getCapabilityDisplayLabel(id, declared, lang)}</span>;
 }
 
 function DeclaredReviewName({ id, fallback }: { id: string; fallback: string }) {

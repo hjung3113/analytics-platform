@@ -214,3 +214,44 @@ test.describe('Grant selection toolbar geometry (#4037)', () => {
     });
   }
 });
+
+test.describe('Grant action with sidebar and docked detail (#4037)', () => {
+  for (const copy of locales) {
+    test(`${copy.lang}: keeps the full grant action visible at 1024px`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await signInAs(page, 'admin');
+      await page.addInitScript(({ language, sidebarKey }) => {
+        localStorage.setItem('platform:lang', language);
+        localStorage.setItem(sidebarKey, 'false');
+      }, { language: copy.lang, sidebarKey: browserPreferenceKey('sidebar-collapsed', '', 'admin') });
+      await page.goto('/operations/permission-grants');
+      const list = page.getByTestId('permission-grants-list');
+      await expect(list.getByRole('checkbox')).toHaveCount(4);
+      await list.getByRole('row').filter({ has: page.getByRole('checkbox') }).first().getByRole('button').click();
+      const sidebar = page.getByRole('navigation', { name: copy.sidebar });
+      const detail = page.getByRole('complementary', { name: copy.detail });
+      await expect(sidebar.locator('a[aria-current="page"]')).toBeVisible();
+      await expect(detail.getByRole('dialog')).toBeVisible();
+      await expect(detail).toHaveAttribute('data-expanded', 'false');
+      await page.evaluate(async () => { await document.fonts.ready; });
+
+      const actionName = copy.lang === 'ko' ? '권한 부여' : 'Grant permission';
+      const action = page.locator('[data-page-sticky-header]').getByRole('button', { name: actionName, exact: true });
+      await expect(action).toBeVisible();
+      await expect.poll(async () => {
+        const sidebarBox = await box(sidebar);
+        const actionBox = await box(action);
+        const detailBox = await box(detail);
+        return actionBox.x >= sidebarBox.x + sidebarBox.width && actionBox.x + actionBox.width <= detailBox.x;
+      }).toBe(true);
+      await expect.poll(() => action.evaluate(button => {
+        const { left, right, top, bottom } = button.getBoundingClientRect();
+        const y = (top + bottom) / 2;
+        return [left + 1, right - 1].every(x => button.contains(document.elementFromPoint(x, y)));
+      })).toBe(true);
+      await evidence(page, testInfo, `${copy.lang}-1024-grant-action`);
+      await action.click();
+      await expect(page.getByRole('dialog', { name: actionName })).toBeVisible();
+    });
+  }
+});

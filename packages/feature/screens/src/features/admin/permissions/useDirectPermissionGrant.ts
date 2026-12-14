@@ -6,8 +6,8 @@ import { createDirectPermissionGrant, createDirectPermissionGrantBatch } from '.
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
 import { permissionRequestsMineKey } from '../../../lib/api/permission-requests';
 import type { ApiError } from '../../../lib/api/types';
-import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
-import { useHostNotice } from '../../../lib/host/host-seam';
+import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
+import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
 import type { DirectPermissionGrant, DirectPermissionGrantBatch, PermissionGrantAdminItem } from '@ap/feature-shared';
 
 import { permissionRequestsReviewKey } from './useDecidePermissionRequest.js';
@@ -29,6 +29,7 @@ export interface DirectPermissionGrantArgs {
 export function useDirectPermissionGrantBatch(cacheReturnedGrant: (item: PermissionGrantAdminItem) => void) {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
+  const copy = PERMISSION_GRANTS_COPY[useHostLang()].directGrant;
   return useMutation({
     mutationFn: ({ body, idempotencyKey }: { body: DirectPermissionGrantBatch; idempotencyKey: string }) =>
       createDirectPermissionGrantBatch(body, idempotencyKey),
@@ -38,7 +39,7 @@ export function useDirectPermissionGrantBatch(cacheReturnedGrant: (item: Permiss
       // A late answer after a session reset or a denial must not add rows to the lists of that later state.
       if (!canAcceptAdminWrite(queryClient, boundary)) return;
       result.items.forEach(cacheReturnedGrant);
-      notify({ tone: 'success', message: ADMIN_PERMISSIONS_COPY.directGrant.batchSuccess(result.items.length) });
+      notify({ tone: 'success', message: copy.batchSuccess(result.items.length) });
       void invalidateGrantQueries(queryClient);
     },
     onError: (error, _args, boundary) => {
@@ -52,6 +53,8 @@ export function useDirectPermissionGrant(
 ): UseMutationResult<PermissionGrantAdminItem, ApiError, DirectPermissionGrantArgs> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
+  const lang = useHostLang();
+  const copy = PERMISSION_GRANTS_COPY[lang].directGrant;
 
   return useMutation({
     mutationFn: ({ body, idempotencyKey }) => createDirectPermissionGrant(body, idempotencyKey),
@@ -60,13 +63,13 @@ export function useDirectPermissionGrant(
     onSuccess: (item, _args, boundary) => {
       if (!canAcceptAdminWrite(queryClient, boundary)) return;
       cacheReturnedGrant(item);
-      notify({ tone: 'success', message: ADMIN_PERMISSIONS_COPY.directGrant.success });
+      notify({ tone: 'success', message: copy.success });
       void invalidateGrantQueries(queryClient);
     },
     onError: (error, _args, boundary) => {
       if (!isCurrentAdminData(queryClient, boundary)) return;
       adminWriteDenied(queryClient, permissionGrantsListKey, error);
-      notify({ tone: 'error', message: mapUnknownError(error).message });
+      notify({ tone: 'error', message: mapUnknownError(error, { lang }).message });
     },
   });
 }

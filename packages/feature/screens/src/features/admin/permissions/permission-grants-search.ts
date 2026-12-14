@@ -1,5 +1,4 @@
 import { capabilityNameSchema } from '@ap/feature-shared';
-import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
 import { isSearchFieldValueValid, parseRouteSearch } from '../../../lib/host/search-fields';
 import { z } from 'zod';
 
@@ -29,7 +28,4 @@ export function isPermissionGrantsSearchValueValid(key: string, value: string): 
   return isSearchFieldValueValid(permissionGrantsSearchSchema, key, value);
 }
 
-export const permissionGrantTabs: Array<{ value: PermissionGrantTab; label: string }> = [
-  { value: 'grants', label: ADMIN_PERMISSIONS_COPY.grantsTab },
-  { value: 'denies', label: ADMIN_PERMISSIONS_COPY.deniesTab },
-];
+export const permissionGrantTabs = ['grants', 'denies'] as const satisfies readonly PermissionGrantTab[];

@@ -535,7 +535,7 @@ it('tells the user that business-system access is the platform admin’s', () =>
   mount();
   expect(
     screen.getByText(
-      '업무 시스템 접근 권한은 플랫폼 관리자가 줍니다. 여기서는 VOC·Task 등의 기능 권한을 요청합니다.',
+      '업무 시스템 접근 권한은 플랫폼 관리자가 줍니다. 여기서는 VOC·Task 등의 기능 권한과 Site·공정 범위를 요청할 수 있습니다.',
     ),
   ).toBeInTheDocument();
 });
