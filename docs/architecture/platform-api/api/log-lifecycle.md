@@ -163,7 +163,7 @@ Any refusal writes no comment. `fieldErrors` with `outcome: 'invalid'`:
 
 #### Item attachments (#3807 b)
 
-`validationIssueAttachFiles` links person-attached log files to a visible issue ([ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)). It takes the gate of `validationIssueComment`; a hidden, foreign or unknown issue is `404 not_found.record` and nothing links. The link guard is the Attachments module's (`linkAttachments`, parent kind `validation_issue`): each id must be an unlinked, non-archived upload of the caller stored by the data-file intake (`intake_profile = 'data-file'`, [Attachments](attachments.md)). One call links every file and writes one `attached` event per file, or links nothing. Its `fieldErrors` with `outcome: 'invalid'`:
+`validationIssueAttachFiles` links person-attached log files to a visible issue ([ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)). It takes the gate of `validationIssueComment`; a hidden, foreign or unknown issue answers the action envelope with `outcome: 'not_found'` (HTTP 200) and nothing links. The link guard is the Attachments module's (`linkAttachments`, parent kind `validation_issue`): each id must be an unlinked, non-archived upload of the caller stored by the data-file intake (`intake_profile = 'data-file'`, [Attachments](attachments.md)). One call links every file and writes one `attached` event per file, or links nothing. Its `fieldErrors` with `outcome: 'invalid'`:
 
 | Field path | Code | Trigger |
 | --- | --- | --- |
