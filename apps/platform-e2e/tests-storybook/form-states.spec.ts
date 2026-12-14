@@ -84,7 +84,8 @@ async function clipsOneLine(label: Locator) {
     return {
       ellipsis: clips.includes(style.overflowX) && style.whiteSpace === 'nowrap'
         && style.textOverflow === 'ellipsis' && element.scrollWidth > element.clientWidth,
-      clamp: clips.includes(style.overflowY) && style.webkitBoxOrient === 'vertical' && style.webkitLineClamp === '1'
+      clamp: clips.includes(style.overflowX) && clips.includes(style.overflowY)
+        && style.webkitBoxOrient === 'vertical' && style.webkitLineClamp === '1'
         && element.scrollHeight > element.clientHeight,
       height: element.getBoundingClientRect().height,
       lineHeight: parseFloat(style.lineHeight),
@@ -106,6 +107,44 @@ async function fitsColumn(content: Locator, column: Locator, description: string
   const outer = (await column.boundingBox())!;
   expect(inner.x, `${description} left edge fits`).toBeGreaterThanOrEqual(outer.x);
   expect(inner.x + inner.width, `${description} right edge fits`).toBeLessThanOrEqual(outer.x + outer.width);
+}
+
+type Bounds = { left: number; right: number; top: number; bottom: number };
+
+async function contentBounds(control: Locator): Promise<Bounds> {
+  return control.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return {
+      left: bounds.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+      right: bounds.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight),
+      top: bounds.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
+      bottom: bounds.bottom - parseFloat(style.borderBottomWidth) - parseFloat(style.paddingBottom),
+    };
+  });
+}
+
+async function paintedBounds(content: Locator): Promise<Bounds> {
+  return content.evaluate(element => {
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    return { left, right, top, bottom };
+  });
+}
+
+function expectInside(inner: Bounds, outer: Bounds, description: string) {
+  expect(inner.left, `${description} left edge fits`).toBeGreaterThanOrEqual(outer.left);
+  expect(inner.right, `${description} right edge fits`).toBeLessThanOrEqual(outer.right);
+  expect(inner.top, `${description} top edge fits`).toBeGreaterThanOrEqual(outer.top);
+  expect(inner.bottom, `${description} bottom edge fits`).toBeLessThanOrEqual(outer.bottom);
+}
+
+async function labelFitsButton(label: Locator, button: Locator, description: string) {
+  const labelBounds = await paintedBounds(label);
+  const iconBounds = await paintedBounds(button.locator('svg'));
+  const content = await contentBounds(button);
+  expectInside(labelBounds, content, `${description} label in its button content area`);
+  expectInside(iconBounds, content, `${description} icon in its button content area`);
+  expect(labelBounds.right, `${description} label leaves room for the icon`).toBeLessThanOrEqual(iconBounds.left);
 }
 
 const fixtureColumn = (sample: Locator) => sample.locator(':scope > div');
@@ -226,8 +265,10 @@ test('form states show focus, validation, long values and pending controls', asy
       sample = await show('select-long-value');
       trigger = sample.getByRole('combobox');
       await expect(trigger).toHaveText(LONG_SELECTION);
-      await clipsOneLine(trigger.getByText(LONG_SELECTION));
+      const label = trigger.getByText(LONG_SELECTION);
+      await clipsOneLine(label);
       await fitsColumn(trigger, fixtureColumn(sample), 'long Select trigger in its fixture column');
+      await labelFitsButton(label, trigger, 'long Select');
       await measure('Select long value', trigger, 40);
 
       sample = await show('select-trigger-heights');
@@ -347,8 +388,10 @@ test('form states show focus, validation, long values and pending controls', asy
         const trigger = sample.locator(`[data-density="${density}"]`).getByRole('combobox');
         await expect(trigger).toHaveText(LONG_SELECTION);
         expect(await trigger.ariaSnapshot()).toContain(LONG_SELECTION_TEXT);
-        await clipsOneLine(trigger.getByText(LONG_SELECTION));
+        const label = trigger.getByText(LONG_SELECTION);
+        await clipsOneLine(label);
         await fitsColumn(trigger, fixtureColumn(sample), `${density} Combobox trigger in its fixture column`);
+        await labelFitsButton(label, trigger, `${density} Combobox`);
         await measure(`Combobox ${density}`, trigger, height);
       }
       await tabTo(page, sample.getByRole('combobox').first());
@@ -360,30 +403,45 @@ test('form states show focus, validation, long values and pending controls', asy
       await expect(sample.getByRole('combobox').first()).toHaveText('설비 선택');
 
       sample = await show('multi-combobox-long-selected-chip');
-      for (const density of ['default', 'compact'] as const) {
-        const variant = sample.locator(`[data-density="${density}"]`);
+      const column = fixtureColumn(sample);
+      const clearVariant = sample.locator('[data-with-clear]');
+      const clearSelection = clearVariant.getByRole('button', { name: '선택 지우기' });
+      const variants = [
+        { name: 'default', variant: sample.locator('[data-density="default"]'), height: 50 },
+        { name: 'compact', variant: sample.locator('[data-density="compact"]'), height: 32 },
+        { name: 'compact with clear', variant: clearVariant, height: 42 },
+      ];
+      for (const { name, variant, height } of variants) {
         const chip = variant.getByRole('button', { name: LONG_SELECTION });
         const label = chip.getByText(LONG_SELECTION);
         await clipsOneLine(label);
-        const labelBounds = (await label.boundingBox())!;
-        const removeBounds = (await chip.locator('svg').boundingBox())!;
-        expect(labelBounds.x + labelBounds.width, 'chip label leaves room for the remove icon').toBeLessThanOrEqual(removeBounds.x);
+        await labelFitsButton(label, chip, `${name} MultiCombobox chip`);
         const trigger = variant.getByRole('button', { name: '대상 선택' });
-        const chipBounds = (await chip.boundingBox())!;
-        const triggerBounds = (await trigger.boundingBox())!;
-        expect(chipBounds.x + chipBounds.width).toBeLessThan(triggerBounds.x);
-        await fitsColumn(trigger.locator('..'), fixtureColumn(sample), `${density} MultiCombobox in its fixture column`);
-        await fitsColumn(chip, fixtureColumn(sample), `${density} chip in its fixture column`);
-        await fitsColumn(trigger, fixtureColumn(sample), `${density} MultiCombobox trigger in its fixture column`);
-        await measure(`MultiCombobox ${density}`, trigger.locator('..'), density === 'default' ? 50 : 32);
+        const control = trigger.locator('..');
+        const controlContent = await contentBounds(control);
+        const chipBounds = await paintedBounds(chip);
+        const triggerBounds = await paintedBounds(trigger);
+        expect(chipBounds.right, `${name} chip ends before the trigger`).toBeLessThan(triggerBounds.left);
+        expectInside(chipBounds, controlContent, `${name} chip in the MultiCombobox content area`);
+        expectInside(triggerBounds, controlContent, `${name} trigger in the MultiCombobox content area`);
+        await fitsColumn(control, column, `${name} MultiCombobox in its fixture column`);
+        await fitsColumn(chip, column, `${name} chip in its fixture column`);
+        await fitsColumn(trigger, column, `${name} MultiCombobox trigger in its fixture column`);
+        if (variant === clearVariant) {
+          const clearBounds = await paintedBounds(clearSelection);
+          expectInside(clearBounds, controlContent, 'clear button in the MultiCombobox content area');
+          const chipCenter = (chipBounds.top + chipBounds.bottom) / 2;
+          expect((triggerBounds.top + triggerBounds.bottom) / 2, 'trigger shares the chip row').toBeCloseTo(chipCenter, 1);
+          expect((clearBounds.top + clearBounds.bottom) / 2, 'clear button shares the chip row').toBeCloseTo(chipCenter, 1);
+          expect(triggerBounds.right, 'trigger ends before the clear button').toBeLessThan(clearBounds.left);
+        }
+        await measure(`MultiCombobox ${name}`, control, height);
       }
       await attachCapture('multi-long-selection', sample);
-      const variant = sample.locator('[data-with-clear]');
-      const clearSelection = variant.getByRole('button', { name: '선택 지우기' });
-      await fitsColumn(clearSelection, fixtureColumn(sample), 'MultiCombobox clear button in its fixture column');
+      await fitsColumn(clearSelection, column, 'MultiCombobox clear button in its fixture column');
       await clearSelection.click();
-      await expect(variant.getByRole('button', { name: LONG_SELECTION })).toHaveCount(0);
-      await expect(variant.getByRole('button', { name: '대상 선택' })).toBeFocused();
+      await expect(clearVariant.getByRole('button', { name: LONG_SELECTION })).toHaveCount(0);
+      await expect(clearVariant.getByRole('button', { name: '대상 선택' })).toBeFocused();
     });
 
     await test.step('checks rich editor and composer states', async () => {
