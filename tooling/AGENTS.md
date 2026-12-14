@@ -41,15 +41,17 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 ## scripts/test-proof.mjs (`pnpm --config.verify-deps-before-run=false test:proof <spec.json>`)
 
-Run this report before committing a Vitest regression test. It checks the named tests on current files, against the optional `before` commit, and with each deliberate fault. Use ` > ` between suite and test names, as in Vitest's terminal output. Copy the `변이 증명:` line into the PR body when the report passes. Use `--json` for automation and `--keep` to inspect the temporary files. The command uses the existing pnpm installation and requires the same lockfile in `before`. Database tests are out of scope.
+Copy `변이 증명:` into the PR. Use ` > ` in names. Options: `--json`, `--keep`. Requires installed deps, same lockfile and DB-free tests.
 
-Faults target product source. Prerequisites run inside each snapshot.
+The oracle overlays `before` and is hashed: tests, default config, literal setup and conventional helpers without tracked same-package product importers. Faults exclude oracle, test/spec and manifests.
+
+Scripts accept `&&` chains ending in optional prefix and `vitest run` with supported flags. The loaded config must match the scanned default. Pre-step failures stop green and annotate red/faults. Clean pre-steps reset build output between faults. Snapshot cwd and TMPDIR apply with Git env stripped. Absolute and parent writes can escape.
 
 ```json
 {
   "before": "HEAD",
-  "tests": [{ "file": "packages/example/src/boundary.test.ts", "name": "limits > accepts the boundary", "expect": "expected false to be true" }],
-  "faults": [{ "file": "packages/example/src/boundary.ts", "find": "value <= limit", "replace": "value < limit", "breaks": "Reject the boundary" }]
+  "tests": [{"file":"limit.test.ts","name":"accepts equality","expect":"expected false"}],
+  "faults": [{"file":"limit.ts","find":"n <= max","replace":"n < max","breaks":"rejects equality"}]
 }
 ```
 

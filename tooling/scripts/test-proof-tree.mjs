@@ -47,12 +47,12 @@ function checkLinks(tree, directory) {
   }
 }
 
-export async function prepareTrees({ root, current, old, scratch, spec, command, testFiles, runnerFiles, namedFiles }) {
+export async function prepareTrees({ root, current, old, scratch, spec, command, oracleFiles, namedFiles }) {
   const dependencyDirs = [];
   const changedTests = new Set();
   mkdirSync(current);
   const workFiles = git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean);
-  const files = new Set([...workFiles, ...testFiles, ...runnerFiles, ...spec.faults.map(({ file }) => file)]);
+  const files = new Set([...workFiles, ...oracleFiles, ...spec.faults.map(({ file }) => file)]);
   for (const file of files) copySource(root, current, file);
   if (spec.before) {
     mkdirSync(old);
@@ -66,7 +66,7 @@ export async function prepareTrees({ root, current, old, scratch, spec, command,
     requireThat(existsSync(join(old, lock)) === existsSync(join(current, lock))
       && (!existsSync(join(old, lock)) || read(join(old, lock)) === read(join(current, lock))),
     'before의 pnpm 잠금 파일이 다릅니다. 해당 잠금 파일의 설치가 필요합니다.');
-    for (const file of testFiles) {
+    for (const file of oracleFiles) {
       const target = join(old, file);
       const changed = !existsSync(target) || !lstatSync(realpathSync(target)).isFile() || read(target) !== read(join(current, file));
       if (changed) changedTests.add(file);

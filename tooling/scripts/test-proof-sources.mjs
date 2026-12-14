@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { inside, read, requireThat } from './test-proof-tree.mjs';
+import { git, inside, read, requireThat } from './test-proof-tree.mjs';
 
 const json = (file) => JSON.parse(read(file));
 
@@ -37,7 +37,6 @@ export function scan(source) {
 
 const support = /(?:^|\/)(?:test|__tests__|__fixtures__|__mocks__|test-support|testing|tests-kit|fixtures)(?:\/|\.)|(?:^|[./-])test-(?:setup|support)\./;
 const testFile = /\.(?:test|spec)\.[^/]+$/;
-const configFile = /(?:^|\/)(?:vitest(?:\.[^/]+)?|vite)\.config\.[^/]+$/;
 export const databaseVariable = (name) =>
   /(?:^|_)(?:DATABASE|DB|PG|POSTGRES(?:QL)?|MSSQL|MYSQL|REHEARSAL)(?:_|$)|^PG[A-Z]+$|^WORKSPACE_ID$/.test(name);
 const extensions = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.mjs', '.cts', '.cjs', '.json'];
@@ -68,39 +67,45 @@ export function resolveModule(root, importer, specifier) {
   }
 }
 
-function sources(root, file, visited, { checkDatabase }) {
-  if (visited.has(file)) return visited;
-  visited.add(file);
-  const source = read(join(root, file));
-  if (checkDatabase) {
-    const envKeys = source.matchAll(/\bprocess\s*\.\s*env\s*(?:\.\s*|\[\s*['"])([A-Z][A-Z0-9_]*)\b/g);
-    const databaseTest = /^apps\/platform-api\/.*\.(?:integration|rehearsal)\.test\./.test(file)
-      || Array.from(envKeys, ([, key]) => key).some(databaseVariable);
-    requireThat(!databaseTest, `DB가 필요한 통합 시험은 지원하지 않습니다: ${file}`);
-  }
-  for (const specifier of scan(source).imports) {
-    const imported = resolveModule(root, file, specifier);
-    if (imported && (support.test(imported) || support.test(specifier) || testFile.test(imported))) {
-      sources(root, imported, visited, { checkDatabase });
-    }
-  }
-  return visited;
-}
-
 export function packageDir(root, file) {
   let dir = dirname(file);
   while (dir !== '.' && !existsSync(join(root, dir, 'package.json'))) dir = dirname(dir);
   return dir;
 }
 
-export function testScript(root, directory) {
+export function testScript(root, directory, before) {
   const manifest = join(root, directory, 'package.json');
-  const script = existsSync(manifest) ? json(manifest).scripts?.test : undefined;
-  const commands = (script ?? '').split(/\s*&&\s*/);
-  const vitest = commands.findIndex((command) => /\bvitest(?:\s|$)/.test(command));
-  if (vitest === -1) return {};
-  const config = /(?:^|\s)(?:--config|-c)[=\s]+(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(commands[vitest]);
-  return { prerequisite: commands.slice(0, vitest).join(' && '), config: config?.slice(1).find(Boolean) };
+  const path = relative(root, manifest);
+  const contents = before
+    ? (git(root, 'ls-tree', '--name-only', before, '--', path) ? git(root, 'show', `${before}:${path}`) : '{}')
+    : (existsSync(manifest) ? read(manifest) : '{}');
+  const script = JSON.parse(contents).scripts?.test;
+  if (script === undefined) return { preSteps: [], prefix: '', flags: '' };
+  const error = `${path}: 지원하지 않는 test 명령입니다: ${JSON.stringify(script)}`;
+  requireThat(typeof script === 'string' && !/[\r\n]/.test(script), error);
+  const commands = script.split('&&').map((segment) => segment.trim());
+  const preSteps = commands.slice(0, -1);
+  const runs = commands.map((segment, index) => {
+    // Recognize literal words and quoted fragments. The shell still expands the supported segments.
+    const word = /(?:[^\s'"\\]|"[^"]*"|'[^']*')+/g;
+    requireThat(segment && !/[;|&`<>\n\r()]/.test(segment) && !segment.replace(word, '').trim(), error);
+    const words = [...segment.matchAll(word)];
+    requireThat(!words.some(([text]) => text.startsWith('#')), error);
+    if (index < preSteps.length) {
+      // Preparation runs in a separate shell. Refuse commands whose shell state would be lost.
+      const [program] = words.find(([text]) => !/^[A-Za-z_]\w*=/.test(text)) ?? [];
+      const shellState = /^(?:\.|source|cd|export|unset|set|read|readonly|umask|ulimit|alias|unalias|hash|trap|shift|getopts|eval|exec|return|exit|command|builtin)$/;
+      requireThat(/^[\w./-]+$/.test(program ?? '') && !shellState.test(program)
+        && !words.some(([text]) => text === 'vitest'), error);
+    }
+    return words.filter(([text], index) => text === 'vitest' && words[index + 1]?.[0] === 'run');
+  });
+  requireThat(runs.slice(0, -1).every((matches) => !matches.length) && runs.at(-1).length === 1, error);
+  const last = commands.at(-1);
+  const [vitest] = runs.at(-1);
+  const prefix = last.slice(0, vitest.index).trimEnd();
+  requireThat(!/(?:^|[\s/'"])(?:npx|pnpm)(?=[\s'"]|$)/.test(prefix), error);
+  return { preSteps, prefix, flags: last.slice(vitest.index).replace(/^vitest\s+run/, ''), script };
 }
 
 function setupPaths(source) {
@@ -115,31 +120,91 @@ function setupPaths(source) {
   });
 }
 
+function oracle(root, tests, entries) {
+  const imports = new Map();
+  const importsOf = (file) => {
+    if (!imports.has(file)) {
+      imports.set(file, scan(read(join(root, file))).imports.flatMap((specifier) => {
+        const target = resolveModule(root, file, specifier);
+        return target ? [{ target, specifier }] : [];
+      }));
+    }
+    return imports.get(file);
+  };
+  const vetoed = new Set();
+  const walk = (seeds) => {
+    const visited = new Set(seeds);
+    for (const file of visited) {
+      for (const { target, specifier } of importsOf(file)) {
+        if (!vetoed.has(target) && (support.test(target) || support.test(specifier) || testFile.test(target))) visited.add(target);
+      }
+    }
+    return visited;
+  };
+  const importersByPackage = new Map();
+  const importers = (file) => {
+    const directory = packageDir(root, file);
+    if (!importersByPackage.has(directory)) {
+      const byTarget = new Map();
+      const tracked = git(root, 'ls-files', '-z', '--cached', '--', directory).split('\0');
+      for (const path of tracked) {
+        if (!/\.(?:[cm]?[jt]s|[jt]sx)$/.test(path) || testFile.test(path) || packageDir(root, path) !== directory
+          || !existsSync(join(root, path)) || !inside(root, realpathSync(join(root, path)))) continue;
+        for (const { target } of importsOf(path)) {
+          if (!byTarget.has(target)) byTarget.set(target, []);
+          byTarget.get(target).push(path);
+        }
+      }
+      importersByPackage.set(directory, byTarget);
+    }
+    return importersByPackage.get(directory).get(file) ?? [];
+  };
+  const seeds = new Set([...tests, ...entries]);
+  let members = walk(seeds);
+  // A vetoed helper can be a product importer of another nominee.
+  for (;;) {
+    const product = [...members].filter((file) => !seeds.has(file) && importers(file).some((path) => !members.has(path)));
+    if (!product.length) break;
+    for (const file of product) vetoed.add(file);
+    members = walk(seeds);
+  }
+  for (const file of walk(tests)) {
+    const source = read(join(root, file));
+    const envKeys = source.matchAll(/\bprocess\s*\.\s*env\s*(?:\.\s*|\[\s*['"])([A-Z][A-Z0-9_]*)\b/g);
+    const databaseTest = /^apps\/platform-api\/.*\.(?:integration|rehearsal)\.test\./.test(file)
+      || Array.from(envKeys, ([, key]) => key).some(databaseVariable);
+    requireThat(!databaseTest, `DB가 필요한 통합 시험은 지원하지 않습니다: ${file}`);
+  }
+  return members;
+}
+
 export function discover(root, spec) {
-  const testFiles = new Set();
-  const runnerFiles = new Set();
-  for (const { file } of spec.tests) sources(root, file, testFiles, { checkDatabase: true });
-  const packages = new Set(spec.tests.map(({ file }) => packageDir(root, file)));
-  for (const directory of packages) {
+  const tests = spec.tests.map(({ file }) => file);
+  const directories = new Map(tests.map((file) => [file, packageDir(root, file)]));
+  const packages = new Map();
+  const entries = new Set();
+  const defaults = ['vitest.config', 'vite.config'].flatMap((stem) =>
+    ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'].map((ext) => stem + ext));
+  for (const directory of new Set(directories.values())) {
     const manifest = join(directory, 'package.json');
-    const { config } = testScript(root, directory);
-    // Match Vitest's config lookup order for packages without an explicit --config.
-    const configs = config ? [config] : ['vitest.config', 'vite.config'].flatMap((stem) =>
-      ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'].map((ext) => stem + ext));
-    const path = configs.map((name) => resolve(root, directory, name)).find(existsSync);
-    if (!path || !inside(root, realpathSync(path))) continue;
-    const file = relative(root, realpathSync(path));
-    sources(root, file, runnerFiles, { checkDatabase: false });
-    // A package's global setup can be DB-aware and run safely with the DB variables stripped.
-    for (const setup of setupPaths(read(path))) {
+    const path = defaults.map((name) => join(root, directory, name)).find(existsSync);
+    const config = path && inside(root, realpathSync(path)) ? relative(root, realpathSync(path)) : null;
+    packages.set(directory, {
+      config,
+      current: testScript(root, directory),
+      before: spec.before && testScript(root, directory, spec.before),
+    });
+    if (!config) continue;
+    entries.add(config);
+    for (const setup of setupPaths(read(join(root, config)))) {
       const entry = resolveModule(root, manifest, setup.startsWith('@ap/') ? setup : './' + setup);
-      if (entry) sources(root, entry, runnerFiles, { checkDatabase: false });
+      if (entry) entries.add(entry);
     }
   }
+  const oracleFiles = oracle(root, tests, entries);
   for (const { file } of spec.faults) {
-    requireThat(!testFiles.has(file) && !runnerFiles.has(file) && !support.test(file) && !testFile.test(file) && !configFile.test(file)
-      && basename(file) !== 'package.json' && !file.split('/').includes('dist'),
-    `변이는 제품 코드에만 적용할 수 있습니다: ${file}`);
+    requireThat(!oracleFiles.has(file) && !testFile.test(file) && basename(file) !== 'package.json',
+      `변이는 제품 코드에만 적용할 수 있습니다: ${file}`);
   }
-  return { testFiles, runnerFiles };
+  return { oracleFiles, directories, packages };
 }

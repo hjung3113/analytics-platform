@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
-import { databaseVariable, discover, packageDir, resolveModule, scan, testScript } from './test-proof-sources.mjs';
+import { databaseVariable, discover, resolveModule, scan } from './test-proof-sources.mjs';
 import { git, inside, moveDependencies, prepareTrees, read, requireThat } from './test-proof-tree.mjs';
 
 export { scan } from './test-proof-sources.mjs';
@@ -88,13 +89,35 @@ const runner = `
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-const [file, pattern, out, config] = JSON.parse(process.argv[1]);
+const [, payload, ...flags] = process.argv;
+const [file, pattern, out, script] = JSON.parse(payload);
 const require = createRequire(pathToFileURL(process.cwd() + '/package.json'));
-const { startVitest } = await import(pathToFileURL(require.resolve('vitest/node')));
+const { startVitest, parseCLI, createCLI } = await import(pathToFileURL(require.resolve('vitest/node')));
+let options = {};
+if (flags.length) {
+  try {
+    const cli = createCLI();
+    cli.parse(['node', 'vitest', 'run', ...flags], { run: false });
+    cli.matchedCommand.checkUnknownOptions();
+    cli.matchedCommand.checkOptionValue();
+    const parsed = parseCLI(['vitest', 'run', ...flags]);
+    const unsupported = ['watch', 'reporter', 'outputFile', 'update', 'coverage', 'testNamePattern', 'maxWorkers',
+      'exclude', 'typecheck', 'help', 'version', 'clearCache', 'listTags', 'mergeReports', 'standalone'];
+    if (parsed.filter.length || parsed.options['--'].length || cli.options.run === false
+      || unsupported.some(key => Object.hasOwn(parsed.options, key))) {
+      throw Error('지정한 시험만 실행하는 옵션과 함께 사용할 수 없습니다.');
+    }
+    options = parsed.options;
+  } catch (error) {
+    throw Error('지원하지 않는 test 명령입니다: ' + JSON.stringify(script) + '\\n' + error.message);
+  }
+}
 await startVitest('test', [], {
-  run: true, watch: false, include: [file], ...(config ? { config } : {}),
+  ...options, run: true, watch: false, include: [file],
   testNamePattern: pattern, update: 'none', coverage: { enabled: false },
-  reporters: ['json', { onTestRunEnd(modules, errors) {
+  reporters: ['json', { onInit(ctx) {
+    writeFileSync(out + '.config', JSON.stringify(ctx.vite.config.configFile || null));
+  }, onTestRunEnd(modules, errors) {
     const suiteErrors = modules.flatMap((module) => [...module.errors(),
       ...[...module.children.allSuites()].flatMap((suite) => suite.errors())]);
     const failures = [...errors, ...suiteErrors];
@@ -107,7 +130,7 @@ const regexLiteral = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const globLiteral = (text) => text.replace(/[()[\]{}*?!]/g, '\\$&');
 
 async function proof(root, spec, context) {
-  const { scratch, command, result, testFiles, runnerFiles } = context;
+  const { scratch, command, result, oracleFiles, directories, packages } = context;
   const current = join(scratch, 'current');
   const old = join(scratch, 'before');
   const groups = Map.groupBy(spec.tests, ({ file }) => file);
@@ -118,9 +141,14 @@ async function proof(root, spec, context) {
       result.steps.push({ check, ms: Math.round(performance.now() - start), rows });
     }
   };
+  const hash = (file) => existsSync(file) && createHash('sha256').update(readFileSync(file)).digest('hex');
+  const snapshots = new Map();
   let trees;
   await time('setup', async () => {
-    trees = await prepareTrees({ root, current, old, scratch, spec, command, testFiles, runnerFiles, namedFiles: groups });
+    trees = await prepareTrees({ root, current, old, scratch, spec, command, oracleFiles, namedFiles: groups });
+    for (const tree of spec.before ? [current, old] : [current]) {
+      snapshots.set(tree, new Map([...oracleFiles].map((file) => [file, hash(join(tree, file))])));
+    }
     return [];
   });
 
@@ -133,38 +161,68 @@ async function proof(root, spec, context) {
     env.PATH = (env.PATH ?? '').split(':').map((dir) => inside(root, dir) ? join(tree, relative(root, dir)) : dir).join(':');
     return env;
   };
+  const checkOracle = (tree) => {
+    for (const [file, digest] of snapshots.get(tree)) {
+      requireThat(hash(join(tree, file)) === digest, `시험에 쓰는 파일이 변경됐습니다: ${file}`);
+    }
+  };
+  const stageEnv = (tree, cwd) => {
+    const env = envFor(tree);
+    const PATH = [join(cwd, 'node_modules/.bin'), join(tree, 'node_modules/.bin'), env.PATH].join(':');
+    return { ...env, PATH, pnpm_config_verify_deps_before_run: 'false', pnpm_config_offline: 'true' };
+  };
+  const prepare = async (tree, mode) => {
+    const notes = new Map();
+    for (const [directory, scripts] of packages) {
+      const preSteps = scripts[tree === old ? 'before' : 'current'].preSteps.join(' && ');
+      if (!preSteps) continue;
+      const cwd = join(tree, directory);
+      const { code, stderr } = await command('sh', ['-c', preSteps], {
+        cwd, env: stageEnv(tree, cwd), allowFailure: true,
+      });
+      checkOracle(tree);
+      if (!code) continue;
+      const note = `${directory}: 시험 준비 명령 실패 (종료 ${code}): ${preSteps}\n${stderr}`;
+      requireThat(mode !== 'green', note);
+      notes.set(directory, note);
+    }
+    return notes;
+  };
   const run = async (tree, mode) => {
     const rows = [];
-    const env = envFor(tree);
-    const directories = new Map([...groups.keys()].map((file) => [file, packageDir(tree, file)]));
-    const configs = new Map();
-    // Re-run declared build steps after applying each fault, so builds also see faults in their inputs.
-    for (const directory of new Set(directories.values())) {
-      const { prerequisite, config } = testScript(tree, directory);
-      configs.set(directory, config);
-      if (!prerequisite) continue;
-      const cwd = join(tree, directory);
-      const PATH = [join(cwd, 'node_modules/.bin'), join(tree, 'node_modules/.bin'), env.PATH].join(':');
-      const execution = await command('sh', ['-c', prerequisite], {
-        cwd, env: { ...env, PATH, pnpm_config_verify_deps_before_run: 'false', pnpm_config_offline: 'true' }, allowFailure: true,
-      });
-      requireThat(execution.code === 0, `${directory}: 시험 준비 명령 실패: ${prerequisite}\n${execution.stderr}`);
-    }
+    const notes = await prepare(tree, mode);
     for (const [file, tests] of groups) {
       const packagePath = directories.get(file);
       const cwd = join(tree, packagePath);
+      const scripts = packages.get(packagePath);
+      const { prefix, flags, script } = scripts[tree === old ? 'before' : 'current'];
       const out = join(scratch, 'vitest.json');
-      for (const path of [out, out + '.error']) rmSync(path, { force: true });
+      for (const path of [out, out + '.error', out + '.config']) rmSync(path, { force: true });
       const names = tests.map(({ name }) => regexLiteral(name)).join('|');
-      const args = JSON.stringify([globLiteral(relative(cwd, join(tree, file))), `^(?:${names})$`, out, configs.get(packagePath)]);
-      const execution = await command(process.execPath, ['--input-type=module', '-e', runner, args], { cwd, env, allowFailure: true });
-      requireThat(existsSync(out), `Vitest 결과가 없습니다: ${file}\n${execution.stderr}`);
+      const payload = JSON.stringify([globLiteral(relative(cwd, join(tree, file))), `^(?:${names})$`, out, script]);
+      const args = ['--input-type=module', '-e', runner, '--', payload];
+      const execution = await command('sh', ['-c', `${prefix} "$@"${flags}`, 'sh', process.execPath, ...args], {
+        cwd, env: stageEnv(tree, cwd), allowFailure: true,
+      });
+      checkOracle(tree);
+      const preStep = notes.get(packagePath);
+      if (existsSync(out + '.config')) {
+        const path = json(out + '.config');
+        const used = path && relative(tree, realpathSync(path));
+        requireThat(used === scripts.config, `확인하지 않은 Vitest 설정입니다: ${used ?? '(없음)'} · 확인한 설정: ${scripts.config ?? '(없음)'}`);
+      }
+      requireThat(existsSync(out), `Vitest 결과가 없습니다: ${file}\n${execution.stderr}${preStep ? '\n' + preStep : ''}`);
+      requireThat(existsSync(out + '.config'), `Vitest 설정을 확인할 수 없습니다: ${file}`);
       const report = json(out);
       requireThat(Array.isArray(report.testResults), 'Vitest JSON 결과 형식이 다릅니다.');
       for (const entry of report.testResults) entry.name = relative(tree, resolve(cwd, entry.name));
       requireThat(report.testResults.every((entry) => entry.name === file), `지정하지 않은 파일이 실행됐습니다: ${file}`);
       if (existsSync(out + '.error')) report.error = read(out + '.error');
       const outcomes = tests.map((test) => judge(report, test, mode));
+      if (preStep) {
+        requireThat(mode !== 'red' || !outcomes.some(({ status }) => status === 'suite-error'), preStep);
+        for (const row of outcomes) row.preStep = preStep;
+      }
       requireThat(!execution.code || outcomes.some(({ status }) => status !== 'passed'), `Vitest 실행 오류: ${file}\n${execution.stderr}`);
       rows.push(...outcomes);
     }
@@ -177,7 +235,7 @@ async function proof(root, spec, context) {
     moveDependencies(trees.dependencyDirs, current, old);
     try { return await run(old, 'red'); } finally { moveDependencies(trees.dependencyDirs, old, current); }
   }) : [];
-  const real = await time('real', () => [...new Set([...testFiles, ...runnerFiles])].flatMap((file) => {
+  const real = await time('real', () => [...oracleFiles].flatMap((file) => {
     const { mocks, spies } = scan(read(join(current, file)));
     const rows = [...new Set(mocks)].map((module) => {
       const target = resolveModule(current, file, module);
@@ -198,6 +256,7 @@ async function proof(root, spec, context) {
       writeFileSync(target, text.slice(0, at) + replace + text.slice(at + find.length));
       let outcomes;
       try { outcomes = await run(current, 'fault'); } finally { writeFileSync(target, text); }
+      await prepare(current, 'green');
       const killed = outcomes.filter(({ status }) => status === 'killed');
       const valid = outcomes.every(({ status }) => ['killed', 'passed'].includes(status));
       const status = !valid ? 'invalid' : (killed.length ? 'killed' : 'survived');
@@ -229,10 +288,11 @@ function print(result) {
     console.log(`\n${check === 'red' ? '수정 전' : labels[check]} (${ms} ms)`);
     if (!rows.length) continue;
     console.log('| 항목 | 결과 | 이유 |\n| --- | --- | --- |');
-    for (const { file, name, module, target, breaks, status, detail, candidates, outcomes, ms: elapsed } of rows) {
-      const reasons = outcomes?.map((row) => `${row.name}: ${labels[row.status]} ${row.detail?.split('\n')[0] ?? ''}`).join(', ');
+    for (const { file, name, module, target, breaks, status, detail, candidates, outcomes, preStep, ms: elapsed } of rows) {
+      const reasons = outcomes?.map((row) => [`${row.name}: ${labels[row.status]}`, row.detail?.split('\n')[0],
+        row.preStep?.split('\n')[0]].filter(Boolean).join(' ')).join(', ');
       const names = candidates && (candidates.join(', ') || '후보 없음');
-      const reason = detail?.split('\n')[0] || names || reasons || target;
+      const reason = [detail?.split('\n')[0] || names || reasons || target, preStep?.split('\n')[0]].filter(Boolean).join(' · ');
       console.log(`| ${cell([file, name ?? module ?? breaks].filter(Boolean).join(' · '))} | ${labels[status]}${elapsed === undefined ? '' : ` (${elapsed} ms)`} | ${cell(reason)} |`);
     }
   }

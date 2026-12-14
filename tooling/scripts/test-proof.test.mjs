@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { judge, scan } from './test-proof.mjs';
+import { testScript } from './test-proof-sources.mjs';
 
 const cli = fileURLToPath(new URL('./test-proof.mjs', import.meta.url));
 const repo = resolve(dirname(cli), '../..');
@@ -13,6 +14,13 @@ const file = 'case.test.js';
 const name = 'suite > boundary';
 const selection = { file, name, expect: 'expected +0 to be 1' };
 const assertion = 'AssertionError: expected +0 to be 1\n    at case.test.js:1:1';
+const fakeVitestConfig = `
+  export const parseCLI = () => ({ filter: [], options: { '--': [] } });
+  function init(options) {
+    const configFile = existsSync('vitest.config.js') && resolve('vitest.config.js');
+    options.reporters[1].onInit({ vite: { config: { configFile } } });
+  }
+`;
 
 function report(status, message = '', failures = []) {
   const assertionResults = status ? [{ fullName: name, status, failureMessages: failures }] : [];
@@ -222,9 +230,11 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
   put('node_modules/vitest/node.js', `
     import { existsSync, readFileSync, writeFileSync } from 'node:fs';
     import { dirname, resolve } from 'node:path';
+    ${fakeVitestConfig}
     export async function startVitest(_, __, options) {
       const body = readFileSync('modules/fixture/value.js', 'utf8');
       if (body.includes('no result')) return;
+      init(options);
       if (existsSync('wait')) {
         writeFileSync(resolve(dirname(process.cwd()), 'runner-ready'), '');
         await new Promise(resolve => setTimeout(resolve, 30_000));
@@ -316,12 +326,21 @@ for (const [file, credential] of [
   });
 }
 
-function reportFrom(passing, put) {
+function reportFrom(passing, put, { artifact } = {}) {
   put('node_modules/vitest/package.json', '{"type":"module","exports":{"./node":"./node.js"}}');
   put('node_modules/vitest/node.js', `
-    import { readFileSync, writeFileSync } from 'node:fs';
+    import { existsSync, readFileSync, writeFileSync } from 'node:fs';
     import { resolve } from 'node:path';
+    ${fakeVitestConfig}
     export async function startVitest(_, __, options) {
+      init(options);
+      const artifact = ${JSON.stringify(artifact)};
+      if (artifact && !existsSync(artifact)) {
+        writeFileSync(options.outputFile.json, JSON.stringify({ testResults: [{
+          name: resolve('case.test.js'), message: 'Cannot find module ' + artifact, assertionResults: [],
+        }] }));
+        return;
+      }
       const passed = (${passing});
       const tests = [{fullName: ${JSON.stringify(name)}, status: passed ? 'passed' : 'failed',
         failureMessages: passed ? [] : [${JSON.stringify(assertion)}]}];
@@ -394,4 +413,159 @@ test('runs declared prerequisites in current, historical and fault snapshots', a
   const broken = await run();
   assert.equal(broken.status, 2, broken.stdout || broken.stderr);
   assert.match(broken.output.error, /fixture build failure/);
+});
+
+test('a product importer keeps support-named runtime source out of the red overlay', async (t) => {
+  const target = 'src/mock/fixtures.js';
+  const { put, run, spec } = fixture(t, {
+    [target]: 'export const value = 0;',
+    'src/mock/runtime.js': "export { value } from './fixtures.js';",
+  });
+  put(target, 'export const value = 1;');
+  put(file, "import { value } from './src/mock/fixtures.js';");
+  reportFrom(`readFileSync('${target}', 'utf8').includes('value = 1')`, put);
+  const result = await run({
+    ...spec,
+    faults: [{ file: target, find: 'value = 1', replace: 'value = 0', breaks: 'runtime fixture' }],
+  });
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  assert.equal(result.output.steps.find(({ check }) => check === 'red').rows[0].status, 'red');
+  assert.equal(result.output.steps.at(-1).rows[0].status, 'killed');
+});
+
+test('a test-only helper cannot earn a proof by changing the expected value', async (t) => {
+  const { put, run, spec } = fixture(t);
+  reportFrom("readFileSync('test-support.js', 'utf8').includes('expected = 1')", put);
+  const result = await run({
+    tests: spec.tests,
+    faults: [{ file: 'test-support.js', find: 'expected = 1', replace: 'expected = 0', breaks: 'changes the expected value' }],
+  });
+  assert.equal(result.status, 2, result.stdout || result.stderr);
+  assert.deepEqual(result.output.steps, []);
+  assert.equal(result.output.proof, undefined);
+});
+
+test('applies the declared Vitest prefix to the selected test', async (t) => {
+  const { put, run } = fixture(t, {
+    'package.json': '{"type":"module","scripts":{"test":"env PROOF_FLAG=1 vitest run"}}',
+  });
+  reportFrom("process.env.PROOF_FLAG === '1' && readFileSync('modules/fixture/value.js', 'utf8').includes('value = 1')", put);
+  const proof = await run(undefined, [], undefined, { PROOF_FLAG: '0' });
+  assert.equal(proof.status, 0, proof.stdout || proof.stderr);
+});
+
+test('refuses scripts with unsupported operators or a nonfinal Vitest run before setup', async (t) => {
+  const { put, run, spec } = fixture(t);
+  for (const script of ['a ; vitest run', 'a || vitest run', 'vitest run && b', 'pnpm exec vitest run',
+    'export PROOF_FLAG=1 && vitest run', 'a\n&& vitest run',
+    'a | vitest run', 'a & vitest run', 'a > b && vitest run', 'env X=$(a) vitest run', 'env X=`a` vitest run']) {
+    put('package.json', JSON.stringify({ type: 'module', scripts: { test: script } }));
+    const result = await run({ tests: spec.tests, faults: spec.faults });
+    assert.equal(result.status, 2, result.stdout || result.stderr);
+    assert.deepEqual(result.output.steps, [], script);
+    assert.ok(result.output.error.includes(JSON.stringify(script)), result.output.error);
+  }
+});
+
+test('refuses a resolved config different from the scanned default config', async (t) => {
+  const { root, put, run, spec } = fixture(t);
+  seedVitest(root);
+  put('package.json', JSON.stringify({ type: 'module', scripts: { test: 'vitest run   --config "alt config.js"' } }));
+  put('alt config.js', "export default { test: { setupFiles: ['./alternate-setup.js'] } };");
+  put('alternate-setup.js', 'export {};');
+  put('vitest.config.js', 'export default {};');
+  const result = await run({ tests: spec.tests, faults: spec.faults });
+  assert.equal(result.status, 2, result.stdout || result.stderr);
+  assert.match(result.output.error, /alt config\.js.*vitest\.config\.js/);
+  assert.equal(result.output.proof, undefined);
+});
+
+test('a failed check in red and fault stages is a note alongside the assertion', async (t) => {
+  const { put, run } = fixture(t, {
+    'package.json': '{"type":"module","scripts":{"test":"node check.mjs && vitest run"}}',
+    'check.mjs': `
+      import { readFileSync } from 'node:fs';
+      if (!readFileSync('modules/fixture/value.js', 'utf8').includes('value = 1')) throw Error('stale schema');
+    `,
+  });
+  reportFrom("readFileSync('modules/fixture/value.js', 'utf8').includes('value = 1')", put);
+  const result = await run();
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  const red = result.output.steps.find(({ check }) => check === 'red').rows[0];
+  const fault = result.output.steps.at(-1).rows[0];
+  assert.equal(red.status, 'red');
+  assert.match(red.preStep, /stale schema/);
+  assert.equal(fault.status, 'killed');
+  assert.match(fault.outcomes[0].preStep, /stale schema/);
+});
+
+function buildFixture(t) {
+  const instance = fixture(t, {
+    'package.json': '{"type":"module","scripts":{"test":"node build.mjs && vitest run"}}',
+    'build.mjs': `
+      import { readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+      const source = readFileSync('modules/fixture/value.js', 'utf8');
+      if (source.includes('remove artifact')) rmSync('dist/value.js', { force: true });
+      if (source.includes('broken build')) throw Error('broken build');
+      mkdirSync('dist', { recursive: true });
+      writeFileSync('dist/value.js', source);
+    `,
+  });
+  reportFrom("readFileSync('dist/value.js', 'utf8').includes('value = 1')", instance.put, { artifact: 'dist/value.js' });
+  return instance;
+}
+
+test('a failed build with a missing artifact is an invalid fault', async (t) => {
+  const { run, spec, mutation } = buildFixture(t);
+  const result = await run({ tests: spec.tests, faults: [{ ...mutation, replace: 'value = 0 // remove artifact, broken build' }] });
+  assert.equal(result.status, 1, result.stdout || result.stderr);
+  assert.equal(result.output.steps.at(-1).rows[0].status, 'invalid');
+  assert.match(result.output.steps.at(-1).rows[0].outcomes[0].preStep, /broken build/);
+  assert.equal(result.output.proof, undefined);
+});
+
+test('a pre-step rewriting the named oracle aborts proof', async (t) => {
+  const { put, run, spec } = fixture(t, {
+    'package.json': '{"type":"module","scripts":{"test":"node build.mjs && vitest run"}}',
+    'build.mjs': `
+      import { appendFileSync, readFileSync } from 'node:fs';
+      if (readFileSync('modules/fixture/value.js', 'utf8').includes('value = 0')) {
+        appendFileSync('case.test.js', '// rewritten oracle');
+      }
+    `,
+  });
+  reportFrom("!readFileSync('case.test.js', 'utf8').includes('rewritten oracle')", put);
+  const result = await run({ tests: spec.tests, faults: spec.faults });
+  assert.equal(result.status, 2, result.stdout || result.stderr);
+  assert.match(result.output.error, /case\.test\.js/);
+  assert.equal(result.output.proof, undefined);
+});
+
+test('the script reader accepts each tracked Vitest package and preserves the declared chains', () => {
+  const paths = execFileSync('git', ['ls-files', '-z', '--', 'package.json', '*/package.json'], { cwd: repo, encoding: 'utf8' });
+  const chains = {};
+  for (const file of paths.split('\0').filter(Boolean)) {
+    const script = JSON.parse(readFileSync(join(repo, file), 'utf8')).scripts?.test;
+    if (!/\bvitest\b/.test(script ?? '')) continue;
+    const parsed = testScript(repo, dirname(file));
+    assert.ok(Array.isArray(parsed.preSteps), file);
+    if (parsed.preSteps.length) chains[file] = [parsed.preSteps, parsed.prefix];
+  }
+  assert.deepEqual(chains, {
+    'apps/platform-api/package.json': [['pnpm run build:schemas'], 'env -u DATABASE_URL -u DATABASE_URL_MIGRATE -u WORKSPACE_ID ALLOW_SKIPPED_INTEGRATION=1'],
+    'packages/sdk/contract-schemas/package.json': [['node scripts/gen-schemas.mjs --check'], ''],
+  });
+});
+
+test('a failed second build cannot kill a fault using the first fault’s artifact', async (t) => {
+  const { run, spec, mutation } = buildFixture(t);
+  const result = await run({
+    tests: spec.tests,
+    faults: [mutation, { ...mutation, replace: 'value = 0 // broken build' }],
+  });
+  assert.equal(result.status, 1, result.stdout || result.stderr);
+  const rows = result.output.steps.at(-1).rows;
+  assert.deepEqual(rows.map(({ status }) => status), ['killed', 'survived']);
+  assert.match(rows[1].outcomes[0].preStep, /broken build/);
+  assert.equal(result.output.proof, undefined);
 });
