@@ -27,7 +27,15 @@ function commaListOf<T extends z.ZodTypeAny>(itemSchema: T) {
     );
 }
 
+const inboxOnlyTabs = ['all', 'mine'] as const;
+type InboxOnlyTab = typeof inboxOnlyTabs[number];
+
+export function isInboxOnlyVocTab(tab: string | undefined): tab is InboxOnlyTab {
+  return inboxOnlyTabs.some((value) => value === tab);
+}
+
 export const vocTabEnumSchema = z.enum([
+  ...inboxOnlyTabs,
   'untriaged',
   'high',
   'unassigned',

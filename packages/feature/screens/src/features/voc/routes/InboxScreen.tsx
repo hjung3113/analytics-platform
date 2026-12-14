@@ -12,7 +12,8 @@ import { RequestAccessButton } from '../../admin/public';
 import { GLOSSARY, createLabel } from '../../../lib/copy/glossary';
 import { LIST_SEARCH_PLACEHOLDER } from '../../../lib/copy/list-search';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
-import { VOC_INBOX_LABEL } from '../../../lib/copy/voc-views';
+import { VOC_AREA_FILTER_EMPTY_COPY } from '../../../lib/copy/voc';
+import { VOC_INBOX_ASSIGNMENT_COPY, VOC_INBOX_LABEL } from '../../../lib/copy/voc-views';
 import { HostLink, useHostPermissionLinks, useHostPrimaryActionTarget, useHostSeam } from '../../../lib/host/host-seam';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import { SEVERITY_LABELS } from '../../../ui/index';
@@ -32,7 +33,7 @@ import type * as React from 'react';
 import { useState } from 'react';
 import { VocAreaFilterSelect } from '../components/VocAreaFilterSelect';
 import { VocList } from '../components/list/VocList';
-import { DEFAULT_SORT, FILTER_CATEGORIES, INBOX_TABS, SORT_OPTIONS } from './inbox-config';
+import { DEFAULT_SORT, FILTER_CATEGORIES, SORT_OPTIONS, inboxTabStrip } from './inbox-config';
 import { useInboxState } from './useInboxState';
 
 const CREATE_HREF = '/vocs?action=create';
@@ -162,6 +163,10 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
   // A denied Inbox needs a local toolbar only when it has an action the host cannot render.
   const showToolbar = !inboxPermissionBlocked || (canCreate && primaryActionTarget === null);
 
+  const mineFiltered = area !== undefined || Object.keys(currentFilters).length > 0;
+  const mineEmptyTitle = mineFiltered
+    ? VOC_AREA_FILTER_EMPTY_COPY.title
+    : VOC_INBOX_ASSIGNMENT_COPY[lang].mineEmpty;
   const list = (
     <>
       {!showToolbar && deniedCreateAction}
@@ -169,8 +174,7 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
         {...(view === 'my' ? { title: GLOSSARY.myVocs } : {})}
         {...(view === 'inbox' && !inboxPermissionBlocked
           ? {
-              tabs: INBOX_TABS,
-              tabsMaxVisible: 3,
+              ...inboxTabStrip(lang, activeTab),
               activeTab,
               onTabChange: handleTabChange,
             }
@@ -295,6 +299,7 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
             {...(view === 'inbox' && activeTab === 'unassigned'
               ? { unassignedBadgeTone: 'neutral' as const }
               : {})}
+            {...(view === 'inbox' && activeTab === 'mine' ? { emptyTitle: mineEmptyTitle } : {})}
             searching={isSearching}
             areaFiltered={view === 'inbox' && area !== undefined}
             areaLabel={areaLabel}

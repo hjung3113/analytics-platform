@@ -7,6 +7,7 @@ import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
+import { isInboxOnlyVocTab, vocTabEnumSchema } from '@ap/feature-shared';
 import * as React from 'react';
 import { type SearchTabTransition, useVocListPages } from '../hooks/useVocListPages';
 import {
@@ -40,10 +41,8 @@ export function useInboxState(view: 'inbox' | 'my') {
   // #821: the URL q is the source of truth for the fetch; the box keeps a
   // local draft so keystrokes do not navigate on every character.
   const urlQ = search.q ?? '';
-  // #821 owner decision: a search covers the whole inbox. The inbox has no
-  // "all" tab, so a tab-scoped search could never find an already-triaged VOC.
-  // Starting a search drops the tab (remembered below); a tab picked during the
-  // search narrows it to that tab.
+  // #821: with no explicit selector, search and Area links cover all statuses.
+  // Starting a search from a legacy status queue still searches the whole Inbox.
   const searchingAllTabs = view === 'inbox' && urlQ !== '' && search.tab === undefined;
   const activeTab = searchingAllTabs
     ? ''
@@ -79,7 +78,7 @@ export function useInboxState(view: 'inbox' | 'my') {
     (draft: string, base: string) => {
       const urlTab = search.tab;
       const clearing = draft === '';
-      const starting = base === '' && !clearing && view === 'inbox';
+      const starting = base === '' && !clearing && view === 'inbox' && !isInboxOnlyVocTab(urlTab);
       if (starting) tabBeforeSearchRef.current = urlTab;
       const restoreTab = clearing ? tabBeforeSearchRef.current : undefined;
       if (clearing) tabBeforeSearchRef.current = undefined;
@@ -103,7 +102,7 @@ export function useInboxState(view: 'inbox' | 'my') {
             ? { ...rest, tab: restoreTab }
             : rest;
         }
-        if (starting) {
+        if (starting && !isInboxOnlyVocTab(rest.tab)) {
           const { tab: _tab, ...withoutTab } = rest;
           return { ...withoutTab, q: draft };
         }
@@ -206,7 +205,10 @@ export function useInboxState(view: 'inbox' | 'my') {
     keptSystemId,
     inboxPermissionBlocked,
     isSearching: urlQ !== '',
-    handleTabChange: (next: string): void => write((prev) => ({ ...prev, tab: next as InboxTab })),
+    handleTabChange: (next: string): void => {
+      const tab = vocTabEnumSchema.safeParse(next);
+      if (tab.success) write((prev) => ({ ...prev, tab: tab.data }));
+    },
     handleFiltersChange: (next: Record<string, string[]>): void =>
       write((prev) => {
         const {

@@ -56,6 +56,50 @@ function Inbox() {
   );
 }
 afterEach(() => vi.unstubAllGlobals());
+it('restores the Inbox queue from the actual history stack and a deep link', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [], total: 0 })));
+  const root = createRootRoute({ component: Outlet });
+  const route = createRoute({
+    getParentRoute: () => root,
+    path: '/vocs',
+    validateSearch: validateVocSearch,
+    component: Inbox,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([route]),
+    history: createMemoryHistory({ initialEntries: ['/vocs'] }),
+  });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+
+  const selectedTab = (name: string) => screen.findByRole('tab', { name, selected: true });
+  expect(await selectedTab('미분류')).toBeInTheDocument();
+  expect(router.state.location.search).toEqual({});
+  for (const [name, tab] of [['전체', 'all'], ['내 담당', 'mine'], ['미배정', 'unassigned']] as const) {
+    fireEvent.mouseDown(screen.getByRole('tab', { name }));
+    expect(await selectedTab(name)).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ tab });
+  }
+
+  await act(async () => router.history.back());
+  expect(await selectedTab('내 담당')).toBeInTheDocument();
+  await act(async () => router.history.back());
+  expect(await selectedTab('전체')).toBeInTheDocument();
+  await act(async () => router.history.forward());
+  expect(await selectedTab('내 담당')).toBeInTheDocument();
+  await act(async () => router.history.push(
+    '/vocs?view=inbox&tab=mine&sort=created_at:asc&filter.owner=assigned&filter.analytics_area=unset',
+  ));
+  expect(await selectedTab('내 담당')).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: '필터 초기화' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({
+    view: 'inbox', tab: 'mine', sort: 'created_at:asc', 'filter.owner': 'assigned',
+  }));
+});
+
 describe('VOC Area filter history', () => {
   it.each([false, true])(
     'preserves the resolved Area across selection, panel close, reset and history (archived=%s)',

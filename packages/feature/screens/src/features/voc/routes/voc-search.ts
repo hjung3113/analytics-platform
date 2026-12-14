@@ -4,7 +4,7 @@ import { isSearchFieldValueValid, parseRouteSearch, returnToField } from '../../
 // The route file re-exports these for existing consumers (findings route,
 // tests).
 
-import { listVocsQuerySchema, vocTabEnumSchema } from '@ap/feature-shared';
+import { isInboxOnlyVocTab, listVocsQuerySchema, vocTabEnumSchema } from '@ap/feature-shared';
 import { z } from 'zod';
 
 export const vocSearchSchema = z
@@ -40,7 +40,11 @@ export const vocSearchSchema = z
 export type VocSearch = z.infer<typeof vocSearchSchema>;
 
 export function validateVocSearch(raw: unknown) {
-  return parseRouteSearch(vocSearchSchema, raw);
+  const search = parseRouteSearch(vocSearchSchema, raw);
+  if ((search.view === 'my' || search.view === 'triage') && isInboxOnlyVocTab(search.tab)) {
+    return { ...search, tab: undefined };
+  }
+  return search;
 }
 
 /**
