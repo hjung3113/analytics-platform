@@ -30,6 +30,7 @@
     "src/modules/eqv/__tests__/eqv-read-menu-drift.test.ts",
     "src/modules/eqv/__tests__/equipment-id-drift.test.ts",
     "src/modules/log-rules/__tests__/log-rules-read-menu-drift.test.ts",
+    "src/modules/log-datasets/__tests__/suite-read-menu-drift.test.ts",
     "src/modules/menu-query/__tests__/home-notices-read-menu-drift.test.ts",
     "src/modules/log-explorer/__tests__/menu-source-row-drift.test.ts",
     "src/modules/improvement-items/__tests__/item-menu-drift.test.ts",

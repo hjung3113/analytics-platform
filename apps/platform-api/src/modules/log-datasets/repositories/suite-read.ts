@@ -156,16 +156,16 @@ export async function getSuiteDetail(tx: Tx, workspaceId: string, actorId: strin
 export type RunItemOut = { ordinal: number; restricted: true } | {
   ordinal: number;
   restricted: false;
-  datasetId?: string;
-  datasetName?: string;
-  datasetRevisionId?: string;
-  revisionSeq?: number;
-  baselineId?: string;
-  baselineSeq?: number;
-  sampleManifestDigest?: string;
-  baselineDigest?: string;
-  baselineStale?: unknown;
-  requestId?: string;
+  datasetId: string;
+  datasetName: string;
+  datasetRevisionId: string;
+  revisionSeq: number;
+  baselineId: string;
+  baselineSeq: number;
+  sampleManifestDigest: string;
+  baselineDigest: string;
+  baselineStale: unknown;
+  requestId: string;
   /** The state of the item's request (the derived-state input); `null` when the request is unknown to the queue. */
   requestState: string | null;
   attemptCount: number | null;
