@@ -9,6 +9,7 @@ import {
   searchPopupStates,
   type SearchPopupRenderedId,
   type SearchPopupSample,
+  type SearchPopupSurface,
 } from '../searchPopup.design.js';
 
 afterEach(() => {
@@ -50,15 +51,72 @@ function renderMulti(overrides: Partial<MultiComboboxProps> = {}) {
   return { ...view, onValuesChange };
 }
 
-function forEachOpenSurface(sample: SearchPopupSample, check: (input: HTMLElement, change: ReturnType<typeof vi.fn>, multi: boolean) => void) {
-  const combo = renderCombobox({ ...sample.combobox, onLoadMore: sample.combobox?.hasMore ? vi.fn() : undefined });
-  fireEvent.click(screen.getByRole('combobox'));
-  check(screen.getByRole('textbox'), combo.onChange, false);
-  combo.unmount();
+function reach(sample: SearchPopupSample, surface: SearchPopupSurface, beforeQuery?: (input: HTMLElement) => void) {
+  const multi = surface === 'multi-combobox';
+  const input = () => screen.getByRole(multi ? 'combobox' : 'textbox');
+  const trigger = () => multi ? screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }) : screen.getByRole('combobox');
+  for (const step of sample.steps ?? []) {
+    switch (step.kind) {
+      case 'focus-trigger':
+        trigger().focus();
+        break;
+      case 'open':
+        fireEvent.click(trigger());
+        break;
+      case 'open-selected':
+        fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.selectedSummaryLabel(sample.multi?.values?.length ?? 0) }));
+        break;
+      case 'query':
+        beforeQuery?.(input());
+        fireEvent.change(input(), { target: { value: step.value } });
+        break;
+      case 'arrow-down':
+        fireEvent.keyDown(input(), { key: 'ArrowDown' });
+        break;
+      case 'composing-enter': {
+        const { variant } = step;
+        switch (variant) {
+          case 'native':
+            fireEvent.keyDown(input(), { key: 'Enter', isComposing: true });
+            break;
+          case 'legacy':
+            fireEvent.keyDown(input(), { key: 'Enter', keyCode: 229 });
+            break;
+          case 'after-composition':
+            fireEvent.compositionStart(input());
+            fireEvent.compositionEnd(input());
+            fireEvent.keyDown(input(), { key: 'Enter' });
+            break;
+          default:
+            assertNever(variant);
+        }
+        break;
+      }
+      default:
+        assertNever(step);
+    }
+  }
+}
 
-  const multi = renderMulti({ ...sample.multi, onLoadMore: sample.multi?.hasMore ? vi.fn() : undefined });
-  fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }));
-  check(screen.getByRole('combobox'), multi.onValuesChange, true);
+function forEachOpenSurface(
+  sample: SearchPopupSample,
+  check: (input: HTMLElement, change: ReturnType<typeof vi.fn>, multi: boolean) => void,
+  beforeQuery?: (input: HTMLElement) => void,
+) {
+  const other = sample.surface === 'combobox' ? 'multi-combobox' : 'combobox';
+  for (const surface of [sample.surface, other] as const) {
+    if (surface === 'combobox') {
+      const combo = renderCombobox({ ...sample.combobox, onLoadMore: sample.combobox?.hasMore ? vi.fn() : undefined });
+      reach(sample, surface, beforeQuery);
+      check(screen.getByRole('textbox'), combo.onChange, false);
+      combo.unmount();
+    } else {
+      const multi = renderMulti({ ...sample.multi, onLoadMore: sample.multi?.hasMore ? vi.fn() : undefined });
+      reach(sample, surface, beforeQuery);
+      check(screen.getByRole('combobox'), multi.onValuesChange, true);
+      multi.unmount();
+    }
+  }
 }
 
 describe('search.popup state definitions (#4132)', () => {
@@ -112,7 +170,7 @@ describe('search.popup state definitions (#4132)', () => {
           expect(trigger).toHaveClass('text-text-primary');
           expect(trigger).not.toHaveClass('text-text-muted');
           cleanup();
-          renderMulti({ ...sample.multi, clearAction: { label: '초기화', onClear: vi.fn() } });
+          renderMulti({ ...sample.multi, clearAction: sample.clearLabel ? { label: sample.clearLabel, onClear: vi.fn() } : undefined });
           expect(screen.getByRole('button', { name: 'SYN-A · 식각 선택 해제' })).toBeInTheDocument();
           expect(screen.getByRole('button', { name: '선택 3건' })).toHaveTextContent('+1');
           expect(screen.getByRole('button', { name: '초기화' })).toBeInTheDocument();
@@ -149,6 +207,7 @@ describe('search.popup state definitions (#4132)', () => {
           renderCombobox(sample.combobox);
           const comboTrigger = screen.getByRole('combobox');
           expect(comboTrigger).toHaveClass('focus-visible:ring-focus-ring');
+          reach(sample, 'combobox');
           fireEvent.click(comboTrigger);
           fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
           await waitFor(() => expect(comboTrigger).toHaveFocus());
@@ -156,6 +215,7 @@ describe('search.popup state definitions (#4132)', () => {
           renderMulti(sample.multi);
           const multiTrigger = screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label });
           expect(multiTrigger).toHaveClass('focus-visible:ring-focus-ring');
+          reach(sample, 'multi-combobox');
           fireEvent.click(multiTrigger);
           fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
           await waitFor(() => expect(multiTrigger).toHaveFocus());
@@ -163,7 +223,7 @@ describe('search.popup state definitions (#4132)', () => {
         }
         case 'open-idle': {
           renderCombobox(sample.combobox);
-          fireEvent.click(screen.getByRole('combobox'));
+          reach(sample, 'combobox');
           const comboInput = screen.getByRole('textbox');
           expect(comboInput).toHaveFocus();
           expect(comboInput).toHaveClass('popup-search-field', 'rounded-md');
@@ -176,7 +236,7 @@ describe('search.popup state definitions (#4132)', () => {
           cleanup();
           renderMulti(sample.multi);
           const multiTrigger = screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label });
-          fireEvent.click(multiTrigger);
+          reach(sample, 'multi-combobox');
           const multiInput = screen.getByRole('combobox');
           expect(multiInput).toHaveFocus();
           expect(multiInput).toHaveClass('popup-search-field', 'rounded-md');
@@ -191,19 +251,15 @@ describe('search.popup state definitions (#4132)', () => {
         }
         case 'open-filtering': {
           forEachOpenSurface(sample, (input, onChange) => {
-            fireEvent.keyDown(input, { key: 'ArrowDown' });
-            expect(input).toHaveAttribute('aria-activedescendant');
-            fireEvent.change(input, { target: { value: sample.query } });
             expect(screen.getAllByRole('option')).toHaveLength(1);
             expect(screen.getByRole('option', { name: /SYN-C/ })).toBeInTheDocument();
             expect(input).not.toHaveAttribute('aria-activedescendant');
             expect(onChange).not.toHaveBeenCalled();
-          });
+          }, input => expect(input).toHaveAttribute('aria-activedescendant'));
           break;
         }
         case 'option-active': {
           forEachOpenSurface(sample, input => {
-            fireEvent.keyDown(input, { key: 'ArrowDown' });
             const first = screen.getByRole('option', { name: /SYN-A/ });
             expect(input).toHaveFocus();
             expect(input).toHaveAttribute('aria-activedescendant', first.id);
@@ -214,7 +270,6 @@ describe('search.popup state definitions (#4132)', () => {
         case 'option-selected':
         case 'option-selected+active': {
           forEachOpenSurface(sample, input => {
-            if (sample.highlightFirst) fireEvent.keyDown(input, { key: 'ArrowDown' });
             const first = screen.getByRole('option', { name: /SYN-A/ });
             expect(first).toHaveAttribute('aria-selected', 'true');
             expect(first).toHaveClass('font-medium');
@@ -244,25 +299,23 @@ describe('search.popup state definitions (#4132)', () => {
         }
         case 'open-empty': {
           renderCombobox(sample.combobox);
-          fireEvent.click(screen.getByRole('combobox'));
-          fireEvent.change(screen.getByRole('textbox'), { target: { value: sample.query ?? '없는항목' } });
+          reach(sample, 'combobox');
           const comboEmpty = screen.getByText('일치하는 항목이 없습니다');
           expect(comboEmpty).toHaveClass('text-text-muted');
           cleanup();
           renderMulti(sample.multi);
-          fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }));
-          fireEvent.change(screen.getByRole('combobox'), { target: { value: sample.query ?? '없는항목' } });
+          reach(sample, 'multi-combobox');
           expect(screen.getByText('일치하는 항목이 없습니다')).toHaveClass('text-text-secondary');
           break;
         }
         case 'open-loading': {
           renderCombobox(sample.combobox);
-          fireEvent.click(screen.getByRole('combobox'));
+          reach(sample, 'combobox');
           expect(screen.getByRole('listbox')).toHaveAttribute('aria-busy', 'true');
           expect(screen.getByText('불러오는 중…')).toBeInTheDocument();
           cleanup();
           renderMulti(sample.multi);
-          fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }));
+          reach(sample, 'multi-combobox');
           expect(screen.getByRole('listbox')).toHaveAttribute('aria-busy', 'true');
           expect(screen.getByRole('status')).toHaveTextContent('불러오는 중…');
           break;
@@ -284,7 +337,7 @@ describe('search.popup state definitions (#4132)', () => {
         case 'open-has-more': {
           const onLoadMore = vi.fn();
           renderCombobox({ ...sample.combobox, onLoadMore });
-          fireEvent.click(screen.getByRole('combobox'));
+          reach(sample, 'combobox');
           const comboMore = screen.getByRole('button', { name: '더 보기' });
           expect(comboMore).toHaveClass('text-accent-primary', 'border-border-subtle');
           fireEvent.click(comboMore);
@@ -292,7 +345,7 @@ describe('search.popup state definitions (#4132)', () => {
           cleanup();
           const onMultiLoadMore = vi.fn();
           renderMulti({ ...sample.multi, onLoadMore: onMultiLoadMore });
-          fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }));
+          reach(sample, 'multi-combobox');
           const multiInput = screen.getByRole('combobox');
           fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
           expect(onMultiLoadMore).toHaveBeenCalledOnce();
@@ -302,7 +355,7 @@ describe('search.popup state definitions (#4132)', () => {
         case 'open-error': {
           const onRetry = vi.fn();
           renderMulti({ ...sample.multi, onRetry });
-          fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }));
+          reach(sample, 'multi-combobox');
           const alert = screen.getByRole('alert');
           expect(alert).toHaveTextContent('목록을 불러오지 못했습니다.');
           expect(alert).toHaveClass('text-text-danger-label');
@@ -312,7 +365,7 @@ describe('search.popup state definitions (#4132)', () => {
         }
         case 'open-selected-view': {
           renderMulti(sample.multi);
-          fireEvent.click(screen.getByRole('button', { name: '선택 3건' }));
+          reach(sample, 'multi-combobox');
           const region = screen.getByRole('region', { name: '선택 3건' });
           expect(region).toHaveClass('focus-visible:ring-focus-ring');
           expect(within(region).getByRole('button', { name: '모두 해제' })).toBeInTheDocument();
@@ -320,7 +373,7 @@ describe('search.popup state definitions (#4132)', () => {
         }
         case 'open-max-selected': {
           const { onValuesChange } = renderMulti(sample.multi);
-          fireEvent.click(screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }));
+          reach(sample, 'multi-combobox');
           expect(screen.getByRole('note')).toHaveTextContent('최대 2건까지 고를 수 있습니다.');
           // Today's behaviour: unselected option stays clickable/not aria-disabled, but toggle ignores additions at limit.
           const unselected = screen.getByRole('option', { name: /SYN-D/ });
@@ -331,17 +384,6 @@ describe('search.popup state definitions (#4132)', () => {
         }
         case 'open-ime-composing': {
           forEachOpenSurface(sample, (input, onChange) => {
-            fireEvent.keyDown(input, { key: 'ArrowDown' });
-            fireEvent(input, new KeyboardEvent('keydown', {
-              key: 'Enter', bubbles: true, cancelable: true, isComposing: true,
-            }));
-            const legacyEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-            const imeKeyCode = 229;
-            Object.defineProperty(legacyEnter, 'keyCode', { value: imeKeyCode });
-            fireEvent(input, legacyEnter);
-            fireEvent.compositionStart(input);
-            fireEvent.compositionEnd(input);
-            fireEvent.keyDown(input, { key: 'Enter' });
             expect(onChange).not.toHaveBeenCalled();
             expect(input).toHaveFocus();
             fireEvent.keyDown(input, { key: 'Enter' });

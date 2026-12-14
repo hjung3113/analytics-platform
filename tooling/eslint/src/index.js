@@ -855,6 +855,7 @@ const STORYBOOK_RESTRICTION = { ...MENU_RESTRICTION, allowSubpaths: [...UI_THEME
 export const storybook = [
   REACT_HOOKS,
   layerConfig({ restriction: STORYBOOK_RESTRICTION }),
+  testEntryOverride(STORYBOOK_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   // The palette preview assembles a Shell consumer and exercises the host's leave guard (#4132).
   appOverride(['src/states/CommandPaletteHostPreview.tsx'], {
     ...STORYBOOK_RESTRICTION,

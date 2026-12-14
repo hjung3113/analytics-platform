@@ -1,39 +1,29 @@
-import { lazy } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRegistry, I18nProvider, PlatformProvider, useUnsavedGuard } from '@ap/kernel';
 import { useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
-import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import { groupId, spaceId, type GroupId } from '@ap/contracts';
+import { memoryStorage, testAdapter, testMenu, testScreen, testSession, testSpace } from '@ap/kernel/testing';
+import { groupId, spaceId } from '@ap/contracts';
 import { CommandPalette } from '../CommandPalette';
 import {
+  COMMAND_PALETTE_WORLD,
   commandPaletteMeaningDetails,
   commandPaletteStates,
   type CommandPaletteRenderedId,
+  type CommandPaletteSample,
 } from '../commandPalette.design';
-
-const noFeatures = { export: false, savedView: false, annotate: false, compare: false };
-const page = lazy(async () => ({ default: () => null }));
-const menu = (id: string, group: GroupId, path: string, label: { ko: string; en: string }, over: object = {}) => ({
-  id, group, path, label, description: { ko: '', en: '' }, icon: House, permission: 'platform:view' as const,
-  requiresScope: false, context: noContext, pageType: 'overview' as const, features: noFeatures, pageKeys: [], ...over,
-});
 
 const registry = createRegistry({
   spaces: [
-    testSpace({ id: spaceId('mars'), label: { ko: 'MARS', en: 'MARS' }, homeMenuId: 'home' }),
+    testSpace({ id: spaceId(COMMAND_PALETTE_WORLD.spaceId), label: { ko: 'MARS', en: 'MARS' }, homeMenuId: COMMAND_PALETTE_WORLD.homeMenuId }),
   ],
-  groups: [
-    { id: groupId('overview'), label: { ko: '분석', en: 'Analytics' }, icon: House, space: spaceId('mars') },
-    { id: groupId('equipment'), label: { ko: '설비관리', en: 'Equipment' }, icon: House, space: spaceId('mars') },
-    { id: groupId('noticeVoc'), label: { ko: '공지·VOC', en: 'Notice & VOC' }, icon: House, space: null },
-  ],
-  menus: [
-    menu('home', groupId('overview'), '/home', { ko: '홈', en: 'Home' }, { primary: true, pageType: 'overview', component: page }),
-    menu('equipment', groupId('equipment'), '/equipment', { ko: '설비', en: 'Equipment' }, { primary: true, pageType: 'analysis', query: { mode: 'live' as const }, component: page }),
-    menu('notices', groupId('noticeVoc'), '/notices', { ko: '공지', en: 'Notices' }, { primary: true, permission: 'notice:view', pageType: 'catalog' }),
-  ],
+  groups: COMMAND_PALETTE_WORLD.groups.map(({ id, label, space }) => ({
+    id: groupId(id), label, icon: House, space: space === null ? null : spaceId(space),
+  })),
+  menus: COMMAND_PALETTE_WORLD.menus.map(({ id, path, group, label, implemented }) =>
+    testMenu({ id, path, label, group: groupId(group), component: implemented ? testScreen : undefined }),
+  ),
 });
 
 const storage = memoryStorage();
@@ -41,7 +31,7 @@ beforeEach(() => {
   storage.clear();
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal('localStorage', storage);
-  window.history.replaceState(null, '', '/home');
+  window.history.replaceState(null, '', COMMAND_PALETTE_WORLD.startAddress);
 });
 afterEach(() => {
   cleanup();
@@ -60,7 +50,7 @@ function DirtyGuard({ active }: { active: boolean }) {
   return request && <output data-testid="leave-request">{request.via} · {request.destination?.ko}</output>;
 }
 
-function mountPalette({ open, blockLeave = false }: { open: boolean; blockLeave?: boolean }) {
+function mountPalette({ steps, blockLeave }: CommandPaletteSample) {
   const session = testSession(['platform:view', 'notice:view']);
   const forbidden = { outcome: 'forbidden' as const, data: null, assessments: [], trust: null, correlationId: 'fixture' };
   const adapter = testAdapter({
@@ -77,7 +67,25 @@ function mountPalette({ open, blockLeave = false }: { open: boolean; blockLeave?
       </PlatformProvider>
     </I18nProvider>,
   );
-  if (open) fireEvent.click(screen.getByRole('button', { name: 'open palette' }));
+  const input = () => screen.getByRole('combobox', { name: '메뉴 검색' });
+  for (const step of steps) {
+    switch (step.kind) {
+      case 'open':
+        fireEvent.click(screen.getByRole('button', { name: 'open palette' }));
+        break;
+      case 'query':
+        fireEvent.change(input(), { target: { value: step.value } });
+        break;
+      case 'key':
+        fireEvent.keyDown(input(), { key: step.key });
+        break;
+      case 'composing-enter':
+        fireEvent.keyDown(input(), { key: 'Enter', isComposing: true });
+        break;
+      default:
+        assertNever(step);
+    }
+  }
 }
 
 function assertNever(value: never): never {
@@ -102,8 +110,8 @@ describe('CommandPalette state definitions (#4132)', () => {
     it(state, () => {
       const id = state as CommandPaletteRenderedId;
       const { sample } = design;
-      mountPalette({ open: sample.open, blockLeave: sample.blockLeave });
       const initialPath = window.location.pathname;
+      mountPalette(sample);
 
       switch (id) {
         case 'closed-empty': {
@@ -124,8 +132,6 @@ describe('CommandPalette state definitions (#4132)', () => {
           break;
         }
         case 'open-filtering': {
-          const search = screen.getByRole('combobox', { name: '메뉴 검색' });
-          fireEvent.change(search, { target: { value: sample.query ?? '설비' } });
           const options = screen.getAllByRole('option');
           expect(options).toHaveLength(1);
           expect(options[0]).toHaveTextContent('설비');
@@ -136,9 +142,6 @@ describe('CommandPalette state definitions (#4132)', () => {
         case 'option-active': {
           const search = screen.getByRole('combobox', { name: '메뉴 검색' });
           const options = screen.getAllByRole('option');
-          for (let step = 0; step < (sample.moveDownSteps ?? 1); step += 1) {
-            fireEvent.keyDown(search, { key: 'ArrowDown' });
-          }
           expect(search).toHaveFocus();
           expect(options[1]).toHaveAttribute('aria-selected', 'true');
           expect(options[1]).toHaveClass('bg-accent-primary-soft', 'forced-active-outline');
@@ -149,24 +152,16 @@ describe('CommandPalette state definitions (#4132)', () => {
           break;
         }
         case 'open-empty': {
-          const search = screen.getByRole('combobox', { name: '메뉴 검색' });
-          fireEvent.change(search, { target: { value: sample.query ?? 'zzzz-no-match' } });
           expect(screen.queryAllByRole('option')).toHaveLength(0);
           expect(screen.getByRole('listbox')).toHaveTextContent('일치하는 메뉴가 없습니다');
           break;
         }
         case 'open-ime-composing': {
-          const search = screen.getByRole('combobox', { name: '메뉴 검색' });
-          fireEvent.keyDown(search, { key: 'ArrowDown' });
-          const composingEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
-          fireEvent(search, composingEnter);
           expect(screen.getByRole('dialog')).toBeInTheDocument();
           expect(window.location.pathname).toBe(initialPath);
           break;
         }
         case 'open-suggested': {
-          const search = screen.getByRole('combobox', { name: '메뉴 검색' });
-          fireEvent.change(search, { target: { value: sample.query ?? 'Eqipment' } });
           expect(screen.getByRole('listbox')).toHaveTextContent('이 메뉴를 찾으셨나요');
           expect(screen.getByRole('option', { name: /설비/ })).toBeInTheDocument();
           break;
@@ -193,14 +188,12 @@ describe('CommandPalette state definitions (#4132)', () => {
         }
         case 'leave-guarded': {
           const input = screen.getByRole('combobox', { name: '메뉴 검색' });
-          fireEvent.change(input, { target: { value: sample.query } });
           const candidate = screen.getByRole('option', { name: /설비/ });
-          fireEvent.keyDown(input, { key: 'Enter' });
           expect(screen.getByTestId('leave-request')).toHaveTextContent('palette · 설비');
 
           fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
           expect(screen.getByRole('dialog')).toBeInTheDocument();
-          expect(input).toHaveValue(sample.query);
+          expect(input).toHaveValue('설비');
           expect(input).toHaveAttribute('aria-activedescendant', candidate.id);
           expect(candidate).toHaveAttribute('aria-selected', 'true');
           expect(window.location.pathname).toBe(initialPath);

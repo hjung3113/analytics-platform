@@ -32,12 +32,30 @@ type CommandPaletteUnrenderedId =
   | 'search-input-invalid'
   | 'inline-mention-popup';
 
+export const COMMAND_PALETTE_WORLD = {
+  startAddress: '/mars/home',
+  spaceId: 'mars',
+  homeMenuId: 'home',
+  groups: [
+    { id: 'overview', label: { ko: '분석', en: 'Analysis' }, space: 'mars' },
+    { id: 'equipment', label: { ko: '설비관리', en: 'Equipment' }, space: 'mars' },
+    { id: 'notices', label: { ko: '공지·VOC', en: 'Notice & VOC' }, space: null },
+  ],
+  menus: [
+    { id: 'home', path: '/mars/home', group: 'overview', label: { ko: '홈', en: 'Home' }, implemented: true },
+    { id: 'equipment', path: '/mars/equipment', group: 'equipment', label: { ko: '설비 분석', en: 'Equipment' }, implemented: true },
+    { id: 'notices', path: '/notices', group: 'notices', label: { ko: '공지', en: 'Notices' }, implemented: false },
+  ],
+} as const;
+
+export type CommandPaletteReachStep =
+  | { kind: 'open' }
+  | { kind: 'query'; value: string }
+  | { kind: 'key'; key: 'ArrowDown' | 'Enter' }
+  | { kind: 'composing-enter' };
+
 export type CommandPaletteSample = {
-  open: boolean;
-  query?: string;
-  moveDownSteps?: number;
-  composeEnter?: boolean;
-  includePlanned?: boolean;
+  steps: readonly CommandPaletteReachStep[];
   blockLeave?: boolean;
 };
 
@@ -114,7 +132,7 @@ export const commandPaletteStates: CommandPaletteStateDefinitions = {
     label: '닫힘 (미마운트)',
     expected: 'paletteOpen이 false이면 Dialog를 마운트하지 않는다.',
     tokens: [],
-    sample: { open: false },
+    sample: { steps: [] },
   },
   'closed-selected': {
     label: '닫힘 · 선택됨 (미표현)',
@@ -145,21 +163,21 @@ export const commandPaletteStates: CommandPaletteStateDefinitions = {
     expected: '오늘 동작: DialogContent(surface-card)와 팔레트 스크림, popup-search-field 자동 초점, 하단 힌트(surface-sunken)를 표시하고 열림 즉시 첫 항목(active = 0)을 활성 상태로 둔다. 후속 결정: 즉시 이동과 검색 필터 초기 활성 기준 정리는 별도 단계.',
     interaction: '팔레트를 열어 검색 입력 초점과 첫 항목 강조를 확인한다.',
     tokens: ['surface-card', ACCENT_PRIMARY, BORDER_SUBTLE, BORDER_CONTROL, 'surface-field-filled', 'focus-ring', 'surface-sunken', TEXT_MUTED, TEXT_SECONDARY],
-    sample: { open: true },
+    sample: { steps: [{ kind: 'open' }] },
   },
   'open-filtering': {
     label: '열림 · 검색 필터링',
     expected: '검색어를 입력하면 일치 메뉴만 남기고 활성 인덱스를 0으로 초기화하며 현재 경로를 바꾸지 않는다.',
     interaction: '검색 입력에 «설비»를 입력한다.',
     tokens: [BORDER_CONTROL, 'surface-field-filled', ACCENT_PRIMARY_SOFT, TEXT_PRIMARY],
-    sample: { open: true, query: '설비' },
+    sample: { steps: [{ kind: 'open' }, { kind: 'query', value: '설비' }] },
   },
   'option-active': {
     label: '후보 강조 (active + CornerDownLeft)',
     expected: 'ArrowDown/ArrowUp 이동 시 검색 입력 초점을 유지한 채 aria-activedescendant, aria-selected="true", 연한 강조 배경, forced-active-outline, CornerDownLeft 아이콘을 갱신한다.',
     interaction: '열린 검색 입력에서 ArrowDown을 눌러 다음 항목으로 이동한다.',
     tokens: [ACCENT_PRIMARY_SOFT, TEXT_SECONDARY, TEXT_MUTED],
-    sample: { open: true, moveDownSteps: 1 },
+    sample: { steps: [{ kind: 'open' }, { kind: 'key', key: 'ArrowDown' }] },
   },
   'option-selected': {
     label: '확정 선택 옵션 (미표현)',
@@ -178,7 +196,7 @@ export const commandPaletteStates: CommandPaletteStateDefinitions = {
     expected: '일치 메뉴와 근접 추천이 모두 없으면 paletteEmpty 안내 문구를 가운데 표시한다.',
     interaction: '검색 입력에 일치하지 않는 긴 문자열을 입력한다.',
     tokens: [TEXT_MUTED],
-    sample: { open: true, query: 'zzzz-no-match' },
+    sample: { steps: [{ kind: 'open' }, { kind: 'query', value: 'zzzz-no-match' }] },
   },
   'open-loading': {
     label: '열림 · 불러오는 중 (미표현)',
@@ -215,7 +233,7 @@ export const commandPaletteStates: CommandPaletteStateDefinitions = {
     expected: '한글 등 IME 조합 중 Enter(isComposing)는 이동을 실행하지 않고 팔레트를 열어 둔다.',
     interaction: '열린 검색 입력에서 조합 중 Enter 이벤트를 보낸다.',
     tokens: ['focus-ring'],
-    sample: { open: true, composeEnter: true },
+    sample: { steps: [{ kind: 'open' }, { kind: 'key', key: 'ArrowDown' }, { kind: 'composing-enter' }] },
   },
   'search-input-invalid': {
     label: '팝업 내부 검색 입력 오류 (미표현)',
@@ -234,26 +252,26 @@ export const commandPaletteStates: CommandPaletteStateDefinitions = {
     expected: '직접 일치가 없고 한 글자 차이 메뉴가 있으면 paletteDidYouMean 안내와 근접 추천 섹션을 표시한다.',
     interaction: '검색 입력에 한 글자 오타(예: «Eqipment»)를 입력한다.',
     tokens: [TEXT_MUTED, ACCENT_PRIMARY_SOFT],
-    sample: { open: true, query: 'Eqipment' },
+    sample: { steps: [{ kind: 'open' }, { kind: 'query', value: 'Eqipment' }] },
   },
   'option-planned': {
     label: '예정 메뉴 섹션 (@planned)',
     expected: 'component가 없는 미구현 메뉴는 @planned 섹션으로 묶이고 메타 줄에 예정 표시를 덧붙이며 활성·선택 가능하다.',
     tokens: [TEXT_MUTED, TEXT_SECONDARY, ACCENT_PRIMARY_SOFT],
-    sample: { open: true, includePlanned: true },
+    sample: { steps: [{ kind: 'open' }] },
   },
   'close-button': {
     label: '검색 필드 내부 닫기 버튼',
     expected: '검색 입력 오른쪽 안쪽에 단일 닫기 버튼(size-7, forced-focus-outline, focus-ring, surface-row-hover)을 배치하고 클릭 시 팔레트를 닫는다.',
     interaction: '검색 입력 오른쪽 닫기 버튼을 클릭한다.',
     tokens: ['focus-ring', 'surface-row-hover', TEXT_MUTED, TEXT_PRIMARY],
-    sample: { open: true },
+    sample: { steps: [{ kind: 'open' }] },
   },
   'leave-guarded': {
     label: '이탈 확인 중 팔레트 보호 (leaveRequest)',
     expected: 'leaveRequest가 활성화되면 ⌘K/Ctrl+K 단축키 토글을 차단하고, 보류된 이동 동안 팔레트를 닫지 않는다.',
     interaction: '작성 중인 화면에서 설비 메뉴로 이동해 이탈 요청을 띄운 뒤 ⌘K 단축키를 누른다.',
     tokens: ['surface-card', ACCENT_PRIMARY],
-    sample: { open: true, blockLeave: true, query: '설비' },
+    sample: { blockLeave: true, steps: [{ kind: 'open' }, { kind: 'query', value: '설비' }, { kind: 'key', key: 'Enter' }] },
   },
 };

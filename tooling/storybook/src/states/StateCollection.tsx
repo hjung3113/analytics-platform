@@ -1,4 +1,5 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { Button } from '@ap/ui';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { SharedMeanings } from 'virtual:state-designs';
 import { SAMPLE } from '../foundations/tokens';
@@ -11,8 +12,42 @@ type StateCardProps = {
   reason?: string;
   tokens: readonly ThemeColorToken[];
   marks?: readonly { name: string; value: number | string }[];
-  children?: ReactNode;
+  sample?: (close: () => void) => ReactNode;
+  launchLabel?: string;
 };
+
+type Activation = { stateId: string | null; run: number };
+
+const ActiveSample = createContext<{
+  active: Activation;
+  activate: (stateId: string) => void;
+  close: () => void;
+} | null>(null);
+
+export function StateCollection({ children }: { children: ReactNode }) {
+  const [active, setActive] = useState<Activation>({ stateId: null, run: 0 });
+  const activate = (stateId: string) => setActive(previous => ({ stateId, run: previous.run + 1 }));
+  const close = () => setActive(previous => ({ ...previous, stateId: null }));
+  return <ActiveSample.Provider value={{ active, activate, close }}>{children}</ActiveSample.Provider>;
+}
+
+/** Start only after the keyed sample commits. A replaced sample cannot resume after an awaited step. */
+export function useSampleReach(reach: (signal: AbortSignal) => Promise<void>) {
+  const [run] = useState(() => reach);
+  const [result, setResult] = useState<{ status: 'running' | 'ready' } | { status: 'failed'; error: string }>({ status: 'running' });
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.resolve().then(async () => {
+      if (controller.signal.aborted) return;
+      await run(controller.signal);
+      if (!controller.signal.aborted) setResult({ status: 'ready' });
+    }).catch(cause => {
+      if (!controller.signal.aborted) setResult({ status: 'failed', error: String(cause) });
+    });
+    return () => controller.abort();
+  }, [run]);
+  return result;
+}
 
 export function StateCollectionShell({
   title,
@@ -54,7 +89,7 @@ export function StateCollectionShell({
           </div>
         </dl>
       </header>
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">{children}</div>
+      <StateCollection><div className="grid grid-cols-1 gap-4 xl:grid-cols-2">{children}</div></StateCollection>
     </div>
   );
 }
@@ -67,8 +102,12 @@ export function StateCard({
   reason,
   tokens,
   marks,
-  children,
+  sample,
+  launchLabel = '예시 열기',
 }: StateCardProps) {
+  const collection = useContext(ActiveSample);
+  if (!collection) throw new Error('StateCard requires StateCollection');
+  const { active, activate, close } = collection;
   return (
     <article
       data-state-card={stateId}
@@ -92,7 +131,12 @@ export function StateCard({
           <span className="break-keep">{reason}</span>
         </div>
       ) : (
-        <div className="rounded-md border border-border-subtle bg-surface-canvas p-3">{children}</div>
+        <div className="space-y-2 rounded-md border border-border-subtle bg-surface-canvas p-3">
+          {sample && <Button type="button" size="sm" variant="secondary" onClick={() => activate(stateId)}>{launchLabel}</Button>}
+          {sample && active.stateId === stateId && (
+            <div key={`${stateId}:${active.run}`} data-state-sample>{sample(close)}</div>
+          )}
+        </div>
       )}
 
       <div className="space-y-2 text-xs">

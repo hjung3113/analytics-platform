@@ -1,36 +1,124 @@
-import { useState, type ReactNode } from 'react';
-import { fireEvent, userEvent, within } from 'storybook/test';
-import { useUnsavedGuard } from '@ap/kernel';
-import { useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
-import { CommandPalette } from '@ap/shell';
-import type { CommandPaletteSample } from 'virtual:state-designs';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { fireEvent, within } from '@testing-library/dom';
+import { House } from 'lucide-react';
+import { groupId, spaceId } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, useI18n, useUnsavedGuard, type PlatformLocation } from '@ap/kernel';
+import { useHostPlatform } from '@ap/kernel/host';
+import { testAdapter, testMenu, testScreen, testSession, testSpace } from '@ap/kernel/testing';
+import { AppShell } from '@ap/shell';
+import { Button } from '@ap/ui';
+import { COMMAND_PALETTE_WORLD, type CommandPaletteSample } from 'virtual:state-designs';
+import { useSampleReach } from './StateCollection';
+import { PALETTE_PREVIEW_COPY } from './stateCollection.messages';
 
-type RunSample = (sample: CommandPaletteSample) => Promise<void>;
-
-export function CommandPaletteHostPreview({ children }: { children: (run: RunSample) => ReactNode }) {
-  const { setPaletteOpen, pathname } = useHostPlatform();
-  const leaveRequest = useLeaveRequest();
-  const [dirty, setDirty] = useState(false);
-  useUnsavedGuard(dirty);
-
-  const run: RunSample = async sample => {
-    setDirty(sample.blockLeave ?? false);
-    setPaletteOpen(sample.open);
-    if (!sample.open) return;
-
-    const input = await within(document.body).findByRole('combobox', { name: '메뉴 검색' });
-    if (sample.query) fireEvent.change(input, { target: { value: sample.query } });
-    for (let step = 0; step < (sample.moveDownSteps ?? 0); step += 1) {
-      await userEvent.keyboard('{ArrowDown}');
-    }
-    if (sample.composeEnter) fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
-    if (sample.blockLeave) await userEvent.keyboard('{Enter}');
+function createHost() {
+  const world = COMMAND_PALETTE_WORLD;
+  const space = spaceId(world.spaceId);
+  const registry = createRegistry({
+    spaces: [testSpace({ id: space, homeMenuId: world.homeMenuId })],
+    groups: world.groups.map(({ id, label, space: owner }) => ({
+      id: groupId(id), label, icon: House, space: owner === null ? null : spaceId(owner),
+    })),
+    menus: world.menus.map(({ id, path, group, label, implemented }) =>
+      testMenu({ id, path, label, group: groupId(group), component: implemented ? testScreen : undefined }),
+    ),
+  });
+  const session = testSession(['platform:view'], { user: { id: 'storybook-palette', name: '분석가' } });
+  const memory = testAdapter({ session: () => session });
+  const adapter = {
+    ...memory,
+    async readPreferences(signal?: AbortSignal) {
+      const response = await memory.readPreferences(signal);
+      // A synthetic account has no legacy preferences to migrate from this browser.
+      return response.data
+        ? { ...response, data: { ...response.data, importedAt: '2026-01-01T00:00:00Z' } }
+        : response;
+    },
   };
+  let address: string = world.startAddress;
+  const location: PlatformLocation = {
+    read: () => address,
+    push: url => { address = url; },
+    replace: url => { address = url; },
+    href: url => url,
+    absoluteUrl: url => new URL(url, window.location.origin).href,
+  };
+  return { adapter, registry, location };
+}
 
+function assertNever(step: never): never {
+  throw new Error(`Unhandled palette reach step: ${JSON.stringify(step)}`);
+}
+
+function PaletteSample({ sample }: { sample: CommandPaletteSample }) {
+  const { setPaletteOpen } = useHostPlatform();
+  const { t } = useI18n();
+  const [dirty, setDirty] = useState(sample.blockLeave ?? false);
+  useUnsavedGuard(dirty, { onDiscard: () => setDirty(false) });
+  const reach = useSampleReach(async signal => {
+    const getInput = () => within(document.body).findByRole('combobox', { name: t('paletteName') });
+    for (const step of sample.steps) {
+      if (signal.aborted) break;
+      switch (step.kind) {
+        case 'open':
+          setPaletteOpen(true);
+          break;
+        case 'query': {
+          const input = await getInput();
+          if (!signal.aborted) fireEvent.change(input, { target: { value: step.value } });
+          break;
+        }
+        case 'key': {
+          const input = await getInput();
+          if (!signal.aborted) fireEvent.keyDown(input, { key: step.key });
+          break;
+        }
+        case 'composing-enter': {
+          const input = await getInput();
+          if (!signal.aborted) fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+          break;
+        }
+        default:
+          assertNever(step);
+      }
+    }
+  });
+  return <div className="contents" data-sample-reach={reach.status}>{reach.status === 'failed' && <p role="alert">{reach.error}</p>}</div>;
+}
+
+function PreviewAddress() {
+  const { pathname } = useHostPlatform();
+  return <p className="t-mono col-start-1 row-start-1 self-center px-3" data-preview-path={pathname}>{PALETTE_PREVIEW_COPY.address} {pathname}</p>;
+}
+
+export function CommandPaletteHostPreview({ sample, close }: { sample: CommandPaletteSample; close: () => void }) {
+  const [host] = useState(createHost);
+  useLayoutEffect(() => {
+    const title = document.title;
+    return () => { document.title = title; };
+  }, []);
+  useEffect(() => {
+    // The shell chrome is visible behind the sample. Its sidebar shortcut also needs to stay inactive.
+    const suppressSidebarShortcut = (event: KeyboardEvent) => {
+      if (event.key === '[' && !(event.target instanceof HTMLInputElement)) event.stopPropagation();
+    };
+    window.addEventListener('keydown', suppressSidebarShortcut, true);
+    return () => window.removeEventListener('keydown', suppressSidebarShortcut, true);
+  }, []);
   return (
-    <div data-preview-path={pathname} data-leave-destination={leaveRequest?.destination?.ko}>
-      {children(run)}
-      <CommandPalette />
+    <div className="fixed inset-0 z-40 grid grid-cols-[1fr_auto] grid-rows-[auto_minmax(0,1fr)] bg-surface-canvas">
+      <I18nProvider>
+        <PlatformProvider {...host} serverPreferences>
+          <PreviewAddress />
+          <div className="relative col-span-2 row-start-2 border-t border-border-subtle">
+            <div inert className="h-full"><AppShell>{null}</AppShell></div>
+            <PaletteSample sample={sample} />
+          </div>
+        </PlatformProvider>
+      </I18nProvider>
+      <Button className="col-start-2 row-start-1 m-2" type="button" size="sm" variant="secondary" onClick={close}>
+        {PALETTE_PREVIEW_COPY.close}
+      </Button>
     </div>
   );
 }

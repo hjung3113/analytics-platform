@@ -41,17 +41,20 @@ export type SearchPopupRenderedId = Exclude<SearchPopupState, SearchPopupUnrende
 
 export type SearchPopupSurface = 'combobox' | 'multi-combobox';
 
+export type SearchPopupReachStep =
+  | { kind: 'focus-trigger' }
+  | { kind: 'open' }
+  | { kind: 'open-selected' }
+  | { kind: 'query'; value: string }
+  | { kind: 'arrow-down' }
+  | { kind: 'composing-enter'; variant: 'native' | 'legacy' | 'after-composition' };
+
 export type SearchPopupSample = {
   surface: SearchPopupSurface;
   combobox?: Partial<Omit<ComboboxProps, 'onChange'>>;
   multi?: Partial<Omit<MultiComboboxProps, 'onValuesChange'>>;
-  query?: string;
-  openByDefault?: boolean;
-  highlightFirst?: boolean;
-  openSelectedView?: boolean;
-  composeEnter?: boolean;
-  focusTrigger?: boolean;
-  clearable?: boolean;
+  steps?: readonly SearchPopupReachStep[];
+  clearLabel?: string;
 };
 
 type SearchPopupStateBase = {
@@ -143,7 +146,7 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     expected: 'Combobox는 선택 라벨(또는 getLabel)을 기본 글자 색으로 보이고, MultiCombobox는 선택 칩과 +N 요약 버튼, 선택적 clearAction을 표시한다. 두 부품 모두 현재 목록 밖 선택을 getLabel로 유지한다.',
     tokens: [BORDER_CONTROL, TEXT_PRIMARY],
     sample: {
-      clearable: true,
+      clearLabel: '초기화',
       surface: 'multi-combobox',
       combobox: { value: 'syn-a', options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: ['syn-a', 'syn-c', 'syn-d'], maxVisibleChips: 2, options: SEARCH_POPUP_SAMPLE_OPTIONS },
@@ -175,7 +178,7 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '트리거에 초점을 맞춘 뒤 열었다가 Escape로 닫는다.',
     tokens: ['focus-ring', BORDER_CONTROL],
     sample: {
-      focusTrigger: true,
+      steps: [{ kind: 'focus-trigger' }],
       surface: 'combobox',
       combobox: { value: null, options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: [], options: SEARCH_POPUP_SAMPLE_OPTIONS },
@@ -187,8 +190,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '트리거를 클릭해 팝업을 연다.',
     tokens: ['surface-popover', BORDER_SUBTLE, BORDER_CONTROL, 'surface-field-filled', 'focus-ring', TEXT_MUTED],
     sample: {
+      steps: [{ kind: 'open' }],
       surface: 'combobox',
-      openByDefault: true,
       combobox: { value: null, options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: [], options: SEARCH_POPUP_SAMPLE_OPTIONS },
     },
@@ -199,9 +202,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '검색 입력에 «세정»을 입력한다.',
     tokens: [BORDER_CONTROL, 'surface-field-filled', TEXT_PRIMARY],
     sample: {
+      steps: [{ kind: 'open' }, { kind: 'arrow-down' }, { kind: 'query', value: '세정' }],
       surface: 'combobox',
-      openByDefault: true,
-      query: '세정',
       combobox: { value: 'syn-a', options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: ['syn-a'], options: SEARCH_POPUP_SAMPLE_OPTIONS },
     },
@@ -212,9 +214,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '열린 검색 입력에서 ArrowDown을 누른다.',
     tokens: [ACCENT_PRIMARY_SOFT, 'focus-ring', TEXT_PRIMARY],
     sample: {
+      steps: [{ kind: 'open' }, { kind: 'arrow-down' }],
       surface: 'combobox',
-      openByDefault: true,
-      highlightFirst: true,
       combobox: { value: null, options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: [], options: SEARCH_POPUP_SAMPLE_OPTIONS },
     },
@@ -225,8 +226,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '이미 선택된 항목이 있는 상태로 팝업을 연다.',
     tokens: [TEXT_PRIMARY],
     sample: {
+      steps: [{ kind: 'open' }],
       surface: 'multi-combobox',
-      openByDefault: true,
       combobox: { value: 'syn-a', options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: ['syn-a', 'syn-c'], options: SEARCH_POPUP_SAMPLE_OPTIONS },
     },
@@ -237,9 +238,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '이미 선택된 항목이 있는 상태로 팝업을 열고 화살표로 강조를 겹쳐 본다.',
     tokens: [ACCENT_PRIMARY_SOFT, TEXT_PRIMARY],
     sample: {
+      steps: [{ kind: 'open' }, { kind: 'arrow-down' }],
       surface: 'multi-combobox',
-      openByDefault: true,
-      highlightFirst: true,
       combobox: { value: 'syn-a', options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: ['syn-a', 'syn-c'], options: SEARCH_POPUP_SAMPLE_OPTIONS },
     },
@@ -250,8 +250,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '열린 목록에서 ArrowDown을 두 번 눌러 비활성 항목(SYN-B)을 건너뛰는지 확인한다.',
     tokens: [TEXT_PRIMARY],
     sample: {
+      steps: [{ kind: 'open' }],
       surface: 'combobox',
-      openByDefault: true,
       combobox: { value: null, options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: [], options: SEARCH_POPUP_SAMPLE_OPTIONS },
     },
@@ -262,9 +262,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '검색 입력에 일치하지 않는 문자열을 입력한다.',
     tokens: [TEXT_MUTED, TEXT_SECONDARY],
     sample: {
+      steps: [{ kind: 'open' }, { kind: 'query', value: '없는항목' }],
       surface: 'combobox',
-      openByDefault: true,
-      query: '없는항목',
       combobox: { value: null, options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: [], options: SEARCH_POPUP_SAMPLE_OPTIONS },
     },
@@ -275,8 +274,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: 'loading={true} 상태로 팝업을 연다.',
     tokens: [TEXT_MUTED, TEXT_SECONDARY],
     sample: {
+      steps: [{ kind: 'open' }],
       surface: 'multi-combobox',
-      openByDefault: true,
       combobox: { value: null, options: [], loading: true, loadingText: '불러오는 중…' },
       multi: { values: [], options: [], loading: true },
     },
@@ -286,8 +285,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     expected: '기존 결과와 aria-busy를 유지한다. MultiCombobox는 로딩 안내를 표시한다. Combobox는 hasMore가 없으면 로딩 안내를 표시하지 않는다.',
     tokens: [TEXT_SECONDARY],
     sample: {
+      steps: [{ kind: 'open' }],
       surface: 'combobox',
-      openByDefault: true,
       combobox: { loading: true, loadingText: '불러오는 중…' },
       multi: { loading: true },
     },
@@ -297,8 +296,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     expected: '기존 결과와 aria-busy를 유지하고 더 보기 버튼을 비활성화한다. Combobox는 버튼에 로딩 문구를, MultiCombobox는 별도 상태 안내를 표시한다.',
     tokens: [TEXT_SECONDARY, BORDER_SUBTLE],
     sample: {
+      steps: [{ kind: 'open' }],
       surface: 'multi-combobox',
-      openByDefault: true,
       combobox: { loading: true, hasMore: true, loadingText: '불러오는 중…' },
       multi: { loading: true, hasMore: true },
     },
@@ -309,8 +308,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '열린 팝업 하단의 «더 보기» 버튼을 누른다.',
     tokens: [ACCENT_PRIMARY, BORDER_SUBTLE],
     sample: {
+      steps: [{ kind: 'open' }],
       surface: 'combobox',
-      openByDefault: true,
       combobox: { value: null, options: [...SEARCH_POPUP_SAMPLE_OPTIONS], hasMore: true, moreLabel: '더 보기' },
       multi: { values: [], options: SEARCH_POPUP_SAMPLE_OPTIONS, hasMore: true },
     },
@@ -321,8 +320,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: 'error와 onRetry가 있는 상태로 팝업을 연다.',
     tokens: [TEXT_DANGER_LABEL],
     sample: {
+      steps: [{ kind: 'open' }],
       surface: 'multi-combobox',
-      openByDefault: true,
       multi: { values: [], options: [], error: '목록을 불러오지 못했습니다.' },
     },
   },
@@ -332,9 +331,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: 'MultiCombobox에서 «선택 N건» 탭이나 +N 버튼을 누른다.',
     tokens: ['focus-ring', BORDER_SUBTLE, TEXT_PRIMARY],
     sample: {
+      steps: [{ kind: 'open-selected' }],
       surface: 'multi-combobox',
-      openByDefault: true,
-      openSelectedView: true,
       multi: { values: ['syn-a', 'syn-c', 'syn-d'], maxVisibleChips: 2, options: SEARCH_POPUP_SAMPLE_OPTIONS },
     },
   },
@@ -344,8 +342,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '상한에 도달한 상태에서 다른 옵션을 클릭해 값이 늘지 않는지 확인한다.',
     tokens: [TEXT_SECONDARY],
     sample: {
+      steps: [{ kind: 'open' }],
       surface: 'multi-combobox',
-      openByDefault: true,
       multi: {
         values: ['syn-a', 'syn-c'],
         maxSelected: 2,
@@ -360,10 +358,14 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
     interaction: '후보를 강조한 상태에서 조합 Enter를 보내 선택이 일어나지 않는지 확인한다.',
     tokens: ['focus-ring'],
     sample: {
-      composeEnter: true,
+      steps: [
+        { kind: 'open' },
+        { kind: 'arrow-down' },
+        { kind: 'composing-enter', variant: 'native' },
+        { kind: 'composing-enter', variant: 'legacy' },
+        { kind: 'composing-enter', variant: 'after-composition' },
+      ],
       surface: 'combobox',
-      openByDefault: true,
-      highlightFirst: true,
       combobox: { value: null, options: [...SEARCH_POPUP_SAMPLE_OPTIONS] },
       multi: { values: [], options: SEARCH_POPUP_SAMPLE_OPTIONS },
     },

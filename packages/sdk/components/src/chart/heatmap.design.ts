@@ -44,24 +44,31 @@ export type HeatmapState =
 type HeatmapUnrenderedId = 'error';
 export type HeatmapRenderedId = Exclude<HeatmapState, HeatmapUnrenderedId>;
 
-export type HeatmapPreviewAction =
-  | 'open-table'
-  | 'toggle-brush'
-  | 'narrow-ramp'
-  | 'compact-box'
-  | 'scroll-box'
-  | 'bind-mark-selection';
+type HeatmapCoordinate = { x: string; y: string };
+
+export type HeatmapReachStep =
+  | { kind: 'open-table' }
+  | { kind: 'close-table' }
+  | { kind: 'enable-brush' }
+  | ({ kind: 'select' } & HeatmapCoordinate)
+  | ({ kind: 'update-value'; value: HeatmapCell['value'] } & HeatmapCoordinate);
 
 export type HeatmapSample = {
   title: string;
   unit: string;
   spec: HeatmapSpec;
   height?: number;
-  previewAction?: HeatmapPreviewAction;
-  previewCells?: readonly { x: string; y: string }[];
-  previewActivation?: 'execute' | 'execute-and-details';
-  previewValueUpdate?: { x: string; y: string; value: HeatmapCell['value'] };
+  layout?: 'narrow-ramp' | 'compact-box' | 'scroll-box';
+  bindMarkSelection?: boolean;
+  activation?: 'execute' | 'execute-and-details';
+  steps?: readonly HeatmapReachStep[];
 };
+
+const selectInTable = (cells: readonly HeatmapCoordinate[], { closeTable }: { closeTable: boolean }): HeatmapReachStep[] => [
+  { kind: 'open-table' },
+  ...cells.map(cell => ({ kind: 'select' as const, ...cell })),
+  ...(closeTable ? [{ kind: 'close-table' as const }] : []),
+];
 
 type HeatmapStateBase = {
   label: string;
@@ -328,7 +335,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '선택 중 범위 끌기',
       unit: 's',
-      previewAction: 'toggle-brush',
+      steps: [{ kind: 'enable-brush' }],
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -351,7 +358,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '인접 셀 선택',
       unit: 's',
-      previewCells: [{ x: 'A', y: 'SYN' }, { x: 'B', y: 'SYN' }],
+      steps: selectInTable([{ x: 'A', y: 'SYN' }, { x: 'B', y: 'SYN' }], { closeTable: true }),
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -380,7 +387,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
       title: '조밀 셀 단독 선택',
       unit: 's',
       height: 180,
-      previewAction: 'compact-box',
+      layout: 'compact-box',
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -403,12 +410,12 @@ export const heatmapStates: HeatmapStateDefinitions = {
       title: '조밀 영역 인접·구멍 선택',
       unit: 's',
       height: 180,
-      previewAction: 'compact-box',
-      previewCells: [
+      layout: 'compact-box',
+      steps: selectInTable([
         { x: 'A', y: 'A' }, { x: 'B', y: 'A' }, { x: 'C', y: 'A' },
         { x: 'A', y: 'B' }, { x: 'C', y: 'B' },
         { x: 'A', y: 'C' }, { x: 'B', y: 'C' }, { x: 'C', y: 'C' }, { x: 'E', y: 'E' },
-      ],
+      ], { closeTable: true }),
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -446,7 +453,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '좁은 범례',
       unit: 's',
-      previewAction: 'narrow-ramp',
+      layout: 'narrow-ramp',
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -602,9 +609,8 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '제어 vs 표 선택',
       unit: 's',
-      previewActivation: 'execute',
-      previewAction: 'open-table',
-      previewCells: [{ x: 'B', y: 'SYN' }],
+      activation: 'execute',
+      steps: selectInTable([{ x: 'B', y: 'SYN' }], { closeTable: false }),
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -626,7 +632,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '실행 불가 셀',
       unit: 's',
-      previewActivation: 'execute-and-details',
+      activation: 'execute-and-details',
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -649,7 +655,8 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '공유 불가 셀',
       unit: 's',
-      previewAction: 'bind-mark-selection',
+      bindMarkSelection: true,
+      steps: [{ kind: 'open-table' }],
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -672,7 +679,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
       title: '행 최소 높이 스크롤',
       unit: 's',
       height: 160,
-      previewAction: 'scroll-box',
+      layout: 'scroll-box',
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -695,8 +702,7 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '표로 보기',
       unit: 's',
-      previewAction: 'open-table',
-      previewCells: [{ x: 'A', y: 'SYN' }],
+      steps: selectInTable([{ x: 'A', y: 'SYN' }], { closeTable: false }),
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },
@@ -717,10 +723,11 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '표에서 처음 결측 셀 고르기',
       unit: 's',
-      previewAction: 'open-table',
-      previewCells: [{ x: 'B', y: 'SYN' }],
-      previewActivation: 'execute',
-      previewValueUpdate: { x: 'B', y: 'SYN', value: 90 },
+      activation: 'execute',
+      steps: [
+        ...selectInTable([{ x: 'B', y: 'SYN' }], { closeTable: false }),
+        { kind: 'update-value', x: 'B', y: 'SYN', value: 90 },
+      ],
       spec: {
         kind: 'heatmap',
         xLabels: ['A', 'B'],
@@ -738,10 +745,11 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '표로 고른 값이 결측으로 바뀜',
       unit: 's',
-      previewAction: 'open-table',
-      previewCells: [{ x: 'B', y: 'SYN' }],
-      previewActivation: 'execute',
-      previewValueUpdate: { x: 'B', y: 'SYN', value: null },
+      activation: 'execute',
+      steps: [
+        ...selectInTable([{ x: 'B', y: 'SYN' }], { closeTable: false }),
+        { kind: 'update-value', x: 'B', y: 'SYN', value: null },
+      ],
       spec: {
         kind: 'heatmap',
         xLabels: ['A', 'B'],
@@ -760,8 +768,8 @@ export const heatmapStates: HeatmapStateDefinitions = {
     sample: {
       title: '구간 선택 모드',
       unit: 's',
-      previewAction: 'toggle-brush',
-      previewActivation: 'execute',
+      steps: [{ kind: 'enable-brush' }],
+      activation: 'execute',
       spec: {
         kind: 'heatmap',
         scale: { type: 'sequential', domain: SEQUENTIAL_DOMAIN },

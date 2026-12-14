@@ -33,7 +33,7 @@ export function stateDesigns(): Plugin {
         `export { SEARCH_POPUP_MULTI_COPY, SEARCH_POPUP_SAMPLE_OPTIONS, searchPopupSharedMeanings, searchPopupStates } from ${sources.searchPopupDesign};`,
         `import { searchPopupSharedMeanings } from ${sources.searchPopupDesign};`,
         `import { commandPaletteMeaningDetails } from ${sources.commandPaletteDesign};`,
-        `export { commandPaletteStates } from ${sources.commandPaletteDesign};`,
+        `export { COMMAND_PALETTE_WORLD, commandPaletteStates } from ${sources.commandPaletteDesign};`,
         `export const commandPaletteSharedMeanings = Object.fromEntries(
           Object.entries(searchPopupSharedMeanings).map(([id, meaning]) => [id, meaning + ' ' + commandPaletteMeaningDetails[id]])
         );`,
