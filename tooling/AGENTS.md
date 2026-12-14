@@ -39,6 +39,22 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 - Lists every site of nine patterns as `path:line` rows (jscpd clones, string-literal unions declared more than once, catches that return a default or swallow, Web Storage keys, `toLocale*` calls, files over 500 lines, ternaries nested three levels or deeper with a per-package count, functions with more than four parameters, functions over 300 lines) for the slice-close `review-quality` to cite (#2181). `--only <ids>`, `--json`, `--out <file>`.
 - The report runs by hand only, never in PR CI (#2181). Its unit test (`node --test tooling/scripts/quality-report.test.mjs`, no jscpd run, under a second) runs in the `ci.yml` static step, because every tracked node test must run in CI (`check-ci-lists.test.mjs`). A new pattern is one finder plus one `SECTIONS` row and its test.
 
+## scripts/test-proof.mjs (`pnpm --config.verify-deps-before-run=false test:proof <spec.json>`)
+
+Copy `변이 증명:` into the PR. Use ` > ` in names. Options: `--json`, `--keep`. Requires installed deps, same lockfile and DB-free tests.
+
+The oracle overlays `before` and is hashed: tests, default config, literal setup, and helpers, data and snapshots in test directories unless the package's product code imports them. Faults exclude oracle, tests and manifests.
+
+Scripts: `&&` chains ending in `[prefix] vitest run [supported flags]`. The loaded config must match the scanned default. Pre-step failures stop green and annotate red/faults. Clean pre-steps reset build output between faults. Cwd and TMPDIR are the snapshot's, Git env is stripped. Absolute and parent writes can escape.
+
+```json
+{
+  "before": "HEAD",
+  "tests": [{"file":"limit.test.ts","name":"accepts equality","expect":"expected false"}],
+  "faults": [{"file":"limit.ts","find":"n <= max","replace":"n < max","breaks":"rejects equality"}]
+}
+```
+
 ## menu-spec/ (`@ap/menu-spec`, `pnpm menu:status <spec.md>`)
 
 - Checks menu specs against the format in [menu dev flow §4](../docs/design/menu-dev-flow.md#4-메뉴-명세-형식) and prints the next stage in one line per spec (exit 0 = well-formed, 1 = format error, 2 = usage, unreadable file or no spec found). `--all` checks every `menus/*/*/docs/*.md` with a «메뉴:» line (any value, so a broken value is reported, not skipped). A format rule changes in that section and here together, with one `--self-test` case per rule (the self-test also spawns the CLI for its exit statuses).

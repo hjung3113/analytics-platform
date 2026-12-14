@@ -1093,6 +1093,9 @@ rows.push(
   { file: 'menus/bravo/metrics/src/x.ts', code: NON_NULL_FIXTURE, rule: NON_NULL_RULE },
 );
 
+// These cases lint a whole source folder, which took 5.1 s on a loaded CI runner against the 5 s default.
+const FOLDER_LINT_TIMEOUT = 30_000;
+
 describe('components non-null assertion exceptions', () => {
   it.each([
     { filePath: 'src/table/NewProductionFile.ts', shouldReport: true },
@@ -1126,7 +1129,7 @@ describe('components non-null assertion exceptions', () => {
     const reports = await eslint.lintFiles([entry.endsWith('/') ? `${target}/**/*.{ts,tsx}` : target]);
     expect(reports.some(result => result.messages.some(message => message.ruleId === NON_NULL_RULE)),
       `Remove the missing or resolved exception for ${entry}`).toBe(true);
-  });
+  }, FOLDER_LINT_TIMEOUT);
 });
 
 describe('menu non-null assertion exceptions', () => {
@@ -1158,7 +1161,7 @@ describe('menu non-null assertion exceptions', () => {
     }).lintFiles(['**/*.{ts,tsx}'])));
     expect(reports.flat().some(result => result.messages.some(message => message.ruleId === NON_NULL_RULE)),
       `Remove the resolved exception for ${directory}`).toBe(true);
-  });
+  }, FOLDER_LINT_TIMEOUT);
 });
 
 // #2181: instants and numbers print through the Kernel notation or the contracts formatters; the formatter sources are a file allow-list.
