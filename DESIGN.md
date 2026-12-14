@@ -20,8 +20,10 @@ shell structure and behavior remain owned by the platform UI contract.
 | 플랫폼 [tokens.css](packages/sdk/ui/src/styles/tokens.css)·[semantic.css](packages/sdk/ui/src/styles/semantic.css)(FeedbackOps `a8d768b8`에서 이전, ADR-0046), 기능 화면 [tokens.md](packages/feature/screens/docs/tokens.md)(이전 시점 설명) | 공유 색·표면·간격·반경·폰트·본문 타이포·AA 의미 label 쌍 | 원본은 플랫폼; 값 스케일을 복제하지 않고 semantic token을 소비 |
 | 플랫폼 `@ap/ui`(원본, ADR-0046). 기능 화면 [ui-design-system.md](packages/feature/screens/docs/ui-design-system.md)·[ADR-0058](docs/adr/history/feedbackops/0058-tailwind-v4-css-first-theme.md)는 이전 시점(`a8d768b8`)의 참고 문서 | primitive의 모양·상태, CSS-first 소비·폰트 로딩 계약. 이전 뒤 변경은 `@ap/ui`에서 한다 | `@ap/ui`를 통한 공개 primitive·CSS 소비 |
 | [06 §7–9](docs/contract/layout/07-application-shell.md#7-application-shell), [07](docs/design/app-shell.md) | 셸 구조·치수·슬롯·navigation IA·시나리오 | 구조를 복사하지 않고 플랫폼 시각 보완만 정의 |
-| DESIGN.md | 플랫폼 확장 token의 역할·값 출처, 허용 전경/표면, 분석·KPI·표·차트 시각 패턴 | 아래 정의가 원본 |
+| DESIGN.md | 플랫폼 확장 token의 역할·값 출처, 허용 전경/표면, 분석·KPI·표·차트 시각 패턴 | 공통 규칙은 아래 정의가 원본. 분석·KPI·표·차트는 [시각 규칙의 소유 문서](#시각-규칙의-소유-문서)를 따른다. |
 | [플랫폼 확장 CSS](packages/sdk/ui/src/styles/platform-tokens.css), [매핑·역할 유틸리티](packages/sdk/ui/src/styles/index.css) | 확장 구현 | 문서와 대조; 불일치는 별도 보고 |
+
+## 시각 규칙의 소유 문서
 
 | 시각 규칙 | 소유 문서 |
 | --- | --- |
@@ -128,7 +130,7 @@ shell structure and behavior remain owned by the platform UI contract.
 
 ### 표면·선·그림자 v3 — Decided (#2722)
 
-캔버스 띠와 셸 크롬에는 `surface-band`·`surface-sidebar`, 캔버스와 만나는 선에는 `border-chrome`을 쓴다. 최상위 카드와 도킹 그룹은 `elevation-panel`로 분리한다. 카드 안 보조 표면은 `surface-sunken-in-card`, 카드 안 선과 표 행 선은 각각 `border-subtle`과 `border-row`다. 열린 상세 서랍과 팝오버의 L3 표면은 흰색이며 각각 `shadow-xl`과 `shadow-md`를 쓴다. 입력 경계 `border-control`은 3:1 하한을 지킨다.
+캔버스 띠와 셸 크롬에는 `surface-band`·`surface-sidebar`, 캔버스와 만나는 선(페이지 sticky 머리 아래 포함)에는 `border-chrome`을 쓴다. 최상위 카드와 도킹 그룹은 `elevation-panel`로 분리한다. 카드 안 보조 표면은 `surface-sunken-in-card`, 카드 안 선과 표 행 선은 각각 `border-subtle`과 `border-row`다. 열린 상세 서랍과 팝오버의 L3 표면은 흰색이며 각각 `shadow-xl`과 `shadow-md`를 쓴다. 입력 경계 `border-control`은 3:1 하한을 지킨다.
 
 v3 표면·선·그림자 역할과 값은 [tokens.css](packages/sdk/ui/src/styles/tokens.css)·[compat.css](packages/sdk/ui/src/styles/compat.css)에 있다. [#2722 적용 당시 값과 대비](docs/design/design-system-history.md#표면선그림자-v3--decided-2722)
 

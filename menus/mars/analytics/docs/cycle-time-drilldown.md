@@ -91,7 +91,7 @@ KPI는 전체 기간 통계, 일별 값은 각 bucket 통계로 서로 단순 �
 
 ## 4. LAYOUT BOUNDARY
 
-배치는 구현(`menus/mars/analytics/src/pages`)이 기준이다. 셸 구조·치수는 [06 §7](../../../../docs/contract/layout/07-application-shell.md#7-application-shell)/[07](../../../../docs/design/app-shell.md), 공유 표면·폰트는 기능 원본, 수치 alignment·표 밀도·pairing은 [DESIGN](../../../../packages/sdk/components/src/table/DESIGN.md#tables)이 소유한다. 차트 데이터 표는 접근성 대체 표현이며 Breakdown Table과 다른 표다.
+배치는 구현(`menus/mars/analytics/src/pages`)이 기준이다. 셸 구조·치수는 [06 §7](../../../../docs/contract/layout/07-application-shell.md#7-application-shell)/[07](../../../../docs/design/app-shell.md), 공유 표면·폰트는 기능 원본을 따른다. [수치 정렬](../../../../DESIGN.md#typography-roles)과 [전경/표면 조합](../../../../DESIGN.md#allowed-foregroundsurface-pairs)은 공통 디자인 규칙, [표 밀도](../../../../packages/sdk/components/src/table/DESIGN.md#tables)는 표 가이드를 따른다. 차트 데이터 표는 접근성 대체 표현이며 Breakdown Table과 다른 표다.
 
 ## 5. CONCEPTUAL COMPONENT MAP
 
@@ -130,7 +130,7 @@ KPI는 전체 기간 통계, 일별 값은 각 bucket 통계로 서로 단순 �
 | Scope/Time/Equipment 변경은 이전 값 숨김·이전 응답 무시. 권한 변경은 상세/목록 모두 숨기고 재검증. 같은 조건 Refreshing만 기존 값 유지 | [06](../../../../docs/contract/platform-ui-contract.md) §11/§19 |
 | 성공 0건은 No matching result. 원인 confirmed + statusSource/observedAt + explainsEmpty 근거가 있을 때만 미수집/지연을 원인으로 표시. source 부재는 unknown+이유, clear로 보정 금지 | [06](../../../../docs/contract/components.md) §19 |
 | outcome forbidden/too_large/timeout/error 구분. 권한 없음/키 없음/품질 Unknown은 다른 상태. 일부 위젯 실패는 성공 영역 유지·실패 영역 재시도/Correlation ID, 장기 요청 취소·기간 축소 제공 | [06](../../../../docs/contract/platform-ui-contract.md) §17/§19/§27 |
-| 표 server-side sort/filter, 컬럼 resize/visibility/pin/preferences·다중선택/선택 CSV, 가상화. 표 최소 32px·터치 44px, 수치 우측 정렬. 단일 행 목적지 키는 선택 행 index가 아님 | [06](../../../../docs/contract/components.md) §15, [DESIGN](../../../../DESIGN.md) table-density |
+| 표 server-side sort/filter, 컬럼 resize/visibility/pin/preferences·다중선택/선택 CSV, 가상화. 표 최소 32px·터치 44px, 수치 우측 정렬. 단일 행 목적지 키는 선택 행 index가 아님 | [06](../../../../docs/contract/components.md) §15, [DESIGN](../../../../packages/sdk/components/src/table/DESIGN.md#tables) table-density |
 | 차트 이름/단위/서술/동일 데이터 표, 선의 모양+텍스트, 키보드 focus, 링크 접근 이름. 1024–1439 sidebar collapse·표 가로 스크롤, 작은 화면 조회 중심 후보 | [06](../../../../docs/contract/platform-ui-contract.md) §25–26, [DESIGN](../../../../DESIGN.md) focus |
 
 ## 8. DESIGN DECISIONS / OPEN QUESTIONS

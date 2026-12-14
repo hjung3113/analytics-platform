@@ -18,4 +18,4 @@
 - **제자리 편집의 모양:** 읽기 모양과 편집 모양은 같은 상자 치수를 써서 화면이 움직이지 않는다. 편집 권한이 없으면 마우스를 올려도 상자와 연필이 나오지 않는다. 연필·테두리의 표현은 실제 화면 시안으로 정한 안을 따른다.
 - **토스트:** 성공 토스트는 약 4초 뒤(되돌리기가 있으면 8초) 스스로 닫히고, 동시에 두 개까지 보인다. 오류는 입력 가까이에 두고 토스트에만 두지 않는다.
 
-[Toast rules](../../../../../docs/contract/components/13-19-07-undo-and-confirmation.md) · [Submission and validation](../../../../../docs/contract/components/13-19-10-submit-validate-show.md)
+[Toast rules](../../../../../docs/contract/components/13-19-07-undo-and-confirmation.md) · [Submission and validation](../../../../../docs/contract/components/13-19-10-submit-validate-show.md#제출검증표시) · [Disabled reason placement](../../../../../docs/contract/components/13-19-09-formsurface.md#formsurface)
