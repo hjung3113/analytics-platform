@@ -8,7 +8,7 @@ import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared
 import { Button, EmptyState } from '@ap/ui';
 import { FilePlus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { HoldSurveyWritePresentation } from '../../hooks/useSurveyWritePresentation';
+import type { StartSurveyWrite } from '../../hooks/useSurveyWritePending';
 import type { Survey } from '../../types';
 import {
   CreateFindingDraftPanel,
@@ -23,7 +23,7 @@ export interface SurveyResultsSummaryProps {
   results: SurveyResultDto | null;
   followUpRead?: OutcomeFollowUpReadDto | null | undefined;
   findingRead?: FindingRead;
-  holdPresentation?: HoldSurveyWritePresentation | undefined;
+  startWrite?: StartSurveyWrite | undefined;
   writePending?: boolean;
 }
 
@@ -174,13 +174,13 @@ function NextActions({
   results,
   surveyId,
   findingRead,
-  holdPresentation,
+  startWrite,
   writePending,
 }: {
   results: SurveyResultDto | null;
   surveyId: string;
   findingRead: FindingRead;
-  holdPresentation: HoldSurveyWritePresentation | undefined;
+  startWrite: StartSurveyWrite | undefined;
   writePending: boolean;
 }) {
   const actions = results?.next_actions ?? [];
@@ -196,7 +196,7 @@ function NextActions({
     (action) => action.id === 'create_finding' && action.availability === 'allowed',
   );
   const [editorKey, setEditorKey] = useState(0);
-  const editorAvailable = findingRead === 'withheld' || (hasCreateFinding && groups.length > 0);
+  const editorAvailable = writePending || findingRead === 'withheld' || (hasCreateFinding && groups.length > 0);
   if (!editorAvailable && editorKey !== 0) setEditorKey(0);
   const [writeError, setWriteError] = useState<string | null>(null);
   if (findingRead === 'unavailable' && writeError !== null) setWriteError(null);
@@ -235,7 +235,7 @@ function NextActions({
     <CreateFindingDraftPanel
       errorMessage={writeError}
       groups={groups}
-      holdPresentation={holdPresentation}
+      startWrite={startWrite}
       key={editorKey}
       onClose={closeEditor}
       onCreated={(finding) => {
@@ -243,7 +243,7 @@ function NextActions({
         closeEditor('cancel');
       }}
       onError={setWriteError}
-      readUnavailable={findingRead === 'withheld'}
+      readUnavailable={findingRead === 'withheld' || !hasCreateFinding || groups.length === 0}
       surveyId={surveyId}
     />
   ) : null;
@@ -264,7 +264,7 @@ function NextActions({
           const actionKey =
             action.id === 'request_task'
               ? `${action.id}:${action.source_finding_id ?? ''}`
-              : action.id;
+              : action.id === 'create_finding' && !hasCreateFinding ? 'create_finding:blocked' : action.id;
           if (action.availability === 'blocked_requestable') {
             if (!action.requestable_permission) {
               return (
@@ -371,7 +371,7 @@ export function SurveyResultsSummary({
   results,
   followUpRead,
   findingRead = 'confirmed',
-  holdPresentation,
+  startWrite,
   writePending = false,
 }: SurveyResultsSummaryProps) {
   return (
@@ -385,7 +385,7 @@ export function SurveyResultsSummary({
           {results && <ResultQuestions results={results} survey={survey} />}
           <NextActions
             findingRead={findingRead}
-            holdPresentation={holdPresentation}
+            startWrite={startWrite}
             results={results}
             surveyId={survey.id}
             writePending={writePending}

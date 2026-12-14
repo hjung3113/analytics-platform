@@ -5,7 +5,7 @@ import { ListStateMessage } from '../../../components/ListStateMessage';
 import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { SurveyResultsSummary } from '../components/results/SurveyResultsSummary';
-import { useSurveyWritePresentation } from '../hooks/useSurveyWritePresentation';
+import { useSurveyWritePending } from '../hooks/useSurveyWritePending';
 import { useSurveyResultsController } from '../hooks/useSurveyResultsController';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
@@ -17,29 +17,20 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
   const {
     survey,
     gate,
-    content: latestContent,
-    followUp: latestFollowUp,
-    resultsAreSuccessful: latestResultsAreSuccessful,
+    content,
+    followUp,
+    resultsAreSuccessful,
     canRetryDeniedReads,
     securityEpoch,
-    findingRead: latestFindingRead,
+    findingRead,
     refetchResults,
   } = useSurveyResultsController(surveyId);
 
   const reviewKey = JSON.stringify([surveyId, survey.data?.type, gate.actorId, securityEpoch]);
-  const readStatus = !gate.canRead || survey.isError ? 'unavailable'
-    : latestFindingRead === 'confirmed' ? 'authorized' : latestFindingRead;
-  const { presentation, holdPresentation, writePending } = useSurveyWritePresentation(
+  const { startWrite, writePending } = useSurveyWritePending(
     reviewKey,
-    readStatus,
-    {
-      content: latestContent,
-      findingRead: latestFindingRead,
-      followUp: latestFollowUp,
-      resultsAreSuccessful: latestResultsAreSuccessful,
-    },
+    !gate.canRead || survey.isError || findingRead === 'unavailable',
   );
-  const { content, findingRead, followUp, resultsAreSuccessful } = presentation;
 
   if (isPermissionDenied(survey.error)) {
     return (
@@ -184,7 +175,7 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
         <SurveyResultsSummary
           findingRead={findingRead}
           followUpRead={followUp}
-          holdPresentation={holdPresentation}
+          startWrite={startWrite}
           key={reviewKey}
           results={results}
           survey={survey.data}

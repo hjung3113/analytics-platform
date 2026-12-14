@@ -1,6 +1,6 @@
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { useLayoutEffect, useState } from 'react';
-import type { HoldSurveyWritePresentation } from '../../hooks/useSurveyWritePresentation';
+import type { StartSurveyWrite } from '../../hooks/useSurveyWritePending';
 import { isSurveyWriteKeyConflict, useSurveyEditorAttempt } from '../../hooks/useSurveyEditorAttempt';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { FINDING_SEVERITY_LABELS } from '../../../../lib/copy/enum-labels';
@@ -47,7 +47,7 @@ export function CreateFindingDraftPanel({
   scopedResponseId,
   readUnavailable = false,
   errorMessage,
-  holdPresentation,
+  startWrite,
   onClose,
   onCreated,
   onError,
@@ -57,7 +57,7 @@ export function CreateFindingDraftPanel({
   scopedResponseId?: string | undefined;
   readUnavailable?: boolean;
   errorMessage: string | null;
-  holdPresentation?: HoldSurveyWritePresentation | undefined;
+  startWrite?: StartSurveyWrite | undefined;
   onClose: (reason: 'cancel' | 'unavailable') => void;
   onCreated?: (finding: FindingDto) => void;
   onError: (message: string | null) => void;
@@ -70,9 +70,12 @@ export function CreateFindingDraftPanel({
   const selectedExcerptIds = excerptIds.filter((id) =>
     selectedGroup?.some((excerpt) => excerpt.id === id),
   );
-  const writes = useSurveyEditorAttempt(holdPresentation);
+  const writes = useSurveyEditorAttempt(startWrite);
   const mutation = useCreateFindingFromSurveyResponse(surveyId);
-  const ineligible = !readUnavailable && responseId !== undefined && !selectedGroup;
+  const ineligible = !writes.pending && !readUnavailable && responseId !== undefined && !selectedGroup;
+  // After an error, require a deliberate edit before submitting a selection a read has changed.
+  const retrySelectionUnavailable = Boolean(errorMessage) && selectedExcerptIds.length !== excerptIds.length;
+  const canSubmit = !readUnavailable && selectedExcerptIds.length > 0 && !retrySelectionUnavailable;
   const { discard } = writes;
   useLayoutEffect(() => {
     if (ineligible) onClose('unavailable');
@@ -88,11 +91,14 @@ export function CreateFindingDraftPanel({
 
   function setExcerptSelected(id: string, checked: boolean) {
     if (writes.pending || readUnavailable) return;
-    setExcerptIds((ids) => checked ? [...ids, id] : ids.filter((excerptId) => excerptId !== id));
+    setExcerptIds((ids) => {
+      const selection = retrySelectionUnavailable ? selectedExcerptIds : ids;
+      return checked ? [...selection, id] : selection.filter((excerptId) => excerptId !== id);
+    });
   }
 
   function submit() {
-    if (readUnavailable || !selectedGroup || selectedExcerptIds.length === 0) return;
+    if (!canSubmit || !selectedGroup) return;
     const first = selectedGroup[0];
     if (!first) return;
     const body = { severity, approved_excerpt_ids: selectedExcerptIds };
@@ -211,7 +217,7 @@ export function CreateFindingDraftPanel({
       {errorMessage && <FindingWriteError message={errorMessage} />}
       <Button
         data-testid="survey-create-finding-submit"
-        disabled={readUnavailable || !selectedGroup || selectedExcerptIds.length === 0}
+        disabled={!canSubmit}
         loading={writes.pending}
         onClick={submit}
         type="button"

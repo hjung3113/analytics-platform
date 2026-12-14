@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { ApiError } from '../../../lib/api/types';
-import type { HoldSurveyWritePresentation } from './useSurveyWritePresentation';
+import type { StartSurveyWrite } from './useSurveyWritePending';
 
 export function isSurveyWriteKeyConflict(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === 'conflict.idempotency_key_reuse';
 }
 
 /** Lives inside one mounted editor. The request lock also guards against a second click before React renders. */
-export function useSurveyEditorAttempt(holdPresentation?: HoldSurveyWritePresentation) {
+export function useSurveyEditorAttempt(startWrite?: StartSurveyWrite) {
   type Attempt = { body: string; key: string; pending: boolean; release?: (() => void) | undefined };
   const active = useRef<Attempt | null>(null);
   const [pending, setPending] = useState(false);
@@ -33,7 +33,7 @@ export function useSurveyEditorAttempt(holdPresentation?: HoldSurveyWritePresent
       body: identity,
       key: active.current?.body === identity ? active.current.key : mintIdempotencyKey(),
       pending: true,
-      release: holdPresentation?.(),
+      release: startWrite?.(),
     };
     active.current = attempt;
     setPending(true);

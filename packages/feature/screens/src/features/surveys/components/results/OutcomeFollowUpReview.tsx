@@ -3,7 +3,7 @@ import { RequestAccessButton } from '../../../admin/public';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
 import { isSurveyWriteKeyConflict, useSurveyEditorAttempt } from '../../hooks/useSurveyEditorAttempt';
-import { useSurveyWritePresentation, type HoldSurveyWritePresentation } from '../../hooks/useSurveyWritePresentation';
+import { useSurveyWritePending, type StartSurveyWrite } from '../../hooks/useSurveyWritePending';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { SURVEY_QUESTION_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
@@ -173,7 +173,7 @@ function OutcomeFollowUpDetail({
   writeNotice,
   setWriteNotice,
   renderDetail,
-  holdPresentation,
+  startWrite,
   writePending,
 }: {
   item: OutcomeFollowUpItem | undefined;
@@ -184,7 +184,7 @@ function OutcomeFollowUpDetail({
   writeNotice: string | null;
   setWriteNotice: (notice: string | null) => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
-  holdPresentation: HoldSurveyWritePresentation;
+  startWrite: StartSurveyWrite;
   writePending: boolean;
 }) {
   const { notify } = useHostNotice();
@@ -197,7 +197,7 @@ function OutcomeFollowUpDetail({
   const excerptsUnavailable = responseExcerpts.length === 0;
   const actions = item?.next_actions ?? [];
   const actionId = editor === 'finding' ? 'create_finding' : editor && DECISION_ACTION_IDS[editor];
-  const canKeepEditor = !item || (
+  const canKeepEditor = writePending || !item || (
     (editor !== 'finding' || !excerptsUnavailable) &&
     actions.some((action) => action.id === actionId && action.availability === 'allowed')
   );
@@ -345,7 +345,7 @@ function OutcomeFollowUpDetail({
           <CreateFindingDraftPanel
             errorMessage={writeNotice}
             groups={[responseExcerpts]}
-            holdPresentation={holdPresentation}
+            startWrite={startWrite}
             key={findingKey}
             onClose={closeEditor}
             onCreated={(finding) => {
@@ -353,7 +353,7 @@ function OutcomeFollowUpDetail({
               closeDetail();
             }}
             onError={setWriteNotice}
-            readUnavailable={!item}
+            readUnavailable={!item || excerptsUnavailable}
             scopedResponseId={item?.response_id}
             surveyId={survey.id}
           />
@@ -362,7 +362,7 @@ function OutcomeFollowUpDetail({
       {decisionAction && (
         <FollowUpDecisionEditor
           action={decisionAction}
-          holdPresentation={holdPresentation}
+          startWrite={startWrite}
           key={decisionAction}
           notice={writeNotice}
           onCancel={closeEditor}
@@ -385,7 +385,7 @@ function OutcomeFollowUpDetail({
 
 function FollowUpDecisionEditor({
   action,
-  holdPresentation,
+  startWrite,
   notice,
   onCancel,
   onSuccess,
@@ -395,7 +395,7 @@ function FollowUpDecisionEditor({
   surveyId,
 }: {
   action: DecisionAction;
-  holdPresentation: HoldSurveyWritePresentation;
+  startWrite: StartSurveyWrite;
   notice: string | null;
   onCancel: () => void;
   onSuccess: () => void;
@@ -407,7 +407,7 @@ function FollowUpDecisionEditor({
   const { notify } = useHostNotice();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState('');
-  const attempt = useSurveyEditorAttempt(holdPresentation);
+  const attempt = useSurveyEditorAttempt(startWrite);
   const mark = useMarkOutcomeFollowUpNoAction(surveyId);
   const reopen = useReopenOutcomeFollowUp(surveyId);
 
@@ -518,9 +518,9 @@ export function SurveyFollowUpUnavailable({ survey }: { survey: Survey }) {
 
 export function OutcomeFollowUpReview({
   survey,
-  followUpRead: latestFollowUp,
-  results: latestResults,
-  readFailure: latestFailure,
+  followUpRead,
+  results,
+  readFailure,
   selection,
   renderDetail,
 }: {
@@ -535,21 +535,17 @@ export function OutcomeFollowUpReview({
   const controlled = selection !== undefined;
   const [hasRead, setHasRead] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
-  if (latestFollowUp && !hasRead) {
+  if (followUpRead && !hasRead) {
     setHasRead(true);
-    if (!controlled && latestFollowUp.personal_access) {
-      setLocalSelectedId(latestFollowUp.items.find((item) => item.resolution === 'open')?.response_id ?? null);
+    if (!controlled && followUpRead.personal_access) {
+      setLocalSelectedId(followUpRead.items.find((item) => item.resolution === 'open')?.response_id ?? null);
     }
   }
   const selectedResponseId = controlled ? selection.selectedId : localSelectedId;
-  const readStatus = !latestFollowUp ? 'withheld'
-    : latestFollowUp.personal_access && latestFollowUp.classifiable ? 'authorized' : 'unavailable';
-  const { presentation, holdPresentation, writePending } = useSurveyWritePresentation(
+  const { startWrite, writePending } = useSurveyWritePending(
     selectedResponseId,
-    readStatus,
-    { followUpRead: latestFollowUp, results: latestResults, readFailure: latestFailure },
+    followUpRead !== null && (!followUpRead.personal_access || !followUpRead.classifiable),
   );
-  const { followUpRead, results, readFailure } = presentation;
   const onSelect = selection?.onSelect;
   const setSelectedResponseId = (id: string | null) => {
     if (onSelect) onSelect(id);
@@ -582,20 +578,20 @@ export function OutcomeFollowUpReview({
     : !visibleItems.some((item) => item.response_id === selectedResponseId);
 
   useEffect(() => {
-    if (followUpRead && selectedResponseId && selectionMissing && (canValidateSelection || !onSelect)) {
+    if (!writePending && followUpRead && selectedResponseId && selectionMissing && (canValidateSelection || !onSelect)) {
       if (onSelect) onSelect(null);
       else setLocalSelectedId(null);
     }
-  }, [canValidateSelection, followUpRead, onSelect, selectedResponseId, selectionMissing]);
+  }, [canValidateSelection, followUpRead, onSelect, selectedResponseId, selectionMissing, writePending]);
 
   const selectedItem = selectedResponseId
-    ? visibleItems.find((item) => item.response_id === selectedResponseId)
+    ? (writePending ? allItems : visibleItems).find((item) => item.response_id === selectedResponseId)
     : undefined;
 
-  // Keep the editor's identity during an ordinary error; the item and all of its content are withheld.
+  // Keep the selection during an ordinary error or its own write. The item always comes from the current list.
   const [validatedSelection, setValidatedSelection] = useState<string | null>(null);
   const retainedSelection = validatedSelection === selectedResponseId ? validatedSelection : null;
-  const detailId = followUpRead ? selectedItem?.response_id ?? null : retainedSelection;
+  const detailId = writePending || !followUpRead ? retainedSelection : selectedItem?.response_id ?? null;
   if (detailId !== validatedSelection) setValidatedSelection(detailId);
 
   if (followUpRead && !followUpRead.personal_access) {
@@ -634,7 +630,7 @@ export function OutcomeFollowUpReview({
     detailId ? (
       <OutcomeFollowUpDetail
         writeNotice={writeNotice}
-        holdPresentation={holdPresentation}
+        startWrite={startWrite}
         item={selectedItem}
         key={detailId}
         onClose={() => setSelectedResponseId(null)}

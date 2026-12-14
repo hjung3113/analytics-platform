@@ -516,6 +516,152 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
     expect(post).toHaveBeenCalledTimes(1);
   });
 
+  const withdrawalCases = ([
+    {
+      editor: 'mark', operation: 'mark-no-follow-up', open: '후속 조치 없음…', submit: '후속 조치 없음',
+      success: '후속 조치 없음으로 기록했습니다.', resolution: 'no_follow_up',
+    },
+    {
+      editor: 'reopen', operation: 'reopen-follow-up', open: '다시 열기…', submit: '다시 열기',
+      success: '후속 조치를 다시 열었습니다.', resolution: 'open',
+    },
+    {
+      editor: 'Follow-up Finding', operation: 'create-finding', open: 'Finding 생성',
+      submit: '선택한 응답으로 Finding 생성', success: 'Finding 생성 완료: FND-77', resolution: 'finding',
+    },
+  ] as const).flatMap((spec) => (['one', 'last'] as const).flatMap((withdrawal) =>
+    (['success', '409', 'lost'] as const).map((outcome) => ({ ...spec, withdrawal, outcome })),
+  ));
+
+  it.each(withdrawalCases)('C7 $editor · $withdrawal · $outcome', async (spec) => {
+    const finding = spec.operation === 'create-finding';
+    const excerptId = holderResults.questions[0]!.excerpts[0]!.id;
+    const survivorId = '44444444-4444-4444-8444-444444444449';
+    const survivor = '브리지에 남아 있는 승인 발췌입니다.';
+    let activeExcerpts = [{ id: excerptId, text: excerpt, response_id: responseId }];
+    if (spec.withdrawal === 'one') activeExcerpts.push({ id: survivorId, text: survivor, response_id: responseId });
+    const results = vi.fn(() => json({
+      ...holderResults,
+      questions: holderResults.questions.map((question) => ({ ...question, excerpts: activeExcerpts })),
+    }));
+    const followUp = vi.fn(() => json(spec.editor !== 'reopen' ? holderFollowUp : {
+      ...holderFollowUp,
+      follow_up_needed: false,
+      items: holderFollowUp.items.map((item) => ({
+        ...item,
+        resolution: 'no_follow_up',
+        decision: { state: 'no_follow_up', reason: '기존 결정', updated_at: timestamp },
+        next_actions: [{ id: 'reopen_follow_up', availability: 'allowed' }],
+      })),
+    }));
+    stubSurveyReads(results, followUp);
+    const read = globalThis.fetch;
+    let complete!: (response: Response) => void;
+    let lose!: (error: Error) => void;
+    const response = new Promise<Response>((resolve, reject) => { complete = resolve; lose = reject; });
+    const requests: { path: string; body: RequestInit['body']; key: string | null }[] = [];
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (init?.method !== 'POST' || !path.endsWith(`/${responseId}/${spec.operation}`)) {
+        return read(input, init);
+      }
+      requests.push({ path, body: init.body, key: new Headers(init.headers).get('Idempotency-Key') });
+      return requests.length === 1 ? response : Promise.reject(new TypeError('POST response lost again'));
+    });
+    const user = userEvent.setup();
+    mountAt(followUpUrl, { extra: <ToastProbe /> });
+    const drawer = await screen.findByRole('dialog', { name: '응답 #04' }, LAZY_MOUNT_WAIT);
+    expect(drawer.closest('aside[aria-label="상세 패널"]')).toBeTruthy();
+    const toasts = within(screen.getByRole('list', { name: 'toasts' }));
+    const editorTestId = finding ? 'survey-create-finding-draft' : 'follow-up-decision-reason';
+    await user.click(within(drawer).getByRole('button', { name: spec.open }));
+    const original = screen.getByTestId(editorTestId);
+    const submit = () => screen.getByRole('button', { name: spec.submit });
+    if (finding) await user.click(screen.getByTestId(`survey-finding-excerpt-${excerptId}`));
+    else await user.type(original, '승인 철회 중 후속 검토');
+    expect(within(drawer).getByText(`“${excerpt}”`)).toBeTruthy();
+    await user.click(submit());
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]?.key).toMatch(/^[a-f\d-]{36}$/);
+    expect(JSON.parse(String(requests[0]?.body))).toEqual(finding
+      ? { severity: 'medium', approved_excerpt_ids: [excerptId] } : { reason: '승인 철회 중 후속 검토' });
+
+    activeExcerpts = activeExcerpts.filter((approval) => approval.id !== excerptId);
+    await act(refreshOutcome);
+    expect(results).toHaveBeenCalledTimes(2);
+    expect(followUp).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(document.body.textContent).not.toContain(excerpt));
+    expect(document.body.innerHTML).not.toContain(excerptId);
+    expect(within(drawer).queryByText(`“${survivor}”`) !== null).toBe(spec.withdrawal === 'one');
+    expect(getFocus()).toBe(responseId);
+    expect(screen.getByTestId(editorTestId)).toBe(original);
+    expect((submit() as HTMLButtonElement).disabled).toBe(true);
+    expect(featureQueryClient.isMutating()).toBe(1);
+    await user.click(submit());
+    expect(requests).toHaveLength(1);
+
+    await act(async () => {
+      if (spec.outcome === 'lost') lose(new TypeError('POST response lost'));
+      else if (spec.outcome === '409') complete(json({ code: 'conflict.idempotency_key_reuse', message: 'wrong key' }, 409));
+      else complete(json(finding ? {
+        id: '77777777-7777-4777-8777-777777777779',
+        workspace_id: 'w1',
+        display_id: 'FND-77',
+        primary_managed_system_id: survey.primary_managed_system_id,
+        title: '연결된 Finding',
+        summary: '요약',
+        owner_actor_id: null,
+        owner_team_id: null,
+        evidence_count: 1,
+        severity: 'medium',
+        confidence: null,
+        status: 'active',
+        analytics_area_id: null,
+        linked_task_id: null,
+        linked_milestone_id: null,
+        created_by: survey.created_by,
+        created_at: timestamp,
+        updated_at: timestamp,
+        source_type: 'survey_response',
+      } : { response_id: responseId, resolution: spec.resolution, updated_at: timestamp }));
+    });
+    if (spec.outcome === 'success') {
+      expect(await toasts.findAllByText(spec.success)).toHaveLength(1);
+      await waitFor(() => expect(getFocus()).toBeNull());
+      expect(drawer.isConnected).toBe(false);
+      expect(original.isConnected).toBe(false);
+    } else {
+      const copy = spec.outcome === '409' ? '요청 키가 만료되었습니다. 다시 시도해 주세요.'
+        : finding ? '일시적 오류가 발생했습니다.' : '요청을 처리하지 못했습니다.';
+      const options = { exact: !finding || spec.outcome === '409' };
+      expect(await screen.findAllByText(copy, options)).toHaveLength(1);
+      expect(toasts.queryByText(spec.success)).toBeNull();
+      expect(getFocus()).toBe(responseId);
+      expect(drawer).toBeTruthy();
+      if (finding && spec.withdrawal === 'last') {
+        expect(original.isConnected).toBe(false);
+        expect(screen.queryByRole('button', { name: spec.submit })).toBeNull();
+        expect((within(drawer).getByRole('button', { name: spec.open }) as HTMLButtonElement).disabled).toBe(true);
+      } else {
+        expect(screen.getByTestId(editorTestId)).toBe(original);
+        if (finding) {
+          expect((submit() as HTMLButtonElement).disabled).toBe(true);
+          await user.click(submit());
+          expect(screen.getByText(copy, options)).toBeTruthy();
+        }
+      }
+    }
+    expect(document.body.textContent).not.toContain(excerpt);
+    expect(document.body.innerHTML).not.toContain(excerptId);
+    expect(requests).toHaveLength(1);
+    if (!finding && spec.outcome === 'lost') {
+      expect((submit() as HTMLButtonElement).disabled).toBe(false);
+      await user.click(submit());
+      await waitFor(() => expect(requests).toHaveLength(2));
+      expect(requests[1]).toEqual(requests[0]);
+    }
+  });
+
   it('keeps an addressed response through a resolution change and clears it if a valid list omits it', async () => {
     let items = holderFollowUp.items;
     stubSurveyReads(
