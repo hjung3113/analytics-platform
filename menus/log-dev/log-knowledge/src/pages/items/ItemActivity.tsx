@@ -1,5 +1,5 @@
 import { fileMessages, itemBadgeMessages, itemMessages } from '../../messages';
-import { useState, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'lucide-react';
 import type { ActionResult, Text } from '@ap/contracts';
 import { ActivityStream, ActorName, attachmentReferenceError, FileAttachmentEntry, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead, type useFileAttachments } from '@ap/components';
@@ -110,7 +110,10 @@ export function useItemComments(itemId: string, onPosted: () => void) {
   };
 }
 
-function ItemComposer({ files, comments }: { files: ReturnType<typeof useFileAttachments>; comments: ReturnType<typeof useItemComments> }) {
+export type ItemActivityFiles = Pick<ReturnType<typeof useFileAttachments>,
+  'composer' | 'openFile' | 'readChip' | 'references' | 'submitBlockedReason'>;
+
+function ItemComposer({ files, comments }: { files: ItemActivityFiles; comments: ReturnType<typeof useItemComments> }) {
   const { tx } = useI18n();
   const { key, props } = comments.composer(files.references);
   return <RichCommentComposer key={key} {...props} surface="comment" label={tx(itemMessages.commentEditor)} placeholder={tx(itemMessages.commentPlaceholder)}
@@ -118,20 +121,28 @@ function ItemComposer({ files, comments }: { files: ReturnType<typeof useFileAtt
     limit={ITEM_COMMENT_BODY_MAX} submitLabel={tx(itemMessages.postComment)} />;
 }
 
+export type ItemActivityAttachments = {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => ItemActivityFiles | null;
+};
+
 /**
  * One activity stream of the Item (#3808): comments, assessment changes, Revision publishes and attached files, oldest first, older
  * pages on request. Every reader may comment; an archived Item and a caller without the comment right get the reason instead of the composer.
  */
-export function ItemActivity({ item, hasFiles, files, comments }: {
-  item: ItemDetail['item']; hasFiles: boolean; files: ReturnType<typeof useFileAttachments>; comments: ReturnType<typeof useItemComments>;
+export function ItemActivity({ item, hasFiles, attachments, comments }: {
+  item: ItemDetail['item']; hasFiles: boolean;
+  attachments: ItemActivityAttachments; comments: ReturnType<typeof useItemComments>;
 }) {
   const { tx } = useI18n();
   const { can } = usePlatform();
+  const files = useSyncExternalStore(attachments.subscribe, attachments.getSnapshot, () => null);
   const offered = hasFiles ? CATEGORIES : WITHOUT_FILES;
   const [picked, setCategory] = useState<Category>('all');
   // A pick the Item no longer offers (its last file left) reads as 전체.
   const category = offered.includes(picked) ? picked : 'all';
   const pages = useActivityPages({ itemId: item.id, ...(category === 'all' ? {} : { categories: [category] }) });
+  if (!files) return null;
   const { response } = pages;
   const outcome = response && response.outcome !== 'ok' ? response : null;
   const denied = response?.outcome === 'forbidden' || pages.blocked === 'denied';

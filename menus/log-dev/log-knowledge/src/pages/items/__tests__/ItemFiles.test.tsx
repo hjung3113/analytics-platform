@@ -1,13 +1,27 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type ActionResponse, type ApiResponse, type RowReference } from '@ap/contracts';
+import { useQueryContext } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { manifests } from '../../../index';
 import { ITEM_PUBLISH_PERMISSION, type ItemActivityEntry } from '../../../endpoints';
 import ItemDetail from '../ItemDetail';
 import { knowledgeRegistry, treeWith } from '../../test-support';
+
+const { onLinked } = vi.hoisted(() => ({ onLinked: vi.fn() }));
+// Observe the optional local refetch callback while running the real queue, action and invalidation.
+vi.mock('@ap/components', async importOriginal => {
+  const components = await importOriginal<typeof import('@ap/components')>();
+  return {
+    ...components,
+    useFileAttachments: (options: Parameters<typeof components.useFileAttachments>[0]) => components.useFileAttachments({
+      ...options,
+      onLinked: options.onLinked && (() => { onLinked(); options.onLinked?.(); }),
+    }),
+  };
+});
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage', 'knowledge:item-publish', 'knowledge:spec-publish'], {
   description: { ko: '로그 지식', en: 'Log Knowledge' }, homeMenuId: 'log-knowledge-items',
@@ -20,6 +34,7 @@ const wait = { timeout: 8000 };
 vi.setConfig({ testTimeout: 20000 });
 
 beforeEach(() => {
+  onLinked.mockClear();
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
 });
@@ -36,6 +51,9 @@ const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assess
 const answer = (data: unknown): ActionResponse<never> => ({ outcome: 'ok', data, fieldErrors: [], replayed: false, version: null, correlationId: 'test' }) as ActionResponse<never>;
 type FixtureFile = { id: string; fileName: string; sizeBytes: number; uploadedBy: string; uploadedAt: string };
 const uploaded = { id: FILE_ID, name: FILE, size: CSV.length, mimeType: 'text/csv', sha256: HASH };
+function QueryScope() {
+  return <output aria-label="Query Scope">{useQueryContext().scopeId}</output>;
+}
 function fileRow(id: string, fileName: string): FixtureFile {
   return { id, fileName, sizeBytes: CSV.length, uploadedBy: ACTOR, uploadedAt: AT };
 }
@@ -135,8 +153,12 @@ function mount(role: 'admin' | 'engineer' | 'viewer', id = ITEM, revision = '', 
   const queries = vi.spyOn(adapter, 'menuQuery');
   const uploads = vi.spyOn(adapter, 'uploadFile');
   window.history.replaceState(null, '', `/log/knowledge/items/${id}?v=1${revision}`);
-  render(treeWith({ registry, adapter, ui: <StrictMode><ItemDetail params={{ itemId: id }} /></StrictMode>, slot: true }));
-  return { actions, queries, uploads, execute, query };
+  render(treeWith({ registry, adapter, ui: <StrictMode><QueryScope /><ItemDetail params={{ itemId: id }} /></StrictMode>, slot: true }));
+  const visit = (search: string) => {
+    history.replaceState(null, '', `/log/knowledge/items/${id}?v=1${search}`);
+    fireEvent.popState(window);
+  };
+  return { actions, queries, uploads, execute, query, visit };
 }
 const attachmentRegion = () => screen.findByRole('region', { name: '첨부' }, wait);
 const activityRegion = () => document.querySelector<HTMLElement>('[data-detail-region="activity"]')!;
@@ -147,15 +169,109 @@ const pasteComment = async (text: string) => {
   fireEvent.paste(editor, { clipboardData: { files: [], items: [], getData: (type: string) => type === 'text/plain' ? text : '' } });
 };
 
-async function citeFile() {
-  fireEvent.click(await waitFor(() => within(screen.getByRole('region', { name: '첨부' })).getByRole('button', { name: `${FILE} 미리보기` }), wait));
-  const dialog = within(await screen.findByRole('dialog', { name: FILE }, wait));
+async function openPreview(name = FILE) {
+  fireEvent.click(await waitFor(() => within(screen.getByRole('region', { name: '첨부' })).getByRole('button', { name: `${name} 미리보기` }), wait));
+  return within(await screen.findByRole('dialog', { name }, wait));
+}
+
+async function citeFile(name = FILE) {
+  const dialog = await openPreview(name);
   fireEvent.click(await dialog.findByRole('button', { name: '3행' }, wait));
   fireEvent.click(dialog.getByRole('button', { name: '7행' }), { shiftKey: true });
   fireEvent.click(dialog.getByRole('button', { name: '인용' }));
 }
 
 describe('Knowledge Item attachment files in Strict Mode', () => {
+  it('clears the attachment failure and preview only on Scope change while keeping both drafts', async () => {
+    const { actions, visit, queries } = mount('admin', SEEDED, '&scopeId=MEM');
+    const seeded = 'chamber-pressure-rows.csv';
+    const chip = /chamber-pressure-rows\.csv.*3.*7/;
+    expect(screen.getByLabelText('Query Scope').textContent).toBe('MEM');
+    await citeFile(seeded);
+    await pasteComment('Keep this Scope-independent draft');
+    fireEvent.click(within(activityRegion()).getByRole('radio', { name: '댓글' }));
+    const detailReads = () => queries.mock.calls.filter(([request]) => request.endpoint === 'logKnowledge.itemDetail');
+    const before = detailReads().length;
+    actions.mockResolvedValueOnce({ ...answer(null), outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'not_found' }] });
+    upload(await attachmentRegion());
+    const failure = await within(await attachmentRegion()).findByRole('alert');
+    expect(failure.textContent).toContain(FILE);
+    await waitFor(() => expect(detailReads()).toHaveLength(before + 1), wait);
+    expect(within(await attachmentRegion()).getByRole('alert')).toBe(failure);
+
+    visit('&scopeId=MEM&rev=1');
+    await waitFor(() => expect(within(screen.getByRole('region', { name: '첨부' }))
+      .getByRole<HTMLButtonElement>('button', { name: '파일 첨부' }).disabled).toBe(true), wait);
+    expect(within(await attachmentRegion()).getByRole('alert')).toBe(failure);
+    visit('&scopeId=MEM');
+    const verification = screen.getByRole('button', { name: '검증 상태 변경' });
+    await openPreview(seeded);
+
+    visit('&scopeId=XIA');
+    expect(screen.getByLabelText('Query Scope').textContent).toBe('XIA');
+    expect.soft(failure.isConnected).toBe(false);
+    expect(screen.queryByRole('dialog', { name: seeded })).toBeNull();
+    const region = within(await attachmentRegion());
+    expect(region.queryByRole('alert')).toBeNull();
+    expect(region.queryByText(FILE, { exact: false })).toBeNull();
+    const activity = within(activityRegion());
+    expect(activity.getByRole('textbox', { name: '댓글 작성' }).textContent).toBe('Keep this Scope-independent draft');
+    expect(activity.getByRole('button', { name: chip })).toBeTruthy();
+    expect(activity.getByRole('radio', { name: '댓글' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('button', { name: '검증 상태 변경' })).toBe(verification);
+    upload(await attachmentRegion());
+    expect(await region.findByRole('link', { name: FILE }, wait)).toBeTruthy();
+  });
+
+  it.each(['forbidden', 'ok'] as const)('isolates a late %s attachment answer after changing Scope', async outcome => {
+    const { actions, execute, queries, visit } = mount('admin', ITEM, '&scopeId=MEM');
+    const region = await attachmentRegion();
+    let complete = () => {};
+    const pending = new Promise<void>(resolve => { complete = resolve; });
+    actions.mockImplementationOnce(async request => {
+      await pending;
+      return outcome === 'ok' ? execute(request) : { ...answer(null), outcome };
+    });
+    upload(region);
+    await waitFor(() => expect(actions).toHaveBeenCalledTimes(1), wait);
+    visit('&scopeId=XIA');
+    expect(screen.getByLabelText('Query Scope').textContent).toBe('XIA');
+    const detailReads = () => queries.mock.calls.filter(([request]) => request.endpoint === 'logKnowledge.itemDetail');
+    const before = detailReads().length;
+    await act(async () => { complete(); });
+    const current = within(await attachmentRegion());
+    expect(current.queryByRole('alert')).toBeNull();
+    if (outcome === 'ok') {
+      // The committed link must appear through the Kernel's invalidation of the shared detail.
+      expect(await current.findByRole('link', { name: FILE }, wait)).toBeTruthy();
+      expect(onLinked).not.toHaveBeenCalled();
+      expect(detailReads()).toHaveLength(before + 1);
+    } else {
+      expect(current.queryByText(FILE, { exact: false })).toBeNull();
+      expect(detailReads()).toHaveLength(before);
+    }
+  });
+
+  it('clears the same comment editor when an in-flight comment succeeds after changing Scope', async () => {
+    const { actions, execute, visit } = mount('admin', ITEM, '&scopeId=MEM');
+    await attachmentRegion();
+    await pasteComment('Already sending this comment');
+    const editor = within(activityRegion()).getByRole('textbox', { name: '댓글 작성' });
+    let complete = () => {};
+    const pending = new Promise<void>(resolve => { complete = resolve; });
+    actions.mockImplementationOnce(async request => { await pending; return execute(request); });
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    await waitFor(() => expect(actions).toHaveBeenCalledTimes(1), wait);
+
+    visit('&scopeId=XIA');
+    expect(screen.getByLabelText('Query Scope').textContent).toBe('XIA');
+    expect.soft(editor.isConnected).toBe(true);
+    await act(async () => { complete(); });
+    expect(await within(activityRegion()).findByText((text, node) =>
+      text === 'Already sending this comment' && !!node?.closest('li'), {}, wait)).toBeTruthy();
+    expect(within(activityRegion()).getByRole('textbox', { name: '댓글 작성' }).textContent).toBe('');
+  });
+
   it('offers attachment with the write right and refuses over 64 MiB before upload', async () => {
     const { uploads } = mount('admin');
     const region = await attachmentRegion();
@@ -384,6 +500,7 @@ describe('Knowledge Item attachment files in Strict Mode', () => {
     await waitFor(() => {
       const detailReadsAfter = queries.mock.calls.filter(([req]) => req.endpoint === 'logKnowledge.itemDetail').length;
       expect(detailReadsAfter).toBeGreaterThan(detailReadsBefore);
+      expect(onLinked).toHaveBeenCalledOnce();
     }, wait);
   });
 
