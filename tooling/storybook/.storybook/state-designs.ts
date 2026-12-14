@@ -12,6 +12,7 @@ export const STATE_DESIGN_SOURCES = {
   tableDesign: 'packages/sdk/components/src/table/platformDataTable.design.ts',
   detailDesign: 'packages/sdk/components/src/drawer/__fixtures__/detail.design.ts',
   chartMarks: 'packages/sdk/components/src/chart/chartMarks.ts',
+  formDesign: 'packages/sdk/ui/src/forms/__fixtures__/formStates.design.ts',
   searchPopupDesign: 'packages/sdk/ui/src/components/shadcn/searchPopup.design.ts',
   commandPaletteDesign: 'packages/sdk/shell/src/routing/commandPalette.design.ts',
 } as const;
@@ -35,6 +36,7 @@ export function stateDesigns(): Plugin {
         `export { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS } from ${sources.tableSize};`,
         `export { platformDataTableStates, tableSharedMeanings } from ${sources.tableDesign};`,
         `export { detailStates, detailSharedMeanings } from ${sources.detailDesign};`,
+        `export { formStates, formStateExceptions } from ${sources.formDesign};`,
         `export { CHART_MARKS } from ${sources.chartMarks};`,
         `export { SEARCH_POPUP_MULTI_COPY, SEARCH_POPUP_SAMPLE_OPTIONS, searchPopupSharedMeanings, searchPopupStates } from ${sources.searchPopupDesign};`,
         `import { searchPopupSharedMeanings } from ${sources.searchPopupDesign};`,

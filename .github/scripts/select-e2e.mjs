@@ -65,7 +65,7 @@ const WATCHED = [
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
 ];
-// The Storybook suite checks table and detail rendering, including the shared theme and typography CSS.
+// The Storybook suite checks table, detail and form rendering with the shared theme and typography CSS.
 const STORYBOOK_INPUTS = [
   sdkSource('components/src/table'),
   /^packages\/sdk\/components\/src\/drawer\/Detail(?:Drawer|Regions)\.tsx$/,
@@ -73,6 +73,11 @@ const STORYBOOK_INPUTS = [
   // These files directly produce appearance or geometry the suite measures. Main always runs the suite for other changes.
   /^packages\/sdk\/ui\/src\/data\/RowSelectionBar\.tsx$/,
   /^packages\/sdk\/ui\/src\/components\/shadcn\/checkbox\.tsx$/,
+  /^packages\/sdk\/ui\/src\/components\/shadcn\/(?:input|select|textarea|radio-group|toggle-group|combobox|multi-combobox)\.tsx$/,
+  /^packages\/sdk\/ui\/src\/forms\/(?:DatePicker|FieldLabel|FormField|FormLayout|FormSurface|GroupedSelectionList|SearchInput)\.tsx$/,
+  /^packages\/sdk\/ui\/src\/forms\/__fixtures__\/formStates\.design\.ts$/,
+  /^packages\/sdk\/ui\/src\/rich-content\/(?:RichEditor(?:Impl)?|toolbar\/AttachButton)\.tsx$/,
+  /^packages\/sdk\/components\/src\/(?:RadioGroup|forms\/FormSurface|people\/(?:EntityPicker|PersonPicker)|activity\/RichCommentComposer|status-change\/StatusChangeControl)\.tsx$/,
   /^packages\/sdk\/components\/src\/visibleArea\.ts$/,
   /^packages\/sdk\/(?:components\/src\/styles\.css|ui\/src\/styles\/[^/]+\.css)$/,
   /^tooling\/storybook\//,
@@ -521,6 +526,14 @@ function selfTest() {
       ['e2e=base-path-only', 'e2e_base_path=true', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
     for (const [path, wanted] of [
       ['apps/platform-e2e/tests-storybook/platform-data-table-states.spec.ts', true],
+      ['apps/platform-e2e/tests-storybook/form-states.spec.ts', true],
+      ['packages/sdk/ui/src/forms/__fixtures__/formStates.design.ts', true],
+      ['packages/sdk/ui/src/forms/DatePicker.tsx', true],
+      ['packages/sdk/ui/src/forms/__tests__/DatePicker.test.tsx', false],
+      ['packages/sdk/ui/src/components/shadcn/toggle-group.tsx', true],
+      ['packages/sdk/ui/src/components/shadcn/dialog.tsx', false],
+      ['packages/sdk/components/src/people/EntityPicker.tsx', true],
+      ['packages/sdk/components/src/people/UserDirectory.tsx', false],
       ['apps/platform-e2e/playwright.storybook.config.ts', true],
       ['apps/platform-e2e/package.json', true],
       ['.github/workflows/ci.yml', true],
