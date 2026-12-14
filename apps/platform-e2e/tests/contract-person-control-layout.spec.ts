@@ -220,7 +220,7 @@ const PERSON_DIALOG_WIDTHS = [
   { kind: 'viewport-limited', viewport: 320, share: 320, group: 320 },
 ] as const;
 
-test('keeps names and choices whose text becomes equal inside both people dialogs', async ({ page }, testInfo) => {
+async function openPersonSharing(page: Page) {
   const directory = PERSON_CASES.flatMap(({ choices }) => choices);
   await signInAs(page, 'engineer');
   await page.route('**/src/dev/mock-assembly.tsx*', async route => {
@@ -247,13 +247,23 @@ test('keeps names and choices whose text becomes equal inside both people dialog
   const sharing = page.getByRole('dialog', { name: '공유 대상' });
   await sharing.getByRole('radio', { name: '사람 지정' }).click();
   await page.evaluate(async () => { await document.fonts.ready; });
-  await expectPersonChoicesFit(sharing, '사람 검색', '선택한 사람', 'share', testInfo);
+  return sharing;
+}
 
-  await sharing.getByRole('radio', { name: '그룹', exact: true }).click();
-  await sharing.getByRole('button', { name: '새 그룹 만들기' }).click();
-  const group = page.getByRole('dialog', { name: '새 그룹 만들기' });
-  await expectPersonChoicesFit(group, '멤버 검색', '선택한 멤버', 'group', testInfo);
-});
+for (const width of PERSON_DIALOG_WIDTHS) {
+  test(`keeps names and choices whose text becomes equal in Share at ${width.viewport}px`, async ({ page }, testInfo) => {
+    const sharing = await openPersonSharing(page);
+    await expectPersonChoicesFit(sharing, '사람 검색', '선택한 사람', 'share', width, testInfo);
+  });
+
+  test(`keeps names and choices whose text becomes equal in Group at ${width.viewport}px`, async ({ page }, testInfo) => {
+    const sharing = await openPersonSharing(page);
+    await sharing.getByRole('radio', { name: '그룹', exact: true }).click();
+    await sharing.getByRole('button', { name: '새 그룹 만들기' }).click();
+    const group = page.getByRole('dialog', { name: '새 그룹 만들기' });
+    await expectPersonChoicesFit(group, '멤버 검색', '선택한 멤버', 'group', width, testInfo);
+  });
+}
 
 test('reaches the last selected person and dialog actions using only the keyboard', async ({ page }, testInfo) => {
   const query = 'Sample Member';
@@ -395,6 +405,7 @@ async function expectPersonChoicesFit(
   searchName: string,
   selectedName: string,
   panel: 'share' | 'group',
+  width: (typeof PERSON_DIALOG_WIDTHS)[number],
   testInfo: TestInfo,
 ) {
   const page = dialog.page();
@@ -402,37 +413,41 @@ async function expectPersonChoicesFit(
   const results = dialog.getByRole('list', { name: '검색 결과' });
   const selected = dialog.getByRole('list', { name: selectedName });
 
-  for (const width of PERSON_DIALOG_WIDTHS) {
-    await page.setViewportSize({ width: width.viewport, height: 900 });
-    const panelWidth = width[panel];
-    await expect.poll(() => dialog.evaluate(element => Math.round(element.getBoundingClientRect().width))).toBe(panelWidth);
-    for (const person of PERSON_CASES) {
-      const { caseName, displayName, choices } = person;
-      const description = `${searchName} / ${width.kind} (${panelWidth}px) / ${caseName}`;
-      await test.step(description, async () => {
-        await search.fill(displayName);
-        const labels = choices.map(({ affiliation, userId }) => {
-          const base = affiliation ? `${displayName} ${affiliation}` : displayName;
-          const suffix = choices.length > 1 ? ` · ${userId}` : '';
-          return base + suffix;
-        });
-        for (const text of labels) {
-          const row = results.getByRole('checkbox', { name: text, exact: true });
-          await expectPersonNotation(row, displayName, text, `${description} / search row`);
-          await row.press('Space');
-          const remove = selected.getByRole('button', { name: `${text} 제거`, exact: true });
-          await expectPersonNotation(remove, displayName, text, `${description} / selected chip`);
-        }
-        if (width.kind === 'normal' && caseName === 'long multi-word Latin / none affiliation / distinct choice text') {
-          await evidence(page, testInfo, `${panel}-wrapped-people`);
-        }
-        for (const text of labels) {
-          await selected.getByRole('button', { name: `${text} 제거`, exact: true }).press('Enter');
-        }
-      });
-    }
+  await expect(dialog).toBeVisible();
+  await page.setViewportSize({ width: width.viewport, height: 900 });
+  const panelWidth = width[panel];
+  await expect.poll(() => dialog.evaluate(element => Math.round(element.getBoundingClientRect().width))).toBe(panelWidth);
+  if (width.kind === 'viewport-limited') {
+    await expect.poll(() => dialog.evaluate(element => {
+      const { left, right } = element.getBoundingClientRect();
+      return left >= 0 && right <= window.innerWidth;
+    }), { message: 'dialog fits horizontally inside the viewport' }).toBe(true);
   }
-  await page.setViewportSize({ width: PERSON_DIALOG_WIDTHS[0].viewport, height: 900 });
+
+  for (const { caseName, displayName, choices } of PERSON_CASES) {
+    const description = `${searchName} / ${width.kind} (${panelWidth}px) / ${caseName}`;
+    await test.step(description, async () => {
+      await search.fill(displayName);
+      const labels = choices.map(({ affiliation, userId }) => {
+        const base = affiliation ? `${displayName} ${affiliation}` : displayName;
+        const suffix = choices.length > 1 ? ` · ${userId}` : '';
+        return base + suffix;
+      });
+      for (const text of labels) {
+        const row = results.getByRole('checkbox', { name: text, exact: true });
+        await expectPersonNotation(row, displayName, text, `${description} / search row`);
+        await row.press('Space');
+        const remove = selected.getByRole('button', { name: `${text} 제거`, exact: true });
+        await expectPersonNotation(remove, displayName, text, `${description} / selected chip`);
+      }
+      if (width.kind === 'normal' && caseName === 'long multi-word Latin / none affiliation / distinct choice text') {
+        await evidence(page, testInfo, `${panel}-wrapped-people`);
+      }
+      for (const text of labels) {
+        await selected.getByRole('button', { name: `${text} 제거`, exact: true }).press('Enter');
+      }
+    });
+  }
 }
 
 async function expectPersonNotation(control: Locator, name: string, text: string, description: string) {
