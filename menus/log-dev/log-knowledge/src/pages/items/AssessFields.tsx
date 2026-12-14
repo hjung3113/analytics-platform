@@ -79,9 +79,6 @@ export function AssessControl({ axis, item, disabledReason, reloading, onConflic
       }
       case 'unknown':
         return { fieldErrors: {}, targetError: tx(itemMessages.assessmentUnknown) };
-      case 'error':
-      case 'forbidden':
-      case 'not_found':
       default:
         return { fieldErrors: {}, targetError: tx(catalogMessages.couldNotSaveRetry) };
     }
