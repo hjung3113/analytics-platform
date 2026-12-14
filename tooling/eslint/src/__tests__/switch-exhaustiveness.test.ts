@@ -11,7 +11,6 @@ const RULE_ID = 'ap-switch/switch-exhaustiveness-check';
 
 // #4032 L2a's remaining exception paths. Prune each path alongside the allowance list.
 const baseline = [
-  'menus/log-dev/log-knowledge/src/pages/items/AssessFields.tsx',
   'menus/log-dev/log-knowledge/src/pages/spec/conceptModel.ts',
 ];
 

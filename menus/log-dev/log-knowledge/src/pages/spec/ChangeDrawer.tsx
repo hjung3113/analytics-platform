@@ -55,9 +55,16 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
     // Rejected fields show on their editors and the first one takes focus (#2574 variant d).
     const fields = specFieldErrors(errors, CHANGE_ROUTE).fields;
     check.setServerErrors(Object.fromEntries(Object.keys(fields).map(key => [key, 'server'])));
-    setProblem(result.outcome === 'invalid' ? 'invalid'
-      : result.outcome === 'conflict' ? specMessages.changeWriteConflict
-      : result.outcome === 'forbidden' ? specMessages.specWriteDenied : specMessages.conceptResultUnknown);
+    switch (result.outcome) {
+      case 'invalid': setProblem('invalid'); break;
+      case 'conflict': setProblem(specMessages.changeWriteConflict); break;
+      case 'forbidden': setProblem(specMessages.specWriteDenied); break;
+      case 'not_found': setProblem(mode === 'add' ? specMessages.notFound : specMessages.changeNotFound); break;
+      case 'ok':
+      case 'error':
+      case 'unknown':
+        setProblem(specMessages.conceptResultUnknown); break;
+    }
   }
   /** Client-side mirror of the server's envelope checks: per-field messages on the field that failed, and the parsed JSON. */
   function parsed(input: ChangeInput) {

@@ -101,11 +101,18 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   function failure(result: ActionResult<unknown>): boolean {
     if (result.outcome === 'ok' && result.data) { setProblem(null); setRejectedFields([]); return false; }
     if (result.outcome === 'conflict') { setConflict(true); setConfirm(false); setRejectOpen(false); }
+    if (result.outcome === 'not_found') { setConflict(false); setConfirm(false); setRejectOpen(false); }
     setRejectedFields(result.outcome === 'invalid' ? result.fieldErrors : []);
-    setProblem(result.outcome === 'invalid' ? 'invalid'
-      : result.outcome === 'forbidden' ? specMessages.releasePermissionDenied
-      : result.outcome === 'conflict' ? specMessages.draftWriteConflict
-      : specMessages.draftResultUnknown);
+    switch (result.outcome) {
+      case 'invalid': setProblem('invalid'); break;
+      case 'forbidden': setProblem(specMessages.releasePermissionDenied); break;
+      case 'conflict': setProblem(specMessages.draftWriteConflict); break;
+      case 'not_found': setProblem(specMessages.notFound); break;
+      case 'ok':
+      case 'error':
+      case 'unknown':
+        setProblem(specMessages.draftResultUnknown); break;
+    }
     return true;
   }
   const doc = () => ({ docLabel: source.docLabel, docVersion: source.docVersion, ...(source.link ? { link: source.link } : {}) });
