@@ -13,15 +13,25 @@ import { viewerTimeZone } from '../audit-window';
 
 const NO_FILTERS: ColumnFilter[] = [];
 
-type AuditRow = AuditEvent & { targetDisplayId: string; actorDisplayLabel?: string; targetDisplayLabel?: string };
+type AuditRow = AuditEvent & {
+  actorChoice: LabelChoice;
+  targetChoice: LabelChoice;
+  targetDisplayId: string;
+  actorDisplayLabel?: string;
+  targetDisplayLabel?: string;
+};
 
-function actorLabel(row: AuditEvent, unavailableText: string): string {
-  return personFallbackLabel({ displayName: row.actorLabel, unavailableText });
+function personBaseName(id: string, displayName: string | undefined, labelIsLogin?: true): string {
+  return personFallbackLabel({ id: labelIsLogin === true ? undefined : id, displayName, unavailableText: '' });
+}
+
+function actorLabel(row: AuditRow, unavailableText: string): string {
+  return row.actorDisplayLabel ?? (row.actorChoice.label || unavailableText);
 }
 
 function targetLabel(row: AuditRow, unavailableText: string): string {
   if (row.target.type !== 'actor') return row.target.label?.trim() || row.targetDisplayId;
-  return row.targetDisplayLabel ?? personFallbackLabel({ id: row.target.id, displayName: row.target.label, unavailableText });
+  return row.targetDisplayLabel ?? (row.targetChoice.label || unavailableText);
 }
 
 /** Computes display labels for unnamed targets on one page: `shortId(id)`, or the full ID when its normalized label collides with another unnamed ID. */
@@ -53,15 +63,20 @@ type LabelChoice = {
   disambiguation?: string | undefined;
 };
 
-function actorChoice(row: AuditEvent, lang: Lang): LabelChoice {
-  return { value: row.actor, label: actorLabel(row, ''), context: SOURCE_LABEL[row.source][lang], person: true, disambiguation: row.actorDisambiguation };
+function actorChoice(row: AuditEvent): LabelChoice {
+  return {
+    value: row.actor,
+    label: personBaseName(row.actor, row.actorLabel, row.actorLabelIsLogin),
+    person: true,
+    disambiguation: row.actorDisambiguation,
+  };
 }
 
 function targetChoice(row: AuditEvent): LabelChoice {
   return {
     value: row.target.id,
     label: row.target.type === 'actor'
-      ? personFallbackLabel({ id: row.target.id, displayName: row.target.label, unavailableText: '' })
+      ? personBaseName(row.target.id, row.target.label)
       : row.target.label,
     context: row.target.scopeId,
     person: row.target.type === 'actor',
@@ -196,7 +211,7 @@ function AuditChangesDrawer({ row, lang, timeZone, fullPageHref, returnFocusRef,
   const entries = useMemo(() => formatAuditChanges(row, lang), [row, lang]);
   const label = targetLabel(row, m('auditTrailUnknownActor'));
   const targetName = isUuid(label) ? auditTypeLabel(row.target.type)[lang] : label;
-  const actorName = row.actorDisplayLabel ?? actorLabel(row, m('auditTrailUnknownActor'));
+  const actorName = actorLabel(row, m('auditTrailUnknownActor'));
   return <DetailDrawer
     identity={row.id}
     title={row.target.type === 'actor' ? <span title={row.target.id}>{targetName}</span> : targetName}
@@ -335,12 +350,15 @@ function AuditTrailView() {
   const targetType = selectedType?.op === 'equals' ? selectedType.value : undefined;
   const columns = useMemo<PlatformColumn<AuditRow>[]>(() => [
     { ...filterColumnProps('at'), size: 160, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
-    { ...filterColumnProps('actor'), size: 170, isCellEmpty: row => !actorLabel(row, ''),
+    { ...filterColumnProps('actor'), size: 170, isCellEmpty: row => !row.actorChoice.label,
       filterChoices: rows => ({
-        ...displayChoices(rows.map(row => actorChoice(row, lang)), m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
+        ...displayChoices(
+          rows.map(row => ({ ...row.actorChoice, context: SOURCE_LABEL[row.source][lang] })),
+          m('auditTrailUnknownActor'), m('auditTrailExactIDHint'),
+        ),
         ...appliedLabels(verified?.actors),
       }),
-      cell: row => <span title={row.actor}>{row.actorDisplayLabel ?? actorLabel(row, m('auditTrailUnknownActor'))}</span> },
+      cell: row => <span title={row.actor}>{actorLabel(row, m('auditTrailUnknownActor'))}</span> },
     { ...filterColumnProps('action'), size: AUDIT_WIDTHS[lang].action, cell: row => auditActionLabel(row)[lang] },
     { ...filterColumnProps('source'), size: 128, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
     { ...filterColumnProps('targetType'), value: row => row.target.type, size: AUDIT_WIDTHS[lang].targetType,
@@ -348,7 +366,7 @@ function AuditTrailView() {
       cell: row => auditTypeLabel(row.target.type)[lang] },
     { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 120,
       filterChoices: rows => ({
-        ...displayChoices(rows.filter(row => row.target.type === targetType).map(targetChoice), m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
+        ...displayChoices(rows.filter(row => row.target.type === targetType).map(row => row.targetChoice), m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
         ...appliedLabels(verified?.targetType === targetType ? verified?.targets : undefined),
       }),
       cell: row => row.target.type === 'actor'
@@ -395,8 +413,8 @@ function AuditTrailView() {
               const settleRows = (rows: readonly AuditRow[]) => {
                 if (signal.aborted) return;
                 // Keep exact labels through the pending read and revalidate against the settled projection.
-                const actors = rows.map(row => actorChoice(row, lang));
-                const targets = query.type === 'actor' ? rows.filter(row => row.target.type === 'actor').map(targetChoice) : [];
+                const actors = rows.map(row => row.actorChoice);
+                const targets = query.type === 'actor' ? rows.filter(row => row.target.type === 'actor').map(row => row.targetChoice) : [];
                 setLabels(current => {
                   const previous = current?.scope === labelScope ? current : null;
                   return {
@@ -421,11 +439,10 @@ function AuditTrailView() {
               const { data } = response;
               const items = data?.items ?? [];
               const displayIds = unnamedTargetLabels(items);
-              const actorNames = personLabels(items.map(row => actorChoice(row, lang)));
-              const targetNames = personLabels(items.map(targetChoice));
-              const rows = items.map(item => {
-                const actor = actorChoice(item, lang);
-                const target = targetChoice(item);
+              const choices = items.map(item => ({ item, actor: actorChoice(item), target: targetChoice(item) }));
+              const actorNames = personLabels(choices.map(({ actor }) => actor));
+              const targetNames = personLabels(choices.map(({ target }) => target));
+              const rows = choices.map(({ item, actor, target }) => {
                 let actorDisplayLabel = actorNames.get(item.actor);
                 let targetDisplayLabel = target.person ? targetNames.get(item.target.id) : undefined;
                 if (item.actorIsTarget) {
@@ -440,6 +457,8 @@ function AuditTrailView() {
                 }
                 return {
                   ...item,
+                  actorChoice: actor,
+                  targetChoice: target,
                   targetDisplayId: displayIds.get(item.target.id) ?? shortId(item.target.id),
                   ...(actorDisplayLabel !== undefined && { actorDisplayLabel }),
                   ...(targetDisplayLabel !== undefined && { targetDisplayLabel }),

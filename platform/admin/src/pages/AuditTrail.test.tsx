@@ -361,10 +361,26 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     expect(await screen.findAllByRole('gridcell', { name: 'Kim · one' })).toHaveLength(2);
   });
 
-  it('shows an explicitly supplied login equal to the actor key', async () => {
+  it.each([
+    ['legacy key echo', {}, '이름 확인 불가'],
+    ['verified login', { actorLabelIsLogin: true } as const, 'alice'],
+  ] as const)('renders the equal-key %s consistently on a non-self, non-person event', async (_case, provenance, name) => {
     usableAuditGrid();
-    renderAudit('/admin/audit', [{ ...EVENT, actor: 'alice', actorLabel: 'alice' }]);
-    expect(await screen.findByRole('gridcell', { name: 'alice' })).toBeTruthy();
+    const f = renderAudit('/admin/audit', [{ ...EVENT, actor: 'alice', actorLabel: 'alice', ...provenance }], { withDrawer: true });
+    const actor = await screen.findByRole('gridcell', { name });
+    expect(within(actor).getByText(name).getAttribute('title')).toBe('alice');
+    expect(screen.getByRole('link', { name: 'ETCH0101 상세' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /^ETCH0101 변경 내용 보기/ }));
+    const drawer = await screen.findByRole('dialog', { name: 'ETCH0101' });
+    expect(within(drawer).getByText(name, { selector: 'span' })).toBeTruthy();
+    expect(within(drawer).getByText('alice', { selector: 'dd' })).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole('button', { name: '상세 닫기' }));
+
+    await applyOne('actor', name);
+    await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: 'alice', includeLabels: true }));
+    expect(chip('actor')?.textContent).toBe(`행위자 ${name}`);
+    expect(await screen.findByRole('gridcell', { name })).toBeTruthy();
   });
 
   it('uses exact input for duplicates with equivalent rendered names and no visible discriminator', async () => {

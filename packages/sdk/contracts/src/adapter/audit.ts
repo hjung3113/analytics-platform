@@ -25,6 +25,8 @@ export type AuditEvent = {
   actor: string;
   /** Authorized human-readable name of the event principal, when available. */
   actorLabel?: string;
+  /** True when labeled global Audit used a verified directory login as the actor name. */
+  actorLabelIsLogin?: true;
   /** Labeled global audit only, for an internal principal with an internal namesake. */
   actorDisambiguation?: string;
   /** Labeled global Audit verified that the principal and internal person target are the same person. */

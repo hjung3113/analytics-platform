@@ -226,6 +226,18 @@ describe('method table', () => {
     expect('includeBack' in (sent()[0]!.body as object)).toBe(false);
   });
 
+  it('passes labeled Audit actor provenance through with the existing search body', async () => {
+    const query = { actor: 'alice', includeLabels: true as const };
+    const item = {
+      id: 'event', at: '2026-09-20T11:00:00Z', actor: 'alice', actorLabel: 'alice', actorLabelIsLogin: true,
+      action: 'update', source: 'user', target: { type: 'equipment', id: 'equipment-1', scopeId: null },
+    };
+    const data = { items: [item], total: 1 };
+    const { adapter, sent } = await ready(() => json({ ...ENVELOPE, data }));
+    expect((await adapter.auditTrail(query)).data).toEqual(data);
+    expect(sent()[0]!.body).toEqual(query);
+  });
+
   it('entityAudit carries the cursor in the body only when one is given', async () => {
     const { adapter, sent } = await ready(() => json(ENVELOPE));
     await adapter.entityAudit({ ...REF, cursor: undefined });

@@ -1591,6 +1591,31 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
       expect((await q('select display_name from core.actors where id = $1', [id])).rows).toEqual([{ display_name: name }]);
     });
 
+    it('applies the resulting group capabilities when a manager becomes a plain member during an edit', async () => {
+      const name = `${PREFIX} Manager transition`;
+      const first = await person(name, 'transition-one@example.test');
+      const second = await person(name, 'transition-two@example.test');
+      const created = await group([first, second, bob.id]);
+      const id: string = created.group.id;
+      expect(created.members.find((row: Any) => row.userId === first)).toHaveProperty('disambiguation', 'transition-one');
+      // The command API only assigns a manager at creation. Seed the second manager, then use the public edit path.
+      await q('update platform.saved_view_group_members set is_manager = true where group_id = $1 and actor_id = $2', [id, bob.id]);
+
+      const response = await projected(alice, 'updateGroup', {
+        id, patch: { removeMembers: [alice.id], addMembers: [alice.id] },
+      });
+      expect(response).toMatchObject({
+        ok: true, value: { group: { id, managerIds: [bob.id] }, capabilities: { canEditMembers: false } },
+      });
+      const reader = (await call(alice, 'listGroups')).find((entry: Any) => entry.group.id === id);
+      expect(response.value).toEqual(reader);
+      expect(response.value.members).toContainEqual({ userId: first, displayName: name, affiliation: '' });
+      const manager = (await projected(bob, 'listGroups')).find((entry: Any) => entry.group.id === id);
+      expect(manager.capabilities.canEditMembers).toBe(true);
+      expect(manager.members.find((row: Any) => row.userId === first)).toHaveProperty('disambiguation', 'transition-one');
+      expect((await audits(['saved_view_group_updated'])).filter(row => row.subject_id === id)).toHaveLength(1);
+    });
+
     it('batches people collision resolution across each response', async () => {
       const name = `${PREFIX} Measured colleagues`;
       const ids: string[] = [];

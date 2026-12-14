@@ -890,7 +890,15 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       const members = [...exact, ...named.filter((p) => !seen.has(p.id))].map(asMember);
       if (!personPresentation) return members;
       const people = await projectInternalPeople(tx, actor.workspaceId, members.map(member => member.userId));
-      return members.map(member => ({ ...member, ...people.get(member.userId) }));
+      return members.map(({ userId, displayName, affiliation }) => {
+        const person = people.get(userId);
+        return {
+          userId,
+          displayName: person?.displayName ?? displayName,
+          affiliation,
+          ...(person?.disambiguation !== undefined && { disambiguation: person.disambiguation }),
+        };
+      });
     });
 
   /** Exact opaque ids (`POST /people/lookup`): a non-uuid or unknown id is simply omitted. */

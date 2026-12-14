@@ -10,7 +10,7 @@ export function loginComparisonKey(email: string): string {
   return loginId(email).toLowerCase();
 }
 
-type PersonDisplay = { displayName: string; disambiguation?: string };
+type PersonDisplay = { displayName: string; displayNameIsLogin?: true; disambiguation?: string };
 
 const emailShape = '^[^[:space:]@]+@[^[:space:]@]+$';
 // ECMAScript trim characters, shared in effect with the label renderer.
@@ -22,22 +22,25 @@ export async function projectInternalPeople(tx: Tx, workspaceId: string, ids: re
   if (ids.length === 0) return projected;
 
   // Displayed people and peers use one snapshot, including the exact projected names.
-  const result = await tx.execute<{ id: string; display_name: string; email: string | null; displayed: boolean }>(sql`
+  const result = await tx.execute<{ id: string; display_name: string; email: string | null; displayed: boolean; display_name_is_login: boolean }>(sql`
     WITH directory AS (
       SELECT id, display_name, btrim(display_name, ${nameWhitespace}) AS trimmed_name,
         CASE WHEN email ~ ${emailShape} AND split_part(email, '@', 1) !~* ${UUID_REGEX.source}
           THEN email END AS email
       FROM core.actors
       WHERE workspace_id = ${workspaceId}::uuid AND actor_type = 'internal_member'
-    ), people AS (
-      SELECT id, email, id = ANY(${sql.param([...new Set(ids)])}::uuid[]) AS displayed,
+    ), display_candidates AS (
+      SELECT id, email, display_name, id = ANY(${sql.param([...new Set(ids)])}::uuid[]) AS displayed,
         CASE WHEN email IS NOT NULL
             AND (trimmed_name = '' OR trimmed_name ~ ${emailShape})
-          THEN split_part(email, '@', 1)
-          ELSE display_name END AS display_name
+          THEN split_part(email, '@', 1) END AS verified_login
       FROM directory
+    ), people AS (
+      SELECT id, email, displayed, coalesce(verified_login, display_name) AS display_name,
+        verified_login IS NOT NULL AS display_name_is_login
+      FROM display_candidates
     )
-    SELECT id, email, displayed, display_name FROM people
+    SELECT id, email, displayed, display_name, display_name_is_login FROM people
     WHERE display_name IN (SELECT display_name FROM people WHERE displayed)
   `);
 
@@ -54,9 +57,9 @@ export async function projectInternalPeople(tx: Tx, workspaceId: string, ids: re
       peers.logins.set(key, (peers.logins.get(key) ?? 0) + 1);
     }
   }
-  for (const { id, display_name: displayName, email, displayed } of result.rows) {
+  for (const { id, display_name: displayName, email, displayed, display_name_is_login: displayNameIsLogin } of result.rows) {
     if (!displayed) continue;
-    const person: PersonDisplay = { displayName };
+    const person: PersonDisplay = { displayName, ...(displayNameIsLogin && { displayNameIsLogin: true }) };
     const peers = names.get(displayName);
     if (email !== null && peers && peers.count > 1) {
       const sharedLogin = (peers.logins.get(loginComparisonKey(email)) ?? 0) > 1;

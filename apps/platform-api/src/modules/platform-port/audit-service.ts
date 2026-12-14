@@ -31,6 +31,7 @@ export interface PlatformAuditEvent {
   at: string;
   actor: string;
   actorLabel?: string;
+  actorLabelIsLogin?: true;
   actorDisambiguation?: string;
   actorIsTarget?: true;
   action: PlatformAuditAction;
@@ -67,6 +68,7 @@ export function toAuditEvent(row: PlatformAuditRow, targetLabel?: string): Platf
     at: row.at,
     actor: row.actor,
     ...(row.actorLabel !== undefined && { actorLabel: row.actorLabel }),
+    ...(row.actorLabelIsLogin && { actorLabelIsLogin: true }),
     ...(row.actorIsTarget && { actorIsTarget: row.actorIsTarget }),
     ...(row.actorDisambiguation !== undefined && { actorDisambiguation: row.actorDisambiguation }),
     action: AUDIT_ACTION_BY_EVENT_TYPE[row.eventType as keyof typeof AUDIT_ACTION_BY_EVENT_TYPE],
