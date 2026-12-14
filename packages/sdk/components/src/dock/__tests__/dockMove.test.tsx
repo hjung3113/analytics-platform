@@ -110,6 +110,24 @@ describe('fit workspace pointer move', () => {
     expect(result.current.status).toEqual({ kind: 'retry' });
   });
 
+  it('ends quietly when tab width changes with no landing in the source body', () => {
+    const { result, source, onDrop } = setup();
+    const down = pointer('pointerdown', 60, 18);
+    act(() => {
+      source.addEventListener('pointerdown', () => result.current.press(down), { once: true });
+      source.dispatchEvent(down);
+      window.dispatchEvent(pointer('pointermove', 148, 210));
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach(callback => callback(0));
+    });
+    expect(root.querySelector(selector)).toBeNull();
+    source.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 142, height: 36 });
+    act(() => window.dispatchEvent(pointer('pointerup', 148, 210)));
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(result.current.status).toBeNull();
+  });
+
   it('clears the retry status when the move generation changes', () => {
     const { move, project, result, rerender } = setup();
     move();

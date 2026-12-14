@@ -494,12 +494,14 @@ export function useDockMove(options: Options) {
       },
       samePreview,
       sameDrop(rendered) {
+        const judged = resolve(cursor, true);
+        if (!displayed && !rendered && !judged) return true;
         const bounds = boxOf(grid);
         const initial = geometry.bounds;
         const recipient = groupAt(cursor, groups);
         return bounds.x === initial.x && bounds.y === initial.y && bounds.width === initial.width && bounds.height === initial.height
           && (!recipient || sameTabGeometry(recipient))
-          && samePreview(displayed, rendered) && samePreview(displayed, resolve(cursor, true));
+          && samePreview(displayed, rendered) && samePreview(displayed, judged);
       },
       onDrop(preview) {
         committed = true;
