@@ -74,12 +74,12 @@ describe('<TimelineEntry>', () => {
     expect(screen.queryByText(`Actor ${BASE.actor_id.slice(0, 8)}`)).not.toBeInTheDocument();
   });
 
-  // #679 FIX2: unresolved conversation actors fall back to the glossary's
-  // unknown-user name instead of an English chrome label.
-  it('falls back to 알 수 없는 사용자 when the actor name cannot be resolved', () => {
+  // #4085: unresolved conversation actors draw the empty dashed circle with «이름 확인 불가».
+  it('falls back to 이름 확인 불가 with an empty dashed circle when the actor name cannot be resolved', () => {
     const entry: ConversationEntry = { ...BASE, kind: 'public_update', visibility: 'public' };
-    render(<TimelineEntry entry={entry} />);
-    expect(screen.getByText('알 수 없는 사용자')).toBeInTheDocument();
+    const { container } = render(<TimelineEntry entry={entry} />);
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
+    expect(container.querySelector('.border-dashed')).not.toBeNull();
   });
 
   it('uses the signed-in actor passed as meActor when the entry is theirs and no name was resolved', () => {

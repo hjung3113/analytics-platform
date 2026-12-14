@@ -28,6 +28,8 @@ export type AuditTimelineProps = {
   fields?: Readonly<Record<string, AuditFieldDisplay>>;
   /** Synchronous, consumer-owned lookup. Undefined keeps the raw actor; a resolved name retains the id in its title. */
   actorName?: (actor: string) => string | undefined;
+  /** Optional tooltip title for a formatted before/after change value (for example a raw ID behind a resolved name). */
+  changeTitle?: (event: AuditEvent, field: string, side: 'before' | 'after') => string | undefined;
 };
 
 /** Platform AuditTimeline (§13): who/when/what changed with before→after, newest first. Domain supplies events.
@@ -37,7 +39,7 @@ export type AuditTimelineProps = {
  *  values are text, not instants: a naive validTo prints digit-for-digit and keeps its wall-clock digits.
  *  `more` (ADR-0085, from `useEntityAudit`) adds the older-pages control after the list; without it the markup is
  *  the plain list. The whole list, appended pages included, is sorted by the same comparison. */
-export function AuditTimeline({ events, more, fields, actorName }: AuditTimelineProps) {
+export function AuditTimeline({ events, more, fields, actorName, changeTitle }: AuditTimelineProps) {
   const { t, tx, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -96,9 +98,11 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
               const display = fields && Object.hasOwn(fields, field) ? fields[field] : undefined;
               const label = display ? tx(display.label) : field;
               const valueText = (value: string | null) => display?.format ? display.format(value) : value ?? '∅';
+              const beforeTitle = changeTitle?.(e, field, 'before');
+              const afterTitle = changeTitle?.(e, field, 'after');
               return <div key={field} className="flex flex-wrap gap-x-2">
                 <dt className="t-mono text-text-secondary" aria-label={display ? label : undefined}>{label}</dt>
-                <dd className="tabular"><span className="text-text-danger-label line-through decoration-1">{valueText(before)}</span> → <span className="text-text-success-label">{valueText(after)}</span></dd>
+                <dd className="tabular"><span className="text-text-danger-label line-through decoration-1" title={beforeTitle}>{valueText(before)}</span> → <span className="text-text-success-label" title={afterTitle}>{valueText(after)}</span></dd>
               </div>;
             })}
           </dl>}

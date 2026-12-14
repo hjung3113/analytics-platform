@@ -143,3 +143,81 @@ it('uses the primary field value colour for a recorded self-approval', () => {
   expect(value).not.toHaveClass('text-text-muted');
   expect(value.closest('dd')).toHaveClass('text-text-primary');
 });
+
+describe('TaskRequestPropertiesSection decider identity (#4085 row 4)', () => {
+  const DECIDER_ID = '60000000-0000-4000-8000-000000000006';
+  const BARE_UUID = '99999999-9999-4999-8999-999999999999';
+  const decidedItem: TaskRequestDto = { ...item, status: 'approved', reviewer_actor_id: DECIDER_ID };
+
+  it('shows login ID on the second line without exposing the full email', () => {
+    render(
+      <TaskRequestPropertiesSection
+        item={decidedItem}
+        reviewer={{ id: DECIDER_ID, display_name: '김민수', email: 'minsu.kim@example.test' }}
+        names={{ actorsById: {}, managedSystemsById: {} }}
+      />,
+    );
+    expect(screen.getByText('김민수')).toBeInTheDocument();
+    expect(screen.getByText('minsu.kim')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('minsu.kim@example.test');
+  });
+
+  it('omits the second line when the decider name equals the login ID', () => {
+    render(
+      <TaskRequestPropertiesSection
+        item={decidedItem}
+        reviewer={{ id: DECIDER_ID, display_name: 'minsu.kim', email: 'minsu.kim@example.test' }}
+        names={{ actorsById: {}, managedSystemsById: {} }}
+      />,
+    );
+    expect(screen.getAllByText('minsu.kim')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('minsu.kim@example.test');
+  });
+
+  it.each([
+    ['blank', ''],
+    ['whitespace-only', '   '],
+    ['own ID', DECIDER_ID],
+    ['bare UUID', BARE_UUID],
+  ] as const)('draws empty dashed circle with «이름 확인 불가» when decider display_name is %s and no email is available', (_kind, rawName) => {
+    const { container } = render(
+      <TaskRequestPropertiesSection
+        item={decidedItem}
+        reviewer={{ id: DECIDER_ID, display_name: rawName }}
+        names={{ actorsById: {}, managedSystemsById: {} }}
+      />,
+    );
+    expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
+    const dashed = container.querySelector('.border-dashed');
+    expect(dashed).not.toBeNull();
+    expect(dashed?.textContent).toBe('');
+    expect(screen.queryByText('이')).not.toBeInTheDocument();
+    expect(container.textContent).not.toContain(BARE_UUID);
+  });
+
+  it('draws empty dashed circle with «…» while actors are pending and updates on late response without full email', () => {
+    const view = render(
+      <TaskRequestPropertiesSection
+        item={decidedItem}
+        reviewer={undefined}
+        names={{ actorsById: {}, managedSystemsById: {}, actorsPending: true }}
+      />,
+    );
+    expect(screen.getByText('…')).toBeInTheDocument();
+    const dashed = view.container.querySelector('.border-dashed');
+    expect(dashed).not.toBeNull();
+    expect(dashed?.textContent).toBe('');
+    expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
+
+    view.rerender(
+      <TaskRequestPropertiesSection
+        item={decidedItem}
+        reviewer={{ id: DECIDER_ID, display_name: '김민수', email: 'minsu.kim@example.test' }}
+        names={{ actorsById: {}, managedSystemsById: {}, actorsPending: false }}
+      />,
+    );
+    expect(screen.getByText('김민수')).toBeInTheDocument();
+    expect(screen.getByText('minsu.kim')).toBeInTheDocument();
+    expect(view.container.textContent).not.toContain('minsu.kim@example.test');
+  });
+});

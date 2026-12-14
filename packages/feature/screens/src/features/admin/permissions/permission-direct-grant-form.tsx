@@ -27,6 +27,9 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  disambiguatePersonLabels,
+  personFallbackLabel,
+  type PersonLabelOption,
 } from '@ap/ui';
 import { GROUPED_SELECTION_MESSAGES, GroupedSelectionList } from '@ap/ui';
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
@@ -79,6 +82,7 @@ export type DirectGrantReadFollowUp = {
 };
 
 type GrantLang = keyof typeof PERMISSION_GRANTS_COPY;
+type GrantCopy = (typeof PERMISSION_GRANTS_COPY)[GrantLang];
 
 function candidateKey(candidate: DirectGrantCandidate): string {
   return `${candidate.capability}|${candidate.managed_system_id ?? 'workspace'}`;
@@ -94,14 +98,81 @@ function presetScopeCandidates(candidates: DirectGrantCandidate[], capabilities:
   });
 }
 
-function actorOptionLabel(actor: {
+type ActorOption = {
+  id: string;
   display_name: string;
   email: string;
   actor_type: string;
-}, systemActorTag: string): string {
-  return actor.actor_type === 'system'
-    ? `${actor.display_name} · ${systemActorTag}`
-    : `${actor.display_name} · ${actor.email}`;
+};
+
+function buildRecipientOptionLabels(
+  allActors: readonly ActorOption[],
+  copy: GrantCopy,
+): ReadonlyMap<string, string> {
+  const unavailableText = copy.personNameUnavailable;
+  const entries: PersonLabelOption[] = allActors.map((actor) =>
+    actor.actor_type === 'system'
+      ? { id: actor.id, text: `${actor.display_name} · ${copy.directGrant.systemActorTag}` }
+      : { id: actor.id, displayName: actor.display_name, email: actor.email, unavailableText },
+  );
+  const resolved = disambiguatePersonLabels(entries);
+  const labels = new Map<string, string>();
+  allActors.forEach((actor, index) => {
+    const text = resolved[index];
+    if (text !== undefined) labels.set(actor.id, text);
+  });
+  return labels;
+}
+
+function actorOptionLabel(
+  actor: ActorOption,
+  recipientLabels: ReadonlyMap<string, string>,
+  copy: GrantCopy,
+): string {
+  const resolved = recipientLabels.get(actor.id);
+  if (resolved !== undefined) return resolved;
+  if (actor.actor_type === 'system') {
+    return `${actor.display_name} · ${copy.directGrant.systemActorTag}`;
+  }
+  return personFallbackLabel({
+    id: actor.id,
+    displayName: actor.display_name,
+    email: actor.email,
+    unavailableText: copy.personNameUnavailable,
+  });
+}
+
+function formatRecipientSummary({
+  recipient,
+  directoryActor,
+  directoryPending,
+  actorType,
+  copy,
+}: {
+  recipient: PermissionGrantOptions['recipient'];
+  directoryActor: { display_name: string; email: string } | undefined;
+  directoryPending: boolean;
+  actorType: 'internal_member' | 'system' | undefined;
+  copy: GrantCopy;
+}): string {
+  if (actorType === 'system') {
+    return `${recipient.display_name} · ${copy.directGrant.systemActorTag}`;
+  }
+  const ownName = personFallbackLabel({
+    id: recipient.id,
+    displayName: recipient.display_name,
+    unavailableText: '',
+  });
+  const name = personFallbackLabel({
+    id: recipient.id,
+    displayName: ownName || directoryActor?.display_name,
+    email: directoryActor?.email,
+    pending: directoryPending,
+    unavailableText: copy.personNameUnavailable,
+  });
+  // Recipient type not yet confirmed by the workspace actor list: claim neither person nor system.
+  if (actorType === undefined) return name;
+  return `${name} · ${roleLevelLabel(recipient.role_level)}`;
 }
 function candidateLabel(
   candidate: DirectGrantCandidate,
@@ -141,7 +212,7 @@ function minimumExpirationDate(): string {
 
 function conflictDestination(
   error: unknown,
-  copy: typeof PERMISSION_GRANTS_COPY[GrantLang]['directGrant'],
+  copy: GrantCopy['directGrant'],
 ): { href: string; label: string; closesDialog: boolean } | null {
   if (!(error instanceof ApiError) || !error.detail) return null;
   if (
@@ -190,7 +261,8 @@ export function PermissionDirectGrantForm({
     followUp: DirectGrantReadFollowUp | null,
   ) => void;
 }) {
-  const directGrant = PERMISSION_GRANTS_COPY[useHostLang()].directGrant;
+  const copy = PERMISSION_GRANTS_COPY[useHostLang()];
+  const directGrant = copy.directGrant;
   const actors = useWorkspaceActors({ retry: false });
   const [actorId, setActorId] = React.useState('');
   const [recipientKind, setRecipientKind] = React.useState<'person' | 'system'>('person');
@@ -231,10 +303,18 @@ export function PermissionDirectGrantForm({
       ? grantOptionsQuery.data
       : undefined;
   const optionsUnconfirmed = grantOptionsQuery.isFetching || grantOptionsQuery.isError;
-  const recipientActors = (actors.actors ?? []).filter((actor) =>
-    recipientKind === 'system'
-      ? actor.actor_type === 'system'
-      : actor.actor_type !== 'system',
+  const recipientOptionLabels = React.useMemo(
+    () => buildRecipientOptionLabels(actors.actors ?? [], copy),
+    [actors.actors, copy],
+  );
+  const recipientActors = React.useMemo(
+    () =>
+      (actors.actors ?? []).filter((actor) =>
+        recipientKind === 'system'
+          ? actor.actor_type === 'system'
+          : actor.actor_type !== 'system',
+      ),
+    [actors.actors, recipientKind],
   );
   // Look the recipient up across the whole workspace actor list: a restored
   // draft recipient stays typed and labeled even while its kind filter has
@@ -324,14 +404,14 @@ export function PermissionDirectGrantForm({
               <Select value={actorId} onValueChange={handleActorChange} disabled={busy}>
                 <SelectTrigger id={actorSelectId} aria-label={directGrant.actorLabel}>
                   <SelectValue placeholder={directGrant.actorPlaceholder}>
-                    {selectedActor ? actorOptionLabel(selectedActor, directGrant.systemActorTag) : undefined}
+                    {selectedActor ? actorOptionLabel(selectedActor, recipientOptionLabels, copy) : undefined}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
                     {recipientActors.map((actor) => (
                       <SelectItem key={actor.id} value={actor.id}>
-                        {actorOptionLabel(actor, directGrant.systemActorTag)}
+                        {actorOptionLabel(actor, recipientOptionLabels, copy)}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -385,6 +465,8 @@ export function PermissionDirectGrantForm({
               managedSystemNames={managedSystemNames}
               activeGrants={activeGrants}
               recipientActorType={selectedActor?.actor_type}
+              recipientDirectoryActor={selectedActor}
+              recipientActorPending={actors.isPending}
               selectionContext={selectionContext}
               optionsUnconfirmed={optionsUnconfirmed}
               cacheReturnedGrant={cacheReturnedGrant}
@@ -417,6 +499,8 @@ function DirectGrantFields({
   options,
   managedSystemNames,
   recipientActorType,
+  recipientDirectoryActor,
+  recipientActorPending,
   activeGrants,
   selectionContext,
   optionsUnconfirmed,
@@ -433,6 +517,8 @@ function DirectGrantFields({
   managedSystemNames: Record<string, string>;
   /** Known from the workspace actor list; `undefined` while unconfirmed. */
   recipientActorType: 'internal_member' | 'system' | undefined;
+  recipientDirectoryActor: { display_name: string; email: string } | undefined;
+  recipientActorPending: boolean;
   activeGrants: PermissionGrantAdminItem[];
   selectionContext: string;
   optionsUnconfirmed: boolean;
@@ -664,13 +750,13 @@ function DirectGrantFields({
     <>
       <section className="flex min-h-0 flex-col gap-4 overflow-y-auto" data-testid="direct-grant-fields">
         <p className="text-xs text-text-muted" data-testid="direct-grant-recipient">
-          {recipientActorType === undefined
-            ? // Recipient type not yet confirmed by the workspace actor list:
-              // claim neither person nor system.
-              options.recipient.display_name
-            : recipientActorType === 'system'
-              ? `${options.recipient.display_name} · ${directGrant.systemActorTag}`
-              : `${options.recipient.display_name} · ${roleLevelLabel(options.recipient.role_level)}`}
+          {formatRecipientSummary({
+            recipient: options.recipient,
+            directoryActor: recipientDirectoryActor,
+            directoryPending: recipientActorPending,
+            actorType: recipientActorType,
+            copy,
+          })}
         </p>
         {adminAlreadyHolds ? (
           <p className="text-sm text-text-secondary" data-testid="direct-grant-admin-note">

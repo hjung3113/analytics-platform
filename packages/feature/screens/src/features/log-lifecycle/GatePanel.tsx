@@ -2,7 +2,7 @@ import { useHostIds } from '../../lib/host/host-seam';
 import { useId, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, personFallbackLabel, requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type Action, type Attempt, type CursorPage, type Page, type ValidationIssueRow, type ReadState, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
 import { Disclosure, GateBadge, ReadView, writeFailure, WriteError } from './presentation';
 import { decisiveReference } from './RoundExecution';
@@ -17,6 +17,7 @@ import { useHostText, type HostText } from '../../lib/host/host-text';
 
 const NO_ACTOR_NAMES: ReadonlyMap<string, string> = new Map();
 const noActorNames = () => NO_ACTOR_NAMES;
+const withoutActorLabels = (_ids: readonly string[]) => () => undefined;
 const GATE_DECISIONS = ['approved', 'rejected', 'exception'] as const;
 type GateFields = { reason: string; riskActor: string; scope: string };
 /** Submit-time errors of the Gate decision form (#2574): the reason always, the exception fields for an exception. */
@@ -228,11 +229,20 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   const orderedGateDecisions = [...round.gateDecisions].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const latestGateDecision = orderedGateDecisions.at(-1);
   const { draft: { decision, reason, riskActor, scope, until, result }, update, pending, canSubmit, submit, retry, refusal, awaitingProof } = controller;
-  const useActorNames = api.useActorNames ?? noActorNames;
-  const actorNames = useActorNames([
+  const riskActorIds = [
     ...round.gateDecisions.flatMap(({ exception }) => exception ? [exception.riskAcceptedBy] : []),
     ...(confirmOpen && decision === 'exception' ? [riskActor] : []),
-  ]);
+  ];
+  const useActorLabelsHook = api.useActorLabels ?? withoutActorLabels;
+  const useActorNames = api.useActorNames ?? noActorNames;
+  const actorLabelFromHost = useActorLabelsHook(api.useActorLabels ? riskActorIds : []);
+  const actorNames = useActorNames(api.useActorLabels ? [] : riskActorIds);
+  const resolveRiskActor = (id: string) =>
+    personFallbackLabel({
+      id,
+      displayName: api.useActorLabels ? actorLabelFromHost(id) : actorNames.get(id),
+      unavailableText: tx(sharedText.unknownName),
+    });
   const reference = decisiveReference(round);
   const basis = readGateBasis(available.basis, reference);
   const basisAttempt = basis?.decisiveAttempt ?? null;
@@ -319,10 +329,10 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
     </form>
     <AlertDialog open={confirmOpen} onOpenChange={open => { if (!locked) setConfirmOpen(open); }}><AlertDialogContent onEscapeKeyDown={event => { if (locked) event.preventDefault(); }}><AlertDialogHeader className="space-y-2"><AlertDialogTitle>{tx(gateText.recordDecision)}</AlertDialogTitle><AlertDialogDescription className="grid break-keep">
       <span>{selectedDecisionText ? tx(selectedDecisionText) : ''}</span><span className="line-clamp-1 break-all" title={reason}>{reason}</span>
-      {decision === 'exception' ? <span className="[overflow-wrap:anywhere]" title={riskActor}>{tx(gateText.exceptionConfirm(scope, actorNames.get(riskActor) || riskActor))}</span> : null}
+      {decision === 'exception' ? <span className="[overflow-wrap:anywhere]" title={riskActor}>{tx(gateText.exceptionConfirm(scope, resolveRiskActor(riskActor)))}</span> : null}
       <span>{tx(gateText.immutableWarning)}</span>
     </AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={locked}>{tx(gateText.cancel)}</AlertDialogCancel><Button disabled={!canSubmit || locked || !selected?.allowed} onClick={() => { setConfirmOpen(false); void submit(round); }}>{tx(gateText.record)}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog></>}
     <h3 className="text-sm font-semibold">{tx(gateText.historyTitle)}</h3>
-    {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{d.decidedBy.displayName || tx(sharedText.unknownName)} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p className="[overflow-wrap:anywhere]" title={d.exception.riskAcceptedBy}>{tx(gateText.exceptionHistory(d.exception.scope, actorNames.get(d.exception.riskAcceptedBy) || d.exception.riskAcceptedBy, d.exception.until))}</p> : null}<Disclosure label={tx(projectText.roundAction(round.seq, gateText.basisAtDecision))}><BasisJson basis={d.basis} /></Disclosure></div>)}
+    {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{personFallbackLabel({ id: d.decidedBy.id, displayName: d.decidedBy.displayName, unavailableText: tx(sharedText.unknownName) })} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p className="[overflow-wrap:anywhere]" title={d.exception.riskAcceptedBy}>{tx(gateText.exceptionHistory(d.exception.scope, resolveRiskActor(d.exception.riskAcceptedBy), d.exception.until))}</p> : null}<Disclosure label={tx(projectText.roundAction(round.seq, gateText.basisAtDecision))}><BasisJson basis={d.basis} /></Disclosure></div>)}
   </section>;
 }

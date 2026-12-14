@@ -1,12 +1,13 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { word, memberCountText, shareSummaryText, groupCreatedText } from './text';
-import { personFallbackLabel, type GroupMember, type Result, type ViewGroupEntry } from '@ap/contracts';
+import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { SegmentedRadio } from '../RadioGroup';
 import { GroupEditor } from './GroupEditor';
-import { personLabel, usePeopleSearch, type PeopleSearch } from '../people/people';
-import { toggleMember } from './people';
+import { usePeopleSearch, type PeopleSearch } from '../people/people';
+import { personNotations, toggleMember } from './people';
+import { PersonNotationText, revealFocusedPersonChip } from './PersonNotationText';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
 
 export type ShareMode = 'private' | 'people' | 'groups' | 'official';
@@ -79,12 +80,10 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
   const custom = shown.filter(e => e.group.kind === 'custom');
   const selectedGroups = draft.groupIds.map(id => entries.find(e => e.group.id === id)?.group.name ?? id);
   const unavailableName = word('personNameUnavailable', lang);
-  const displayMember = (member: GroupMember): GroupMember => ({
-    ...member,
-    displayName: personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: unavailableName }),
-    affiliation: personFallbackLabel({ id: member.userId, displayName: member.affiliation, unavailableText: '' }),
-  });
-  const known = [...draft.people, ...people.results].map(displayMember);
+  const { results, selected } = useMemo(() => {
+    if (draft.mode !== 'people') return { results: [], selected: [] };
+    return personNotations(draft.people, people.results, unavailableName);
+  }, [draft.mode, draft.people, people.results, unavailableName]);
 
   useEffect(() => {
     if (lastMadeId) rows.current.get(lastMadeId)?.scrollIntoView?.({ block: 'nearest' });
@@ -139,13 +138,16 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
     </DialogHeader>
     <SegmentedRadio label={word('shareMode', lang)} value={draft.mode} options={(['private', 'people', 'groups', 'official'] as const).map(value => ({ value, label: word(value === 'private' ? 'private' : value === 'people' ? 'peopleMode' : value === 'groups' ? 'groupsMode' : 'officialMode', lang) }))} onChange={mode => setDraft(d => ({ ...d, mode }))} />
 
-    {draft.mode === 'people' && <div className="grid gap-2">
-      <ul className="flex flex-wrap gap-1" aria-label={word('selectedPeople', lang)}>
-        {draft.people.map(p => {
-          const label = personLabel(displayMember(p), known);
-          return <li key={p.userId}><Badge variant="secondary">
-            <span>{label}</span>
-            <Button type="button" variant="ghost" size="icon-xs" aria-label={`${label} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
+    {draft.mode === 'people' && <div className="grid min-w-0 grid-cols-1 gap-2">
+      {/* Keep the remove button's focus ring inside the scrollport without shifting a short list. */}
+      <ul className="-my-px flex max-h-40 flex-wrap gap-1 scrollbar-panel overflow-auto py-px" aria-label={word('selectedPeople', lang)}>
+        {selected.map(notation => {
+          const { member: p, text } = notation;
+          return <li key={p.userId} className="min-w-0 max-w-full scroll-my-px" onFocus={revealFocusedPersonChip}><Badge variant="secondary" className="max-w-full">
+            <div className="flex min-w-0 items-center gap-1">
+              <PersonNotationText notation={notation} place="chip" />
+              <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
+            </div>
           </Badge></li>;
         })}
       </ul>
@@ -156,12 +158,12 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
         {people.status === 'error' && <p role="alert" className="text-xs text-text-danger-label">{word('searchFailed', lang)} <Button type="button" variant="link" size="sm" onClick={people.retry}>{word('retry', lang)}</Button></p>}
         {people.status === 'ready' && people.results.length === 0 && <p className="text-xs text-text-secondary">{word('searchEmpty', lang)}</p>}
       </div>
-      <ul className="grid max-h-40 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
-        {people.results.map(p => {
-          const shownPerson = displayMember(p);
+      <ul className="grid max-h-40 grid-cols-1 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
+        {results.map(notation => {
+          const { member: p, text } = notation;
           return <li key={p.userId}><label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))} aria-label={personLabel(shownPerson, known)} />
-            <span>{shownPerson.displayName}</span><span className="text-xs text-text-secondary">{shownPerson.affiliation}</span>
+            <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))} aria-label={text} />
+            <PersonNotationText notation={notation} place="row" />
           </label></li>;
         })}
       </ul>

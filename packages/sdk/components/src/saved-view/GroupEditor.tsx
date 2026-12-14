@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { word } from './text';
-import { personFallbackLabel, type GroupMember, type Result, type ViewGroupEntry } from '@ap/contracts';
+import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
-import { personLabel, usePeopleSearch, type PeopleSearch } from '../people/people';
-import { toggleMember } from './people';
+import { usePeopleSearch, type PeopleSearch } from '../people/people';
+import { personNotations, toggleMember } from './people';
+import { PersonNotationText, revealFocusedPersonChip } from './PersonNotationText';
 
 export type GroupEditorProps = {
   /** Display language; defaults to Korean for existing standalone consumers. */
@@ -50,12 +51,9 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
   const isManager = editing ? (entry.group.managerIds ?? []).includes(currentUserId) : true;
   const iAmMember = members.some(member => member.userId === currentUserId);
   const unavailableName = word('personNameUnavailable', lang);
-  const displayMember = (member: GroupMember): GroupMember => ({
-    ...member,
-    displayName: personFallbackLabel({ id: member.userId, displayName: member.displayName, unavailableText: unavailableName }),
-    affiliation: personFallbackLabel({ id: member.userId, displayName: member.affiliation, unavailableText: '' }),
-  });
-  const known = [...members, ...search.results].map(displayMember);
+  const { results, selected } = useMemo(() => {
+    return personNotations(members, search.results, unavailableName);
+  }, [members, search.results, unavailableName]);
 
   const submit = async () => {
     const trimmed = name.trim();
@@ -102,17 +100,20 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
       {!editing && !iAmMember && word('creatorRole', lang)}
     </p>
     {editing && entry.group.kind === 'org-team' && <p className="text-xs text-text-secondary">{word('orgMembersLocked', lang)}</p>}
-    <ul className="flex flex-wrap gap-1" aria-label={word('selectedMembers', lang)}>
-      {members.map(member => {
-        const label = personLabel(displayMember(member), known);
-        return <li key={member.userId}><Badge variant="secondary">
-          <span>{label}</span>
-          {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" aria-label={`${label} ${word('removePerson', lang)}`} onClick={() => setMembers(list => toggleMember(list, member))}><X className="h-3 w-3" aria-hidden="true" /></Button>}
+    {/* Keep the remove button's focus ring inside the scrollport without shifting a short list. */}
+    <ul className="-my-px flex max-h-40 min-w-0 flex-wrap gap-1 scrollbar-panel overflow-auto py-px" aria-label={word('selectedMembers', lang)} tabIndex={readOnlyMembers ? 0 : undefined}>
+      {selected.map(notation => {
+        const { member, text } = notation;
+        return <li key={member.userId} className="min-w-0 max-w-full scroll-my-px" onFocus={revealFocusedPersonChip}><Badge variant="secondary" className="max-w-full">
+          <div className="flex min-w-0 items-center gap-1">
+            <PersonNotationText notation={notation} place="chip" />
+            {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setMembers(list => toggleMember(list, member))}><X className="h-3 w-3" aria-hidden="true" /></Button>}
+          </div>
         </Badge></li>;
       })}
       {members.length === 0 && <li className="text-xs text-text-secondary">{word('membersEmpty', lang)}</li>}
     </ul>
-    {!readOnlyMembers && <div className="grid gap-1">
+    {!readOnlyMembers && <div className="grid min-w-0 grid-cols-1 gap-1">
       <label htmlFor={searchId} className="text-xs font-semibold">{word('memberSearch', lang)}</label>
       <Input id={searchId} value={query} placeholder={word('peoplePlaceholder', lang)} onChange={event => setQuery(event.target.value)} />
       <div aria-live="polite">
@@ -120,13 +121,12 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
         {search.status === 'error' && <p role="alert" className="text-xs text-text-danger-label">{word('searchFailed', lang)} <Button type="button" variant="link" size="sm" onClick={search.retry}>{word('retry', lang)}</Button></p>}
         {search.status === 'ready' && search.results.length === 0 && <p className="text-xs text-text-secondary">{word('searchEmpty', lang)}</p>}
       </div>
-      <ul className="grid max-h-40 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
-        {search.results.map(person => {
-          const shownPerson = displayMember(person);
-          const label = personLabel(shownPerson, known);
+      <ul className="grid max-h-40 grid-cols-1 gap-1 scrollbar-panel overflow-auto" aria-label={word('searchResults', lang)}>
+        {results.map(notation => {
+          const { member: person, text } = notation;
           return <li key={person.userId}><label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={members.some(member => member.userId === person.userId)} onCheckedChange={() => setMembers(list => toggleMember(list, person))} aria-label={label} />
-            <span>{shownPerson.displayName}</span><span className="text-xs text-text-secondary">{shownPerson.affiliation}</span>
+            <Checkbox checked={members.some(member => member.userId === person.userId)} onCheckedChange={() => setMembers(list => toggleMember(list, person))} aria-label={text} />
+            <PersonNotationText notation={notation} place="row" />
           </label></li>;
         })}
       </ul>

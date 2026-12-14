@@ -20,6 +20,7 @@ import { PermissionRequestsScreen as HomePermissionRequestsScreen } from '../../
 import { DepartmentRulesScreen } from '../department-rules-screen';
 import { RequestAccessButton } from '../../../../components/request-access-button';
 import { PermissionGate } from '../permission-gate';
+import { PermissionDirectGrantForm } from '../permission-direct-grant-form';
 import { PermissionGrantDetail } from '../permission-grant-detail';
 import { type PermissionGrantBatchParts, PermissionGrantsScreen } from '../permission-grants-screen';
 import { GroupEditorDialog, SharePermissionGroupDialog } from '../permission-group-parts';
@@ -135,6 +136,66 @@ afterEach(() => {
 });
 
 describe('Permission screens English localization', () => {
+  it.each([
+    ['Person', 'Alice', 'alice@example.com', 'Alice · alice', 'Alice · Developer'],
+    ['Person', ACTOR_A, '', 'Name unavailable', 'Name unavailable · Developer'],
+    ['System Actor', 'Sync Bot', '', 'Sync Bot · System Actor', 'Sync Bot · System Actor'],
+  ] as const)('renders the %s grant recipient %s in English', async (kind, name, email, option, summary) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (pathname.endsWith('/actors')) {
+        return Response.json({
+          actors: [{
+            id: ACTOR_A,
+            display_name: name,
+            email,
+            role_level: 'developer',
+            actor_type: kind === 'System Actor' ? 'system' : 'internal_member',
+          }],
+        });
+      }
+      if (pathname.endsWith('/permissions/grant-options')) {
+        return Response.json({
+          recipient: { id: ACTOR_A, display_name: name, role_level: 'developer' },
+          self_policy: 'forbidden',
+          self_approval_required: false,
+          candidates: [{
+            capability: 'finding.manage',
+            managed_system_id: null,
+            governance_required: false,
+            preflight: { state: 'available' },
+          }],
+        });
+      }
+      if (pathname.endsWith('/me')) {
+        return Response.json({ actor: { id: ACTOR_B, display_name: 'Admin User', role_level: 'admin' } });
+      }
+      return Response.json({ items: [] });
+    }));
+
+    mountEn(
+      <PermissionDirectGrantForm
+        open
+        selectionContext="test"
+        managedSystemNames={{}}
+        activeGrants={[]}
+        cacheReturnedGrant={vi.fn()}
+        onOpenChange={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+    );
+    if (kind === 'System Actor') {
+      fireEvent.click(screen.getByRole('combobox', { name: 'Recipient type' }));
+      fireEvent.click(await screen.findByRole('option', { name: kind }));
+    }
+    const recipient = screen.getByRole('combobox', { name: 'Recipient' });
+    fireEvent.click(recipient);
+    fireEvent.click(await screen.findByRole('option', { name: option }));
+    expect(recipient).toHaveTextContent(option);
+    expect(await screen.findByTestId('direct-grant-recipient')).toHaveTextContent(summary);
+    assertNoHangulUi();
+  });
+
   it('PermissionGrantsScreen & standalone PermissionGrantDetail localize unknown actor fallback, fullscreen toggle, and batch revocation copy', async () => {
     const grant: PermissionGrantAdminItem = {
       id: GRANT_ID,

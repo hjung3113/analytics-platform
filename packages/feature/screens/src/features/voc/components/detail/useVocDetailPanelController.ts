@@ -8,6 +8,7 @@ import type { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
 import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermissionCheckBridge';
+import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirectoryState';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostNavigate, useHostSeam, useHostSearch } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
@@ -61,13 +62,19 @@ export function useVocDetailPanelController({
     useIdempotencyKey();
   // Scroll container ref for section nav anchor tracking
   const scrollRef = React.useRef<HTMLDivElement>(null);
-  const { actors } = useWorkspaceActors();
+  const workspaceActors = useWorkspaceActors();
+  const actors = workspaceActors.actors;
+  const actorDirectoryState = classifyActorDirectory(workspaceActors);
   const identity = useResponsibilityIdentityNames(
     null,
     voc.owner_team_id != null ? [voc.owner_team_id] : [],
   );
   const actorNamesById = React.useMemo(
     () => new Map((actors ?? []).map((actor) => [actor.id, actor.display_name])),
+    [actors],
+  );
+  const actorsById = React.useMemo(
+    () => new Map((actors ?? []).map((actor) => [actor.id, actor])),
     [actors],
   );
   const analyticsAreasQuery = useQuery(analyticsAreasCatalogQuery(voc.primary_managed_system_id));
@@ -178,6 +185,8 @@ export function useVocDetailPanelController({
     setReviewOpen,
     scrollRef,
     actorNamesById,
+    actorsById,
+    actorDirectoryState,
     ownerTeamName: voc.owner_team_id != null ? identity.teamName(voc.owner_team_id) : null,
     analyticsAreasById,
     canTriage,

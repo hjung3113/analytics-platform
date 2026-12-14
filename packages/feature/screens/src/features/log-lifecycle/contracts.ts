@@ -157,7 +157,7 @@ export type LifecycleApi = {
   useRead<T>(name: string, params: Params, enabled?: boolean): ReadState<T>; useAction(name: string): Action;
   /**
    * People's labels by id: the host's one rule (`@ap/kernel` `useActorLabels`: name, else «나», else «이름 확인 불가»). The host
-   * gives it inside one lookup scope per screen, so callers ask per row without a request per row. Absent, the screens show the id.
+   * gives it inside one lookup scope per screen, so callers ask per row without a request per row. Absent, the screens show «이름 확인 불가».
    */
   useActorLabels?(ids: readonly string[]): (id: string) => string;
   /** Resolved names for fields whose fallback is the exact actor ID. */

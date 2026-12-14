@@ -1,1 +1,1 @@
-export { personFallbackLabel, personLoginId } from '@ap/contracts';
+export { disambiguateLabels, disambiguatePersonLabels, personFallbackLabel, personLabel, personLoginId, samePersonLoginId, type PersonLabelOption } from '@ap/contracts';

@@ -77,7 +77,7 @@ import {
   type VocDetailEnvelope,
   isTipTapDocBlank,
 } from '@ap/feature-shared';
-import { Button, Callout, PreviewModal, RichEditor } from '@ap/ui';
+import { Button, Callout, PreviewModal, RichEditor, personFallbackLabel } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
 import { AlertCircle, Megaphone } from 'lucide-react';
 import { type ReactElement, useRef, useState } from 'react';
@@ -262,7 +262,12 @@ export function PublicUpdateComposer({
   // Owner for the ReporterStatusChangeBlock preview card + ComposerPublicPreview.
   const owner: { id: string; display_name: string; email?: string } = {
     id: me?.actor.id ?? '',
-    display_name: me?.actor.display_name ?? '—',
+    display_name: personFallbackLabel({
+      id: me?.actor.id,
+      displayName: me?.actor.display_name,
+      email: me?.actor.email,
+      unavailableText: '',
+    }),
     ...(me?.actor.email ? { email: me.actor.email } : {}),
   };
 

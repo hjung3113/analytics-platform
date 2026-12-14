@@ -418,9 +418,9 @@ it('labels the Round discussion author and the issue table assignee through the 
   expect(t.asked.flat()).toEqual(expect.arrayContaining(['assignee-actor', 'other-actor-id', 'unnamed-actor']));
 });
 
-it('shows the id when the host gives no label rule (the screens keep no fallback text of their own)', () => {
+it('shows «이름 확인 불가» when the host gives no label rule (#4085)', () => {
   setup({ reads: { validationIssues: () => page([{ ...issueRow, assigneeActorId: 'actor' }]) } });
-  expect(within(screen.getByRole('region', { name: '사람 등록 항목' })).getByText('actor')).toBeVisible();
+  expect(within(screen.getByRole('region', { name: '사람 등록 항목' })).getByText('이름 확인 불가')).toBeVisible();
   tab('차수 토론');
-  expect(within(screen.getByRole('list', { name: '차수 전체 댓글' })).getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^other-actor-id · /);
+  expect(within(screen.getByRole('list', { name: '차수 전체 댓글' })).getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^이름 확인 불가 · /);
 });

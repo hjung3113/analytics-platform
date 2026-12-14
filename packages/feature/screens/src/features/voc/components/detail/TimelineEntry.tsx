@@ -1,8 +1,8 @@
 // TimelineEntry — single conversation entry with kind chip + rich body.
 
 import { useMentionLabelResolver } from '../../../../lib/cross-system/useMentionLabelResolver';
+import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
 import { ATTACHMENT_FALLBACK_LABEL } from '../../../../lib/copy/attachments';
-import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { ConversationEntry } from '@ap/feature-shared';
 import { OutlineBadge, type ReporterFacingStatusEnum, ReporterStatusBadge } from '../../../../ui/index';
@@ -11,6 +11,7 @@ import {
   type RichContentRendererProps,
   type TipTapDoc,
   UserChip,
+  personFallbackLabel,
 } from '@ap/ui';
 import type * as React from 'react';
 import { AttachmentChipList } from './AttachmentChip';
@@ -39,11 +40,18 @@ const RENDERER_SURFACE: Record<
 
 // ── Props ────────────────────────────────────────────────────────────────────
 
+export interface TimelineActor {
+  display_name?: string | null | undefined;
+  email?: string | null | undefined;
+}
+
 export interface TimelineEntryProps {
   entry: ConversationEntry;
   actorDisplayName?: string | undefined;
+  actor?: TimelineActor | undefined;
+  actorDirectoryState?: ActorDirectoryState | undefined;
   /** The signed-in actor, used as the display-name fallback when `actorDisplayName` is absent. */
-  meActor?: { id: string; display_name: string } | null | undefined;
+  meActor?: { id: string; display_name: string; email?: string | null | undefined } | null | undefined;
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
@@ -51,14 +59,52 @@ export interface TimelineEntryProps {
 export function TimelineEntry({
   entry,
   actorDisplayName,
+  actor,
+  actorDirectoryState,
   meActor,
 }: TimelineEntryProps): React.ReactElement {
-  const actorUser: { display_name: string } =
-    actorDisplayName !== undefined
-      ? { display_name: actorDisplayName }
-      : meActor?.id === entry.actor_id
-        ? { display_name: meActor.display_name }
-        : { display_name: GLOSSARY.unknownUser };
+  const selfActor = meActor?.id === entry.actor_id ? meActor : undefined;
+  let usableActorName = '';
+  let actorPending = false;
+  if (actorDirectoryState === 'failed') {
+    usableActorName = selfActor
+      ? personFallbackLabel({
+          id: entry.actor_id,
+          displayName: selfActor.display_name,
+          email: selfActor.email,
+          unavailableText: '',
+        })
+      : '';
+  } else if (actorDirectoryState === 'pending') {
+    const carriedName = personFallbackLabel({
+      id: entry.actor_id,
+      displayName: actorDisplayName,
+      unavailableText: '',
+    });
+    const selfName = selfActor
+      ? personFallbackLabel({
+          id: entry.actor_id,
+          displayName: selfActor.display_name,
+          email: selfActor.email,
+          unavailableText: '',
+        })
+      : '';
+    usableActorName = carriedName || selfName;
+    actorPending = usableActorName === '';
+  } else {
+    const carriedName = personFallbackLabel({
+      id: entry.actor_id,
+      displayName: actorDisplayName,
+      unavailableText: '',
+    });
+    usableActorName = personFallbackLabel({
+      id: entry.actor_id,
+      displayName: carriedName || actor?.display_name || selfActor?.display_name,
+      email: actor?.email ?? selfActor?.email,
+      unavailableText: '',
+    });
+  }
+  const actorUser = usableActorName ? { display_name: usableActorName } : null;
 
   const rendererMode = entry.kind === 'internal_comment' ? 'internal' : 'reporter_visible';
   // Only internal comments carry mentions; reporter-visible entries never fetch the actor list.
@@ -74,7 +120,7 @@ export function TimelineEntry({
     <div className="flex flex-col gap-1 py-2 border-b border-border-subtle last:border-b-0">
       {/* Top row: actor chip + kind badge */}
       <div className="flex items-center justify-between gap-2">
-        <UserChip user={actorUser} size="sm" />
+        <UserChip user={actorUser} pending={actorPending} size="sm" />
         <div className="flex items-center gap-2">
           <FeatureTimestamp at={entry.created_at} notation="feed" className="text-xs text-text-muted" />
           <OutlineBadge>{KIND_LABELS[entry.kind]}</OutlineBadge>

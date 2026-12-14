@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
-import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, personFallbackLabel, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
 import { type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type Project, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, projectText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
-import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText } from '../../lib/host/host-text';
 import { combineAdmissions, readAdmission } from './readAdmission';
 import { useWriteAdmission } from './useWriteAdmission';
@@ -20,11 +19,15 @@ import { useWriteAction, WriteActionSlot } from './WriteActionSlot';
  */
 const length = (value: string) => [...value].length;
 const withoutLabels = (_ids: readonly string[]) => () => undefined;
-/** One person's label through the host's rule (`LifecycleApi.useActorLabels`), with a short identifier as fallback. */
+/** One person's label through the host's rule (`LifecycleApi.useActorLabels`), else «이름 확인 불가» (never an ID fragment). */
 export function ActorName({ api, id }: { api: LifecycleApi; id: string }) {
-  const { shortUuidsIn } = useHostIds();
+  const { tx } = useHostText();
   const useActorLabels = api.useActorLabels ?? withoutLabels;
-  const label = useActorLabels([id])(id) ?? shortUuidsIn(id);
+  const label = personFallbackLabel({
+    id,
+    displayName: useActorLabels([id])(id),
+    unavailableText: tx(sharedText.unknownName),
+  });
   return <span>{label}</span>;
 }
 

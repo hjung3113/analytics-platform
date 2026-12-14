@@ -51,7 +51,7 @@
 import { ATTACHMENT_FALLBACK_LABEL } from '../../../../lib/copy/attachments';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { type VocDetailEnvelope, isTipTapDocStructurallyEmpty } from '@ap/feature-shared';
-import { RichContentRenderer } from '@ap/ui';
+import { RichContentRenderer, UserAvatar, personFallbackLabel } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
 import type { ReactElement } from 'react';
 
@@ -60,6 +60,7 @@ import type { ReactElement } from 'react';
 export interface ComposerReplyPreviewActor {
   id: string;
   display_name: string;
+  email?: string;
 }
 
 export interface ComposerReplyPreviewProps {
@@ -79,6 +80,18 @@ export function ComposerReplyPreview({
   draftDoc,
 }: ComposerReplyPreviewProps): ReactElement {
   const empty = isTipTapDocStructurallyEmpty(draftDoc);
+  const reporterLabel = personFallbackLabel({
+    id: reporter.id,
+    displayName: reporter.display_name,
+    email: reporter.email,
+    unavailableText: '',
+  });
+  const ownerLabel = personFallbackLabel({
+    id: owner.id,
+    displayName: owner.display_name,
+    email: owner.email,
+    unavailableText: '',
+  });
 
   // Derive a short text excerpt from the description for the reporter bubble.
   // Prototype: voc.description.slice(0, 140) + '…' — we use voc.title as fallback
@@ -96,12 +109,14 @@ export function ComposerReplyPreview({
       <div className="flex flex-col gap-2.5 rounded-lg bg-surface-canvas border border-border-subtle p-3.5">
         {/* Reporter's original message bubble */}
         <div className="flex items-start gap-2">
-          <div className="w-6 h-6 rounded-full bg-surface-card-elevated flex items-center justify-center shrink-0 text-caption text-text-muted font-medium">
-            {reporter.display_name.slice(0, 1)}
-          </div>
+          <UserAvatar
+            user={reporterLabel ? { display_name: reporterLabel } : null}
+            size="sm"
+            decorative
+          />
           <div className="flex-1 min-w-0 bg-surface-card rounded-md p-2.5 text-sm">
             <div className="text-xs text-text-muted mb-1">
-              {reporter.display_name} · <FeatureTimestamp at={voc.created_at} notation="summary" />
+              {reporterLabel || personFallbackLabel({})} · <FeatureTimestamp at={voc.created_at} notation="summary" />
             </div>
             <span className="text-text-secondary">
               {descExcerpt.length > 140 ? `${descExcerpt.slice(0, 140)}…` : descExcerpt}
@@ -111,11 +126,15 @@ export function ComposerReplyPreview({
 
         {/* Owner's reply bubble — bg-accent-primary/10 per §1 notes */}
         <div className="flex items-start gap-2">
-          <div className="w-6 h-6 rounded-full bg-surface-card-elevated flex items-center justify-center shrink-0 text-caption text-text-muted font-medium">
-            {owner.display_name.slice(0, 1)}
-          </div>
+          <UserAvatar
+            user={ownerLabel ? { display_name: ownerLabel } : null}
+            size="sm"
+            decorative
+          />
           <div className="flex-1 min-w-0 bg-accent-primary/10 rounded-md p-2.5 text-sm">
-            <div className="text-xs text-text-muted mb-1">{owner.display_name} · 방금</div>
+            <div className="text-xs text-text-muted mb-1">
+              {ownerLabel || personFallbackLabel({})} · 방금
+            </div>
             {empty || draftDoc == null ? (
               <span className="text-text-muted italic">(메시지 본문이 비어있습니다)</span>
             ) : (

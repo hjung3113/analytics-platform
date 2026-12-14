@@ -44,7 +44,7 @@ it('asks once for a repeated id set, whatever its order or duplicates', async ()
 
 it('splits a long id set at the port limit', async () => {
   const ids = Array.from({ length: PEOPLE_LOOKUP_MAX + 1 }, (_, index) => `person-${String(index).padStart(4, '0')}`);
-  const lookupPeople = vi.fn(async (chunk: readonly string[]) => chunk.map(id => person(id, id)));
+  const lookupPeople = vi.fn(async (chunk: readonly string[]) => chunk.map(id => person(id, `Name ${id}`)));
   mount(testAdapter({ lookupPeople }), ids);
   await flush();
 

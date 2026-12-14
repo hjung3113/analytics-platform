@@ -5,7 +5,7 @@ import { guidedPage } from '../guidance';
 const USER = { display_name: '홍길동' };
 
 /**
- * 사람 표시: `UserChip`은 머리글자 아바타(`UserAvatar`)와 이름, 선택 보조 줄을 묶는다. 사용자가 없으면 «알 수 없는 사용자»를 보인다.
+ * 사람 표시: `UserChip`은 머리글자 아바타(`UserAvatar`)와 이름, 선택 보조 줄을 묶는다. 이름을 확인할 수 없으면 빈 점선 원형과 «이름 확인 불가»(조회 중에는 «…»)를 보인다.
  * `UserAvatar`는 이름 첫 글자 원이고, 그 밑의 `Avatar`·`AvatarFallback`은 다른 모양이 필요할 때 쓰는 원형이다.
  */
 const meta = {

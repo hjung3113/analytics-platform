@@ -12,15 +12,28 @@ describe('W-4030 first-use fixes in log-models', () => {
     );
     expect(text).toContain('유형: 신규');
     expect(text).toContain(`모델: ${shortUuidsIn(modelId)}`);
-    expect(text).toContain(`담당: ${shortUuidsIn(ownerActorId)}`);
     expect(text).toContain('모델: 14470000…');
-    expect(text).toContain('담당: 25580000…');
+    expect(text).toContain('담당: 이름 확인 불가');
+    expect(text).not.toContain('25580000');
     expect(text).toContain('SW: 미지정');
     expect(text).not.toContain('kind:');
     expect(text).not.toContain('modelId:');
     expect(text).not.toContain('ownerActorId:');
     expect(text).not.toContain(modelId);
     expect(text).not.toContain(ownerActorId);
+  });
+
+  it('resolves ownerActorId via actorLabel, shows «…» while pending, rejects unusable names, and keeps null as 미지정', () => {
+    const ownerActorId = '25580000-0000-4000-8000-000000000412';
+    const bareUuid = '99999999-9999-4999-8999-999999999999';
+    expect(formatProjectEventSnapshot({ ownerActorId }, 'ko', { actorLabel: () => '김담당' })).toBe('담당: 김담당');
+    expect(formatProjectEventSnapshot({ ownerActorId }, 'ko', { actorLabel: () => '…' })).toBe('담당: …');
+    expect(formatProjectEventSnapshot({ ownerActorId }, 'ko', { actorLabel: () => '' })).toBe('담당: 이름 확인 불가');
+    expect(formatProjectEventSnapshot({ ownerActorId }, 'ko', { actorLabel: () => '   ' })).toBe('담당: 이름 확인 불가');
+    expect(formatProjectEventSnapshot({ ownerActorId }, 'ko', { actorLabel: () => ownerActorId })).toBe('담당: 이름 확인 불가');
+    expect(formatProjectEventSnapshot({ ownerActorId }, 'ko', { actorLabel: () => bareUuid })).toBe('담당: 이름 확인 불가');
+    expect(formatProjectEventSnapshot({ ownerActorId }, 'en')).toBe('Owner: Name unavailable');
+    expect(formatProjectEventSnapshot({ ownerActorId: null }, 'ko')).toBe('담당: 미지정');
   });
 
   it('shortens a software ID while preserving UUID-shaped recipient text', () => {

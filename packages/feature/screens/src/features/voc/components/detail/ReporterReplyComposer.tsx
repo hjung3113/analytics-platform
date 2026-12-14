@@ -46,7 +46,7 @@ import { uploadRichEditorAttachment } from '../../../../lib/attachments/rich-edi
 import { VOC_REPLY_COPY } from '../../../../lib/copy/voc';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { type VocDetailEnvelope, isTipTapDocBlank } from '@ap/feature-shared';
-import { Callout, PreviewModal, RichEditor } from '@ap/ui';
+import { Callout, PreviewModal, RichEditor, personFallbackLabel } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
@@ -175,10 +175,16 @@ export function ReporterReplyComposer({
         mapUnknownError(mutationError).message)
       : null;
 
-  // Owner for preview card — priority: actor from me, then fallback.
+  // Owner for preview card — resolved through the shared person fallback rule.
   const owner = {
     id: me?.actor.id ?? '',
-    display_name: me?.actor.display_name ?? '—',
+    display_name: personFallbackLabel({
+      id: me?.actor.id,
+      displayName: me?.actor.display_name,
+      email: me?.actor.email,
+      unavailableText: '',
+    }),
+    ...(me?.actor.email ? { email: me.actor.email } : {}),
   };
   // The envelope carries no reporter display name, so the preview identifies the role.
   const reporter = {

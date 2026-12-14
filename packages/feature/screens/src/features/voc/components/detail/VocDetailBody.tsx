@@ -67,6 +67,8 @@ export function VocDetailBody({
     setReviewOpen,
     scrollRef,
     actorNamesById,
+    actorsById,
+    actorDirectoryState,
     ownerTeamName,
     analyticsAreasById,
     canTriage,
@@ -154,6 +156,8 @@ export function VocDetailBody({
           state={voc.follow_up}
           canTriage={canTriage}
           actorNames={actorNamesById}
+          actorsById={actorsById}
+          actorDirectoryState={actorDirectoryState}
         />
       )}
       <div data-anchor="trail">
@@ -203,6 +207,8 @@ export function VocDetailBody({
           voc={voc}
           canTriage={canTriage}
           actorNamesById={actorNamesById}
+          actorsById={actorsById}
+          actorDirectoryState={actorDirectoryState}
           meActor={me?.actor ?? null}
           postSignal={postSignal}
         />

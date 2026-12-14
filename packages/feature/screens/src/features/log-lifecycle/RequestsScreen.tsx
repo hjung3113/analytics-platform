@@ -3,7 +3,7 @@ import { useLifecycleNavigate } from './host';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { usePageValue } from './usePageValue';
 import { useRef, useState, type ReactNode } from 'react';
-import { Button, Checkbox, FormField, InfoTip, Input, Label, RadioGroup, RadioGroupItem, StatusBadge, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { Button, Checkbox, FormField, InfoTip, Input, Label, RadioGroup, RadioGroupItem, StatusBadge, personFallbackLabel, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { STATE_TEXT, type Attempt, type Model, type Page, type QueueStatus, type ReadState, type RoundDetail, type RequestDetail, type RequestRow, type Round, type ScreenProps, type WriteResult } from './contracts';
 import { Choice, ChoiceField, Disclosure, formatModelLabel, GateBadge, Pager, ReadEmpty, ReadView, Section, StateBadge, writeFailure, WriteError } from './presentation';
 import { LifecycleForm } from './forms';
@@ -298,7 +298,7 @@ export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string;
       { id: 'state', size: 130, header: tx(requestsText.colState), sortable: false, cell: r => <StateBadge value={r.state} /> },
       { id: 'progress', size: 160, header: tx(requestsText.colProgress), sortable: false, cell: r => <div className="text-xs"><p>{r.state === 'queued' ? tx(requestsText.queuedMinutes(Math.max(0, Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000)))) : r.state === 'claimed' ? (STATE_TEXT.running ? tx(STATE_TEXT.running) : 'running') : tx(requestsText.ended)}</p><p className="text-text-muted">{tx(requestsText.heartbeatPrefix)}{r.lastHeartbeatAt ? <FeatureTimestamp at={r.lastHeartbeatAt} notation="list" /> : tx(requestsText.none)}</p></div> },
       { id: 'attempts', size: REQUEST_COL_SIZE[lang].attempts, header: tx(requestsText.colAttempts), sortable: false, cell: r => `${r.attemptCount} / ${r.maxAttempts}` },
-      { id: 'requester', size: REQUEST_COL_SIZE[lang].requester, header: tx(requestsText.colRequester), sortable: false, cell: r => r.requestedBy.displayName || tx(sharedText.unknownName) },
+      { id: 'requester', size: REQUEST_COL_SIZE[lang].requester, header: tx(requestsText.colRequester), sortable: false, cell: r => personFallbackLabel({ id: r.requestedBy.id, displayName: r.requestedBy.displayName, unavailableText: tx(sharedText.unknownName) }) },
     ] })}
     {registering && canRound ? <RequestRegister {...props} onClose={() => { setRegistering(false); trigger.current?.focus(); }} /> : selection ? <RequestDrawer key={selection} {...props} requestId={selection} onClose={() => setSelection(undefined)} /> : null}
   </div> });
