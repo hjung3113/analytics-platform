@@ -198,8 +198,10 @@ export const hwTime = {
 export type HwTimeMatrixParams = { moduleType: string };
 export type HwTimeMotionParams = HwTimeMatrixParams & { drillModule: string };
 export type HwTimeRunParams = HwTimeMotionParams & { drillMotion: string; verdict?: HtmStatus; date?: string };
-/** Limit the lent chart to the maximum number of compared equipment in one Configuration matrix. */
+/** Input cap on the `equipmentIds` parameter of `hwTime.runs` for lent Configuration comparison charts (not a menu `limits.maxEquipment`). */
 export const HW_TIME_LENT_EQUIPMENT_LIMIT = 20;
+/** Overview population limit enforced via `limits.maxEquipment` on overview endpoints; distinct from the lent input cap (20) and mock row cut (24). */
+export const HW_TIME_OVERVIEW_EQUIPMENT_LIMIT = 64;
 /** The workspace uses its existing population. A lent trend supplies an exact scoped selection. */
 export type HwTimeRunQueryParams = HwTimeRunParams & ({ equipmentId?: string; equipmentIds?: never } | { equipmentId?: never; equipmentIds: string[] });
 export type HwTimePanelParams = { moduleType?: string; drillModule?: string; drillMotion?: string };
@@ -267,25 +269,27 @@ export const hwTimeOverview = {
   }),
   /** A successful result includes the complete `modules` and `motions` axes for the requested Module type, including members without observations. */
   matrix: defineEndpoint<HwTimeMatrixParams, HwTimeMatrix>({
-    ...common, id: 'hwTime.matrix', paramKeys: { moduleType: true },
+    ...common, id: 'hwTime.matrix', paramKeys: { moduleType: true }, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
   motionStats: defineEndpoint<HwTimeMotionParams, HwTimeMotionStats>({
-    ...common, id: 'hwTime.motionStats', paramKeys: { moduleType: true, drillModule: true },
+    ...common, id: 'hwTime.motionStats', paramKeys: { moduleType: true, drillModule: true }, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
   runs: defineEndpoint<HwTimeRunQueryParams, HwTimeRuns>({
     ...common, id: 'hwTime.runs', paramKeys: { moduleType: true, drillModule: true, drillMotion: true, verdict: true, date: true, equipmentId: true, equipmentIds: true },
+    limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
   equipmentDays: defineEndpoint<HwTimePanelParams, HwTimeEquipmentDays>({
     ...common, id: 'hwTime.equipmentDays', paramKeys: { moduleType: true, drillModule: true, drillMotion: true },
+    limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
   boundHistory: defineEndpoint<HwTimePanelParams, HwTimeBoundHistoryEvent[]>({
     ...common, id: 'hwTime.boundHistory', paramKeys: { moduleType: true, drillModule: true, drillMotion: true },
   }),
   /** Same run population as `runs`, including the verdict/date panel links, so the histogram counts what the scatter shows. */
   distribution: defineEndpoint<HwTimeRunParams, HwTimeDistribution>({
-    ...common, id: 'hwTime.distribution', paramKeys: distributionParams,
+    ...common, id: 'hwTime.distribution', paramKeys: distributionParams, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
   motionDays: defineEndpoint<HwTimeRunParams, HwTimeMotionDays>({
-    ...common, id: 'hwTime.motionDays', paramKeys: distributionParams,
+    ...common, id: 'hwTime.motionDays', paramKeys: distributionParams, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
 } as const;
