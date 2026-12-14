@@ -216,6 +216,9 @@ describe('overflowing heatmap column axis', () => {
     expect(expected).not.toHaveLength(0);
     expect(drawn.some(label => label.startsWith('Before'))).toBe(false);
     expect(drawn).toEqual(expected);
+    expect(labels(axis, 'Before')).toHaveLength(0);
+    expect(labels(axis, 'Updated')).toEqual(labels(view.main, 'Updated'));
+    expect(labels(axis, 'Updated')).not.toHaveLength(0);
   });
 
   it('disposes the strip on fit, recreates it on overflow, and disposes on empty and unmount', async () => {
@@ -229,6 +232,7 @@ describe('overflowing heatmap column axis', () => {
     expect.soft(getInstanceById(axis.id), 'fit releases the axis engine').toBeUndefined();
     expect.soft(host.querySelector('canvas'), 'fit removes the axis canvas').toBeNull();
     expect(view.plot.style.clipPath).toBe('');
+    await waitFor(() => expect(axis.isDisposed()).toBe(true));
 
     view.update(many);
     act(() => observers.get(view.plot)?.([{ contentRect: dimensions(view.plot) } as ResizeObserverEntry], {} as ResizeObserver));
@@ -238,11 +242,13 @@ describe('overflowing heatmap column axis', () => {
     expect.soft(getInstanceById(axis.id), 'empty data release the axis engine').toBeUndefined();
     expect.soft(host.querySelector('canvas'), 'empty data remove the axis canvas').toBeNull();
     expect(view.container.querySelector(axisSelector)).toBeNull();
+    expect(axis.isDisposed()).toBe(true);
 
     view.update(many);
     axis = await axisOf(view);
     view.unmount();
     expect(getInstanceById(axis.id), 'unmount releases the axis engine').toBeUndefined();
+    expect(axis.isDisposed()).toBe(true);
   });
 
   it('toggles the strip when only the scroll viewport height crosses overflow', async () => {
@@ -327,21 +333,29 @@ describe('overflowing heatmap column axis', () => {
     const tip = await waitFor(() => {
       const element = host.querySelector<HTMLElement>('div');
       expect(element?.textContent).toContain('Row 28');
+      expect(Array.from(host.children).find(child => child instanceof HTMLElement
+        && child.style.display !== 'none' && child.style.visibility !== 'hidden' && child.style.opacity !== '0')).toBe(element);
       return element!;
     });
     expect(tip.style.display).not.toBe('none');
     view.main.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 220 });
     expect(tip.textContent).toContain('Row 23');
     expect(tip.style.display).not.toBe('none');
+    expect(tip.style.visibility).not.toBe('hidden');
+    expect(tip.style.opacity).not.toBe('0');
     expect.soft(tip.style.transition).not.toMatch(/opacity|visibility/);
 
     const viewport = view.axis()!.parentElement!;
     viewport.scrollTop = 75;
     fireEvent.scroll(viewport);
     expect.soft(tip.style.display).toBe('none');
+    expect.soft(Array.from(host.children).find(child => child instanceof HTMLElement
+      && child.style.display !== 'none' && child.style.visibility !== 'hidden' && child.style.opacity !== '0')).toBeUndefined();
     view.main.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 210 });
     expect(tip.style.display).not.toBe('none');
     expect(tip.textContent).toContain('Row 22');
+    expect(Array.from(host.children).find(child => child instanceof HTMLElement
+      && child.style.display !== 'none' && child.style.visibility !== 'hidden' && child.style.opacity !== '0')).toBe(tip);
     axis.getZr().flush();
     expect(setOption).not.toHaveBeenCalled();
     expect(repaint).not.toHaveBeenCalled();
