@@ -5,7 +5,7 @@ import { featureQueryClient } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
 import { addressStateId, type AddressStateStore } from '@ap/contracts';
-import { memoryStorage } from '@ap/kernel/testing';
+import { memoryStorage, ToastProbe } from '@ap/kernel/testing';
 import { mountAt } from '../../test-support';
 
 // Warm both real routes before test clocks start.
@@ -464,6 +464,56 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
     await user.click(within(recoveredDrawer).getByRole('button', { name: '상세 닫기' }));
     expect(screen.queryByRole('dialog', { name: '응답 #04' })).toBeNull();
     expect(getFocus()).toBeNull();
+  });
+
+  it('clears canonical focus after its portaled decision succeeds following a committed Retry read', async () => {
+    let state: 'original' | 'failed' | 'committed' = 'original';
+    const results = vi.fn(() => state === 'failed'
+      ? json({ code: 'internal.unexpected', message: '500' }, 500) : json(holderResults));
+    const followUp = vi.fn(() => json(state === 'committed' ? {
+      ...holderFollowUp,
+      follow_up_needed: false,
+      items: holderFollowUp.items.map((item) => ({
+        ...item,
+        resolution: 'no_follow_up',
+        decision: { state: 'no_follow_up', reason: '브리지 완료 사유', updated_at: timestamp },
+        next_actions: [{ id: 'reopen_follow_up', availability: 'allowed' }],
+      })),
+    } : holderFollowUp));
+    stubSurveyReads(results, followUp);
+    const read = globalThis.fetch;
+    let complete!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => { complete = resolve; });
+    const post = vi.fn(() => response);
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'POST' && String(input).endsWith(`/${responseId}/mark-no-follow-up`)
+        ? post() : read(input, init));
+    const user = userEvent.setup();
+    mountAt(followUpUrl, { extra: <ToastProbe /> });
+    const drawer = await screen.findByRole('dialog', { name: '응답 #04' }, LAZY_MOUNT_WAIT);
+    await user.click(within(drawer).getByRole('button', { name: '후속 조치 없음…' }));
+    const reason = await screen.findByRole('textbox', { name: '사유' });
+    await user.type(reason, '브리지 완료 사유');
+    await user.click(within(screen.getByTestId('follow-up-mark-dialog')).getByRole('button', { name: '후속 조치 없음' }));
+    expect(post).toHaveBeenCalledTimes(1);
+    state = 'failed';
+    triggerTabReturn();
+    await screen.findByText('후속 검토를 불러오지 못했습니다.');
+    state = 'committed';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(followUp).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(featureQueryClient.isFetching({ queryKey: ['surveys', surveyId, 'outcome-read'] })).toBe(0));
+    expect(getFocus()).toBe(responseId);
+    await act(async () => complete(json({ response_id: responseId, resolution: 'no_follow_up', updated_at: timestamp })));
+    await waitFor(() => expect(getFocus()).toBeNull());
+    const toasts = within(screen.getByRole('list', { name: 'toasts' }));
+    expect(await toasts.findAllByText('후속 조치 없음으로 기록했습니다.')).toHaveLength(1);
+    expect(screen.queryByTestId('follow-up-mark-dialog')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '응답 #04' })).toBeNull();
+    expect(await screen.findByRole('button', { name: '후속 없음 1' })).toBeTruthy();
+    expect(results).toHaveBeenCalledTimes(4);
+    expect(followUp).toHaveBeenCalledTimes(3);
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it('keeps an addressed response through a resolution change and clears it if a valid list omits it', async () => {

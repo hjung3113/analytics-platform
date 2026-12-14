@@ -1,5 +1,6 @@
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { useLayoutEffect, useState } from 'react';
+import type { HoldSurveyWritePresentation } from '../../hooks/useSurveyWritePresentation';
 import { isSurveyWriteKeyConflict, useSurveyEditorAttempt } from '../../hooks/useSurveyEditorAttempt';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { FINDING_SEVERITY_LABELS } from '../../../../lib/copy/enum-labels';
@@ -45,15 +46,21 @@ export function CreateFindingDraftPanel({
   groups,
   scopedResponseId,
   readUnavailable = false,
+  errorMessage,
+  holdPresentation,
   onClose,
   onCreated,
+  onError,
 }: {
   surveyId: string;
   groups: ResponseExcerpt[][];
   scopedResponseId?: string | undefined;
   readUnavailable?: boolean;
-  onClose: () => void;
-  onCreated?: ((finding: FindingDto, responseId: string) => void) | undefined;
+  errorMessage: string | null;
+  holdPresentation?: HoldSurveyWritePresentation | undefined;
+  onClose: (reason: 'cancel' | 'unavailable') => void;
+  onCreated?: (finding: FindingDto) => void;
+  onError: (message: string | null) => void;
 }) {
   const [chosenResponseId, setChosenResponseId] = useState<string>();
   const [excerptIds, setExcerptIds] = useState<string[]>([]);
@@ -63,18 +70,18 @@ export function CreateFindingDraftPanel({
   const selectedExcerptIds = excerptIds.filter((id) =>
     selectedGroup?.some((excerpt) => excerpt.id === id),
   );
-  const writes = useSurveyEditorAttempt();
+  const writes = useSurveyEditorAttempt(holdPresentation);
   const mutation = useCreateFindingFromSurveyResponse(surveyId);
   const ineligible = !readUnavailable && responseId !== undefined && !selectedGroup;
   const { discard } = writes;
   useLayoutEffect(() => {
-    if (ineligible) onClose();
+    if (ineligible) onClose('unavailable');
   }, [ineligible, onClose]);
 
   function selectResponse(nextResponseId: string) {
     if (writes.pending || readUnavailable) return;
     discard();
-    mutation.reset();
+    onError(null);
     setChosenResponseId(nextResponseId);
     setExcerptIds([]);
   }
@@ -91,14 +98,18 @@ export function CreateFindingDraftPanel({
     const body = { severity, approved_excerpt_ids: selectedExcerptIds };
     const write = writes.start(body);
     if (!write) return;
+    onError(null);
     mutation.mutate({
       responseId: first.response_id,
       body,
       idempotencyKey: write.key,
-      onCreated: (finding) => {
-        if (write.finish({ keepKey: false })) onCreated?.(finding, first.response_id);
+      onCreated: (finding) => write.finish(false, () => onCreated?.(finding)),
+      onFailure: (error) => {
+        const keyConflict = isSurveyWriteKeyConflict(error);
+        write.finish(!keyConflict, () => {
+          onError(keyConflict ? SURVEY_RESULTS_COPY.writeKeyExpired : mapUnknownError(error).message);
+        });
       },
-      onFailure: (error) => { write.finish({ keepKey: !isSurveyWriteKeyConflict(error) }); },
     });
   }
 
@@ -197,13 +208,7 @@ export function CreateFindingDraftPanel({
           ))}
         </SelectContent>
       </Select>
-      {mutation.error && (
-        <p className="text-sm text-text-danger" role="alert">
-          {isSurveyWriteKeyConflict(mutation.error)
-            ? SURVEY_RESULTS_COPY.writeKeyExpired
-            : mapUnknownError(mutation.error).message}
-        </p>
-      )}
+      {errorMessage && <FindingWriteError message={errorMessage} />}
       <Button
         data-testid="survey-create-finding-submit"
         disabled={readUnavailable || !selectedGroup || selectedExcerptIds.length === 0}
@@ -213,7 +218,11 @@ export function CreateFindingDraftPanel({
       >
         선택한 응답으로 Finding 생성
       </Button>
-      <Button onClick={onClose} type="button" variant="secondary">취소</Button>
+      <Button onClick={() => onClose('cancel')} type="button" variant="secondary">취소</Button>
     </section>
   );
+}
+
+export function FindingWriteError({ message }: { message: string }) {
+  return <p className="text-sm text-text-danger" role="alert">{message}</p>;
 }

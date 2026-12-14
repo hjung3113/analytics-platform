@@ -8,7 +8,7 @@ import { surveyKeys } from '../../hooks/useSurveys';
 import { recordSurveyReadDenialError } from '../../policy/resultsReadDenial';
 import { ApiError } from '../../../../lib/api/types';
 import { StrictMode, useLayoutEffect, useState } from 'react';
-import { findingDtoSchema } from '@ap/feature-shared';
+import { findingDtoSchema, type OutcomeFollowUpReadDto, type SurveyResultDto } from '@ap/feature-shared';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { QueryClientProvider, focusManager, useIsFetching } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -717,6 +717,7 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     await user.click(restoredSubmit);
     expect(requests).toHaveLength(1);
 
+    await user.click(screen.getByRole('button', { name: '취소' }));
     await fill();
     await user.click(screen.getByTestId('survey-create-finding-submit'));
     await waitFor(() => expect(requests).toHaveLength(2));
@@ -1577,20 +1578,27 @@ const editorCases = [
 const outcomeResultsFinding = editorCases.find((spec) => spec.editor === 'Finding in Results');
 if (!outcomeResultsFinding) throw new Error('Missing Outcome Results Finding fixture');
 
+type LatestRead = 'offers action' | 'removes action' | 'omits response';
+
 function mountWriteCase(
   spec: typeof editorCases[number],
   failure: 'Results 500' | 'Follow-up 500' | 'network' = 'Results 500',
+  selectionMode: 'controlled' | 'standalone' | 'editor' = 'controlled',
 ) {
   const client = createFeatureQueryClient();
   const survey = spec.route === 'Discovery' ? discoverySurvey : outcomeSurvey;
   seedWarmSession(client, survey);
   let read: 'holder' | 'failed' | 'non-holder' = 'holder';
   const post = createDeferred<Response>();
+  let replacementPost: ReturnType<typeof createDeferred<Response>> | undefined;
   const requests: { path: string; body: RequestInit['body']; key: string | null }[] = [];
   let responseId: string = spec.id;
   let changeSelection: ((id: string | null) => void) | undefined;
   let changeSurvey: ((id: string) => void) | undefined;
-  let followUp = holderFollowUp;
+  let followUp: OutcomeFollowUpReadDto = holderFollowUp;
+  let results: SurveyResultDto = holderResults;
+  const reads = { results: 0, followUp: 0 };
+  const queryKey = spec.route === 'Discovery' ? surveyKeys.results(S1_ID) : surveyKeys.outcomeRead(S1_ID);
   const onSelect = vi.fn();
   const notify = vi.spyOn(seam, 'notify');
   const invalidate = vi.spyOn(client, 'invalidateQueries');
@@ -1602,13 +1610,15 @@ function mountWriteCase(
     if (path === `/surveys/${S2_ID}/results`) return json({ ...holderResults, survey_id: S2_ID });
     if (path === `/surveys/${S2_ID}/outcome-follow-up`) return json({ ...holderFollowUp, survey_id: S2_ID });
     if (path === `/surveys/${S1_ID}/results`) {
+      reads.results++;
       if (read === 'failed' && failure !== 'Follow-up 500') {
         if (failure === 'network') throw new TypeError('GET response lost');
         return json({ code: 'internal.unexpected', message: '500' }, 500);
       }
-      return json(read === 'non-holder' ? nonHolderResults : holderResults);
+      return json(read === 'non-holder' ? nonHolderResults : results);
     }
     if (path === `/surveys/${S1_ID}/outcome-follow-up`) {
+      reads.followUp++;
       if (read === 'failed' && failure === 'Follow-up 500') {
         return json({ code: 'internal.unexpected', message: '500' }, 500);
       }
@@ -1617,6 +1627,7 @@ function mountWriteCase(
     if (path === `/survey-responses/${responseId}/${spec.operation}`) {
       requests.push({ path, body: init?.body, key: new Headers(init?.headers).get('Idempotency-Key') });
       if (requests.length === 1) return post.promise;
+      if (requests.length === 2 && replacementPost) return replacementPost.promise;
       throw new TypeError('POST response lost');
     }
     return baseFetch(input, init);
@@ -1646,8 +1657,12 @@ function mountWriteCase(
     useLayoutEffect(() => { changeSurvey = setSurveyId; }, []);
     return <SurveyResultsScreen surveyId={surveyId} />;
   }
-  mountScreen(client, spec.route === 'Follow-up' ? <ControlledFollowUp /> : <ResultsRoute />);
+  mountScreen(client, spec.route !== 'Follow-up' ? <ResultsRoute />
+    : selectionMode === 'controlled' ? <ControlledFollowUp /> : <SurveyFollowUpScreen surveyId={S1_ID} />);
   async function open(input = '재시도 사유') {
+    if (selectionMode === 'standalone') {
+      await user.click(await screen.findByRole('button', { name: spec.editor === 'reopen' ? '후속 없음 1' : '미해소 1' }));
+    }
     await user.click(await screen.findByRole('button', { name: spec.open }));
     if (finding) {
       if (spec.route !== 'Follow-up') await user.click(screen.getByTestId(`survey-finding-response-${responseId === RESPONSE_A ? 0 : 1}`));
@@ -1723,7 +1738,9 @@ function mountWriteCase(
       if (spec.editor === 'mark') message = '후속 조치 없음으로 기록했습니다.';
       if (spec.editor === 'reopen') message = '후속 조치를 다시 열었습니다.';
       await waitFor(() => expect(notify).toHaveBeenCalledWith({ tone: 'success', message }));
-      if (spec.route === 'Follow-up') await waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith(null));
+      if (spec.route === 'Follow-up' && selectionMode === 'controlled') {
+        await waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith(null));
+      }
       await waitFor(() => expect(editor()).toBeNull());
     } else if (finding) {
       expect(await within(currentEditor()).findByRole('alert')).toHaveTextContent(outcome === '409'
@@ -1733,9 +1750,71 @@ function mountWriteCase(
         ? '요청 키가 만료되었습니다. 다시 시도해 주세요.' : '요청을 처리하지 못했습니다.');
     }
   }
+  function publish(projection: LatestRead) {
+    const items = holderFollowUp.items.flatMap((item): NonNullable<OutcomeFollowUpReadDto['items']> => {
+      if (item.response_id !== spec.id) {
+        return [item.resolution === 'no_follow_up' ? {
+          ...item, next_actions: [{ id: 'reopen_follow_up', availability: 'allowed' }],
+        } : item];
+      }
+      if (projection === 'omits response') return [];
+      const updated = { ...item, low_answers: item.low_answers.map((answer) => ({ ...answer, question_label: '최신 평점' })) };
+      if (projection === 'offers action') return [updated];
+      const decision = { reason: '재시도 사유', updated_at: '2026-09-23T00:00:00.000Z' };
+      if (spec.editor === 'mark') return [{
+        ...updated, resolution: 'no_follow_up', decision: { ...decision, state: 'no_follow_up' },
+        next_actions: [{ id: 'reopen_follow_up', availability: 'allowed' }],
+      }];
+      if (spec.editor === 'reopen') return [{
+        ...updated, resolution: 'open', decision: { ...decision, state: 'reopened' },
+        next_actions: [{ id: 'create_finding', availability: 'allowed' }, { id: 'mark_no_follow_up', availability: 'allowed' }],
+      }];
+      return [{
+        ...updated, resolution: 'finding', finding: { id: FINDING_ID, display_id: 'FND-77', status: 'active' },
+        next_actions: [],
+      }];
+    });
+    followUp = { ...holderFollowUp, items, follow_up_needed: items.some((item) => item.resolution === 'open') };
+    results = {
+      ...holderResults,
+      next_actions: holderResults.next_actions.map((action) =>
+        projection === 'removes action' && action.id === 'create_finding'
+          ? { ...action, availability: 'blocked_requestable', requestable_permission: { permission: 'finding.manage', managed_system_id: MS_1 } }
+          : action),
+      questions: holderResults.questions.map((question) => question.kind === 'choice'
+        ? { ...question, option_buckets: question.option_buckets.map((bucket) =>
+            bucket.key === 'often' ? { ...bucket, label: '최신 집계' } : bucket) }
+        : { ...question, excerpts: question.excerpts.filter((excerpt) =>
+            projection !== 'omits response' || excerpt.response_id !== spec.id) }),
+    };
+  }
+  async function refresh(viaRetry = false) {
+    read = 'holder';
+    if (viaRetry) {
+      const before = reads.results;
+      await user.click(screen.getByRole('button', { name: '다시 시도' }));
+      await waitFor(() => expect(reads.results).toBeGreaterThan(before));
+      await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe('success'));
+    } else {
+      await act(() => client.invalidateQueries({ queryKey, exact: true }));
+    }
+    await waitFor(() => expect(client.isFetching({ queryKey })).toBe(0));
+  }
+
+  function deferReplacement() {
+    const replacement = createDeferred<Response>();
+    replacementPost = replacement;
+    return () => act(async () => replacement.reject(new TypeError('POST response lost')));
+  }
+
   return {
+    deferReplacement,
+    withdrawClassification: () => {
+      followUp = { ...holderFollowUp, classifiable: false, follow_up_needed: false, items: [] };
+      return refresh();
+    },
     user, submit, open, submitFirst, changeScope, changeRead, settle, feedback, excerpt,
-    reason, editor, currentEditor, requests, onSelect, notify, invalidate,
+    reason, editor, currentEditor, requests, onSelect, notify, invalidate, publish, refresh, reads,
     switchSurvey: () => act(() => changeSurvey?.(S2_ID)),
   };
 }
@@ -1747,7 +1826,7 @@ describe('Editor completion regressions', () => {
     const draft = mountWriteCase(spec);
     await draft.submitFirst();
     await draft.changeRead('failed');
-    await draft.changeRead('holder');
+    await draft.refresh(true);
     await draft.settle(spec.outcome);
     await draft.feedback(spec.outcome);
   });
@@ -1756,7 +1835,7 @@ describe('Editor completion regressions', () => {
     const draft = mountWriteCase(outcomeResultsFinding);
     await draft.submitFirst();
     await draft.changeRead('failed');
-    await draft.changeRead('holder');
+    await draft.refresh(true);
     await draft.settle('lost response');
     await draft.feedback('lost response');
   });
@@ -1831,8 +1910,8 @@ describe('Survey write completion matrix', () => {
         assertWithheld();
         await assertBlocked();
         if (spec.timing === 'settlement immediately after recovery') {
-          await draft.changeRead('holder');
-          assertInput();
+          await draft.refresh(true);
+          assertWithheld();
           await assertBlocked();
         }
       }
@@ -1920,4 +1999,216 @@ it('invalidates the submitted Survey when a Finding succeeds after navigating to
   expect(draft.notify).not.toHaveBeenCalled();
   expect(draft.invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: surveyKeys.outcomeRead(S1_ID) }));
   expect(draft.invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: surveyKeys.outcomeRead(S2_ID) }));
+});
+
+describe('C6 exact regressions', () => {
+  it.each(editorCases.filter((spec) => spec.route === 'Follow-up'))(
+    '$editor completes after Retry reads its committed write',
+    async (spec) => {
+      const draft = mountWriteCase(spec);
+      await draft.submitFirst();
+      await draft.changeRead('failed');
+      draft.publish('removes action');
+      await draft.refresh(true);
+      await draft.settle('success');
+      const message = spec.editor === 'mark' ? '후속 조치 없음으로 기록했습니다.'
+        : spec.editor === 'reopen' ? '후속 조치를 다시 열었습니다.' : 'Finding 생성 완료: FND-77';
+      expect({
+        notices: draft.notify.mock.calls,
+        closes: draft.onSelect.mock.calls,
+      }).toEqual({ notices: [[{ tone: 'success', message }]], closes: [[null]] });
+    },
+  );
+});
+
+const pendingReadCases = [
+  { timing: 'none', latest: null },
+  { timing: 'ordinary failure', latest: null },
+  ...(['Retry', 'refetch'] as const).flatMap((timing) =>
+    (['offers action', 'removes action', 'omits response'] as const).map((latest) => ({ timing, latest }))),
+] as const;
+
+const selectionCases = editorCases.flatMap((spec) =>
+  (spec.route === 'Follow-up' ? ['controlled', 'standalone'] as const : ['editor'] as const)
+    .map((selectionMode) => ({ ...spec, selectionMode })),
+);
+
+describe('Pending Survey write presentation', () => {
+  it.each(selectionCases.flatMap((spec) =>
+    pendingReadCases.flatMap((read) => (['success', '409', 'lost response'] as const)
+      .map((outcome) => ({ ...spec, ...read, outcome }))),
+  ))('$editor · $selectionMode · $timing · $latest · $outcome', async (spec) => {
+    const draft = mountWriteCase(spec, 'Results 500', spec.selectionMode);
+    const followUp = spec.route === 'Follow-up';
+    const paired = spec.route !== 'Discovery';
+    const finding = spec.operation === 'create-finding';
+    await draft.submitFirst();
+    const originalEditor = draft.currentEditor();
+    const before = { ...draft.reads };
+    expect(before).toEqual({ results: 1, followUp: paired ? 1 : 0 });
+
+    const failed = spec.timing === 'Retry' || spec.timing === 'ordinary failure';
+    if (failed) await draft.changeRead('failed');
+    if (spec.latest) {
+      draft.publish(spec.latest);
+      await draft.refresh(spec.timing === 'Retry');
+    }
+    expect(draft.editor()).toBe(originalEditor);
+    expect(draft.submit()).toBeDisabled();
+    await draft.user.click(draft.submit());
+    const launch = screen.queryByRole('button', { name: spec.open });
+    if (launch) {
+      await draft.user.click(launch);
+      expect(draft.editor()).toBe(originalEditor);
+    }
+    expect(draft.requests).toHaveLength(1);
+    expect(screen.queryByText(/최신 평점|최신 집계/)).not.toBeInTheDocument();
+    if (failed) {
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+      expect(screen.queryByText('비밀 개인 발췌 A1', { exact: false })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('follow-up-row-4')).not.toBeInTheDocument();
+    }
+    const beforeSettlement = {
+      results: 1 + Number(failed) + Number(Boolean(spec.latest)),
+      followUp: paired ? 1 + Number(Boolean(spec.latest)) : 0,
+    };
+    expect(draft.reads).toEqual(beforeSettlement);
+
+    await draft.settle(spec.outcome);
+    const keepsEditor = spec.outcome !== 'success' && (!spec.latest || spec.latest === 'offers action');
+    if (spec.outcome === 'success') {
+      await draft.feedback('success');
+      expect(draft.notify).toHaveBeenCalledTimes(1);
+    } else {
+      const copy = spec.outcome === '409' ? '요청 키가 만료되었습니다. 다시 시도해 주세요.'
+        : finding ? '일시적 오류가 발생했습니다.' : '요청을 처리하지 못했습니다.';
+      const feedback = finding && keepsEditor ? within(draft.currentEditor()) : screen;
+      const options = { exact: !finding || spec.outcome === '409' };
+      expect(await feedback.findAllByText(copy, options)).toHaveLength(1);
+      expect(draft.notify).not.toHaveBeenCalled();
+      if (followUp && spec.selectionMode === 'controlled') {
+        expect(draft.onSelect.mock.calls).toEqual(spec.latest === 'omits response' ? [[null]] : []);
+      }
+    }
+    if (keepsEditor) expect(draft.editor()).toBe(originalEditor);
+    else expect(draft.editor()).toBeNull();
+    if (followUp) {
+      const keepsDrawer = spec.outcome !== 'success' && spec.latest !== 'omits response'
+        && (spec.selectionMode === 'controlled' || spec.latest !== 'removes action');
+      expect(screen.queryByTestId('follow-up-detail-panel') !== null).toBe(keepsDrawer);
+      if (spec.outcome === 'success' && spec.selectionMode === 'controlled') {
+        expect(draft.notify).toHaveBeenCalledBefore(draft.onSelect);
+      }
+    }
+    const writeRefresh = Number(spec.outcome === 'success' || (spec.outcome === '409' && !finding));
+    await waitFor(() => expect(draft.reads).toEqual({
+      results: beforeSettlement.results + writeRefresh,
+      followUp: beforeSettlement.followUp + (paired ? writeRefresh : 0),
+    }));
+    if (spec.latest && followUp) {
+      const baseOpen = spec.editor !== 'reopen';
+      const openCount = spec.latest === 'offers action' ? 1
+        : spec.latest === 'omits response' ? Number(!baseOpen)
+          : spec.editor === 'reopen' ? 2 : 0;
+      const resolvedCount = spec.latest === 'removes action' && finding ? 1 : 0;
+      const noFollowUpCount = (spec.latest === 'omits response' ? 1 : 2) - openCount - resolvedCount;
+      for (const name of [`미해소 ${openCount}`, `해소됨 ${resolvedCount}`, `후속 없음 ${noFollowUpCount}`]) {
+        expect(await screen.findByText(name)).toBeInTheDocument();
+      }
+      if (keepsEditor) expect(screen.getAllByText(/최신 평점/).length).toBeGreaterThan(0);
+    }
+    if (spec.latest && !followUp) {
+      expect(await screen.findByText('최신 집계')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: spec.open }) !== null).toBe(spec.latest !== 'removes action');
+      expect(screen.queryAllByText('비밀 개인 발췌 A1').length > 0).toBe(spec.latest !== 'omits response');
+    }
+    expect(draft.requests).toHaveLength(1);
+    if (spec.timing === 'ordinary failure') {
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+      await draft.refresh(true);
+      await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument());
+      expect(draft.reads).toEqual({
+        results: beforeSettlement.results + writeRefresh + 1,
+        followUp: beforeSettlement.followUp + (paired ? writeRefresh + 1 : 0),
+      });
+    }
+    if (keepsEditor) {
+      await waitFor(() => expect(draft.submit()).toBeEnabled());
+      await draft.user.click(draft.submit());
+      await waitFor(() => expect(draft.requests).toHaveLength(2));
+      if (spec.outcome === 'lost response') expect(draft.requests[1]).toEqual(draft.requests[0]);
+      else {
+        expect(draft.requests[1]?.key).not.toBe(draft.requests[0]?.key);
+        expect(draft.requests[1]?.body).toBe(draft.requests[0]?.body);
+        expect(draft.requests[1]?.path).toBe(draft.requests[0]?.path);
+      }
+    }
+  });
+
+  it.each(selectionCases.flatMap((spec) =>
+    (['success', '409', 'lost response'] as const).map((outcome) => ({ ...spec, outcome })),
+  ))('$editor · $selectionMode · access loss interrupts hold · $outcome', async (spec) => {
+    const draft = mountWriteCase(spec, 'Results 500', spec.selectionMode);
+    await draft.submitFirst();
+    const disposed = draft.currentEditor();
+    draft.publish('offers action');
+    await draft.refresh();
+    await draft.changeRead('non-holder');
+    expect(disposed).not.toBeInTheDocument();
+    expect(screen.queryByText(/비밀 개인 발췌|최신 평점|최신 집계/)).not.toBeInTheDocument();
+    await draft.refresh();
+    await draft.open('새 사유');
+    const recovered = draft.currentEditor();
+    const finishReplacement = draft.deferReplacement();
+    await draft.user.click(draft.submit());
+    await waitFor(() => expect(draft.requests).toHaveLength(2));
+    draft.publish('removes action');
+    await draft.refresh();
+    await draft.settle(spec.outcome);
+    expect(draft.editor()).toBe(recovered);
+    expect(draft.submit()).toBeDisabled();
+    await draft.user.click(draft.submit());
+    expect(draft.requests).toHaveLength(2);
+    expect(draft.onSelect).not.toHaveBeenCalled();
+    expect(draft.notify).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('follow-up-decision-notice')).not.toBeInTheDocument();
+    expect(within(recovered).queryByRole('alert')).not.toBeInTheDocument();
+    expect(draft.requests[1]?.key).not.toBe(draft.requests[0]?.key);
+    await finishReplacement();
+    await waitFor(() => expect(draft.editor()).toBeNull());
+  });
+});
+
+it('applies the last of two completed reads when a withheld Finding write fails', async () => {
+  const draft = mountWriteCase(outcomeResultsFinding);
+  await draft.submitFirst();
+  const original = draft.currentEditor();
+  await draft.changeRead('failed');
+  draft.publish('offers action');
+  await draft.refresh(true);
+  draft.publish('omits response');
+  await draft.refresh();
+  expect(draft.editor()).toBe(original);
+  expect(screen.queryByText('최신 집계')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+  await draft.settle('lost response');
+  expect(await screen.findByText('최신 집계')).toBeInTheDocument();
+  expect(screen.getByText('일시적 오류가 발생했습니다.', { exact: false })).toBeInTheDocument();
+  expect(screen.queryByText('비밀 개인 발췌 A1')).not.toBeInTheDocument();
+  expect(draft.editor()).toBeNull();
+  expect(draft.requests).toHaveLength(1);
+  expect(draft.reads).toEqual({ results: 4, followUp: 3 });
+});
+
+it('withdraws a held Follow-up response when the cohort is no longer classifiable', async () => {
+  const draft = mountWriteCase(editorCases[0]);
+  await draft.submitFirst();
+  const disposed = draft.currentEditor();
+  await draft.withdrawClassification();
+  expect(await screen.findByText('후속 검토를 사용할 수 없습니다.')).toBeInTheDocument();
+  expect(disposed).not.toBeInTheDocument();
+  expect(screen.queryByTestId('follow-up-row-4')).not.toBeInTheDocument();
+  await draft.settle('success');
+  expect(draft.notify).not.toHaveBeenCalled();
+  expect(draft.onSelect).not.toHaveBeenCalled();
 });

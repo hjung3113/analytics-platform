@@ -3,6 +3,7 @@ import { RequestAccessButton } from '../../../admin/public';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
 import { isSurveyWriteKeyConflict, useSurveyEditorAttempt } from '../../hooks/useSurveyEditorAttempt';
+import { useSurveyWritePresentation, type HoldSurveyWritePresentation } from '../../hooks/useSurveyWritePresentation';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { SURVEY_QUESTION_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
@@ -108,7 +109,7 @@ function DecisionReasonDialog({
           <DialogDescription>결정 사유를 입력해 주세요.</DialogDescription>
         </DialogHeader>
         {readFailure}
-        {notice && <DecisionNotice message={notice} />}
+        {notice && <FollowUpWriteNotice message={notice} />}
         <label
           className="space-y-2 text-sm text-text-secondary"
           htmlFor="follow-up-decision-reason"
@@ -169,18 +170,22 @@ function OutcomeFollowUpDetail({
   results,
   readFailure,
   onClose,
-  decisionNotice,
-  setDecisionNotice,
+  writeNotice,
+  setWriteNotice,
   renderDetail,
+  holdPresentation,
+  writePending,
 }: {
   item: OutcomeFollowUpItem | undefined;
   survey: Survey;
   results: SurveyResultDto | null;
   readFailure: ReactNode;
   onClose: () => void;
-  decisionNotice: string | null;
-  setDecisionNotice: (notice: string | null) => void;
+  writeNotice: string | null;
+  setWriteNotice: (notice: string | null) => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
+  holdPresentation: HoldSurveyWritePresentation;
+  writePending: boolean;
 }) {
   const { notify } = useHostNotice();
   const here = useHostHere();
@@ -201,14 +206,14 @@ function OutcomeFollowUpDetail({
   const decisionAction = activeEditor === 'mark' || activeEditor === 'reopen' ? activeEditor : null;
 
   function openEditor(next: 'finding' | DecisionAction) {
-    setDecisionNotice(null);
+    setWriteNotice(null);
     if (next === 'finding') setFindingKey((key) => key + 1);
     setEditor(next);
   }
 
   function closeEditor() {
     setEditor(null);
-    setDecisionNotice(null);
+    setWriteNotice(null);
   }
 
   function closeDetail() {
@@ -291,7 +296,7 @@ function OutcomeFollowUpDetail({
               return (
                 <div className="space-y-1" key={action.id}>
                   <Button
-                    disabled={excerptsUnavailable}
+                    disabled={excerptsUnavailable || writePending}
                     onClick={() => openEditor('finding')}
                     type="button"
                     variant="primary"
@@ -309,6 +314,7 @@ function OutcomeFollowUpDetail({
             if (action.id === 'mark_no_follow_up') {
               return (
                 <Button
+                  disabled={writePending}
                   key={action.id}
                   onClick={() => openEditor('mark')}
                   type="button"
@@ -320,6 +326,7 @@ function OutcomeFollowUpDetail({
             }
             return (
               <Button
+                disabled={writePending}
                 key={action.id}
                 onClick={() => openEditor('reopen')}
                 type="button"
@@ -332,17 +339,20 @@ function OutcomeFollowUpDetail({
         </footer>
       )}
       {!decisionAction && readFailure}
-      {!decisionAction && decisionNotice && <DecisionNotice message={decisionNotice} />}
+      {!activeEditor && writeNotice && <FollowUpWriteNotice message={writeNotice} />}
       {activeEditor === 'finding' && (
         <div className="p-4">
           <CreateFindingDraftPanel
+            errorMessage={writeNotice}
             groups={[responseExcerpts]}
+            holdPresentation={holdPresentation}
             key={findingKey}
             onClose={closeEditor}
             onCreated={(finding) => {
               notify({ tone: 'success', message: `Finding 생성 완료: ${finding.display_id}` });
               closeDetail();
             }}
+            onError={setWriteNotice}
             readUnavailable={!item}
             scopedResponseId={item?.response_id}
             surveyId={survey.id}
@@ -352,13 +362,14 @@ function OutcomeFollowUpDetail({
       {decisionAction && (
         <FollowUpDecisionEditor
           action={decisionAction}
+          holdPresentation={holdPresentation}
           key={decisionAction}
-          notice={decisionNotice}
+          notice={writeNotice}
           onCancel={closeEditor}
           onSuccess={closeDetail}
           readFailure={readFailure}
           responseId={item?.response_id}
-          setNotice={setDecisionNotice}
+          setNotice={setWriteNotice}
           surveyId={survey.id}
         />
       )}
@@ -374,6 +385,7 @@ function OutcomeFollowUpDetail({
 
 function FollowUpDecisionEditor({
   action,
+  holdPresentation,
   notice,
   onCancel,
   onSuccess,
@@ -383,6 +395,7 @@ function FollowUpDecisionEditor({
   surveyId,
 }: {
   action: DecisionAction;
+  holdPresentation: HoldSurveyWritePresentation;
   notice: string | null;
   onCancel: () => void;
   onSuccess: () => void;
@@ -394,7 +407,7 @@ function FollowUpDecisionEditor({
   const { notify } = useHostNotice();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState('');
-  const attempt = useSurveyEditorAttempt();
+  const attempt = useSurveyEditorAttempt(holdPresentation);
   const mark = useMarkOutcomeFollowUpNoAction(surveyId);
   const reopen = useReopenOutcomeFollowUp(surveyId);
 
@@ -408,16 +421,17 @@ function FollowUpDecisionEditor({
       const request = { responseId, reason: trimmedReason, idempotencyKey: write.key };
       if (action === 'mark') await mark.mutateAsync(request);
       else await reopen.mutateAsync(request);
-      if (!write.finish({ keepKey: false })) return;
-      notify({
-        tone: 'success',
-        message: action === 'mark' ? '후속 조치 없음으로 기록했습니다.' : '후속 조치를 다시 열었습니다.',
+      write.finish(false, () => {
+        notify({
+          tone: 'success',
+          message: action === 'mark' ? '후속 조치 없음으로 기록했습니다.' : '후속 조치를 다시 열었습니다.',
+        });
+        onSuccess();
       });
-      onSuccess();
     } catch (error) {
       const conflict = error instanceof ApiError && error.status === 409;
       const keyConflict = isSurveyWriteKeyConflict(error);
-      if (write.finish({ keepKey: !keyConflict })) {
+      write.finish(!keyConflict, () => {
         if (keyConflict) {
           setNotice(SURVEY_RESULTS_COPY.writeKeyExpired);
         } else if (conflict && error.detail?.failure_code === 'action_no_longer_available') {
@@ -427,7 +441,7 @@ function FollowUpDecisionEditor({
         } else {
           setNotice(error instanceof ApiError ? errorMapper(error.envelope).message : '요청을 처리하지 못했습니다.');
         }
-      }
+      });
       if (conflict) await invalidateOutcomeFollowUpAfterConflict(queryClient, surveyId);
     }
   }
@@ -475,12 +489,12 @@ function EmptyReviewPage({
           </HostLink>
         )}
       </div>
-      {notice && <DecisionNotice message={notice} />}
+      {notice && <FollowUpWriteNotice message={notice} />}
     </div>
   );
 }
 
-function DecisionNotice({ message }: { message: string }) {
+function FollowUpWriteNotice({ message }: { message: string }) {
   return (
     <p
       className="mb-3 rounded-md border border-accent-danger/30 bg-surface-card p-3 text-sm text-text-danger"
@@ -504,9 +518,9 @@ export function SurveyFollowUpUnavailable({ survey }: { survey: Survey }) {
 
 export function OutcomeFollowUpReview({
   survey,
-  followUpRead,
-  results,
-  readFailure,
+  followUpRead: latestFollowUp,
+  results: latestResults,
+  readFailure: latestFailure,
   selection,
   renderDetail,
 }: {
@@ -521,13 +535,21 @@ export function OutcomeFollowUpReview({
   const controlled = selection !== undefined;
   const [hasRead, setHasRead] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
-  if (followUpRead && !hasRead) {
+  if (latestFollowUp && !hasRead) {
     setHasRead(true);
-    if (!controlled && followUpRead.personal_access) {
-      setLocalSelectedId(followUpRead.items.find((item) => item.resolution === 'open')?.response_id ?? null);
+    if (!controlled && latestFollowUp.personal_access) {
+      setLocalSelectedId(latestFollowUp.items.find((item) => item.resolution === 'open')?.response_id ?? null);
     }
   }
   const selectedResponseId = controlled ? selection.selectedId : localSelectedId;
+  const readStatus = !latestFollowUp ? 'withheld'
+    : latestFollowUp.personal_access && latestFollowUp.classifiable ? 'authorized' : 'unavailable';
+  const { presentation, holdPresentation, writePending } = useSurveyWritePresentation(
+    selectedResponseId,
+    readStatus,
+    { followUpRead: latestFollowUp, results: latestResults, readFailure: latestFailure },
+  );
+  const { followUpRead, results, readFailure } = presentation;
   const onSelect = selection?.onSelect;
   const setSelectedResponseId = (id: string | null) => {
     if (onSelect) onSelect(id);
@@ -541,7 +563,7 @@ export function OutcomeFollowUpReview({
   );
   const [notice, setNotice] = useState<{ responseId: string; message: string } | null>(null);
   const noticeApplies = !selectedResponseId || notice?.responseId === selectedResponseId;
-  const decisionNotice = noticeApplies ? notice?.message ?? null : null;
+  const writeNotice = noticeApplies ? notice?.message ?? null : null;
   const canValidateSelection = followUpRead?.personal_access === true && followUpRead.classifiable;
   if (notice && (!noticeApplies || followUpRead?.personal_access === false)) setNotice(null);
   const allItems = canValidateSelection ? followUpRead.items : [];
@@ -591,7 +613,7 @@ export function OutcomeFollowUpReview({
       <EmptyReviewPage
         body={NOT_CLASSIFIABLE_BODY}
         followUpRead={followUpRead}
-        notice={decisionNotice}
+        notice={writeNotice}
         survey={survey}
         title="후속 검토를 사용할 수 없습니다."
       />
@@ -611,15 +633,17 @@ export function OutcomeFollowUpReview({
   const detail = (frame: (parts: ClosableDetailParts) => ReactNode) =>
     detailId ? (
       <OutcomeFollowUpDetail
-        decisionNotice={decisionNotice}
+        writeNotice={writeNotice}
+        holdPresentation={holdPresentation}
         item={selectedItem}
         key={detailId}
         onClose={() => setSelectedResponseId(null)}
         readFailure={followUpRead ? null : readFailure}
         renderDetail={frame}
-        setDecisionNotice={(message) => setNotice(message === null ? null : { responseId: detailId, message })}
+        setWriteNotice={(message) => setNotice(message === null ? null : { responseId: detailId, message })}
         results={results}
         survey={survey}
+        writePending={writePending}
       />
     ) : null;
 
@@ -719,7 +743,7 @@ export function OutcomeFollowUpReview({
       />
       {/* A host that frames the parts itself (the bridge drawer) gets them in place, not through the standalone detail slot. */}
       {renderDetail ? detail(renderDetail) : null}
-      {!detailId && decisionNotice && <DecisionNotice message={decisionNotice} />}
+      {!detailId && writeNotice && <FollowUpWriteNotice message={writeNotice} />}
     </div>
   );
 }

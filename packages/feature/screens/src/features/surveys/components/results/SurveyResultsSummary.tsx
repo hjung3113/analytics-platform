@@ -8,9 +8,11 @@ import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared
 import { Button, EmptyState } from '@ap/ui';
 import { FilePlus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import type { HoldSurveyWritePresentation } from '../../hooks/useSurveyWritePresentation';
 import type { Survey } from '../../types';
 import {
   CreateFindingDraftPanel,
+  FindingWriteError,
   excerptsByResponse,
 } from './CreateFindingDraftPanel';
 
@@ -21,6 +23,8 @@ export interface SurveyResultsSummaryProps {
   results: SurveyResultDto | null;
   followUpRead?: OutcomeFollowUpReadDto | null | undefined;
   findingRead?: FindingRead;
+  holdPresentation?: HoldSurveyWritePresentation | undefined;
+  writePending?: boolean;
 }
 
 function SurveyResultsAccessRequest({
@@ -170,10 +174,14 @@ function NextActions({
   results,
   surveyId,
   findingRead,
+  holdPresentation,
+  writePending,
 }: {
   results: SurveyResultDto | null;
   surveyId: string;
   findingRead: FindingRead;
+  holdPresentation: HoldSurveyWritePresentation | undefined;
+  writePending: boolean;
 }) {
   const actions = results?.next_actions ?? [];
   const { notify } = useHostNotice();
@@ -190,7 +198,12 @@ function NextActions({
   const [editorKey, setEditorKey] = useState(0);
   const editorAvailable = findingRead === 'withheld' || (hasCreateFinding && groups.length > 0);
   if (!editorAvailable && editorKey !== 0) setEditorKey(0);
-  const closeEditor = useCallback(() => setEditorKey(0), []);
+  const [writeError, setWriteError] = useState<string | null>(null);
+  if (findingRead === 'unavailable' && writeError !== null) setWriteError(null);
+  const closeEditor = useCallback((reason: 'cancel' | 'unavailable') => {
+    setEditorKey(0);
+    if (reason === 'cancel') setWriteError(null);
+  }, []);
 
   const activeSelectedFindingId =
     selectedFindingId !== null &&
@@ -220,18 +233,21 @@ function NextActions({
 
   const editor = editorAvailable && editorKey !== 0 ? (
     <CreateFindingDraftPanel
+      errorMessage={writeError}
       groups={groups}
+      holdPresentation={holdPresentation}
       key={editorKey}
       onClose={closeEditor}
       onCreated={(finding) => {
         notify({ tone: 'success', message: `Finding 생성 완료: ${finding.display_id}` });
-        closeEditor();
+        closeEditor('cancel');
       }}
+      onError={setWriteError}
       readUnavailable={findingRead === 'withheld'}
       surveyId={surveyId}
     />
   ) : null;
-  if (actions.length === 0 && !editor) return null;
+  if (actions.length === 0 && !editor && !writeError) return null;
   // The Finding slot is shared by the authorized action and the withheld editor.
   const actionSlots = hasCreateFinding || !editor ? actions : [null, ...actions];
 
@@ -282,8 +298,11 @@ function NextActions({
                 <Button
                   className="w-full justify-start text-left"
                   data-action-id={action.id}
-                  disabled={unavailable}
-                  onClick={() => setEditorKey((key) => key + 1)}
+                  disabled={unavailable || writePending}
+                  onClick={() => {
+                    setWriteError(null);
+                    setEditorKey((key) => key + 1);
+                  }}
                   type="button"
                   variant={unavailable ? 'secondary' : 'primary'}
                 >
@@ -341,7 +360,7 @@ function NextActions({
             </div>
           );
         })}
-
+        {!editor && writeError && <FindingWriteError message={writeError} />}
       </div>
     </aside>
   );
@@ -352,6 +371,8 @@ export function SurveyResultsSummary({
   results,
   followUpRead,
   findingRead = 'confirmed',
+  holdPresentation,
+  writePending = false,
 }: SurveyResultsSummaryProps) {
   return (
     <main
@@ -362,7 +383,13 @@ export function SurveyResultsSummary({
         {results && <SummaryHeader followUpRead={followUpRead} results={results} survey={survey} />}
         <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
           {results && <ResultQuestions results={results} survey={survey} />}
-          <NextActions findingRead={findingRead} results={results} surveyId={survey.id} />
+          <NextActions
+            findingRead={findingRead}
+            holdPresentation={holdPresentation}
+            results={results}
+            surveyId={survey.id}
+            writePending={writePending}
+          />
         </div>
       </div>
     </main>
