@@ -7,7 +7,7 @@ import {
   surveyRespondentFormDtoSchema,
   surveyResponseSubmissionSchema,
 } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, focusManager, onlineManager } from '@tanstack/react-query';
 import {
   Outlet,
   RouterProvider,
@@ -986,6 +986,75 @@ describe('platform bridge screens (embedded)', () => {
       </HostSeamProvider>
     );
   }
+
+  it('hides management before approval and during paused, in-flight, and failed scope refreshes', async () => {
+    const scopeKey = ['permission-scope', 'survey.manage'];
+    const scope = { scope: { kind: 'scoped', managed_system_ids: [surveyId] } };
+    const empty = { items: [], page: { has_more: false } };
+    const failure = () => jsonResponse({ message: 'Scope unavailable' }, 503);
+    let resolveInitial!: (response: Response) => void;
+    let resolveRefresh!: (response: Response) => void;
+    const initial = new Promise<Response>(resolve => { resolveInitial = resolve; });
+    const refresh = new Promise<Response>(resolve => { resolveRefresh = resolve; });
+    const readScope = vi.fn(async () => jsonResponse(scope))
+      .mockReturnValueOnce(initial)
+      .mockReturnValueOnce(refresh);
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/me/permissions/scope' && url.searchParams.get('capability') === 'survey.manage') return readScope();
+      return Promise.resolve(jsonResponse(empty));
+    }));
+
+    const target = document.createElement('div');
+    document.body.append(target);
+    const wasOnline = onlineManager.isOnline();
+    const action = () => screen.queryByRole('link', { name: '설문 관리' });
+    const expectHidden = () => waitFor(() => { expect(action()).not.toBeInTheDocument(); }, { timeout: 1_000 });
+    onlineManager.setOnline(true);
+    const { client, unmount } = renderWithQuery(
+      <HostSeamProvider value={{
+        canLink: () => true,
+        Link: HostLinkProbe,
+        notifyError: () => undefined,
+        notifySuccess: () => undefined,
+        usePrimaryActionTarget: () => target,
+      }}>
+        <SurveyParticipationScreen variant="embedded" />
+      </HostSeamProvider>,
+    );
+    const refetchScope = () => client.refetchQueries({ queryKey: scopeKey, exact: true });
+    try {
+      expect(await screen.findByText('응답할 설문이 없습니다.')).toBeVisible();
+      expect(client.getQueryState(scopeKey)?.status).toBe('pending');
+      expect(action()).not.toBeInTheDocument();
+      await act(async () => resolveInitial(jsonResponse(scope)));
+      expect(await within(target).findByRole('link', { name: '설문 관리' })).toBeVisible();
+
+      await act(async () => {
+        onlineManager.setOnline(false);
+        await refetchScope();
+      });
+      expect(client.getQueryState(scopeKey)).toMatchObject({ data: scope, fetchStatus: 'paused' });
+      await expect.soft(expectHidden(), 'paused refresh').resolves.toBeUndefined();
+
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(client.getQueryState(scopeKey)?.fetchStatus).toBe('fetching'));
+      await expect.soft(expectHidden(), 'in-flight refresh').resolves.toBeUndefined();
+
+      await act(async () => resolveRefresh(failure()));
+      await waitFor(() => expect(client.getQueryState(scopeKey)).toMatchObject({ data: scope, fetchStatus: 'idle', status: 'error' }));
+      await expect.soft(expectHidden(), 'failed refresh with cached approval').resolves.toBeUndefined();
+
+      await act(refetchScope);
+      expect(await within(target).findByRole('link', { name: '설문 관리' })).toBeVisible();
+    } finally {
+      unmount();
+      resolveInitial(failure());
+      resolveRefresh(failure());
+      target.remove();
+      onlineManager.setOnline(wasOnline);
+    }
+  });
 
   it('lists 설문 without a main landmark or page heading and links through the host', async () => {
     installFetch({ history: completedHistory });

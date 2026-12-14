@@ -149,6 +149,12 @@ const mineCalls = () =>
 const submitButton = () => screen.getByRole('button', { name: '요청 보내기' });
 const reasonBox = () => screen.getByRole('textbox', { name: /사유/ });
 
+async function mountHistory() {
+  const view = mount();
+  await view.user.click(screen.getByRole('tab', { name: '내 권한 요청' }));
+  return view;
+}
+
 const originalFetch = globalThis.fetch;
 beforeEach(() => {
   declaredItems = [];
@@ -436,6 +442,39 @@ describe('새 권한 요청', () => {
 });
 
 describe('내 권한 요청', () => {
+  it('opens on the request tab and uses the selected tab to label the visible panel', async () => {
+    listRows = [row(ID_PENDING, 'pending')];
+    const { user } = mount();
+    const tabs = within(screen.getByRole('tablist', { name: '권한 요청' }));
+    const request = tabs.getByRole('tab', { name: '새 권한 요청', selected: true });
+    expect(screen.getByRole('tabpanel', { name: '새 권한 요청' }).id).toBe(request.getAttribute('aria-controls'));
+    expect(screen.queryByRole('heading', { name: '새 권한 요청' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^요청 철회/ })).not.toBeInTheDocument();
+
+    request.focus();
+    await user.keyboard('{ArrowRight}');
+    const history = tabs.getByRole('tab', { name: '내 권한 요청', selected: true });
+    expect(history).toHaveFocus();
+    const panel = screen.getByRole('tabpanel', { name: '내 권한 요청' });
+    expect(panel.id).toBe(history.getAttribute('aria-controls'));
+    expect(await within(panel).findByRole('button', { name: /^요청 철회/ })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: '내 권한 요청' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '요청 보내기' })).not.toBeInTheDocument();
+  });
+
+  it('preserves the selected capability, system, and unsent reason across a tab switch', async () => {
+    const { user } = mount();
+    await choose(user, '기능', 'VOC 조회');
+    await choose(user, '시스템', 'Alpha');
+    await user.type(reasonBox(), 'Unsaved request');
+    await user.click(screen.getByRole('tab', { name: '내 권한 요청' }));
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    expect(reasonBox()).toHaveValue('Unsaved request');
+    expect(screen.getByRole('checkbox', { name: 'VOC 조회' })).toBeChecked();
+    expect(screen.getByRole('combobox', { name: '시스템' })).toHaveTextContent('Alpha');
+    expect(posts()).toHaveLength(0);
+  });
+
   it('F4 labels each row and offers 요청 철회 on open rows only', async () => {
     listRows = [
       row(ID_PENDING, 'pending'),
@@ -448,7 +487,7 @@ describe('내 권한 요청', () => {
         requested_managed_system_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
       }),
     ];
-    mount();
+    await mountHistory();
     const items = await screen.findAllByRole('listitem');
     expect(items).toHaveLength(4);
     const [pending, approved, cancelled, moreInfo] = items as [
@@ -475,7 +514,7 @@ describe('내 권한 요청', () => {
 
   it('F4 withdraws after an inline confirm with the row revision, then refetches', async () => {
     listRows = [row(ID_PENDING, 'pending')];
-    const { seam, user } = mount();
+    const { seam, user } = await mountHistory();
     await user.click(await screen.findByRole('button', { name: /^요청 철회/ }));
     expect(screen.getByText('요청을 철회할까요?')).toBeInTheDocument();
     expect(calls.filter((c) => c.url.endsWith('/cancel'))).toHaveLength(0);
@@ -492,7 +531,7 @@ describe('내 권한 요청', () => {
 
   it('F4 keeps the row when the confirm is dismissed', async () => {
     listRows = [row(ID_PENDING, 'pending')];
-    const { user } = mount();
+    const { user } = await mountHistory();
     await user.click(await screen.findByRole('button', { name: /^요청 철회/ }));
     await user.click(screen.getByRole('button', { name: '취소' }));
     expect(screen.getByRole('button', { name: /^요청 철회/ })).toBeInTheDocument();
@@ -502,7 +541,7 @@ describe('내 권한 요청', () => {
   it('F4 a stale revision tells the user and refetches', async () => {
     listRows = [row(ID_PENDING, 'pending')];
     cancelResponse = () => json({ code: 'conflict.stale_write', message: 'x' }, 409);
-    const { seam, user } = mount();
+    const { seam, user } = await mountHistory();
     await user.click(await screen.findByRole('button', { name: /^요청 철회/ }));
     const before = mineCalls().length;
     await user.click(screen.getByRole('button', { name: '철회' }));
@@ -514,7 +553,7 @@ describe('내 권한 요청', () => {
   });
 
   it('F4 shows the empty state', async () => {
-    mount();
+    await mountHistory();
     expect(await screen.findByText('보낸 권한 요청이 없습니다.')).toBeInTheDocument();
   });
 
@@ -525,7 +564,7 @@ describe('내 권한 요청', () => {
         ? json({ code: 'internal.unexpected', message: 'x' }, 500)
         : base(input, init),
     ) as typeof fetch;
-    mount();
+    await mountHistory();
     expect(await screen.findByText('요청을 불러오지 못했습니다.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '다시 확인' })).toBeInTheDocument();
   });
@@ -555,7 +594,7 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
     'X1 opening the confirm focuses 취소; $how closes it and focuses 요청 철회',
     async ({ act }) => {
       listRows = [row(ID_PENDING, 'pending')];
-      const { user } = mount();
+      const { user } = await mountHistory();
       await user.click(await screen.findByRole('button', { name: /^요청 철회/ }));
       expect(focused()).toBe(screen.getByRole('button', { name: '취소' }));
       await act(user);
@@ -566,7 +605,7 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
 
   it('X2 a successful withdraw focuses the row', async () => {
     listRows = [row(ID_PENDING, 'pending')];
-    const { seam, user } = mount();
+    const { seam, user } = await mountHistory();
     const item = await screen.findByRole('listitem');
     await user.click(withdrawButton());
     listRows = [row(ID_PENDING, 'cancelled')];
@@ -575,20 +614,20 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
     await waitFor(() => expect(focused()).toBe(item));
   });
 
-  it('X2 a successful withdraw focuses the heading when the refetched list lacks the row', async () => {
+  it('X2 a successful withdraw focuses the named history panel when the refetched list lacks the row', async () => {
     listRows = [row(ID_PENDING, 'pending')];
-    const { user } = mount();
+    const { user } = await mountHistory();
     await user.click(await screen.findByRole('button', { name: /^요청 철회/ }));
     listRows = [];
     await user.click(screen.getByRole('button', { name: '철회' }));
-    const heading = await screen.findByRole('heading', { name: '내 권한 요청' });
-    await waitFor(() => expect(focused()).toBe(heading));
+    const panel = await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await waitFor(() => expect(focused()).toBe(panel));
   });
 
   it('X2 a 409 focuses 요청 철회 again', async () => {
     listRows = [row(ID_PENDING, 'pending')];
     cancelResponse = () => json({ code: 'conflict.stale_write', message: 'x' }, 409);
-    const { seam, user } = mount();
+    const { seam, user } = await mountHistory();
     await user.click(await screen.findByRole('button', { name: /^요청 철회/ }));
     await user.click(screen.getByRole('button', { name: '철회' }));
     await waitFor(() => expect(seam.notifyError).toHaveBeenCalled());
@@ -659,7 +698,7 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
 
   it('X5 a needs_more_info row shows the admin question; a pending row requests no detail', async () => {
     listRows = [row(ID_PENDING, 'pending'), row(ID_MORE_INFO, 'needs_more_info')];
-    mount();
+    await mountHistory();
     expect(await screen.findByText('관리자 질문: 어떤 설문인지 알려 주세요')).toBeInTheDocument();
     const detailUrls = calls
       .filter((c) => /\/permission-requests\/[^/?]+$/.test(c.url) && c.method === 'GET')
@@ -675,7 +714,7 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
         requested_managed_system_id: null,
       }),
     ];
-    mount();
+    await mountHistory();
     const buttons = await screen.findAllByRole('button', { name: /^요청 철회/ });
     expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
       '요청 철회: VOC 조회 · Alpha',
@@ -746,7 +785,7 @@ describe('기능 요청 요약', () => {
     const { user } = mount();
     const choice = await screen.findByRole('checkbox', { name: 'VOC 조회' });
     await user.click(choice);
-    const summary = screen.getByRole('region', { name: '새 권한 요청' })
+    const summary = screen.getByRole('tabpanel', { name: '새 권한 요청' })
       .querySelector<HTMLElement>('[data-form-layout-summary]');
     if (!summary) throw new Error('Missing capability summary');
     const remove = within(summary).getByRole('button', { name: 'VOC 조회 선택 해제' });
@@ -763,7 +802,7 @@ describe('기능 요청 요약', () => {
     await choose(user, '기능', 'VOC 조회');
     await choose(user, '시스템', 'Alpha');
     await user.type(reasonBox(), '  VOC 조회가 필요합니다  ');
-    const summary = screen.getByRole('region', { name: '새 권한 요청' })
+    const summary = screen.getByRole('tabpanel', { name: '새 권한 요청' })
       .querySelector<HTMLElement>('[data-form-layout-summary]');
     if (!summary) throw new Error('Missing capability summary');
     await user.click(within(summary).getByRole('button', { name: '요청 보내기' }));

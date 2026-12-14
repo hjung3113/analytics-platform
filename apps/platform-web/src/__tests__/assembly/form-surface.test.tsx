@@ -1,5 +1,6 @@
 import { StrictMode, Suspense } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { KernelFormSurfaceHost } from '@ap/components';
 import { featureQueryClient, setFeatureApi } from '@ap/feature-bridge';
@@ -35,14 +36,18 @@ const systems = ([[ID_A, 'Alpha'], [ID_B, 'Beta']] as const).map(([id, name]) =>
   archived_by_actor_id: null, created_at: '2026-11-17T00:00:00Z', updated_at: '2026-11-17T00:00:00Z',
 }));
 
-async function chooseSystem(name: string) {
+async function openPicker(name: string) {
   const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   onTestFinished(() => {
     if (scroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scroll);
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   });
-  fireEvent.click(await screen.findByRole('combobox', { name: '시스템' }));
+  fireEvent.click(await screen.findByRole('combobox', { name }));
+}
+
+async function chooseSystem(name: string) {
+  await openPicker('시스템');
   fireEvent.click(await screen.findByRole('option', { name }));
 }
 
@@ -98,7 +103,7 @@ describe('Permission request exit and draft lifecycle', () => {
     stubFetch(async () => json({}));
     window.history.replaceState(null, '', '/permission-requests');
     render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => fixed })} registry={registry} equipmentAxes={EQUIPMENT_AXES}><TestRoutes /></PlatformProvider></I18nProvider>);
-    await screen.findByRole('heading', { name: '새 권한 요청' }, { timeout: 60_000 });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' }, { timeout: 60_000 });
     cleanup();
     setFeatureApi(null);
     vi.unstubAllGlobals();
@@ -115,18 +120,23 @@ describe('Permission request exit and draft lifecycle', () => {
     return <button onClick={() => navigate('/notifications')}>Go elsewhere</button>;
   }
   function mountRequest(query: string, options: {
-    post?: (body: unknown) => Response;
+    post?: (body: unknown) => Response | Promise<Response>;
     systems?: typeof systems;
     linkedGroup?: () => Promise<void>;
     check?: () => Promise<void>;
     declared?: () => Promise<Response>;
     alreadyHeld?: () => boolean;
+    editableGroup?: boolean;
+    writeGroup?: (method: string, body: unknown) => Response | Promise<Response>;
   } = {}) {
     setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
     const fixed = testSession(['platform:view'], { user: { id: 'developer' } });
     const session = { adapter: testAdapter({ session: () => fixed }) };
     stubFetch(async (url, method, init) => {
       const { pathname } = new URL(url, window.location.origin);
+      if (options.writeGroup && method !== 'GET' && pathname.startsWith('/api/features/permission-groups')) {
+        return options.writeGroup(method, typeof init?.body === 'string' ? JSON.parse(init.body) : undefined);
+      }
       if (method === 'POST') return options.post?.(typeof init?.body === 'string' ? JSON.parse(init.body) : undefined) ?? json({}, 400);
       switch (pathname) {
         case '/api/features/me':
@@ -136,7 +146,9 @@ describe('Permission request exit and draft lifecycle', () => {
         case '/api/features/me/permissions/declared-capabilities':
           return options.declared?.() ?? json({ items: [] });
         case '/api/features/permission-groups':
-          return json({ items: [group] });
+          return json({ items: [options.editableGroup ? { ...group, can_edit: true } : group] });
+        case '/api/features/actors':
+          return json({ actors: [{ id: ID_A, display_name: 'Recipient', actor_type: 'human', role_level: 'user', email: '' }] });
         case `/api/features/permission-groups/${ID_A}`:
           await options.linkedGroup?.();
           return json(group);
@@ -173,6 +185,384 @@ describe('Permission request exit and draft lifecycle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }));
     expect(window.location.pathname).toBe(state === 'untouched' ? '/notifications' : '/permission-requests');
     expect(screen.queryByRole('alertdialog', { name: 'Discard draft?' }) !== null).toBe(state === 'edited');
+  });
+
+  it('keeps a dirty request across addressed tabs and still guards leaving the menu', async () => {
+    const user = userEvent.setup();
+    mountRequest('capability=voc.read');
+    await screen.findByRole('checkbox', { name: 'VOC 조회' });
+    fireEvent.change(reason(), { target: { value: 'Keep my draft' } });
+    await user.click(screen.getByRole('tab', { name: '내 권한 요청' }));
+    expect(new URLSearchParams(window.location.search).get('tab')).toBe('history');
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    await act(async () => { window.history.back(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect((reason() as HTMLTextAreaElement).value).toBe('Keep my draft');
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }));
+    expect(screen.getByRole('alertdialog', { name: 'Discard draft?' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/permission-requests');
+  });
+
+  it('closes the request discard confirmation on Back while keeping the draft guarded', async () => {
+    const user = userEvent.setup();
+    mountRequest('tab=history');
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    const draft = 'Keep this reason';
+    await user.type(reason(), draft);
+    await user.keyboard('{Escape}');
+    const localConfirmation = await screen.findByRole('alertdialog');
+
+    await act(async () => { window.history.back(); });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('tab')).toBe('history'));
+    expect(localConfirmation.isConnected).toBe(false);
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect((reason() as HTMLTextAreaElement).value).toBe(draft);
+    expect(screen.queryByRole('alertdialog', { hidden: true })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }));
+    expect(screen.getByRole('alertdialog', { name: 'Discard draft?' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/permission-requests');
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect((reason() as HTMLTextAreaElement).value).toBe(draft);
+
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }));
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(window.location.pathname).toBe('/notifications');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('dismisses the request target picker on Back without reopening it on Forward', async () => {
+    const user = userEvent.setup();
+    mountRequest('tab=history');
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    await openPicker('요청 대상');
+    const picker = await screen.findByRole('listbox');
+
+    await act(async () => { window.history.back(); });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('tab')).toBe('history'));
+    expect(picker.isConnected).toBe(false);
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect(screen.queryByRole('listbox', { hidden: true })).toBeNull();
+  });
+
+  const createGroup = '내 권한 그룹 생성';
+
+  it.each(['discard', 'select'])('focuses History after Back closes the request %s', async overlay => {
+    const user = userEvent.setup();
+    mountRequest('tab=history');
+    await user.click(await screen.findByRole('tab', { name: '새 권한 요청' }));
+    const draft = 'Keep this reason when going back';
+    await user.type(reason(), draft);
+    if (overlay === 'discard') await user.keyboard('{Escape}');
+    else await openPicker('요청 대상');
+    const popup = await screen.findByRole(overlay === 'discard' ? 'alertdialog' : 'listbox');
+    await waitFor(() => expect(popup.contains(document.activeElement)).toBe(true));
+
+    await act(async () => { window.history.back(); });
+    const history = await screen.findByRole('tab', { name: '내 권한 요청', selected: true });
+    expect(popup.isConnected).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(history));
+
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect((reason() as HTMLTextAreaElement).value).toBe(draft);
+  });
+
+  it('hands off focused fields in both tab directions', async () => {
+    const user = userEvent.setup();
+    mountRequest('tab=history');
+    const request = await screen.findByRole('tab', { name: '새 권한 요청' });
+    await user.click(request);
+    expect(document.activeElement).toBe(request);
+    act(() => { reason().focus(); });
+
+    await act(async () => { window.history.back(); });
+    const historyPanel = await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    const history = screen.getByRole('tab', { name: '내 권한 요청', selected: true });
+    await waitFor(() => expect(document.activeElement).toBe(history));
+    act(() => { historyPanel.focus(); });
+
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    await waitFor(() => expect(document.activeElement).toBe(request));
+  });
+
+  it('keeps focus on a shell control during tab traversal', async () => {
+    const user = userEvent.setup();
+    mountRequest('tab=history');
+    await user.click(await screen.findByRole('tab', { name: '새 권한 요청' }));
+    const shellControl = screen.getByRole('button', { name: 'Go elsewhere' });
+    act(() => { shellControl.focus(); });
+
+    await act(async () => { window.history.back(); });
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect(document.activeElement).toBe(shellControl);
+
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect(document.activeElement).toBe(shellControl);
+  });
+
+  it('keeps ordinary tab clicks focused on the clicked tab', async () => {
+    const user = userEvent.setup();
+    mountRequest('');
+    await screen.findByRole('radio', { name: /Workspace readers/ });
+    const history = screen.getByRole('tab', { name: '내 권한 요청' });
+    const request = screen.getByRole('tab', { name: '새 권한 요청' });
+    await user.click(history);
+    expect(document.activeElement).toBe(history);
+    await user.click(request);
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect(document.activeElement).toBe(request);
+  });
+
+  async function openGroupFromHistory(options: Parameters<typeof mountRequest>[1]) {
+    const user = userEvent.setup();
+    mountRequest('tab=history', options);
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    await user.click(screen.getByRole('button', { name: createGroup }));
+    return screen.findByRole('dialog', { name: createGroup });
+  }
+
+  async function expectHistoryWithoutGroupDialog(dialog: HTMLElement) {
+    await act(async () => { window.history.back(); });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('tab')).toBe('history'));
+    expect(dialog.isConnected).toBe(false);
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+  }
+
+  const groupActions = [
+    { openerName: createGroup, method: 'POST' },
+    { openerName: '«Workspace readers» 고치기', method: 'PATCH' },
+    { openerName: '«Workspace readers» 공유', method: 'PUT' },
+  ];
+
+  async function openCatalogDialog(openerName: string, options: Parameters<typeof mountRequest>[1] = {}) {
+    const user = userEvent.setup();
+    mountRequest('tab=history', { ...options, editableGroup: true });
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    const requestReason = reason();
+    fireEvent.change(requestReason, { target: { value: 'Request draft' } });
+    const opener = await screen.findByRole('button', { name: openerName });
+    await user.click(opener);
+    return { user, opener, requestReason, dialog: await screen.findByRole('dialog') };
+  }
+
+  async function restorePendingGroupDialog(dialog: HTMLElement) {
+    await expectHistoryWithoutGroupDialog(dialog);
+    await waitFor(() => expect(screen.getByRole('tab', { name: '내 권한 요청' })).toHaveFocus());
+    await act(async () => { window.history.forward(); });
+    const restored = await screen.findByRole('dialog');
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    return restored;
+  }
+
+  async function saveGroupDialog(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, method: string) {
+    const fields = within(dialog);
+    if (method === 'POST') {
+      fireEvent.change(fields.getByRole('textbox', { name: '이름' }), { target: { value: 'New group' } });
+      await user.click(fields.getByRole('checkbox', { name: '전체 읽기' }));
+    }
+    await user.click(fields.getByRole('button', { name: '저장' }));
+  }
+
+  it('keeps focus inside a restored Share while search is disabled and retains the rejected draft', async () => {
+    const save = deferred();
+    const writeGroup = vi.fn(async () => {
+      await save.promise;
+      return json({ code: 'internal.unexpected', message: 'Group save failed' }, 503);
+    });
+    const { user, dialog, requestReason } = await openCatalogDialog('«Workspace readers» 공유', { writeGroup });
+    const search = within(dialog).getByRole('searchbox', { name: '사람 이름으로 추가' });
+    expect(search).toHaveFocus();
+    await user.type(search, 'Recipient');
+    await user.click(await within(dialog).findByRole('button', { name: 'Recipient 추가' }));
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    try {
+      await waitFor(() => expect(writeGroup).toHaveBeenCalledExactlyOnceWith('PUT', { actor_ids: [ID_A] }));
+      const restored = await restorePendingGroupDialog(dialog);
+      expect(within(restored).getByRole('searchbox')).toBeDisabled();
+      expect(restored.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).toBeEnabled();
+    } finally {
+      await act(async () => { save.resolve(); });
+      await waitFor(() => expect(featureQueryClient.isMutating()).toBe(0));
+    }
+    const rejected = within(screen.getByRole('dialog'));
+    expect(await rejected.findByRole('alert')).toHaveTextContent('일시적 오류가 발생했습니다.');
+    expect(rejected.getByRole('button', { name: 'Recipient 공유 해제' })).toBeEnabled();
+    expect(requestReason).toHaveValue('Request draft');
+    expect(writeGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(groupActions)('keeps the request address after a restored $method succeeds', async ({ openerName, method }) => {
+    const save = deferred();
+    const writeGroup = vi.fn(async () => {
+      await save.promise;
+      return json({ ...group, can_edit: true });
+    });
+    const { user, dialog } = await openCatalogDialog(openerName, { writeGroup });
+    await saveGroupDialog(user, dialog, method);
+
+    let address: string;
+    let historyLength: number;
+    try {
+      await waitFor(() => expect(writeGroup).toHaveBeenCalledTimes(1));
+      const restored = await restorePendingGroupDialog(dialog);
+      // Put focus inside Share even on the C3.1 baseline to isolate close autofocus.
+      if (method === 'PUT') await user.click(within(restored).getByRole('textbox', { name: '링크' }));
+      address = window.location.href;
+      historyLength = window.history.length;
+    } finally {
+      await act(async () => { save.resolve(); });
+      await waitFor(() => expect(featureQueryClient.isMutating()).toBe(0));
+    }
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect(window.location.href).toBe(address);
+    expect(window.history.length).toBe(historyLength);
+    const panel = screen.getByRole('tabpanel', { name: '새 권한 요청' });
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(reason()).toHaveValue('Request draft');
+    expect(writeGroup).toHaveBeenCalledExactlyOnceWith(method, expect.any(Object));
+  });
+
+  it.each(groupActions)('returns focus to the $method opener on ordinary cancel', async ({ openerName }) => {
+    const writeGroup = vi.fn(() => json({}, 400));
+    const { user, opener, dialog } = await openCatalogDialog(openerName, { writeGroup });
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(writeGroup).not.toHaveBeenCalled();
+  });
+
+  it.each(groupActions)('returns focus to the $method opener on ordinary save', async ({ openerName, method }) => {
+    const writeGroup = vi.fn(() => json({ ...group, can_edit: true }));
+    const { user, opener, dialog } = await openCatalogDialog(openerName, { writeGroup });
+    await saveGroupDialog(user, dialog, method);
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(writeGroup).toHaveBeenCalledExactlyOnceWith(method, expect.any(Object));
+  });
+
+  it('keeps autofocus inside the restored personal group dialog while pending and after failure', async () => {
+    const save = deferred();
+    const post = vi.fn(async () => {
+      await save.promise;
+      return json({ code: 'conflict.permission_group_name_taken', message: 'Group save failed' }, 409);
+    });
+    const dialog = await openGroupFromHistory({ post });
+    const editor = within(dialog);
+    fireEvent.change(editor.getByRole('textbox', { name: '이름' }), { target: { value: 'Group being saved' } });
+    fireEvent.click(editor.getByRole('checkbox', { name: '전체 읽기' }));
+    fireEvent.click(editor.getByRole('button', { name: '저장' }));
+
+    async function restoreDialog() {
+      const focusTab = vi.spyOn(screen.getByRole('tab', { name: '새 권한 요청' }), 'focus');
+      onTestFinished(() => { focusTab.mockRestore(); });
+      await act(async () => { window.history.forward(); });
+      const restored = await screen.findByRole('dialog', { name: createGroup });
+      await act(async () => { await new Promise(requestAnimationFrame); });
+      expect(restored.contains(document.activeElement)).toBe(true);
+      expect(focusTab).not.toHaveBeenCalled();
+      focusTab.mockRestore();
+      return restored;
+    }
+
+    try {
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+      await expectHistoryWithoutGroupDialog(dialog);
+      await expectHistoryWithoutGroupDialog(await restoreDialog());
+    } finally {
+      await act(async () => { save.resolve(); });
+      await waitFor(() => expect(featureQueryClient.isMutating()).toBe(0));
+    }
+    expect(await within(await restoreDialog()).findByRole('alert')).toBeTruthy();
+  });
+
+  it('discards an unsaved personal group on Back and opens a fresh editor after Forward', async () => {
+    const post = vi.fn(() => json({}, 400));
+    const dialog = await openGroupFromHistory({ post });
+    const editor = within(dialog);
+    fireEvent.change(editor.getByRole('textbox', { name: '이름' }), { target: { value: 'Unsaved group' } });
+    fireEvent.change(editor.getByRole('textbox', { name: '설명' }), { target: { value: 'Unsaved description' } });
+    fireEvent.click(editor.getByRole('checkbox', { name: '전체 읽기' }));
+
+    await expectHistoryWithoutGroupDialog(dialog);
+    expect(screen.queryByRole('alertdialog', { hidden: true })).toBeNull();
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: createGroup }));
+    const fresh = within(await screen.findByRole('dialog', { name: createGroup }));
+    expect(fresh.getByRole<HTMLInputElement>('textbox', { name: '이름' }).value).toBe('');
+    expect(fresh.getByRole<HTMLTextAreaElement>('textbox', { name: '설명' }).value).toBe('');
+    expect(fresh.getByRole('checkbox', { name: '전체 읽기' }).getAttribute('aria-checked')).toBe('false');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: 409, code: 'conflict.permission_group_name_taken', alert: '이미 사용 중인 권한 그룹 이름입니다.' },
+    { status: 500, code: 'internal.unexpected', alert: '일시적 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.' },
+    { status: 201 },
+  ])('keeps one personal group save running off-tab and handles HTTP $status on Forward', async ({ status, code, alert }) => {
+    const save = deferred();
+    const draft = { name: 'Group being saved', description: 'Group description', capabilities: ['workspace.read'], kind: 'personal' };
+    const post = vi.fn(async () => {
+      await save.promise;
+      return json(code ? { code, message: 'Group save failed' } : { ...group, ...draft, id: ID_B, can_edit: true }, status);
+    });
+    const dialog = await openGroupFromHistory({ post });
+    const editor = within(dialog);
+    fireEvent.change(editor.getByRole('textbox', { name: '이름' }), { target: { value: draft.name } });
+    fireEvent.change(editor.getByRole('textbox', { name: '설명' }), { target: { value: draft.description } });
+    fireEvent.click(editor.getByRole('checkbox', { name: '전체 읽기' }));
+    fireEvent.click(editor.getByRole('button', { name: '저장' }));
+    try {
+      await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(draft));
+      expect(fetch).toHaveBeenCalledWith('/api/features/permission-groups', expect.objectContaining({ method: 'POST' }));
+      await expectHistoryWithoutGroupDialog(dialog);
+      expect(featureQueryClient.isMutating()).toBe(1);
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => { save.resolve(); });
+      await waitFor(() => expect(featureQueryClient.isMutating()).toBe(0));
+    }
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+
+    await act(async () => { window.history.forward(); });
+    if (alert) {
+      const returned = within(await screen.findByRole('dialog', { name: createGroup }));
+      const error = await returned.findByRole('alert');
+      expect(error.textContent).toBe(alert);
+      expect(returned.getByRole<HTMLInputElement>('textbox', { name: '이름' }).value).toBe(draft.name);
+      expect(returned.getByRole<HTMLTextAreaElement>('textbox', { name: '설명' }).value).toBe(draft.description);
+      expect(returned.getByRole('checkbox', { name: '전체 읽기' }).getAttribute('aria-checked')).toBe('true');
+    } else {
+      await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+      expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+    }
+    expect(post).toHaveBeenCalledExactlyOnceWith(draft);
   });
 
   it('keeps an untouched linked group clean when its server exclusions are refreshed', async () => {

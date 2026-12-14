@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { PermissionRequestsScreen } from '../PermissionRequestsScreen';
-import { SharePermissionGroupDialog } from '../../../admin/permissions/permission-group-parts';
+import { GroupEditorDialog, SharePermissionGroupDialog } from '../../../admin/permissions/permission-group-parts';
 import { configureApiClient } from '../../../../lib/api/client';
 import { PermissionGroupCatalog } from '../PermissionGroupCatalog';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
@@ -111,6 +111,26 @@ it('share dialog focuses the labelled name search, uses workspace actors and pre
   expect(screen.getByRole('textbox', { name: '링크' })).toHaveValue('https://platform.example/permission-requests?permissionGroup=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
 });
 
+it.each(['editor', 'share'])('returns focus to the standalone %s opener without autofocus callbacks', async dialog => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ actors: [], items: [] })));
+  function StandaloneDialog() {
+    const [open, setOpen] = useState(false);
+    const onClose = () => setOpen(false);
+    return <>
+      <button type="button" onClick={() => setOpen(true)}>Open group dialog</button>
+      {open && (dialog === 'editor'
+        ? <GroupEditorDialog kind="personal" onClose={onClose} />
+        : <SharePermissionGroupDialog group={group} link="https://platform.example" onClose={onClose} />)}
+    </>;
+  }
+  const user = userEvent.setup();
+  mount(<StandaloneDialog />);
+  const opener = screen.getByRole('button', { name: 'Open group dialog' });
+  await user.click(opener);
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '취소' }));
+  await waitFor(() => expect(opener).toHaveFocus());
+});
+
 it('reports a failed copy and enforces the sharing limit', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json({ actors: [{ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', display_name: '김하나', actor_type: 'human', role_level: 'user', email: '' }] })));
   const shared_with = Array.from({ length: 50 }, (_, index) => ({ actor_id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`, display_name: `동료 ${index}` }));
@@ -182,6 +202,7 @@ it('hydrates all open batch revisions when the 50-row history splits a batch and
     throw new Error(url);
   }));
   mount(<PermissionRequestsScreen />);
+  await userEvent.click(screen.getByRole('tab', { name: '내 권한 요청' }));
   fireEvent.change(await screen.findByLabelText('추가 정보'), { target: { value: '답변입니다' } });
   fireEvent.click(screen.getByRole('button', { name: '추가 정보 보내기' }));
   await waitFor(() => expect(posts).toHaveLength(1));
@@ -210,6 +231,7 @@ it('keeps requester batch members separate with per-row withdrawal and answers o
     throw new Error(url);
   }));
   mount(<PermissionRequestsScreen />);
+  await userEvent.click(screen.getByRole('tab', { name: '내 권한 요청' }));
   const answers = await screen.findAllByLabelText('추가 정보');
   expect(answers).toHaveLength(2);
   expect(screen.getAllByRole('button', { name: /요청 철회:/ })).toHaveLength(2);

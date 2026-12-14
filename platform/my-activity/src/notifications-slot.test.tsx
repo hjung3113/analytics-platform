@@ -93,7 +93,9 @@ describe('notifications slot', () => {
       const taskHref = new URL(task.getAttribute('href')!, window.location.origin);
       expect(taskHref.pathname).toBe('/tasks');
       expect(taskHref.searchParams.get('focus')).toBe(ID_A);
-      expect(new URL(permission.getAttribute('href')!, window.location.origin).pathname).toBe('/permission-requests');
+      const permissionHref = new URL(permission.getAttribute('href')!, window.location.origin);
+      expect(permissionHref.pathname).toBe('/permission-requests');
+      expect(permissionHref.searchParams.get('tab')).toBe('history');
     });
 
     it('keeps read and archive actions when the mapped VOC inbox is absent from the registry', async () => {

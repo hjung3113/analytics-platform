@@ -9,6 +9,7 @@ import { I18nProvider, PlatformLink, PlatformProvider, usePlatform, type AccessR
 import { memoryStorage } from '@ap/kernel/testing';
 import { FeatureBridge, featureQueryClient } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
+import { LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
 import { accessRequestSlot } from '@ap/feature-bridge/access-request-slot';
 import { RequestAccessButton } from '@ap/feature-screens/global-screens';
 import { meBridgeQueryOptions, permissionCheckQueryOptions, permissionRequestsMineAllKey } from '@ap/feature-screens/global-screens/core';
@@ -167,7 +168,56 @@ describe('accessRequest slot', () => {
       });
     });
 
-    it.each(['slot', 'card'])('opens plain request status from the pending Finding %s', async entry => {
+    it.each(['slot', 'card'])('opens History from the pending Finding %s', async entry => {
+      vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+      stubFindingReads(path => {
+        if (path === CHECK) return json({ state: 'pending_request', decision: { allow: false } });
+        if (path === MINE) return json({ requests: [mineRow('site-alpha')] });
+        return undefined;
+      });
+      function FindingAccess() {
+        const { route } = usePlatform();
+        if (route?.menu.id === 'permission-requests') return <TestRoutes />;
+        if (entry === 'slot') return <RequestFlow origin={FINDINGS} permission="features:access" />;
+        return <FeatureBridge>
+          <RequestAccessButton capability="finding.read" managedSystemId={ID_A} returnRouteIntent={FINDINGS} pending
+            layout="card" renderTrigger={(_open, panel) => panel?.requestAction} />
+        </FeatureBridge>;
+      }
+      window.history.replaceState(null, '', FINDINGS);
+      render(<I18nProvider><PlatformProvider adapter={switchableAdapter('developer').adapter} registry={findingAccessRegistry}>
+        <FindingAccess />
+      </PlatformProvider></I18nProvider>);
+      fireEvent.click(await screen.findByRole('link', { name: '내 권한 요청 보기' }));
+      const history = await screen.findByRole('tabpanel', { name: '내 권한 요청' }, LAZY_MOUNT_WAIT);
+      expect(await within(history).findByText('조회')).toBeTruthy();
+      expect(window.location.pathname).toBe('/permission-requests');
+      expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ v: '1', tab: 'history' });
+    });
+
+    it('restores a prefilled new request after navigating through History and the bare menu', async () => {
+      vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+      stubFindingReads(() => undefined);
+      function RequestMenu() {
+        const { linkTo } = usePlatform();
+        return <><PlatformLink via="sidebar" href={linkTo('permission-requests')}>권한 요청</PlatformLink><TestRoutes /></>;
+      }
+      window.history.replaceState(null, '', `/permission-requests?v=1&capability=finding.read&managedSystem=${ID_A}`);
+      render(<I18nProvider><PlatformProvider adapter={switchableAdapter('developer').adapter} registry={findingAccessRegistry}>
+        <RequestMenu />
+      </PlatformProvider></I18nProvider>);
+      const prefilled = await screen.findByRole('checkbox', { name: /^Finding 조회/ }, LAZY_MOUNT_WAIT);
+      expect(prefilled.getAttribute('aria-checked')).toBe('true');
+      await userEvent.setup().click(screen.getByRole('tab', { name: '내 권한 요청' }));
+      fireEvent.click(screen.getByRole('link', { name: '권한 요청' }));
+      expect(await screen.findByRole('tabpanel', { name: '새 권한 요청' })).toBeTruthy();
+      await act(async () => { window.history.back(); });
+      expect(await screen.findByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+      await act(async () => { window.history.back(); });
+      expect((await screen.findByRole('checkbox', { name: /^Finding 조회/ })).getAttribute('aria-checked')).toBe('true');
+    });
+
+    it.each(['slot', 'card'])('builds the pending Finding %s status address without prefill', async entry => {
       stubFindingReads(path => path === CHECK ? json({ state: 'pending_request', decision: { allow: false } }) : undefined);
       if (entry === 'slot') {
         mountMenuPermission(FINDINGS, 'features:access');
@@ -183,7 +233,7 @@ describe('accessRequest slot', () => {
       const link = await screen.findByRole('link', { name: entry === 'slot' ? '요청' : '내 권한 요청 보기' });
       const href = new URL(link.getAttribute('href')!, window.location.origin);
       expect(href.pathname).toBe('/permission-requests');
-      expect(Object.fromEntries(href.searchParams)).toEqual({ v: '1' });
+      expect(Object.fromEntries(href.searchParams)).toEqual({ v: '1', tab: 'history' });
     });
 
     it('a submit through the dialog flips Pending without remounting the place (mine-list invalidation)', async () => {
@@ -213,6 +263,7 @@ describe('accessRequest slot', () => {
       await user.click(within(dialog).getByRole('button', { name: '요청 제출' }));
 
       await waitFor(() => expect(screen.getByTestId('state').textContent).toContain('pending=true'));
+      expect(screen.getByTestId('state').textContent).toMatch(/href=\/permission-requests\?[^ ]*tab=history/);
       expect(screen.getByTestId('state')).toBe(place);
       const post = calls.find(call => call.method === 'POST');
       expect(post?.path).toBe(CREATE);
@@ -242,6 +293,7 @@ describe('accessRequest slot', () => {
       // The bridge host maps `/permission-requests` to the 권한 요청 menu, so the link exists (it is absent under the default no-link host).
       const link = within(notice).getByRole('link', { name: '요청 상태 보기' });
       expect(link.getAttribute('href')).toMatch(/^\/permission-requests/);
+      expect(new URL(link.getAttribute('href')!, window.location.origin).searchParams.get('tab')).toBe('history');
       expect(screen.getByTestId('permission-request-dialog')).toBe(dialog);
       await waitFor(() => expect(calls.filter(call => call.path === MINE).length).toBe(2));
     });

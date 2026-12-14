@@ -4,11 +4,11 @@ import type { PermissionRequestTarget, Text } from '@ap/contracts';
 import { useI18n, usePlatform, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
 import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
 import { isPendingFor } from './feature/access-request-match';
+import { permissionRequestsHistoryPage } from './feature/links';
 import { isReachable } from './feature/reachable';
 import { featureQueryClient, useFeatureSession } from './feature/session';
 
-/** Where the user reads their requests: 내 활동 › 권한 요청 (`/permission-requests`). */
-const STATUS_MENU_ID = 'permission-requests';
+const REQUESTER_MENU_ID = 'permission-requests';
 
 /**
  * Kernel permissions the requester page cannot ask for, each with the wall's own explanation (`AccessRequestState.note`) instead of a bare
@@ -88,7 +88,9 @@ function ScopePending({ target, children }: { target: Exclude<PermissionRequestT
     retry: false,
   }, featureQueryClient);
   const pending = enabled && !isError && data !== undefined ? isPendingFor(target, data.requests) : null;
-  const link = isReachable(registry, { menuId: STATUS_MENU_ID }) ? resolveLink(STATUS_MENU_ID) : null;
+  const link = isReachable(registry, { menuId: REQUESTER_MENU_ID })
+    ? resolveLink(REQUESTER_MENU_ID, { page: permissionRequestsHistoryPage })
+    : null;
   const read = requestRead({ enabled, hasData: data !== undefined, isError, fetchStatus });
   const statusHref = link?.allowed ? link.href : null;
   const retry = () => {
@@ -110,7 +112,7 @@ function MenuPending({ permission, children }: { permission: string; children: (
   const note = NOT_REQUESTABLE_NOTES[permission];
   if (note !== undefined) return <>{children({ pending: null, statusHref: null, requestHref: null, note: tx(note) })}</>;
   const link = permission !== 'features:access'
-    && isReachable(registry, { menuId: STATUS_MENU_ID }) ? resolveLink(STATUS_MENU_ID, { returnTo: true }) : null;
+    && isReachable(registry, { menuId: REQUESTER_MENU_ID }) ? resolveLink(REQUESTER_MENU_ID, { returnTo: true }) : null;
   const href = link?.allowed ? link.href : null;
   return <>{children({ pending: null, statusHref: href, requestHref: href })}</>;
 }
@@ -189,8 +191,8 @@ function CapabilityPending({ capability, copy, children }: {
     retryRead(permissionRead, checkOptions.queryKey, check.refetch);
     retryRead(historyRead, permissionRequestsMineAllKey, mine.refetch);
   };
-  const reachable = isReachable(registry, { menuId: STATUS_MENU_ID });
-  const link = reachable ? resolveLink(STATUS_MENU_ID) : null;
+  const reachable = isReachable(registry, { menuId: REQUESTER_MENU_ID });
+  const link = reachable ? resolveLink(REQUESTER_MENU_ID, { page: permissionRequestsHistoryPage }) : null;
   const statusHref = link?.allowed ? link.href : null;
   // The menu's own capability, on the route's System when the capability takes one (#3764): unknown System → no link.
   const grantSystem = takesSystem ? selected?.id ?? null : null;
@@ -205,7 +207,7 @@ function CapabilityPending({ capability, copy, children }: {
   const progress = requestable && mine.isSuccess ? permissionRequestProgress(
     mine.data.requests, capability, selected?.id, { pending: false },
   ) : 'none';
-  const requestLink = requestable && mine.isSuccess && reachable ? resolveLink(STATUS_MENU_ID, {
+  const requestLink = requestable && mine.isSuccess && reachable ? resolveLink(REQUESTER_MENU_ID, {
     page: { capability, managedSystem: selected?.id ?? null },
     returnTo: true,
   }) : null;

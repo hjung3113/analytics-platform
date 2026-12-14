@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
+import { LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
 import { ID_A, ID_B, json, mountAt, stubFetch, switchableAdapter } from '../feature/test-support';
 
 beforeEach(() => {
@@ -45,7 +46,7 @@ describe('Permission request prefills', () => {
   const systemPicker = () => screen.findByRole('combobox', { name: '시스템' });
 
   function openForm(
-    params: { capability?: string; managedSystem?: string; returnTo?: string },
+    params: { capability?: string; managedSystem?: string; returnTo?: string; tab?: string },
     options: { post?: () => Response; declared?: Promise<Response> } = {},
   ) {
     setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
@@ -68,8 +69,49 @@ describe('Permission request prefills', () => {
       }
     });
     const query = new URLSearchParams(params);
-    mountAt(switchableAdapter('developer').adapter, query.size ? `/permission-requests?${query}` : '/permission-requests');
+    const adapter = switchableAdapter('developer').adapter;
+    const view = mountAt(adapter, query.size ? `/permission-requests?${query}` : '/permission-requests');
+    return { adapter, view };
   }
+
+  it.each([{}, { tab: 'unknown' }])('opens the new request panel for %j', async params => {
+    openForm(params);
+    expect(await screen.findByRole('tabpanel', { name: '새 권한 요청' }, LAZY_MOUNT_WAIT)).toBeTruthy();
+  });
+
+  it('keeps the edited request draft after visiting History', async () => {
+    const user = userEvent.setup();
+    openForm({ capability: 'finding.read' });
+    await finding();
+    fireEvent.change(screen.getByRole('textbox', { name: /사유/ }), { target: { value: 'Draft reason' } });
+    await user.click(screen.getByRole('tab', { name: '내 권한 요청' }));
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    expect((screen.getByRole('textbox', { name: /사유/ }) as HTMLTextAreaElement).value).toBe('Draft reason');
+  });
+
+  it('restores the addressed panel across Back, Forward and reload', async () => {
+    const user = userEvent.setup();
+    const { adapter, view } = openForm({ capability: 'finding.read', managedSystem: ID_B, returnTo: origin });
+    await finding();
+    await user.click(screen.getByRole('tab', { name: '내 권한 요청' }));
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toMatchObject({
+      tab: 'history', capability: 'finding.read', managedSystem: ID_B, returnTo: origin,
+    });
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    expect(new URLSearchParams(window.location.search).has('tab')).toBe(false);
+    await act(async () => { window.history.back(); });
+    expect(await screen.findByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+    await act(async () => { window.history.back(); });
+    expect(await screen.findByRole('tabpanel', { name: '새 권한 요청' })).toBeTruthy();
+    expect((await finding()).getAttribute('aria-checked')).toBe('true');
+    await act(async () => { window.history.forward(); });
+    expect(await screen.findByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+    const address = window.location.pathname + window.location.search;
+    view.unmount();
+    mountAt(adapter, address);
+    expect(await screen.findByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+  });
 
   async function submit(path = '/api/features/permission-requests') {
     fireEvent.change(screen.getByRole('textbox', { name: /사유/ }), { target: { value: 'Need access' } });

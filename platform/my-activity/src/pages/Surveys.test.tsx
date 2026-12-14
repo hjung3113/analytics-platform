@@ -1,10 +1,13 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { featureQueryClient } from '@ap/feature-bridge';
-import { ID_A, ID_B, json, mountAt, stubFetch, switchableAdapter, type Call } from '../feature/test-support';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { contextCapabilities, groupId, NO_FEATURES, spaceId } from '@ap/contracts';
+import { lazy } from 'react';
+import { ID_A, ID_B, json, mountAt, registry, stubFetch, switchableAdapter, TestRoutes, type Call } from '../feature/test-support';
 
 const origin = () => window.location.origin;
 const RESPOND = `/survey/${ID_A}/respond`;
@@ -171,5 +174,74 @@ describe('Surveys through the feature bridge', () => {
     const back = screen.getByRole('link', { name: '설문 참여로 돌아가기' });
     expect(new URL(back.getAttribute('href')!, origin()).pathname).toBe('/survey');
     expect(screen.queryByTestId('survey-respondent-form')).toBeNull();
+  });
+});
+
+describe('Survey management header action', () => {
+  const managePath = '/flow/survey-management';
+  const scopePath = '/api/features/me/permissions/scope?capability=survey.manage';
+  const scopeKey = ['permission-scope', 'survey.manage'];
+  const scoped = { scope: { kind: 'scoped', managed_system_ids: [ID_A] } };
+  const action = () => screen.queryByRole('link', { name: '설문 관리' });
+  const flow = spaceId('flow');
+  const surveys = groupId('surveys');
+  const managementLabel = { ko: '설문 관리', en: 'Survey management' };
+  const inbox = registry.menuById('inbox');
+  const registryWithManagement = createRegistry({
+    groups: [...registry.groups, { id: surveys, label: managementLabel, icon: inbox.icon, space: flow }],
+    spaces: [...registry.spaces, {
+      id: flow, label: { ko: '업무 흐름', en: 'Workflow' },
+      description: { ko: '설문 운영', en: 'Survey operations' }, homeMenuId: 'survey-management',
+    }],
+    menus: [...registry.menus, {
+      group: surveys, primary: true, id: 'survey-management', path: managePath, label: managementLabel,
+      description: { ko: '설문 생성 및 조회', en: 'Create and view surveys' },
+      icon: inbox.icon, permission: 'features:access', requiresScope: false, pageType: 'management',
+      context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['returnTo'],
+      component: lazy(async () => ({ default: () => <h1>관리 목적지</h1> })),
+    }],
+  });
+
+  function openParticipation(admission: 'allowed' | 'denied', readScope: () => Response | Promise<Response>) {
+    setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+    const calls = stubFetch(path => {
+      if (path === scopePath) return readScope();
+      if (path === '/api/features/me/answerable-surveys') return json(answerable);
+      if (path === '/api/features/me/survey-responses') return json(emptyPage);
+      return json({ code: 'internal.unexpected', message: 'not mocked' }, 500);
+    });
+    const { adapter } = switchableAdapter('user-a', admission === 'allowed' ? ['platform:view', 'features:access'] : ['platform:view']);
+    window.history.replaceState(null, '', '/survey?v=1');
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registryWithManagement}><TestRoutes /></PlatformProvider></I18nProvider>);
+    return calls;
+  }
+
+  it.each([{ scope: { kind: 'all' } }, scoped])('opens the registered management route from the header for $scope.kind access', async scope => {
+    const calls = openParticipation('allowed', () => json(scope));
+    const title = await screen.findByRole('heading', { name: '설문' });
+    const link = await screen.findByRole('link', { name: '설문 관리' });
+    expect(link.closest('header')).toBe(title.closest('header'));
+    expect(screen.queryByText('설문 관리에서 새 설문을 만들 수 있습니다.')).toBeNull();
+    expect(new URL(link.getAttribute('href')!, origin()).pathname).toBe(managePath);
+    expect(await screen.findByRole('link', { name: '응답하기' })).toBeTruthy();
+    expect(calls.filter(call => call.path === scopePath)).toHaveLength(1);
+    await userEvent.setup().click(link);
+    expect(await screen.findByRole('heading', { name: '관리 목적지' })).toBeTruthy();
+  });
+
+  it('keeps respondent participation available when the platform denies opening management', async () => {
+    const calls = openParticipation('denied', () => json(scoped));
+    expect(await screen.findByRole('link', { name: '응답하기' })).toBeTruthy();
+    expect(action()).toBeNull();
+    expect(calls.map(call => call.path)).not.toContain(scopePath);
+  });
+
+  it.each([
+    ['empty scope', () => json({ scope: { kind: 'scoped', managed_system_ids: [] } }), 'success'],
+    ['denied scope', () => json({ code: 'permission.denied', message: 'Denied' }, 403), 'error'],
+  ] as const)('hides management after an initial %s', async (_label, readScope, status) => {
+    openParticipation('allowed', readScope);
+    await waitFor(() => expect(featureQueryClient.getQueryState(scopeKey)?.status).toBe(status));
+    expect(action()).toBeNull();
   });
 });

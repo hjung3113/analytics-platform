@@ -58,14 +58,29 @@ describe('Notifications through the feature bridge', () => {
     expect(taskHref.searchParams.get('focus')).toBe(ID_B);
   });
 
-  it('links a permission decision to the requester access-request page', async () => {
+  it.each(['permission_request.decided', 'permission_grant.revoked'])('links %s to requester History', async event_type => {
+    const subject_type = event_type === 'permission_request.decided' ? 'permission_request' : 'permission_grant';
     stubFetch(() => listOf(
-      notification(ID_A, { event_type: 'permission_request.decided', subject_type: 'permission_request', detail: { permission_request_id: ID_B } }),
+      notification(ID_A, { event_type, subject_type, detail: { permission_request_id: ID_B } }),
     ));
     mount(switchableAdapter().adapter, notificationRegistry);
     const row = await screen.findByTestId(`home-inbox-row-${ID_A}`);
     const link = within(row).getByRole('link');
-    expect(new URL(link.getAttribute('href')!, window.location.origin).pathname).toBe('/permission-requests');
+    const href = new URL(link.getAttribute('href')!, window.location.origin);
+    expect(href.pathname).toBe('/permission-requests');
+    expect(href.searchParams.get('tab')).toBe('history');
+  });
+
+  it('keeps new-request notifications addressed to admin review', async () => {
+    stubFetch(() => listOf(
+      notification(ID_A, { event_type: 'permission_request.submitted', subject_type: 'permission_request', subject_id: ID_B }),
+    ));
+    mount(switchableAdapter().adapter, notificationRegistry);
+    const row = await screen.findByTestId(`home-inbox-row-${ID_A}`);
+    const href = new URL(within(row).getByRole('link').getAttribute('href')!, window.location.origin);
+    expect(href.pathname).toBe('/admin/permissions/requests');
+    expect(href.searchParams.get('tab')).toBe('all');
+    expect(href.searchParams.get('focus')).toBe(ID_B);
   });
 
   it('links improvement items and leaves a mapped VOC target unlinked when its menu is unavailable', async () => {

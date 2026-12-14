@@ -4,11 +4,13 @@ import { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import {
+  SURVEY_MANAGEMENT_ACTION_TEXT,
   SURVEY_PARTICIPATION_COPY,
   respondentIdentityNotice,
 } from '../../../../lib/copy/survey-participation';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
-import { HostLink } from '../../../../lib/host/host-seam';
+import { HostLink, useHostLang, useHostPrimaryActionTarget, useHostSeam } from '../../../../lib/host/host-seam';
+import { HostPrimaryAction } from '../../../../lib/host/HostPrimaryAction';
 import {
   type AnswerableSurveysResponse,
   type MySurveyResponsesResponse,
@@ -27,8 +29,10 @@ import {
 import { type RespondentAnswer, RespondentQuestion } from '../respond/RespondentQuestion';
 import { getVisibleRespondentQuestions } from '../respond/branching';
 import { countNonEmptyRespondentAnswers } from '../respond/progress';
+import { useSurveyManageAnySystemGate } from '../../routes/SurveyPermissionGate';
 
 type Variant = 'page' | 'embedded';
+const MANAGEMENT_PATH = '/surveys';
 
 /** `page` draws the standalone frame; `embedded` leaves frame, scroll and the page heading to the platform host. */
 function Frame({
@@ -63,6 +67,8 @@ function pageHeading(variant: Variant) {
 }
 
 export function SurveyParticipationScreen({ variant = 'page' }: { variant?: Variant }) {
+  const { canLink } = useHostSeam();
+  const actionTarget = useHostPrimaryActionTarget();
   const answerable = useAnswerableSurveys();
   const history = useMySurveyResponses();
   const answerableItems = answerable.data?.pages.flatMap((page) => page.items) ?? [];
@@ -79,6 +85,7 @@ export function SurveyParticipationScreen({ variant = 'page' }: { variant?: Vari
             <p className="mt-1 text-sm text-text-muted">{SURVEY_PARTICIPATION_COPY.subtitle}</p>
           </header>
         )}
+        {variant === 'embedded' && actionTarget !== null && canLink(MANAGEMENT_PATH) && <SurveyManagementAction />}
         <section aria-labelledby="answerable-surveys-heading">
           <h2
             className="mb-3 text-sm font-semibold text-text-primary"
@@ -117,6 +124,19 @@ export function SurveyParticipationScreen({ variant = 'page' }: { variant?: Vari
         </section>
       </Landmark>
     </Frame>
+  );
+}
+
+function SurveyManagementAction() {
+  const lang = useHostLang();
+  const { canManageFromSettledScope } = useSurveyManageAnySystemGate();
+  if (!canManageFromSettledScope) return null;
+  return (
+    <HostPrimaryAction>
+      <Button asChild size="sm" variant="secondary" className="break-keep">
+        <HostLink to={MANAGEMENT_PATH}>{SURVEY_MANAGEMENT_ACTION_TEXT[lang]}</HostLink>
+      </Button>
+    </HostPrimaryAction>
   );
 }
 

@@ -3,7 +3,7 @@ import { ServerOff } from 'lucide-react';
 import { UNDO_WINDOW_MS, useI18n, usePlatform, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
 import { StateMessage, useAccessRequestState } from '@ap/components';
 import { FeatureScreenRoot, type HostLinkProps, type HostNavigate, type HostNotice, type HostSearch, type HostSeam } from '@ap/feature-screens/global-screens/core';
-import type { TargetOf } from './links';
+import { permissionRequestsHistoryPage, type TargetOf } from './links';
 import { usePrimaryActionTarget } from './primary-action-target';
 import { isReachable } from './reachable';
 import { featureQueryClient, useFeatureSession } from './session';
@@ -41,7 +41,7 @@ const usePermissionLinks: NonNullable<HostSeam['usePermissionLinks']> = () => {
     permissionRequestHref: ({ capability, managedSystemId }) => {
       const menuId = 'permission-requests';
       if (!isReachable(registry, { menuId })) return null;
-      const link = capability === undefined ? resolveLink(menuId) : resolveLink(menuId, {
+      const link = capability === undefined ? resolveLink(menuId, { page: permissionRequestsHistoryPage }) : resolveLink(menuId, {
         page: { capability, managedSystem: managedSystemId ?? null },
         returnTo: true,
       });

@@ -35,6 +35,8 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
   const COPY = PERMISSION_GROUP_TEXT[lang];
   const list = usePermissionGroups();
   const [dialog, setDialog] = useState<{ kind: 'create' } | { kind: 'edit' | 'share'; group: PermissionGroupItem } | null>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const dialogOpenerTabs = useRef(new WeakMap<EventTarget, Element>());
   const [missing, setMissing] = useState<ReturnType<typeof pickGroupCapabilities>['missing']>([]);
   const generation = useRef(0);
   useEffect(() => { generation.current += 1; }, [selectionVersion]);
@@ -75,8 +77,24 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
   }, [scopeKey, appliedScope, list.data, selected, linkedGroup, mutate, followLink, linkId]);
   const exclusions = followLink && selected === linkId ? linkedSelection?.missing ?? [] : missing;
   const items = list.data ?? [];
+  const dialogFocus = {
+    onOpenAutoFocus(event: Event) {
+      const opener = document.activeElement;
+      if (event.target && opener?.matches('[role="tab"]')) dialogOpenerTabs.current.set(event.target, opener);
+    },
+    onCloseAutoFocus(event: Event) {
+      if (!event.target) return;
+      const opener = dialogOpenerTabs.current.get(event.target);
+      dialogOpenerTabs.current.delete(event.target);
+      // Forward can restore a pending dialog while focus is still on the outgoing tab.
+      // Returning focus there on close would activate that tab and change the address.
+      if (!opener?.isConnected || opener.getAttribute('aria-selected') !== 'false') return;
+      event.preventDefault();
+      if (document.activeElement === document.body) createButton.current?.focus({ preventScroll: true });
+    },
+  };
   return <section className="flex flex-col gap-2 break-keep" aria-label={COPY.catalog}>
-    <div className="flex items-center justify-between gap-2 rounded-md bg-surface-sunken p-3"><h3 className="text-sm font-medium">{COPY.catalog}</h3><Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => setDialog({ kind: 'create' })}>{COPY.personalCreate}</Button></div>
+    <div className="flex items-center justify-between gap-2 rounded-md bg-surface-sunken p-3"><h3 className="text-sm font-medium">{COPY.catalog}</h3><Button ref={createButton} type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => setDialog({ kind: 'create' })}>{COPY.personalCreate}</Button></div>
     {list.isPending ? <p role="status">{COPY.loading}</p> : null}
     {list.isError ? <p role="status">{COPY.error}<Button type="button" variant="ghost" onClick={() => void list.refetch()}>{COPY.retry}</Button></p> : null}
     {linkId && (!isApiPathId(linkId) || linked.isError) ? <p role="status">{COPY.unavailable}</p> : null}
@@ -88,8 +106,8 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
     {pick.isError ? <p role="alert">{mapUnknownError(pick.error, { lang }).message}</p> : null}
     {linkedPick.isError ? <p role="alert">{mapUnknownError(linkedPick.error, { lang }).message}</p> : null}
     {selected && exclusions.length ? <p className="text-xs text-text-secondary">{COPY.missing}: {exclusions.map(item => `${getCapabilityDisplayLabel(item.capability, [], lang)}(${COPY[item.reason]})`).join(', ')}</p> : null}
-    {dialog?.kind === 'create' ? <GroupEditorDialog kind="personal" onClose={() => setDialog(null)} /> : null}
-    {dialog?.kind === 'edit' ? <GroupEditorDialog kind="personal" group={dialog.group} onClose={() => setDialog(null)} /> : null}
-    {dialog?.kind === 'share' ? <SharePermissionGroupDialog group={dialog.group} link={groupLink?.(dialog.group.id) ?? ''} onClose={() => setDialog(null)} /> : null}
+    {dialog?.kind === 'create' ? <GroupEditorDialog kind="personal" onClose={() => setDialog(null)} {...dialogFocus} /> : null}
+    {dialog?.kind === 'edit' ? <GroupEditorDialog kind="personal" group={dialog.group} onClose={() => setDialog(null)} {...dialogFocus} /> : null}
+    {dialog?.kind === 'share' ? <SharePermissionGroupDialog group={dialog.group} link={groupLink?.(dialog.group.id) ?? ''} onClose={() => setDialog(null)} {...dialogFocus} /> : null}
   </section>;
 }

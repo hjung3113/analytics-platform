@@ -29,6 +29,29 @@ function FindingDraftFixture() {
 }
 
 describe('CreateFindingDraftPanel', () => {
+  it('keeps submit disabled until an excerpt is selected', () => {
+    render(<FindingDraftFixture />);
+
+    expect(screen.getByTestId('survey-create-finding-submit')).toBeDisabled();
+  });
+
+  it('calls onClose with the cancel reason when Cancel is clicked', () => {
+    const onClose = vi.fn();
+    render(
+      <CreateFindingDraftPanel
+        errorMessage={null}
+        groups={[]}
+        onClose={onClose}
+        onError={vi.fn()}
+        surveyId="survey-1"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+
+    expect(onClose).toHaveBeenCalledExactlyOnceWith('cancel');
+  });
+
   it('shows mapped Korean copy when creating a Finding fails', () => {
     render(<FindingDraftFixture />);
     fireEvent.click(screen.getByTestId('survey-finding-excerpt-excerpt-1'));
