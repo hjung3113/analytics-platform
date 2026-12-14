@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { useI18n, useMessages } from '@ap/kernel';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { isThemeColorToken, readColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import {
@@ -59,9 +59,43 @@ function orderedIntervalEdges(items: readonly OrderedTrackItem[]) {
   }
   return lanes;
 }
+function plotFont(element: HTMLCanvasElement) {
+  const { fontWeight, fontSize, fontFamily } = getComputedStyle(element);
+  return `${fontWeight} ${fontSize} ${fontFamily}`;
+}
+
+type PlotTheme = { font: string; colors: ReadonlyMap<ThemeColorToken, string> };
+
+function plotThemeMatches(element: HTMLCanvasElement, theme: PlotTheme) {
+  if (plotFont(element) !== theme.font) return false;
+  for (const [token, value] of theme.colors) {
+    if (readColorToken(token, element) !== value) return false;
+  }
+  return true;
+}
+
+function samePlotRows<T>(
+  previous: readonly T[] | undefined,
+  next: readonly T[] | undefined,
+  same: (a: T, b: T) => boolean,
+) {
+  return previous === next || (
+    previous !== undefined && next !== undefined && previous.length === next.length &&
+    previous.every((a, i) => {
+      const b = itemAt(next, i);
+      return a === b || same(a, b);
+    })
+  );
+}
+
+function sameMark(a: OrderedTrackItem, b: OrderedTrackItem) {
+  return a.id === b.id && a.laneKey === b.laneKey && a.orderStart === b.orderStart &&
+    a.orderEnd === b.orderEnd && a.kind === b.kind && a.state === b.state &&
+    a.carryover === b.carryover;
+}
+
 /** Draws only the current horizontal and vertical window; no per-item DOM nodes. */
 export function OrderedIntervalPlot(props: PlotProps) {
-  const { lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const canvas = useRef<HTMLCanvasElement>(null);
   const axis = useRef<HTMLCanvasElement>(null);
@@ -91,7 +125,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
   } | null>(null);
   const [width, setWidth] = useState(600);
   const [top, setTop] = useState(0);
-  const [theme, setTheme] = useState(0);
+  const [themeRevision, setThemeRevision] = useState(0);
   const fontGeneration = useChartFontGeneration({ enabled: true });
   // No canvas 2d context or no ResizeObserver (jsdom): the plot cannot draw, the track around it still renders (#1862).
   const [unavailable, setUnavailable] = useState(typeof ResizeObserver === 'undefined');
@@ -105,7 +139,31 @@ export function OrderedIntervalPlot(props: PlotProps) {
   );
   const height = Math.max(24, Number.isFinite(props.height) ? (props.height ?? 288) : 288);
   const plotWidth = Math.max(1, width - ORDER_GUTTER);
-  const { view, onZoom } = props;
+  const {
+    view, onZoom, items, lanes, markers, partialGaps, states, axisLabel, formatTick, selected, focused, brush,
+  } = props;
+  const showTimeLabels = props.timeLabels && props.axis !== 'time';
+  const formatTime = showTimeLabels ? props.formatTime : undefined;
+  const gapLabel = m('intervalUnreceived');
+  const layout = useMemo(
+    () => ({
+      view, width, height, top, plotWidth, dpr, fontGeneration,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
+    }),
+    [
+      view, width, height, top, plotWidth, dpr, fontGeneration,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
+    ],
+  );
+  const painted = useRef<{
+    layout: typeof layout;
+    items: PlotProps['items'];
+    lanes: PlotProps['lanes'];
+    markers: PlotProps['markers'];
+    partialGaps: PlotProps['partialGaps'];
+    states: PlotProps['states'];
+    theme: PlotTheme;
+  } | null>(null);
   useEffect(() => {
     if (!window.matchMedia) return;
     let query: MediaQueryList;
@@ -126,8 +184,14 @@ export function OrderedIntervalPlot(props: PlotProps) {
     if (!element || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => setWidth(Math.max(240, element.clientWidth || 600)));
     observer.observe(element);
-    const themeObserver = new MutationObserver(() => setTheme((n) => n + 1));
-    for (let node: HTMLElement | null = element; node; node = node.parentElement)
+    const themeObserver = new MutationObserver(() => {
+      const plot = canvas.current;
+      const previous = painted.current;
+      if (plot && previous && !plotThemeMatches(plot, previous.theme)) {
+        setThemeRevision((n) => n + 1);
+      }
+    });
+    for (let node = canvas.current?.parentElement; node; node = node.parentElement)
       themeObserver.observe(node, {
         attributes: true,
         attributeFilter: ['class', 'data-theme', 'style'],
@@ -179,6 +243,22 @@ export function OrderedIntervalPlot(props: PlotProps) {
     const element = canvas.current;
     const header = axis.current;
     if (!element || !header) return;
+    const previous = painted.current;
+    // Compare response rows only at the same layout. Labels and other item metadata stay current in the handlers.
+    if (
+      previous?.layout === layout &&
+      previous.states === states &&
+      samePlotRows(previous.lanes, lanes, (a, b) => a.laneKey === b.laneKey && a.label === b.label) &&
+      samePlotRows(previous.markers, markers, (a, b) => a.order === b.order && a.kind === b.kind && a.label === b.label) &&
+      samePlotRows(previous.partialGaps, partialGaps, (a, b) => a.orderStart === b.orderStart && a.orderEnd === b.orderEnd) &&
+      samePlotRows(previous.items, items, sameMark) &&
+      plotThemeMatches(element, previous.theme)
+    ) return;
+
+    const {
+      view, width, height, top, plotWidth, dpr,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
+    } = layout;
     const setup = (target: HTMLCanvasElement, h: number) => {
       target.width = Math.round(width * dpr);
       target.height = Math.round(h * dpr);
@@ -197,16 +277,14 @@ export function OrderedIntervalPlot(props: PlotProps) {
       return ctx;
     };
     const ctx = setup(element, height);
-    const captionOffset = props.timeLabels && props.axis !== 'time' ? 20 : 0;
+    const captionOffset = showTimeLabels ? 20 : 0;
     const axisHeight = AXIS_HEIGHT + (captionOffset ? 24 : 0);
-    const x = (order: number) => orderX(order, props.view, plotWidth);
-    const gaps = visiblePartialGaps(props.partialGaps, props.view).map(gap => {
+    const x = (order: number) => orderX(order, view, plotWidth);
+    const gaps = visiblePartialGaps(partialGaps, view).map(gap => {
       const start = x(gap.orderStart);
       return { start, width: x(gap.orderEnd) - start };
     });
-    const computed = getComputedStyle(element);
-    const font = `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`;
-    const gapLabel = m('intervalUnreceived');
+    const font = plotFont(element);
     if (ctx) ctx.font = font;
     const labelWidth = gaps.length ? (ctx?.measureText(gapLabel).width ?? Infinity) + gapLabelPadding * 2 : Infinity;
     const hasGapLabels = gaps.some(gap => gap.width >= labelWidth);
@@ -225,12 +303,11 @@ export function OrderedIntervalPlot(props: PlotProps) {
     };
     head.font = font;
     head.fillStyle = color('--text-secondary');
-    if (props.axisLabel) head.fillText(props.axisLabel, 8, 13, ORDER_GUTTER - 16);
+    if (axisLabel) head.fillText(axisLabel, 8, 13, ORDER_GUTTER - 16);
     let previousEnd = ORDER_GUTTER;
-    for (const tick of orderTicks(props.view, plotWidth)) {
-      const text = props.formatTick(tick);
-      const extra =
-        props.timeLabels && props.axis !== 'time' ? (props.formatTime?.(tick) ?? '') : '';
+    for (const tick of orderTicks(view, plotWidth)) {
+      const text = formatTick(tick);
+      const extra = formatTime?.(tick) ?? '';
       const w = Math.max(head.measureText(text).width, head.measureText(extra).width);
       const left = Math.max(ORDER_GUTTER, Math.min(width - w, x(tick) - w / 2));
       if (left < previousEnd) continue;
@@ -239,21 +316,21 @@ export function OrderedIntervalPlot(props: PlotProps) {
       previousEnd = left + w + 12;
     }
     const first = Math.max(0, Math.floor(top / ORDER_ROW_HEIGHT));
-    const last = Math.min(props.lanes.length, Math.ceil((top + height) / ORDER_ROW_HEIGHT));
+    const last = Math.min(lanes.length, Math.ceil((top + height) / ORDER_ROW_HEIGHT));
     let win = windowCache.current;
     if (
       !win ||
-      win.items !== props.items ||
-      win.lanes !== props.lanes ||
-      win.v0 !== props.view[0] ||
-      win.v1 !== props.view[1] ||
+      win.items !== items ||
+      win.lanes !== lanes ||
+      win.v0 !== view[0] ||
+      win.v1 !== view[1] ||
       win.first !== first ||
       win.last !== last
     ) {
-      const visibleLanes = props.lanes.slice(first, last);
+      const visibleLanes = lanes.slice(first, last);
       const visible = visibleOrderedItems(
-        props.items,
-        props.view,
+        items,
+        view,
         visibleLanes.map((lane) => lane.laneKey),
       );
       const rows = new Map(visibleLanes.map((lane, i) => [lane.laneKey, i + first]));
@@ -269,10 +346,10 @@ export function OrderedIntervalPlot(props: PlotProps) {
         }
       }
       win = {
-        items: props.items,
-        lanes: props.lanes,
-        v0: props.view[0],
-        v1: props.view[1],
+        items,
+        lanes,
+        v0: view[0],
+        v1: view[1],
         first,
         last,
         rows,
@@ -287,30 +364,30 @@ export function OrderedIntervalPlot(props: PlotProps) {
     let binEntry = binCache.current;
     if (
       !binEntry ||
-      binEntry.items !== props.items ||
-      binEntry.v0 !== props.view[0] ||
-      binEntry.v1 !== props.view[1] ||
+      binEntry.items !== items ||
+      binEntry.v0 !== view[0] ||
+      binEntry.v1 !== view[1] ||
       binEntry.binCount !== binCount
     ) {
       const bins = Array.from({ length: binCount }, () => 0);
-      const span = props.view[1] - props.view[0];
-      for (const item of props.items)
+      const span = view[1] - view[0];
+      for (const item of items)
         if (
           item.kind === 'point' &&
-          item.orderStart >= props.view[0] &&
-          item.orderStart <= props.view[1]
+          item.orderStart >= view[0] &&
+          item.orderStart <= view[1]
         ) {
           const bin = Math.min(
             binCount - 1,
-            Math.floor(((item.orderStart - props.view[0]) / span) * binCount),
+            Math.floor(((item.orderStart - view[0]) / span) * binCount),
           );
           const count = bins[bin];
           if (count !== undefined) bins[bin] = count + 1;
         }
       binEntry = {
-        items: props.items,
-        v0: props.view[0],
-        v1: props.view[1],
+        items,
+        v0: view[0],
+        v1: view[1],
         binCount,
         bins,
         max: Math.max(1, ...bins),
@@ -329,7 +406,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
     );
     ctx.fillStyle = color('--text-secondary');
     for (let row = first; row < last; row++)
-      ctx.fillText(itemAt(props.lanes, row).label, 8, row * ORDER_ROW_HEIGHT - top + 16, ORDER_GUTTER - 16);
+      ctx.fillText(itemAt(lanes, row).label, 8, row * ORDER_ROW_HEIGHT - top + 16, ORDER_GUTTER - 16);
     ctx.save();
     ctx.beginPath();
     ctx.rect(ORDER_GUTTER, 0, plotWidth, height);
@@ -352,11 +429,11 @@ export function OrderedIntervalPlot(props: PlotProps) {
     const canRound = typeof ctx.roundRect === 'function' && bandHeight >= minRoundedWidth;
     for (const item of intervalItems) {
       const y = (rows.get(item.laneKey) ?? 0) * ORDER_ROW_HEIGHT - top;
-      const token = props.states[item.state]?.colorToken;
+      const token = states[item.state]?.colorToken;
       ctx.fillStyle = color(token && isThemeColorToken(token) ? token : 'chart-no-data');
-      const selected = item.id === props.selected;
-      const focused = item.id === props.focused;
-      const shape = intervalShape(item, props.view, plotWidth);
+      const isSelected = item.id === selected;
+      const isFocused = item.id === focused;
+      const shape = intervalShape(item, view, plotWidth);
       const bandY = y + rowInset;
       let corners: number[] | undefined;
       if (canRound && shape.width >= minRoundedWidth) {
@@ -392,7 +469,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      if (selected) {
+      if (isSelected) {
         if (shape.width >= 10) {
           ctx.strokeStyle = color('surface-card');
           ctx.lineWidth = 2;
@@ -403,7 +480,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
         const selectionWidth = Math.max(8, shape.width);
         strokeTimelineRect(ctx, shape.x - (selectionWidth - shape.width) / 2, bandY, selectionWidth, bandHeight, 1, corners);
       }
-      if (focused) {
+      if (isFocused) {
         ctx.fillStyle = color('surface-card');
         ctx.fillRect(shape.x, y, 10, 8);
         ctx.fillStyle = color('--text-primary');
@@ -412,15 +489,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
     }
     for (const item of pointItems) {
       const y = (rows.get(item.laneKey) ?? 0) * ORDER_ROW_HEIGHT - top;
-      const token = props.states[item.state]?.colorToken;
+      const token = states[item.state]?.colorToken;
       ctx.fillStyle = color(token && isThemeColorToken(token) ? token : 'chart-no-data');
-      const selected = item.id === props.selected;
-      const focused = item.id === props.focused;
-      if ((pointCounts.get(item.laneKey) ?? 0) * 24 > plotWidth && !selected && !focused)
+      const isSelected = item.id === selected;
+      const isFocused = item.id === focused;
+      if ((pointCounts.get(item.laneKey) ?? 0) * 24 > plotWidth && !isSelected && !isFocused)
         continue;
       const at = x(item.orderStart);
       const middle = y + ORDER_ROW_HEIGHT / 2;
-      const radius = selected ? 5 : 3;
+      const radius = isSelected ? 5 : 3;
       ctx.beginPath();
       ctx.moveTo(at, middle - radius);
       ctx.lineTo(at + radius, middle);
@@ -428,15 +505,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
       ctx.lineTo(at - radius, middle);
       ctx.closePath();
       ctx.fill();
-      if (selected) {
+      if (isSelected) {
         ctx.strokeStyle = color('surface-card');
         ctx.lineWidth = 6;
         ctx.stroke();
       }
-      ctx.strokeStyle = color(selected ? 'chart-selection-outline' : 'surface-card');
-      ctx.lineWidth = selected ? 2 : 1;
+      ctx.strokeStyle = color(isSelected ? 'chart-selection-outline' : 'surface-card');
+      ctx.lineWidth = isSelected ? 2 : 1;
       ctx.stroke();
-      if (focused) {
+      if (isFocused) {
         const focusX = at - 4;
         ctx.fillStyle = color('surface-card');
         ctx.fillRect(focusX, y, 10, 8);
@@ -444,8 +521,8 @@ export function OrderedIntervalPlot(props: PlotProps) {
         ctx.fillText('▾', focusX, y + 8);
       }
     }
-    for (const marker of props.markers ?? [])
-      if (marker.order >= props.view[0] && marker.order <= props.view[1]) {
+    for (const marker of markers ?? [])
+      if (marker.order >= view[0] && marker.order <= view[1]) {
         ctx.strokeStyle = color('--text-secondary');
         ctx.lineWidth = 1;
         ctx.setLineDash(marker.kind === 'boundary' ? [4, 3] : [1, 3]);
@@ -456,11 +533,11 @@ export function OrderedIntervalPlot(props: PlotProps) {
         ctx.setLineDash([]);
       }
     // Marker captions stay in the axis, after all lines; no label plates over interval fills.
-    for (const marker of props.markers ?? [])
-      if (marker.order >= props.view[0] && marker.order <= props.view[1]) {
+    for (const marker of markers ?? [])
+      if (marker.order >= view[0] && marker.order <= view[1]) {
         const nearBoundary =
           marker.kind === 'inversion' &&
-          props.markers?.some(
+          markers?.some(
             (other) => other.kind === 'boundary' && Math.abs(x(other.order) - x(marker.order)) < 96,
           );
         const text = marker.kind === 'inversion' ? `↶ ${marker.label}` : marker.label;
@@ -475,11 +552,12 @@ export function OrderedIntervalPlot(props: PlotProps) {
           plotWidth,
         );
       }
-    if (props.brush) {
-      paintRangeBand(ctx, color('chart-selection-outline'), x(props.brush[0]), x(props.brush[1]), height);
+    if (brush) {
+      paintRangeBand(ctx, color('chart-selection-outline'), x(brush[0]), x(brush[1]), height);
     }
     ctx.restore();
-  }, [props, height, width, top, plotWidth, theme, dpr, m, lang, view, fontGeneration]);
+    painted.current = { layout, lanes, items, states, markers, partialGaps, theme: { font, colors } };
+  }, [layout, lanes, items, states, markers, partialGaps, themeRevision]);
   function position(event: React.PointerEvent<HTMLCanvasElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - box.left;

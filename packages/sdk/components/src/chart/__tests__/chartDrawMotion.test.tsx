@@ -1,9 +1,11 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import type { ECharts } from 'echarts/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyMotionPreference } from '@ap/ui';
+import { I18nProvider } from '@ap/kernel';
+import { baseTextStyle, EChart } from '../EChart';
 import EChartImpl from '../EChartImpl';
 
 echarts.use([SVGRenderer]);
@@ -184,6 +186,92 @@ describe('chart draw motion under motion On (#4044)', () => {
     await frame();
     return motion(chart);
   }
+
+  async function mountRaw(option: Option) {
+    let ready: ECharts | undefined;
+    const onReady = (chart: ECharts) => { ready = chart; };
+    const tree = (next: Option) => (
+      <I18nProvider><EChart option={next} ariaLabel="raw chart" onReady={onReady} /></I18nProvider>
+    );
+    const view = render(tree(option));
+    await waitFor(() => expect(ready).toBeDefined());
+    return { chart: ready!, redraw: (next: Option) => view.rerender(tree(next)) };
+  }
+
+  it('applies SDK UTC to explicit baseOption', async () => {
+    const { chart } = await mountRaw({ baseOption: category(FIRST, [bar(FIRST)]) });
+    expect(chart.getOption().useUTC).toBe(true);
+  });
+
+  it('applies SDK text style to explicit baseOption', async () => {
+    const { chart } = await mountRaw({ baseOption: category(FIRST, [bar(FIRST)]) });
+    expect(chart.getOption().textStyle).toMatchObject({ ...baseTextStyle });
+  });
+
+  it.each([
+    ['flat', undefined],
+    ['flat', null],
+    ['explicit baseOption', undefined],
+    ['explicit baseOption', null],
+  ] as const)('applies SDK defaults to frozen %s with %s values', async (form, value) => {
+    const base = Object.freeze({ ...category(FIRST, [bar(FIRST)]), useUTC: value, textStyle: value });
+    const option = form === 'flat' ? base : Object.freeze({ baseOption: base });
+    const { chart } = await mountRaw(option);
+    const { useUTC, textStyle } = chart.getOption();
+    expect({ useUTC, textStyle }).toMatchObject({ useUTC: true, textStyle: baseTextStyle });
+    expect(base).toMatchObject({ useUTC: value, textStyle: value });
+  });
+
+  it('honors baseOption overrides without mutating input', async () => {
+    const textStyle = Object.freeze({ fontFamily: 'monospace', fontSize: 18 });
+    const grid = Object.freeze({ left: 52 });
+    const baseOption = Object.freeze({ ...category(FIRST, [bar(FIRST)]), useUTC: false, textStyle, grid });
+    const option = Object.freeze({ baseOption, useUTC: true, textStyle: { fontFamily: 'serif' } });
+    const { chart } = await mountRaw(option);
+    expect(chart.getOption()).toMatchObject({ useUTC: false, textStyle, grid: [grid] });
+    expect(option).toEqual({
+      baseOption: { ...category(FIRST, [bar(FIRST)]), useUTC: false, textStyle, grid },
+      useUTC: true,
+      textStyle: { fontFamily: 'serif' },
+    });
+  });
+
+  it('preserves flat and compound option resolution', async () => {
+    const flat = { ...category(FIRST, [bar(FIRST)]), grid: { left: 28 } };
+    const defaults = { useUTC: true, textStyle: { ...baseTextStyle } };
+    const { chart, redraw } = await mountRaw(flat);
+    expect(chart.getOption()).toMatchObject({ ...defaults, grid: [{ left: 28 }] });
+    const media = Object.freeze([
+      Object.freeze({
+        query: Object.freeze({ maxWidth: NARROW }),
+        option: Object.freeze({ grid: Object.freeze({ left: 70 }), useUTC: false, textStyle: Object.freeze({ fontFamily: 'serif' }) }),
+      }),
+      Object.freeze({ option: Object.freeze(defaults) }),
+    ]);
+    redraw({ ...flat, media });
+    expect(chart.getOption()).toMatchObject({ ...defaults, grid: [{ left: 28 }] });
+    chart.resize({ width: NARROW, height: HEIGHT });
+    expect(chart.getOption()).toMatchObject({ useUTC: false, textStyle: { fontFamily: 'serif' }, grid: [{ left: 70 }] });
+    chart.resize({ width: WIDTH, height: HEIGHT });
+    expect(chart.getOption()).toMatchObject(defaults);
+  });
+
+  it('keeps explicit base values and lets a media branch override them', async () => {
+    const textStyle = Object.freeze({ fontFamily: 'monospace' });
+    const baseOption = Object.freeze({ ...category(FIRST, [bar(FIRST)]), useUTC: false, textStyle });
+    const media = Object.freeze([
+      Object.freeze({ query: { maxWidth: NARROW }, option: { useUTC: true, textStyle: { fontFamily: 'serif' } } }),
+      Object.freeze({ option: { useUTC: false, textStyle } }),
+    ]);
+    const { chart } = await mountRaw(Object.freeze({ baseOption, media }));
+    expect(chart.getOption()).toMatchObject({ useUTC: false, textStyle });
+    expect(chart.getOption().textStyle).not.toHaveProperty('color');
+    chart.resize({ width: NARROW, height: HEIGHT });
+    expect(chart.getOption()).toMatchObject({ useUTC: true, textStyle: { fontFamily: 'serif' } });
+    chart.resize({ width: WIDTH, height: HEIGHT });
+    expect(chart.getOption()).toMatchObject({ useUTC: false, textStyle });
+  });
+
 
   it.each(SHAPES)('animates nothing but the engine-fixed effects: $name', async shape => {
     const seen: Record<string, string[]> = {};

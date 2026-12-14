@@ -139,9 +139,8 @@ function applyChartTypography(option: EChartsCoreOption, { markSize, axisText }:
   }
   const next = floorLabels(option, false) as EChartsCoreOption;
   const styleAxis = (axis: unknown) => (isOptionObject(axis) ? { ...axis, ...axisTypography(axis, axisText) } : axis);
-  // Responsive and timeline overrides merge over this base, so their explicit styles still win. The base is copied
-  // before its axes are written: a class-backed or frozen consumer base passes the walk by reference.
-  const base: Record<string, unknown> = next.baseOption === undefined ? next : (next.baseOption = { ...(next.baseOption as object) });
+  // Responsive and timeline overrides merge over the copied base, so their explicit styles still win.
+  const base: Record<string, unknown> = next.baseOption || next;
   for (const key of AXIS_KEYS) {
     const axis = base[key];
     if (axis !== undefined) base[key] = Array.isArray(axis) ? axis.map(styleAxis) : styleAxis(axis);
@@ -380,7 +379,13 @@ type OptionEnvironment = {
 };
 
 export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment): EChartsCoreOption {
-  const merged = applyChartTypography({ textStyle: env.baseText, useUTC: true, ...option }, env);
+  // ECharts takes unit options from baseOption when it exists, and from the root for flat and shorthand declarations.
+  const baseOption = option.baseOption;
+  const base = baseOption || option;
+  const resolvedDefaults = { textStyle: base.textStyle ?? env.baseText, useUTC: base.useUTC ?? true };
+  const merged = applyChartTypography(baseOption
+    ? { ...option, baseOption: { ...baseOption, ...resolvedDefaults } }
+    : { ...option, ...resolvedDefaults }, env);
   // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
   // callback) stands, in the one tooltip object or in each entry of a tooltip array; only an entry without one moves to the host.
   if (merged.tooltip !== undefined) {
