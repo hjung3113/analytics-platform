@@ -3,3 +3,4 @@
 @import "@ap/ui/styles.css";
 @import "@ap/components/styles.css";
 @source "../src";
+@source "../../../packages/sdk/shell/src/routing/CommandPalette.tsx";

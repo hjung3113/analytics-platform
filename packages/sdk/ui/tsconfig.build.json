@@ -13,5 +13,5 @@
     "allowImportingTsExtensions": false
   },
   "include": ["src", "node_modules/@ap/tsconfig/sdk-dist-env.d.ts"],
-  "exclude": ["**/*.test.*", "**/__tests__/**", "**/__fixtures__/**", "src/test-setup.ts", "src/vitest.setup.ts", "src/rich-content/fixtures-local.ts"]
+  "exclude": ["**/*.test.*", "**/__tests__/**", "**/__fixtures__/**", "src/components/shadcn/searchPopup.design.ts", "src/test-setup.ts", "src/vitest.setup.ts", "src/rich-content/fixtures-local.ts"]
 }

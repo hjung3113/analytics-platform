@@ -11,9 +11,11 @@ import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
 import type { EChartProps } from '../EChart';
 import { heatmapOutlineColors } from '../chartStatus';
 import { itemAt } from '../../itemAt';
-import { heatmapSymbolSize, heatmapCellRadius } from '../analysisChartGeometry';
-import { heatmapStates } from '../heatmap.design';
-import { HeatmapGridContext, heatmapSizeByGrid, type HeatmapGridSpec } from '../heatmapGridContext';
+import { CHART_MARKS } from '../chartMarks';
+import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from '../heatmapCategories';
+import { heatmapCellRadius, heatmapMinCanvasHeight, heatmapSymbolSize } from '../analysisChartGeometry';
+import { heatmapSharedMeanings, heatmapStates, type HeatmapCheck } from '../heatmap.design';
+import { HeatmapGridContext, heatmapHoverByDom, heatmapSizeByGrid, type HeatmapGridSpec } from '../heatmapGridContext';
 
 echarts.use([ScatterChart, CustomChart, GridComponent, TooltipComponent, BrushComponent, MarkAreaComponent, MarkLineComponent, SVGRenderer]);
 
@@ -592,42 +594,251 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
 });
 
 
-describe('owner-picked heatmap marks (#4131)', () => {
+function assertNever(value: never): never {
+  throw new Error(`Unhandled heatmap state check: ${String(value)}`);
+}
+
+describe('owner-picked heatmap marks (#4131, #4132)', () => {
+  it('inherits the shared selection, focus and value-preservation meanings', () => {
+    expect(heatmapSharedMeanings.selection.trim().length).toBeGreaterThan(0);
+    expect(heatmapSharedMeanings.focus.trim().length).toBeGreaterThan(0);
+    expect(heatmapSharedMeanings.valuePreservation.trim().length).toBeGreaterThan(0);
+  });
+
   for (const [state, design] of Object.entries(heatmapStates)) {
-    if ('reason' in design) continue;
-    it(state, async () => {
-      if (design.check === 'density') {
-        expect(heatmapSymbolSize(10, 4, 1, 1)).toEqual([7.5, 3]);
-        return;
-      }
-      const value = 'value' in design ? design.value : design.check === 'fit' ? null : 100;
-      const status = 'status' in design ? design.status : undefined;
-      const cells: HeatmapSpec['cells'] = [
-        { x: 'A', y: 'SYN', value, status },
-        { x: 'B', y: 'SYN', value: 0, status },
-      ];
-      mount({
-        kind: 'heatmap', xLabels: ['A', 'B'], yLabels: ['SYN'], cells: design.check === 'empty' ? [] : cells,
-        ...('selected' in design && { selectedCell: design.selected }),
+    if ('reason' in design) {
+      it(`${state} documents why it is not drawn`, () => {
+        expect(design.reason.trim().length).toBeGreaterThan(0);
       });
-      if (design.check === 'empty') {
+      continue;
+    }
+    it(state, async () => {
+      const check: HeatmapCheck = design.check;
+      const baseSpec = design.sample.spec;
+      if (check === 'ramp-narrow') {
+        vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(110);
+        vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(32);
+      }
+      const onActivate = vi.fn();
+      const onCellClick = vi.fn();
+      const onMarkChange = vi.fn();
+      const mountedSpec: HeatmapSpec = check === 'controlled-vs-local'
+        ? { ...baseSpec, cellActivation: { on: 'click', onActivate } }
+        : check === 'non-actionable'
+          ? { ...baseSpec, onCellClick, cellActivation: { on: 'click', onActivate } }
+          : check === 'brush-mode'
+            ? { ...baseSpec, cellActivation: { on: 'click', onActivate } }
+            : baseSpec;
+      const mounted = check === 'unshareable'
+        ? {
+            update: undefined as ((next: HeatmapSpec) => void) | undefined,
+            ...render(<I18nProvider><AnalysisChart chartId="heat-state" title={design.sample.title} unit={design.sample.unit} spec={mountedSpec} markSelection={{ keys: [], onChange: onMarkChange }} /></I18nProvider>),
+          }
+        : mount(mountedSpec);
+      if (check === 'empty') {
         expect(screen.queryByRole('img')).toBeNull();
+        expect(screen.getByText('데이터 없음')).toHaveClass('text-text-secondary');
         return;
       }
       await screen.findByRole('img');
-      const [scatter, ...helpers] = plot.option.series as [HeatmapScatter & { symbol: string }, ...HeatmapRing[]];
-      switch (design.check) {
-        case 'shape':
+      const getSeries = () => plot.option.series as [
+        HeatmapScatter & { symbol: string; itemStyle?: { opacity?: number }; data: { itemStyle: { color: string }; label: { color: string; formatter: () => string; rich?: { status?: { backgroundColor: string }; statusGap?: { height: number } } } }[] },
+        ...HeatmapRing[],
+      ];
+      const getHelpers = () => getSeries().slice(1) as HeatmapRing[];
+      const [scatter, ...helpers] = getSeries();
+
+      switch (check) {
+        case 'rest': {
+          expect(scatter.itemStyle?.opacity).toBe(1);
           expect(heatmapSymbolSize(20, 20, 1, 1)).toEqual([15, 15]);
           expect(scatter.symbol).toContain('path://M2');
           expect(heatmapCellRadius(2, 20)).toBe(1);
+          const { svg, chart } = renderSvg(plot.option as Record<string, unknown>, { symbolSize: [40, 40] });
+          try {
+            const cellPaths = svg.match(/<path[^>]*ecmeta_series_index="0"[^>]*>/g) ?? [];
+            expect(cellPaths).toHaveLength(2);
+            for (const path of cellPaths) expect(path).not.toContain('fill-opacity="0.');
+            expect(cellPaths.map(path => path.match(/fill="([^"]+)"/)?.[1])).toEqual([
+              readColorToken('chart-heat-seq-0'),
+              readColorToken('chart-heat-seq-4'),
+            ]);
+          } finally { chart.dispose(); }
           break;
-        case 'hover':
-          expect(plot.onEvents?.mouseover).toBeTypeOf('function');
-          expect(plot.onEvents?.globalout).toBeTypeOf('function');
+        }
+        case 'hover': {
+          const dom = document.createElement('div');
+          const updateHover = vi.fn();
+          heatmapHoverByDom.set(dom, updateHover);
+          const fakeChart = { getDom: () => dom } as never;
+          plot.onEvents?.mouseover?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, fakeChart);
+          expect(updateHover).toHaveBeenLastCalledWith(['A', 'SYN']);
+          plot.onEvents?.mouseout?.({}, fakeChart);
+          expect(updateHover).toHaveBeenLastCalledWith();
+          plot.onEvents?.globalout?.({}, fakeChart);
+          expect(updateHover).toHaveBeenCalledTimes(3);
           break;
-        case 'fit': {
-          const item = (scatter.data[0] as unknown as { label: { formatter: () => string } });
+        }
+        case 'hover-on-selected': {
+          const dom = document.createElement('div');
+          const updateHover = vi.fn();
+          heatmapHoverByDom.set(dom, updateHover);
+          const fakeChart = { getDom: () => dom } as never;
+          plot.onEvents?.mouseover?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, fakeChart);
+          expect(updateHover).not.toHaveBeenCalled();
+          plot.onEvents?.mouseover?.({ componentType: 'series', seriesIndex: 0, dataIndex: 1 }, fakeChart);
+          expect(updateHover).toHaveBeenCalledExactlyOnceWith(['B', 'SYN']);
+          break;
+        }
+        case 'unknown': {
+          expect(scatter.data[0]?.itemStyle.color).toBe(readColorToken('chart-no-data'));
+          const [ring] = drawRings(helpers.filter(helper => helper.id === '__missingOutline'), 40, 40);
+          expect(ring).toMatchObject({
+            outerInset: 0,
+            style: { stroke: readColorToken('chart-no-data-pattern'), lineWidth: CHART_MARKS.heatmapUnknownWidth, lineDash: 'dashed' },
+          });
+          expect(scatter.data[0]?.label.formatter()).toBe('미확인');
+          const tooltip = plot.option.tooltip as { formatter: (params: { dataIndex: number }) => string };
+          expect(tooltip.formatter({ dataIndex: 0 })).toContain('미확인');
+          break;
+        }
+        case 'verdict-marker': {
+          const rings = drawRings(helpers.filter(helper => helper.id.startsWith('__status')), 40, 20);
+          const outline = rings.find(ring => ring.id === '__statusOutline');
+          const backing = rings.find(ring => ring.id === '__statusBacking');
+          expect(outline?.style.stroke).toBe(readColorToken('chart-status-critical'));
+          expect(backing?.style.stroke).toBe(readColorToken('surface-card'));
+          expect(contrastRatio(outline!.style.stroke, backing!.style.stroke)).toBeGreaterThanOrEqual(3);
+          expect(scatter.data[0]?.label.formatter()).toContain('{status|■}');
+          expect(scatter.data[0]?.label.rich?.statusGap?.height).toBe(CHART_MARKS.heatmapStatusLabelGap);
+          break;
+        }
+        case 'verdict-border': {
+          const rings = drawRings(helpers.filter(helper => helper.id.startsWith('__status')), 40, 20);
+          expect(rings.find(ring => ring.id === '__statusOutline')?.style.stroke).toBe(readColorToken('chart-status-critical'));
+          expect(rings.find(ring => ring.id === '__statusBacking')?.style.stroke).toBe(readColorToken('surface-card'));
+          expect(scatter.data[0]?.label.formatter()).not.toContain('{status|');
+          const tooltip = plot.option.tooltip as { formatter: (params: { dataIndex: number }) => string };
+          expect(tooltip.formatter({ dataIndex: 0 })).toContain('■ 경고');
+          expect(document.querySelector('[data-chart-status-legend]')).not.toBeNull();
+          break;
+        }
+        case 'unknown+verdict': {
+          expect(scatter.data[0]?.itemStyle.color).toBe(readColorToken('chart-no-data'));
+          expect(helpers.find(helper => helper.id === '__missingOutline')).toBeUndefined();
+          const [statusRing] = drawRings(helpers.filter(helper => helper.id === '__statusOutline'), 40, 40);
+          expect(statusRing?.style).toMatchObject({ stroke: readColorToken('chart-status-critical'), lineDash: 'dashed' });
+          break;
+        }
+        case 'darkest+selected': {
+          const { center, shapes, scatter: selected } = selectionGeometry(2, 1, 40, 40);
+          const stroke = readColorToken('chart-selection-outline');
+          expect(selected.data[0]?.itemStyle.color).toBe(readColorToken('chart-heat-seq-4'));
+          expect(shapes).toHaveLength(1);
+          const mark = itemAt(shapes, 0);
+          expect(mark.style).toMatchObject({ stroke, lineWidth: CHART_MARKS.selectionRingWidth });
+          expect(shapes.some(shape => shape.style?.stroke === readColorToken('surface-card'))).toBe(false);
+          const [cx] = center(0, 0);
+          expect(mark.shape!.x + mark.style!.lineWidth! / 2).toBeCloseTo(cx - 20 - CHART_MARKS.heatmapSelectionOffset);
+          break;
+        }
+        case 'verdict+selected': {
+          const { center, shapes, scatter: selected } = selectionGeometry(2, 1, 40, 40);
+          const stroke = readColorToken('chart-selection-outline');
+          expect(selected.data[0]?.itemStyle.color).toBe(readColorToken('chart-heat-seq-4'));
+          const mark = itemAt(shapes.filter(shape => shape.style?.stroke === stroke), 0);
+          expect(mark.style?.lineWidth).toBe(CHART_MARKS.selectionRingWidth);
+          const [cx] = center(0, 0);
+          expect(mark.shape!.x + mark.style!.lineWidth! / 2).toBeCloseTo(cx - 20 - CHART_MARKS.heatmapSelectionOffset);
+          const severity = helpers.filter(helper => helper.id.startsWith('__statusOutline'));
+          expect(drawRings(severity, 40, 40)[0]?.style.stroke).toBe(readColorToken('chart-status-critical'));
+          expect(scatter.data[0]?.label.rich?.status?.backgroundColor).toBe(readColorToken('surface-card'));
+          expect(scatter.data[0]?.label.rich?.statusGap?.height).toBe(CHART_MARKS.heatmapStatusLabelGap);
+          break;
+        }
+        case 'unknown+selected': {
+          const stroke = readColorToken('chart-selection-outline');
+          const { shapes } = selectionGeometry(2, 1, 40, 40);
+          const mark = itemAt(shapes.filter(shape => shape.style?.stroke === stroke), 0);
+          expect(mark.style).toMatchObject({ stroke, lineWidth: CHART_MARKS.selectionRingWidth });
+          expect(mark.style?.lineDash).toBeUndefined();
+          expect(drawRings(helpers.filter(helper => helper.id === '__missingOutline'), 40, 40)[0]?.style).toMatchObject({
+            stroke: readColorToken('chart-no-data-pattern'),
+            lineWidth: CHART_MARKS.heatmapUnknownWidth,
+            lineDash: 'dashed',
+          });
+          // Today's local selection: roomy stays solid, compact isolated unknown draws dashed.
+          cleanup();
+          const { selectedCell: _omitted, ...uncontrolled } = baseSpec;
+          mount(uncontrolled);
+          await screen.findByRole('img');
+          act(() => plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, {} as never));
+          const roomyLocal = selectionGeometry(2, 1, 40, 40).shapes.find(shape => shape.style?.stroke === stroke);
+          const compactLocal = selectionGeometry(2, 1, 2.76, 18).shapes.find(shape => shape.style?.stroke === stroke);
+          expect(roomyLocal?.style?.lineDash).toBeUndefined();
+          expect(compactLocal?.style?.lineDash).toBe('dashed');
+          break;
+        }
+        case 'selected+drag': {
+          expect(helpers.some(helper => helper.id.startsWith('__selectionOutline'))).toBe(true);
+          expect(plot.option.brush).toMatchObject({
+            inBrush: { liftZ: 0 },
+            brushStyle: {
+              color: 'transparent',
+              borderColor: readColorToken('chart-selection-outline'),
+              borderWidth: CHART_MARKS.heatmapBrushWidth,
+              borderType: 'dashed',
+            },
+          });
+          // Starting a brush drag and cancelling with empty selection preserves controlled selection.
+          act(() => {
+            plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: [] }] }] }, {} as never);
+          });
+          expect(getHelpers().some(helper => helper.id.startsWith('__selectionOutline'))).toBe(true);
+          act(() => { plot.onEvents?.brushEnd?.({}, {} as never); });
+          expect(getHelpers().some(helper => helper.id.startsWith('__selectionOutline'))).toBe(true);
+          expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('SYN · A');
+          break;
+        }
+        case 'adjacent-selected': {
+          act(() => {
+            plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0, 1] }] }] }, {} as never);
+            plot.onEvents?.brushEnd?.({}, {} as never);
+          });
+          const { shapes } = selectionGeometry(2, 1, 40, 40);
+          const stroke = readColorToken('chart-selection-outline');
+          const marks = shapes.filter(shape => shape.style?.stroke === stroke);
+          expect(marks).toHaveLength(1);
+          expect(marks[0]?.style?.lineWidth).toBe(CHART_MARKS.selectionRingWidth);
+          expect(marks[0]?.shape?.pathData?.match(/M/g)).toHaveLength(2);
+          expect(shapes.some(shape => shape.style?.stroke === readColorToken('surface-card'))).toBe(false);
+          break;
+        }
+        case 'compact-selected': {
+          expect(heatmapSymbolSize(10, 4, 1, 1)).toEqual([7.5, 3]);
+          const { shapes } = selectionGeometry(24, 3, 4, 18);
+          const stroke = shapes.find(shape => shape.style?.stroke === readColorToken('chart-selection-outline'));
+          const halo = shapes.find(shape => shape.style?.stroke === readColorToken('surface-card'));
+          expect(stroke?.style?.lineWidth).toBe(CHART_MARKS.heatmapCompactSelectionWidth);
+          expect(halo?.style?.lineWidth).toBe(CHART_MARKS.heatmapCompactSelectionWidth + 2 * CHART_MARKS.heatmapCompactSelectionHalo);
+          expect(halo?.shape?.pathData).toBe(stroke?.shape?.pathData);
+          break;
+        }
+        case 'compact-adjacent': {
+          act(() => {
+            plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0, 1, 2, 5, 7, 10, 11, 12, 24] }] }] }, {} as never);
+            plot.onEvents?.brushEnd?.({}, {} as never);
+          });
+          const { shapes } = selectionGeometry(5, 5, 2.76, 18);
+          const stroke = shapes.find(shape => shape.style?.stroke === readColorToken('chart-selection-outline'));
+          const halo = shapes.find(shape => shape.style?.stroke === readColorToken('surface-card'));
+          expect(segmentsOf(stroke)).toHaveLength(20);
+          expect(halo?.style?.lineWidth).toBe(CHART_MARKS.heatmapCompactSelectionWidth + 2 * CHART_MARKS.heatmapCompactSelectionHalo);
+          break;
+        }
+        case 'cell-label-overflow': {
+          expect(baseSpec.cells[0]?.value).toBeNull();
+          const item = scatter.data[0]!;
           expect(item.label.formatter()).toBe('미확인');
           heatmapSizeByGrid.set(gridSpec!, [18, 40]);
           expect(item.label.formatter()).toBe('');
@@ -638,33 +849,122 @@ describe('owner-picked heatmap marks (#4131)', () => {
           expect(item.label.formatter()).toBe('미확인');
           break;
         }
-        case 'drag':
-          expect(helpers.some(helper => helper.id.startsWith('__selectionOutline'))).toBe(true);
-          expect(plot.option.brush).toMatchObject({ inBrush: { liftZ: 0 }, brushStyle: { color: 'transparent' } });
+        case 'ramp-narrow': {
+          const legend = screen.getByRole('group', { name: /0 s.*12\.5 s.*100 s/ });
+          expect(within(legend).getByText('0 s')).toBeVisible();
+          expect(within(legend).getByText('100 s')).toBeVisible();
+          expect(within(legend).getByText('12.5 s').parentElement).toHaveClass('invisible');
+          expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
           break;
-        default: {
-          if (design.check === 'separate') act(() => {
-            plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0, 1] }] }] }, {} as never);
-            plot.onEvents?.brushEnd?.({}, {} as never);
-          });
-          const { center, shapes, scatter: selected } = selectionGeometry(2, 1, 40, 40);
-          const stroke = readColorToken('chart-selection-outline');
-          const marks = shapes.filter(shape => shape.style?.stroke === stroke);
-          if (design.check === 'separate') {
-            expect(marks[0]?.shape?.pathData?.match(/M/g)).toHaveLength(2);
-            break;
-          }
-          const [cx] = center(0, 0);
-          const mark = itemAt(marks, 0);
-          expect(mark.shape!.x + mark.style!.lineWidth! / 2).toBeCloseTo(cx - 21);
-          if (design.check === 'darkest') expect(selected.data[0]?.itemStyle.color).toBe(readColorToken('chart-heat-seq-4'));
-          if (design.check === 'unknown') expect(drawRings(helpers.filter(helper => helper.id === '__missingOutline'), 40, 40)[0]?.style).toMatchObject({ lineWidth: 1, lineDash: 'dashed' });
-          if (design.check === 'verdict') {
-            const severity = helpers.filter(helper => helper.id.startsWith('__statusOutline'));
-            expect(severity.flatMap(helper => helper.data)).toHaveLength(2);
-            expect(drawRings(severity, 40, 40).every(ring => ring.style.stroke === readColorToken('chart-status-critical'))).toBe(true);
-          }
         }
+        case 'scale-diverging': {
+          const { svg, chart } = renderSvg(plot.option as Record<string, unknown>, { symbolSize: [40, 40] });
+          try {
+            const cellPaths = svg.match(/<path[^>]*ecmeta_series_index="0"[^>]*>/g) ?? [];
+            expect(cellPaths.map(path => path.match(/fill="([^"]+)"/)?.[1])).toEqual([
+              'chart-heat-div-0', 'chart-heat-div-1', 'chart-heat-div-2', 'chart-heat-div-3', 'chart-heat-div-4',
+            ].map(t => readColorToken(t as ThemeColorToken)));
+          } finally { chart.dispose(); }
+          expect(screen.getByText('기준 0')).toBeInTheDocument();
+          break;
+        }
+        case 'scale-threshold': {
+          const { svg, chart } = renderSvg(plot.option as Record<string, unknown>, { symbolSize: [40, 40] });
+          try {
+            const cellPaths = svg.match(/<path[^>]*ecmeta_series_index="0"[^>]*>/g) ?? [];
+            expect(cellPaths.map(path => path.match(/fill="([^"]+)"/)?.[1])).toEqual([
+              'chart-status-good', 'chart-status-warn', 'chart-status-critical',
+            ].map(t => readColorToken(t as ThemeColorToken)));
+          } finally { chart.dispose(); }
+          for (const label of ['양호', '주의', '경고']) expect(screen.getByText(label)).toBeInTheDocument();
+          break;
+        }
+        case 'scale-flat': {
+          const steps = screen.getByRole('group', { name: '7 s' }).querySelectorAll('[data-heatmap-step]');
+          expect(steps).toHaveLength(1);
+          expect(scatter.data[0]?.itemStyle.color).toBe(readColorToken('chart-heat-seq-2'));
+          expect(steps[0]).toHaveStyle({ backgroundColor: readColorToken('chart-heat-seq-2') });
+          break;
+        }
+        case 'categorical': {
+          const expectedTones = ['success', 'warning', 'danger', 'neutral', 'info'] as const;
+          expect(scatter.itemStyle?.opacity).toBe(1);
+          for (const [index, tone] of expectedTones.entries()) {
+            const pair = HEATMAP_CATEGORY_TOKENS[tone];
+            expect(scatter.data[index]?.itemStyle.color).toBe(readColorToken(pair.fill));
+            expect(scatter.data[index]?.label.color).toBe(readColorToken(pair.text));
+          }
+          break;
+        }
+        case 'categorical-unknown': {
+          expect(scatter.data[1]?.itemStyle.color).toBe(readColorToken(UNKNOWN_HEATMAP_CATEGORY_TOKENS.fill));
+          expect(scatter.data[1]?.label.color).toBe(readColorToken(UNKNOWN_HEATMAP_CATEGORY_TOKENS.text));
+          fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+          expect(within(screen.getByRole('table')).getByText('미확인')).toBeInTheDocument();
+          break;
+        }
+        case 'sparse-empty-coord': {
+          expect(scatter.data).toHaveLength(2);
+          fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+          expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+          expect(screen.getByText(/4칸 비어 있음/)).toBeInTheDocument();
+          break;
+        }
+        case 'controlled-vs-local': {
+          expect(selectionGeometry(2, 1, 40, 40).selection[0]?.data.map(row => row[0])).toEqual([0]);
+          fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+          fireEvent.click(itemAt(screen.getAllByRole('checkbox'), 1));
+          expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('SYN · B');
+          expect(selectionGeometry(2, 1, 40, 40).selection[0]?.data.map(row => row[0])).toEqual([1]);
+          mounted.update?.({ ...mountedSpec, selectedCell: null });
+          expect(selectionGeometry(2, 1, 40, 40).selection).toHaveLength(0);
+          break;
+        }
+        case 'non-actionable': {
+          expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('SYN · A');
+          expect(screen.getByRole('button', { name: '선택 지점 실행' })).toBeDisabled();
+          expect(screen.getByRole('button', { name: '상세' })).toBeDisabled();
+          break;
+        }
+        case 'unshareable': {
+          fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+          const checkboxes = screen.getAllByRole('checkbox');
+          expect(checkboxes[0]).toBeDisabled();
+          expect(checkboxes[1]).toBeEnabled();
+          act(() => plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, {} as never));
+          expect(onMarkChange).not.toHaveBeenCalled();
+          break;
+        }
+        case 'scroll-viewport': {
+          const img = screen.getByRole('img');
+          const scrollRegion = img.parentElement!;
+          expect(scrollRegion).toHaveAttribute('tabindex', '0');
+          expect(scrollRegion).toHaveClass('overflow-y-auto');
+          expect(plot.height).toBeGreaterThanOrEqual(heatmapMinCanvasHeight(baseSpec.yLabels.length, baseSpec.minRowHeight!));
+          const canvas = img.appendChild(document.createElement('canvas'));
+          expect(fireEvent.mouseDown(canvas, { shiftKey: true, button: 0 })).toBe(false);
+          break;
+        }
+        case 'table-view': {
+          fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+          const first = itemAt(screen.getAllByRole('checkbox'), 0);
+          fireEvent.click(first);
+          expect(first).toBeChecked();
+          expect(selectionGeometry(2, 1, 40, 40).selection[0]?.data.map(row => row[0])).toEqual([0]);
+          expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('SYN · A');
+          break;
+        }
+        case 'brush-mode': {
+          const brushBtn = screen.getByRole('button', { name: '구간 선택' });
+          fireEvent.click(brushBtn);
+          expect(brushBtn).toHaveAttribute('aria-pressed', 'true');
+          expect(plot.brushCursor?.brushType).toBe('rect');
+          act(() => plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, {} as never));
+          expect(onActivate).not.toHaveBeenCalled();
+          break;
+        }
+        default:
+          assertNever(check);
       }
     });
   }

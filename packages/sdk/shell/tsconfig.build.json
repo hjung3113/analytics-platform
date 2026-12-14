@@ -20,5 +20,5 @@
     }
   },
   "include": ["src"],
-  "exclude": ["**/*.test.*", "**/__tests__/**", "**/__fixtures__/**", "src/test-setup.ts", "src/vitest.setup.ts"]
+  "exclude": ["**/*.test.*", "**/__tests__/**", "**/__fixtures__/**", "src/routing/commandPalette.design.ts", "src/test-setup.ts", "src/vitest.setup.ts"]
 }
