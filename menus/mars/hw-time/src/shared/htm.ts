@@ -23,6 +23,7 @@ export function htmStatusView(judgement: Pick<HtmJudgement, 'status' | 'reason' 
         : { tone: 'neutral', label: t(HW_TIME_MESSAGES.htmStatusNotMeasured), reason: t(HW_TIME_MESSAGES.htmReasonNotMeasured) };
     case 'recipe-unsplit':
       return { tone: 'neutral', label: t(HW_TIME_MESSAGES.htmStatusRecipeUnsplit), reason: t(HW_TIME_MESSAGES.htmReasonRecipeUnsplit) };
+    case undefined:
     default:
       return { tone: 'neutral', label: t(HW_TIME_NEW_PANEL_MESSAGES.unjudgeable) };
   }
