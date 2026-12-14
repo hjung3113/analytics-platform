@@ -35,50 +35,6 @@ function CandidateTeamOptions({ ids, names }: { ids: readonly string[]; names: N
   ));
 }
 
-function AutomaticAssigneePreview({
-  conversion,
-  names,
-}: {
-  conversion: UseTaskRequestConversionResult;
-  names: NameMaps;
-}) {
-  const system = names.managedSystemDefaultsReady
-    ? names.managedSystemsById[conversion.managedSystemId]
-    : undefined;
-  const defaultActorId = system?.defaultOwnerTeamId ? undefined : system?.defaultOwnerActorId;
-  const candidates = conversion.assigneeCandidates;
-  const actor = conversion.canConvert && candidates.kind === 'ready'
-    ? candidates.actors.find(({ id }) => id === defaultActorId)
-    : undefined;
-  let text = TASK_REQUEST_COPY.automaticTargetAtConversion;
-  if (actor) {
-    text = TASK_REQUEST_COPY.automaticTargetActor(personFallbackLabel({
-      id: actor.id,
-      displayName: actor.display_name,
-      email: actor.email,
-    }));
-  } else if (
-    conversion.canSubmit && system && !system.defaultOwnerTeamId &&
-    (!defaultActorId || candidates.kind === 'ready') &&
-    conversion.analyticsAreasReady
-  ) {
-    const selection = conversion.analyticsAreaSelection;
-    const area = selection.kind === 'active'
-      ? conversion.analyticsAreas?.find(({ id }) => id === selection.id)
-      : undefined;
-    // The team options provide labels. Team assignment is confirmed during conversion.
-    if (selection.kind === 'none' || (area && !area.owner_team_id)) {
-      text = TASK_REQUEST_COPY.automaticTargetUnassigned;
-    }
-  }
-
-  return (
-    <p className="text-xs text-text-secondary" data-testid="task-request-convert-automatic-target">
-      {text}
-    </p>
-  );
-}
-
 function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionResult }) {
   const { assigneeCandidates } = conversion;
   const [retryStarted, setRetryStarted] = React.useState(false);
@@ -297,7 +253,9 @@ export function TaskRequestConversionForm({
         {conversion.responsibilityMode === 'automatic' && (
           <>
             <p className="text-xs text-text-muted">{TASK_REQUEST_COPY.automaticNote}</p>
-            <AutomaticAssigneePreview conversion={conversion} names={names} />
+            <p className="text-xs text-text-secondary" data-testid="task-request-convert-automatic-target">
+              {conversion.automaticAssigneePreview}
+            </p>
           </>
         )}
         {conversion.responsibilityMode === 'actor' && <AssigneePicker conversion={conversion} />}

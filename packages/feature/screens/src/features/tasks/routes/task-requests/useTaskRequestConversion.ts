@@ -8,6 +8,7 @@ import { isPermissionDenied } from '../../../../lib/api/types';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
+import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
 import { zodIssueMessage } from '../../../../lib/forms/zodIssueMessage';
 import { useHostNavigate, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
@@ -22,7 +23,7 @@ import {
   taskPrioritySchema,
 } from '@ap/feature-shared';
 import { personFallbackLabel } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 import {
@@ -37,7 +38,6 @@ import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermiss
 export interface UseTaskRequestConversionArgs {
   item: TaskRequestDto;
   currentRole: string | null;
-  automaticOwnerActorId?: string | undefined;
   defaultAnalyticsAreaId?: string | null;
   defaultAnalyticsAreaResolved?: boolean;
 }
@@ -58,12 +58,32 @@ type ConversionSubmission = {
   refreshCandidates: RefreshTaskAssigneeCandidates | null;
 };
 
+type ResponsibilityMode = 'automatic' | 'unassigned' | 'actor' | 'team';
+
+type ConversionForm =
+  | { kind: 'closed'; mode: ResponsibilityMode }
+  | { kind: 'manual'; mode: Exclude<ResponsibilityMode, 'automatic'>; requestId: string }
+  | { kind: 'automatic'; startedAt: number; requestId: string; managedSystemId: string };
+
+function readSince<T>(
+  query: UseQueryResult<T>,
+  startedAt: number | null,
+): T | undefined {
+  if (query.isSuccess && query.fetchStatus === 'idle' && updatedSince(query.dataUpdatedAt, startedAt)) {
+    return query.data;
+  }
+  return undefined;
+}
+
+function updatedSince(dataUpdatedAt: number, startedAt: number | null): boolean {
+  return startedAt !== null && dataUpdatedAt >= startedAt;
+}
+
 export const TASK_PRIORITIES: readonly TaskPriority[] = taskPrioritySchema.options;
 
 export interface UseTaskRequestConversionResult {
-  managedSystemId: string;
   open: boolean;
-  setOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setOpen: (open: boolean) => void;
   title: string;
   setTitle: (value: string) => void;
   titleError: string | null;
@@ -71,8 +91,9 @@ export interface UseTaskRequestConversionResult {
   titleMaxLength: number;
   priority: TaskPriority;
   setPriority: (value: TaskPriority) => void;
-  responsibilityMode: 'automatic' | 'unassigned' | 'actor' | 'team';
-  setResponsibilityMode: (value: 'automatic' | 'unassigned' | 'actor' | 'team') => void;
+  responsibilityMode: ResponsibilityMode;
+  setResponsibilityMode: (value: ResponsibilityMode) => void;
+  automaticAssigneePreview: string;
   teamId: string;
   setTeamId: (value: string) => void;
   assigneeId: string;
@@ -95,8 +116,7 @@ export interface UseTaskRequestConversionResult {
   analyticsAreaSelection: AnalyticsAreaSelection;
   analyticsAreaUnresolvedReason: 'source-unavailable' | 'selection-unavailable' | null;
   setAnalyticsAreaId: (value: string) => void;
-  analyticsAreas: Array<{ id: string; name: string; owner_team_id?: string | null }> | undefined;
-  analyticsAreasReady: boolean;
+  analyticsAreas: Array<{ id: string; name: string }> | undefined;
   isPending: boolean;
   /** Last conversion mutation's settled result, independent of toast state. */
   result: TaskDto | null;
@@ -111,7 +131,6 @@ export interface UseTaskRequestConversionResult {
 export function useTaskRequestConversion({
   item,
   currentRole,
-  automaticOwnerActorId,
   defaultAnalyticsAreaId = null,
   defaultAnalyticsAreaResolved = true,
 }: UseTaskRequestConversionArgs): UseTaskRequestConversionResult {
@@ -124,17 +143,18 @@ export function useTaskRequestConversion({
     itemRef.current = item;
   }, [item]);
   const selectedRequestId = item.id;
-  const lastResetRequestIdRef = React.useRef(selectedRequestId);
-  const [convertOpen, setConvertOpen] = React.useState(false);
+  const managedSystemId = item.primary_managed_system_id;
+  const requestId = JSON.stringify([item.workspace_id, selectedRequestId]);
+  const lastResetRequestIdRef = React.useRef(requestId);
+  const [form, setForm] = React.useState<ConversionForm>({ kind: 'closed', mode: 'automatic' });
+  const convertOpen = form.kind !== 'closed' && form.requestId === requestId;
+  const responsibilityMode = form.kind === 'automatic' ? 'automatic' : form.mode;
   const [convertTitle, setConvertTitle] = React.useState(() =>
     defaultConvertTitle(item.requested_outcome),
   );
   const [convertTitleError, setConvertTitleError] = React.useState<string | null>(null);
   const convertTitleInputRef = React.useRef<HTMLInputElement>(null);
   const [convertPriority, setConvertPriority] = React.useState<TaskPriority>('medium');
-  const [responsibilityMode, setResponsibilityMode] = React.useState<
-    'automatic' | 'unassigned' | 'actor' | 'team'
-  >('automatic');
   const [teamId, setTeamId] = React.useState('');
   const [convertAssigneeId, setConvertAssigneeId] = React.useState('');
   const [assigneeError, setAssigneeError] = React.useState<string | null>(null);
@@ -146,23 +166,28 @@ export function useTaskRequestConversion({
   const analyticsAreaEdited = React.useRef(false);
 
   React.useEffect(() => {
-    if (lastResetRequestIdRef.current === selectedRequestId) return;
-    lastResetRequestIdRef.current = selectedRequestId;
+    if (lastResetRequestIdRef.current === requestId) return;
+    lastResetRequestIdRef.current = requestId;
     const selectedItem = itemRef.current;
     setConvertTitle(defaultConvertTitle(selectedItem.requested_outcome));
     setConvertTitleError(null);
     setConvertPriority('medium');
     setConvertAssigneeId('');
     setAssigneeError(null);
-    setResponsibilityMode('automatic');
     setTeamId('');
     setConvertDueDate('');
     setConvertMilestoneId('');
     setConvertAnalyticsAreaSelection({ kind: 'none' });
     setAnalyticsAreaChoiceInitialized(false);
     analyticsAreaEdited.current = false;
-    setConvertOpen(false);
-  }, [selectedRequestId]);
+    setForm({ kind: 'closed', mode: 'automatic' });
+  }, [requestId]);
+
+  React.useEffect(() => {
+    if (convertOpen && form.kind === 'automatic' && form.managedSystemId !== managedSystemId) {
+      setForm({ ...form, managedSystemId, startedAt: Date.now() });
+    }
+  }, [convertOpen, form, managedSystemId]);
 
   const manageCheck = useQuery({
     queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: item.primary_managed_system_id }),
@@ -176,18 +201,67 @@ export function useTaskRequestConversion({
   });
   const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
 
-  const { candidates: assigneeCandidates, captureRefresh } = useTaskAssigneeCandidates({
+  const previewStartedAt = convertOpen && form.kind === 'automatic' &&
+    form.managedSystemId === managedSystemId && canManage
+    ? form.startedAt
+    : null;
+  const systemCatalog = managedSystemsCatalogQuery();
+  const managedSystemsQuery = useQuery({
+    ...systemCatalog,
+    queryKey: [...systemCatalog.queryKey, 'conversion-preview'],
+    initialData: () =>
+      queryClient.getQueryData<Awaited<ReturnType<typeof systemCatalog.queryFn>>>(systemCatalog.queryKey),
+    initialDataUpdatedAt: () => queryClient.getQueryState(systemCatalog.queryKey)?.dataUpdatedAt,
+    enabled: false,
+    retry: false,
+  });
+  const system = readSince(managedSystemsQuery, previewStartedAt)?.items.find(
+    ({ id }) => id === item.primary_managed_system_id,
+  );
+  const defaultActorId = system?.default_owner_team_id ? null : system?.default_owner_actor_id;
+  const {
+    candidates: assigneeCandidates,
+    dataUpdatedAt: candidatesUpdatedAt,
+    captureRefresh,
+  } = useTaskAssigneeCandidates({
     workspaceId: item.workspace_id,
     managedSystemId: item.primary_managed_system_id,
     enabled: convertOpen && canManage && (
-      responsibilityMode === 'actor' || (responsibilityMode === 'automatic' && Boolean(automaticOwnerActorId))
+      responsibilityMode === 'actor' || (responsibilityMode === 'automatic' && Boolean(defaultActorId))
     ),
   });
 
+  const areaCatalog = analyticsAreasCatalogQuery(item.primary_managed_system_id);
   const analyticsAreasQuery = useQuery({
-    ...analyticsAreasCatalogQuery(item.primary_managed_system_id),
+    ...areaCatalog,
     enabled: convertOpen,
   });
+  // A cold picker read can serve the preview. Refresh a warm catalog independently
+  // so a preview failure cannot invalidate the operator's Area selection.
+  const previewAreasQuery = useQuery({
+    ...areaCatalog,
+    queryKey: [...areaCatalog.queryKey, 'conversion-preview'],
+    enabled: false,
+    retry: false,
+  });
+  const pickerAreasRead = readSince(analyticsAreasQuery, previewStartedAt);
+  const pickerReadFailedThisOpening = analyticsAreasQuery.isError &&
+    updatedSince(analyticsAreasQuery.errorUpdatedAt, previewStartedAt);
+  const refreshPreviewAreas = previewStartedAt !== null &&
+    analyticsAreasQuery.fetchStatus === 'idle' &&
+    (analyticsAreasQuery.isSuccess || analyticsAreasQuery.isError) &&
+    pickerAreasRead === undefined && !pickerReadFailedThisOpening;
+  const freshAreaCatalog = refreshPreviewAreas
+    ? readSince(previewAreasQuery, previewStartedAt)
+    : pickerAreasRead;
+  const { refetch: refetchSystems } = managedSystemsQuery;
+  const { refetch: refetchPreviewAreas } = previewAreasQuery;
+  React.useEffect(() => {
+    if (previewStartedAt !== null) void refetchSystems({ cancelRefetch: false });
+  }, [previewStartedAt, requestId, managedSystemId, refetchSystems]);
+  React.useEffect(() => {
+    if (refreshPreviewAreas) void refetchPreviewAreas({ cancelRefetch: false });
+  }, [refreshPreviewAreas, previewStartedAt, requestId, managedSystemId, refetchPreviewAreas]);
   const activeAnalyticsAreaOptions = React.useMemo(
     () => analyticsAreasQuery.data?.items.filter((area) => area.archived_at === null),
     [analyticsAreasQuery.data?.items],
@@ -245,6 +319,28 @@ export function useTaskRequestConversion({
     : convertAnalyticsAreaSelection;
   const analyticsAreaUnresolvedReason =
     analyticsAreaSelection.kind === 'unresolved' ? analyticsAreaSelection.reason : null;
+  let automaticAssigneePreview: string = TASK_REQUEST_COPY.automaticTargetAtConversion;
+  if (system && !system.default_owner_team_id && freshAreaCatalog) {
+    const canPreviewActor = assigneeCandidates.kind === 'ready' &&
+      updatedSince(candidatesUpdatedAt, previewStartedAt);
+    const actor = canPreviewActor
+      ? assigneeCandidates.actors.find(({ id }) => id === defaultActorId)
+      : undefined;
+    if (actor) {
+      automaticAssigneePreview = TASK_REQUEST_COPY.automaticTargetActor(personFallbackLabel({
+        id: actor.id,
+        displayName: actor.display_name,
+        email: actor.email,
+      }));
+    } else if ((!defaultActorId || canPreviewActor) && analyticsAreaChoiceInitialized) {
+      const area = analyticsAreaSelection.kind === 'active'
+        ? freshAreaCatalog.items.find(({ id, archived_at }) => id === analyticsAreaSelection.id && archived_at === null)
+        : undefined;
+      if (analyticsAreaSelection.kind === 'none' || (area && !area.owner_team_id)) {
+        automaticAssigneePreview = TASK_REQUEST_COPY.automaticTargetUnassigned;
+      }
+    }
+  }
 
   React.useEffect(() => {
     if (!selectedAnalyticsAreaUnavailable || convertAnalyticsAreaSelection.kind !== 'active') {
@@ -350,7 +446,10 @@ export function useTaskRequestConversion({
             }
           : {}),
       });
-      setConvertOpen(false);
+      setForm((current) => ({
+        kind: 'closed',
+        mode: current.kind === 'automatic' ? 'automatic' : current.mode,
+      }));
     },
     onError: (err, { refreshCandidates, selectionKey }) => {
       if (refreshCandidates && isIneligibleTaskResponsibilityActor(err)) {
@@ -418,9 +517,17 @@ export function useTaskRequestConversion({
   }
 
   return {
-    managedSystemId: item.primary_managed_system_id,
     open: convertOpen,
-    setOpen: setConvertOpen,
+    setOpen: (open) => {
+      if (open === convertOpen) return;
+      if (!open) {
+        setForm({ kind: 'closed', mode: responsibilityMode });
+      } else if (responsibilityMode === 'automatic') {
+        setForm({ kind: 'automatic', startedAt: Date.now(), requestId, managedSystemId });
+      } else {
+        setForm({ kind: 'manual', mode: responsibilityMode, requestId });
+      }
+    },
     title: convertTitle,
     setTitle: (value) => {
       setConvertTitle(value);
@@ -433,11 +540,18 @@ export function useTaskRequestConversion({
     setPriority: setConvertPriority,
     responsibilityMode,
     setResponsibilityMode: (value) => {
-      setResponsibilityMode(value);
+      if (!convertOpen) {
+        setForm({ kind: 'closed', mode: value });
+      } else if (value !== 'automatic') {
+        setForm({ kind: 'manual', mode: value, requestId });
+      } else if (form.kind !== 'automatic') {
+        setForm({ kind: 'automatic', startedAt: Date.now(), requestId, managedSystemId });
+      }
       setAssigneeError(null);
       setConvertAssigneeId('');
       setTeamId('');
     },
+    automaticAssigneePreview,
     teamId,
     setTeamId,
     assigneeId: convertAssigneeId,
@@ -466,12 +580,7 @@ export function useTaskRequestConversion({
     },
     analyticsAreas: analyticsAreasQuery.isError
       ? undefined
-      : activeAnalyticsAreaOptions?.map(({ id, name, owner_team_id }) => ({
-          id,
-          name,
-          owner_team_id,
-        })),
-    analyticsAreasReady: analyticsAreasQuery.isSuccess && analyticsAreasQuery.fetchStatus === 'idle',
+      : activeAnalyticsAreaOptions?.map(({ id, name }) => ({ id, name })),
     isPending: convertMutation.isPending,
     result: convertMutation.data ?? null,
     error: convertMutation.error ?? null,

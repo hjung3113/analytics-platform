@@ -142,11 +142,8 @@ export function TaskRequestPanelBody({
   }, [decision.result, onDecisionComplete, fullscreen]);
 
   const system = names.managedSystemsById[item.primary_managed_system_id];
-  const automaticOwnerActorId = names.managedSystemDefaultsReady && !system?.defaultOwnerTeamId
-    ? system?.defaultOwnerActorId
-    : undefined;
   const { sourceFindingQuery, conversion, link, resultingTask, taskForOutcome } =
-    useTaskRequestPanelController({ item, currentRole, automaticOwnerActorId });
+    useTaskRequestPanelController({ item, currentRole });
   const showDecisionSummary = item.status === 'converted' || item.status === 'rejected';
   // Known-team candidates for the conversion form's team picker: the Managed
   // System defaults plus every team the queue context already names (FO ADR-0067).

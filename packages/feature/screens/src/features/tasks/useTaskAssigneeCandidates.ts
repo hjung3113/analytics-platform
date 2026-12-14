@@ -72,5 +72,5 @@ export function useTaskAssigneeCandidates({
     };
   }
 
-  return { candidates, captureRefresh };
+  return { candidates, dataUpdatedAt: query.dataUpdatedAt, captureRefresh };
 }

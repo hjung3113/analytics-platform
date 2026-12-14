@@ -6,6 +6,8 @@ import { ApiError } from '../../../../lib/api/types';
 import { useMe } from '../../../../lib/auth/useMe';
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
+import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
+import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
 import { TaskRequestsRoute } from '../../../../test/screen-host/features/tasks/routes/TaskRequestsRoute';
 import { taskRequestPage } from '../../../../test/task-request-pages';
 import type { ListTaskRequestsQuery } from '@ap/feature-shared';
@@ -18,7 +20,7 @@ import { focusManager, QueryClient, QueryClientProvider, useQuery } from '@tanst
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type * as React from 'react';
-import { useLayoutEffect, useSyncExternalStore } from 'react';
+import { Profiler, useLayoutEffect, useSyncExternalStore } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 async function chooseOption(label: string, optionName: string): Promise<void> {
@@ -1464,7 +1466,7 @@ describe('TaskRequestConversionForm automatic assignee preview (#4037 6-03)', ()
       label: 'unassigned fallback when neither system nor area sets a default owner',
       system: { default_owner_actor_id: null, default_owner_team_id: null },
       selectArea: false,
-      expected: '배정할 수 있는 기본 담당자가 없어 담당자 없음으로 전환됩니다.',
+      expected: '배정할 수 있는 기본 담당자가 없어 담당자 없음으로 전환될 것으로 예상됩니다.',
     },
     {
       label: 'area team after a default owner outside the candidate list',
@@ -1555,5 +1557,245 @@ describe('TaskRequestConversionForm automatic assignee preview (#4037 6-03)', ()
     await waitFor(() => {
       expect(screen.getByTestId('task-request-convert-automatic-target')).toHaveTextContent(expected);
     });
+  });
+});
+
+describe('Task Request automatic preview catalog freshness', () => {
+  const previousActorId = '70000000-0000-4000-8000-000000000081';
+  const currentActorId = '70000000-0000-4000-8000-000000000082';
+  const areaId = '70000000-0000-4000-8000-000000000083';
+  const areaTeamId = '70000000-0000-4000-8000-000000000084';
+  const systemId = taskRequest.primary_managed_system_id;
+  const atConversion = '담당자는 Task로 전환할 때 결정됩니다.';
+  const updatedActor = '예상 배정: 새 기본 담당자 (시스템 기본 담당자)';
+  const previewId = 'task-request-convert-automatic-target';
+  const systemRead = vi.mocked(fetchManagedSystems);
+
+  beforeEach(() => {
+    systemRead.mockReset();
+  });
+
+  function systems(actorId: string | null) {
+    return {
+      items: [{
+        id: systemId,
+        workspace_id: taskRequest.workspace_id,
+        slug: 'billing-ops',
+        name: 'Billing Ops',
+        external_key: null,
+        default_owner_actor_id: actorId,
+        default_owner_team_id: null,
+        default_reviewer_actor_id: null,
+        default_reviewer_team_id: null,
+        archived_at: null,
+        archived_by_actor_id: null,
+        created_at: taskRequest.created_at,
+        updated_at: taskRequest.updated_at,
+      }],
+      total: 1,
+    };
+  }
+
+  function areas(teamId: string | null) {
+    return {
+      items: [{
+        id: areaId,
+        workspace_id: taskRequest.workspace_id,
+        managed_system_id: systemId,
+        slug: 'billing-area',
+        name: '정산 분석',
+        owner_team_id: teamId,
+        archived_at: null,
+        archived_by_actor_id: null,
+        created_at: taskRequest.created_at,
+        updated_at: taskRequest.updated_at,
+      }],
+      total: 1,
+    };
+  }
+
+  async function renderWithWarmCatalogs(actorId: string | null) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const warmCache = { updatedAt: Date.now() - 60_000 };
+    queryClient.setQueryData(managedSystemsCatalogQuery().queryKey, systems(actorId), warmCache);
+    queryClient.setQueryData(analyticsAreasCatalogQuery(systemId).queryKey, areas(null), warmCache);
+    api.workspaceActors = [
+      {
+        id: previousActorId,
+        display_name: '이전 기본 담당자',
+        email: 'previous@example.com',
+        role_level: 'developer',
+        actor_type: 'internal_member',
+      },
+      {
+        id: currentActorId,
+        display_name: '새 기본 담당자',
+        email: 'current@example.com',
+        role_level: 'developer',
+        actor_type: 'internal_member',
+      },
+    ];
+    const frames: string[] = [];
+    render(
+      <Profiler id="task-request-conversion" onRender={() => {
+        const preview = screen.queryByTestId(previewId)?.textContent;
+        if (preview) frames.push(preview);
+      }}>
+        <QueryClientProvider client={queryClient}>
+          <TaskRequestsRoute selectedParam={taskRequest.id} />
+        </QueryClientProvider>
+      </Profiler>,
+    );
+    await screen.findByRole('button', { name: '패널 닫기' });
+    return { frames, queryClient };
+  }
+
+  function toggleConversion() {
+    fireEvent.click(screen.getByRole('button', { name: 'Task로 전환' }));
+  }
+
+  it('uses the updated default actor and never previews the cached actor', async () => {
+    const system = deferred<ReturnType<typeof systems>>();
+    const area = deferred<ReturnType<typeof areas>>();
+    systemRead.mockReturnValueOnce(system.promise);
+    api.fetchAnalyticsAreas.mockReturnValueOnce(area.promise);
+    const { frames } = await renderWithWarmCatalogs(previousActorId);
+
+    toggleConversion();
+    expect(await screen.findByTestId(previewId)).toHaveTextContent(atConversion);
+    expect(screen.getByTestId('task-request-convert-submit')).toBeEnabled();
+    expect(candidateRead).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(systemRead).toHaveBeenCalledTimes(1);
+      expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(1);
+    });
+
+    await act(async () => system.resolve(systems(currentActorId)));
+    await waitFor(() => expect(candidateRead).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId(previewId)).toHaveTextContent(atConversion);
+    await act(async () => area.resolve(areas(null)));
+
+    expect(await screen.findByText(updatedActor)).toBeInTheDocument();
+    expect(frames[0]).toBe(atConversion);
+    expect(frames.every((frame) => frame === atConversion || frame === updatedActor)).toBe(true);
+  });
+
+  it('does not preview unassigned while the current Analytics Area owner team is loading', async () => {
+    api.useFindingDetail.mockReturnValue({
+      data: { id: taskRequest.source_id, analytics_area_id: areaId },
+      isSuccess: true,
+      isError: false,
+    });
+    const area = deferred<ReturnType<typeof areas>>();
+    systemRead.mockResolvedValueOnce(systems(null));
+    api.fetchAnalyticsAreas.mockReturnValueOnce(area.promise);
+    const { frames } = await renderWithWarmCatalogs(null);
+
+    toggleConversion();
+    expect(await screen.findByTestId(previewId)).toHaveTextContent(atConversion);
+    expect(screen.getByTestId('task-request-convert-submit')).toBeEnabled();
+    await waitFor(() => expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(1));
+    await act(async () => area.resolve(areas(areaTeamId)));
+    expect(screen.getByTestId(previewId)).toHaveTextContent(atConversion);
+    expect(frames.every((frame) => frame === atConversion)).toBe(true);
+  });
+
+  it.each(['system', 'area'] as const)(
+    'keeps the preview generic when the %s catalog refresh returns 500',
+    async (failingCatalog) => {
+      api.useFindingDetail.mockReturnValue({
+        data: { id: taskRequest.source_id, analytics_area_id: areaId },
+        isSuccess: true,
+        isError: false,
+      });
+      const error = new ApiError(500, { code: 'internal.unexpected', message: 'Catalog unavailable' });
+      const system = deferred<ReturnType<typeof systems>>();
+      const area = deferred<ReturnType<typeof areas>>();
+      systemRead.mockReturnValueOnce(system.promise);
+      api.fetchAnalyticsAreas.mockReturnValueOnce(area.promise);
+      const { frames, queryClient } = await renderWithWarmCatalogs(previousActorId);
+
+      toggleConversion();
+      expect(await screen.findByTestId(previewId)).toHaveTextContent(atConversion);
+      expect(candidateRead).not.toHaveBeenCalled();
+      await waitFor(() => {
+        expect(systemRead).toHaveBeenCalledTimes(1);
+        expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(1);
+      });
+      await act(async () => {
+        if (failingCatalog === 'system') {
+          area.resolve(areas(null));
+          system.reject(error);
+        } else {
+          system.resolve(systems(previousActorId));
+          area.reject(error);
+        }
+      });
+      await waitFor(() => {
+        expect(queryClient.getQueryCache().findAll().some((query) => query.state.error === error)).toBe(true);
+      });
+      expect(screen.getByTestId(previewId)).toHaveTextContent(atConversion);
+      expect(screen.getByTestId('task-request-convert-submit')).toBeEnabled();
+      expect(screen.getByRole('combobox', { name: '분석 영역' })).toHaveTextContent('정산 분석');
+      expect(frames.every((frame) => frame === atConversion)).toBe(true);
+    },
+  );
+
+  it('refreshes both catalogs each time automatic conversion opens', async () => {
+    systemRead.mockResolvedValueOnce(systems(currentActorId)).mockResolvedValueOnce(systems(currentActorId));
+    api.fetchAnalyticsAreas.mockResolvedValue(areas(null));
+    await renderWithWarmCatalogs(previousActorId);
+
+    toggleConversion();
+    expect(await screen.findByText(updatedActor)).toBeInTheDocument();
+    toggleConversion();
+    expect(screen.queryByTestId(previewId)).not.toBeInTheDocument();
+    toggleConversion();
+    expect(await screen.findByText(updatedActor)).toBeInTheDocument();
+    expect(systemRead).toHaveBeenCalledTimes(2);
+    expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips the preview reads when reopened in manual mode and refreshes when switching back', async () => {
+    systemRead.mockResolvedValueOnce(systems(currentActorId)).mockResolvedValueOnce(systems(currentActorId));
+    api.fetchAnalyticsAreas.mockResolvedValue(areas(null));
+    await renderWithWarmCatalogs(previousActorId);
+
+    toggleConversion();
+    expect(await screen.findByText(updatedActor)).toBeInTheDocument();
+    await chooseOption('담당자', '사용자 지정');
+    toggleConversion();
+    toggleConversion();
+    expect(await screen.findByRole('combobox', { name: '담당 사용자' })).toBeInTheDocument();
+    expect(systemRead).toHaveBeenCalledTimes(1);
+    expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(1);
+
+    await chooseOption('담당자', '자동 배정');
+    expect(await screen.findByText(updatedActor)).toBeInTheDocument();
+    expect(systemRead).toHaveBeenCalledTimes(2);
+    expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes both catalogs when returning to automatic after a failed picker read', async () => {
+    systemRead.mockResolvedValue(systems(currentActorId));
+    api.fetchAnalyticsAreas.mockResolvedValue(areas(null));
+    const { queryClient } = await renderWithWarmCatalogs(previousActorId);
+    toggleConversion();
+    expect(await screen.findByText(updatedActor)).toBeInTheDocument();
+    await chooseOption('담당자', '미배정');
+
+    api.fetchAnalyticsAreas.mockRejectedValueOnce(
+      new ApiError(500, { code: 'internal.unexpected', message: 'Catalog unavailable' }),
+    );
+    await act(async () => queryClient.invalidateQueries({
+      queryKey: analyticsAreasCatalogQuery(systemId).queryKey,
+      exact: true,
+    }));
+    expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(2);
+
+    await chooseOption('담당자', '자동 배정');
+    await waitFor(() => expect(api.fetchAnalyticsAreas).toHaveBeenCalledTimes(3));
+    expect(systemRead).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText(updatedActor)).toBeInTheDocument();
   });
 });

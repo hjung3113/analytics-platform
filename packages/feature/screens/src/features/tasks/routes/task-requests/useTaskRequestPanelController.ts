@@ -8,11 +8,9 @@ import { useTaskRequestLink } from './useTaskRequestLink';
 export function useTaskRequestPanelController({
   item,
   currentRole,
-  automaticOwnerActorId,
 }: {
   item: TaskRequestDto;
   currentRole: string | null;
-  automaticOwnerActorId?: string | undefined;
 }) {
   const sourceFindingQuery = useFindingDetail(
     item.source_type === 'finding' ? item.source_id : null,
@@ -24,7 +22,6 @@ export function useTaskRequestPanelController({
   const conversion = useTaskRequestConversion({
     item,
     currentRole,
-    automaticOwnerActorId,
     defaultAnalyticsAreaId: sourceAnalyticsAreaId,
     defaultAnalyticsAreaResolved:
       item.source_type !== 'finding' ||

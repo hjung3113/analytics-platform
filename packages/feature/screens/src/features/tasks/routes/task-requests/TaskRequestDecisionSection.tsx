@@ -76,7 +76,7 @@ export function TaskRequestDecisionSection({
                 className="w-full"
                 data-testid="task-request-convert-action"
                 onClick={() => {
-                  conversion.setOpen((open) => !open);
+                  conversion.setOpen(!conversion.open);
                   link.setOpen(false);
                 }}
               >

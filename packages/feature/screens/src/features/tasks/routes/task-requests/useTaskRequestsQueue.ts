@@ -293,7 +293,6 @@ export function useTaskRequestsQueue({
   }, [selectedParam, selectedId, restoredDetail, managedSystem, activeTab]);
 
   const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
-  const managedSystemDefaultsReady = managedSystemsQuery.isSuccess && managedSystemsQuery.fetchStatus === 'idle';
 
   const actorIds = React.useMemo(() => {
     const ids = new Set<string>();
@@ -302,14 +301,8 @@ export function useTaskRequestsQueue({
       if (item.reviewer_actor_id) ids.add(item.reviewer_actor_id);
       if (item.assigned_reviewer_actor_id) ids.add(item.assigned_reviewer_actor_id);
     }
-    const selectedSystem = selected
-      ? managedSystemsQuery.data?.items.find(
-          (system) => system.id === selected.primary_managed_system_id,
-        )
-      : undefined;
-    if (selectedSystem?.default_owner_actor_id) ids.add(selectedSystem.default_owner_actor_id);
     return [...ids];
-  }, [items, selected, managedSystemsQuery.data?.items]);
+  }, [items, selected]);
   const teamIds = React.useMemo(() => {
     const ids = new Set<string>();
     for (const item of [...items, ...(selected ? [selected] : [])]) {
@@ -353,7 +346,6 @@ export function useTaskRequestsQueue({
         ...(ms.default_reviewer_team_id
           ? { defaultReviewerTeamId: ms.default_reviewer_team_id }
           : {}),
-        ...(ms.default_owner_actor_id ? { defaultOwnerActorId: ms.default_owner_actor_id } : {}),
         ...(ms.default_owner_team_id ? { defaultOwnerTeamId: ms.default_owner_team_id } : {}),
       };
     }
@@ -366,7 +358,6 @@ export function useTaskRequestsQueue({
     return {
       actorsById,
       actorsPending: actorIds.length > 0 && actorsQuery.isPending,
-      managedSystemDefaultsReady,
       managedSystemsById,
       ...(Object.keys(teamsById).length > 0 ? { teamsById } : {}),
     };
@@ -376,7 +367,6 @@ export function useTaskRequestsQueue({
     actorsQuery.data?.teams,
     actorsQuery.isError,
     actorsQuery.isPending,
-    managedSystemDefaultsReady,
     managedSystemsQuery.data?.items,
   ]);
 

@@ -25,7 +25,7 @@ export const TASK_REQUEST_COPY = {
   automaticNote: '자동 배정은 설정된 기본값을 사용합니다.',
   automaticTargetActor: (name: string) => `예상 배정: ${name} (시스템 기본 담당자)`,
   automaticTargetAtConversion: '담당자는 Task로 전환할 때 결정됩니다.',
-  automaticTargetUnassigned: '배정할 수 있는 기본 담당자가 없어 담당자 없음으로 전환됩니다.',
+  automaticTargetUnassigned: '배정할 수 있는 기본 담당자가 없어 담당자 없음으로 전환될 것으로 예상됩니다.',
   converted: (displayId: string, assignee: string) =>
     `Task ${displayId}${/[036]$/.test(displayId) ? '으로' : '로'} 전환했습니다. 담당자: ${assignee}`,
   convertToTask: 'Task로 전환',
