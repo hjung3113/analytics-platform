@@ -23,6 +23,7 @@ it('the menu can consume the closed response shapes for every typed eqv read', (
   type LayoutRevisions = Read<ReadById<'eqv.layoutRevisions'>>;
   type LayoutRevision = Read<ReadById<'eqv.layoutRevision'>>;
   type Templates = Read<ReadById<'eqv.templates'>>;
+  type Template = Read<ReadById<'eqv.template'>>;
   type EquipmentOptions = Read<ReadById<'eqv.equipment-options'>>;
   type AliasRules = Read<ReadById<'eqv.aliasRules'>>;
   type TypeDictionary = Read<ReadById<'eqv.typeDictionary'>>;
@@ -41,7 +42,7 @@ it('the menu can consume the closed response shapes for every typed eqv read', (
   expectTypeOf<LayoutRevisions>().toExtend<ClosedWire<Data<typeof studio.layoutRevisionsEndpoint>, LayoutRevisions>>();
   expectTypeOf<LayoutRevision>().toExtend<ClosedWire<Data<typeof studio.layoutRevisionEndpoint>, LayoutRevision>>();
   expectTypeOf<Templates>().toExtend<ClosedWire<Data<typeof studio.templatesEndpoint>, Templates>>();
-  // `eqv.template` remains on the legacy list: `repositories/eqv-read.ts:getTemplate` spreads the full table row (`workspaceId`, `createdBy`).
+  expectTypeOf<Template>().toExtend<ClosedWire<Data<typeof studio.templateEndpoint>, Template>>();
   expectTypeOf<EquipmentOptions>().toExtend<ClosedWire<Data<typeof topview.equipmentOptions>, EquipmentOptions>>();
   expectTypeOf<AliasRules>().toExtend<ClosedWire<Data<typeof studio.aliasRulesEndpoint>, AliasRules>>();
   expectTypeOf<TypeDictionary>().toExtend<ClosedWire<Data<typeof studio.typeDictionaryEndpoint>, TypeDictionary>>();
@@ -57,7 +58,7 @@ it('the menu can consume the closed response shapes for every typed eqv read', (
 });
 
 it('every typed eqv read sends no data with an empty or error outcome', () => {
-  type TypedRead = ReadById<Exclude<Contribution['endpoints'][number]['spec']['id'], 'eqv.template'>>;
+  type TypedRead = ReadById<Contribution['endpoints'][number]['spec']['id']>;
   type NotOk = Exclude<Awaited<ReturnType<TypedRead['handle']>>, { outcome: 'ok' }>;
   expectTypeOf<NotOk['data']>().toEqualTypeOf<null>();
 });
@@ -68,6 +69,7 @@ it('the registered input contracts admit the menu wire value types', () => {
   expectTypeOf<Params<typeof studio.layoutRevisionsEndpoint>>().toExtend<Wire<ReadById<'eqv.layoutRevisions'>>>();
   expectTypeOf<Params<typeof studio.layoutRevisionEndpoint>>().toExtend<Wire<ReadById<'eqv.layoutRevision'>>>();
   expectTypeOf<Params<typeof studio.templatesEndpoint>>().toExtend<Wire<ReadById<'eqv.templates'>>>();
+  expectTypeOf<Params<typeof studio.templateEndpoint>>().toExtend<Wire<ReadById<'eqv.template'>>>();
   expectTypeOf<Params<typeof topview.equipmentOptions>>().toExtend<Wire<ReadById<'eqv.equipment-options'>>>();
   expectTypeOf<Params<typeof studio.aliasRulesEndpoint>>().toExtend<Wire<ReadById<'eqv.aliasRules'>>>();
   expectTypeOf<Params<typeof studio.typeDictionaryEndpoint>>().toExtend<Wire<ReadById<'eqv.typeDictionary'>>>();
@@ -90,6 +92,7 @@ it('the registered allow-lists have exactly the declared menu keys', () => {
   expectTypeOf<ParamsById<'eqv.layoutRevisions'>>().toEqualTypeOf<keyof typeof studio.layoutRevisionsEndpoint.paramKeys>();
   expectTypeOf<ParamsById<'eqv.layoutRevision'>>().toEqualTypeOf<keyof typeof studio.layoutRevisionEndpoint.paramKeys>();
   expectTypeOf<ParamsById<'eqv.templates'>>().toEqualTypeOf<keyof typeof studio.templatesEndpoint.paramKeys>();
+  expectTypeOf<ParamsById<'eqv.template'>>().toEqualTypeOf<keyof typeof studio.templateEndpoint.paramKeys>();
   // A `Record<string, never>` spec widens its `paramKeys` type, so the menu's empty list is compared at runtime below.
   expectTypeOf<ParamsById<'eqv.equipment-options'>>().toEqualTypeOf<never>();
   expectTypeOf<{ other: string }>().not.toExtend<Params<typeof topview.equipmentOptions>>();
@@ -124,6 +127,7 @@ const LAYOUT_ID = 'my-layout';
 const requiredEmptyInput = {};
 const requiredLayoutInput = { layoutId: LAYOUT_ID };
 const requiredRevisionInput = { layoutId: LAYOUT_ID, revision: SHA256 };
+const requiredTemplateInput = { templateId: 'my-template' };
 const requiredScopeInput = { level: 'global' as const };
 const requiredEquipmentInput = { equipmentId: EQ_ID };
 const requiredMappingVersionInput = { equipmentId: EQ_ID, hash: SHA256 };
@@ -136,7 +140,7 @@ const eqvReads = [
   [studio.layoutRevisionsEndpoint, requiredLayoutInput],
   [studio.layoutRevisionEndpoint, requiredRevisionInput],
   [studio.templatesEndpoint, requiredEmptyInput],
-  [studio.templateEndpoint, { templateId: 'my-template' }],
+  [studio.templateEndpoint, requiredTemplateInput],
   [topview.equipmentOptions, requiredEmptyInput],
   [studio.aliasRulesEndpoint, requiredScopeInput],
   [studio.typeDictionaryEndpoint, requiredScopeInput],
@@ -172,6 +176,7 @@ expectTypeOf<keyof typeof requiredLayoutInput>().toEqualTypeOf<RequiredKeys<Wire
 expectTypeOf<keyof typeof requiredLayoutInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.layoutRevisions'>>>>();
 expectTypeOf<keyof typeof requiredRevisionInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.layoutRevision'>>>>();
 expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.templates'>>>>();
+expectTypeOf<keyof typeof requiredTemplateInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.template'>>>>();
 expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.equipment-options'>>>>();
 expectTypeOf<keyof typeof requiredScopeInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.aliasRules'>>>>();
 expectTypeOf<keyof typeof requiredScopeInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.typeDictionary'>>>>();
@@ -189,6 +194,7 @@ it.each([
   { id: studio.layoutDraftEndpoint.id, input: {}, message: 'layoutId must be a layout id' },
   { id: studio.layoutRevisionsEndpoint.id, input: {}, message: 'layoutId must be a layout id' },
   { id: studio.layoutRevisionEndpoint.id, input: { layoutId: LAYOUT_ID }, message: 'revision must be sha256:<64 hex>' },
+  { id: studio.templateEndpoint.id, input: {}, message: 'templateId must be a template id' },
   { id: studio.aliasRulesEndpoint.id, input: {}, message: 'level is not a valid scope field' },
   { id: studio.typeDictionaryEndpoint.id, input: { level: 'equipment', equipmentId: EQ_ID }, message: 'level is not a valid scope field' },
   { id: studio.equipmentScopesEndpoint.id, input: {}, message: 'equipmentId must be an equipment id' },

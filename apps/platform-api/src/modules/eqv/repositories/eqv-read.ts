@@ -76,9 +76,18 @@ export async function listTemplates(db: Tx, workspaceId: string) {
 
 export async function getTemplate(db: Tx, workspaceId: string, templateId: string) {
   const [r] = await db
-    .select()
+    .select({
+      id: templates.id,
+      templateId: templates.templateId,
+      name: templates.name,
+      document: templates.document,
+      promotedFromLayoutId: templates.promotedFromLayoutId,
+      promotedFromRevision: templates.promotedFromRevision,
+      createdAt: templates.createdAt,
+    })
     .from(templates)
     .where(and(eq(templates.workspaceId, workspaceId), eq(templates.templateId, templateId)));
+  // Only promoteTemplate writes this table, with a validateLayout-checked Template document (actions.ts).
   return r ? { ...r, createdAt: iso(r.createdAt) } : null;
 }
 

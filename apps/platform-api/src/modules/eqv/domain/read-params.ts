@@ -22,6 +22,7 @@ function readParams<Input>() {
 type NoParamsWire = Record<never, never>;
 type LayoutIdWire = { layoutId: string };
 type LayoutRevisionWire = { layoutId: string; revision: string };
+type TemplateIdWire = { templateId: string };
 type AliasRulesWire = { level: ScopeLevel; vendorId?: string; modelId?: string; equipmentId?: string };
 type TypeDictionaryWire = { level: Exclude<ScopeLevel, 'equipment'>; vendorId?: string; modelId?: string };
 type EquipmentWire = { equipmentId: string };
@@ -46,6 +47,11 @@ export const layoutRevisionParams = readParams<LayoutRevisionWire>()({
     if (typeof p.revision !== 'string' || !REVISION_PATTERN.test(p.revision)) return fail('revision must be sha256:<64 hex>');
     return { ok: true, value: { layoutId: p.layoutId, revision: p.revision } };
   },
+});
+
+export const templateIdParams = readParams<TemplateIdWire>()({
+  keys: ['templateId'],
+  parse: (p) => (isLayoutId(p.templateId) ? { ok: true, value: { templateId: p.templateId } } : fail('templateId must be a template id')),
 });
 
 export const aliasRulesParams = readParams<AliasRulesWire>()({
