@@ -329,7 +329,8 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
       expect(await read('validationIssueDetail', { issueId: inRound })).toMatchObject({ outcome: 'ok', data: null });
       expect(await read('validationIssueActivity', { issueId: held, categories: ['history'] })).toMatchObject({ outcome: 'ok', data: null });
       const res = await app.inject({ method: 'POST', url: '/api/v1/menu-action', headers: headers(who, true), payload: { action: 'logLifecycle.validationIssueChangeState', context: {}, input: { issueId: held, toState: 'fix_requested', assigneeActorId: who.id, reason: 'r' }, idempotencyKey: id(), expectedVersion: '1' } });
-      expect(res.statusCode === 404 || res.json<Answer>().outcome === 'not_found', res.body).toBe(true);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json<Answer>(), res.body).toMatchObject({ outcome: 'not_found', data: null });
     } finally {
       await query("update knowledge.equipment_model set access_mode='internal',row_version=row_version+1 where id=$1", [modelId]);
     }

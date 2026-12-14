@@ -72,6 +72,11 @@ export class MockActionNotFound extends Error {
   constructor() { super('not_found.record'); this.name = 'MockActionNotFound'; }
 }
 
+/** A handler can refuse an action when the acting user lacks ownership or row authority. */
+export class MockActionForbidden extends Error {
+  constructor() { super('forbidden'); this.name = 'MockActionForbidden'; }
+}
+
 /** Heterogeneous list (I invariant, see AnyActionSpec). */
 export type AnyMockAction = MockAction<any, any>;
 
@@ -194,6 +199,7 @@ export async function serveAction(
     if (typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError') throw error;
     if (error instanceof MockActionInvalid) return answer('invalid', { fieldErrors: [...error.fieldErrors] });
     if (error instanceof MockActionNotFound) return answer('not_found');
+    if (error instanceof MockActionForbidden) return answer('forbidden', { message: `No permission ${spec.permission}` });
     return shape('action handler failed');
   }
 }

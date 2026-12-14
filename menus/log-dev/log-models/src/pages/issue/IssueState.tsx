@@ -1,10 +1,10 @@
 import { OutcomeView, personLabel, StatusChangeControl, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
-import { isUuid, personFallbackLabel, type PeopleSearch } from '@ap/contracts';
+import { isUuid, personFallbackLabel, type AnyActionSpec, type PeopleSearch } from '@ap/contracts';
 import { useActorLabels, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ISSUE_STATE_TEXT, type Action } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { type IssueActivityPage, type IssueOccurrence, type ValidationIssueDetail } from '../../endpoints';
+import { actionNamed, type IssueActivityPage, type IssueOccurrence, type ValidationIssueDetail } from '../../endpoints';
 import { issueText, stateChangeErrorText } from '../../messages';
 import { stateChangeAnswer, stateChangeErrorMessage } from './issueStateAnswer';
 import type { IssueApi } from './issueApi';
@@ -16,8 +16,21 @@ const STATE_TONE = 'neutral' as const;
 const PICKED_FIELDS = ['assigneeActorId', 'basisCommentId', 'occurrenceId', 'duplicateOfIssueId'] as const;
 type PickedField = (typeof PICKED_FIELDS)[number];
 type Requirements = ValidationIssueDetail['allowedTransitions'][number]['requirements'];
-/** Answers after which the Kernel re-reads the change's `invalidates` (`@ap/kernel` query/action.ts), so the detail reloads. */
-const REREAD_OUTCOMES = new Set(['ok', 'conflict', 'unknown']);
+const CHANGE_STATE_SPEC = actionNamed('validationIssueChangeState');
+
+/** Answers after which the Kernel re-reads the change's `invalidates` (`@ap/kernel` query/action.ts), derived from `spec.invalidatesOnRefusal`. */
+function invalidatesOnAnswer(
+  response: { outcome: string; fieldErrors?: readonly { code: string }[] },
+  refusals: AnyActionSpec['invalidatesOnRefusal'] = CHANGE_STATE_SPEC.invalidatesOnRefusal,
+): boolean {
+  if (response.outcome === 'ok' || response.outcome === 'conflict' || response.outcome === 'unknown') return true;
+  if (response.outcome === 'forbidden' || response.outcome === 'not_found') return refusals?.outcomes?.includes(response.outcome) ?? false;
+  if (response.outcome === 'invalid') {
+    const codes = refusals?.codes;
+    return codes !== undefined && (response.fieldErrors?.some(({ code }) => codes.includes(code)) ?? false);
+  }
+  return false;
+}
 
 export type IssueStateIssue = Pick<ValidationIssueDetail, 'id' | 'projectId' | 'state' | 'stateVersion' | 'assigneeActorId' | 'allowedTransitions'>;
 /** The occurrence pages the detail already read; `more` reads the next page. */
@@ -219,7 +232,7 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
     restoreFocus.current = true;
     try {
       const result = await action.run(input, { expectedVersion: issue.stateVersion });
-      if (!REREAD_OUTCOMES.has(result.outcome)) restoreFocus.current = false;
+      if (!invalidatesOnAnswer(result)) restoreFocus.current = false;
       return stateChangeAnswer(result, tx);
     } catch (error) {
       // A delivery the Kernel rejects (session or host replaced) causes no re-read; the control shows its generic error.

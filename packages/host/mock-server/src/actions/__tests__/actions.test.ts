@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defineAction, defineEndpoint, type FieldError, type MenuMeta, groupId, menuPermission } from '@ap/contracts';
 import { createMockAdapter } from '../../adapter';
-import { MockActionInvalid, defineMockAction, defineMockAsyncAction, serveAction, type AnyMockAction } from '../actions';
+import { MockActionForbidden, MockActionInvalid, defineMockAction, defineMockAsyncAction, serveAction, type AnyMockAction } from '../actions';
 import { defineMockEndpoint, MockRegistrationError } from '../../query/endpoints';
 import { getRole, setRole } from '../../server';
 import { resetUploads, uploadFile } from '../../services/services';
@@ -284,6 +284,19 @@ describe('serveAction judgment order (ADR-0054)', () => {
     const r = await call(req());
     expect(r).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['status'], code: 'illegal_transition' }], version: null });
     expect(stored).toEqual({ text: 'seed', version: 1 });
+  });
+
+  it('answers forbidden when the handler throws MockActionForbidden after version check and records nothing', async () => {
+    const refusing = defineMockAction(spec, {
+      version: () => (stored ? String(stored.version) : null),
+      validate: () => [],
+      handle: () => { throw new MockActionForbidden(); },
+    });
+    actions.set('analytics.save', refusing);
+    expect(await call(req({ expectedVersion: '9' }))).toMatchObject({ outcome: 'conflict', version: '1' });
+    expect(await call(req())).toMatchObject({ outcome: 'forbidden' });
+    actions.set('analytics.save', saveAction());
+    expect(await call(req())).toMatchObject({ outcome: 'ok', replayed: false });
   });
 
   it('an authorize hook judges the input with the actor’s permissions after the declared one: false answers forbidden before the handler', async () => {

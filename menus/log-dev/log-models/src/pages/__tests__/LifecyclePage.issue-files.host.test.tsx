@@ -494,7 +494,10 @@ describe('Validation issue attachment files in Strict Mode', () => {
     expect(tombstone.parentElement?.querySelector('button, a, [tabindex="0"]')).toBeNull();
   });
 
-  it('drops the body and attachments and shows the missing message when a link answers not_found and the re-read finds no issue', async () => {
+  it.each([
+    { outcome: 'not_found' },
+    { outcome: 'unknown', message: 'http_404' },
+  ] as const)('drops the body and attachments when a link answers $outcome and the re-read finds no issue', async refusal => {
     const { actions, queries, execute, query } = mount('admin');
     const region = await attachmentRegion();
     await within(region).findByRole('link', { name: SEED_NAME }, wait);
@@ -503,6 +506,35 @@ describe('Validation issue attachment files in Strict Mode', () => {
     let missing = false;
     actions.mockImplementationOnce(async request => {
       if (request.action === 'logLifecycle.validationIssueAttachFiles') {
+        missing = true;
+        return { ...answer(null), ...refusal };
+      }
+      return execute(request);
+    });
+    queries.mockImplementation(async (request, signal) => {
+      if (missing && request.endpoint === 'logLifecycle.validationIssueDetail') {
+        return ok(null);
+      }
+      return query(request, signal);
+    });
+
+    upload(region);
+    expect(await screen.findByText('선택한 사람 등록 항목을 찾을 수 없거나 읽을 수 없습니다.', {}, wait)).toBeVisible();
+    expect(actions).toHaveBeenCalledWith(expect.objectContaining({ action: 'logLifecycle.validationIssueAttachFiles' }));
+    expect(screen.queryByText('Details')).toBeNull();
+    expect(screen.queryByRole('region', { name: '첨부' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
+
+  it('drops protected detail when a comment answers not_found and the re-read finds no issue', async () => {
+    const { actions, queries, execute, query } = mount('admin');
+    const region = await attachmentRegion();
+    await within(region).findByRole('link', { name: SEED_NAME }, wait);
+    expect(screen.getByText('Details')).toBeVisible();
+
+    let missing = false;
+    actions.mockImplementationOnce(async request => {
+      if (request.action === 'logLifecycle.validationIssueComment') {
         missing = true;
         return { ...answer(null), outcome: 'not_found' };
       }
@@ -515,11 +547,37 @@ describe('Validation issue attachment files in Strict Mode', () => {
       return query(request, signal);
     });
 
-    upload(region);
+    await pasteComment('Draft kept only while missing');
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
     expect(await screen.findByText('선택한 사람 등록 항목을 찾을 수 없거나 읽을 수 없습니다.', {}, wait)).toBeVisible();
-    expect(actions).toHaveBeenCalledWith(expect.objectContaining({ action: 'logLifecycle.validationIssueAttachFiles' }));
     expect(screen.queryByText('Details')).toBeNull();
     expect(screen.queryByRole('region', { name: '첨부' })).toBeNull();
     expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
+
+  it('retains the unsent comment text and keeps the composer free when a comment answers not_found while the issue stays visible', async () => {
+    const { actions, queries, execute } = mount('admin');
+    await within(await attachmentRegion()).findByRole('link', { name: SEED_NAME }, wait);
+    const detailReadsBefore = queries.mock.calls.filter(([req]) => req.endpoint === 'logLifecycle.validationIssueDetail').length;
+
+    actions.mockImplementationOnce(async request => {
+      if (request.action === 'logLifecycle.validationIssueComment') {
+        return { ...answer(null), outcome: 'not_found' };
+      }
+      return execute(request);
+    });
+
+    await pasteComment('Keep this unsent draft');
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    await waitFor(() => {
+      const detailReadsAfter = queries.mock.calls.filter(([req]) => req.endpoint === 'logLifecycle.validationIssueDetail').length;
+      expect(detailReadsAfter).toBeGreaterThan(detailReadsBefore);
+    }, wait);
+
+    const editor = await within(activityRegion()).findByRole('textbox', { name: '댓글 작성' }, wait);
+    expect(editor).toHaveTextContent('Keep this unsent draft');
+    expect(editor).toHaveAttribute('contenteditable', 'true');
+    const send = within(activityRegion()).getByRole<HTMLButtonElement>('button', { name: '댓글 남기기' });
+    expect(send.disabled).toBe(false);
   });
 });

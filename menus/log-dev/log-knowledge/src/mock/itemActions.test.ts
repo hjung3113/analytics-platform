@@ -247,7 +247,7 @@ describe('registration with the mock adapter', () => {
         : [itemsEndpoint, itemDetailEndpoint, itemActivityEndpoint]);
     }
     expect(specs.at(-3)).toMatchObject({ permission: 'platform:view', invalidates: [itemActivityEndpoint] });
-    expect(specs.at(-2)).toMatchObject({ permission: 'knowledge:item-publish', invalidates: [itemActivityEndpoint] });
+    expect(specs.at(-2)).toMatchObject({ permission: 'knowledge:item-publish', invalidates: [itemActivityEndpoint, itemDetailEndpoint] });
     expect(specs.at(-1)).toMatchObject({ permission: 'console:access', invalidates: [itemActivityEndpoint, itemDetailEndpoint] });
     expect(specs.map(s => s.concurrency)).toEqual(['none', 'version', 'version', 'none', 'version', 'none', 'none', 'none']);
   });

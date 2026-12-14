@@ -48,7 +48,7 @@ export function itemAttachFilesAction(deps: ItemActionDeps): MenuActionDeclarati
       permission: ITEM_MENU_PERMISSION,
       requiresScope: false,
       concurrency: 'none',
-      invalidates: [ITEM_ACTIVITY_ID],
+      invalidates: [ITEM_ACTIVITY_ID, 'logKnowledge.itemDetail'],
     },
     authorize: authorizeItemPublish(deps),
     validate: (input) => {

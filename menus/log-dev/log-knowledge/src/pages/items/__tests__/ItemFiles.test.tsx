@@ -130,12 +130,13 @@ function mount(role: 'admin' | 'engineer' | 'viewer', id = ITEM, revision = '', 
     },
   });
   const execute = adapter.menuAction;
+  const query = adapter.menuQuery;
   const actions = vi.spyOn(adapter, 'menuAction');
   const queries = vi.spyOn(adapter, 'menuQuery');
   const uploads = vi.spyOn(adapter, 'uploadFile');
   window.history.replaceState(null, '', `/log/knowledge/items/${id}?v=1${revision}`);
   render(treeWith({ registry, adapter, ui: <StrictMode><ItemDetail params={{ itemId: id }} /></StrictMode>, slot: true }));
-  return { actions, queries, uploads, execute };
+  return { actions, queries, uploads, execute, query };
 }
 const attachmentRegion = () => screen.findByRole('region', { name: '첨부' }, wait);
 const activityRegion = () => document.querySelector<HTMLElement>('[data-detail-region="activity"]')!;
@@ -372,5 +373,61 @@ describe('Knowledge Item attachment files in Strict Mode', () => {
     const tombstone = within(activityRegion()).getByText((_, node) => node?.textContent === '삭제된 파일 · 3–7행' && node.hasAttribute('aria-hidden'));
     expect(tombstone.closest('button, a')).toBeNull();
     expect(tombstone.parentElement?.querySelector('button, a, [tabindex="0"]')).toBeNull();
+  });
+
+  it('re-reads itemDetail when itemAttachFiles succeeds (#4201)', async () => {
+    const { actions, queries } = mount('admin');
+    const region = await attachmentRegion();
+    const detailReadsBefore = queries.mock.calls.filter(([req]) => req.endpoint === 'logKnowledge.itemDetail').length;
+    upload(region);
+    await waitFor(() => expect(actions.mock.calls.some(([req]) => req.action === 'logKnowledge.itemAttachFiles')).toBe(true), wait);
+    await waitFor(() => {
+      const detailReadsAfter = queries.mock.calls.filter(([req]) => req.endpoint === 'logKnowledge.itemDetail').length;
+      expect(detailReadsAfter).toBeGreaterThan(detailReadsBefore);
+    }, wait);
+  });
+
+  it('refreshes itemDetail when itemAttachFiles refuses id as archived or not_found (#4201)', async () => {
+    const { actions, queries, query } = mount('admin');
+    const region = await attachmentRegion();
+    let mode: 'normal' | 'archived' | 'missing' = 'normal';
+    queries.mockImplementation(async (request, signal) => {
+      const response = await query(request, signal);
+      if (request.endpoint === 'logKnowledge.itemDetail') {
+        if (mode === 'missing') return { ...ok(null), outcome: 'empty' };
+        if (mode === 'archived' && response.outcome === 'ok' && response.data) {
+          const data = response.data as { item: Record<string, unknown> };
+          return { ...response, data: { ...data, item: { ...data.item, publicationState: 'archived' } } };
+        }
+      }
+      return response;
+    });
+    actions.mockImplementationOnce(async () => {
+      mode = 'archived';
+      return { ...answer(null), outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'archived' }] };
+    });
+
+    upload(region);
+    expect(await screen.findByText('보관된 Item · 조회·이력 유지. 수정·판단 변경은 보관 해제 후 진행합니다.', {}, wait)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '파일 첨부' })).toBeNull();
+
+    cleanup();
+    const second = mount('admin');
+    const secondRegion = await attachmentRegion();
+    let missingSecond = false;
+    second.queries.mockImplementation(async (request, signal) => {
+      if (missingSecond && request.endpoint === 'logKnowledge.itemDetail') {
+        return ok(null);
+      }
+      return second.query(request, signal);
+    });
+    second.actions.mockImplementationOnce(async () => {
+      missingSecond = true;
+      return { ...answer(null), outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'not_found' }] };
+    });
+
+    upload(secondRegion);
+    expect(await screen.findByText('이 Item을 찾을 수 없습니다', {}, wait)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '파일 첨부' })).toBeNull();
   });
 });

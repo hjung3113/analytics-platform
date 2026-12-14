@@ -1,9 +1,9 @@
 import { isRecord, isWellFormedText, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
 import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundLogInspectEndpoint, roundWorkspaceEndpoint, ROUND_MANAGE, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
-import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, isMockProjectEventVisible, projects, requests, roundOwner, rounds, rules, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
+import { LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, isMockProjectEventVisible, projects, requests, roundOwner, rounds, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
-import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
+import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, isIssueReplayTargetVisible, isIssueTargetVisible, issueStateVersion, mayChangeState, readIssues, resetIssues, uuidError, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
 import { catalogSoftwareLabel, findCatalogSoftware, roundSoftwareLabel } from './software';
@@ -16,7 +16,7 @@ import {
 } from './round-logs';
 import { mockRoundResultSendTargetVisible, sendMockRoundResult, validateMockRoundResultSend } from './round-result-send';
 import { mockRoundState, nextMockRoundSeq, readMockRoundWorkspace } from './round-workspace';
-import { previewWorkspaceFixture, seedWorkspaceFixtures, workspaceFixtureRules } from './workspace-fixtures';
+import { previewWorkspaceFixture, seedWorkspaceFixtures, ruleResultsByAttempt } from './workspace-fixtures';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, recordMockRoundEvidenceRefs, setMockSoftwareReaders, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
 export { setLifecycleMockModelCatalog } from './model-catalog';
@@ -90,9 +90,8 @@ function availability(r: RoundDetail, actor: string) {
 }
 /** The rule result and the Round whose sample manifest and Source owner it is judged against. */
 function sourceTarget(ruleResultId: unknown) {
-  const groups = { ...workspaceFixtureRules, [ATTEMPT_ID]: rules, [OPINION_ATTEMPT_ID]: opinionRules };
-  const attemptId = Object.keys(groups).find(id => groups[id]?.some(rule => rule.id === ruleResultId));
-  const rule = attemptId && groups[attemptId]?.find(row => row.id === ruleResultId);
+  const attemptId = Object.keys(ruleResultsByAttempt).find(id => ruleResultsByAttempt[id]?.some(rule => rule.id === ruleResultId));
+  const rule = attemptId && ruleResultsByAttempt[attemptId]?.find(row => row.id === ruleResultId);
   const request = requests.find(q => q.attempts.some(a => a.id === attemptId));
   const round = roundOf(request?.roundId);
   return rule && round ? { rule, round } : null;
@@ -101,7 +100,7 @@ function read(name: string, p: Params, actor: RoleId): unknown {
   if (name === 'diagnostics' || name === 'diagnosticItem') return readDiagnostics(name, p, actor);
   if (name === 'vfReviewItems') return readVfReview(p, actor);
   if (name === 'hierarchy') return readHierarchy(p, actor);
-  if (ISSUE_READS.has(name)) return readIssues(name, p, actor, rounds);
+  if (ISSUE_READS.has(name)) return readIssues(name, p, actor);
   if (name === 'queueStatus') {
     // The real server also waits a lookback before it flags a profile; the mock flags a waiting profile that no request has ever started.
     const claimed = new Set(requests.filter(q => q.attempts.length > 0).map(q => q.engineProfileRef));
@@ -231,10 +230,7 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     return page(opinionHistory.filter(row => (!p.itemKey || row.itemKey === p.itemKey) && (!p.ruleResultId || row.ruleResultId === p.ruleResultId)), p);
   }
   if (name === 'ruleResults') {
-    const fixtureRules = workspaceFixtureRules[String(p.attemptId)] ?? [];
-    let attemptRules = fixtureRules;
-    if (p.attemptId === ATTEMPT_ID) attemptRules = rules;
-    else if (p.attemptId === OPINION_ATTEMPT_ID) attemptRules = opinionRules;
+    const attemptRules = ruleResultsByAttempt[String(p.attemptId)] ?? [];
     const selected = attemptRules.filter(r => (!p.opinionGrade || (p.opinionGrade === 'none' ? !r.opinion : r.opinion?.grade.key === p.opinionGrade)) && (!p.results || (p.results as string[]).includes(r.result)) && (p.required === undefined || p.required === r.required));
     const sort = (p.sorting as PageSort[] | undefined)?.[0];
     if (sort) selected.sort((a,b) => String(a[sort.id as 'ruleId']).localeCompare(String(b[sort.id as 'ruleId'])) * (sort.desc ? -1 : 1));
@@ -266,7 +262,7 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(issueAttachmentPreviewEndpoint, {
     mart: false,
     validate: ({ params }) => mockPreviewParamsError(params.issueId, params),
-    handle: ({ params }) => mockFilePreview(params, findIssuePreviewFile(params.issueId, params.attachmentId)),
+    handle: ({ params, actor }) => mockFilePreview(params, findIssuePreviewFile(params.issueId, params.attachmentId, actor)),
   }),
   defineMockAsyncEndpoint(roundLogEntryPreviewEndpoint, {
     mart: false,
@@ -307,18 +303,22 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
 }, handle: ({ params, actor }) => read(name, params, actor) })),
 ];
 /** The current version each version-concurrent action compares `expectedVersion` with; the rest use the project's. */
-const versionOf: Record<string, (input: Record<string, unknown>) => string | null> = {
-  validationIssueChangeState: input => issueStateVersion(input),
+const versionOf: Record<string, (input: Record<string, unknown>, actor: RoleId) => string | null> = {
+  validationIssueChangeState: (input, actor) => issueStateVersion(input, actor),
   gateDecide: input => findProject(roundOf(input.roundId)?.projectId)?.version ?? null,
   requestCancel: input => requestOf(input.id)?.version ?? null,
   requestRestore: input => requestOf(input.id)?.version ?? null,
   roundClose: input => roundOf(input.id)?.version ?? null,
 };
 export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(actions).map(([name, spec]) => defineMockAction(spec, {
+  ...(ISSUE_ACTIONS.has(name) ? {
+    isTargetVisible: ({ input, actor }) => isIssueTargetVisible(name, input, actor, spec.inputKeys),
+    isReplayTargetVisible: ({ input, actor }) => isIssueReplayTargetVisible(name, input, actor),
+  } : {}),
   ...(name === 'roundResultSend' ? { isTargetVisible: ({ input, actor }) => mockRoundResultSendTargetVisible(input, actor) } : {}),
   ...(name === 'roundLogFileDelete' ? { isReplayTargetVisible: ({ input, actor }) => mockRoundLogDeleteTargetVisible(input, actor) } : {}),
   ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
-  version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input),
+  version: ({ input, actor }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input, actor),
   validate: input => {
     if (name === 'projectCreate' && input.kickoff !== undefined) {
       if (!isRecord(input.kickoff)) return [field('kickoff', 'malformed')];
@@ -345,7 +345,12 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     if (name === 'roundLogFileDelete') return validateMockRoundLogDelete(input);
     if (isProjectMaterialAction(name)) return validateProjectMaterialAction(name, input);
     if (isVfIssueCommand(name)) return validateVfIssueCommand(name, input);
-    if (ISSUE_ACTIONS.has(name)) return validateIssueAction(name, input);
+    if (ISSUE_ACTIONS.has(name)) {
+      return [
+        ...(name === 'validationIssueRegister' ? [...uuidError(input, 'projectId'), ...uuidError(input, 'firstRoundId')] : []),
+        ...validateIssueAction(name, input),
+      ];
+    }
     if (name === 'requestCancel' && input.reason !== undefined) {
       if (typeof input.reason !== 'string') return [field('reason', 'malformed')];
       if (!input.reason.trim()) return [field('reason', 'required')];
@@ -360,7 +365,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     if (isProjectMaterialAction(name)) return writeProjectMaterials(name, input, actor, findMaterialProject(String(input.projectId).toLowerCase(), actor)?.id, uploads);
     if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);
     if (isVfIssueCommand(name)) return handleVfIssueCommand(name, input, actor);
-    if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, rounds, [...rules, ...opinionRules], uploads);
+    if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, uploads);
     if (name === 'projectCreate') {
       const model = readCatalogModels().find(m => m.id === input.modelId);
       if (!model) throw new MockActionInvalid([field('modelId', 'not_found')]);
