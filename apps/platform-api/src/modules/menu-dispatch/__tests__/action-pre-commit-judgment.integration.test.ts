@@ -190,7 +190,6 @@ describe.skipIf(!runIntegration)('menuAction pre-commit judgment across all modu
         await sql('delete from eqv.layout_draft where workspace_id = $1 and layout_id = any($2)', [WORKSPACE_ID, layoutIds]);
       }
       if (modelIds.length > 0) {
-        await sql('delete from knowledge.search_outbox where workspace_id = $1', [WORKSPACE_ID]);
         await sql('delete from knowledge.object_access_rule where workspace_id = $1 and target_id = any($2)', [WORKSPACE_ID, modelIds]);
         const client = await migrate.pool.connect();
         try {
