@@ -50,7 +50,7 @@ describe('dock title handle', () => {
 });
 
 describe('a strip too narrow for every handle', () => {
-  // jsdom has no layout: the tab row reports a natural width while it is measured and a shorter one once unselected handles are hidden.
+  // jsdom has no layout. Supply the natural width for each measurement and the shorter width of the fitted row.
   function geometry(width: { client: number }) {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
       return this.classList.contains('dv-tabs-container') ? width.client : 0;
@@ -58,8 +58,11 @@ describe('a strip too narrow for every handle', () => {
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
       if (!this.classList.contains('dv-tabs-container')) return 0;
       const strip = this.closest('.dv-tabs-and-actions-container')!;
-      const hidden = strip.hasAttribute('data-dock-grips-compact') && !strip.hasAttribute('data-dock-grips-measuring');
-      return hidden ? 180 : 220;
+      switch (strip.getAttribute('data-dock-grips-measuring')) {
+        case 'wide': return 220;
+        case 'no-grips': return 180;
+        default: return 160;
+      }
     });
   }
 
@@ -69,17 +72,17 @@ describe('a strip too narrow for every handle', () => {
     mountDock({ layout: layout() });
     await screen.findByRole('tab', { name: '패널 a' });
     const [several, single] = strips();
-    expect(several).not.toHaveAttribute('data-dock-grips-compact');
-    // Between the two widths: hiding the handles would make the row fit, measuring with them must still say it does not.
-    width.client = 200;
-    for (const next of [890, 880, 870]) {
-      observer.resize(next, 600);
-      await waitFor(() => { expect(several).toHaveAttribute('data-dock-grips-compact'); });
+    expect(several).not.toHaveAttribute('data-dock-grip-fit');
+    for (const [client, fit] of [[200, 'no-grips'], [170, 'tight'], [200, 'no-grips']] as const) {
+      width.client = client;
+      observer.resize(client + 600, 600);
+      await waitFor(() => {
+        expect(several).toHaveAttribute('data-dock-grip-fit', fit);
+        expect(single).toHaveAttribute('data-dock-grip-fit', fit);
+      });
     }
-    // A lone title is as short of room as several: its handle moves into the tab's inset too.
-    expect(single).toHaveAttribute('data-dock-grips-compact');
     width.client = 300;
     observer.resize(900, 600);
-    await waitFor(() => { expect(several).not.toHaveAttribute('data-dock-grips-compact'); });
+    await waitFor(() => { expect(several).not.toHaveAttribute('data-dock-grip-fit'); });
   });
 });

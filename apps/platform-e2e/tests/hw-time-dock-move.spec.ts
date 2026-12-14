@@ -1,6 +1,6 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { evidence, signInAs } from './support';
+import { evidence, nextFrames, signInAs } from './support';
 
 const screen = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO';
 const drillScreen = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD&roomNames=DIFF&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=distribution&pins=table&from=2026-09-25T09:00:00&to=2026-10-03T09:00:00';
@@ -11,6 +11,36 @@ const group = (page: Page, id: string) => dock(page).locator('.dv-groupview', {
   has: page.locator(`[role="tab"][data-tab-panel-id="${id}"]`),
 });
 const landing = (page: Page) => dock(page).locator('[data-dock-landing]');
+const tabStrip = (page: Page, id: string) => group(page, id).locator('.dv-tabs-and-actions-container');
+const setStripWidth = (strip: Locator, width: number) => strip.evaluate((element, px) => { element.style.width = `${px}px`; }, width);
+
+function visibleTitleCharacters(strip: Locator) {
+  return strip.locator('[data-dock-title] > span').evaluateAll(titles => titles.map(title => {
+    const node = title.firstChild!;
+    const text = node.textContent!;
+    const room = title.getBoundingClientRect().width;
+    const range = document.createRange();
+    range.selectNodeContents(title);
+    if (range.getBoundingClientRect().width <= room) return Array.from(text).length;
+    const ellipsis = document.createElement('span');
+    ellipsis.style.cssText = 'position:absolute;visibility:hidden';
+    ellipsis.style.font = getComputedStyle(title).font;
+    ellipsis.textContent = '…';
+    document.body.append(ellipsis);
+    const ellipsisWidth = ellipsis.getBoundingClientRect().width;
+    ellipsis.remove();
+    let offset = 0;
+    let visible = 0;
+    for (const char of text) {
+      offset += char.length;
+      range.setStart(node, 0);
+      range.setEnd(node, offset);
+      if (range.getBoundingClientRect().width + ellipsisWidth > room) break;
+      visible++;
+    }
+    return visible;
+  }));
+}
 
 async function pickUp(page: Page) {
   await page.goto(screen);
@@ -29,6 +59,28 @@ function expectSameBox(actual: Bounds, expected: Bounds) {
 
 test.describe('fit workspace dock move', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
+
+  for (const [lang, minimum] of [
+    ['ko', [2, 4, 5, 4]], // Full titles.
+    ['en', [4, 7, 6, 4]], // Visible prefix lengths on main, including spaces.
+  ] as const) {
+    test(`200px strips keep the title characters visible on main (${lang})`, async ({ page }, testInfo) => {
+      await signInAs(page, 'admin');
+      await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+      await page.goto(`${drillScreen}&view=steps`);
+      const strips = ['tree', 'motion-distribution'].map(id => tabStrip(page, id));
+      for (const strip of strips) {
+        await expect(strip.getByRole('tab')).toHaveCount(2);
+        await setStripWidth(strip, 200);
+      }
+      await page.evaluate(() => document.fonts.ready.then(() => {}));
+      await expect.poll(async () => {
+        const visible = (await Promise.all(strips.map(visibleTitleCharacters))).flat();
+        return visible.map((count, index) => Math.min(count, minimum[index]!));
+      }, { timeout: 5000 }).toEqual(minimum);
+      await evidence(page, testInfo, `200px-dock-titles-${lang}`);
+    });
+  }
 
   for (const [lang, title, table] of [
     ['ko', '앞 단계', '표로 보기'],
@@ -80,45 +132,132 @@ test.describe('fit workspace dock move', () => {
         return { fullTitle: size.titleRoom + 0.5 >= size.titleWidth, tableText: size.tableText };
       }, { timeout: 5000 }).toEqual({ fullTitle: true, tableText: '' });
       await evidence(page, testInfo, `previous-step-after-drop-${lang}`);
+      if (lang === 'ko') {
+        const dots = strip.locator('[data-dock-grip-icon]:visible');
+        for (const [width, gripCount, tableText, fullTitle] of [
+          [540, 1, table, true],
+          [300, 1, '', true],
+          [210, 0, '', true],
+          [195, 0, '', true],
+          [180, 0, '', false],
+        ] as const) {
+          await setStripWidth(strip, width);
+          await expect(dots).toHaveCount(gripCount, { timeout: 5000 });
+          await expect.poll(async () => {
+            const size = await measure();
+            return { tableText: size.tableText, fullTitle: size.titleRoom >= size.titleWidth };
+          }, { timeout: 5000 }).toEqual({ tableText, fullTitle });
+        }
+      }
     });
   }
 
   for (const id of ['tree', 'motion-distribution'] as const) {
-    test(`compact strip preserves handle spacing and left inset on ${id}`, async ({ page }, testInfo) => {
+    test(`wide strip has both handles and compact strip keeps the drag area on ${id}`, async ({ page }, testInfo) => {
       await signInAs(page, 'admin');
       await page.goto(`${drillScreen}&view=steps`);
-      const pane = group(page, id);
-      const strip = pane.locator('.dv-tabs-and-actions-container');
+      const strip = tabStrip(page, id);
       const source = tab(page, id);
       await expect(source).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
-      await strip.evaluate(element => { element.style.width = '360px'; });
-      await expect(strip).not.toHaveAttribute('data-dock-grips-compact', '', { timeout: 5000 });
-      const measure = () => source.evaluate(element => {
-        const title = element.querySelector<HTMLElement>('[data-dock-title]')!;
-        const grip = title.querySelector('[data-dock-grip-icon]')!.getBoundingClientRect();
-        const text = title.querySelector('span')!.getBoundingClientRect();
-        const header = element.closest('.dv-tabs-and-actions-container')!;
-        return {
-          gap: text.left - grip.right,
-          inset: grip.left - element.getBoundingClientRect().left,
-          titleRoom: text.width,
-          tabWidth: element.getBoundingClientRect().width,
-          tabsWidth: header.querySelector('.dv-scrollable')!.getBoundingClientRect().width,
-          groupGrab: header.querySelector('.dv-void-container')!.getBoundingClientRect().width,
-        };
-      });
-      const wide = await measure();
-      // The 200px width exercises compact tabs with the same desktop viewport and actions.
-      await strip.evaluate(element => { element.style.width = '200px'; });
-      await expect(strip).toHaveAttribute('data-dock-grips-compact', '', { timeout: 5000 });
-      const narrow = await measure();
-      console.log(id, JSON.stringify({ wide, narrow }));
-      expect(narrow.gap).toBeGreaterThanOrEqual(4);
-      expect(narrow.inset).toBeCloseTo(wide.inset, 1);
-      expect(narrow.groupGrab).toBeGreaterThanOrEqual(8);
-      await testInfo.attach(`evidence:compact-grip-${id}`, { body: await strip.screenshot(), contentType: 'image/png' });
+      await setStripWidth(strip, 360);
+      await expect(strip.locator('[data-dock-grip-icon]:visible')).toHaveCount(2);
+      await expect.poll(() => source.evaluate(element => {
+        const grip = element.querySelector('[data-dock-grip-icon]')!.getBoundingClientRect();
+        return element.querySelector('[data-dock-title] > span')!.getBoundingClientRect().left - grip.right;
+      })).toBeGreaterThanOrEqual(4);
+      await setStripWidth(strip, 200);
+      await expect(strip.locator('[data-dock-grip-icon]:visible')).toHaveCount(0);
+      await expect(source).toHaveCSS('cursor', 'grab');
+      await expect(source.locator('[data-dock-title]')).toBeVisible();
+      expect((await strip.locator('.dv-void-container').boundingBox())!.width).toBeGreaterThanOrEqual(8);
+      await evidence(page, testInfo, `compact-title-${id}`);
     });
   }
+
+  test('a slow sash settles once per width and returns to the same fit', async ({ page }) => {
+    await signInAs(page, 'admin');
+    await page.addInitScript(() => localStorage.setItem('platform:lang', 'en'));
+    await page.goto(`${drillScreen}&view=steps`);
+    const strip = tabStrip(page, 'tree');
+    await expect(strip.getByRole('tab')).toHaveCount(2);
+    await page.evaluate(() => document.fonts.ready.then(() => {}));
+    const fit = () => strip.getAttribute('data-dock-grip-fit');
+    const history = await strip.evaluateHandle(element => {
+      const states: (string | null)[] = [];
+      const observer = new MutationObserver(records => {
+        states.push(...records.slice(1).map(record => record.oldValue), element.getAttribute('data-dock-grip-fit'));
+      });
+      observer.observe(element, { attributeOldValue: true, attributeFilter: ['data-dock-grip-fit'] });
+      return { states, stop: () => observer.disconnect() };
+    });
+    try {
+      for (const [width, state] of [[350, null], [280, 'no-grips'], [204, 'tight'], [280, 'no-grips'], [350, null]] as const) {
+        const box = (await group(page, 'tree').boundingBox())!;
+        const x = box.x + box.width + 3;
+        const y = box.y + box.height / 2;
+        const before = await fit();
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        try {
+          await page.mouse.move(x + width - box.width, y, { steps: 20 });
+          await expect(dock(page)).toHaveAttribute('data-dock-resizing', '');
+          await nextFrames(page);
+          expect(await fit()).toBe(before);
+        } finally {
+          await page.mouse.up();
+        }
+        await expect.poll(fit, { timeout: 5000 }).toBe(state);
+        await nextFrames(page);
+        expect(await fit()).toBe(state);
+      }
+      const states = await history.evaluate(value => value.states);
+      expect(states.slice(states.indexOf('no-grips'))).toEqual(['no-grips', 'tight', 'no-grips', null]);
+    } finally {
+      await history.evaluate(value => value.stop());
+      await history.dispose();
+    }
+  });
+
+  test('moves a panel by its title without dots and fits its new single-tab strip', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    await page.goto(`${drillScreen}&view=steps`);
+    const strip = tabStrip(page, 'table');
+    const source = tab(page, 'table').locator('[data-dock-title]');
+    await expect(strip.getByRole('tab')).toHaveCount(2);
+    await tab(page, 'current').click();
+    await tab(page, 'previous').click();
+    await expect(dock(page).locator('[data-dock-panel="previous"] canvas').first()).toBeVisible({ timeout: 10000 });
+    await setStripWidth(strip, 200);
+    await expect(source.locator('[data-dock-grip-icon]')).toBeHidden();
+    const target = (await group(page, 'current').boundingBox())!;
+    await source.hover();
+    await page.mouse.down();
+    try {
+      await page.mouse.move(target.x + target.width / 2, target.y + target.height * 0.14, { steps: 15 });
+      await expect(landing(page)).toBeVisible({ timeout: 5000 });
+    } finally {
+      await page.mouse.up();
+    }
+    const single = tabStrip(page, 'table');
+    await expect(single.getByRole('tab')).toHaveCount(1);
+    await setStripWidth(single, 200);
+    await expect(source.locator('[data-dock-grip-icon]')).toBeVisible();
+    const available = await single.evaluate(element => {
+      const tab = element.querySelector('[role="tab"]')!;
+      const actions = element.querySelector('.dv-right-actions-container')!;
+      return Math.ceil(tab.getBoundingClientRect().width + actions.getBoundingClientRect().width
+        - tab.querySelector('[data-dock-grip-icon]')!.getBoundingClientRect().width
+        - Number.parseFloat(getComputedStyle(tab.querySelector('[data-dock-title]')!).columnGap));
+    });
+    for (const [width, fit] of [[available + 4, 'no-grips'], [available - 4, 'tight']] as const) {
+      await setStripWidth(single, width);
+      await expect(single).toHaveAttribute('data-dock-grip-fit', fit, { timeout: 5000 });
+      await expect.poll(() => visibleTitleCharacters(single), { timeout: 5000 }).toEqual([4]);
+    }
+    await setStripWidth(single, available - 24);
+    await expect.poll(async () => (await visibleTitleCharacters(single))[0], { timeout: 5000 }).toBeLessThan(4);
+    await evidence(page, testInfo, 'handleless-title-drop-and-single-strip');
+  });
 
   for (const action of ['click', 'drop', 'Escape'] as const) {
     test(`T5 leaves the expected focus after a mouse ${action}`, async ({ page }) => {
@@ -326,16 +465,16 @@ test.describe('unselected compact dock titles', () => {
         };
       });
       await strip.evaluate(element => { element.style.width = '360px'; });
-      await expect(strip).not.toHaveAttribute('data-dock-grips-compact', '');
+      await expect(strip.locator('[data-dock-grip-icon]:visible')).toHaveCount(2);
       const wide = await measure();
-      await strip.evaluate(element => { element.style.width = '200px'; });
-      await expect(strip).toHaveAttribute('data-dock-grips-compact', '');
+      await setStripWidth(strip, 170);
+      await expect(strip).toHaveAttribute('data-dock-grip-fit', 'tight');
       const compact = await measure();
       console.log(lang, JSON.stringify({ wide, compact }));
       expect(wide.inset).toBeGreaterThan(0);
       expect(compact.inset).toBe(wide.inset);
       expect(compact.end).toBe(0);
-      expect(compact.grabWidth).toBe(8);
+      expect(compact.grabWidth).toBeGreaterThanOrEqual(8);
       await testInfo.attach(`evidence:unselected-compact-title-${lang}`, { body: await strip.screenshot({ scale: 'device' }), contentType: 'image/png' });
     });
   }

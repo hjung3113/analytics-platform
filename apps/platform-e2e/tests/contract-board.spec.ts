@@ -1217,7 +1217,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     const header = source.locator('.dv-tabs-and-actions-container');
     await expect(source.getByRole('tab')).toHaveCount(2);
     await header.evaluate(element => { element.style.width = '200px'; });
-    await expect(header).toHaveAttribute('data-dock-grips-compact', '', { timeout: 5000 });
+    await expect(header.locator('[data-dock-grip-icon]:visible')).toHaveCount(0, { timeout: 5000 });
     const strip = header.locator('.dv-void-container');
     const hit = await strip.evaluate(element => {
       const { x, y, width, height } = element.getBoundingClientRect();

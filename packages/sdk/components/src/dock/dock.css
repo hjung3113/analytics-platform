@@ -279,16 +279,25 @@
   opacity: 1;
 }
 
-/* A strip too narrow for every handle keeps the selected tab's (gripFit.ts). While it measures, every handle and the group mark are drawn. */
+/* Measure the untruncated tabs at each fit step (gripFit.ts). */
 .ap-dock [data-dock-grips-measuring] > .dv-scrollable > .dv-tabs-container > .dv-tab {
   flex-shrink: 0;
 }
-.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) > .dv-scrollable > .dv-tabs-container > .dv-tab:not(.dv-active-tab) [data-dock-grip-icon] {
+/* The dots and group mark yield first. The title background and its start inset still mark the drag area. */
+.ap-dock :is([data-dock-grip-fit]:not([data-dock-grips-measuring]), [data-dock-grips-measuring="no-grips"]) > .dv-scrollable > .dv-tabs-container > .dv-tab [data-dock-grip-icon] {
   display: none;
 }
-/* Reclaim the background's end padding first. The active handle keeps the wide tab's start inset and text gap. */
-.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) [data-dock-title] {
+/* Give the space between titles and beside the last tab to the text before it ellipsizes. */
+.ap-dock [data-dock-grip-fit="tight"]:not([data-dock-grips-measuring]) > .dv-scrollable > .dv-tabs-container > .dv-tab {
+  padding-inline: var(--spacing);
+}
+.ap-dock [data-dock-grip-fit="tight"]:not([data-dock-grips-measuring]) [data-dock-title] {
   padding-inline-end: 0;
+}
+/* A chart with settings keeps the shared flex split used with the dots and the reduced title end inset.
+   The settings and the table button keep their width while the text uses the space inside the tab. */
+.ap-dock .dv-tabs-and-actions-container:has([data-dock-chart-head] [data-chart-toolbar-start]):is([data-dock-grip-fit]:not([data-dock-grips-measuring]), [data-dock-grips-measuring="no-grips"]) > .dv-scrollable {
+  flex-basis: calc(var(--dock-chart-title-basis) - var(--spacing) / 2);
 }
 
 /* The empty strip moves all tabs. Keep an 8px grab area when the strip has no room for the group mark. */
@@ -297,14 +306,14 @@
   cursor: grab;
 }
 /* Two stacked panes distinguish the full-width mark from each title's handle. */
-.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container {
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grip-fit], [data-dock-grips-measuring]), [data-dock-grips-measuring="wide"]) > .dv-void-container {
   position: relative;
   min-inline-size: calc(var(--spacing) * 7);
   border-inline-start: 1px solid var(--color-border-subtle);
   color: var(--color-text-muted);
 }
-.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container::before,
-.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container::after {
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grip-fit], [data-dock-grips-measuring]), [data-dock-grips-measuring="wide"]) > .dv-void-container::before,
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grip-fit], [data-dock-grips-measuring]), [data-dock-grips-measuring="wide"]) > .dv-void-container::after {
   content: '';
   position: absolute;
   inset: 50% auto auto calc(var(--spacing) * 2);
@@ -315,7 +324,7 @@
   translate: 0 -70%;
   pointer-events: none;
 }
-.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container::after {
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grip-fit], [data-dock-grips-measuring]), [data-dock-grips-measuring="wide"]) > .dv-void-container::after {
   translate: 3px -30%;
   background: var(--dv-tabs-and-actions-container-background-color);
 }
