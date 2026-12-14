@@ -586,3 +586,23 @@ it('uses the heatmap Motion values and verdicts for raw table sub-items', async 
   expect(rows.map(row => row.judgements?.[drillMotion]?.status)).toEqual(expected.map(judgement => judgement.status));
   expect(rows.map(row => row.values[drillMotion])).toEqual(expected.map(judgement => judgement.value));
 });
+
+it('keeps PM4 Vent absent in the raw table, heatmap and run aggregations', async () => {
+  const applied = { roomNames: ['PHOTO'], selection: ['PHOTO0103'] };
+  const params = { moduleType: 'PM', drillModule: 'PM4', drillMotion: 'Vent' };
+  const table = await query<HwTimeTableData>(hwTime.tableRows.id, { ...params, page: 0, pageSize: 50, sorting: [] }, applied);
+  const matrix = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, { moduleType: params.moduleType }, applied);
+  const runs = await query<HwTimeRuns>(hwTimeOverview.runs.id, params, applied);
+  const distribution = await query<HwTimeDistribution>(hwTimeOverview.distribution.id, params, applied);
+  const days = await query<HwTimeMotionDays>(hwTimeOverview.motionDays.id, params, applied);
+  expect(table).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+  const cell = matrix.cells.find(cell => cell.moduleId === params.drillModule)!;
+  expect.soft(cell.motions.Vent?.value ?? null).toBeNull();
+  expect(cell.module.value).toBeGreaterThan(0);
+  expect.soft(runs).toMatchObject({ outcome: 'empty', data: { points: [], daily: [], total: 0 } });
+  expect.soft(distribution).toMatchObject({ outcome: 'empty', data: { total: 0 } });
+  expect.soft(days).toMatchObject({ outcome: 'empty', data: { days: [] } });
+  const measured = await data<HwTimeRuns>(hwTimeOverview.runs.id, { ...params, drillMotion: 'Pump' }, applied);
+  expect(measured.points[0]?.motions.Vent).toBeUndefined();
+  expect(measured.points[0]?.module.value).toBeGreaterThan(0);
+});

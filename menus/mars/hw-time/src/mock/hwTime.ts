@@ -7,7 +7,7 @@ import {
   type HwTimeBlock, type HwTimeDrill, type HwTimeRow, type HwTimeSeries, type HwTimeTableFilter, type HwTimeTableRow,
 } from '../endpoints';
 import { judge, rollUp } from './htm';
-import { motionAverage } from './overview';
+import { hasMotionObservations, motionAverage } from './overview';
 import { equipmentNumber as numberOf, syntheticEquipmentIds } from './syntheticEquipment';
 
 type HwTimeModuleType = typeof MOCK_MODULE_TYPES[number];
@@ -34,13 +34,8 @@ function totalOf(values: Record<string, number | null>): number | null {
   return completeSum(Object.values(values));
 }
 
-/** PM4 records no Vent at all (its L3 detail is empty), so no PM4 row at any level carries a Vent value or counts one in a total. */
-function hasRecords(module: string, motion: string): boolean {
-  return !(module === 'PM4' && motion === 'Vent');
-}
-
 function moduleMotions(equipmentId: string, module: string, type: HwTimeModuleType) {
-  return type.motions.flatMap((motion, index) => hasRecords(module, motion)
+  return type.motions.flatMap((motion, index) => hasMotionObservations(module, motion)
     ? [{ motion, index, judgement: motionAverage([equipmentId], { moduleType: type.id, drillModule: module, drillMotion: motion }) }]
     : []);
 }
@@ -102,7 +97,7 @@ function moduleRows(equipmentIds: readonly string[], module: string, includeMeg:
 }
 
 function detailRows(equipmentIds: readonly string[], module: string, motion: string, type: HwTimeModuleType): HwTimeRow[] {
-  if (!hasRecords(module, motion)) return [];
+  if (!hasMotionObservations(module, motion)) return [];
   return moduleRows(equipmentIds, module, false, type).map(row => {
     const value = row.values[motion] ?? null;
     const values = { [motion]: value };

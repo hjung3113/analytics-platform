@@ -1885,6 +1885,124 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
     outside.remove();
   });
 
+  it.each(['newer reveal', 'invalid target', 'population', 'pointer', 'focus'] as const)(
+    'cancels pending reveal focus on %s before the old tab draws', async cause => {
+      const outside = document.createElement('button');
+      document.body.append(outside);
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const request = { panelId: 'kpi', seq: 1, focus: true };
+      const view = render(withRequest(null));
+      await ready();
+      // Withhold the tab from the focus lookup until after the action that cancels its retry.
+      const dock = tab('kpi').closest('[data-dock-layout]')!;
+      const query = dock.querySelectorAll.bind(dock);
+      const delayedTab = vi.spyOn(dock, 'querySelectorAll').mockImplementation(selector =>
+        query(selector === '[role="tab"][data-tab-panel-id]' ? `${selector}:not([data-tab-panel-id="kpi"])` : selector));
+      try {
+        view.rerender(withRequest(request));
+        await settle();
+        expect(tab('kpi')).not.toHaveFocus();
+        if (cause === 'newer reveal') view.rerender(withRequest({ panelId: 'trend', seq: 2 }));
+        if (cause === 'invalid target') view.rerender(withRequest({ panelId: 'missing', seq: 2 }));
+        if (cause === 'population') view.rerender(withRequest(null));
+        if (cause === 'pointer') fireEvent.pointerDown(outside);
+        if (cause === 'focus') outside.focus();
+        delayedTab.mockRestore();
+        await sleep(310);
+        expect(tab('kpi')).not.toHaveFocus();
+      } finally {
+        delayedTab.mockRestore();
+        error.mockRestore();
+        outside.remove();
+      }
+    },
+  );
+
+  describe('row focus and maximize exit', () => {
+    const extra: Partial<PanelWorkspaceProps> = {
+      panels: [{ ...PANELS[0]!, preferredHeight: 320 }, { ...PANELS[1]!, placement: 'below', preferredHeight: 320 }],
+      presets: [{ id: 'focus', label: { ko: '집중', en: 'Focus' }, layout: { type: 'branch', dir: 'column', sizes: [1, 1],
+        children: [group(['trend']), group(['selector'])] } }],
+      initialMode: 'stack', compactBelow: 0,
+    };
+    beforeEach(() => {
+      save({ mode: 'stack', rows: [360, 360] }, {
+        spec: { panelIds: ['trend', 'selector'], primaryId: 'trend', presets: extra.presets!, initialPreset: 'focus', initialMode: 'stack' },
+      });
+    });
+    const content = (request: PanelWorkspaceProps['revealRequest']) => (
+      shell(<div data-test-scrollport style={{ overflowY: 'auto' }} ref={element => {
+        if (element) Object.defineProperty(element, 'clientHeight', { configurable: true, value: 900 });
+      }}>
+        <PanelWorkspace {...BASE} {...FOCUS_PROPS} {...extra} revealRequest={request} />
+      </div>)
+    );
+
+    function scrollHarness() {
+      const scrollport = document.querySelector<HTMLElement>('[data-test-scrollport]')!;
+      expect(document.querySelector('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
+      const scrollTo = vi.fn(({ top }: ScrollToOptions) => { scrollport.scrollTop = top!; });
+      Object.defineProperty(scrollport, 'scrollTo', { value: scrollTo });
+      const measure = HTMLElement.prototype.getBoundingClientRect;
+      const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+      rect.mockImplementation(function (this: HTMLElement) {
+        if (this === scrollport) return new DOMRect(0, 0, 1200, 600);
+        if (this.hasAttribute('data-panel-workspace')) return new DOMRect(0, -scrollport.scrollTop, 1200, 600);
+        if (this.matches('.dv-groupview') && this.contains(tab('selector'))) return new DOMRect(0, 460 - scrollport.scrollTop, 1200, 300);
+        return measure.call(this);
+      });
+      return { scrollport, scrollTo, restore: () => rect.mockRestore() };
+    }
+
+    it.each([['on', 'smooth'], ['reduce', 'instant']] as const)('leaves the focused row as the final scroll destination with motion %s', async (motion, behavior) => {
+      const view = render(content(null));
+      await ready();
+      document.documentElement.dataset.motion = motion;
+      const scroll = scrollHarness();
+      try {
+        scroll.scrollport.scrollTop = 40;
+        fireEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
+        scroll.scrollport.scrollTop = 0; // Mimic the browser clamping the scrollport around the short maximized layout.
+        view.rerender(content({ panelId: 'selector', seq: 1, exitMaximize: true, focus: true }));
+        await sleep(250);
+        expect(tab('selector')).toHaveFocus();
+        expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior });
+        expect(scroll.scrollport.scrollTop).toBe(460);
+      } finally {
+        scroll.restore();
+        delete document.documentElement.dataset.motion;
+      }
+    });
+
+    it('restores the saved offset on an ordinary maximize dismissal', async () => {
+      render(content(null));
+      await ready();
+      const scroll = scrollHarness();
+      try {
+        scroll.scrollport.scrollTop = 40;
+        fireEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
+        scroll.scrollport.scrollTop = 0; // Mimic the browser clamping the scrollport around the short maximized layout.
+        fireEvent.keyDown(tab('trend'), { key: 'Escape' });
+        await sleep(250);
+        expect(scroll.scrollport.scrollTop).toBe(40);
+        expect(scroll.scrollTo).not.toHaveBeenCalled();
+      } finally { scroll.restore(); }
+    });
+
+    it('reopens a hidden lower row with the same scroll and focus as explicit opening', async () => {
+      render(content(null));
+      await ready();
+      await chooseFromMenu('선택기 동작', '숨기기');
+      const scroll = scrollHarness();
+      try {
+        await chooseFromMenu('숨긴 패널 1', '선택기 다시 보기');
+        await sleep(250);
+        expect(tab('selector')).toHaveFocus();
+        expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+      } finally { scroll.restore(); }
+    });
+  });
+
   it('works the same inside the board host', async () => {
     const hosted = (request: PanelWorkspaceProps['revealRequest']) => shell(<WorkspaceCommandsHost><PanelWorkspace {...BASE} {...FOCUS_PROPS} revealRequest={request} /></WorkspaceCommandsHost>);
     const view = render(hosted(null));

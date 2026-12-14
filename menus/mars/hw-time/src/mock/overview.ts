@@ -63,8 +63,14 @@ function validate(params: HwTimeMatrixParams & Partial<HwTimeRunParams>, drill: 
   return null;
 }
 
+/** PM4 has no Vent observations at any grain. */
+export function hasMotionObservations(moduleId: string, motion: string): boolean {
+  return !(moduleId === 'PM4' && motion === 'Vent');
+}
+
 /** Caption: LK demonstrates future Recipe-split HTM judgement (over and weaker under); other types remain Recipe-unsplit. */
 function runValues(equipmentId: string, params: HwTimeRunParams): number[] {
+  if (!hasMotionObservations(params.drillModule, params.drillMotion)) return [];
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   const motionIndex = (type.motions as readonly string[]).indexOf(params.drillMotion);
   const moduleIndex = (type.modules as readonly string[]).indexOf(params.drillModule);
@@ -102,7 +108,9 @@ function matrix(ids: string[], params: HwTimeMatrixParams): HwTimeMatrix {
     equipment: ids, modules: [...type.modules],
     motions: type.motions.map(id => ({ id, color: MOCK_MOTION_COLORS[id]! })),
     cells: ids.flatMap(equipmentId => type.modules.map(moduleId => {
-      const motions = Object.fromEntries(type.motions.map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
+      const motions = Object.fromEntries(type.motions
+        .filter(motion => hasMotionObservations(moduleId, motion))
+        .map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
       const values = Object.values(motions);
       const total = values.some(j => j.value === null) ? null : values.reduce((sum, j) => sum + j.value!, 0);
       return { equipmentId, moduleId, motions, module: rollUp(total, values) };
@@ -141,11 +149,13 @@ function dailyMeans(points: readonly HwTimeRunObservation[], params: HwTimeRunPa
 }
 
 function runPopulation(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext): HwTimeRunObservation[] {
+  if (!hasMotionObservations(params.drillModule, params.drillMotion)) return [];
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   const from = parseDateTime(context.from!, 'from').getTime();
   const span = parseDateTime(context.to!, 'to').getTime() - from;
+  const observed = type.motions.filter(motion => hasMotionObservations(params.drillModule, motion));
   const source: HwTimeRunObservation[] = ids.flatMap(equipmentId => {
-    const vectors = type.motions.map(motion => ({ motion, values: runValues(equipmentId, { ...params, drillMotion: motion }) }));
+    const vectors = observed.map(motion => ({ motion, values: runValues(equipmentId, { ...params, drillMotion: motion }) }));
     return Array.from({ length: RUNS_PER_EQUIPMENT }, (_, run) => {
       const motions = Object.fromEntries(vectors.map(({ motion, values }) => [motion, judge(params.moduleType, motion, values[run]!)]));
       const judgement = motions[params.drillMotion]!;

@@ -857,7 +857,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const { lang, tx } = useI18n();
   const [settings, setSettings] = useState<{ id: string; trigger: HTMLButtonElement; query: string } | null>(null);
   const [explained, setExplained] = useState<string | null>(null);
-  const [reveal, setReveal] = useState<PanelWorkspaceProps['revealRequest']>(null);
+  const [reveal, setReveal] = useState<(NonNullable<PanelWorkspaceProps['revealRequest']> & { population?: string }) | null>(null);
   const workspaceRoot = useRef<HTMLDivElement>(null);
   const hierarchyRoot = useRef<HTMLDivElement>(null);
   const [hierarchyRequest, setHierarchyRequest] = useState<{ next: HierarchyInput; parent: string | null; motionChoices?: ReadonlySet<string> } | null>(null);
@@ -924,6 +924,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const trendQuery = useMenuQuery(hwTimeOverview.runs, trendParams, { enabled: defaultTrend });
   const trendDates = useTrendRangeDates(trendQuery);
   const generation = JSON.stringify([owner, context, linked, motionParams]);
+  const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
+  const revealPopulation = JSON.stringify([generation, step, currentViewId, selectedEquipment]);
   const rangeStore = useMemo(createMotionRangeSelection, [generation]);
   const brush = parseAnalysisSelection('range', pageParams(TREND_RANGE_OUTPUT.key));
   const brushRange = brush?.shape === 'range' ? brush : null;
@@ -955,16 +957,18 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     const pending = followUp.current;
     if (pending === null) return;
     followUp.current = null;
+    if (reveal?.population !== revealPopulation) return;
     // Found in the new configuration: making the pinned table an instance can move it to a free slot (R2 C1).
     const first = tables.open.find(({ id }) => id !== reveal?.panelId)?.id;
-    if (first !== undefined) setReveal(current => ({ panelId: first, seq: (current?.seq ?? 0) + 1, ...pending }));
-  }, [reveal, tables.open]);
+    if (first !== undefined) setReveal(current => ({
+      panelId: first, seq: (current?.seq ?? 0) + 1, ...pending, focus: true, population: revealPopulation,
+    }));
+  }, [reveal, revealPopulation, tables.open]);
   const heldSlots = extras.filter(({ id, instance, item }) => item?.id === 'table' && holdsSelection(instance) && !tables.overflow.has(id));
   const keptSources = new Set(heldSlots.flatMap(({ heldFrom }) => heldFrom ? [heldFrom] : []));
   const rawTableIds = new Set(tables.open.map(({ id }) => id));
   const extraIds = extraPanels.map(({ id }) => id).filter(id => !rawTableIds.has(id));
   const currentId = [typeId, motionId, moduleId].filter(Boolean).join('/') || null;
-  const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
   const sourceQuery = typeId && step === 4 ? queries[typeId] : undefined;
   const sourceResponse = sourceQuery?.showingPrevious ? null : sourceQuery?.response;
   const source = typeId && sourceResponse && isAnswered(sourceResponse.outcome)
@@ -1069,9 +1073,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   })) : [];
   const stepPanelHeight = linkedTableStack ? RAW_TABLE_STACK_HEIGHTS.step : 640;
   const panels: PanelWorkspacePanel[] = [
-    { id: 'tree', icon: ListTree, title: S.tree, minWidth: 200, preferredHeight: stepPanelHeight, render: () => <Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /> },
-    ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: stepPanelHeight, render: () => fullPeriod(<Bars {...barInputs} depth={(step - 1) as Step} previous />) }] : []),
-    { id: 'current', icon: ChartBar, title: linked ? titles.currentStep : currentTitle, primary: !linked, minWidth: 320, preferredHeight: stepPanelHeight,
+    { id: 'tree', icon: ListTree, title: S.tree, minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => <Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /> },
+    ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => fullPeriod(<Bars {...barInputs} depth={(step - 1) as Step} previous />) }] : []),
+    { id: 'current', icon: ChartBar, title: linked ? titles.currentStep : currentTitle, primary: !linked, minWidth: 320, preferredHeight: stepPanelHeight, preserveStackRowHeight: true,
       declarationId: currentDeclaration,
       analysisSelectionSourceId: currentHostsSelection ? sourcePanelId : undefined,
       render: () => {
@@ -1205,7 +1209,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       const title = tables.numbered(id) ? both(HW_TIME_WORKSPACE_MESSAGES.secondTitle, base) : base;
       const isRawTable = rawTableIds.has(id);
       const placement = isRawTable ? { placement: { row: 'table-pair' }, preserveStackRowHeight: true }
-        : step === 4 && panel === 'trend' ? { placement: 'below' as const } : {};
+        : step === 4 && panel === 'trend' ? { placement: 'below' as const, preserveStackRowHeight: true } : {};
       const badge = heldTable ? heldBadge(heldTable) : badges[tableIndex];
       const canPin = panel === 'table' ? tables.pinSlot === id : catalogPinSlot(savedPanels.config, panel) === id;
       let preferredHeight = 360;
@@ -1303,7 +1307,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     followUp.current = id === 'table' && tables.open.length === 1 && tables.open[0]!.id !== result.slot ? { ...options } : null;
     const rawTable = id === 'table';
     setReveal(current => ({ panelId: result.slot, seq: (current?.seq ?? 0) + 1, ...options,
-      ...(rawTable && { focus: true, restoreHidden: true, exitMaximize: true }),
+      ...(rawTable && { focus: true, restoreHidden: true, exitMaximize: true, population: revealPopulation }),
     }));
     return workspaceSlot(result.slot);
   };
@@ -1393,7 +1397,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         ...(heldSlots.some(slot => slot.id === id) ? [{ id: 'follow', label: HW_TIME_WORKSPACE_MESSAGES.followInstead, onSelect: () => savedPanels.follow(id) }] : []),
       ]}
       panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
-      revealRequest={reveal && { ...reveal, panelId: workspaceSlot(reveal.panelId) }}
+      revealRequest={reveal && (reveal.population === undefined || reveal.population === revealPopulation)
+        ? { ...reveal, panelId: workspaceSlot(reveal.panelId) } : null}
       removedPanels={savedPanels.removed}
       toolbarActions={<>
         {/* #3999 (owner decision 2A): these options change every panel, so they sit in the workspace row, folded. */}

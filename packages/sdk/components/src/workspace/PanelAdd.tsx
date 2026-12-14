@@ -5,6 +5,7 @@ import { useI18n, useMessages, usePlatform, usePlatformOptional, type Text } fro
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PageKeyRule } from '../table/tableUrlWarning';
 import type { AnalysisSelection, MenuChartFields, PanelInstance } from '@ap/contracts';
+import { programmaticFocus } from '../dock/programmaticFocus';
 import { ChartPanelPicker } from './ChartPanelPicker';
 import { PanelAddDragContext } from './PanelAddDrag';
 import { PanelListRows } from './PanelListRows';
@@ -213,11 +214,24 @@ function PanelAddPopover({ trigger, chartFields, rows, categorized, pinOnAdd, se
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const platform = usePlatformOptional();
+  const opener = useRef<HTMLButtonElement>(null);
+  const chosePanel = useRef(false);
   const { open, setOpen, rows: offered, contentProps } = usePanelAddSurface(rows);
   return <Popover open={open} onOpenChange={setOpen}>
     {/* ArrowDown opens it as it opens the plain dropdown this replaces. */}
-    <PopoverTrigger asChild onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}>{trigger}</PopoverTrigger>
-    <PanelPickerContent rows={offered} categorized={categorized} label={m('panelAdd')}
+    <PopoverTrigger asChild ref={opener} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}>{trigger}</PopoverTrigger>
+    <PanelPickerContent rows={offered.map(row => ({ ...row, onSelect: () => { chosePanel.current = true; row.onSelect(); } }))}
+      categorized={categorized} label={m('panelAdd')} onCloseAutoFocus={event => {
+        if (!chosePanel.current) return;
+        chosePanel.current = false;
+        const trigger = opener.current;
+        if (event.defaultPrevented || !trigger) return;
+        event.preventDefault();
+        const { activeElement, body } = trigger.ownerDocument;
+        // Preserve focus already handed to a panel. If it is still mounting, let the reveal watch finish after this fallback.
+        if (activeElement && activeElement !== body && !(event.target instanceof Node && event.target.contains(activeElement))) return;
+        programmaticFocus(() => { trigger.focus({ preventScroll: true }); });
+      }}
       pinning={{ checked: pinOnAdd, onChange: setPinOnAdd }} close={() => setOpen(false)} contentProps={contentProps}>
       {chartFields && <ChartPanelPicker fields={chartFields} granted={permission => platform?.can(permission) === true} existingIds={existingIds}
         onAdd={instance => { onAdd(instance); setOpen(false); }} />}

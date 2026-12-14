@@ -32,6 +32,7 @@ function layout() {
   return JSON.parse(screen.getByTestId('workspace').getAttribute('data-config')!) as {
     ids: string[];
     persistKey: string;
+    placement: Record<string, unknown>;
     preset: { layout: unknown };
   };
 }
@@ -63,11 +64,13 @@ it.each(['step 1 drill', 'step 4 deep link'])('%s declares the accepted arrangem
     const config = layout();
     expect(config.persistKey).toBe('hw-time-v2');
     expect(config.ids).not.toContain('distribution');
+    expect(config.ids).toContain('table');
+    expect(config.placement.table).toEqual({ row: 'table-pair' });
     expect(config.preset.layout).toMatchObject({ dir: 'column', children: [
-      { dir: 'row', children: [
+      { dir: 'row', sizes: [20, 25, 23, 32], children: [
         { panels: ['tree', 'previous'] },
         { panels: ['motion-breakdown', 'current'] },
-        { panels: ['motion-distribution', 'table'] },
+        { panels: ['motion-distribution'] },
         { panels: ['motion-equipment'] },
       ] },
       { panels: ['default-trend'] },

@@ -407,6 +407,43 @@ test.describe('raw table placement and reveal', () => {
     await expect.poll(() => outerHeight(page, 'table'), { timeout: 5000 }).toBe(480);
   });
 
+  test('keeps saved chart and table heights through an open and close', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        preferredSeen: {
+          tree: 405, previous: 405, current: 405, 'default-trend': 255, table: 530,
+          'motion-breakdown': 390, 'motion-distribution': 390, 'motion-equipment': 390,
+        },
+        layout: { mode: 'stack', rows: [
+          { px: 420, node: { type: 'branch', dir: 'row', sizes: [21, 27, 21, 31], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution'] },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] } },
+          { px: 270, node: { type: 'group', panels: ['default-trend'] } },
+          { px: 480, node: { type: 'group', panels: ['table'] } },
+        ] },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await expect(raw(page).getByRole('columnheader').last()).toBeVisible();
+    // Dockview distributes sub-pixel track sizes when the number of rows changes.
+    const chartHeightError = async () => Math.max(
+      Math.abs(await outerHeight(page, 'motion-breakdown') - 420),
+      Math.abs(await outerHeight(page, 'default-trend') - 270),
+    );
+    await expect.poll(() => outerHeight(page, 'table')).toBe(480);
+    await expect.poll(chartHeightError, { timeout: 5000 }).toBeLessThanOrEqual(1);
+    // The linked pin is materialized as a local instance when unpinned, so the panel can be deleted.
+    await page.getByRole('button', { name: '원본 표 고정', exact: true }).click();
+    await rawTab(page).press('Shift+F10');
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click({ timeout: 5000 });
+    await expect(rawTab(page)).toHaveCount(0);
+    await expect.poll(chartHeightError, { timeout: 5000 }).toBeLessThanOrEqual(1);
+  });
+
   async function expectRow(page: Page) {
     const tableBox = (await raw(page).boundingBox())!;
     const trendBox = (await trend(page).boundingBox())!;
