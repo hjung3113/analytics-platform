@@ -674,6 +674,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     const foreign = await insertActorRow(db, { workspaceId: foreignWorkspace, externalId: foreignExternalId, roleLevel: 'admin' });
     const foreignApp = await buildServer({ config: { ...loadConfig(), WORKSPACE_ID: foreignWorkspace }, dbHandle: db, storage });
     try {
+      const ownedArchive = zipFixture([{ name: 'owned.log', bytes: log }]);
+      const ownedUpload = await stage('owned.zip', ownedArchive);
       const otherUpload = await stage('other-uploader.gz', gzipSync(log), { uploader: deleteAdminId });
       const foreignUpload = await stage('other-workspace.gz', gzipSync(log), { uploader: foreign.id, prefix: foreignWorkspace });
       async function inspectAs(server: FastifyInstance, externalId: string, attachmentId: string) {
@@ -691,10 +693,15 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       expect(await inspectAs(foreignApp, foreignExternalId, foreignUpload)).toMatchObject({
         outcome: 'ok', data: { rows: [{ attachmentId: foreignUpload, ok: true, fileName: 'other-workspace.gz', entries: [expect.any(Object)] }] },
       });
-      expect(await read('roundLogInspect', { attachmentIds: [otherUpload, foreignUpload] })).toMatchObject({
+      expect(await read('roundLogInspect', { attachmentIds: [otherUpload, foreignUpload, ownedUpload] })).toMatchObject({
         outcome: 'ok', data: { rows: [
           { attachmentId: otherUpload, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null, error: { code: 'forbidden' } },
           { attachmentId: foreignUpload, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null, error: { code: 'not_found' } },
+          {
+            attachmentId: ownedUpload, ok: true, fileName: 'owned.zip', archiveSha256: hash(ownedArchive),
+            entries: [{ entryName: 'owned.log', contentSha256: hash(log), order: 1, lineCount: 2, byteCount: log.length }],
+            totals: { files: 1, bytes: ownedArchive.length, inflatedBytes: log.length }, error: null,
+          },
         ] },
       });
     } finally {
