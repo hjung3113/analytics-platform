@@ -1,5 +1,5 @@
 import { apiPath } from '../../../lib/api/path';
-import { apiClient, apiRequest } from '../../../lib/api/client';
+import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import {
@@ -133,8 +133,8 @@ function throwIfAborted(signal: AbortSignal): void {
 const FOLLOW_UP_ENTRY_MAX_AGE_MS = 60_000;
 
 function readResults(surveyId: string, signal: AbortSignal) {
-  return apiClient<unknown>('GET', apiPath`/surveys/${surveyId}/results`, { signal })
-    .then((res) => surveyResultDtoSchema.parse(res.data));
+  return apiRequest('GET', apiPath`/surveys/${surveyId}/results`, surveyResultDtoSchema, { signal })
+    .then(({ data }) => data);
 }
 
 function reusableOutcomeRead(queryClient: QueryClient, surveyId: string): AgreedOutcomeRead | undefined {

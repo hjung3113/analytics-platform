@@ -1,6 +1,7 @@
 import { S1, S1_ID, installSurveysFetch } from '../../__tests__/surveys-seam-fixtures';
 import { useSurveyResultsController } from '../../hooks/useSurveyResultsController';
 import { surveyKeys } from '../../hooks/useSurveys';
+import { ApiParseError } from '../../../../lib/api/types';
 import { HostSeamProvider, type HostSeam } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -58,6 +59,34 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 beforeEach(installSurveysFetch);
+
+it('offers Retry when the Outcome Results payload fails API validation', async () => {
+  const queryClient = new QueryClient();
+  const fetchResults = vi.fn(async () => json(reads.results.body))
+    .mockImplementationOnce(async () => json({ ...reads.results.body, questions: null }));
+  const fetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input, init) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path === `/surveys/${S1_ID}`) return json({ ...S1, type: 'outcome', status: 'closed' });
+    if (path === `/surveys/${S1_ID}/outcome-follow-up`) return json(reads['outcome-follow-up'].body);
+    if (path === `/surveys/${S1_ID}/results`) return fetchResults();
+    return fetch(input, init);
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <HostSeamProvider value={{ ...seam, notify: () => '', dismiss: () => {}, useHere: () => '/' }}>
+        <SurveyResultsScreen surveyId={S1_ID} />
+      </HostSeamProvider>
+    </QueryClientProvider>,
+  );
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  expect(screen.getByText('결과를 불러오지 못했습니다.')).toBeInTheDocument();
+  expect(queryClient.getQueryState(surveyKeys.outcomeRead(S1_ID))?.error).toBeInstanceOf(ApiParseError);
+
+  fireEvent.click(retry);
+  expect(await screen.findByText('질문 요약과 응답 분포입니다.')).toBeInTheDocument();
+  expect(fetchResults).toHaveBeenCalledTimes(2);
+});
 
 it.each(['reopen', 'retry', 'retry-pending'] as const)('recovers Outcome Results on %s', async (recovery) => {
   const queryClient = new QueryClient();
