@@ -264,3 +264,303 @@ it.each([
   const a = luminance(cell?.itemStyle.color); const b = luminance(cell?.label!.color);
   expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(4.5);
 });
+
+it('moves the heatmap outline, summary and action target together when picking a cell in the table', async () => {
+  const user = userEvent.setup();
+  const onActivate = vi.fn();
+  const twoValued: HeatmapSpec = {
+    ...heat,
+    cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: 22 }],
+    selectedCell: { x: 'A', y: 'Row' },
+    cellActivation: { on: 'click', onActivate },
+  };
+  mount(twoValued);
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+  const activate = within(summary).getByRole('button', { name: '선택 지점 실행' });
+
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · A · 1칸 선택');
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · B' }));
+
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+  expect(selection()).toEqual([[1, 0, 0]]);
+  await user.click(activate);
+  expect(onActivate).toHaveBeenCalledExactlyOnceWith('B', 'Row');
+});
+
+it.each(['canvas click', 'Brush completion'] as const)('returns outline, summary and action target to the controlled cell after %s', async gesture => {
+  const user = userEvent.setup();
+  const onActivate = vi.fn();
+  const threeValued: HeatmapSpec = {
+    ...heat,
+    xLabels: ['A', 'B', 'C'],
+    cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: 22 }, { x: 'C', y: 'Row', value: 30 }],
+    selectedCell: { x: 'A', y: 'Row' },
+    cellActivation: { on: 'dblclick', onActivate },
+  };
+  mount(threeValued);
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+  const activate = within(summary).getByRole('button', { name: '선택 지점 실행' });
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · B' }));
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+
+  if (gesture === 'canvas click') {
+    act(() => plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 2 }, {} as never));
+  } else {
+    const brush = screen.getByRole('button', { name: '구간 선택' });
+    await user.click(brush);
+    act(() => plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: [2] }] }] }, {} as never));
+    act(() => plot.onEvents?.brushEnd?.({}, {} as never));
+    await user.click(brush);
+  }
+
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · A · 1칸 선택');
+  await user.click(activate);
+  expect(onActivate).toHaveBeenCalledExactlyOnceWith('A', 'Row');
+});
+
+it('keeps table pick across same-coordinate selectedCell re-renders and resets when coordinates change or clear to null', async () => {
+  const user = userEvent.setup();
+  const onActivate = vi.fn();
+  const baseSpec: HeatmapSpec = {
+    ...heat,
+    xLabels: ['A', 'B', 'C'],
+    cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: 22 }, { x: 'C', y: 'Row', value: 30 }],
+    selectedCell: { x: 'A', y: 'Row', label: 'Controlled A1' },
+    cellActivation: { on: 'click', onActivate },
+  };
+  const view = mount(baseSpec);
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+  const activate = within(summary).getByRole('button', { name: '선택 지점 실행' });
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · B' }));
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+
+  // Re-render with a fresh object having the same x/y coordinates: table pick stays active.
+  view.update({ ...baseSpec, selectedCell: { x: 'A', y: 'Row', label: 'Controlled A2' } });
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+
+  // Re-render with new x/y coordinates: controlled cell C applies and stale checkbox is cleared.
+  view.update({ ...baseSpec, selectedCell: { x: 'C', y: 'Row', label: 'Controlled C' } });
+  expect(selection()).toEqual([[2, 0, 0]]);
+  expect(summary).toHaveTextContent('Controlled C · 1칸 선택');
+  expect(screen.getByRole('checkbox', { name: '선택 Row · B' })).not.toBeChecked();
+  await user.click(activate);
+  expect(onActivate).toHaveBeenLastCalledWith('C', 'Row');
+
+  // Next table pick works cleanly, then controlled null clears selection.
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · A' }));
+  expect(selection()).toEqual([[0, 0, 0]]);
+  view.update({ ...baseSpec, selectedCell: null });
+  expect(selection()).toBeUndefined();
+  expect(summary).toHaveTextContent('선택 없음');
+  expect(activate).toBeDisabled();
+});
+
+it('falls back to controlled cell when the table-picked cell disappears from new data', async () => {
+  const user = userEvent.setup();
+  const onActivate = vi.fn();
+  const fullSpec: HeatmapSpec = {
+    ...heat,
+    xLabels: ['A', 'B', 'C'],
+    cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: 22 }, { x: 'C', y: 'Row', value: 30 }],
+    selectedCell: { x: 'A', y: 'Row' },
+    cellActivation: { on: 'click', onActivate },
+  };
+  const view = mount(fullSpec);
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+  const activate = within(summary).getByRole('button', { name: '선택 지점 실행' });
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · B' }));
+  expect(selection()).toEqual([[1, 0, 0]]);
+
+  // Updating B's value keeps B selected.
+  view.update({ ...fullSpec, cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: 25 }, { x: 'C', y: 'Row', value: 30 }] });
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+
+  // Removing B from data restores controlled cell A.
+  view.update({ ...fullSpec, xLabels: ['A', 'C'], cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'C', y: 'Row', value: 30 }] });
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · A · 1칸 선택');
+  await user.click(activate);
+  expect(onActivate).toHaveBeenCalledExactlyOnceWith('A', 'Row');
+
+  // Re-adding B later keeps controlled A selected.
+  view.update(fullSpec);
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · A · 1칸 선택');
+
+  // If multiple rows [B, C] were checked in the table (controlled A active) and C disappears, controlled A stays selected.
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · B' }));
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · C' }));
+  expect(selection()).toEqual([[0, 0, 0]]);
+  view.update({ ...fullSpec, xLabels: ['A', 'B'], cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: 22 }] });
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · A · 1칸 선택');
+});
+
+it.each([
+  ['uncheck', null, undefined, '선택 없음'],
+  ['uncheck', { x: 'A', y: 'Row', label: 'Controlled A' }, [[0, 0, 0]], 'Controlled A · 1칸 선택'],
+  ['reset', null, undefined, '선택 없음'],
+  ['reset', { x: 'A', y: 'Row', label: 'Controlled A' }, [[0, 0, 0]], 'Controlled A · 1칸 선택'],
+] as const)('clearing table selection via %s restores controlled state %j', async (method, selectedCell, expectedOutline, expectedSummary) => {
+  const user = userEvent.setup();
+  const onActivate = vi.fn();
+  const spec: HeatmapSpec = {
+    ...heat,
+    cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: 22 }],
+    selectedCell,
+    cellActivation: { on: 'click', onActivate },
+  };
+  mount(spec);
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+  const activate = within(summary).getByRole('button', { name: '선택 지점 실행' });
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  const checkboxB = screen.getByRole('checkbox', { name: '선택 Row · B' });
+  await user.click(checkboxB);
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+
+  if (method === 'uncheck') await user.click(checkboxB);
+  else await user.click(screen.getByRole('button', { name: '초기화' }));
+
+  expect(checkboxB).not.toBeChecked();
+  expect(selection()).toEqual(expectedOutline);
+  expect(summary).toHaveTextContent(expectedSummary);
+  if (selectedCell === null) {
+    expect(activate).toBeDisabled();
+  } else {
+    expect(activate).toBeEnabled();
+    await user.click(activate);
+    expect(onActivate).toHaveBeenCalledExactlyOnceWith('A', 'Row');
+  }
+});
+
+it('keeps a canvas-clicked cell checked in the table view when selectedCell updates to that cell', async () => {
+  const user = userEvent.setup();
+  const onActivate = vi.fn();
+  const baseSpec: HeatmapSpec = {
+    ...heat,
+    xLabels: ['A', 'B', 'C'],
+    cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: 22 }, { x: 'C', y: 'Row', value: 30 }],
+    selectedCell: { x: 'A', y: 'Row' },
+    cellActivation: { on: 'click', onActivate },
+  };
+  const view = mount(baseSpec);
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+
+  act(() => plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 2 }, {} as never));
+  expect(onActivate).toHaveBeenCalledExactlyOnceWith('C', 'Row');
+
+  view.update({ ...baseSpec, selectedCell: { x: 'C', y: 'Row' } });
+  expect(selection()).toEqual([[2, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · C · 1칸 선택');
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  expect(screen.getByRole('checkbox', { name: '선택 Row · C' })).toBeChecked();
+});
+
+it('keeps a table-picked cell through numeric-to-null-to-numeric refreshes and derives execute availability from the current cell', async () => {
+  const user = userEvent.setup();
+  const onActivate = vi.fn();
+  const onCellClick = vi.fn();
+  const makeSpec = (bCell: HeatmapSpec['cells'][number]): HeatmapSpec => ({
+    ...heat,
+    nullLabel: '보류',
+    cells: [{ x: 'A', y: 'Row', value: 15 }, bCell],
+    selectedCell: { x: 'A', y: 'Row' },
+    cellActivation: { on: 'click', onActivate },
+    onCellClick,
+  });
+  const view = mount(makeSpec({ x: 'B', y: 'Row', value: 22 }));
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+  const activate = within(summary).getByRole('button', { name: '선택 지점 실행' });
+  const details = within(summary).getByRole('button', { name: '상세' });
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · B' }));
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+  expect(activate).toBeEnabled();
+  await user.click(activate);
+  expect(onActivate).toHaveBeenLastCalledWith('B', 'Row');
+
+  // Numeric -> null: B stays checked, outlined, summarized and targeted; execute follows current cell (enabled when actionable).
+  view.update(makeSpec({ x: 'B', y: 'Row', value: null }));
+  expect(screen.getByRole('checkbox', { name: '선택 Row · B · 보류' })).toBeChecked();
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 보류 · 1칸 선택');
+  expect(activate).toBeEnabled();
+  expect(details).toBeEnabled();
+  await user.click(activate);
+  expect(onActivate).toHaveBeenLastCalledWith('B', 'Row');
+  await user.click(details);
+  expect(onCellClick).toHaveBeenLastCalledWith('B', 'Row');
+
+  // Null with actionable: false disables execute and Details while keeping outline and summary on B.
+  view.update(makeSpec({ x: 'B', y: 'Row', value: null, actionable: false }));
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 보류 · 1칸 선택');
+  expect(activate).toBeDisabled();
+  expect(details).toBeDisabled();
+
+  // Null -> numeric: nothing moves; B stays active and execute returns.
+  view.update(makeSpec({ x: 'B', y: 'Row', value: 30 }));
+  expect(screen.getByRole('checkbox', { name: '선택 Row · B' })).toBeChecked();
+  expect(selection()).toEqual([[1, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · B · 1칸 선택');
+  expect(activate).toBeEnabled();
+  await user.click(activate);
+  expect(onActivate).toHaveBeenLastCalledWith('B', 'Row');
+});
+
+it('keeps the controlled cell when an initially checked unknown cell later receives a numeric value', async () => {
+  const user = userEvent.setup();
+  const makeSpec = (bValue: number | null): HeatmapSpec => ({
+    ...heat,
+    nullLabel: '보류',
+    cells: [{ x: 'A', y: 'Row', value: 15 }, { x: 'B', y: 'Row', value: bValue }],
+    selectedCell: { x: 'A', y: 'Row' },
+    cellActivation: { on: 'click', onActivate: vi.fn() },
+  });
+  const view = mount(makeSpec(null));
+  await screen.findByRole('img');
+  const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  const summary = screen.getByRole('region', { name: '선택 요약' });
+
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  await user.click(screen.getByRole('checkbox', { name: '선택 Row · B · 보류' }));
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · A · 1칸 선택');
+
+  view.update(makeSpec(22));
+  expect(selection()).toEqual([[0, 0, 0]]);
+  expect(summary).toHaveTextContent('Row · A · 1칸 선택');
+});
