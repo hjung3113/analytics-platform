@@ -80,6 +80,7 @@ export type WorkspaceSpec = {
   rowMinimum?: (node: import('../../dock/engine/tree').FreeNode) => number;
   rowPreferred?: (node: import('../../dock/engine/tree').FreeNode) => number | undefined;
   preferredHeights?: ReadonlyMap<string, number>;
+  preserveStackRowHeight?: ReadonlySet<string>;
 };
 
 export type Viewport = { visible: number; fitBaseline: number; oneRow: number };

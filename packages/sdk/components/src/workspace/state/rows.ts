@@ -173,7 +173,7 @@ export function allocateStackRows(
     }
 
     height = keepRowPx(height, row.node, spec);
-    if (viewport && newPreference && asked !== undefined) {
+    if (viewport && newPreference && asked !== undefined && !ids.some(id => spec.preserveStackRowHeight?.has(id))) {
       const raised = clampRow(asked, row.node, ctx);
       if (raised > height) {
         height = raised;

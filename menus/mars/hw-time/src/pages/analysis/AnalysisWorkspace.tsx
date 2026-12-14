@@ -42,6 +42,8 @@ import { HW_TIME_CHART_FIELDS } from '../../chartFields';
 /** Lowest plot height before its panel body scrolls (px). */
 const CHART_FILL_MIN = 200;
 const BAR_ROW_PITCH = 28;
+// Body heights in the picked layout. The workspace adds the tab strip to each row.
+const RAW_TABLE_STACK_HEIGHTS = { step: 405, trend: 255, table: 530 };
 const sourceRowId = (row: HwTimeTableRow) => row.id;
 export function chartStatuses(data: HwTimeMatrix, lang: 'ko' | 'en') {
   const byLabel = new Map(data.cells.map(cell => [rowLabel(cell.equipmentId, cell.moduleId), cell]));
@@ -947,6 +949,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const sources = savedPanels.config.kind === 'custom' ? savedPanels.config.sources : [];
   // The raw-table row is outside the step preset groups. Two tables share it so both can be read at once.
   const tables = rawTables(extraPanels);
+  const stackRawTable = step === 4 && tables.open.length > 0;
+  const linkedTableStack = linked && stackRawTable;
   useEffect(() => {
     const pending = followUp.current;
     if (pending === null) return;
@@ -1063,7 +1067,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     id, primary: index === 0, icon: ChartNoAxesCombined, title: answerTitles[index]!, minWidth: answerWidths[index]!, preferredHeight: 390, placement: { row: 'motion-answers' },
     render: () => <MotionAnswer id={id} link={motionLink} query={motionQuery} color={color} focus={focus} onOpen={openEquipment} />,
   })) : [];
-  const stepPanelHeight = linked ? 405 : 640;
+  const stepPanelHeight = linkedTableStack ? RAW_TABLE_STACK_HEIGHTS.step : 640;
   const panels: PanelWorkspacePanel[] = [
     { id: 'tree', icon: ListTree, title: S.tree, minWidth: 200, preferredHeight: stepPanelHeight, render: () => <Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /> },
     ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: stepPanelHeight, render: () => fullPeriod(<Bars {...barInputs} depth={(step - 1) as Step} previous />) }] : []),
@@ -1199,11 +1203,14 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       const both = (message: Text, text: Text): Text => ({ ko: formatText(message, 'ko', { panel: text.ko }), en: formatText(message, 'en', { panel: text.en }) });
       const base = heldTable ? both(HW_TIME_WORKSPACE_MESSAGES.heldTitle, item!.title) : item!.title;
       const title = tables.numbered(id) ? both(HW_TIME_WORKSPACE_MESSAGES.secondTitle, base) : base;
-      const placement = rawTableIds.has(id) ? { placement: { row: 'table-pair' } }
+      const isRawTable = rawTableIds.has(id);
+      const placement = isRawTable ? { placement: { row: 'table-pair' }, preserveStackRowHeight: true }
         : step === 4 && panel === 'trend' ? { placement: 'below' as const } : {};
       const badge = heldTable ? heldBadge(heldTable) : badges[tableIndex];
       const canPin = panel === 'table' ? tables.pinSlot === id : catalogPinSlot(savedPanels.config, panel) === id;
-      const preferredHeight = linked && id === 'trend' ? 255 : 360;
+      let preferredHeight = 360;
+      if (isRawTable) preferredHeight = RAW_TABLE_STACK_HEIGHTS.table;
+      if (linkedTableStack && id === 'trend') preferredHeight = RAW_TABLE_STACK_HEIGHTS.trend;
       return { id, declarationId: panel, icon: ChartNoAxesCombined, title, ...placement, preferredHeight, minWidth: 200,
         onRemove,
         badge,
@@ -1343,7 +1350,6 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   });
   const stepLayout = stepPreset(step, extraIds);
   const presets = [linked ? { ...stepLayout, layout: motionLayout(extraIds, { compact: false }) } : stepLayout];
-  const stackRawTable = step === 4 && tables.open.length > 0;
   return <div ref={workspaceRoot} className="flex min-h-0 flex-1 flex-col gap-2">
     {filter.empty && <p role="status" className="text-sm text-text-secondary">{common('filterNoneSelected')}</p>}
     {savedPanels.config.kind === 'unreadable' && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace('unreadablePanels')} />}

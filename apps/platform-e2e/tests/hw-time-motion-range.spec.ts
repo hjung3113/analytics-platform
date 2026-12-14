@@ -366,6 +366,47 @@ test.describe('raw table placement and reveal', () => {
   const add = (page: Page) => page.getByRole('button', { name: '패널 추가', exact: true });
   const choice = (page: Page) => page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: '원본 표', exact: true });
 
+  const outerHeight = (page: Page, id: string) => tab(page, id).evaluate(node => Math.round(node.closest('.dv-groupview')!.getBoundingClientRect().height));
+
+  test('uses the picked outer height for the raw table at 1280 pixels', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(drillPath + pins);
+    await expect(raw(page).getByRole('columnheader').last()).toBeVisible();
+    await expect.poll(() => outerHeight(page, 'table'), { timeout: 5000 }).toBe(570);
+  });
+
+  test('uses the pre-table outer row heights when stacked with the raw table closed', async ({ page }) => {
+    await page.goto(drillPath);
+    await visibleAnswers(page);
+    await expect(raw(page)).toHaveCount(0);
+    await layoutMenu(page).click();
+    await page.getByRole('menu', { name: '배치', exact: true }).getByRole('menuitemradio', { name: '아래로 쌓기' }).click();
+    await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
+    await expect.poll(() => Promise.all(['motion-breakdown', 'default-trend'].map(id => outerHeight(page, id))), { timeout: 5000 })
+      .toEqual([680, 400]);
+  });
+
+  test('keeps the stored outer height of the raw table row', async ({ page }) => {
+    await page.addInitScript(key => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, preset: 'step',
+        layout: { mode: 'stack', rows: [
+          { px: 445, node: { type: 'branch', dir: 'row', sizes: [21, 27, 21, 31], children: [
+            { type: 'group', panels: ['tree', 'previous'] },
+            { type: 'group', panels: ['motion-breakdown', 'current'] },
+            { type: 'group', panels: ['motion-distribution'] },
+            { type: 'group', panels: ['motion-equipment'] },
+          ] } },
+          { px: 295, node: { type: 'group', panels: ['default-trend'] } },
+          { px: 480, node: { type: 'group', panels: ['table'] } },
+        ] },
+      }));
+    }, layoutKey);
+    await page.goto(drillPath + pins);
+    await expect(raw(page).getByRole('columnheader').last()).toBeVisible();
+    await expect.poll(() => outerHeight(page, 'table'), { timeout: 5000 }).toBe(480);
+  });
+
   async function expectRow(page: Page) {
     const tableBox = (await raw(page).boundingBox())!;
     const trendBox = (await trend(page).boundingBox())!;
