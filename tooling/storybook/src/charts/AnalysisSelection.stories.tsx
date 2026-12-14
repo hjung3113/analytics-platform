@@ -49,7 +49,7 @@ const meta = {
       [['docs/contract/chart.md', '선언한 분석 선택 출력은 메뉴 URL에 기록한다'], ['docs/contract/chart.md', '값을 받는 패널은 `filter` 또는 `highlight`를 선언한다'],
         ['docs/adr/0175-chart-selection-feeds-next-analysis.md', '선택은 페이지 안의 연결 패널에만 바로 걸린다']],
       [['docs/adr/0175-chart-selection-feeds-next-analysis.md', '은 URL에 싣지 않는다'], ['docs/adr/0175-chart-selection-feeds-next-analysis.md', '전역 기간과 설비 선택은 지금처럼'],
-        ['DESIGN.md', '단순 chart click으로 조용히 조건을 바꾸지 않는다']],
+        ['rule', 'chart-context-change']],
     ),
   } },
   render: () => <SelectionPage />,

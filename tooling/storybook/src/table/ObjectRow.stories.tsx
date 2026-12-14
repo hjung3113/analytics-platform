@@ -18,8 +18,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/data/ObjectRow.tsx · RowSelectionBar.tsx',
       page: guidedPage(
-        [['DESIGN.md', '목록 선택은 selected surface와 2px'], ['DESIGN.md', '목록 행은 `data-list-row`']],
-        [['DESIGN.md', 'nested 버튼이 있는 행을 통째 clickable wrapper로 만들지 않는다']],
+        [['rule', 'row-selection'], ['rule', 'row-meta-contrast']],
+        [['rule', 'row-nested-actions']],
       ),
     },
   },

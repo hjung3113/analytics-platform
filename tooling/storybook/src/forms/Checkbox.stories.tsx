@@ -12,8 +12,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/checkbox.tsx',
       page: guidedPage(
-        [['DESIGN.md', 'checkbox·검색·filter 경계는'], ['DESIGN.md', 'hover에서 focus와 selected checkbox/표식이 사라지지 않는다']],
-        [['DESIGN.md', '소비자는 primitive 모양을 덮어쓰지 않는다']],
+        [['rule', 'table-control-borders'], ['rule', 'row-focus-on-hover']],
+        [['rule', 'primitive-no-override']],
       ),
     },
   },

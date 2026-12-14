@@ -4,7 +4,7 @@ import { Button } from '@ap/ui';
 /**
  * One row of a page's `⋯` menu, the shape of `분석 보드에 열기…`. `allowed: false` keeps the row, disabled, with `reason` read as its description
  * (06 §22: a link the user may not follow is shown disabled with the reason, not hidden). The menu closes after `onSelect` runs.
- * A blocked row is `aria-disabled`, not native `disabled`, so Tab still reaches it and its reason is read (DESIGN.md accessibility
+ * A blocked row is `aria-disabled`, not native `disabled`, so Tab still reaches it and its reason is read (root DESIGN.md accessibility
  * exception, #2186); a click or Enter on it does nothing and leaves the menu open.
  */
 export function HeaderOverflowItem({ label, onSelect, allowed = true, reason }: { label: ReactNode; onSelect: () => void; allowed?: boolean; reason?: ReactNode }) {

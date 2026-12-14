@@ -9,7 +9,7 @@ const SPEC = 'docs/adr/0058-analysis-chart-spec-union.md';
 const TOPN = 'docs/adr/0064-topn-bar-and-lane-timeline.md';
 const TRACK = 'docs/adr/0121-ordered-interval-track-sdk-piece.md';
 const CHOOSER: [chart: string, piece: string, use: Quote[], avoid: Quote[]][] = [
-  ['선·막대 (시간축·범주축)', 'AnalysisChartFrame', [['DESIGN.md', '변화·분포는 차트']], [[CHART, '선은 순서가 없는 범주'], [CHART, '유한한 구간의 실제 폭과 간격을 보여야 하면']]],
+  ['선·막대 (시간축·범주축)', 'AnalysisChartFrame', [['rule', 'composition-chart-use']], [[CHART, '선은 순서가 없는 범주'], [CHART, '유한한 구간의 실제 폭과 간격을 보여야 하면']]],
   ['누적·100% 누적', 'AnalysisChartFrame stackMode', [[CHART, '`stack`은 `canClientSum`이 허용하는 측정']], [[CHART, '집계 선언이 없거나 더할 수 없으면 쌓지 않고']]],
   ['가로 범주 막대', 'AnalysisChartFrame orientation="horizontal"', [[CHART, '드릴이 가능한 가로 막대는']], []],
   ['순위 막대', 'AnalysisChart topNBar', [[CHART, '단일 측정값 순위에 상위 N 자르기']], [[TOPN, '기타·누적률과 단순 순위의 의미가 섞인다']]],
@@ -22,15 +22,16 @@ const CHOOSER: [chart: string, piece: string, use: Quote[], avoid: Quote[]][] = 
   ['레인 시간선', 'LaneTimeline', [[TOPN, 'React 렌더 없이 수십만 구간을 다룰 수 있기']], [[TOPN, '기존 시간축 Frame을 대체하지 않는다']]],
   ['순서 트랙', 'OrderedIntervalTrack', [[TRACK, '위치는 소비자가 준 서수이고']], []],
 ];
-// DESIGN.md token-table rows drawn with their live colors.
+const CHART_DESIGN = 'packages/sdk/components/src/chart/DESIGN.md';
+// Chart design token-table rows drawn with their live colors.
 const COLOR_ROWS = ['`chart-series-1`', '`chart-status-good`', '`chart-no-data`', '`chart-selection-outline`', '`chart-grid`'];
 
 function Quoted({ quotes }: { quotes: Quote[] }) {
   if (quotes.length === 0) return <span className="text-text-muted">{NO_RULE}</span>;
   return <>{quotes.map(q => {
-    const { text, file } = cite(q);
+    const { text, file, anchor } = cite(q);
     return <p key={q[1]} className={text ? undefined : 'text-text-danger'}>
-      {text ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={REPO + file}>{file.replace(/^docs\/(adr\/\d+).*/, '$1')}</a>
+      {text ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={REPO + file + (anchor ? `#${anchor}` : '')}>{q[0] === 'rule' ? 'DESIGN.md' : file.replace(/^docs\/(adr\/\d+).*/, '$1')}</a>
     </p>;
   })}</>;
 }
@@ -58,9 +59,9 @@ export function InteractionTable() {
   </table></Unstyled>;
 }
 
-/** Chart color rules: the DESIGN.md token rows with a live sample of each token (and the no-data hatch). */
+/** Chart color rules: the chart guide's token rows with live samples and the no-data hatch. */
 export function ChartColors() {
-  const rows = text('DESIGN.md').split('\n').filter(line => COLOR_ROWS.some(name => line.startsWith(`| ${name}`))).map(line => line.split('|').slice(1, 3).map(cell => cell.trim()));
+  const rows = text(CHART_DESIGN).split('\n').filter(line => COLOR_ROWS.some(name => line.startsWith(`| ${name}`))).map(line => line.split('|').slice(1, 3).map(cell => cell.trim()));
   return <Unstyled><div className="flex flex-col">{rows.map(([names = '', role = '']) => <div key={names} className="flex items-center gap-4 border-b border-border-row py-2">
     <div className="flex w-56 shrink-0 gap-1">{[...names.matchAll(/`([\w-]+)`/g)].map(([, name]) => <span key={name} title={name}
       className={`size-8 rounded-md border border-border-subtle ${SAMPLE.color}`} style={{ '--sample': `var(--${name})` } as CSSProperties} />)}

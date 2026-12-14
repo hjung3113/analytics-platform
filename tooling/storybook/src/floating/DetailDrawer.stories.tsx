@@ -30,7 +30,7 @@ const meta = {
       subtitle: '@ap/components · packages/sdk/components/src/drawer/DetailDrawer.tsx',
       page: guidedPage(
         [['docs/contract/components.md', '렌더 대상은 셸 소유 오른쪽 고정 상세 슬롯이다'], ['docs/contract/components.md', '소비자는 표시용 `id`와 `title`을 따로 넘긴다']],
-        [['docs/contract/components.md', '포커스 trap은 없으며 패널 밖 Esc는 상세를 닫지 않는다'], ['DESIGN.md', '셸 전체 높이를 쓰고 그림자·scrim은 없다']],
+        [['docs/contract/components.md', '포커스 trap은 없으며 패널 밖 Esc는 상세를 닫지 않는다'], ['rule', 'detail-slot-chrome']],
       ),
     },
   },

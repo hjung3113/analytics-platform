@@ -1,5 +1,7 @@
 # @ap/ui
 
+[Form design](src/forms/DESIGN.md)
+
 UI Primitive layer (06 §13) and the design-system CSS. It knows no platform concept (Context, Scope, menu).
 
 ## Rules

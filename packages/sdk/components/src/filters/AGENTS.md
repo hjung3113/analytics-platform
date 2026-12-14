@@ -1,5 +1,7 @@
 # @ap/components `src/filters/` — page conditions and column filters
 
+[Filter design](DESIGN.md)
+
 Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds what is specific to `filters/`; the table that wires the column filters is [table/AGENTS.md](../table/AGENTS.md).
 
 - `PlatformDataTable.tsx` only wires column filters; their declarations and validators live here.

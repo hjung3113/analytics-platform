@@ -53,7 +53,7 @@
 | L41 | 정비 슬라이스의 2026-10-13 상태 기록 | `.planning/README.md` 「진행 중」, `gh issue view`(2026-10-13) | 과거 스냅샷. 현재 상태로 인용하지 않음 |
 | L42 | 데모는 브라우저 안 mock assembly, 합성 데이터, 실제 SSO·권한 서버·mart 미연결 | `README.md:3-5`, `apps/platform-web/README.md:3` | — |
 | L43 | MVP 지원 환경은 데스크톱 웹 | `docs/overview/roadmap-and-open-questions.md` | — |
-| L44 | 다크 모드 Deferred, 기능 화면 토큰에 다크 블록 없음 | DESIGN.md Open Decisions, 기능 화면 `tokens.css` | 사이트 라이트 전용 근거 |
+| L44 | 다크 모드 Deferred, 기능 화면 토큰에 다크 블록 없음 | [Design system history · Open Decisions](../docs/design/design-system-history.md#open-decisions), 기능 화면 `tokens.css` | 사이트 라이트 전용 근거 |
 | L45 | Kernel이 pathname 그대로 매칭·root-relative pushState, `isAppRelativePath`가 `#` 거부, vite `base` 없음 | `packages/sdk/kernel/src/platform/platform.tsx`, `packages/sdk/contracts/src/links/url.ts`, `apps/platform-web/vite.config.ts` | 사이트 본문에는 안 씀(설계 근거) |
 | L46 | 감사: 공통 AuditTimeline·포트·운영 화면 있음, 모든 메뉴 행위 자동 감사 아님, 실서버 저장 미확인 | `packages/sdk/contracts/src/adapter/adapter.ts`, `packages/sdk/components/src/drawer/AuditTimeline.tsx` | — |
 | L47 | 도입 원칙: 성능·접근성·표 대체 경로·Trust가 나빠지면 도입하지 않음, 현행 무료 경로 우선 | `docs/architecture/frontend-ui-ux.md` | — |

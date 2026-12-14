@@ -26,5 +26,5 @@ Hand-written. Public names are checked against `tooling/sdk/api/*.api.txt` on ev
 | 세션, 권한에 따른 표시 | `@ap/kernel#usePlatform` | [§17](../../../docs/contract/kernel/17-permission-aware-ux.md#17-permission-aware-ux-contract) | Display only. The server decides |
 | 다른 메뉴로 이동, 링크 | `@ap/kernel#PlatformLink` | [§22](../../../docs/contract/cross-menu-links.md#22-cross-menu-context-link) | Never build a URL by hand |
 | 저장된 뷰 | `@ap/components#ViewSelector`, `@ap/kernel#useSavedViewSupport` | [§21](../../../docs/contract/kernel/21-00-saved-view-contract.md#21-saved-view-contract) | |
-| 상태 배지 | `@ap/ui#StatusBadge` | [DESIGN.md](../../../DESIGN.md) | Do not invent per-screen colors |
+| 상태 배지 | `@ap/ui#StatusBadge` | [Status & Badges](../../../DESIGN.md#status--badges) | Do not invent per-screen colors |
 | 버튼, 입력, 선택, 대화상자, 탭 | `@ap/ui#Button`, `@ap/ui#Input`, `@ap/ui#Select`, `@ap/ui#Dialog`, `@ap/ui#Tabs` | [UI Primitive](../../../docs/contract/components/13-08-ui-primitive.md#ui-primitive) | |

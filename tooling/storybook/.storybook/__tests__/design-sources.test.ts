@@ -61,6 +61,14 @@ describe('Storybook design sources', () => {
     }
   });
 
+  it.each([
+    ['docs/design/design-system-history.md', '# Design system history', ''],
+    ['docs/design/features/log-lifecycle/README.md', '### 12.1. 결과 중심 Round workbench (#1809)', '#121-결과-중심-round-workbench-1809'],
+  ])('keeps the design index entry for %s pointed at its owning text', (file, heading, anchor) => {
+    expect(sources['DESIGN.md'][0].text).toContain(`](${file}${anchor})`);
+    expect(readFileSync(path.join(ROOT, file), 'utf8').split('\n')).toContain(heading);
+  });
+
   it('lists a temporary index\'s § rows in row order and a document without part links as itself', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'design-sources-'));
     try {

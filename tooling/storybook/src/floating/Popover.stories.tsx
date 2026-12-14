@@ -13,8 +13,8 @@ const meta = {
       story: { inline: false, iframeHeight: 240 },
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/popover.tsx',
       page: guidedPage(
-        [['docs/contract/components.md', 'Shadow는 Popover/Dropdown/Drawer/Modal 같은'], ['DESIGN.md', 'copy Tooltip과 표 column menu도 공유 floating 표면']],
-        [['DESIGN.md', '표에 따로 둔']],
+        [['docs/contract/components.md', 'Shadow는 Popover/Dropdown/Drawer/Modal 같은'], ['rule', 'tooltip-floating']],
+        [['rule', 'floating-no-border-only']],
       ),
     },
   },

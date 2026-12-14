@@ -17,8 +17,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/select.tsx',
       page: guidedPage(
-        [['DESIGN.md', 'Input과 Select는 공유 기본 표면'], ['docs/contract/components.md', '분류 값은 `Select`를 사용하며']],
-        [['DESIGN.md', '버튼·input을 독자적으로 재설계하지 않는다']],
+        [['rule', 'filter-input-primitives'], ['docs/contract/components.md', '분류 값은 `Select`를 사용하며']],
+        [['rule', 'primitive-shape']],
       ),
     },
   },

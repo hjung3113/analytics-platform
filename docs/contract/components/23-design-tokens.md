@@ -13,10 +13,10 @@
 
 공유 색·반경·간격·폰트·본문 값의 원본은 플랫폼이다: [tokens.css](../../../packages/sdk/ui/src/styles/tokens.css)·[semantic.css](../../../packages/sdk/ui/src/styles/semantic.css)·[theme.css](../../../packages/sdk/ui/src/styles/theme.css)·[compat.css](../../../packages/sdk/ui/src/styles/compat.css)는 FeedbackOps `a8d768b8`에서 `@ap/ui`로 옮겼고([ADR-0046](../../adr/0046-design-system-source-moves-to-platform-whole-package.md)) 값은 그대로다. 소비 순서·본문·레이어 없는 webfont 규칙은 [FO ADR-0058](../../adr/history/feedbackops/0058-tailwind-v4-css-first-theme.md) §2(이전 시점의 설명)를 따른다. 기능 `src/ui`는 SDK의 토큰·primitive를 소비하며 도메인 배지·선택기·관계 표현을 소유한다. 공유 디자인 토큰의 별도 사본을 소유하지 않는다. 플랫폼이 별도 값 스케일을 만들지 않는다([ADR-0011](../../adr/0011-design-direction-feedbackops-shell.md)).
 
-플랫폼 전용 theme 키·차트/카테고리/아이콘 색·`t-*` 역할·반응형/detail-panel 확장과 label/control pairing의 설계 원본은 [DESIGN 플랫폼 확장](../../../DESIGN.md#platform-extension-layer) 및 [허용 전경/표면](../../../DESIGN.md#allowed-foregroundsurface-pairs)이다. `packages/sdk/ui/src/styles/`는 그 구현을 소유한다(플랫폼 확장 값은 `platform-tokens.css`). 제거된 어두운 navigation 확장은 다시 도입하지 않는다.
+플랫폼 전용 theme 키·범주 색·`t-*` 역할과 label/control pairing은 [공통 시각 규칙](../../../DESIGN.md#platform-extension-layer) 및 [허용 전경/표면](../../../DESIGN.md#allowed-foregroundsurface-pairs)을 따른다. [차트](../../../packages/sdk/components/src/chart/DESIGN.md#chart-color-roles), [KPI 아이콘과 반응형 배치](../../../packages/sdk/components/src/archetypes/DESIGN.md), [상세 슬롯](../../../packages/sdk/shell/DESIGN.md#shell-visual-rules)은 영역별 가이드를 따른다. 토큰 값의 원본은 [공유 CSS](../../../packages/sdk/ui/src/styles/tokens.css)와 [플랫폼 확장 CSS](../../../packages/sdk/ui/src/styles/platform-tokens.css)다. 제거된 어두운 navigation 확장은 다시 도입하지 않는다.
 
 ### Semantic Colors
 
-Component에서 Tailwind primitive 색을 직접 의미로 사용하지 않는다. 의미 토큰 이름·값은 `packages/sdk/ui/src/styles/theme.css`와 [DESIGN](../../../DESIGN.md#platform-extension-layer) 플랫폼 확장 층이 소유한다.
+Component에서 Tailwind primitive 색을 직접 의미로 사용하지 않는다. 의미 토큰의 매핑은 [theme.css](../../../packages/sdk/ui/src/styles/theme.css)와 [index.css](../../../packages/sdk/ui/src/styles/index.css), 사용 규칙은 [공통 시각 규칙](../../../DESIGN.md#platform-extension-layer)에서 확인한다.
 
 Shadow보다 Border를 기본으로 하고 Shadow는 Popover/Dropdown/Drawer/Modal 같은 floating surface에 제한한다.

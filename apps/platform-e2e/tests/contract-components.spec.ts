@@ -268,7 +268,7 @@ test.describe('PageFilterBar page-key 계약 (#54)', () => {
   });
 });
 
-// 접힘 요약 시각 계약(06 §13, DESIGN.md Filter bar): 접어도 조건을 잘라내지 않는다. ADR-0029.
+// 접힘 요약 시각 계약(06 §13, packages/sdk/components/src/filters/DESIGN.md): 접어도 조건을 잘라내지 않는다. ADR-0029.
 test.describe('PageFilterBar 접힘 요약 (ADR-0029)', () => {
   test('접힌 요약은 조건을 자르지 않고 항목 단위로 왼쪽 정렬 줄바꿈하며 Enter로 펼친다', async ({ page }, testInfo) => {
     const longRaw = 'x'.repeat(60);

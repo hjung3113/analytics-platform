@@ -254,7 +254,7 @@ Icon chips use `--radius-icon-chip` (5px), exposed as `rounded-icon-chip`.
 
 ### Shadows
 
-Elevation, page-title role and list-selection bar rules are owned by [DESIGN.md](../../../../DESIGN.md#표면-위계선택-표시--decided-2456); severity pills keep their separate 3px width.
+Elevation and the page-title role follow the [archetype design](../../../sdk/components/src/archetypes/DESIGN.md#layout-and-analysis-composition). The list-selection bar follows the [table design](../../../sdk/components/src/table/DESIGN.md#tables). Severity pills keep their separate 3px width.
 
 | Name | Value | Token |
 |------|-------|-------|

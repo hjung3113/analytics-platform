@@ -23,7 +23,7 @@ const meta = {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/combobox.tsx',
       page: guidedPage(
         [['docs/contract/components.md', '`Combobox`는 트리거 button에 둘 다 전달하고'], ['docs/contract/components.md', '오류 테두리는 각 입력이 칠한다']],
-        [['DESIGN.md', '버튼·input을 독자적으로 재설계하지 않는다']],
+        [['rule', 'primitive-shape']],
       ),
     },
   },

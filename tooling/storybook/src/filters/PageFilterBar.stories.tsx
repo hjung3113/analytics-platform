@@ -25,7 +25,7 @@ const meta = {
   decorators: [Story => <div className="w-[900px]"><Story /></div>],
   parameters: { docs: {
     subtitle: '@ap/components · packages/sdk/components/src/filters/PageFilterBar.tsx',
-    page: guidedPage([['docs/contract/components.md', '막대는 초안(draft) 표시 전용이고'], ['DESIGN.md', '보이는 label을 각 control 위에 둔다']]),
+    page: guidedPage([['docs/contract/components.md', '막대는 초안(draft) 표시 전용이고'], ['rule', 'filter-label-placement']]),
   } },
   render: () => <Bar />,
 } satisfies Meta<typeof PageFilterBar>;

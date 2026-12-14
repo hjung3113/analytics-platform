@@ -1,5 +1,7 @@
 # @ap/components `src/chart/` — chart contract (06 §16)
 
+[Chart design](DESIGN.md)
+
 Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds the chart rules only.
 
 ## Charts

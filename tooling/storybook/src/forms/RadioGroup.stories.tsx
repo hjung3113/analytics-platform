@@ -14,8 +14,8 @@ const meta = {
     docs: {
       subtitle: '@ap/ui · packages/sdk/ui/src/components/shadcn/radio-group.tsx',
       page: guidedPage(
-        [['DESIGN.md', 'segmented 선택은 공유 segmented `RadioGroup`']],
-        [['DESIGN.md', '소비자는 primitive 모양을 덮어쓰지 않는다']],
+        [['rule', 'shared-variant-sizes']],
+        [['rule', 'primitive-no-override']],
       ),
     },
   },

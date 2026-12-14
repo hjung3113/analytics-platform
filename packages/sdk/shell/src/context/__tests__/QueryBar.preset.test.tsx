@@ -111,7 +111,7 @@ it('has no switcher and no carried chip on a menu without presets', async () => 
   expect(screen.queryByRole('group', { name: '전달된 조건' })).toBeNull();
 });
 
-it('the disclosure trigger keeps its name and shows a chevron that follows aria-expanded (DESIGN.md: ∨ expands, ⌃ collapses)', () => {
+it('the disclosure trigger keeps its name and shows a chevron that follows aria-expanded (packages/sdk/components/src/filters/DESIGN.md: ∨ expands, ⌃ collapses)', () => {
   mount(period);
   const open = screen.getByRole('button', { name: '조회 조건 접기' });
   expect(open).toHaveAttribute('aria-expanded', 'true');

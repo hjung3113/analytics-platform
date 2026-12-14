@@ -1,10 +1,10 @@
 import { Controls, Description, Primary, Stories, Subtitle, Title, Unstyled } from '@storybook/addon-docs/blocks';
 import { parse, postprocess, preprocess } from 'micromark';
-import { sources } from 'virtual:design-sources';
+import { rules, sources } from 'virtual:design-sources';
 import type { Doc } from '../.storybook/design-sources';
 
-/** One quoted rule: the document and a phrase that occurs once in it. */
-export type Quote = [doc: Doc, phrase: string];
+/** Design rules use explicit IDs. Contract and ADR citations use their existing phrase lookup. */
+export type Quote = [kind: 'rule', id: string] | [doc: Doc, phrase: string];
 export const REPO = 'https://github.com/hjung3113/analytics-platform/blob/main/';
 /** Shown instead of invented rules when the design files hold no sentence to quote (owner decision, #2828). */
 export const NO_RULE = '문서화된 사용 규칙 없음 — 규칙이 필요하면 DESIGN.md 또는 docs/contract에 먼저 추가';
@@ -19,14 +19,25 @@ export function text(doc: Doc): string {
  * that block's table cell or sentence, links reduced to their text and bold marks dropped, and the § file it comes from.
  * `text` is null when the source no longer says it; `file` is then the document's first file, so a missing quote still links somewhere real.
  */
-export function cite([doc, phrase]: Quote): { text: string | null; file: string } {
+export function cite([doc, phrase]: Quote): { text: string | null; file: string; anchor?: string } {
+  if (doc === 'rule') {
+    const rule = Object.hasOwn(rules, phrase) ? rules[phrase] : undefined;
+    if (!rule) return { text: null, file: 'DESIGN.md' };
+    const line = sources[rule.file as Doc][0].text.split(/\r?\n/)[rule.line];
+    return { text: quoteIn(line, rule.phrase), file: rule.file, anchor: rule.anchor };
+  }
   for (const { file, text: content } of sources[doc]) {
-    const block = blocks(content).find(block => block.includes(phrase));
-    if (!block) continue;
-    const parts = block.startsWith('|') ? block.split('|') : block.split(/(?<=\.)\s+/);
-    return { text: parts.find(part => part.includes(phrase))!.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', ''), file };
+    const text = quoteIn(content, phrase);
+    if (text !== null) return { text, file };
   }
   return { text: null, file: sources[doc][0].file };
+}
+
+function quoteIn(content: string, phrase: string): string | null {
+  const block = blocks(content).find(block => block.includes(phrase));
+  if (!block) return null;
+  const parts = block.startsWith('|') ? block.split('|') : block.split(/(?<=\.)\s+/);
+  return parts.find(part => part.includes(phrase))!.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', '');
 }
 
 const blockCache = new Map<string, string[]>();
@@ -77,9 +88,9 @@ function Rules({ title, quotes }: { title: string; quotes: Quote[] }) {
   return <div className="min-w-0 flex-1 rounded-md border border-border-subtle p-4">
     <h4 className="t-card-title mb-2">{title}</h4>
     {quotes.length === 0 ? <p className="text-sm text-text-secondary">{NO_RULE}</p> : <ul className="space-y-2 text-sm">{quotes.map(q => {
-      const { text, file } = cite(q);
+      const { text, file, anchor } = cite(q);
       return <li key={q[1]} className={text ? 'text-text-primary' : 'text-text-danger'}>
-        {text ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={REPO + file}>{file}</a>
+        {text ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={REPO + file + (anchor ? `#${anchor}` : '')}>{q[0] === 'rule' ? 'DESIGN.md' : file}</a>
       </li>;
     })}</ul>}
   </div>;

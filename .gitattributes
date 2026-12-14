@@ -1,1 +1,4 @@
 .githooks/* text eol=lf
+DESIGN.md text eol=lf
+packages/sdk/**/DESIGN.md text eol=lf
+docs/design/design-system-history.md text eol=lf

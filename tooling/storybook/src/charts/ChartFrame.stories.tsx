@@ -31,8 +31,8 @@ const meta = {
   component: AnalysisChartFrame,
   decorators: [platformDecorator({ features: { compare: true, annotate: true, export: true }, address: '/?scopeId=fab1&from=2026-11-01T00:00:00&to=2026-11-15T00:00:00', annotations: [NOTE] })],
   parameters: { docs: { page: guidedPage(
-    [['docs/contract/chart.md', 'Compare·Annotate·Export는 현재 메뉴 manifest의 `features`(§5)를 따른다'], ['DESIGN.md', 'textual summary, 동일 데이터 table 접근 경로']],
-    [['DESIGN.md', '단순 chart click으로 조용히 조건을 바꾸지 않는다'], ['DESIGN.md', '`chart-status-*`는 실제 판정일 때만 쓴다']],
+    [['docs/contract/chart.md', 'Compare·Annotate·Export는 현재 메뉴 manifest의 `features`(§5)를 따른다'], ['rule', 'chart-text-alternative']],
+    [['rule', 'chart-context-change'], ['rule', 'chart-status-verdict']],
   ), story: { autoplay: true } } },
   args: { chartId: 'sb-util', title: '공정별 일 가동률', unit: '%', series: UTIL_SERIES, xType: 'time' },
   argTypes: { series: { control: false }, compareSeries: { control: false } },

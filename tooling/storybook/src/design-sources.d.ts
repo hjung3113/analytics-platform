@@ -5,4 +5,5 @@ declare module 'virtual:design-sources' {
   export const roles: { name: string; css: string }[];
   /** Each quoted document as its § files in index row order, each with its text. */
   export const sources: Record<import('../.storybook/design-sources').Doc, import('../.storybook/design-sources').Part[]>;
+  export const rules: Partial<Record<string, import('../.storybook/design-sources').DesignRule>>;
 }

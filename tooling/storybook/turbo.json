@@ -6,12 +6,46 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/DESIGN.md",
+        "$TURBO_ROOT$/packages/sdk/components/src/archetypes/DESIGN.md",
+        "$TURBO_ROOT$/packages/sdk/components/src/chart/DESIGN.md",
+        "$TURBO_ROOT$/packages/sdk/components/src/filters/DESIGN.md",
+        "$TURBO_ROOT$/packages/sdk/components/src/table/DESIGN.md",
+        "$TURBO_ROOT$/packages/sdk/shell/DESIGN.md",
+        "$TURBO_ROOT$/packages/sdk/ui/src/forms/DESIGN.md",
+        "$TURBO_ROOT$/docs/design/design-system-history.md",
+        "$TURBO_ROOT$/docs/design/features/log-lifecycle/README.md",
+        "$TURBO_ROOT$/packages/sdk/ui/src/styles/**",
+        "$TURBO_ROOT$/packages/sdk/ui/src/theme/theme-tokens.json",
         "$TURBO_ROOT$/.github/workflows/pages.yml",
         "$TURBO_ROOT$/docs/contract/**",
         "$TURBO_ROOT$/docs/adr/0058-analysis-chart-spec-union.md",
         "$TURBO_ROOT$/docs/adr/0064-topn-bar-and-lane-timeline.md",
         "$TURBO_ROOT$/docs/adr/0121-ordered-interval-track-sdk-piece.md",
         "$TURBO_ROOT$/docs/adr/0175-chart-selection-feeds-next-analysis.md"
+      ]
+    },
+    "build-storybook": {
+      "dependsOn": [
+        "transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/DESIGN.md",
+        "$TURBO_ROOT$/packages/sdk/**",
+        "!$TURBO_ROOT$/packages/sdk/**/dist/**",
+        "!$TURBO_ROOT$/packages/sdk/**/.turbo/**",
+        "!$TURBO_ROOT$/packages/sdk/**/node_modules/**",
+        "$TURBO_ROOT$/docs/design/design-system-history.md",
+        "$TURBO_ROOT$/docs/design/features/log-lifecycle/README.md",
+        "$TURBO_ROOT$/.github/workflows/pages.yml",
+        "$TURBO_ROOT$/docs/contract/**",
+        "$TURBO_ROOT$/docs/adr/0058-analysis-chart-spec-union.md",
+        "$TURBO_ROOT$/docs/adr/0064-topn-bar-and-lane-timeline.md",
+        "$TURBO_ROOT$/docs/adr/0121-ordered-interval-track-sdk-piece.md",
+        "$TURBO_ROOT$/docs/adr/0175-chart-selection-feeds-next-analysis.md"
+      ],
+      "outputs": [
+        "storybook-static/**"
       ]
     }
   }

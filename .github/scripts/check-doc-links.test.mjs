@@ -183,3 +183,21 @@ test('a calendar date that is part of a name, or inside a top-level fenced block
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('checks a named design rule anchor inside a table row in another folder', () => {
+  const guide = 'packages/sdk/components/src/chart/DESIGN.md';
+  const repo = repository({
+    'DESIGN.md': `[Rule](${guide}#rule-missing-value)\n`,
+    [guide]: '| Token | Role |\n| --- | --- |\n| Missing | Hatch <a name="rule-missing-value"></a><!-- cite: Hatch --> |\n',
+  });
+  try {
+    const pass = check(repo);
+    assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+    writeFileSync(join(repo, 'DESIGN.md'), `[Rule](${guide}#rule-removed)\n`);
+    const fail = check(repo);
+    assert.equal(fail.status, 1, fail.stdout + fail.stderr);
+    assert.match(fail.stdout, /#rule-removed.*anchor not found/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});

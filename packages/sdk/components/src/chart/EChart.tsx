@@ -8,7 +8,7 @@ import { StateMessage } from '../StateView';
 import { ChunkLoadBoundary, lazyChunk, useLazyChunk } from '../lazyChunk';
 import { CHART_HEIGHTS, chartFontFamily, chartMarkFontSize } from './chartMarks';
 
-/** Palette contract consumed by charts (DESIGN.md platform chart/category extensions). Read from CSS variables so tokens stay single-sourced. */
+/** Palette contract consumed by charts (chart/DESIGN.md color roles). Read from CSS variables so tokens stay single-sourced. */
 export function token(name: ThemeColorToken): string {
   return readColorToken(name);
 }

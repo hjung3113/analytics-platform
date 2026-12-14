@@ -28,7 +28,7 @@
 
 ## 결과
 
-- 소유 문서: [입력·수정 계약](../contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183), [DESIGN.md «입력 폼 화면»](../../DESIGN.md#입력-폼-화면), [상세 표면 계약 §20](../contract/components/20-detail-surface.md#20-detail-surface-contract)(드로어는 조회, 수정은 제자리).
+- 소유 문서: [입력·수정 계약](../contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183), [DESIGN.md «입력 폼 화면»](../../packages/sdk/ui/src/forms/DESIGN.md#입력-폼-화면), [상세 표면 계약 §20](../contract/components/20-detail-surface.md#20-detail-surface-contract)(드로어는 조회, 수정은 제자리).
 - 이 ADR은 [ADR-0127](0127-sdk-rich-editor-extensions-and-inline-attachment-images.md)의 표면별 capability를 읽는 사람 기준 두 집합으로 좁힌다(편집기 확장 구조는 그대로). `comment`·`internal-comment` 표면이 넓어지는 것은 계약 변경이므로 SDK `changes/`와 서버 허용 목록(`feature/shared`, `contracts`)·`contract-schemas`가 함께 바뀐다.
 - 후속 구현은 #3764 작업 묶음(WP-1…14)으로 나뉜다. 각 묶음은 이 계약의 절을 인용하고 새 조각의 공개 API를 계약에 덧붙인다.
 

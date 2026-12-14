@@ -1,5 +1,7 @@
 # @ap/shell
 
+[Shell design](DESIGN.md)
+
 App Shell (06 §8–9, screen design [07](../../../docs/design/app-shell.md)). Read the menu list from the injected Registry; read choices and session from the adapter.
 
 ## Rules

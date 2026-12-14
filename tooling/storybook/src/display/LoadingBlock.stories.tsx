@@ -9,7 +9,7 @@ const meta = {
   decorators: [Story => <div className="w-[480px]"><Story /></div>],
   parameters: { docs: {
     subtitle: '@ap/components · packages/sdk/components/src/StateView.tsx',
-    page: guidedPage([['DESIGN.md', '첫 load는 reserved geometry와']], [['DESIGN.md', '크기만 지정하고 fill을 덮어쓰지 않는다']]),
+    page: guidedPage([['rule', 'loading-geometry']], [['rule', 'skeleton-fill']]),
   } },
 } satisfies Meta<typeof LoadingBlock>;
 export default meta;
