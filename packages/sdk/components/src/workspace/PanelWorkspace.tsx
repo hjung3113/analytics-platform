@@ -688,6 +688,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     current: state.preset,
     hidden: hiddenIds.filter(id => edgesNarrow || (!edgeOf(id) && !isFloating(id))).map(id => [id, titleOf(id), badgeOf(id)?.description ?? null, badgeOf(id)?.tone === 'warning', null]),
   });
+  const hostedRef = useRef(false);
   const commands = useMemo<readonly WorkspaceCommand[]>(() => {
     const parsed = JSON.parse(shape) as { narrow: boolean; temporary: boolean; stack: boolean; presets: [string, string][]; current: string; hidden: [string, string, string | null, boolean, string | null][] };
     const presetReason = parsed.temporary ? 'workspaceTemporaryLayout' : 'workspaceCompactPresetOff';
@@ -703,7 +704,8 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
       })),
       ...parsed.hidden.map(([id, text, description, warning, chip]): WorkspaceCommand => ({
         id: `${SHOW_PREFIX}${id}`, label: m('workspaceShowPanel', { title: text }), kind: 'action', description: description ?? undefined, warning: warning || undefined, chip: chip ?? undefined,
-        run: () => { revealPanel(id, { show: true, exitMaximize: true, clearSavedScroll: true }); },
+        // Standalone toolbar runs `onShown` (`focusReveal`) after close, so drop saved scroll; a command host does not (follow-up C7), so restore it.
+        run: () => { revealPanel(id, { show: true, exitMaximize: true, clearSavedScroll: !hostedRef.current }); },
       })),
       {
         id: RESET_ID, label: m('workspaceResetLayout'), kind: 'action',
@@ -712,6 +714,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     ];
   }, [shape, dispatch, revealPanel, setMode, m]);
   const hosted = useRegisterWorkspaceCommands(commands, depth);
+  useLayoutEffect(() => { hostedRef.current = hosted; });
 
   useWorkspacePreference({
     keys, storageTarget, session, stored, edit, declaredIds: seenPanels.ids,

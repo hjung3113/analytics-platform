@@ -1989,6 +1989,60 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
       } finally { scroll.restore(); }
     });
 
+    it('restores the saved offset when hosted show ends another panel maximize', async () => {
+      let commands: readonly WorkspaceCommand[] = [];
+      function Reader() { commands = useWorkspaceCommands(); return null; }
+      render(shell(<WorkspaceCommandsHost><Reader /><div data-test-scrollport style={{ overflowY: 'auto' }} ref={element => {
+        if (element) Object.defineProperty(element, 'clientHeight', { configurable: true, value: 900 });
+      }}>
+        <PanelWorkspace {...BASE} {...FOCUS_PROPS} {...extra} revealRequest={null} />
+      </div></WorkspaceCommandsHost>));
+      await ready();
+      await chooseFromMenu('선택기 동작', '숨기기');
+      await waitFor(() => expect(tab('selector')).toBeNull());
+      await waitFor(() => expect(commands.some(command => command.id === 'show:selector')).toBe(true));
+      const scroll = scrollHarness();
+      try {
+        scroll.scrollport.scrollTop = 40;
+        fireEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
+        expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument();
+        scroll.scrollport.scrollTop = 0; // Mimic the browser clamping the scrollport around the short maximized layout.
+        act(() => { commands.find(command => command.id === 'show:selector')!.run(); });
+        await sleep(250);
+        expect(screen.queryByRole('button', { name: '원래 크기로' })).toBeNull();
+        expect(tab('selector')).toHaveAttribute('aria-selected', 'true');
+        expect(scroll.scrollport.scrollTop).toBe(40);
+        expect(scroll.scrollTo).not.toHaveBeenCalled();
+      } finally { scroll.restore(); }
+    });
+
+    it('drops the saved offset on standalone Hidden Panels maximize exit without writing it back', async () => {
+      render(content(null));
+      await ready();
+      await chooseFromMenu('선택기 동작', '숨기기');
+      await waitFor(() => expect(tab('selector')).toBeNull());
+      const scroll = scrollHarness();
+      let top = 0;
+      const writes: number[] = [];
+      Object.defineProperty(scroll.scrollport, 'scrollTop', {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => { top = value; writes.push(value); },
+      });
+      try {
+        scroll.scrollport.scrollTop = 40;
+        fireEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
+        scroll.scrollport.scrollTop = 0; // Mimic the browser clamping the scrollport around the short maximized layout.
+        writes.length = 0;
+        await chooseFromMenu('숨긴 패널 1', '선택기 다시 보기');
+        await sleep(250);
+        expect(tab('selector')).toHaveFocus();
+        expect(writes).not.toContain(40);
+        expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+        expect(scroll.scrollport.scrollTop).toBe(460);
+      } finally { scroll.restore(); }
+    });
+
     it('reopens a hidden lower row with the same scroll and focus as explicit opening', async () => {
       render(content(null));
       await ready();
