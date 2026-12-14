@@ -1,5 +1,5 @@
 import { StrictMode, Suspense } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { KernelFormSurfaceHost } from '@ap/components';
@@ -120,7 +120,7 @@ describe('Permission request exit and draft lifecycle', () => {
     return <button onClick={() => navigate('/notifications')}>Go elsewhere</button>;
   }
   function mountRequest(query: string, options: {
-    post?: (body: unknown) => Response;
+    post?: (body: unknown) => Response | Promise<Response>;
     systems?: typeof systems;
     linkedGroup?: () => Promise<void>;
     check?: () => Promise<void>;
@@ -250,6 +250,91 @@ describe('Permission request exit and draft lifecycle', () => {
     await act(async () => { window.history.forward(); });
     await screen.findByRole('tabpanel', { name: '새 권한 요청' });
     expect(screen.queryByRole('listbox', { hidden: true })).toBeNull();
+  });
+
+  const createGroup = '내 권한 그룹 생성';
+
+  async function openGroupFromHistory(options: Parameters<typeof mountRequest>[1]) {
+    const user = userEvent.setup();
+    mountRequest('tab=history', options);
+    await screen.findByRole('tabpanel', { name: '내 권한 요청' });
+    await user.click(screen.getByRole('tab', { name: '새 권한 요청' }));
+    await user.click(screen.getByRole('button', { name: createGroup }));
+    return screen.findByRole('dialog', { name: createGroup });
+  }
+
+  async function expectHistoryWithoutGroupDialog(dialog: HTMLElement) {
+    await act(async () => { window.history.back(); });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('tab')).toBe('history'));
+    expect(dialog.isConnected).toBe(false);
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+  }
+
+  it('discards an unsaved personal group on Back and opens a fresh editor after Forward', async () => {
+    const post = vi.fn(() => json({}, 400));
+    const dialog = await openGroupFromHistory({ post });
+    const editor = within(dialog);
+    fireEvent.change(editor.getByRole('textbox', { name: '이름' }), { target: { value: 'Unsaved group' } });
+    fireEvent.change(editor.getByRole('textbox', { name: '설명' }), { target: { value: 'Unsaved description' } });
+    fireEvent.click(editor.getByRole('checkbox', { name: '전체 읽기' }));
+
+    await expectHistoryWithoutGroupDialog(dialog);
+    expect(screen.queryByRole('alertdialog', { hidden: true })).toBeNull();
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: createGroup }));
+    const fresh = within(await screen.findByRole('dialog', { name: createGroup }));
+    expect(fresh.getByRole<HTMLInputElement>('textbox', { name: '이름' }).value).toBe('');
+    expect(fresh.getByRole<HTMLTextAreaElement>('textbox', { name: '설명' }).value).toBe('');
+    expect(fresh.getByRole('checkbox', { name: '전체 읽기' }).getAttribute('aria-checked')).toBe('false');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: 409, code: 'conflict.permission_group_name_taken', alert: '이미 사용 중인 권한 그룹 이름입니다.' },
+    { status: 500, code: 'internal.unexpected', alert: '일시적 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.' },
+    { status: 201 },
+  ])('keeps one personal group save running off-tab and handles HTTP $status on Forward', async ({ status, code, alert }) => {
+    const save = deferred();
+    const draft = { name: 'Group being saved', description: 'Group description', capabilities: ['workspace.read'], kind: 'personal' };
+    const post = vi.fn(async () => {
+      await save.promise;
+      return json(code ? { code, message: 'Group save failed' } : { ...group, ...draft, id: ID_B, can_edit: true }, status);
+    });
+    const dialog = await openGroupFromHistory({ post });
+    const editor = within(dialog);
+    fireEvent.change(editor.getByRole('textbox', { name: '이름' }), { target: { value: draft.name } });
+    fireEvent.change(editor.getByRole('textbox', { name: '설명' }), { target: { value: draft.description } });
+    fireEvent.click(editor.getByRole('checkbox', { name: '전체 읽기' }));
+    fireEvent.click(editor.getByRole('button', { name: '저장' }));
+    try {
+      await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(draft));
+      expect(fetch).toHaveBeenCalledWith('/api/features/permission-groups', expect.objectContaining({ method: 'POST' }));
+      await expectHistoryWithoutGroupDialog(dialog);
+      expect(featureQueryClient.isMutating()).toBe(1);
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => { save.resolve(); });
+      await waitFor(() => expect(featureQueryClient.isMutating()).toBe(0));
+    }
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+    expect(screen.getByRole('tabpanel', { name: '내 권한 요청' })).toBeTruthy();
+
+    await act(async () => { window.history.forward(); });
+    if (alert) {
+      const returned = within(await screen.findByRole('dialog', { name: createGroup }));
+      const error = await returned.findByRole('alert');
+      expect(error.textContent).toBe(alert);
+      expect(returned.getByRole<HTMLInputElement>('textbox', { name: '이름' }).value).toBe(draft.name);
+      expect(returned.getByRole<HTMLTextAreaElement>('textbox', { name: '설명' }).value).toBe(draft.description);
+      expect(returned.getByRole('checkbox', { name: '전체 읽기' }).getAttribute('aria-checked')).toBe('true');
+    } else {
+      await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+      expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+    }
+    expect(post).toHaveBeenCalledExactlyOnceWith(draft);
   });
 
   it('keeps an untouched linked group clean when its server exclusions are refreshed', async () => {

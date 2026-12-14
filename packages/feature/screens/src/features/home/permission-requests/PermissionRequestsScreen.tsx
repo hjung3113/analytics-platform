@@ -122,7 +122,7 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
       <ListTabs className="break-keep" ariaLabel={PERMISSION_REQUEST_FLOW_COPY[lang].request} activeTab={tab} onTabChange={tabs?.onChange ?? setLocalTab} tabs={[request, history]} />
       <div id={request.controlsId} role="tabpanel" aria-labelledby={request.id} hidden={!requestActive}>
         <SurfacePauseScope paused={!requestActive}>
-          <TransientOverlayScope active={requestActive} keepModals>
+          <TransientOverlayScope active={requestActive}>
             <NewRequestForm
               key={JSON.stringify([props.permissionGroup, props.initialCapability, props.initialManagedSystemId, props.returnTo])}
               labelledBy={request.id}
