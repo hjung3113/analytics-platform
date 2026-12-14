@@ -139,7 +139,7 @@ export function handoffEndpoints(deps: InvestigationDeps): MenuEndpointDeclarati
       }
     },
   };
-  const handoffRoundModel = markTypedHandler({
+  const roundModelRead: MenuEndpointDeclaration<RoundModelData | null> = {
     spec: { id: 'logExplorer.handoffRoundModel', menuId: INVESTIGATION_MENU_ID, paramKeys: ['investigationId'], permission: EXPLORER_HANDOFF_MENU_PERMISSION, requiresScope: false, context: {}, mergeTimeDomain: false },
     authorize: canHandoff,
     validate: parseDetailParams,
@@ -156,7 +156,9 @@ export function handoffEndpoints(deps: InvestigationDeps): MenuEndpointDeclarati
       }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
       return { outcome: 'ok', data: { roundModel } };
     },
-  });
+  };
+  // Passed as an already typed value: inferring the literal inside the call fails under the build's tsc.
+  const handoffRoundModel = markTypedHandler(roundModelRead);
   return [
     handoffCheck,
     handoffRoundModel,
