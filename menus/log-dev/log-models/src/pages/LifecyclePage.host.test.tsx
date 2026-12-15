@@ -61,6 +61,9 @@ const lifetimeReads = {
   roundDetail: lifetimeRefresh('roundDetail'),
   projectDetail: lifetimeRefresh('projectDetail'),
   roundDiscussion: lifetimeRefresh('roundDiscussion'),
+  rounds: lifetimeRefresh('rounds'),
+  roundResults: { ...lifetimeRefresh('roundDetail'), id: 'syntheticLifetime.roundResults',
+    invalidates: ['roundDetail', 'requestDetail', 'ruleResults'].map(endpointNamed) },
 };
 type LifetimeRead = keyof typeof lifetimeReads;
 function vfReadOwner(params: Record<string, unknown>) {
@@ -121,8 +124,10 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     const round = useMenuAction(lifetimeReads.roundDetail);
     const projectDetail = useMenuAction(lifetimeReads.projectDetail);
     const discussion = useMenuAction(lifetimeReads.roundDiscussion);
+    const rounds = useMenuAction(lifetimeReads.rounds);
+    const roundResults = useMenuAction(lifetimeReads.roundResults);
     refreshRead = async name => {
-      const write = { roundDetail: round, projectDetail, roundDiscussion: discussion }[name];
+      const write = { roundDetail: round, projectDetail, roundDiscussion: discussion, rounds, roundResults }[name];
       await write.run({ id: ID }, { expectedVersion: '7' });
     };
     updateProject = () => { void action.run({ id: ID, ownerActorId: ID }, { expectedVersion: '7' }); };
@@ -477,6 +482,59 @@ describe('lifecycle interactions with the real Kernel host', () => {
     click(element('[role="combobox"]#request-project'));
     await waitFor(() => expect(text('MODEL-B · 다른 모델')).toBe(true));
     expect(query().get('modelId')).toBe(ID);
+  });
+  it('keeps the original model search focused while free Request registration waits for the selected Round', async () => {
+    const choice = ok({ rows: [{ ...round, projectId: B }] });
+    let hold = false;
+    let reveal!: (reply: ApiResponse<never>) => void;
+    const pending = new Promise<ApiResponse<never>>(resolve => { reveal = resolve; });
+    const host = mount('', 1, 'requests', q => {
+      if (q.endpoint === 'logLifecycle.rounds') return hold ? pending : choice;
+      if (q.endpoint === 'logLifecycle.queueStatus') {
+        return ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: true });
+      }
+    }, { probes: true });
+    const user = userEvent.setup();
+    await waitFor(() => expect(button('요청 등록')).toBeEnabled());
+    click(button('요청 등록'));
+    const dialog = within(await within(document.body).findByRole('dialog', { name: '요청 등록' }));
+    const model = dialog.getByRole('textbox', { name: '모델 검색' });
+    const projectPicker = () => dialog.getByRole('combobox', { name: /개발 건 선택/ });
+    const roundPicker = () => dialog.getByRole('combobox', { name: /^차수/ });
+    const submit = dialog.getByRole('button', { name: '요청 등록' });
+    change('#request-model', 'MODEL-B');
+    await waitFor(() => expect(projectPicker()).toBeEnabled());
+    click(projectPicker());
+    click(await within(document.body).findByRole('option', { name: 'MODEL-B · 다른 모델' }));
+    await waitFor(() => expect(roundPicker()).toBeEnabled());
+    click(roundPicker());
+    click(await within(document.body).findByRole('option', { name: `${round.seq}차` }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    act(() => model.focus());
+
+    hold = true;
+    await host.refresh('rounds');
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(model).toHaveFocus();
+    expect(model).not.toBeDisabled();
+    expect(projectPicker()).toBeDisabled();
+    expect(dialog.queryByRole('combobox', { name: /^차수/ })).toBeNull();
+    await user.keyboard('X{Enter}');
+    click(projectPicker());
+    click(submit);
+    expect(within(document.body).queryByRole('listbox')).toBeNull();
+    await user.click(model);
+    await user.keyboard('Y');
+    expect(model).toHaveValue('MODEL-B');
+    expect(host.sent).toHaveLength(0);
+
+    await act(async () => reveal(choice));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(dialog.getByRole('textbox', { name: '모델 검색' })).toBe(model);
+    expect(model).toHaveFocus();
+    expect(roundPicker()).toHaveTextContent(`${round.seq}차`);
+    await user.keyboard('{End}Z');
+    expect(model).toHaveValue('MODEL-BZ');
   });
   it('preserves the placement node when opening a Round within the same project', async () => {
     const node = `v/${ID}/p/none/m/${B}`;
@@ -4438,6 +4496,53 @@ describe('Page title across independent reads, retries and cached-negative refre
     holdRound = null;
     await act(async () => { release.resolve(ok(round)); await settleQueries(); });
     await waitFor(() => expect(heading()).toBe('ETCH-300 · 3차'));
+  });
+
+  it('keeps the standalone Round concealed and Gate locked until the exact Request and results settle', async () => {
+    const roundRead = deferred<ApiResponse<never>>();
+    const requestRead = deferred<ApiResponse<never>>();
+    const resultRead = deferred<ApiResponse<never>>();
+    let pending = false;
+    const t = mount(`&request=${ID}&attempt=${ID}`, 1, 'round', q => {
+      if (!pending) return undefined;
+      if (q.endpoint === 'logLifecycle.roundDetail') return roundRead.promise;
+      if (q.endpoint === 'logLifecycle.requestDetail') return requestRead.promise;
+      if (q.endpoint === 'logLifecycle.ruleResults') return resultRead.promise;
+      return undefined;
+    }, { probes: true });
+    await waitFor(() => expect(rulesRegion()).toBeVisible());
+    click(button('Gate 결정'));
+    await waitFor(() => expect(button('Gate 결정 기록')).toBeVisible());
+    click(element('[role="radio"][value="rejected"]'));
+    typeWorkspaceGateDraft();
+    await waitFor(() => expect(button('Gate 결정 기록')).toBeEnabled());
+    const answer = element('[data-testid="result-first-workbench"]');
+    const gateSubmit = button('Gate 결정 기록');
+    const queryStart = t.queries.length;
+    const held = () => {
+      expect(answer).toBeInTheDocument();
+      expect(answer.closest('[hidden][inert]')).toBeTruthy();
+      expect(gateSubmit).toBeDisabled();
+    };
+
+    pending = true;
+    await t.refresh('roundResults');
+    await waitFor(held);
+    await act(async () => { roundRead.resolve(ok(round)); await settleQueries(); });
+    await waitFor(() => expect(heading()).toBe('ETCH-300 · 3차'));
+    held();
+    await act(async () => { requestRead.resolve(ok(request(ID))); await settleQueries(); });
+    await waitFor(() => expect(t.queries.slice(queryStart).some(q => q.endpoint === 'logLifecycle.ruleResults')).toBe(true));
+    held();
+    click(gateSubmit);
+    expect(t.sent).toHaveLength(0);
+
+    await act(async () => { resultRead.resolve(ok({ rows: rules, total: rules.length })); await settleQueries(); });
+    await waitFor(() => expect(answer).toBeVisible());
+    expect(element('[data-testid="result-first-workbench"]')).toBe(answer);
+    expect(button('Gate 결정 기록')).toBeEnabled();
+    expect(t.queries.slice(queryStart).filter(q => q.endpoint === 'logLifecycle.requestDetail' && q.params.requestId === ID)).toHaveLength(1);
+    expect(window.location.search).toContain(`attempt=${ID}`);
   });
 
   it.each([

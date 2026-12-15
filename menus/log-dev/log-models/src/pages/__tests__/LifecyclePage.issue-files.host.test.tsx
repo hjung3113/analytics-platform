@@ -476,6 +476,52 @@ describe('Validation issue attachment files in Strict Mode', () => {
       .map(([request]) => (request.input as { attachmentIds: string[] }).attachmentIds)).toEqual([[secondId], [FILE_ID]]), wait);
   });
 
+  it('blocks a fresh file deletion while a queued attachment links during the Round reread', async () => {
+    const { actions, uploads, execute, queries, query, refreshRound } = mount('admin');
+    const firstLink = deferred<void>();
+    const secondUpload = deferred<void>();
+    const roundProof = deferred<void>();
+    const secondId = '0000000a-0000-4000-8000-000000000094';
+    const linkedIds = () => actions.mock.calls
+      .filter(([request]) => request.action === 'logLifecycle.validationIssueAttachFiles')
+      .flatMap(([request]) => (request.input as { attachmentIds: string[] }).attachmentIds);
+    const deleteCalls = () => actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueDeleteFile');
+    uploads.mockImplementationOnce(async () => { await secondUpload.promise; return answer({ ...uploaded, id: secondId }); });
+    uploads.mockResolvedValueOnce(answer(uploaded));
+    actions.mockImplementationOnce(async request => { await firstLink.promise; return execute(request); });
+    const region = await attachmentRegion();
+    try {
+      upload(region);
+      upload(region);
+      await waitFor(() => expect(linkedIds()).toEqual([FILE_ID]), wait);
+      await act(async () => secondUpload.resolve());
+      await waitFor(() => expect(within(region).queryAllByRole('progressbar')).toHaveLength(0), wait);
+      fireEvent.click(await within(region).findByRole('button', { name: `${SEED_NAME} 삭제` }, wait));
+      const dialog = await screen.findByRole('dialog', { name: '파일 삭제' }, wait);
+      const reason = within(dialog).getByRole('textbox', { name: /사유/ });
+      const submit = within(dialog).getByRole('button', { name: '삭제' });
+      fireEvent.change(reason, { target: { value: 'Synthetic deletion reason' } });
+      queries.mockImplementation(async (request, signal) => {
+        if (request.endpoint === 'logLifecycle.roundDetail') await roundProof.promise;
+        return query(request, signal);
+      });
+      await act(refreshRound);
+      await waitFor(() => expect(document.querySelector('[data-detail-held-body][inert]')).toBeTruthy(), wait);
+      expect(within(dialog).getByText('차수 정보를 읽는 동안에는 첨부를 추가하거나 삭제할 수 없습니다.')).toBeVisible();
+      expect(submit).toBeDisabled();
+      fireEvent.click(submit);
+      fireEvent.submit(reason.closest('form')!);
+      expect(deleteCalls()).toHaveLength(0);
+      await act(async () => firstLink.resolve());
+      await waitFor(() => expect(linkedIds()).toEqual([FILE_ID, secondId]), wait);
+      expect(document.querySelector('[data-detail-held-body][inert]')).toBeTruthy();
+    } finally {
+      firstLink.resolve();
+      secondUpload.resolve();
+      roundProof.resolve();
+    }
+  });
+
   it('keeps the comment and citation when the server refuses the reference', async () => {
     const { actions } = mount('admin');
     upload(await attachmentRegion());

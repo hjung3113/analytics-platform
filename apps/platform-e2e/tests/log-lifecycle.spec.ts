@@ -1,5 +1,5 @@
 import { expect, test } from './origin-guard';
-import { evidence, forceEndpointOutcome, settledBox, signInAs } from './support';
+import { evidence, forceEndpointOutcome, setScenario, settledBox, signInAs } from './support';
 
 const PROJECT = '14470000-0000-4000-8000-000000000101';
 const ROUND = '14470000-0000-4000-8000-000000000201';
@@ -9,6 +9,60 @@ const modelNode = 'v/14470000-0000-4000-8000-000000000011/p/14470000-0000-4000-8
 const roundPath = `/log-dev/log-model-round/${PROJECT}/${ROUND}`;
 
 test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
+  test('standalone Round keeps its Main scroll range during a protected re-read', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    await page.goto(`${roundPath}?request=${REQUEST}&attempt=${ATTEMPT}&view=history`);
+    await setScenario(page, '느린 응답 (+2.2s)');
+    const main = page.getByRole('main');
+    const workbench = main.getByTestId('result-first-workbench');
+    const history = main.getByRole('tab', { name: '설정·이력' });
+    await expect(history).toHaveAttribute('aria-selected', 'true');
+    await expect(main.getByRole('table', { name: '차수 검증 실행 요청' })).toBeVisible();
+    // The mock has only a few rows. Give the rendered answer enough block size to scroll Main.
+    await page.addStyleTag({ content: '[data-testid="result-first-workbench"] { min-block-size: 130vh; }' });
+
+    await main.getByRole('button', { name: '차수 종료', exact: true }).click();
+    const close = page.getByRole('dialog', { name: '차수 종료' });
+    const submit = close.getByRole('button', { name: '차수 종료', exact: true });
+    await expect(submit).toBeEnabled();
+    const port = await main.elementHandle();
+    const answer = await workbench.elementHandle();
+    const metrics = () => port.evaluate(el => ({ top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight }));
+    await port.evaluate(el => { el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2); });
+    const before = await metrics();
+    expect(before.top).toBeGreaterThan(0);
+
+    const frames = await port.evaluateHandle(el => {
+      const samples: [number, number][] = [];
+      const sample = () => samples.push([el.scrollHeight, el.clientHeight]);
+      const observer = new ResizeObserver(sample);
+      observer.observe(el);
+      let animation: number;
+      const frame = () => { sample(); animation = requestAnimationFrame(frame); };
+      animation = requestAnimationFrame(frame);
+      return { stop() { cancelAnimationFrame(animation); observer.disconnect(); return samples; } };
+    });
+    await submit.click();
+    await expect(history).toHaveCount(0);
+    expect(await answer.evaluate(el => ({ mounted: el.isConnected, hidden: !!el.closest('[hidden][inert]') })))
+      .toEqual({ mounted: true, hidden: true });
+    const held = await metrics();
+    expect(Math.abs(held.height - before.height)).toBeLessThanOrEqual(1);
+    expect(held.client).toBe(before.client);
+    expect(Math.abs(held.top - before.top)).toBeLessThanOrEqual(1);
+    await evidence(page, testInfo, 'round-main-held');
+
+    await expect(history).toBeVisible();
+    await expect(main.getByRole('button', { name: '차수 종료', exact: true })).toHaveCount(0);
+    await expect.poll(async () => Math.abs((await metrics()).top - before.top)).toBeLessThanOrEqual(1);
+    expect(await main.evaluate((el, previous) => el === previous, port)).toBe(true);
+    expect(await workbench.evaluate((el, previous) => el === previous, answer)).toBe(true);
+    const sampled = await frames.evaluate(recording => recording.stop());
+    expect(sampled.length).toBeGreaterThan(0);
+    expect(sampled.filter(([height, client]) => height <= client)).toEqual([]);
+    await evidence(page, testInfo, 'round-main-revealed');
+  });
+
   test('sidebar hierarchy expands vendor, process and model and opens its registered project target', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
     await page.goto('/log-dev/log-models');

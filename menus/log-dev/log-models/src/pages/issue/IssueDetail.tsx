@@ -65,6 +65,12 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     livePreview.current = previewVisible;
     return () => { livePreview.current = false; };
   }, [previewVisible]);
+  // This ref also guards a handler captured before the outer Round concealed the drawer.
+  const canDispatch = () => livePreview.current;
+  function dispatch<T>(run: () => Promise<T>) {
+    if (!canDispatch()) return Promise.reject<T>(new DOMException('Issue output is withheld', 'AbortError'));
+    return run();
+  }
   const filesParams = { issueId, categories: ['attachment'] };
   const firstFiles = api.useRead<IssueActivityPage>('validationIssueActivity', filesParams, !!readable, binding);
   const loadingFiles = firstFiles.status === 'loading';
@@ -133,7 +139,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     const count = new Set(pages.rows.filter(row => row.roundId !== readable.firstRoundId).map(row => row.roundId)).size;
     // Without the triage right or a move the server allows, the state is read-only text.
     const stateCell = triage && readable.allowedTransitions.length > 0
-      ? <IssueStateControl api={api} issue={readable} action={triage} actorId={actorId} binding={String(epoch)} occurrences={occurrenceChoices} />
+      ? <IssueStateControl api={api} issue={readable} action={{ ...triage, run: (...args) => dispatch(() => triage.run(...args)) }} actorId={actorId} binding={String(epoch)} occurrences={occurrenceChoices} />
       : <StatusBadge tone="neutral" dot>{tx(ISSUE_STATE_TEXT[readable.state])}</StatusBadge>;
     regions = {
       body: <div className="grid min-w-0 gap-4">
@@ -153,8 +159,9 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
         <IssueDetailLoading loading={loadingFiles || roundNamesLoading} />
         {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute} canDelete={canDelete}
           onPreview={openFile} link={preview.link} attachmentQueryPending={loadingFiles} status={fileStatus}
-          linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} deletePending={remove.pending}
-          deleteFile={(attachmentId, reason) => remove.run({ issueId, attachmentId, reason })}
+          linkFailed={fileMessages.linkFailed} deleteHint={outerReading ? fileMessages.reading : fileMessages.removeHint} deletePending={remove.pending}
+          disabledReason={outerReading ? tx(fileMessages.reading) : undefined}
+          deleteFile={(attachmentId, reason) => dispatch(() => remove.run({ issueId, attachmentId, reason }))}
           renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · {uploader(file.uploadedBy)}</>} />}
       </div>,
       // The SDK label–value list (owner 2026-12-08); `property` keeps a 120px label so the value, and the state form in it, keeps
@@ -173,7 +180,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
         </FieldList>
       </section>,
       activity: <IssueActivity api={api} issue={readable} roundLabels={labels} epoch={epoch} filter={filter} setFilter={setFilter} preview={{ openFile, readChip }}
-        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments}
+        composer={canContribute ? <IssueComposer key={issueId} issueId={issueId} comments={comments} withheld={outerReading} canDispatch={canDispatch}
           references={preview.references} referenceChips={preview.composer(commentLocked)} submitBlockedReason={preview.submitBlockedReason} />
           // Without the comment right the composer's place says why, instead of leaving a silent gap.
           : <p className="t-caption">{tx(issueText.sendDenied)}</p>} />,

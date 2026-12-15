@@ -237,9 +237,27 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   const submitRegister = handleSubmit({ projectId, roundId, engineProfileRef });
   return ui.drawer({ draft: true, dirty, title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={e => { if (locked) e.preventDefault(); else submitRegister(e); }}>
     {fixedRound ? <FormField id="fixed-round" label={tx(requestsText.roundLabel)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={fixedMetadataVisible ? tx(requestsText.fixedRoundHint(fixedRound.seq)) : undefined}>{control => <Input {...control} inputSize="toolbar" disabled title={fixedMetadataVisible ? fixedRound.id : undefined} value={fixedMetadataVisible ? tx(projectText.roundSeq(fixedRound.seq)) : ''} />}</FormField> : <>
-      {/* The model search is live: Enter has nothing to apply, so it never submits the request (IME Enter included). */}
-      <div className="grid content-start gap-2"><Label htmlFor="request-model">{tx(requestsText.modelSearch)}</Label><Input id="request-model" inputSize="toolbar" value={modelQ} disabled={locked} onKeyDown={e => { if (ime.isComposingEnter(e) || e.key === 'Enter') e.preventDefault(); }} onChange={e => { setModelQ(e.target.value); setModelPage(0); chooseProject(''); }} /></div>
-      <ReadView query={checkedModels} empty={noOpenProject} emptyAction={registration}>{data => <><ChoiceField id="request-project" label={tx(requestsText.selectProject)} value={projectId || 'none'} disabled={locked} error={errorText(errors.projectId)} onChange={id => chooseProject(id === 'none' ? '' : id)} options={[[ 'none', tx(requestsText.selectOpenProject) ], ...data.rows.flatMap(m => m.project ? [[m.project.projectId, formatModelLabel(m.code, m.name)] as const] : [])]} /><Pager page={modelPage} total={data.total} onChange={page => { setModelPage(page); chooseProject(''); }} />{data.rows.every(m => !m.project) ? <ReadEmpty text={noOpenProject} action={data.total === 0 && data.rows.length === 0 ? registration : undefined} /> : null}</>}</ReadView>
+      {/* Read-only preserves search focus while the selected model or Round is proving. */}
+      <div className="grid content-start gap-2">
+        <Label htmlFor="request-model">{tx(requestsText.modelSearch)}</Label>
+        <Input id="request-model" inputSize="toolbar" value={modelQ} disabled={locked && !waitingForProof} readOnly={waitingForProof}
+          onKeyDown={e => { if (ime.isComposingEnter(e) || e.key === 'Enter') e.preventDefault(); }}
+          onChange={e => {
+            if (locked) return;
+            setModelQ(e.target.value);
+            setModelPage(0);
+            chooseProject('');
+          }} />
+      </div>
+      <ReadView query={checkedModels} empty={noOpenProject} emptyAction={registration}>{data => <>
+        <ChoiceField id="request-project" label={tx(requestsText.selectProject)} value={projectId || 'none'} disabled={locked}
+          error={errorText(errors.projectId)} onChange={id => chooseProject(id === 'none' ? '' : id)}
+          options={[[ 'none', tx(requestsText.selectOpenProject) ], ...data.rows.flatMap(m => m.project ? [[m.project.projectId, formatModelLabel(m.code, m.name)] as const] : [])]} />
+        <fieldset disabled={locked} className="contents">
+          <Pager page={modelPage} total={data.total} onChange={page => { setModelPage(page); chooseProject(''); }} />
+        </fieldset>
+        {data.rows.every(m => !m.project) ? <ReadEmpty text={noOpenProject} action={data.total === 0 && data.rows.length === 0 ? registration : undefined} /> : null}
+      </>}</ReadView>
       {projectId ? <ReadView query={checkedRounds}>{data => {
         const openRounds = data.rows.filter(r => r.status === 'open');
         return <div className="grid gap-2">
