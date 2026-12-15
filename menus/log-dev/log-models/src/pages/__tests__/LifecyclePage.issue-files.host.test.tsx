@@ -9,7 +9,7 @@ import { manifests } from '../../index';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { Cpu } from 'lucide-react';
-import { ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST, type IssueActivityEntry, type Project, type RoundDetail } from '../../endpoints';
+import { ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST, type IssueActivityEntry, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
 import LifecyclePage from '../LifecyclePage';
 
 const registry = createRegistry({
@@ -55,6 +55,11 @@ const SEED_NAME = 'synthetic-sample-01.log';
 const ARCHIVED_MESSAGE = '삭제된 파일의 인용을 빼거나 다른 파일의 행을 인용해 주세요.';
 const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'test' }) as ApiResponse<never>;
 const answer = (data: unknown): ActionResponse<never> => ({ outcome: 'ok', data, fieldErrors: [], replayed: false, version: null, correlationId: 'test' }) as ActionResponse<never>;
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(deliver => { resolve = deliver; });
+  return { promise, resolve };
+}
 type FixtureFile = { id: string; fileName: string; sizeBytes: number; uploadedBy: string; uploadedAt: string };
 const uploaded = { id: FILE_ID, name: FILE, size: CSV.length, mimeType: 'text/csv', sha256: HASH };
 function fileRow(id: string, fileName: string): FixtureFile {
@@ -65,14 +70,24 @@ function ScopeProbe() {
   return <output aria-label="Scope">{global.scopeId}: {scope.status}</output>;
 }
 
-function mount(role: 'admin' | 'engineer' | 'viewer', id = ITEM, initialScope?: string) {
+function mount(role: 'admin' | 'engineer' | 'viewer' | 'delete-and-triage', id = ITEM, initialScope?: string) {
   const attached: FixtureFile[] = [fileRow(SEED_ID, SEED_NAME)];
   let activity: IssueActivityEntry[] = attached.map(file => ({
     kind: 'attachment', id: file.id, attachmentId: file.id, fileName: file.fileName, sizeBytes: file.sizeBytes,
     action: 'attached', reason: null, actorId: ACTOR, at: AT,
   }));
-  const rights = role === 'viewer' ? [] : [ISSUE_CONTRIBUTE, ...(role === 'admin' ? ['console:access' as const] : [])];
-  const permissions = ['platform:view' as const, ...rights];
+  const rights = {
+    admin: [ISSUE_CONTRIBUTE, 'console:access'],
+    engineer: [ISSUE_CONTRIBUTE],
+    viewer: [],
+    'delete-and-triage': ['console:access', ISSUE_TRIAGE],
+  } as const;
+  const permissions = ['platform:view' as const, ...rights[role]];
+  const allowedTransitions: ValidationIssueDetail['allowedTransitions'] = role === 'delete-and-triage'
+    ? [{ toState: 'dismissed', requirements: {
+      reason: 'required', assigneeActorId: 'optional', basisCommentId: 'optional', occurrenceId: 'forbidden', duplicateOfIssueId: 'optional',
+    } }]
+    : [];
   let session = testSession(permissions, { user: { id: ACTOR } });
   const listeners = new Set<() => void>();
   const adapter = testAdapter({
@@ -99,7 +114,7 @@ function mount(role: 'admin' | 'engineer' | 'viewer', id = ITEM, initialScope?: 
         id: params.issueId === OTHER_ITEM ? OTHER_ITEM : id, projectId: PROJECT_ID, firstRoundId: ROUND_ID,
         title: params.issueId === OTHER_ITEM ? 'Other validation issue' : 'Synthetic validation issue', body: 'Details',
         expected: null, actual: null, repro: null, reporterActorId: ACTOR, createdAt: AT, displayNo: 1,
-        state: 'reported', assigneeActorId: null, lastTransition: null, stateVersion: '0', allowedTransitions: [], occurrences: { rows: [] },
+        state: 'reported', assigneeActorId: null, lastTransition: null, stateVersion: '0', allowedTransitions, occurrences: { rows: [] },
       });
       return ok({ rows: [], total: 0 });
     },
@@ -618,5 +633,74 @@ it('R3 keeps a delete reason after own Issue re-read closes the confirmation', a
   } finally {
     release();
     releaseFiles();
+  }
+});
+
+it('R3 retains the same-file delete reason without Issue contribution permission', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const { actions, queries, query } = mount('delete-and-triage');
+  const region = within(await attachmentRegion());
+  const removeTrigger = region.getByRole('button', { name: `${SEED_NAME} 삭제` });
+  expect(region.queryByRole('button', { name: '파일 첨부' })).toBeNull();
+  expect(within(activityRegion()).queryByRole('textbox', { name: '댓글 작성' })).toBeNull();
+
+  const stateResponse = deferred<ActionResponse<never>>();
+  const detailRead = deferred<void>();
+  const fileRead = deferred<void>();
+  const changeState = { ...answer({ id: 'synthetic-transition', issueId: ITEM, state: 'dismissed' }), version: '1' };
+  actions.mockReturnValueOnce(stateResponse.promise);
+  let attachmentReadPending = false;
+  queries.mockImplementation(async (request, signal) => {
+    if (request.endpoint === 'logLifecycle.validationIssueDetail') {
+      await detailRead.promise;
+      const response = await query(request, signal);
+      return ok({ ...(response.data as ValidationIssueDetail), state: 'dismissed', stateVersion: '1', allowedTransitions: [] });
+    }
+    if (request.endpoint === 'logLifecycle.validationIssueActivity'
+      && Array.isArray((request.params as { categories?: string[] }).categories)) {
+      attachmentReadPending = true;
+      await fileRead.promise;
+    }
+    return query(request, signal);
+  });
+
+  try {
+    fireEvent.click(screen.getByRole('button', { name: '상태 변경' }));
+    fireEvent.click(screen.getByRole('radio', { name: '기각' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /결정 사유/ }), { target: { value: 'Synthetic state change reason' } });
+    fireEvent.click(screen.getByRole('button', { name: '기각' }));
+    await waitFor(() => expect(actions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      action: 'logLifecycle.validationIssueChangeState',
+      input: expect.objectContaining({ issueId: ITEM, toState: 'dismissed' }),
+    })), wait);
+
+    fireEvent.click(removeTrigger);
+    const dialog = within(await screen.findByRole('dialog', { name: '파일 삭제' }, wait));
+    const reason = dialog.getByRole('textbox', { name: /사유/ });
+    const draft = 'Synthetic reason from a non-contributor';
+    fireEvent.change(reason, { target: { value: draft } });
+    expect(reason).toHaveValue(draft);
+
+    await act(async () => stateResponse.resolve(changeState));
+    await waitFor(() => expect(activityRegion().closest('[hidden]')).not.toBeNull(), wait);
+    expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+
+    await act(async () => detailRead.resolve());
+    await waitFor(() => {
+      expect(screen.getByText('Details')).toBeVisible();
+      expect(attachmentReadPending).toBe(true);
+    }, wait);
+    expect(screen.queryByRole('region', { name: '첨부' })).toBeNull();
+    expect(screen.queryByRole('button', { name: `${SEED_NAME} 삭제` })).toBeNull();
+
+    await act(async () => fileRead.resolve());
+    const reopenedTrigger = await within(await attachmentRegion()).findByRole('button', { name: `${SEED_NAME} 삭제` }, wait);
+    fireEvent.click(reopenedTrigger);
+    const reopened = within(await screen.findByRole('dialog', { name: '파일 삭제' }, wait));
+    expect(reopened.getByRole('textbox', { name: /사유/ })).toHaveValue(draft);
+  } finally {
+    stateResponse.resolve(changeState);
+    detailRead.resolve();
+    fileRead.resolve();
   }
 });

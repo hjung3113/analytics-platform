@@ -25,6 +25,8 @@ export type FileAttachmentRegionProps<T extends AttachmentFileRow> = {
   deletePending: boolean;
   deleteHint: Text;
   disabledReason?: string | undefined;
+  /** Whether the attachment list is awaiting a result for the current owner. */
+  attachmentQueryPending?: boolean;
   status?: ReactNode;
   appearance?: 'plain' | 'card';
   renderMetadata?: (file: T) => ReactNode;
@@ -52,13 +54,14 @@ function emptyDrafts(ownerKey: string): Drafts {
 
 function AttachmentRegion<T extends AttachmentFileRow>({
   generation, files, canAttach, canDelete, onPreview, link, linkFailed, deleteFile, deletePending, deleteHint,
-  disabledReason, status, appearance = 'plain', renderMetadata, draftOwnerKey,
+  disabledReason, attachmentQueryPending, status, appearance = 'plain', renderMetadata, draftOwnerKey,
 }: FileAttachmentRegionProps<T> & { draftOwnerKey: string }) {
   const { t, tx } = useI18n();
   const reading = useDetailReading();
   const [drafts, setDrafts] = useState(() => emptyDrafts(draftOwnerKey));
   // The attachment read can still be pending after its containing detail is revealed.
-  const waitingForFiles = files.length === 0 && isValidElement(status) && status.type === LoadingBlock;
+  const waitingForFiles = attachmentQueryPending
+    ?? (files.length === 0 && isValidElement(status) && status.type === LoadingBlock);
   const held = drafts.reasons.size > 0 && (reading || (drafts.held && waitingForFiles));
   if (drafts.ownerKey !== draftOwnerKey) {
     // A Scope check can change after reveal. Reset just the drafts, keeping the upload and file controls mounted.

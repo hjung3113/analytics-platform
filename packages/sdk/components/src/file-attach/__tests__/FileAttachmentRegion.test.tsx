@@ -58,13 +58,14 @@ const deleteAdapter = testAdapter();
 
 function deleteRegion(
   deleteFile: NonNullable<Setup['deleteFile']>,
-  { files = [existing], generation = 'fixture', loading = false }: {
-    files?: readonly (typeof existing)[]; generation?: string; loading?: boolean;
+  { files = [existing], generation = 'fixture', loading = false, attachmentQueryPending }: {
+    files?: readonly (typeof existing)[]; generation?: string; loading?: boolean; attachmentQueryPending?: boolean;
   } = {},
 ) {
   return <FileAttachmentRegion generation={generation} files={files} canAttach={false} canDelete onPreview={vi.fn()}
     link={{ attach: vi.fn(), pending: false, failures: [] }} deleteFile={deleteFile} deletePending={false}
-    deleteHint={hint} linkFailed={linkFailed} status={loading ? <LoadingBlock /> : undefined} />;
+    deleteHint={hint} linkFailed={linkFailed} status={loading ? <LoadingBlock /> : undefined}
+    {...(attachmentQueryPending === undefined ? {} : { attachmentQueryPending })} />;
 }
 
 async function openDelete(trigger = deleteTrigger) {
@@ -161,6 +162,24 @@ it.each(['cancel', 'success', 'terminal result', 'file replacement', 'file omiss
     }
   },
 );
+
+it('R3 retires the delete reason when the attachment query settles without the file', async () => {
+  const deleteFile = vi.fn().mockResolvedValue(ok);
+  const view = (reading = false, options?: Parameters<typeof deleteRegion>[1]) =>
+    <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+      <DetailRegions regions={{ reading, body: reading ? null : deleteRegion(deleteFile, options) }} />
+    </PlatformProvider></I18nProvider></StrictMode>;
+  const { rerender } = render(view());
+  const dialog = await openDelete();
+  fireEvent.change(dialog.getByRole('textbox', { name: /사유/ }), { target: { value: deleteDraft } });
+  rerender(view(true));
+  expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+  // Keep the status slot identical across settlement to prove that the query state owns draft retirement.
+  rerender(view(false, { files: [], loading: true, attachmentQueryPending: true }));
+  rerender(view(false, { files: [], loading: true, attachmentQueryPending: false }));
+  rerender(view());
+  expect((await openDelete()).getByRole('textbox', { name: /사유/ })).toHaveValue('');
+});
 
 it.each([
   ['Scope even for the same file', 'Scope'],
