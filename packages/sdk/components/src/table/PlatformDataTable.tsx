@@ -536,7 +536,11 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       cell: ({ row }) => <Checkbox aria-label={m('tableSelectRow', { id: row.id })} checked={row.getIsSelected()} onCheckedChange={v => row.toggleSelected(v === true)} className="size-3.5" />,
     } as ColumnDef<T>] : []),
     // 크게 widens the DEFAULT widths by the font ratio; a width the user dragged is stored in `preferences.sizing` and wins over it.
-    ...toGroupedColumnDefs(treeOrder ? treeOrder.flatMap(id => p.columns.filter(c => c.id === id)) : p.columns, p.columnGroups, c => leafDefs.get(c.id)!),
+    ...toGroupedColumnDefs(treeOrder ? treeOrder.flatMap(id => p.columns.filter(c => c.id === id)) : p.columns, p.columnGroups, c => {
+      const leaf = leafDefs.get(c.id);
+      if (!leaf) throw new TypeError(`Missing leaf column definition for ${c.id}`);
+      return leaf;
+    }),
   ], [p.columns, p.columnGroups, treeOrder, leafDefs, m, selectable]);
   const hasAction = !!p.rowAction;
   const allColumns = useMemo<ColumnDef<T>[]>(() => [
