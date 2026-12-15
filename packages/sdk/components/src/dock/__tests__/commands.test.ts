@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { movePanel as publicMovePanel } from '../index';
 import { activatePanel, addPanel, groupOf, movePanel, panelOrder, removePanel, resizeBoundary, type DockDropPosition } from '../percent';
 import { isValidDockTree, type DockNode } from '../percent';
 
@@ -36,6 +37,32 @@ describe('movePanel', () => {
   it('throws on unknown panels', () => {
     expect(() => movePanel(TWO, 'x', { panelId: 'a', position: 'center' })).toThrow(RangeError);
     expect(() => movePanel(TWO, 'a', { panelId: 'x', position: 'center' })).toThrow(RangeError);
+  });
+
+  it('refuses using the moving tab as its own edge target in a root group', () => {
+    const tabs = ['a', 'b', 'c'];
+    const tree = group([...tabs], 'b');
+    const next = publicMovePanel(tree, 'b', { panelId: 'b', position: 'right' });
+
+    expect.soft(next).toBe(tree);
+    expect.soft(ids(next)).toEqual(tabs);
+    expect(groupOf(next, 'b')).toEqual({ panels: tabs, active: 'b' });
+    expect(isValidDockTree(next, tabs)).toBe(true);
+  });
+
+  it('refuses using the moving tab as its own edge target in a nested split', () => {
+    const sibling = group(['a']);
+    const nested = column([28.765432, 71.234568], group(['b']), group(['c', 'd'], 'd'));
+    const tree = row([43.123456, 56.876544], sibling, nested);
+    const before = frozen(tree);
+    const tabs = ['a', 'b', 'c', 'd'];
+    const next = publicMovePanel(tree, 'd', { panelId: 'd', position: 'top' });
+
+    expect.soft(next).toBe(tree);
+    expect.soft(ids(next)).toEqual(tabs);
+    expect(next).toEqual(before);
+    expect(next.type === 'branch' && next.children[0]).toBe(sibling);
+    expect(isValidDockTree(next, tabs)).toBe(true);
   });
 });
 
