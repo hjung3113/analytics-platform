@@ -36,3 +36,4 @@ export * from './eqv.js';
 export * from './log-rules.js';
 export * from './log-datasets.js';
 export * from './log-lifecycle.js';
+export { VF_ITEM_DECISION_CHOICES, VF_REVIEW_KINDS, VF_REVIEW_STATES } from '../vf-review.js';

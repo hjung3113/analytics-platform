@@ -3,6 +3,7 @@ import {
   ATTEMPT_OUTCOMES, DEVELOPMENT_EVENT_KINDS, DIAGNOSTIC_ITEM_ORIGINS, EVIDENCE_REF_ORIGIN_KINDS,
   EVIDENCE_REF_STATUSES, GATE_DECISIONS, GATE_TARGET_STAGES, OPEN_PROJECT_STAGES, PROJECT_KINDS,
   PROJECT_STAGES, REQUEST_CANCELLED_FROM_STATES, REQUEST_STATES, ROUND_STATUSES, RULE_RESULTS, VALIDATION_ISSUE_FIELDS, VALIDATION_ISSUE_STATES, VERDICTS,
+  VF_ITEM_DECISION_CHOICES, VF_REVIEW_KINDS, VF_REVIEW_STATES,
 } from '@ap/feature-shared/enums';
 import type { VfDecisionClass } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
@@ -25,8 +26,8 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { EvidenceRef } from '../../modules/log-lifecycle/domain/result-payload.js';
 import type { GateException } from '../../modules/log-lifecycle/domain/gate-input.js';
-import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupReceipt, VfFollowupState, VfFrozenDecision } from '../../modules/log-lifecycle/domain/vf-followup.js';
-import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
+import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupReceipt, VfFrozenDecision } from '../../modules/log-lifecycle/domain/vf-followup.js';
+import type { VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfArtifactRef, VfReviewItem, VfStoredRecommendation } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
 import { checkValues } from './check-values.js';
 import { actors, workspaces } from './core.js';
@@ -984,7 +985,8 @@ export const vfFollowupRequests = logLifecycleSchema.table('vf_followup_request'
   verdictRevision: text('verdict_revision').notNull(),
   decisionSetDigest: text('decision_set_digest'),
   frozenDecisions: jsonb('frozen_decisions').$type<VfFrozenDecision[]>(),
-  state: text('state').$type<VfFollowupState>().notNull().default('queued'),
+  // Migration 0149's trigger governs the initial state and legal transitions.
+  state: text('state', { enum: ['queued', 'claimed', 'succeeded', 'failed', 'expired', 'cancelled'] }).notNull().default('queued'),
   attemptNo: integer('attempt_no').notNull().default(0),
   maxAttempts: integer('max_attempts').notNull().default(3),
   workerActorId: uuid('worker_actor_id').references(() => actors.id),
@@ -1084,11 +1086,11 @@ export const vfReviewItems = logLifecycleSchema.table('vf_review_item', {
   itemId: text('item_id').notNull(),
   ordinal: integer('ordinal').notNull(),
   itemKind: text('item_kind').$type<VfReviewItem['itemKind']>().notNull(),
-  reviewKind: text('review_kind').$type<NonNullable<VfReviewItem['reviewKind']>>().notNull(),
+  reviewKind: text('review_kind', { enum: VF_REVIEW_KINDS }).notNull(),
   recommendation: jsonb('recommendation').$type<VfStoredRecommendation>(),
   stableKey: text('stable_key'),
   logRefs: jsonb('log_refs').$type<NonNullable<VfReviewItem['logRefs']>>(),
-  reviewState: text('review_state').$type<VfReviewItem['reviewState']>().notNull(),
+  reviewState: text('review_state', { enum: VF_REVIEW_STATES }).notNull(),
   holdReasonCode: text('hold_reason_code'),
   candidateReasonCode: text('candidate_reason_code'),
   checkIds: text('check_ids').array().notNull(),
@@ -1122,8 +1124,8 @@ export const vfReviewItems = logLifecycleSchema.table('vf_review_item', {
   kindsCheck: check('vf_review_item_kinds_check', sql`
     ((${t.itemKind} = 'single' and ${t.memberCount} = 1)
       or (${t.itemKind} = 'group' and ${t.memberCount} between 2 and 9007199254740991))
-    and ${t.reviewKind} in ('defect_candidate', 'review_candidate')
-    and ${t.reviewState} in ('decidable', 'hold')
+    and ${t.reviewKind} in ${checkValues(VF_REVIEW_KINDS, ', ')}
+    and ${t.reviewState} in ${checkValues(VF_REVIEW_STATES, ', ')}
     and (${t.reviewState} = 'hold') = (${t.holdReasonCode} is not null)`),
   digestsCheck: check('vf_review_item_digests_check', sql`
     ${t.claimDigest} ~ '^[0-9a-f]{64}$' and ${t.membershipDigest} ~ '^[0-9a-f]{64}$'
@@ -1143,7 +1145,7 @@ export const vfItemDecisions = logLifecycleSchema.table('vf_item_decision', {
   ruleDigest: text('rule_digest').notNull(),
   actorId: uuid('actor_id').notNull().references(() => actors.id),
   recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull(),
-  choice: text('choice').$type<VfDecisionInput['choice']>().notNull(),
+  choice: text('choice', { enum: VF_ITEM_DECISION_CHOICES }).notNull(),
   classification: text('classification').$type<VfDecisionClass>(),
   reason: text('reason').notNull(),
   previousDecisionId: uuid('previous_decision_id'),
@@ -1165,7 +1167,7 @@ export const vfItemDecisions = logLifecycleSchema.table('vf_item_decision', {
     foreignColumns: [t.workspaceId, t.decisionId],
   }),
   bodyCheck: check('vf_item_decision_body_check', sql`
-    ${t.choice} in ('confirm', 'reject', 'close_unverified') and char_length(${t.reason}) between 1 and 1000
+    ${t.choice} in ${checkValues(VF_ITEM_DECISION_CHOICES, ', ')} and char_length(${t.reason}) between 1 and 1000
     and ${t.decisionVersion} between 1 and 9007199254740991
     and (${t.previousDecisionId} is null) = (${t.decisionVersion} = 1)`),
   classCheck: check('vf_item_decision_class_check', sql`

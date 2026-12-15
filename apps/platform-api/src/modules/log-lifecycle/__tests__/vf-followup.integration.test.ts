@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
-import { developmentProjects, executionAttempts, executionRequests, validationRounds } from '../../../db/schema/log-lifecycle.js';
+import { developmentProjects, executionAttempts, executionRequests, validationRounds, vfFollowupRequests } from '../../../db/schema/log-lifecycle.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -482,6 +482,16 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
       const list = /\(OLD\.state, NEW\.state\) NOT IN \(([\s\S]*?)\) THEN/.exec(body)?.[1] ?? '';
       const pairs = [...list.matchAll(/\('([a-z]+)', '([a-z]+)'\)/g)].map(([, from, to]) => `${from}/${to}`);
       expect(pairs.sort()).toEqual(VF_FOLLOWUP_TRANSITIONS.map(([from, to]) => `${from}/${to}`).sort());
+    });
+
+    it('matches storage metadata to the installed start state and transition endpoints', async () => {
+      const body = await installedGuardSource(migrate.pool, 'log_lifecycle.vf_followup_request_guard()');
+      const start = /IF NEW\.state <> '([a-z]+)' OR NEW\.attempt_no <> 0 THEN/.exec(body)?.[1];
+      expect(start).toBe(vfFollowupRequests.state.default);
+      const list = /\(OLD\.state, NEW\.state\) NOT IN \(([\s\S]*?)\) THEN/.exec(body)?.[1] ?? '';
+      const endpoints = [...list.matchAll(/\('([a-z]+)', '([a-z]+)'\)/g)].flatMap(([, from, to]) => [from, to]);
+      expect(vfFollowupRequests.state.enumValues, 'installed transition endpoints').toBeDefined();
+      expect(new Set(vfFollowupRequests.state.enumValues)).toEqual(new Set(endpoints));
     });
 
     it('accepts every legal pair, including requeued heartbeat recovery and late results', async () => {

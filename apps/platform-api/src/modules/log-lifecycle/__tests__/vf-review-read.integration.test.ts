@@ -490,6 +490,23 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     expect((await query(t)).data).toMatchObject({ canDecide: false, canRequestFollowup: true, rows: [{ itemId: 'a' }] });
   });
 
+  it('keeps a visible page when the requested detail is absent, then withdraws it when the target is hidden', async () => {
+    const t = await target();
+    await publish(t, openRev, [{ itemId: 'visible' }]);
+
+    const selected = await query(t, { itemId: 'visible' });
+    expect(selected).toMatchObject({
+      outcome: 'ok', data: { selected: { itemId: 'visible', binding: { verdictRevision: openRev, evidenceDigest: binding.evidenceDigest } } },
+    });
+    const absent = await query(t, { itemId: 'absent' });
+    expect(absent).toMatchObject({
+      outcome: 'ok', data: { verdictRevision: openRev, rows: [{ itemId: 'visible' }], selected: null, nextCursor: null },
+    });
+
+    await deny('model', t.modelId);
+    expect(await query(t, { itemId: 'visible' })).toMatchObject({ outcome: 'ok', data: null });
+  });
+
   it('keeps follow-ups at the same MVCC read point as the item rows', async () => {
     const t = await target();
     await publish(t, openRev, [{ itemId: 'a' }]);
