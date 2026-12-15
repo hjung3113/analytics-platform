@@ -1,7 +1,41 @@
+import type { DisplayCounterEntityType } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
+import { stateLiteral } from '../../db/schema/check-values.js';
+import type { surveyQuestions, surveyResponseAnswers, surveys } from '../../db/schema/survey.js';
 import type { Tx } from '../../db/tx.js';
-import type { QuestionKind } from './repo-read.js';
 import { type QuestionRow, type SurveyRow, mapQuestion, mapSurvey } from './repo-read.js';
+
+// The raw writes supply every field here, including explicit nulls for nullable columns.
+type SurveyFields = Pick<
+  typeof surveys.$inferSelect,
+  | 'type'
+  | 'title'
+  | 'description'
+  | 'primaryManagedSystemId'
+  | 'analyticsAreaId'
+  | 'operatorActorId'
+  | 'responsesIdentityProtected'
+>;
+type NewSurvey = SurveyFields & Pick<typeof surveys.$inferInsert, 'workspaceId' | 'createdBy'>;
+
+export type QuestionFields = Pick<
+  typeof surveyQuestions.$inferSelect,
+  | 'kind'
+  | 'prompt'
+  | 'isRequired'
+  | 'ratingMin'
+  | 'ratingMax'
+  | 'ratingLowLabel'
+  | 'ratingHighLabel'
+  | 'sortOrder'
+  | 'branchDepth'
+  | 'branchParentQuestionId'
+  | 'branchParentDepth'
+  | 'branchTriggerOptionKey'
+> & { options: QuestionRow['options'] };
+type NewQuestion = QuestionFields &
+  Pick<typeof surveyQuestions.$inferInsert, 'workspaceId' | 'surveyId'>;
+type SurveyTransitionStatus = Extract<typeof surveys.$inferSelect.status, 'open' | 'closed'>;
 
 const surveyCols = sql`id, workspace_id, display_id, type, status, title, description, primary_managed_system_id, analytics_area_id, operator_actor_id, responses_identity_protected, created_by, opened_at, closed_at, created_at, updated_at`;
 export async function lockSurvey(
@@ -24,22 +58,22 @@ export async function lockQuestions(
   );
   return x.rows.map(mapQuestion);
 }
-export async function insertSurvey(tx: Tx, input: Record<string, unknown>): Promise<SurveyRow> {
+export async function insertSurvey(tx: Tx, input: NewSurvey): Promise<SurveyRow> {
   const d = await tx.execute<{ v: string }>(
-    sql`select core.next_display_id(${input.workspaceId as string}, 'survey') v`,
+    sql`select core.next_display_id(${input.workspaceId}, ${stateLiteral<DisplayCounterEntityType>('survey')}) v`,
   );
   const display = d.rows[0]?.v;
   if (!display) throw new Error('next_display_id returned empty');
   const x = await tx.execute<Record<string, unknown>>(
-    sql`insert into survey.surveys (workspace_id,display_id,type,title,description,primary_managed_system_id,analytics_area_id,operator_actor_id,responses_identity_protected,created_by) values (${input.workspaceId as string},${display},${input.type as string},${input.title as string},${input.description as string | null},${input.primaryManagedSystemId as string},${input.analyticsAreaId as string | null},${input.operatorActorId as string},${input.responsesIdentityProtected as boolean},${input.createdBy as string}) returning ${surveyCols}`,
+    sql`insert into survey.surveys (workspace_id,display_id,type,title,description,primary_managed_system_id,analytics_area_id,operator_actor_id,responses_identity_protected,created_by) values (${input.workspaceId},${display},${input.type},${input.title},${input.description},${input.primaryManagedSystemId},${input.analyticsAreaId},${input.operatorActorId},${input.responsesIdentityProtected},${input.createdBy}) returning ${surveyCols}`,
   );
   if (!x.rows[0]) throw new Error('insert survey failed');
   return mapSurvey(x.rows[0]);
 }
-export async function insertQuestion(tx: Tx, input: Record<string, unknown>): Promise<QuestionRow> {
+export async function insertQuestion(tx: Tx, input: NewQuestion): Promise<QuestionRow> {
   const options = input.options == null ? null : JSON.stringify(input.options);
   const x = await tx.execute<Record<string, unknown>>(
-    sql`insert into survey.survey_questions (workspace_id,survey_id,kind,prompt,is_required,options,rating_min,rating_max,rating_low_label,rating_high_label,sort_order,branch_depth,branch_parent_question_id,branch_parent_depth,branch_trigger_option_key) values (${input.workspaceId as string},${input.surveyId as string},${input.kind as string},${input.prompt as string},${input.isRequired as boolean},${options}::jsonb,${input.ratingMin as number | null},${input.ratingMax as number | null},${input.ratingLowLabel as string | null},${input.ratingHighLabel as string | null},${input.sortOrder as number},${input.branchDepth as number},${input.branchParentQuestionId as string | null},${input.branchParentDepth as number | null},${input.branchTriggerOptionKey as string | null}) returning id,workspace_id,survey_id,kind,prompt,is_required,options,rating_min,rating_max,rating_low_label,rating_high_label,sort_order,branch_depth,branch_parent_question_id,branch_parent_depth,branch_trigger_option_key,created_at,updated_at`,
+    sql`insert into survey.survey_questions (workspace_id,survey_id,kind,prompt,is_required,options,rating_min,rating_max,rating_low_label,rating_high_label,sort_order,branch_depth,branch_parent_question_id,branch_parent_depth,branch_trigger_option_key) values (${input.workspaceId},${input.surveyId},${input.kind},${input.prompt},${input.isRequired},${options}::jsonb,${input.ratingMin},${input.ratingMax},${input.ratingLowLabel},${input.ratingHighLabel},${input.sortOrder},${input.branchDepth},${input.branchParentQuestionId},${input.branchParentDepth},${input.branchTriggerOptionKey}) returning id,workspace_id,survey_id,kind,prompt,is_required,options,rating_min,rating_max,rating_low_label,rating_high_label,sort_order,branch_depth,branch_parent_question_id,branch_parent_depth,branch_trigger_option_key,created_at,updated_at`,
   );
   if (!x.rows[0]) throw new Error('insert question failed');
   return mapQuestion(x.rows[0]);
@@ -48,11 +82,11 @@ export async function updateQuestion(
   tx: Tx,
   workspaceId: string,
   id: string,
-  input: Record<string, unknown>,
+  input: QuestionFields,
 ): Promise<QuestionRow | null> {
   const options = input.options == null ? null : JSON.stringify(input.options);
   const x = await tx.execute<Record<string, unknown>>(
-    sql`update survey.survey_questions set kind=${input.kind as string},prompt=${input.prompt as string},is_required=${input.isRequired as boolean},options=${options}::jsonb,rating_min=${input.ratingMin as number | null},rating_max=${input.ratingMax as number | null},rating_low_label=${input.ratingLowLabel as string | null},rating_high_label=${input.ratingHighLabel as string | null},sort_order=${input.sortOrder as number},branch_depth=${input.branchDepth as number},branch_parent_question_id=${input.branchParentQuestionId as string | null},branch_parent_depth=${input.branchParentDepth as number | null},branch_trigger_option_key=${input.branchTriggerOptionKey as string | null},updated_at=now() where workspace_id=${workspaceId} and id=${id} returning id,workspace_id,survey_id,kind,prompt,is_required,options,rating_min,rating_max,rating_low_label,rating_high_label,sort_order,branch_depth,branch_parent_question_id,branch_parent_depth,branch_trigger_option_key,created_at,updated_at`,
+    sql`update survey.survey_questions set kind=${input.kind},prompt=${input.prompt},is_required=${input.isRequired},options=${options}::jsonb,rating_min=${input.ratingMin},rating_max=${input.ratingMax},rating_low_label=${input.ratingLowLabel},rating_high_label=${input.ratingHighLabel},sort_order=${input.sortOrder},branch_depth=${input.branchDepth},branch_parent_question_id=${input.branchParentQuestionId},branch_parent_depth=${input.branchParentDepth},branch_trigger_option_key=${input.branchTriggerOptionKey},updated_at=now() where workspace_id=${workspaceId} and id=${id} returning id,workspace_id,survey_id,kind,prompt,is_required,options,rating_min,rating_max,rating_low_label,rating_high_label,sort_order,branch_depth,branch_parent_question_id,branch_parent_depth,branch_trigger_option_key,created_at,updated_at`,
   );
   return x.rows[0] ? mapQuestion(x.rows[0]) : null;
 }
@@ -76,7 +110,7 @@ export async function setSurveyStatus(
   tx: Tx,
   workspaceId: string,
   id: string,
-  status: 'open' | 'closed',
+  status: SurveyTransitionStatus,
 ): Promise<SurveyRow> {
   const time = status === 'open' ? sql`opened_at=now()` : sql`closed_at=now()`;
   const x = await tx.execute<Record<string, unknown>>(
@@ -89,15 +123,7 @@ export async function updateSurvey(
   tx: Tx,
   workspaceId: string,
   id: string,
-  input: {
-    type: SurveyRow['type'];
-    title: string;
-    description: string | null;
-    primaryManagedSystemId: string;
-    analyticsAreaId: string | null;
-    operatorActorId: string;
-    responsesIdentityProtected: boolean;
-  },
+  input: SurveyFields,
 ): Promise<SurveyRow> {
   const x = await tx.execute<Record<string, unknown>>(
     sql`update survey.surveys set type=${input.type},title=${input.title},description=${input.description},primary_managed_system_id=${input.primaryManagedSystemId},analytics_area_id=${input.analyticsAreaId},operator_actor_id=${input.operatorActorId},responses_identity_protected=${input.responsesIdentityProtected},updated_at=now() where workspace_id=${workspaceId} and id=${id} returning ${surveyCols}`,
@@ -131,7 +157,7 @@ export async function insertResponseAnswers(
     responseId: string;
     answers: Array<{
       questionId: string;
-      answerKind: QuestionKind;
+      answerKind: typeof surveyResponseAnswers.$inferInsert.answerKind;
       value: string | string[] | number;
     }>;
   },

@@ -502,7 +502,7 @@ export const surveysRoutes: FastifyPluginAsync<SurveysRoutesOptions> = async (ap
           return sendError(reply, 'validation.failed', 'id must be a valid UUID');
         const b = method === 'DELETE' ? undefined : parse(question, req.body, reply);
         if (method !== 'DELETE' && !b) return;
-        const r = (await opts.surveysService[op]({
+        const r = await opts.surveysService[op]({
           actor: actor(req),
           surveyId: p.id,
           ...(p.question_id ? { questionId: p.question_id } : {}),
@@ -514,7 +514,7 @@ export const surveysRoutes: FastifyPluginAsync<SurveysRoutesOptions> = async (ap
             surveyId: p.id,
             questionId: p.question_id,
           }),
-        } as never)) as { status: number; body: unknown };
+        });
         return reply.code(r.status).send(r.body);
       },
     });
@@ -529,12 +529,12 @@ export const surveysRoutes: FastifyPluginAsync<SurveysRoutesOptions> = async (ap
         const id = (req.params as { id: string }).id;
         if (!validId(id)) return sendError(reply, 'validation.failed', 'id must be a valid UUID');
         const fn = target === 'open' ? 'openSurvey' : 'closeSurvey';
-        const r = (await opts.surveysService[fn]({
+        const r = await opts.surveysService[fn]({
           actor: actor(req),
           surveyId: id,
           idempotencyKey: requireIdempotencyKey(req.headers as Record<string, unknown>),
           requestHash: hashRequestBody({ route: `survey.${target}`, surveyId: id }),
-        } as never)) as { status: number; body: unknown };
+        });
         return reply.code(r.status).send(r.body);
       },
     );
