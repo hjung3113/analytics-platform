@@ -1,4 +1,5 @@
 // VOC list predicate, list/count queries, and out-of-scope summary.
+import type { ListVocsQuery } from '@ap/feature-shared';
 import { type EntityLinkStatus, type ReporterFacingStatus, VOC_SEVERITIES, type VocSeverity, type VocTriageState } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
@@ -33,15 +34,8 @@ export interface ListVocsRepoArgs {
   view: 'inbox' | 'my' | 'triage';
   analyticsAreaId?: string;
   actorIdForMyFilter?: string; // required when view='my'
-  tab?:
-    | 'untriaged'
-    | 'high'
-    | 'unassigned'
-    | 'similar'
-    | 'no-link'
-    | 'no-task'
-    | 'high-no-link'
-    | 'waiting';
+  actorIdForOwnerFilter?: string; // required when tab='mine'
+  tab?: NonNullable<ListVocsQuery['tab']>;
   filterSeverity?: (VocSeverity)[];
   filterReporterFacingStatus?: ReporterFacingStatus[];
   filterOwner?: 'assigned' | 'unassigned';
@@ -77,6 +71,7 @@ export function buildVocListPredicate(args: VocListPredicateArgs): ReturnType<ty
     scopeFilter,
     view,
     actorIdForMyFilter,
+    actorIdForOwnerFilter,
     tab,
     filterSeverity,
     filterReporterFacingStatus,
@@ -110,7 +105,10 @@ export function buildVocListPredicate(args: VocListPredicateArgs): ReturnType<ty
     // with it.
     wheres.push(managedSystemIsLiveSql(vocs.primaryManagedSystemId));
   }
-  if (tab === 'untriaged') {
+  if (tab === 'mine') {
+    if (!actorIdForOwnerFilter) throw new Error('actorIdForOwnerFilter required for tab=mine');
+    wheres.push(sql`owner_user_id = ${actorIdForOwnerFilter}`);
+  } else if (tab === 'untriaged') {
     // #920: triage 미분류 excludes postponed rows; waiting owns them. Inbox and my
     // have no waiting tab, so they still include every triage_state='untriaged' row.
     wheres.push(

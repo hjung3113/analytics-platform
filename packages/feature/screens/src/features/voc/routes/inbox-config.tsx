@@ -2,7 +2,7 @@
 // comma-list codec of the three multi-value filter keys.
 
 import { GLOSSARY } from '../../../lib/copy/glossary';
-import { VOC_INBOX_NO_LINK_TAB_LABEL } from '../../../lib/copy/voc-views';
+import { VOC_INBOX_ASSIGNMENT_COPY, VOC_INBOX_NO_LINK_TAB_LABEL } from '../../../lib/copy/voc-views';
 import { SEVERITY_LABELS } from '../../../ui/index';
 import type { FilterCategory, ListToolbarTab, SortOption } from '@ap/ui';
 import { Flag, Link as LinkIcon, TriangleAlert, User } from 'lucide-react';
@@ -11,16 +11,9 @@ import type { VocSearch } from './voc-search';
 export type InboxTab = NonNullable<VocSearch['tab']>;
 export type InboxSort = NonNullable<VocSearch['sort']>;
 
-// Tab labels mirror screen-voc.jsx `VOC_TABS` verbatim except `similar` (#592 / FO ADR-0031):
-// its URL key stays accepted for old links and saved views, but the tab is hidden until its
-// predicate exists (see 04-voc-system, “Similar VOC Suggested”).
-// The `urgent` flag flips the Unassigned tab to the danger token (red) per prototype.
-//
-// badgeCount is intentionally absent: the prototype's counts (9/7/12/4/5) are
-// synthetic local-data aggregates. GET /vocs returns no per-tab count facet, so
-// wiring live counts is data-deferred (see PR body, follow-up issue). We do not
-// invent counts.
-export const INBOX_TABS: ListToolbarTab[] = [
+// Legacy `similar` links and saved views still parse while the tab remains hidden
+// pending its predicate (FO ADR-0031). The Inbox API supplies no tab count facet.
+const INBOX_STATUS_TABS: ListToolbarTab[] = [
   { value: 'untriaged', label: GLOSSARY.untriaged, icon: Flag, tip: '아직 분류되지 않은 VOC' },
   { value: 'high', label: GLOSSARY.high, icon: TriangleAlert, tip: '높음 · 심각 심각도' },
   {
@@ -30,6 +23,8 @@ export const INBOX_TABS: ListToolbarTab[] = [
     icon: User,
     tip: '담당자 미지정',
   },
+];
+const INBOX_OVERFLOW_TABS: ListToolbarTab[] = [
   {
     value: 'no-link',
     label: VOC_INBOX_NO_LINK_TAB_LABEL,
@@ -45,6 +40,21 @@ export const INBOX_TABS: ListToolbarTab[] = [
   // The prototype has no No task icon or tip; reuse the link icon without inventing copy.
   { value: 'no-task', label: GLOSSARY.noTask, icon: LinkIcon },
 ];
+
+export function inboxTabStrip(lang: keyof typeof VOC_INBOX_ASSIGNMENT_COPY, activeTab: string) {
+  const copy = VOC_INBOX_ASSIGNMENT_COPY[lang];
+  const primaryTabs: ListToolbarTab[] = [
+    { value: 'all', label: copy.all },
+    { value: 'mine', label: copy.mine },
+    ...INBOX_STATUS_TABS,
+  ];
+  // The SDK promotes a selected overflow tab into the last visible slot.
+  const promotedSlots = INBOX_OVERFLOW_TABS.some((tab) => tab.value === activeTab) ? 1 : 0;
+  return {
+    tabs: [...primaryTabs, ...INBOX_OVERFLOW_TABS],
+    tabsMaxVisible: primaryTabs.length + promotedSlots,
+  };
+}
 
 export const FILTER_CATEGORIES: FilterCategory[] = [
   {

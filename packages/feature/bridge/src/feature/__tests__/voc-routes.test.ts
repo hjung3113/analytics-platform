@@ -8,6 +8,8 @@ const VOC = '66666666-6666-4666-8666-666666666666';
 
 describe('inboxRoute', () => {
   it.each([
+    ['all queue', '/vocs?view=inbox&tab=all', { tab: 'all' }],
+    ['mine queue with search', '/vocs?view=inbox&tab=mine&q=pump', { tab: 'mine', q: 'pump' }],
     ['unassigned queue', `/vocs?view=inbox&tab=unassigned&managedSystem=${SYSTEM}`, { tab: 'unassigned', managedSystem: SYSTEM }],
     ['high without link', '/vocs?view=inbox&tab=high-no-link', { tab: 'high-no-link' }],
     ['no task', '/vocs?view=inbox&tab=no-task', { tab: 'no-task' }],

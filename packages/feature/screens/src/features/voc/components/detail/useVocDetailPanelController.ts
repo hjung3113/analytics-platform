@@ -13,6 +13,7 @@ import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceAct
 import { useHostNavigate, useHostSeam, useHostSearch } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
 import {
+  isVocTabAllowedForView,
   taskStatusSchema,
   type CreateTaskRequestRequest,
   type EntityLinkDto,
@@ -155,7 +156,12 @@ export function useVocDetailPanelController({
   // Match VOC list-row selection: retain the current view and filters.
   const similarPath = (id: string) => searchHref('/vocs', { ...search, selected: id });
   const triagePath = (id: string) =>
-    searchHref('/vocs', { ...search, view: 'triage', selected: id });
+    searchHref('/vocs', {
+      ...search,
+      view: 'triage',
+      selected: id,
+      tab: isVocTabAllowedForView('triage', search.tab) ? search.tab : undefined,
+    });
   const trailPath: Record<TrailOpenKind, (id: string) => string> = {
     task: taskPath,
     finding: findingPath,

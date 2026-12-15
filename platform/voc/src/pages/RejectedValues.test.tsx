@@ -34,13 +34,13 @@ const INBOX_CASES = [
   ...FILTER_CASES,
   ['tab', 'bogus'], ['sort', 'price:desc'], ['q', OVERLONG], ['area', 'not-a-uuid'], ['focus', 'abc'], ['tab', ''],
 ] as const;
-const TRIAGE_CASES = [['managedSystem', 'abc'], ['tab', 'bogus'], ['area', 'not-a-uuid'], ['focus', 'abc'], ['tab', '']] as const;
+const TRIAGE_CASES = [['managedSystem', 'abc'], ['tab', 'bogus'], ['tab', 'all'], ['tab', 'mine'], ['area', 'not-a-uuid'], ['focus', 'abc'], ['tab', '']] as const;
 
 describe.each([
   ['VOC 처리함', '/flow/inbox', INBOX_CASES, 'inbox'],
   ['분류', '/flow/triage', TRIAGE_CASES, 'triage'],
 ] as const)('%s with an invalid address value', (_name, path, cases, testId) => {
-  it.each(cases)('rejects an invalid %s, keeps the address and requests nothing from feature', async (key, value) => {
+  it.each<readonly [string, string]>(cases)('rejects an invalid %s, keeps the address and requests nothing from feature', async (key, value) => {
     const scope = key === 'managedSystem' ? '' : `&managedSystem=${SYSTEM}`;
     const search = `?${key}=${encodeURIComponent(value)}${scope}`;
     mountAt(`${path}${search}`);

@@ -219,7 +219,7 @@ Priority: MUST
 Acceptance Criteria:
 
 ```text
-- Admin and same-scope Developer can view Unassigned, Untriaged, High Severity, Waiting Reporter, Similar VOC Suggested, Linked to Finding, and No Follow-up views. Shipped tab sets: Triage per FO ADR-0022, Inbox per FO ADR-0040; `Similar` stays hidden until the FO ADR-0031 predicate exists.
+- Admin and same-scope Developer can view Unassigned, Untriaged, High Severity, Waiting Reporter, Similar VOC Suggested, Linked to Finding, and No Follow-up views. See the Triage tabs in FO ADR-0022 and the [VOC Inbox](#voc-inbox) queue rules.
 - Admin and same-scope Developer can assign owner or team directly from the list.
 - Unassigned can be filtered by Managed System and Analytics Area.
 - Admin and same-scope Developer can set severity, owner, category, Analytics Area, and Reporter-facing Status.
@@ -365,7 +365,11 @@ Purpose:
 
 Views:
 
-Inbox tabs follow `VOC_TABS` in `docs/design/history/feedbackops-prototype/screen-voc.jsx`. The `similar` tab (Similar VOC Suggested) is hidden until its predicate exists (FO ADR-0031). `/vocs?view=my` lists the VOCs the caller submitted.
+The Inbox shows 전체, 내 담당, 미분류, 높음, 미배정, and 더보기 in that order. 더보기 holds 연결 없음, 높음 · 연결 없음, and Task 없음. A selected queue from 더보기 appears alongside the five primary tabs. The `similar` tab (Similar VOC Suggested) is hidden until its predicate exists (FO ADR-0031).
+
+A bare Inbox address opens 미분류. Search and Analytics Area links without a tab still cover all statuses. An explicit 전체 or 내 담당 selection stays in the address and in saved views, including when search or filters change.
+
+내 담당 lists VOCs assigned directly to the signed-in Actor within the Inbox read scope. Team-only assignments are excluded. Resolved and closed VOCs remain in the queue while their assignment and ordinary Inbox visibility hold. `/vocs?view=my` lists the VOCs the caller submitted.
 
 ## Permissions
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bookmark, X } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMessages, usePlatform } from '@ap/kernel';
-import { mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, type SavedView, savedViewFilterToVocSearch, vocSearchToSavedViewFilter, searchHref } from '@ap/feature-screens/global-screens/saved-views';
+import { mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isVocTabAllowedForView, type SavedView, savedViewFilterToVocSearch, vocSearchToSavedViewFilter, searchHref } from '@ap/feature-screens/global-screens/saved-views';
 import { Button, Input } from '@ap/ui';
 import { SAVED_VIEWS_MESSAGES } from './saved-views-messages';
 import { featureQueryClient } from '../feature/session';
@@ -85,6 +85,10 @@ export default function SavedViews() {
     const record: Record<string, string> = {};
     const stored = savedViewFilterToVocSearch(view.filter);
     record.view = typeof stored.view === 'string' && stored.view !== '' ? stored.view : 'inbox';
+    if (!isVocTabAllowedForView(record.view, stored.tab)) {
+      toast(m('invalidFilter'), { tone: 'danger' });
+      return;
+    }
     for (const [key, value] of Object.entries(stored)) if (key !== 'view' && typeof value === 'string') record[key] = value;
     const target = operatorHostLinks.targetOf(searchHref('/vocs', record));
     if (!isReachable(registry, target)) return;

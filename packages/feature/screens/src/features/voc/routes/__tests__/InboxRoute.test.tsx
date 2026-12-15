@@ -702,40 +702,116 @@ describe('InboxScreen', () => {
     });
   });
 
+  it('restores a historical Inbox selection from the host address with a bare default', () => {
+    const { rerender } = render(<InboxTestHarness view="inbox" />);
+    expect(screen.getByRole('tab', { name: '미분류' })).toHaveAttribute('aria-selected', 'true');
+    expect(useVocListMock).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'untriaged' }));
+    for (const [label, tab] of [['전체', 'all'], ['내 담당', 'mine'], ['미배정', 'unassigned']] as const) {
+      fireEvent.mouseDown(screen.getByRole('tab', { name: label }));
+      expect(lastNav().search).toEqual({ tab });
+      searchState = lastNav().search;
+      rerender(<InboxTestHarness view="inbox" />);
+      expect(screen.getByRole('tab', { name: label })).toHaveAttribute('aria-selected', 'true');
+      expect(useVocListMock).toHaveBeenLastCalledWith(expect.objectContaining({ tab }));
+    }
+    for (const [label, tab] of [['내 담당', 'mine'], ['전체', 'all'], ['미배정', 'unassigned']] as const) {
+      searchState = { tab };
+      rerender(<InboxTestHarness view="inbox" />);
+      expect(screen.getByRole('tab', { name: label })).toHaveAttribute('aria-selected', 'true');
+      expect(useVocListMock).toHaveBeenLastCalledWith(expect.objectContaining({ tab }));
+    }
+  });
+
+  it.each(['all', 'mine'] as const)('sends the explicit %s selector to GET /vocs', async (tab) => {
+    const { useVocListPages } = await vi.importActual<typeof UseVocListPagesModule>(
+      '../../hooks/useVocListPages',
+    );
+    useVocListMock.mockImplementation(useVocListPages);
+    searchState = { view: 'inbox', tab, q: 'pump', sort: 'created_at:asc', 'filter.owner': 'assigned' };
+    render(<InboxTestHarness view="inbox" />);
+    await waitFor(() => {
+      const request = apiClientMock.mock.calls.find(([method, url]) => method === 'GET' && url.startsWith('/vocs?'))?.[1];
+      expect(request).toEqual(expect.any(String));
+      const query = Object.fromEntries(new URL(request, 'http://localhost').searchParams);
+      expect(query).toEqual({
+        view: 'inbox',
+        tab,
+        q: 'pump',
+        sort: 'created_at:asc',
+        'filter.owner': 'assigned',
+        limit: '50',
+      });
+    });
+  });
+
+  it.each(['all', 'mine'])('keeps explicit %s while a search starts and clears', (tab) => {
+    searchState = { view: 'inbox', tab };
+    const { rerender } = render(<InboxTestHarness view="inbox" />);
+    const input = screen.getByPlaceholderText(LIST_SEARCH_PLACEHOLDER);
+    fireEvent.change(input, { target: { value: 'pump' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(lastNav().search).toEqual({ view: 'inbox', tab, q: 'pump' });
+    searchState = lastNav().search;
+    rerender(<InboxTestHarness view="inbox" />);
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(lastNav().search).toEqual({ view: 'inbox', tab });
+  });
+
+  it.each([
+    ['success', {}, {}, '직접 담당한 VOC가 없습니다'],
+    ['filtered', { 'filter.owner': 'unassigned' }, {}, '현재 조건에 맞는 VOC가 없습니다'],
+    ['search', { q: 'pump' }, {}, '검색 결과가 없습니다.'],
+    ['loading', {}, { data: undefined, isLoading: true }, 'VOC 목록 로딩 중'],
+    ['placeholder', {}, { isPlaceholderData: true }, 'VOC 목록 로딩 중'],
+    ['failure', {}, { error: new Error('failed') }, '불러오기 실패'],
+    ['denied', {}, { error: new ApiError(403, { code: 'permission.denied', message: 'denied' }) }, 'VOC 처리함'],
+  ])('renders the %s Mine outcome', (_state, filters, result, expected) => {
+    searchState = { view: 'inbox', tab: 'mine', ...filters };
+    useVocListMock.mockReturnValue(pagesResult([], result));
+    render(<InboxTestHarness view="inbox" />);
+    if (expected === 'VOC 목록 로딩 중') expect(screen.getByLabelText(expected)).toBeInTheDocument();
+    else expect(screen.getByText(expected)).toBeInTheDocument();
+    if (_state !== 'success') expect(screen.queryByText('직접 담당한 VOC가 없습니다')).not.toBeInTheDocument();
+  });
+
   it('AC-E6a renders High · no link as the selected URL tab', async () => {
     searchState = { view: 'inbox', tab: 'high-no-link' };
     render(<InboxTestHarness view="inbox" />);
 
     const tab = await screen.findByRole('tab', { name: '높음 · 연결 없음' });
     expect(tab).toHaveAttribute('data-state', 'active');
-    // The hidden URL selection takes the last visible slot; the displaced tab moves into the menu.
+    // A legacy menu selection gets an extra slot without displacing a primary queue.
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      '전체',
+      '내 담당',
       '미분류',
       '높음',
+      '미배정',
       '높음 · 연결 없음',
     ]);
     const more = screen.getByRole('button', { name: /^더보기/ });
     fireEvent.keyDown(more, { key: 'Enter' });
-    expect(screen.getByRole('menuitem', { name: '미배정' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Task 없음' })).toBeInTheDocument();
   });
 
-  it('AC-E6b renders three inbox tabs plus a 더보기 menu holding the rest in canonical order', async () => {
+  it('AC-E6b renders five inbox tabs plus a 더보기 menu holding the rest in canonical order', async () => {
     searchState = { view: 'inbox' };
     render(<InboxTestHarness view="inbox" />);
 
     await screen.findByRole('tab', { name: '미분류' });
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['미분류', '높음', '미배정']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['전체', '내 담당', '미분류', '높음', '미배정']);
 
     // Untriaged is already the active tab and Radix emits no onValueChange for
     // the selected value, so it is asserted through aria-selected instead of
-    // through a navigation. The other two tabs and the three menu items each have to route.
-    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    // through a navigation. The other four tabs and the three menu items each have to route.
+    expect(tabs[2]).toHaveAttribute('aria-selected', 'true');
 
     // Radix TabsTrigger activates on mousedown, not click. fireEvent.click left
     // navigateMock at 0, so the assertion below had nothing to beat.
-    for (const tab of tabs.slice(1)) fireEvent.mouseDown(tab);
-    expect(navigateMock).toHaveBeenCalledTimes(2);
+    for (const tab of tabs.filter((tab) => tab !== tabs[2])) fireEvent.mouseDown(tab);
+    expect(navigateMock).toHaveBeenCalledTimes(4);
 
     const menuValues = [
       ['연결 없음', 'no-link'],
@@ -749,8 +825,10 @@ describe('InboxScreen', () => {
       ).toEqual(menuValues.map(([name]) => name));
       fireEvent.click(screen.getByRole('menuitem', { name: label }));
     }
-    expect(navigateMock).toHaveBeenCalledTimes(5);
+    expect(navigateMock).toHaveBeenCalledTimes(7);
     expect(navigations().map((navigation) => navigation.search.tab)).toEqual([
+      'all',
+      'mine',
       'high',
       'unassigned',
       'no-link',
@@ -775,19 +853,22 @@ describe('InboxScreen', () => {
     const promoted = await screen.findByRole('tab', { name: '연결 없음' });
     expect(promoted).toHaveAttribute('data-state', 'active');
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      '전체',
+      '내 담당',
       '미분류',
       '높음',
+      '미배정',
       '연결 없음',
     ]);
-    // Focus lands on the 더보기 trigger, which stays mounted with the displaced 미배정 tab inside it.
+    // Focus lands on the 더보기 trigger, which stays mounted after selection.
     await waitFor(() => expect(screen.getByRole('button', { name: /^더보기/ })).toHaveFocus());
     fireEvent.keyDown(screen.getByRole('button', { name: /^더보기/ }), { key: 'Enter' });
-    expect(screen.getByRole('menuitem', { name: '미배정' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Task 없음' })).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     // The strip stays keyboard-walkable after the rerender.
     promoted.focus();
     fireEvent.keyDown(promoted, { key: 'ArrowLeft' });
-    await waitFor(() => expect(screen.getByRole('tab', { name: '높음' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('tab', { name: '미배정' })).toHaveFocus());
   });
 
   it('my view renders 내 VOC title instead of tabs', async () => {

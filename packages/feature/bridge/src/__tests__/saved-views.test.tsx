@@ -264,6 +264,36 @@ describe('apply', () => {
     await click('이상함');
     expect(path()).toBe('/flow/dashboard');
   });
+
+  it.each(['triage', 'my'].flatMap(view => ['all', 'mine'].map(tab => ({ view, tab }))))(
+    'rejects a historical $view view with an Inbox-only $tab tab before navigating',
+    async (filter) => {
+      rows = [row(A, '잘못된 보기', filter)];
+      await mount('/flow/dashboard');
+      await settle();
+      await click('잘못된 보기');
+      expect(path()).toBe('/flow/dashboard');
+      expect(toasts()).toEqual([['danger', '이 보기의 필터가 올바르지 않습니다.']]);
+    },
+  );
+
+  it('applies a legacy scope-only filter to Inbox', async () => {
+    rows = [row(A, '범위 보기', { managed_system_id: 'ms2' })];
+    await mount('/flow/dashboard');
+    await settle();
+    await click('범위 보기');
+    expect(window.location.pathname).toBe('/flow/inbox');
+    expect(new URLSearchParams(window.location.search).get('managedSystem')).toBe('ms2');
+  });
+
+  it.each(['all', 'mine'])('applies an Inbox view with tab=%s', async (tab) => {
+    rows = [row(A, '수신함 보기', { view: 'inbox', tab })];
+    await mount('/flow/dashboard');
+    await settle();
+    await click('수신함 보기');
+    expect(window.location.pathname).toBe('/flow/inbox');
+    expect(new URLSearchParams(window.location.search).get('tab')).toBe(tab);
+  });
 });
 
 describe('session states', () => {
