@@ -1,4 +1,11 @@
-import type { ListSurveysQuery, SurveyQuestionKind, SurveyStatus, SurveyType } from '@ap/feature-shared';
+import type {
+  AnswerableSurveysResponse,
+  ListSurveysQuery,
+  MySurveyResponsesResponse,
+  SurveyQuestionKind,
+  SurveyStatus,
+  SurveyType,
+} from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
@@ -159,7 +166,7 @@ export async function listMySurveyResponseHistory(
     limit: number;
     cursor?: SurveyResponseHistoryCursor;
   },
-) {
+): Promise<MySurveyResponsesResponse> {
   const result = await db.execute<Record<string, unknown>>(sql`
     select survey_id, survey_title, submitted_at::text as submitted_at_raw,
            identity_protected
@@ -179,7 +186,7 @@ export async function listMySurveyResponseHistory(
   }));
   const has_more = rows.length > args.limit;
   const pageRows = rows.slice(0, args.limit);
-  const items = pageRows.map((row) => ({
+  const items = pageRows.map((row): MySurveyResponsesResponse['items'][number] => ({
     survey_id: row.survey_id,
     survey_title: row.survey_title,
     submitted_at: normalizePgTimestampToIso(row.submitted_at_raw),
@@ -234,7 +241,7 @@ export async function listMyAnswerableSurveys(
     limit: number;
     cursor?: AnswerableSurveysCursor;
   },
-) {
+): Promise<AnswerableSurveysResponse> {
   // Split read (#718): the SECURITY DEFINER function only filters answered Surveys and
   // returns their ids — its owner holds no surveys.opened_at grant. Metadata, ordering,
   // and cursor pagination run here over survey.surveys / survey_questions, which the
@@ -276,7 +283,7 @@ export async function listMyAnswerableSurveys(
   }));
   const has_more = rows.length > args.limit;
   const pageRows = rows.slice(0, args.limit);
-  const items = pageRows.map((row) => ({
+  const items = pageRows.map((row): AnswerableSurveysResponse['items'][number] => ({
     survey_id: row.survey_id,
     display_id: row.display_id,
     title: row.title,

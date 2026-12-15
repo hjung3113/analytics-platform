@@ -1,4 +1,8 @@
-import type { SurveyType } from '@ap/feature-shared';
+import type {
+  ApprovedExcerptDto,
+  SurveyResponseExcerptCandidateDto,
+  SurveyType,
+} from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import { sqlUuidArray } from '../../db/sql-arrays.js';
 import type { Tx } from '../../db/tx.js';
@@ -30,12 +34,8 @@ export async function readResponseTextCandidate(
   workspaceId: string,
   responseId: string,
   questionId: string,
-): Promise<{ question_id: string; question_label: string; raw_text: string } | null> {
-  const result = await tx.execute<{
-    question_id: string;
-    question_label: string;
-    raw_text: string;
-  }>(
+): Promise<SurveyResponseExcerptCandidateDto | null> {
+  const result = await tx.execute<SurveyResponseExcerptCandidateDto>(
     sql`select * from survey.read_response_text_candidate(${workspaceId}, ${responseId}, ${questionId})`,
   );
   return result.rows[0] ?? null;
@@ -51,12 +51,8 @@ export async function insertApprovedExcerpt(
     redactedExcerpt: string;
     approvedBy: string;
   },
-): Promise<{ approved_excerpt_id: string; question_id: string; redacted_excerpt: string }> {
-  const result = await tx.execute<{
-    approved_excerpt_id: string;
-    question_id: string;
-    redacted_excerpt: string;
-  }>(sql`
+): Promise<ApprovedExcerptDto> {
+  const result = await tx.execute<ApprovedExcerptDto>(sql`
     insert into survey.survey_response_excerpt_approvals
       (workspace_id, survey_id, response_id, question_id, redacted_excerpt, approved_by)
     values
@@ -72,12 +68,7 @@ export async function insertApprovedExcerpt(
 export async function revokeApprovedExcerpt(
   tx: Tx,
   input: { workspaceId: string; responseId: string; approvedExcerptId: string },
-): Promise<{
-  approved_excerpt_id: string;
-  question_id: string;
-  redacted_excerpt: string;
-  revoked_now: boolean;
-} | null> {
+): Promise<(ApprovedExcerptDto & { revoked_now: boolean }) | null> {
   // #569: platform_app has no SELECT on response_id, so the (response, approval)
   // binding check runs in the definer; the app then revokes by approval id only.
   const approval = await tx.execute<{
@@ -97,11 +88,7 @@ export async function revokeApprovedExcerpt(
       revoked_now: false,
     };
   }
-  const result = await tx.execute<{
-    approved_excerpt_id: string;
-    question_id: string;
-    redacted_excerpt: string;
-  }>(sql`
+  const result = await tx.execute<ApprovedExcerptDto>(sql`
     update survey.survey_response_excerpt_approvals
        set revoked_at = now()
      where workspace_id = ${input.workspaceId}
