@@ -186,7 +186,7 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
   },
   'open-idle': {
     label: '열림 · 대기 (검색어 없음)',
-    expected: '오늘 동작: 팝업이 열리면 내부 popup-search-field가 자동 초점(안쪽 focus-ring)을 받고, 클릭으로 연 Combobox·MultiCombobox는 활성 후보가 없는 상태(-1/null)로 시작한다. 닫힌 트리거 ArrowUp은 Combobox 후보를 강조하지 않고 MultiCombobox 끝 항목을 강조한다. 후속 결정: 초기 활성 항목 분리와 ArrowUp 끝 항목 통일은 별도 단계.',
+    expected: '팝업이 열리면 내부 popup-search-field가 자동 초점(안쪽 focus-ring)을 받는다. 클릭이나 Enter·Space로 열면 활성 후보 없이 시작한다. 닫힌 트리거에서 ArrowDown은 선택 가능한 첫 항목을, ArrowUp은 마지막 항목을 강조한다. 선택 가능한 항목이 없으면 활성 후보 없이 열린다.',
     interaction: '트리거를 클릭해 팝업을 연다.',
     tokens: ['surface-popover', BORDER_SUBTLE, BORDER_CONTROL, 'surface-field-filled', 'focus-ring', TEXT_MUTED],
     sample: {
@@ -198,7 +198,7 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
   },
   'open-filtering': {
     label: '열림 · 검색 필터링',
-    expected: '검색어를 입력하면 일치 옵션만 남기고 활성 후보를 초기화(-1/null)하며 확정 선택은 바꾸지 않는다.',
+    expected: '검색어를 입력하면 일치 옵션만 남기고 활성 후보를 해제한다. 검색 입력에 초점을 유지하고 확정 선택은 바꾸지 않는다.',
     interaction: '검색 입력에 «세정»을 입력한다.',
     tokens: [BORDER_CONTROL, 'surface-field-filled', TEXT_PRIMARY],
     sample: {
@@ -338,8 +338,8 @@ export const searchPopupStates: SearchPopupStateDefinitions = {
   },
   'open-max-selected': {
     label: '열림 · 선택 상한 도달 (maxSelected)',
-    expected: '오늘 동작: 선택 수가 maxSelected에 도달하면 role="note" 안내 문구를 표시하고 추가 선택을 막지만, 미선택 옵션은 비활성화하지 않는다. 후속 결정: 상한 도달 시 미선택 옵션 비활성화는 별도 단계.',
-    interaction: '상한에 도달한 상태에서 다른 옵션을 클릭해 값이 늘지 않는지 확인한다.',
+    expected: '선택 수가 maxSelected에 도달하면 미선택 옵션을 aria-disabled="true"로 표시하고 화살표, 포인터 강조 및 선택에서 건너뛴다. 상한 이유는 role="note"로 표시하고 검색 입력과 상한으로 비활성화된 옵션의 접근성 설명에 연결한다. 선택된 항목은 자체 비활성 상태가 아니면 선택을 해제할 수 있다.',
+    interaction: '상한에 도달한 상태에서 화살표나 포인터로 미선택 옵션을 건너뛰는지 확인한 뒤 선택된 옵션을 해제한다.',
     tokens: [TEXT_SECONDARY],
     sample: {
       steps: [{ kind: 'open' }],

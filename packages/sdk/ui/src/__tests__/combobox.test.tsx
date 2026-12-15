@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Combobox } from '../components/shadcn/combobox';
 
 const OPTIONS = [
@@ -151,11 +152,13 @@ describe('Combobox', () => {
     expect(screen.getByRole('listbox')).toBeInTheDocument();
   });
 
-  it('Enter on closed trigger opens popover', () => {
+  it('Enter on closed trigger opens popover', async () => {
+    const user = userEvent.setup();
     render(<Combobox options={OPTIONS} value={null} onChange={() => {}} />);
     const trigger = screen.getByRole('combobox');
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-    fireEvent.keyDown(trigger, { key: 'Enter' });
+    trigger.focus();
+    await user.keyboard('{Enter}');
     expect(screen.getByRole('listbox')).toBeInTheDocument();
   });
 

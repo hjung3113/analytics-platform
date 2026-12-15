@@ -26,6 +26,115 @@ function open() {
   return screen.getByRole('combobox');
 }
 
+it.each([
+  { key: 'ArrowUp', state: 'below cap', name: 'Gamma', values: [] },
+  { key: 'ArrowDown', state: 'below cap', name: /Alpha/, values: [] },
+  { key: 'ArrowUp', state: 'at cap', name: /Alpha/, values: ['a'] },
+  { key: 'ArrowDown', state: 'at cap', name: 'Gamma', values: ['c'] },
+])('MultiCombobox closed arrow starts at eligible edge ($key, $state)', ({ key, name, values }) => {
+  const change = vi.fn();
+  render(<Harness values={values} maxSelected={1} onValuesChange={change} options={[
+    { value: 'start', label: 'Disabled start', disabled: true },
+    ...options,
+    { value: 'end', label: 'Disabled end', disabled: true },
+  ]} />);
+
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Items' }), { key });
+  const input = screen.getByRole('combobox');
+  expect(input).toHaveFocus();
+  expect.soft(input).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name }).id);
+  expect(change).not.toHaveBeenCalled();
+});
+
+it('MultiCombobox cap marks and skips additions and allows removal', () => {
+  render(<Harness maxSelected={1} maxSelectedText="Choose at most one" />);
+  const input = open();
+  const alpha = screen.getByRole('option', { name: /Alpha/ });
+  const beta = screen.getByRole('option', { name: 'Beta' });
+  const gamma = screen.getByRole('option', { name: 'Gamma' });
+  fireEvent.click(alpha);
+
+  expect(screen.getByRole('note')).toBeVisible();
+  expect.soft(input).toHaveAccessibleDescription('Choose at most one');
+  expect.soft(gamma).toHaveAccessibleDescription('Choose at most one');
+  expect.soft(gamma).toHaveAttribute('aria-disabled', 'true');
+  expect(beta).toHaveAttribute('aria-disabled', 'true');
+  expect(beta).not.toHaveAccessibleDescription();
+  expect(alpha).not.toHaveAttribute('aria-disabled', 'true');
+
+  fireEvent.mouseEnter(alpha);
+  fireEvent.mouseEnter(gamma);
+  expect.soft(input).toHaveAttribute('aria-activedescendant', alpha.id);
+  fireEvent.click(gamma);
+  expect(gamma).toHaveAttribute('aria-selected', 'false');
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect.soft(input).toHaveAttribute('aria-activedescendant', alpha.id);
+  fireEvent.keyDown(input, { key: 'ArrowUp' });
+  expect.soft(input).toHaveAttribute('aria-activedescendant', alpha.id);
+  fireEvent.keyDown(input, { key: 'End' });
+  expect.soft(input).toHaveAttribute('aria-activedescendant', alpha.id);
+  fireEvent.keyDown(input, { key: 'Home' });
+  expect(input).toHaveAttribute('aria-activedescendant', alpha.id);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(alpha).toHaveAttribute('aria-selected', 'false');
+  expect(input).toHaveFocus();
+});
+
+it('MultiCombobox cap restores eligibility after deselection', () => {
+  render(<Harness maxSelected={1} />);
+  const input = open();
+  const alpha = screen.getByRole('option', { name: /Alpha/ });
+  const beta = screen.getByRole('option', { name: 'Beta' });
+  const gamma = screen.getByRole('option', { name: 'Gamma' });
+  fireEvent.mouseEnter(gamma);
+  expect(input).toHaveAttribute('aria-activedescendant', gamma.id);
+  fireEvent.click(alpha);
+  expect.soft(input).not.toHaveAttribute('aria-activedescendant');
+  expect.soft(gamma).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(alpha);
+  expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  expect(input).not.toHaveAccessibleDescription();
+  expect.soft(input).not.toHaveAttribute('aria-activedescendant');
+  expect(gamma).not.toHaveAttribute('aria-disabled', 'true');
+  expect(gamma).not.toHaveAccessibleDescription();
+  expect(beta).toHaveAttribute('aria-disabled', 'true');
+
+  fireEvent.mouseEnter(gamma);
+  expect(input).toHaveAttribute('aria-activedescendant', gamma.id);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(gamma).toHaveAttribute('aria-selected', 'true');
+  expect.soft(alpha).toHaveAttribute('aria-disabled', 'true');
+  expect(gamma).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('note')).toHaveTextContent('Selection limit');
+});
+
+it.each(['ArrowUp', 'ArrowDown'])('MultiCombobox cap zero case (%s)', key => {
+  const change = vi.fn();
+  const { rerender } = render(<Harness maxSelected={0} onValuesChange={change} />);
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Items' }), { key });
+  const input = screen.getByRole('combobox');
+  expect(input).toHaveFocus();
+  expect.soft(input).not.toHaveAttribute('aria-activedescendant');
+  const alpha = screen.getByRole('option', { name: /Alpha/ });
+  const beta = screen.getByRole('option', { name: 'Beta' });
+  expect.soft(alpha).toHaveAttribute('aria-disabled', 'true');
+  expect.soft(alpha).toHaveAccessibleDescription('Selection limit');
+  expect(beta).toHaveAttribute('aria-disabled', 'true');
+  expect(beta).not.toHaveAccessibleDescription();
+  fireEvent.keyDown(input, { key: 'Home' });
+  expect.soft(input).not.toHaveAttribute('aria-activedescendant');
+  fireEvent.click(alpha);
+  expect(change).not.toHaveBeenCalled();
+
+  rerender(<Harness maxSelected={0} values={['a', 'b']} onValuesChange={change} />);
+  expect(alpha).not.toHaveAttribute('aria-disabled', 'true');
+  expect(beta).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(beta);
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.click(alpha);
+  expect(change).toHaveBeenCalledExactlyOnceWith(['b']);
+});
+
 describe('MultiCombobox', () => {
   it('focuses the inset search field whose corners match the results', () => {
     render(<Harness />);

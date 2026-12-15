@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Combobox, type ComboboxProps } from '../combobox.js';
 import { MultiCombobox, type MultiComboboxProps } from '../multi-combobox.js';
@@ -120,6 +121,46 @@ function forEachOpenSurface(
 }
 
 describe('search.popup state definitions (#4132)', () => {
+  it.each([
+    ['combobox', 'ArrowUp'],
+    ['combobox', 'ArrowDown'],
+    ['multi-combobox', 'ArrowUp'],
+    ['multi-combobox', 'ArrowDown'],
+  ] as const)('closed arrow leaves no active option when none eligible (%s, %s)', (surface, key) => {
+    const options = [{ value: 'disabled', label: 'Disabled option', disabled: true }];
+    const multi = surface === 'multi-combobox';
+    if (multi) renderMulti({ options });
+    else renderCombobox({ options });
+
+    const trigger = multi ? screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }) : screen.getByRole('combobox');
+    fireEvent.keyDown(trigger, { key });
+    const input = screen.getByRole(multi ? 'combobox' : 'textbox');
+    expect(screen.getByRole('option')).toHaveAttribute('aria-disabled', 'true');
+    expect(input).toHaveFocus();
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+  });
+
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('native %s opens both filter popups idle', async (_key, keystroke) => {
+    const user = userEvent.setup();
+    const combo = renderCombobox();
+    screen.getByRole('combobox').focus();
+    await user.keyboard(keystroke);
+    const comboInput = screen.getByRole('textbox');
+    expect(comboInput).toHaveFocus();
+    expect(comboInput).not.toHaveAttribute('aria-activedescendant');
+    combo.unmount();
+
+    renderMulti();
+    screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label }).focus();
+    await user.keyboard(keystroke);
+    const multiInput = screen.getByRole('combobox');
+    expect(multiInput).toHaveFocus();
+    expect(multiInput).not.toHaveAttribute('aria-activedescendant');
+  });
+
   it('inherits the shared selection, focus and value-preservation meanings', () => {
     expect(searchPopupSharedMeanings.selection.trim().length).toBeGreaterThan(0);
     expect(searchPopupSharedMeanings.focus.trim().length).toBeGreaterThan(0);
@@ -229,28 +270,18 @@ describe('search.popup state definitions (#4132)', () => {
           expect(comboInput).toHaveClass('popup-search-field', 'rounded-md');
           expect(comboInput).not.toHaveAttribute('aria-activedescendant');
           expect(screen.getByRole('listbox')).toHaveClass('popup-search-inset');
-          // Today's closed-trigger ArrowUp behaviour differs between Combobox (first) and MultiCombobox (last).
-          fireEvent.keyDown(comboInput, { key: 'Escape' });
-          fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowUp' });
-          expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-activedescendant');
           cleanup();
           renderMulti(sample.multi);
-          const multiTrigger = screen.getByRole('button', { name: SEARCH_POPUP_MULTI_COPY.label });
           reach(sample, 'multi-combobox');
           const multiInput = screen.getByRole('combobox');
           expect(multiInput).toHaveFocus();
           expect(multiInput).toHaveClass('popup-search-field', 'rounded-md');
           expect(multiInput).not.toHaveAttribute('aria-activedescendant');
-          fireEvent.keyDown(multiInput, { key: 'Escape' });
-          fireEvent.keyDown(multiTrigger, { key: 'ArrowUp' });
-          expect(screen.getByRole('combobox')).toHaveAttribute(
-            'aria-activedescendant',
-            screen.getByRole('option', { name: /SYN-D/ }).id,
-          );
           break;
         }
         case 'open-filtering': {
           forEachOpenSurface(sample, (input, onChange) => {
+            expect(input).toHaveFocus();
             expect(screen.getAllByRole('option')).toHaveLength(1);
             expect(screen.getByRole('option', { name: /SYN-C/ })).toBeInTheDocument();
             expect(input).not.toHaveAttribute('aria-activedescendant');
@@ -375,9 +406,9 @@ describe('search.popup state definitions (#4132)', () => {
           const { onValuesChange } = renderMulti(sample.multi);
           reach(sample, 'multi-combobox');
           expect(screen.getByRole('note')).toHaveTextContent('최대 2건까지 고를 수 있습니다.');
-          // Today's behaviour: unselected option stays clickable/not aria-disabled, but toggle ignores additions at limit.
           const unselected = screen.getByRole('option', { name: /SYN-D/ });
-          expect(unselected).not.toHaveAttribute('aria-disabled', 'true');
+          expect.soft(unselected).toHaveAttribute('aria-disabled', 'true');
+          expect.soft(unselected).toHaveAccessibleDescription('최대 2건까지 고를 수 있습니다.');
           fireEvent.click(unselected);
           expect(onValuesChange).not.toHaveBeenCalled();
           break;
