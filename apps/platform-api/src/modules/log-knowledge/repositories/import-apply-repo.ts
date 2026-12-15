@@ -407,11 +407,7 @@ export async function findProcessesByKeys(
 
 export const IDENTITY_SOURCE_SYSTEM = 'catalog_import';
 
-export interface IdentityRow {
-  targetKind: string;
-  targetId: string;
-  mappingState: string;
-}
+type IdentityRow = Pick<typeof externalIdentityMaps.$inferSelect, 'targetKind' | 'targetId' | 'mappingState'>;
 
 export async function findIdentity(
   tx: Tx,

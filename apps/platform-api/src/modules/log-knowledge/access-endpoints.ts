@@ -32,11 +32,11 @@ function judge(params: Record<string, unknown>): Judged {
   return { ok: true, kind: targetKind as AccessTargetKind, targetId: targetId.toLowerCase(), page, pageSize };
 }
 
-export function accessEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+export function accessEndpoints(deps: LogKnowledgeDeps) {
   return [
     {
       spec: {
-        id: 'logKnowledge.accessRules',
+        id: 'logKnowledge.accessRules' as const,
         menuId: LOG_KNOWLEDGE_ACCESS_MENU_ID,
         paramKeys: ['targetKind', 'targetId', 'page', 'pageSize'],
         permission: ACCESS_MENU_PERMISSION,
@@ -62,21 +62,25 @@ export function accessEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration
           data: {
             target: { kind: judged.kind, id: target.id, accessMode: target.accessMode, version: String(target.rowVersion) },
             total: page.total,
-            rows: page.rows.map((row) => ({
-              ruleId: row.ruleId,
-              granteeKind: 'actor',
-              granteeId: row.granteeId,
-              effect: row.effect,
-              validUntil: row.validUntil ? row.validUntil.toISOString() : null,
-              state: row.revokedAt !== null ? 'revoked' : ruleIsActive(row, now) ? 'active' : 'expired',
-              createdBy: row.createdBy,
-              createdAt: row.createdAt.toISOString(),
-              revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
-              revokedBy: row.revokedBy,
-            })),
+            rows: page.rows.map((row) => {
+              const state: 'active' | 'expired' | 'revoked' =
+                row.revokedAt !== null ? 'revoked' : ruleIsActive(row, now) ? 'active' : 'expired';
+              return {
+                ruleId: row.ruleId,
+                granteeKind: 'actor' as const,
+                granteeId: row.granteeId,
+                effect: row.effect,
+                validUntil: row.validUntil ? row.validUntil.toISOString() : null,
+                state,
+                createdBy: row.createdBy,
+                createdAt: row.createdAt.toISOString(),
+                revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
+                revokedBy: row.revokedBy,
+              };
+            }),
           },
         };
       },
     },
-  ];
+  ] satisfies MenuEndpointDeclaration[];
 }

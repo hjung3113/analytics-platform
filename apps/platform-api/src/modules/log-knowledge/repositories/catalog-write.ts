@@ -4,6 +4,7 @@
 // action's `currentVersion`), a parent that a new row hangs under is locked `FOR SHARE` so a concurrent
 // deactivation cannot slip between the check and the insert.
 
+import type { CatalogTargetKind } from '@ap/feature-shared/enums';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 
 import {
@@ -18,7 +19,7 @@ import { type Viewer, canSeeModel, canSeeSoftware, lockOwnerAccess } from './acc
 import { toCodeKey } from '../domain/code-key.js';
 import { enqueueCatalogChange } from './search-outbox.js';
 
-export type CatalogKind = 'vendor' | 'process' | 'model' | 'software';
+export type CatalogKind = CatalogTargetKind;
 export type ParentKind = 'vendor' | 'process' | 'model';
 
 export interface CatalogRow {

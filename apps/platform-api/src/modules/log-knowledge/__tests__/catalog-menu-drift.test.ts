@@ -1,5 +1,5 @@
 import { COMMENT_BODY_MAX } from '@ap/contract-schemas/rich-content';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS,
   KNOWLEDGE_ITEM_FILES_PER_ATTACH,
@@ -48,13 +48,18 @@ import {
   processFilterSpecs,
   softwareFilterSpecs,
   vendorFilterSpecs,
+  type ModelRow,
+  type ProcessRow,
+  type SoftwareRow,
+  type VendorRow,
 } from '../../../../../../menus/log-dev/log-knowledge/src/endpoints.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID as SERVER_MODELS_MENU_ID } from '../catalog-menu.js';
 import { CATALOG_MENU_PERMISSION } from '../catalog-actions.js';
 import { ITEM_MENU_PERMISSION } from '../item-actions.js';
 import { SPEC_MENU_PERMISSION } from '../spec-actions.js';
 import { REJECT_REASON_MAX, SPEC_BODY_MAX_BYTES, SPEC_FIELD_TYPES, SPEC_ROWS_MAX } from '../domain/spec-input.js';
-import { logKnowledgeContribution } from '../catalog-endpoints.js';
+import { buildLogKnowledgeContribution } from '../catalog-endpoints.js';
+import type { AccessEffect, AccessMode, AccessTargetKind } from '../domain/access-visibility.js';
 import { APPLY_STATUSES, RESOLUTIONS } from '../domain/import-apply.js';
 import { IMPORT_ROW_FILTER_SPECS, IMPORT_ROW_SORT_IDS } from '../import-endpoints.js';
 import { CATALOG_FILTER_SPECS } from '../domain/catalog-filters.js';
@@ -76,7 +81,56 @@ import { ITEM_SORT_IDS } from '../repositories/item-read.js';
 // The server declares the catalog reads and writes (it may not import the menu package at runtime) and the menu
 // declares the same ids, keys and filter fields for the client and the mock. This test imports the menu's client-safe
 // `src/endpoints.ts` and fails when the two sides differ (#1194 r).
-const server = logKnowledgeContribution({ db: {} as never, checkService: {} as never });
+const server = buildLogKnowledgeContribution({ db: {} as never, checkService: {} as never });
+
+type Read = typeof server.endpoints[number];
+type Reply<Name extends string> =
+  Awaited<ReturnType<Extract<Read, { spec: { id: `logKnowledge.${Name}` } }>['handle']>>;
+type Success<Name extends string> = Extract<Reply<Name>, { outcome: 'ok' }>['data'];
+
+it('registered catalog reads produce the menu pages', () => {
+  expectTypeOf<Success<'vendors'>>().not.toBeAny();
+  expectTypeOf<Success<'vendors'>>().branded.toEqualTypeOf<{ rows: VendorRow[]; total: number }>();
+  expectTypeOf<Success<'processes'>>().not.toBeAny();
+  expectTypeOf<Success<'processes'>>().branded.toEqualTypeOf<{ rows: ProcessRow[]; total: number }>();
+  expectTypeOf<Success<'models'>>().not.toBeNever();
+  expectTypeOf<Success<'models'>>().not.toBeAny();
+  // The shared model reader supplies modelItemCount only for Explore.
+  expectTypeOf<Success<'models'>>().branded.toEqualTypeOf<{
+    rows: (ModelRow & { modelItemCount?: number })[];
+    total: number;
+  }>();
+  expectTypeOf<Success<'models'>['rows'][number]['processes']>().toEqualTypeOf<ModelRow['processes']>();
+  expectTypeOf<Success<'softwareVersions'>>().not.toBeAny();
+  expectTypeOf<Success<'softwareVersions'>>().branded.toEqualTypeOf<{ rows: SoftwareRow[]; total: number }>();
+});
+
+it('the registered access read produces the documented rule page and nullable replies', () => {
+  // This server-only endpoint has no menu DTO.
+  type AccessRuleRow = {
+    ruleId: string;
+    granteeKind: 'actor';
+    granteeId: string;
+    effect: AccessEffect;
+    validUntil: string | null;
+    state: 'active' | 'expired' | 'revoked';
+    createdBy: string;
+    createdAt: string;
+    revokedAt: string | null;
+    revokedBy: string | null;
+  };
+  type Data = NonNullable<Success<'accessRules'>>;
+  expectTypeOf<Data>().not.toBeNever();
+  expectTypeOf<Data>().not.toBeAny();
+  expectTypeOf<Data>().branded.toEqualTypeOf<{
+    target: { kind: AccessTargetKind; id: string; accessMode: AccessMode; version: string };
+    rows: AccessRuleRow[];
+    total: number;
+  }>();
+  expectTypeOf<null>().toExtend<Success<'accessRules'>>();
+  expectTypeOf<Extract<Reply<'accessRules'>, { outcome: 'error' }>['data']>().toEqualTypeOf<null>();
+});
+
 // The item reads (ADR-0109) sit on their own menu ids; the model reads (menu `log-knowledge-models`, #1197 s1) are
 // compared below, then the item reads (menu `log-knowledge-items`, #1197 s2).
 // The import staging declarations (#1195 a) share the catalog menu id and are compared in their own block below.

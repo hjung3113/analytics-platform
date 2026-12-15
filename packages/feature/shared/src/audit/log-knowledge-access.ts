@@ -4,6 +4,7 @@
 // restricted object's id must not reach `console:access` Admins through it, so these events stay in `core.audit_log`.
 
 import { z } from 'zod';
+import { ACCESS_EFFECTS, ACCESS_MODES, ACCESS_TARGET_KINDS } from '../enums/log-knowledge.js';
 
 export const LOG_KNOWLEDGE_ACCESS_AUDIT_EVENT_TYPES = [
   'knowledge.access.mode_changed',
@@ -14,9 +15,9 @@ export const LOG_KNOWLEDGE_ACCESS_AUDIT_EVENT_TYPES = [
 /** Subject id: the target (model, SW version or Item) id for `mode_changed`, the rule id for the rule events. */
 export const LOG_KNOWLEDGE_ACCESS_SUBJECT_TYPES = ['knowledge_access'] as const;
 
-const TARGET_KIND = z.enum(['model', 'software', 'item']);
-const MODE = z.enum(['internal', 'restricted']);
-const EFFECT = z.enum(['allow', 'deny']);
+const TARGET_KIND = z.enum(ACCESS_TARGET_KINDS);
+const MODE = z.enum(ACCESS_MODES);
+const EFFECT = z.enum(ACCESS_EFFECTS);
 
 export const knowledgeAccessModeChangedDetailSchema = z
   .object({ targetKind: TARGET_KIND, targetId: z.string().uuid(), from: MODE, to: MODE })

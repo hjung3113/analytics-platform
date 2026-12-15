@@ -1,3 +1,4 @@
+import { ACCESS_EFFECTS, ACCESS_MODES, ACCESS_TARGET_KINDS, CATALOG_TARGET_KINDS, EXTERNAL_IDENTITY_MAPPING_STATES } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -17,6 +18,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { checkValues } from './check-values.js';
 import { actors, workspaces } from './core.js';
 import { rowReferenceChecks } from './row-reference-checks.js';
 import { vocAttachments } from './voc.js';
@@ -113,7 +115,7 @@ export const equipmentModels = knowledgeSchema.table(
     codeKey: text('code_key').notNull(),
     name: text('name').notNull(),
     // Object access (#1504 S-a, ADR-0124): `internal` = every logged-in workspace member; `restricted` = only actors an active allow rule names.
-    accessMode: text('access_mode').notNull().default('internal'),
+    accessMode: text('access_mode', { enum: ACCESS_MODES }).notNull().default('internal'),
     active: boolean('active').notNull().default(true),
     rowVersion: integer('row_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -147,7 +149,7 @@ export const equipmentModels = knowledgeSchema.table(
       sql`char_length(${t.name}) between 1 and ${sql.raw(String(NAME_MAX))}`,
     ),
     versionCheck: check('equipment_model_row_version_check', sql`${t.rowVersion} >= 1`),
-    accessModeCheck: check('equipment_model_access_mode_check', sql`${t.accessMode} in ('internal','restricted')`),
+    accessModeCheck: check('equipment_model_access_mode_check', sql`${t.accessMode} in ${checkValues(ACCESS_MODES)}`),
   }),
 );
 
@@ -199,7 +201,7 @@ export const softwareVersions = knowledgeSchema.table(
     // max + 1 of the model, so every insert path (create action, import, fixtures) gets the registration order.
     releaseOrder: integer('release_order').notNull().default(0),
     // Object access (#1504 S-a, ADR-0124): `internal` = every logged-in workspace member; `restricted` = only actors an active allow rule names.
-    accessMode: text('access_mode').notNull().default('internal'),
+    accessMode: text('access_mode', { enum: ACCESS_MODES }).notNull().default('internal'),
     active: boolean('active').notNull().default(true),
     rowVersion: integer('row_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -235,7 +237,7 @@ export const softwareVersions = knowledgeSchema.table(
       sql`char_length(${t.name}) between 0 and ${sql.raw(String(NAME_MAX))}`,
     ),
     versionCheck: check('software_version_row_version_check', sql`${t.rowVersion} >= 1`),
-    accessModeCheck: check('software_version_access_mode_check', sql`${t.accessMode} in ('internal','restricted')`),
+    accessModeCheck: check('software_version_access_mode_check', sql`${t.accessMode} in ${checkValues(ACCESS_MODES)}`),
     releaseOrderCheck: check('software_version_release_order_check', sql`${t.releaseOrder} >= 1`),
   }),
 );
@@ -250,10 +252,10 @@ export const externalIdentityMaps = knowledgeSchema.table(
     sourceSystem: text('source_system').notNull(),
     sourceType: text('source_type').notNull(),
     externalKey: text('external_key').notNull(),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: CATALOG_TARGET_KINDS }).notNull(),
     // Target existence is judged by the write service (design v0.6 §5.2 row 6): no FK across four tables.
     targetId: uuid('target_id').notNull(),
-    mappingState: text('mapping_state').notNull().default('proposed'),
+    mappingState: text('mapping_state', { enum: EXTERNAL_IDENTITY_MAPPING_STATES }).notNull().default('proposed'),
     acceptedBy: uuid('accepted_by').references(() => actors.id),
     acceptedAt: timestamp('accepted_at', { withTimezone: true }),
     rowVersion: integer('row_version').notNull().default(1),
@@ -277,11 +279,11 @@ export const externalIdentityMaps = knowledgeSchema.table(
     targetIdx: index('external_identity_map_target_idx').on(t.workspaceId, t.targetKind, t.targetId),
     targetKindCheck: check(
       'external_identity_map_target_kind_check',
-      sql`${t.targetKind} in ('vendor','process','model','software')`,
+      sql`${t.targetKind} in ${checkValues(CATALOG_TARGET_KINDS)}`,
     ),
     stateCheck: check(
       'external_identity_map_mapping_state_check',
-      sql`${t.mappingState} in ('proposed','accepted','rejected')`,
+      sql`${t.mappingState} in ${checkValues(EXTERNAL_IDENTITY_MAPPING_STATES)}`,
     ),
     versionCheck: check('external_identity_map_row_version_check', sql`${t.rowVersion} >= 1`),
   }),
@@ -1465,13 +1467,13 @@ export const objectAccessRules = knowledgeSchema.table(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: ACCESS_TARGET_KINDS }).notNull(),
     targetId: uuid('target_id').notNull(),
     granteeKind: text('grantee_kind').notNull().default('actor'),
     granteeId: uuid('grantee_id')
       .notNull()
       .references(() => actors.id),
-    effect: text('effect').notNull(),
+    effect: text('effect', { enum: ACCESS_EFFECTS }).notNull(),
     validUntil: timestamp('valid_until', { withTimezone: true }),
     createdBy: uuid('created_by')
       .notNull()
@@ -1487,9 +1489,9 @@ export const objectAccessRules = knowledgeSchema.table(
       .on(t.workspaceId, t.granteeId, t.targetKind, t.targetId)
       .where(sql`${t.revokedAt} is null`),
     targetIdx: index('object_access_rule_target_idx').on(t.workspaceId, t.targetKind, t.targetId, t.createdAt),
-    targetKindCheck: check('object_access_rule_target_kind_check', sql`${t.targetKind} in ('model','software','item')`),
+    targetKindCheck: check('object_access_rule_target_kind_check', sql`${t.targetKind} in ${checkValues(ACCESS_TARGET_KINDS)}`),
     granteeKindCheck: check('object_access_rule_grantee_kind_check', sql`${t.granteeKind} = 'actor'`),
-    effectCheck: check('object_access_rule_effect_check', sql`${t.effect} in ('allow','deny')`),
+    effectCheck: check('object_access_rule_effect_check', sql`${t.effect} in ${checkValues(ACCESS_EFFECTS)}`),
     revokedCheck: check('object_access_rule_revoked_check', sql`(${t.revokedAt} is null) = (${t.revokedBy} is null)`),
   }),
 );
