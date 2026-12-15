@@ -9,7 +9,8 @@ export const NEW_ROW_HEIGHT = 360;
 
 export function dockRoot(layout: Layout): FreeNode {
   if (layout.mode === 'fit') return layout.root;
-  if (layout.rows.length === 1) return layout.rows[0]!.node;
+  const [first] = layout.rows;
+  if (layout.rows.length === 1 && first) return first.node;
   return { type: 'branch', dir: 'column', sizes: layout.rows.map(row => row.px ?? NEW_ROW_HEIGHT), children: layout.rows.map(row => row.node) };
 }
 
@@ -40,7 +41,10 @@ export const rowPreferredOf = (declared: ReadonlyMap<string, number>, panels: Pa
   if (!has(row)) return undefined;
   const px = (node: FreeNode): number => {
     if (node.type === 'group') {
-      const asked = node.panels.flatMap(id => (declared.has(id) ? [declared.get(id)! + DOCK_STRIP_HEIGHT] : []));
+      const asked = node.panels.flatMap(id => {
+        const height = declared.get(id);
+        return height === undefined ? [] : [height + DOCK_STRIP_HEIGHT];
+      });
       return Math.max(minAlong(node, 'column', DEFAULT_MIN_PANEL_SIZE, panels, DOCK_STRIP_HEIGHT), ...asked);
     }
     const parts = node.children.map(px);

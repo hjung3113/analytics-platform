@@ -279,19 +279,20 @@ function sizeDockBranch(branch: LiveBranch, drawing: EngineBranch): void {
   // Dockview balances a resized child against siblings starting at the end of the split.
   // Set tracks from first to last, leaving the final track to absorb the remainder.
   drawing.data.slice(0, -1).forEach(({ size }, index) => {
-    if (branch.getChildSize(index) !== size) branch.resizeChild(index, size);
+    if (branch.children[index] && branch.getChildSize(index) !== size) branch.resizeChild(index, size);
   });
   // Laying out a parent can scale its descendants, so correct those after the parent.
   drawing.data.forEach((child, index) => {
-    if (child.type === 'branch') sizeDockBranch(branch.children[index]!, child);
+    const liveChild = branch.children[index];
+    if (child.type === 'branch' && liveChild && typeof liveChild.resizeChild === 'function') sizeDockBranch(liveChild, child);
   });
 }
 
 const sameRects = (a: Record<string, DockRect>, b: Record<string, DockRect>) => {
   const keys = Object.keys(b);
   return keys.length === Object.keys(a).length && keys.every(key => {
-    const x = a[key]; const y = b[key]!;
-    return x !== undefined && x.left === y.left && x.top === y.top && x.width === y.width && x.height === y.height;
+    const x = a[key]; const y = b[key];
+    return x !== undefined && y !== undefined && x.left === y.left && x.top === y.top && x.width === y.width && x.height === y.height;
   });
 };
 
@@ -848,11 +849,12 @@ export default function DockEngine({
     }
     const source = apiRef.current?.getGroup(data.groupId);
     const panels = data.panelId ? [data.panelId] : source?.panels.map(panel => panel.id);
-    const anchor = event.group?.panels.find(panel => !panels?.includes(panel.id))?.id;
+    const group = event.group;
+    const anchor = group?.panels.find(panel => !panels?.includes(panel.id))?.id;
     const position = event.position === 'left' || event.position === 'right' || event.position === 'top' || event.position === 'bottom'
       ? event.position : 'center';
     if (!panels?.length || data.tabGroupId) return;
-    if (event.kind !== 'edge' && !event.group) return;
+    if (event.kind !== 'edge' && !group) return;
     event.preventDefault();
     const commitDrop = (edit: Extract<DockEdit, { kind: 'drop' }>) => {
       // The structural render can replace Dockview's snapshot before its geometry notification arrives.
@@ -861,8 +863,8 @@ export default function DockEngine({
     };
     if (event.kind === 'edge') {
       if (position !== 'center') commitDrop({ kind: 'drop', panels, whole: !data.panelId, target: { root: position } });
-    } else if (anchor) {
-      const tabs = event.group!.panels;
+    } else if (group && anchor) {
+      const tabs = group.panels;
       const oldIndex = tabs.findIndex(panel => panel.id === data.panelId);
       // Dockview's header index already accounts for removal of the source tab.
       const tabIndex = position === 'center'

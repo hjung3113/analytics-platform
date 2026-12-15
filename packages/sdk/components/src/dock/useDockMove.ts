@@ -60,7 +60,10 @@ function surfacesOf(root: HTMLElement): Surface[] {
       frame, active, box: boxOf(frame), header: boxOf(header),
       body: bodies.get(active) ?? null,
       slot: frame.querySelector<HTMLElement>(':scope > .dv-content-container'),
-      tabs: [...header.querySelectorAll<HTMLElement>(TAB)].map(tab => ({ id: tab.dataset.tabPanelId!, box: boxOf(tab) })),
+      tabs: [...header.querySelectorAll<HTMLElement>(TAB)].flatMap(tab => {
+        const id = tab.dataset.tabPanelId;
+        return id === undefined ? [] : [{ id, box: boxOf(tab) }];
+      }),
       locked: frame.classList.contains('dv-locked-groupview'),
     }];
   });
@@ -217,7 +220,8 @@ export function useDockMove(options: Options) {
     // Activation or peek dismissal can replace the pressed node before the gesture starts.
     const tab = owned(root, TAB).find(candidate => candidate.dataset.tabPanelId === id && movableDockTab(candidate, root));
     const grid = owned(root, '.dv-grid-view')[0];
-    if (!tab || !grid) return false;
+    const win = tab?.ownerDocument.defaultView;
+    if (!tab || !grid || !win) return false;
 
     clearSettle.current?.();
     const groups = surfacesOf(root);
@@ -232,16 +236,16 @@ export function useDockMove(options: Options) {
     const down = pointerPoint(event);
     const animated = !prefersReducedMotion() && typeof tab.animate === 'function';
     const viewport = { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
-    const captions = new Map(DOCK_MOVE_POSITIONS.map(side => {
+    const labels = DOCK_MOVE_POSITIONS.map(side => {
       const label = root.ownerDocument.createElement('span');
       label.className = 'text-sm break-keep';
       label.textContent = setup.label(side, id);
-      return [side, label] as const;
-    }));
+      return { side, label };
+    });
     const ruler = decoration(root, 'data-dock-landing');
     ruler.setAttribute('data-dock-caption-ruler', '');
-    ruler.append(...captions.values());
-    const captionSizes = new Map([...captions].map(([side, label]) => [side, boxOf(label)]));
+    ruler.append(...labels.map(({ label }) => label));
+    const captions = new Map(labels.map(({ side, label }) => [side, { label, size: boxOf(label) }]));
     ruler.remove();
 
     let over: Preview | null = null;
@@ -264,19 +268,19 @@ export function useDockMove(options: Options) {
     const absolute = (box: MoveBox): MoveBox => ({ ...box, ...add(box, geometry.bounds) });
     // Taking an active tab out of a group moves the tab. The surviving group follows the tabs that stay in it.
     const groupAnchor = (group: Surface) => group === source && !liftedPanel
-      ? group.tabs.find(tab => tab.id !== id)!.id : group.active;
+      ? group.tabs.find(tab => tab.id !== id)?.id : group.active;
 
-    function resolve(at: Point, fresh: boolean): Preview | null {
-      const target = moveTarget(at, geometry, id!, live.current.judge);
+    const resolve = (at: Point, fresh: boolean): Preview | null => {
+      const target = moveTarget(at, geometry, id, live.current.judge);
       if (!target) return null;
       const key = JSON.stringify(target.edit);
       if (!fresh && cache?.key === key) return cache.preview;
       const places = live.current.project?.(target.edit);
-      const group = places?.find(({ group }) => group.panels.includes(id!));
+      const group = places?.find(({ group }) => group.panels.includes(id));
       const preview = places && group ? { ...target, key, places, landing: absolute(group.box) } : null;
       cache = { key, preview };
       return preview;
-    }
+    };
 
     function clear() {
       if (frame !== undefined) cancelAnimationFrame(frame);
@@ -298,7 +302,8 @@ export function useDockMove(options: Options) {
     function previewNeighbors(next: Preview | null) {
       for (const group of groups) {
         if (group === source && liftedPanel) continue;
-        const projected = next?.places.find(place => place.group.panels.includes(groupAnchor(group)));
+        const anchor = groupAnchor(group);
+        const projected = anchor === undefined ? undefined : next?.places.find(place => place.group.panels.includes(anchor));
         const box = projected ? absolute(projected.box) : group.box;
         const rest = { ...REST, box: group.box };
         const pose = { box, offset: offsetFrom(box, group.box), crop: cropTo(group.box, box) };
@@ -328,9 +333,9 @@ export function useDockMove(options: Options) {
       }
     }
 
-    function paint() {
+    const paint = () => {
       frame = undefined;
-      if (!root) return;
+      const caption = over && captions.get(over.position);
       if (displayed !== over) {
         displayed = over;
         area?.remove();
@@ -338,7 +343,7 @@ export function useDockMove(options: Options) {
         if (over) {
           area = decoration(root, 'data-dock-landing');
           position(area, over.landing, origin);
-          area.append(captions.get(over.position)!);
+          if (caption) area.append(caption.label);
         }
         if (animated) previewNeighbors(over);
       }
@@ -350,45 +355,52 @@ export function useDockMove(options: Options) {
       }
       const offset = offsetFrom(cursor, down);
       const crop = liftedPanel && over ? cropTo(pickupBox, over.landing) : FULL;
-      if (over) {
+      if (over && caption) {
         const pickup = withCrop({ ...pickupBox, ...add(pickupBox, offset) }, crop);
-        const size = captionSizes.get(over.position)!;
-        const caption = landingCaption(over.landing, pickup, viewport, size);
+        const { label, size } = caption;
+        const point = landingCaption(over.landing, pickup, viewport, size);
         const center = { x: over.landing.x + (over.landing.width - size.width) / 2,
           y: over.landing.y + (over.landing.height - size.height) / 2 };
-        const style = captions.get(over.position)!.style;
-        const transform = translate(offsetFrom(caption, center));
+        const style = label.style;
+        const transform = translate(offsetFrom(point, center));
         if (style.transform !== transform) style.transform = transform;
       }
       if (!liftedPanel && !ghost) {
-        ghost = decoration(root, 'data-dock-lifted-tab', setup.title(id!));
+        ghost = decoration(root, 'data-dock-lifted-tab', setup.title(id));
         ghost.className = 'text-sm break-keep';
         position(ghost, pickupBox, origin);
       }
-      const surfaces = ghost ? [ghost] : [source!.frame, source!.body];
+      const { slot } = source;
+      const surfaces = ghost ? [ghost] : [source.frame, source.body];
       if (!pickupStyle.length || pickupClip.right !== crop.right || pickupClip.bottom !== crop.bottom) {
         pickupStyle.forEach(animation => animation.cancel());
         pickupStyle = surfaces.flatMap(element => element
           ? [holdStyle(element, { opacity: LIFT_OPACITY, zIndex: LIFT_LAYER, clipPath: clipPath(crop) })] : []);
         pickupClip = crop;
       }
-      for (const [index, element] of [...surfaces, source!.slot].entries()) {
-        if (!element || (ghost && element === source!.slot)) continue;
-        const movement = element === source!.slot ? offsetFrom(STILL, offset) : offset;
+      for (const [index, element] of [...surfaces, slot].entries()) {
+        if (!element || (ghost && element === slot)) continue;
+        const movement = element === slot ? offsetFrom(STILL, offset) : offset;
         const key = { transform: translate(movement) };
         const existing = flight[index];
-        if (existing) (existing.effect as KeyframeEffect).setKeyframes([key, key]);
-        else flight[index] = holdStyle(element, key);
+        const effect = existing?.effect;
+        if (effect && 'setKeyframes' in effect && typeof effect.setKeyframes === 'function') effect.setKeyframes([key, key]);
+        else {
+          existing?.cancel();
+          flight[index] = holdStyle(element, key);
+        }
       }
-    }
+    };
 
     function visualBoxes(pickup: Crop): Map<string, Visual> {
-      return new Map(groups.map(group => {
+      return new Map<string, Visual>(groups.flatMap(group => {
+        const anchor = groupAnchor(group);
+        if (anchor === undefined) return [];
         const neighbor = neighbors.get(group);
         const { crop } = neighbor ? visualPose(neighbor) : REST;
         const clip = group === source && liftedPanel ? pickup : crop;
-        return [groupAnchor(group), { frame: withCrop(boxOf(group.frame), clip),
-          body: group.body ? withCrop(boxOf(group.body), clip) : undefined }];
+        return [[anchor, { frame: withCrop(boxOf(group.frame), clip),
+          body: group.body ? withCrop(boxOf(group.body), clip) : undefined }]];
       }));
     }
 
@@ -445,13 +457,14 @@ export function useDockMove(options: Options) {
       animations = after.flatMap(({ group, before }) => {
         const lifted = liftedPanel && group.active === id;
         const frame = { offset: offsetFrom(before.frame, group.box), crop: cropTo(group.box, before.frame) };
-        return poseFrames(group, [frame], lifted).map(({ element, frames }) => {
-          let held = frames[0]!;
+        return poseFrames(group, [frame], lifted).flatMap(({ element, frames: [first] }) => {
+          if (!first) return [];
+          let held = first;
           if (element === group.body && before.body) {
             const box = boxOf(element);
             held = { ...held, ...keyframe({ offset: offsetFrom(before.body, box), crop: cropTo(box, before.body) }) };
           }
-          return holdStyle(element, held);
+          return [holdStyle(element, held)];
         });
       });
       if (pickup) position(pickup.ghost, pickup.box, origin);
@@ -464,7 +477,6 @@ export function useDockMove(options: Options) {
       sourceAttributes: ['class'],
       previewMode: 'imperative',
       geometry() {
-        const win = root.ownerDocument.defaultView!;
         const changed = () => cancel();
         const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
           const size = boxOf(root);

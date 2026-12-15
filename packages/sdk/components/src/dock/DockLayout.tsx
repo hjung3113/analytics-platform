@@ -201,7 +201,14 @@ type WorkspaceDockProps = DockContentProps & { layout: Layout };
 function drawingFor(layout: Layout, rows?: DockRows): Layout {
   if (layout.mode === 'fit') return layout;
   if (!rows) return { mode: 'fit', root: dockRoot(layout) };
-  return { mode: 'stack', rows: layout.rows.map(({ node }, index) => ({ node, px: rows.heights[index]! })) };
+  const measured: typeof layout.rows = [];
+  for (const [index, row] of layout.rows.entries()) {
+    const px = rows.heights[index];
+    // Workspace supplies a complete set. Keep the original sizing if a row has no display measurement.
+    if (px === undefined) return layout;
+    measured.push({ node: row.node, px });
+  }
+  return { mode: 'stack', rows: measured };
 }
 
 /** Internal workspace capabilities: rows, reveal, floating and a narrow projection measured once outside the edge strips. */
@@ -253,7 +260,9 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     let displayed = projection;
     if (!previewTabs) return displayed;
     for (const group of dockGroups(dockRoot(projection))) {
-      const selected = previewSelection.get(group.panels[0]!);
+      const first = group.panels[0];
+      if (first === undefined) continue;
+      const selected = previewSelection.get(first);
       if (selected && group.active !== selected && group.panels.includes(selected)) displayed = activateGroup(displayed, selected);
     }
     return displayed;
@@ -297,8 +306,10 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (!id || (key !== undefined && !NAVIGATION_KEYS.has(key))) return false;
       const group = groupOf(display, id);
       if (!group) return false;
-      const choice = group.panels[previewTabIndex(key, group.panels.indexOf(id), group.panels.length)]!;
-      if (choice !== group.active) setPreviewSelection(previous => new Map(previous).set(group.panels[0]!, choice));
+      const first = group.panels[0];
+      const choice = group.panels[previewTabIndex(key, group.panels.indexOf(id), group.panels.length)];
+      if (first === undefined || choice === undefined) return false;
+      if (choice !== group.active) setPreviewSelection(previous => new Map(previous).set(first, choice));
       focusTab(choice);
       return true;
     });
@@ -359,8 +370,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     const tab = tabOf(target, root);
     if (tab) {
       const at = stops.findIndex(stop => stop.group === tab.closest('.dv-groupview'));
-      if (at < 0) return false;
-      const stop = stops[at]!;
+      const stop = stops[at];
+      if (!stop) return false;
       if (!backward) {
         const inSlot = slotItems(stop)[0];
         if (inSlot) { focusRevealing(inSlot, root, rowMode); return true; }
@@ -369,14 +380,16 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         return true;
       }
       if (at === 0) return leave(root, true, rowMode);
-      enter(stops[at - 1]!, true);
+      const previous = stops[at - 1];
+      if (!previous) return false;
+      enter(previous, true);
       return true;
     }
     const slot = target.closest<HTMLElement>(SLOT);
     if (slot && slot.closest('[data-dock-layout]') === root) {
       const at = stops.findIndex(stop => stop.slots.includes(slot));
-      if (at < 0) return false;
-      const stop = stops[at]!;
+      const stop = stops[at];
+      if (!stop) return false;
       const items = slotItems(stop);
       if (backward) {
         if (!startsAt(items, target)) return false;
@@ -391,8 +404,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     const panel = target.closest<HTMLElement>('[data-dock-panel]');
     if (!panel || panel.closest('[data-dock-layout]') !== root) return false;
     const at = stops.findIndex(stop => stop.panel === panel);
-    if (at < 0) return false;
-    const stop = stops[at]!;
+    const stop = stops[at];
+    if (!stop) return false;
     const items = tabbablesIn(panel);
     const fallback = focusTargetOf(panel);
     if (backward) {
