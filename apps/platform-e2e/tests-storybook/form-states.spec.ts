@@ -607,6 +607,18 @@ test('form states show focus, validation, long values and pending controls', asy
     const personTrigger = personSample.getByRole('combobox', { name: '점검 담당자', exact: true });
     const personSearch = page.getByRole('textbox', { name: '점검 담당자', exact: true });
     const clearInitialPerson = personSample.getByRole('button', { name: `${INITIAL_PERSON_LABEL} 선택 해제`, exact: true });
+    const results = page.getByRole('listbox', { name: '검색 결과', exact: true });
+    const options = results.getByRole('option');
+    const initialOption = results.getByRole('option', { name: INITIAL_PERSON_LABEL, exact: true });
+    const otherOption = results.getByRole('option', { name: OTHER_PERSON_LABEL, exact: true });
+    const searchNamesakes = async () => {
+      await personSearch.fill(PERSON_NAME);
+      await expect(personSearch).toHaveValue(PERSON_NAME);
+      await expect(initialOption).toBeVisible();
+      await expect(otherOption).toBeVisible();
+      await expect(options).toHaveCount(2);
+    };
+
     await test.step('searches and selects the distinct namesake', async () => {
       await clearInitialPerson.click();
       await expect(personTrigger).toBeFocused();
@@ -616,12 +628,7 @@ test('form states show focus, validation, long values and pending controls', asy
 
       await personTrigger.click();
       await expect(personSearch).toBeFocused();
-      await personSearch.fill(PERSON_NAME);
-      const results = page.getByRole('listbox', { name: '검색 결과', exact: true });
-      const otherOption = results.getByRole('option', { name: OTHER_PERSON_LABEL, exact: true });
-      await expect(results.getByRole('option', { name: INITIAL_PERSON_LABEL, exact: true })).toBeVisible();
-      await expect(otherOption).toBeVisible();
-      await expect(results.getByRole('option')).toHaveCount(2);
+      await searchNamesakes();
       await attachCapture('person-namesake-options', results);
 
       await otherOption.click();
@@ -634,8 +641,9 @@ test('form states show focus, validation, long values and pending controls', asy
 
     await test.step('reopens the person picker from its fixture', async () => {
       await personTrigger.click();
-      await personSearch.fill(PERSON_NAME);
-      await expect(personSearch).toHaveValue(PERSON_NAME);
+      await searchNamesakes();
+      await expect(initialOption).toHaveAttribute('aria-selected', 'false');
+      await expect(otherOption).toHaveAttribute('aria-selected', 'true');
       await show('person-picker-disabled');
       await expect(personSample).toHaveCount(0);
       await expect(personSearch).toHaveCount(0);
@@ -644,15 +652,19 @@ test('form states show focus, validation, long values and pending controls', asy
       await expect(personTrigger).toHaveText(INITIAL_PERSON_LABEL);
       await personTrigger.click();
       await expect(personSearch).toHaveValue('');
+      await expect(options).toHaveCount(0);
       await personSearch.press('Escape');
 
       await clearInitialPerson.click();
       await expect(personTrigger).toHaveText('사람 선택');
+      await personTrigger.click();
+      await searchNamesakes();
       await show(LONG_PERSON_STATE);
       await expect(personTrigger).toHaveText(INITIAL_PERSON_LABEL);
       await expect(personTrigger).toHaveAccessibleDescription(INITIAL_PERSON_LABEL);
       await personTrigger.click();
       await expect(personSearch).toHaveValue('');
+      await expect(options).toHaveCount(0);
       await personSearch.press('Escape');
     });
 
