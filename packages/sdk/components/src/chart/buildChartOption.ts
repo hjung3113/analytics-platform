@@ -75,15 +75,14 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
   const continuity = spec.markContinuity;
   const lines = referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 });
   const automaticMax = yReferences.length ? (extent: { max: number }) => Math.max(extent.max, ...yReferences) : undefined;
-  const statusPeaks: number[] = [];
+  const statusPeaks: { bin: HistogramBin; status: ChartStatus }[] = [];
   for (const [i, bin] of bins.entries()) {
     const status = itemAt(rows, i).status;
     if (!status) continue;
     const previous = rows[i - 1]?.status;
     if (previous && itemAt(bins, i - 1).end === bin.start && statusKey(previous) === statusKey(status)) {
-      const peak = statusPeaks.at(-1)!;
-      if (bin.count > itemAt(bins, peak).count) statusPeaks[statusPeaks.length - 1] = i;
-    } else statusPeaks.push(i);
+      if (bin.count > lastAt(statusPeaks).bin.count) statusPeaks[statusPeaks.length - 1] = { bin, status };
+    } else statusPeaks.push({ bin, status });
   }
   return {
     ...(continuity ? { dataZoom: [] } : {}),
@@ -112,15 +111,17 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
             ...(continuity ? { transition: ['shape'] } : {}),
             style: { fill: api.visual('color'), ...(selected ? { stroke: token('chart-selection-outline'), lineWidth: selectionRing(selected) } : {}) } };
         },
-        data: bins.map((bin, i) => ({ ...(continuity ? { id: itemAt(rows, i).key } : {}), value: [bin.start, bin.end, bin.count], itemStyle: { color: itemAt(rows, i).status ? statusColor(itemAt(rows, i).status!) : token('chart-series-1') } })),
+        data: bins.map((bin, i) => {
+          const { key, status } = itemAt(rows, i);
+          return { ...(continuity ? { id: key } : {}), value: [bin.start, bin.end, bin.count], itemStyle: { color: status ? statusColor(status) : token('chart-series-1') } };
+        }),
         ...(!continuity || lines.data?.length ? { markLine: lines } : {}),
         ...(bands.length ? { markArea: { silent: true, data: bands } } : {}),
       },
       ...(!continuity || statusPeaks.length ? [{ type: 'scatter', ...(continuity ? { id: 'histogram-status' } : {}), silent: true, tooltip: { show: false }, symbolSize: 0, z: 3,
-        data: statusPeaks.map(i => {
-          const bin = itemAt(bins, i);
-          return { value: [bin.start + (bin.end - bin.start) / 2, bin.count], label: { ...statusMarker(itemAt(rows, i).status!), position: 'top' } };
-        }) }] : []),
+        data: statusPeaks.map(({ bin, status }) => ({
+          value: [bin.start + (bin.end - bin.start) / 2, bin.count], label: { ...statusMarker(status), position: 'top' },
+        })) }] : []),
     ],
   };
 }
@@ -487,7 +488,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const remainderFill = other ? token(REMAINDER_COLOR) : undefined;
   const active = horizontal && i.activeCategory !== other?.key ? i.activeCategory ?? null : null;
   const autoRowGutter = horizontal && i.rowPitch !== undefined && i.rowLabelWidth === 'auto';
-  const measuredAxisFont = groups || autoRowGutter ? rowAxisFont(i.rowAxisFontSize) : undefined;
+  const groupStyle = groups ? { label: axisLabel, font: rowAxisFont(i.rowAxisFontSize), active } : undefined;
+  const measuredAxisFont = groupStyle?.font ?? (autoRowGutter ? rowAxisFont(i.rowAxisFontSize) : undefined);
   const highlightRowLabel = (key: string, label: string) => key === active ? `{active|${label}}` : label;
   // ECharts passes the category key to the formatter. Keep the rendered text in the option as well so drawing equality sees renames.
   const categoryLabels = horizontal && (groups || other)
@@ -571,8 +573,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const fullLabelWidth = rowLabelFont ? Math.ceil(rowLabelData.reduce((max, { text }) => Math.max(max, measureChartText(text, rowLabelFont)), 0)) : 0;
   // The row identity columns on the left and the minimum plot come first; the bar-end text takes what is left (#3771).
   // The tooltip and export retain text that the canvas ellipsizes.
-  const leftNeed = !rowLabelFont ? 0 : groups
-    ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight: Math.min(baseGridRight, Math.max(0, i.chartWidth)) }, { label: axisLabel, font: measuredAxisFont!, active }).gutter
+  const leftNeed = !rowLabelFont ? 0 : groups && groupStyle
+    ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight: Math.min(baseGridRight, Math.max(0, i.chartWidth)) }, groupStyle).gutter
     : categoryRoom;
   const labelWidthBudget = Math.max(0, i.chartWidth - baseGridRight - leftNeed - MIN_PLOT_WIDTH - anchorRoom);
   const labelWidthOnCanvas = Math.min(fullLabelWidth, labelWidthBudget);
@@ -586,7 +588,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const pitchGutter = fitsPitchGutters
     ? Math.min(rowGutter, Math.max(Math.min(pitchRoom, MIN_LABEL_TEXT), pitchRoom - MIN_PLOT_WIDTH)) : rowGutter;
   // The label columns fit what is left of the chart (#3470); a chart wide enough for both keeps them whole.
-  const groupLayout = groups ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight }, { label: axisLabel, font: measuredAxisFont!, active }) : undefined;
+  const groupLayout = groups && groupStyle ? rowGroupLayout(groups, categories, { chartWidth: i.chartWidth, gridRight }, groupStyle) : undefined;
   const xValue = (x: string) => (xType === 'time' ? toMs(x) : x);
   // Pixels per axis unit from the plot width and the zoom window, so a label can be cut to its own area (#399 AC-2).
   const plotWidth = Math.max(0, i.chartWidth - (groupLayout ? groupLayout.gutter + 20 : PLOT_MARGIN) - (i.rightAxis ? RIGHT_AXIS_ROOM : 0));
@@ -653,11 +655,12 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     ? (category: string) => {
       const total = totalTexts?.get(category);
       const rowLabel = barEndLabelSeries && i.rowLabels?.byCategory.has(category);
+      const marker = categoryMarks?.byCategory.get(category);
       return {
         ...(total ? { total: { at: lanes ? lanes.span : stackEnd(i.displayed, category), text: textOf(category, total),
           partial: total.partial, marker: total.partial ? PARTIAL_MARKER : ROW_LABEL_ANCHOR_SIZE, gap: TOTAL_GAP + (total.partial ? 2 * PARTIAL_MARKER : ROW_LABEL_ANCHOR_SIZE) } } : {}),
         ...(rowLabel ? { rowLabel: { at: lanes ? lanes.span : stackEnd(i.displayed, category), width: labelWidthOnCanvas + anchorRoom } } : {}),
-        ...(categoryMarks?.byCategory.has(category) ? { marker: { at: categoryMarks.byCategory.get(category)!, width: CATEGORY_MARK_SIZE } } : {}),
+        ...(marker === undefined ? {} : { marker: { at: marker, width: CATEGORY_MARK_SIZE } }),
       };
     } : undefined;
   const categoryMarkSeries = categoryMarks?.byCategory.size ? {
@@ -673,8 +676,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const line = i.tooltipRowLabel(category);
       return line === undefined ? undefined : escapeHtml(line);
     }
-    const text = i.rowLabels?.byCategory.get(category);
-    return text === undefined ? undefined : escapeHtml(`${i.rowLabels!.name}: ${text}`);
+    const { rowLabels } = i;
+    if (!rowLabels) return undefined;
+    const text = rowLabels.byCategory.get(category);
+    return text === undefined ? undefined : escapeHtml(`${rowLabels.name}: ${text}`);
   }
   function itemTooltip(p: TooltipPoint) {
     const series = i.displayed.find(series => series.id === p.seriesId);
@@ -725,10 +730,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       if (!s || !point) return [];
       const [x, y] = point;
       category ??= x;
-      let value: string;
-      if (y === null && isAbsent(s, x)) value = notApplicableText;
-      else if (y === null && emptyLabels?.has(x)) value = emptyLabels.get(x)!;
-      else value = seriesTooltipValue(s, y);
+      const value = y === null && isAbsent(s, x) ? notApplicableText
+        : (y === null ? emptyLabels?.get(x) : undefined) ?? seriesTooltipValue(s, y);
       const status = statuses.get(chartPointKey({ seriesId: s.id, x }));
       const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, i.valueFormat)}` : '';
       // The min/max outlines carry no text, so the tooltip names them (#3325).
@@ -964,8 +967,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       ...(barEndLabelSeries ? [barEndLabelSeries] : []),
       ...(categoryMarkSeries ? [categoryMarkSeries] : []),
       ...(plotEmptyLabels?.size ? [emptyCategorySeries(categories, plotEmptyLabels, theme.axisLabel.color)] : []),
-      ...(groupLayout ? [rowGroupSeries(groups!.header, groupLayout, theme.axisLabel.color, theme.separator, takenSeriesIds)] : []),
-      ...(groupLayout?.rowCut ? [rowLabelSeries(groups!, groupLayout, categories, theme.axisLabel.color, takenSeriesIds, axisLabel)] : []),
+      ...(groups && groupLayout ? [rowGroupSeries(groups.header, groupLayout, theme.axisLabel.color, theme.separator, takenSeriesIds)] : []),
+      ...(groups && groupLayout?.rowCut ? [rowLabelSeries(groups, groupLayout, categories, theme.axisLabel.color, takenSeriesIds, axisLabel)] : []),
       {
         id: helperSeriesId('__overlay', takenSeriesIds), type: 'line', data: [], silent: true, symbol: 'none',
         markArea: { silent: true, data: [...areas, ...(references.markArea?.data ?? [])] },

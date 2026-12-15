@@ -8,6 +8,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { itemAt } from '../itemAt';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
@@ -31,11 +32,11 @@ echarts.registerProcessor(echarts.PRIORITY.PROCESSOR.FILTER - 1, {
     pendingZoom.delete(dom);
 
     const models = zoomModels(model as unknown as ChartModel);
-    const topology = readZoomTopology(models);
+    const topology = models.map(readZoomTopology);
     if (!sameDrawing(topology, pending.zooms.map(zoom => zoom.topology))) return;
 
     models.forEach((zoom, index) => {
-      const { raw, mode } = pending.zooms[index]!;
+      const { raw, mode } = itemAt(pending.zooms, index);
       const writeRange = (range: ZoomRange) => zoom.setRawRange(range);
       writeRange(raw);
       const [startMode, endMode] = zoom.getRangePropMode();
@@ -410,20 +411,18 @@ function zoomModels(model: ChartModel | null | undefined): LiveDataZoom[] {
   return zooms;
 }
 
-function readZoomTopology(models: LiveDataZoom[]): ZoomTopology[] {
-  return models.map(zoom => {
-    const axes: ZoomTopology['axes'] = [];
-    zoom.eachTargetAxis((dimension, index) => axes.push([dimension, index]));
-    return { id: zoom.id, axes };
-  });
+function readZoomTopology(zoom: LiveDataZoom): ZoomTopology {
+  const axes: ZoomTopology['axes'] = [];
+  zoom.eachTargetAxis((dimension, index) => axes.push([dimension, index]));
+  return { id: zoom.id, axes };
 }
 
 function readLiveZooms(instance: ECharts): ZoomState[] {
   const models = zoomModels((instance as unknown as ModelAccess).getModel?.());
-  const topology = readZoomTopology(models);
-  return models.map((zoom, index) => {
+  return models.map(zoom => {
+    const topology = readZoomTopology(zoom);
     const { start, end, startValue, endValue } = zoom.settledOption;
-    return { topology: topology[index]!, raw: { start, end, startValue, endValue }, mode: zoom.getRangePropMode() };
+    return { topology, raw: { start, end, startValue, endValue }, mode: zoom.getRangePropMode() };
   });
 }
 

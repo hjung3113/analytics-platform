@@ -87,7 +87,8 @@ export function chartData(spec: ChartSpec, lang: Lang, unit = ''): { cells: Heat
   if (spec.total !== undefined && (!Number.isFinite(spec.total) || spec.total < sum)) chartDiagnostic('total is below sum or non-finite; using sum');
   const total = spec.total !== undefined && Number.isFinite(spec.total) ? Math.max(sum, spec.total) : sum;
   const options = readCategoryTopN(spec.categoryTopN, spec.reaggregation);
-  const max = Math.max(2, Math.min(5, Number.isFinite(spec.maxSlices) ? Math.floor(spec.maxSlices!) : 5));
+  const { maxSlices } = spec;
+  const max = Math.max(2, Math.min(5, maxSlices !== undefined && Number.isFinite(maxSlices) ? Math.floor(maxSlices) : 5));
   // Legacy donut sorts only when grouping is needed.
   const { kept, remainder } = options ? rankCategories(slices, options, slice => slice.value)
     : slices.length > max ? splitCategories([...slices].sort((a, b) => b.value - a.value), max - 1, { other: true })

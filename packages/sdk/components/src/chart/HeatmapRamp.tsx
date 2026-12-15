@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@ap/ui';
+import { itemAt, lastAt } from '../itemAt';
 import { token } from './EChart';
 import { useChartFontGeneration } from './chartTextMeasure';
 import type { HeatmapRampScale } from './heatmapScale';
@@ -34,12 +35,12 @@ function placeThreshold(cut: number, width: number, bandWidth: number, occupied:
 
 function deduplicateCutTicks(ticks: readonly RampTick[]): RampTick[] {
   if (ticks.length <= 2) return [...ticks];
-  const first = ticks[0]!;
-  const last = ticks[ticks.length - 1]!;
+  const first = itemAt(ticks, 0);
+  const last = lastAt(ticks);
   const seen = new Set([first.text, last.text]);
   const kept: RampTick[] = [first];
   for (let index = 1; index < ticks.length - 1; index++) {
-    const tick = ticks[index]!;
+    const tick = itemAt(ticks, index);
     if (seen.has(tick.text)) continue;
     seen.add(tick.text);
     kept.push(tick);
