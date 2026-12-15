@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { addressStateId, menuPermissions, parseQuery, type AddressMode } from '@ap/contracts';
+import { addressStateId, menuPermissions, parseQuery, type AddressMode, type AddressStateOpenResult, type SavedViewStore, type ScopeCheck } from '@ap/contracts';
 import { ReturnLink } from '@ap/components';
 import { setFeatureApi } from '@ap/feature-bridge';
 import { createBasePathLocation, I18nProvider, PlatformLink, PlatformProvider, usePlatform } from '@ap/kernel';
@@ -24,7 +25,14 @@ const periodAndRoom = `&from=${from}&to=${to}&roomNames=PHOTO`;
 const replaces = '설비 선택이 바뀝니다.';
 const clears = '설비 선택이 해제됩니다.';
 
-async function pinnedViewStore(assembly: Assembly, equipment: string | undefined) {
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+async function pinnedViewStore(assembly: Assembly, { selection, scopeId = 'MEM' }: { selection?: string[]; scopeId?: string | null }) {
   const entries = new Map<string, string>();
   const storage = {
     getItem: (key: string) => entries.get(key) ?? null,
@@ -33,27 +41,30 @@ async function pinnedViewStore(assembly: Assembly, equipment: string | undefined
     key: (index: number) => [...entries.keys()][index] ?? null,
     get length() { return entries.size; },
   };
-  const { user } = assembly.adapter.session();
   const store = createLocalSavedViewStore({
     getStorage: () => storage, locks: { request: async (_name, write) => write() },
-    getActor: () => ({ userId: user.id, permissions: user.permissions, admin: false, rooms: ['PHOTO'] }),
+    getActor: () => {
+      const { user } = assembly.adapter.session();
+      return { userId: user.id, permissions: user.permissions, admin: false, rooms: ['PHOTO'] };
+    },
     menuPermissionsOf: id => registry.has(id) ? menuPermissions(registry.menuById(id)) : undefined,
   });
   expect(await store.save({
-    schemaVersion: 1, kind: 'menu-view', name: '설비 뷰', menuId: 'cycle-time', myMenu: true, savedScopeId: 'MEM',
+    schemaVersion: 1, kind: 'menu-view', name: '설비 뷰', menuId: 'cycle-time', myMenu: true,
+    ...(scopeId === null ? {} : { savedScopeId: scopeId }),
     menuSchemaVersion: 2, page: {}, chartOptions: {}, layout: null, panels: null,
-    context: { from, to, roomNames: ['PHOTO'], ...(equipment ? { selection: [equipment] } : {}) },
+    context: { from, to, roomNames: ['PHOTO'], ...(selection === undefined ? {} : { selection }) },
   })).toMatchObject({ ok: true });
   return store;
 }
 
 async function mount(href: string, { shell = false, children, mode = 'v1', prepare, pinned }: {
-  shell?: boolean; children?: React.ReactNode; mode?: AddressMode; prepare?: (assembly: Assembly) => Promise<void>; pinned?: { equipment?: string };
+  shell?: boolean; children?: React.ReactNode; mode?: AddressMode; prepare?: (assembly: Assembly, store?: SavedViewStore) => Promise<void> | void; pinned?: { selection?: string[]; scopeId?: string | null };
 } = {}) {
   if (shell) setRole('admin');
   const assembly = await createAssembly({ registry }) as Assembly;
-  await prepare?.(assembly);
-  const savedViews = pinned && await pinnedViewStore(assembly, pinned.equipment);
+  const savedViews = pinned && await pinnedViewStore(assembly, pinned);
+  await prepare?.(assembly, savedViews);
   window.history.replaceState(null, '', base + href);
   if (shell && assembly.spaceSystems) {
     const search = assembly.spaceSystems;
@@ -67,6 +78,7 @@ async function mount(href: string, { shell = false, children, mode = 'v1', prepa
       {shell ? <AppShell>{content}</AppShell> : content}
     </PlatformProvider>
   </I18nProvider>);
+  return savedViews;
 }
 
 afterEach(() => {
@@ -144,33 +156,153 @@ describe('§22 equipment selection changes', () => {
     }
   });
 
+  const viewName = '설비 뷰 · 사이클타임 상세';
+  const mayReplace = '저장된 뷰를 열면 설비 선택이 바뀔 수 있습니다.';
+  const mayClear = '저장된 뷰를 열면 설비 선택이 해제될 수 있습니다.';
+  const validScope: ScopeCheck = { status: 'valid', grantedRooms: ['PHOTO'] };
+
+  function MyMenusFixture() {
+    const { scope } = usePlatform();
+    return <><AppSidebar onToggle={() => {}} /><GlobalContextBar /><RouteOutlet />
+      <output aria-label="Scope validation">{scope.status}</output></>;
+  }
+
   it.each([
-    { equipment: 'PHOTO0103', notice: '저장된 뷰를 열면 설비 선택이 바뀔 수 있습니다.' },
-    { equipment: undefined, notice: '저장된 뷰를 열면 설비 선택이 해제될 수 있습니다.' },
-    { equipment: 'PHOTO0105', notice: undefined },
-  ])('describes ordinary sidebar view activation for $equipment and keeps the native href', async ({ equipment, notice }) => {
-    await mount(master + scope + applied + periodAndRoom, {
-      pinned: { equipment }, children: <><AppSidebar onToggle={() => {}} /><GlobalContextBar /><RouteOutlet /></>,
+    { kind: 'replacement', source: applied, selection: ['PHOTO0103'], notice: mayReplace, restored: ['PHOTO0103'] },
+    { kind: 'absent saved selection', source: applied, notice: mayClear, restored: null },
+    { kind: 'out-of-Scope saved selection', source: applied, selection: ['PHOTO0103'], savedScope: 'FDRY', notice: mayClear, restored: null },
+    { kind: 'explicit empty saved selection', source: applied, selection: [], notice: mayClear, restored: [] },
+    { kind: 'reordered matching set', source: '&selectedEquipmentIds=PHOTO0103' + applied, selection: ['PHOTO0105', 'PHOTO0103'], restored: ['PHOTO0103', 'PHOTO0105'] },
+    { kind: 'known absent source selection', source: '', selection: ['PHOTO0103'], notice: mayReplace, restored: ['PHOTO0103'] },
+    { kind: 'matching explicit empty selections', source: '&equipmentSelection=none', selection: [], restored: [] },
+  ])('forecasts $kind before an ordinary My Menus pick during Scope validation', async ({ kind, source, selection, savedScope, notice, restored }) => {
+    const validation = deferred<ScopeCheck>();
+    const store = await mount(master + scope + source + periodAndRoom, {
+      pinned: { selection, scopeId: savedScope }, children: <MyMenusFixture />,
+      prepare: ({ adapter }) => { vi.spyOn(adapter, 'validateScope').mockReturnValue(validation.promise); },
     });
-    const link = await screen.findByRole('link', { name: '설비 뷰 · 사이클타임 상세' });
-    expect(address(link).pathname).toBe(base + '/mars/cycle-time');
-    expect(parseQuery(address(link).search).global.selection).toEqual(['PHOTO0105']);
-    const nativeDefault = vi.fn((event: MouseEvent) => {
-      const prevented = event.defaultPrevented;
-      event.preventDefault(); // jsdom cannot follow native navigation.
-      return prevented;
-    });
-    document.addEventListener('click', nativeDefault, { once: true });
-    fireEvent.click(link, { ctrlKey: true });
-    expect(nativeDefault).toHaveReturnedWith(false);
-    expect(window.location.pathname).toBe(base + master);
-    if (notice) await waitFor(() => expectNotice(link, notice));
+    const link = await screen.findByRole('link', { name: viewName });
+    const href = base + '/mars/cycle-time' + scope + periodAndRoom.replaceAll(':', '%3A') + source;
+    expect(link).toHaveAttribute('href', href);
+    expect(screen.getByLabelText('Scope validation')).toHaveTextContent('validating');
+    if (notice) expectNotice(link, notice);
     else expect(link).not.toHaveAccessibleDescription();
-    fireEvent.click(link);
+
+    const get = vi.spyOn(store!, 'get');
+    if (kind === 'replacement') {
+      const nativeDefault = vi.fn((event: MouseEvent) => {
+        const prevented = event.defaultPrevented;
+        event.preventDefault(); // jsdom cannot follow native navigation.
+        return prevented;
+      });
+      for (const [event, init] of [
+        ['click', { ctrlKey: true }], ['click', { metaKey: true }], ['click', { shiftKey: true }],
+        ['click', { altKey: true }], ['click', { button: 1 }], ['auxclick', { button: 1 }], ['auxclick', { button: 2 }],
+      ] as const) {
+        nativeDefault.mockClear();
+        document.addEventListener(event, nativeDefault, { once: true });
+        fireEvent(link, new MouseEvent(event, { bubbles: true, cancelable: true, ...init }));
+        expect(nativeDefault).toHaveBeenCalledTimes(1);
+        expect(nativeDefault).toHaveLastReturnedWith(false);
+        expect(window.location.pathname).toBe(base + master);
+      }
+      link.focus();
+      await userEvent.setup().keyboard('{Enter}');
+    } else {
+      fireEvent.click(link);
+    }
+
+    await screen.findByRole('heading', { level: 1, name: '사이클타임 상세' });
+    expect(window.location.pathname + window.location.search).toBe(href);
+    expect(screen.getByLabelText('Scope validation')).toHaveTextContent('validating');
+    expect(get).not.toHaveBeenCalled();
+    await act(async () => validation.resolve(validScope));
     await waitFor(() => {
-      expect(window.location.pathname).toBe(base + '/mars/cycle-time');
-      expect(parseQuery(window.location.search).global.selection).toEqual(equipment ? [equipment] : null);
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(parseQuery(window.location.search).global.selection).toEqual(restored);
     });
+  });
+
+  it.each(['forbidden', 'unknown_scope', 'error'] as const)('removes a pending forecast and skips restore on a %s Scope verdict', async status => {
+    const validation = deferred<ScopeCheck>();
+    const store = await mount(master + scope + applied + periodAndRoom, {
+      pinned: { selection: ['PHOTO0103'] }, children: <MyMenusFixture />,
+      prepare: ({ adapter }) => { vi.spyOn(adapter, 'validateScope').mockReturnValue(validation.promise); },
+    });
+    const link = await screen.findByRole('link', { name: viewName });
+    expectNotice(link, mayReplace);
+    const get = vi.spyOn(store!, 'get');
+    fireEvent.click(link);
+    await screen.findByRole('heading', { level: 1, name: '사이클타임 상세' });
+    expect(window.location.pathname).toBe(base + '/mars/cycle-time');
+    await act(async () => {
+      if (status === 'error') validation.reject(new Error('Scope offline'));
+      else validation.resolve({ status, grantedRooms: [] });
+    });
+
+    expect(screen.getByLabelText('Scope validation')).toHaveTextContent(status);
+    expect(screen.getByRole('link', { name: viewName })).not.toHaveAccessibleDescription();
+    expect(get).not.toHaveBeenCalled();
+    expect(parseQuery(window.location.search).global.selection).toEqual(['PHOTO0105']);
+  });
+
+  it.each(['unreadable', 'unresolved'] as const)('does not infer absent selection from %s Context', async kind => {
+    const origin = master + scope + applied + periodAndRoom;
+    const href = kind === 'unreadable' ? master + '?v=2' : master + '?s=' + addressStateId(origin);
+    const opening = deferred<AddressStateOpenResult>();
+    await mount(href, {
+      mode: 'state', pinned: { selection: ['PHOTO0103'], scopeId: null }, children: <MyMenusFixture />,
+      prepare: ({ addressStates }) => {
+        if (kind === 'unresolved') vi.spyOn(addressStates!, 'open').mockReturnValue(opening.promise);
+      },
+    });
+    expect(await screen.findByRole('link', { name: viewName })).not.toHaveAccessibleDescription();
+  });
+
+  it('does not forecast a pending Scope without a current session grant', async () => {
+    const validation = deferred<ScopeCheck>();
+    await mount(master + scope + applied + periodAndRoom, {
+      pinned: { selection: ['PHOTO0103'] }, children: <MyMenusFixture />,
+      prepare: ({ adapter }) => {
+        const session = { ...adapter.session(), scopes: [] };
+        vi.spyOn(adapter, 'session').mockReturnValue(session);
+        vi.spyOn(adapter, 'validateScope').mockReturnValue(validation.promise);
+      },
+    });
+    const link = await screen.findByRole('link', { name: viewName });
+    expect(screen.getByLabelText('Scope validation')).toHaveTextContent('validating');
+    expect(link).not.toHaveAccessibleDescription();
+  });
+
+  it('keeps a late My Menus list from the previous actor out of the pending forecast', async () => {
+    setRole('admin');
+    const validation = deferred<ScopeCheck>();
+    const delivery = deferred<void>();
+    const currentName = '다른 설비 뷰';
+    await mount(master + scope + applied + periodAndRoom, {
+      pinned: { selection: ['PHOTO0103'] }, children: <MyMenusFixture />,
+      prepare: async ({ adapter }, store) => {
+        vi.spyOn(adapter, 'validateScope').mockReturnValue(validation.promise);
+        const actor = adapter.session().user.id;
+        const [previous] = await store!.listMyMenus!(actor);
+        if (!previous) throw new Error('Expected an authorized pinned view for the original actor');
+        vi.spyOn(store!, 'listMyMenus').mockImplementation(async userId => {
+          if (userId !== actor) {
+            return [{ ...previous, view: { ...previous.view, id: 'other-view', ownerId: userId, name: currentName } }];
+          }
+          await delivery.promise;
+          return [previous];
+        });
+      },
+    });
+    await act(async () => setRole('engineer'));
+    expect(screen.getByLabelText('Scope validation')).toHaveTextContent('validating');
+    const current = await screen.findByRole('link', { name: currentName + ' · 사이클타임 상세' });
+    expectNotice(current, mayReplace);
+    await act(async () => delivery.resolve());
+    expect(screen.queryByRole('link', { name: viewName })).not.toBeInTheDocument();
+    expect(current).toBeInTheDocument();
+    expectNotice(current, mayReplace);
   });
 
   it('shows compact copy in the AuditTrail action and composes its tooltip with the full description', async () => {

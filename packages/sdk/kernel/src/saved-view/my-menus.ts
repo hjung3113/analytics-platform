@@ -147,12 +147,17 @@ const noSubscribe = () => () => {};
 /** Forecast what the ordinary sidebar activation can apply. The native href only opens the menu. */
 export function useMyMenuSelectionChange(view: MenuView, href: string) {
   const supports = useContext(AppContext)?.internal.savedViewSupports;
-  const { registry, canOpen, scope, global, defaultRangeTo } = useHostPlatform();
+  const { registry, canOpen, session, scope, global, defaultRangeTo, platformScreen, contractError } = useHostPlatform();
   const menu = registry.menuById(view.menuId);
   const support = useSyncExternalStore(supports?.subscribe ?? noSubscribe, () => resolveSavedViewSupport(menu, supports));
   if (!menu.features.savedView || !canOpen(view.menuId) || (view.context.relativePeriod && defaultRangeTo === null)) return null;
+  // An unresolved or unreadable address exposes fallback Context, which cannot establish the applied selection.
+  if (platformScreen === 'share' || contractError !== null) return null;
   const { global: arrival } = parseQuery(href.split('?')[1] ?? '');
-  if (arrival.scopeId === scope.scopeId && scope.scopeId !== null && scope.status !== 'valid') return null;
+  if (arrival.scopeId === scope.scopeId && arrival.scopeId !== null && scope.status !== 'valid') {
+    // An authorized row can queue a pick during validation. Only the forecast uses the existing session grant.
+    if (scope.status !== 'validating' || !session.scopes.some(grant => grant.id === arrival.scopeId)) return null;
+  }
   if (support) {
     if (support.menuSchemaVersion !== view.menuSchemaVersion || !support.contextKeys.includes('selection')) return null;
   } else if (menu.savedViews !== 'screen' || menu.context.selection !== 'apply') return null;

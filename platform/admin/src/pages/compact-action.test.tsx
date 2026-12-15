@@ -92,10 +92,15 @@ describe('admin compact row actions', () => {
     const destination = new URL(link.getAttribute('href')!, window.location.origin);
     expect(destination.pathname).toBe('/operations/equipment-detail/EQ-a1');
     expect(parseQuery(destination.search).global).toMatchObject({ scopeId: 'MEM', selection: null });
-    const noticeId = link.getAttribute('aria-describedby');
-    expect(link.querySelector('[data-equipment-selection-notice]')?.id).toBe(noticeId);
-    expect(link.textContent).toContain('설비 선택이 해제됩니다.');
-    expect(link.classList.contains('has-[>[data-equipment-selection-notice]]:h-auto')).toBe(true);
+    const marker = link.querySelector(':scope > [data-equipment-selection-notice]');
+    expect(marker?.textContent).toBe('선택 해제');
+    const description = '설비 선택이 해제됩니다.';
+    const descriptionIds = link.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+    expect(descriptionIds.map(id => document.getElementById(id)?.textContent)).toContain(description);
+    expect(screen.getByRole('link', { name: 'EQ-a1 상세', description })).toBe(link);
+    expect(link.classList.contains('has-[>[data-equipment-selection-notice]]:gap-0.5')).toBe(true);
+    expect(link.classList.contains('has-[>[data-equipment-selection-notice]]:px-0.5')).toBe(true);
+    expect(link.classList.contains('has-[>[data-equipment-selection-notice]]:h-auto')).toBe(false);
   });
 });
 
