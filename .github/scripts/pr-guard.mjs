@@ -1,4 +1,4 @@
-// CI `Platform workspace` PR policy step (#2643): the mechanical caps. Rules: .agents/conductor/PROFILE.md §Size and path, «Mechanical caps».
+// CI `PR guard` job (#2643): the mechanical caps. Rules: .agents/conductor/PROFILE.md §Size and path, «Mechanical caps».
 //
 //   size    more than MAX_LINES changed lines (additions + deletions) or MAX_FILES files, tests included, generated files (the
 //           contract-schemas JSON Schema artifacts, whose drift the package test catches, and drizzle-kit migration snapshots), snapshots,
@@ -28,10 +28,10 @@
 //     release notes  a `.planning/releases/v<semver>.md` that gains `## 병합 결과` in this PR (the release-docs PR) has the table
 //                    columns `사용자에게 무엇이 달라졌나` and `왜` filled on every row and a filled `## 일부러 안 한 것` (#3745, lead.md §Release spec).
 //     review         a non-light PR (tier.sh's full test: a non-test, non-.md path, old or new side, under conductor.json
-//                    `lanes.tier_full_regex`; tier.sh's permission flag is not recomputed) has a `Review: <role>
-//                    <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<sha>` lines; one PASS or PASS-WITH-NITS line's 7–40 hex sha (any case)
-//                    identifies the head or a commit with equivalent PR patches. List receipts oldest first; a PASS
-//                    at an older commit cannot close a blocker on its descendant, even when listed after it.
+//                    `lanes.tier_full_regex`; tier.sh's permission flag is not recomputed) needs a passing `Review: <role>
+//                    <PASS|PASS-WITH-NITS> @<sha>` line (7–40 hex digits, any case). A PASS covers the head if it identifies
+//                    the head or a commit with identical changed paths, before/after modes, and object IDs from its merge base.
+//                    List receipts oldest first. Only a later PASS that covers the head closes a CHANGES-REQUIRED line.
 //     exemptions     a `Revert` title skips review and tests (it restores reviewed, tested code); a dependabot[bot] PR skips sections,
 //                    review and tests (the bot writes and rewrites its body). The rows say «not applicable» and why.
 //     tests          a modified, removed or changed-and-renamed test file (tier.sh's test paths plus `test_*.py`, `*_test.py`) needs
@@ -399,29 +399,28 @@ export function nonLightPaths(files, fullRegex) {
 
 const reviewRecords = (body) => [...stripComments(body).matchAll(REVIEW_LINE)].map((m) => REVIEW_RECORD.exec(m[1].trim())).filter(Boolean);
 
-/** Body order records verdict chronology, not commit ancestry. The engine owns reviewer independence. */
+/** Body order records verdict chronology. The engine owns reviewer independence. */
 export function reviewVerdict({ body, files, fullRegex, history, exempt }) {
   const full = nonLightPaths(files, fullRegex);
   if (exempt) return { ok: true, full, exempt };
   const offBranch = [];
   const stale = [];
-  let blockers = [];
+  let blocker = null;
   let answer = null;
   for (const [record, , verdict, ref] of reviewRecords(body)) {
-    const sha = history.resolve(ref.toLowerCase());
     if (verdict === 'CHANGES-REQUIRED') {
-      blockers.push({ record, sha });
+      blocker = record;
       answer = null;
-    } else if (!sha) {
-      offBranch.push(ref);
-    } else if (!history.coversHead(sha)) {
-      stale.push(ref);
-    } else {
-      blockers = blockers.filter((b) => !b.sha || (sha !== b.sha && history.isAncestor(sha, b.sha)));
-      if (blockers.length === 0) answer = record;
+      continue;
+    }
+    const sha = history.resolve(ref.toLowerCase());
+    if (!sha) offBranch.push(ref);
+    else if (!history.coversHead(sha)) stale.push(ref);
+    else {
+      blocker = null;
+      answer = record;
     }
   }
-  const blocker = blockers.at(-1)?.record ?? null;
   return { ok: !blocker && (full.length === 0 || answer !== null), full, answer, offBranch, stale, blocker };
 }
 
@@ -468,7 +467,7 @@ function intentRows(intent, mark) {
   else if (v.full.length === 0) rows.push(`| review | ok | light: no change under tier_full_regex |`);
   else {
     const where = `full (${v.full[0]}${v.full.length > 1 ? ` +${v.full.length - 1}` : ''})`;
-    const detail = v.answer ? `Review: ${cell(v.answer)}` : `no passing \`Review: <role> <PASS\\|PASS-WITH-NITS> @<sha>\` line covering the head${v.offBranch.length ? `; unknown commit: ${v.offBranch.map((sha) => `@${sha}`).join(' ')}` : ''}${v.stale.length ? `; stale review: ${v.stale.map((sha) => `@${sha}`).join(' ')}` : ''}`;
+    const detail = v.answer ? `Review: ${cell(v.answer)}` : `no passing \`Review: <role> <PASS\\|PASS-WITH-NITS> @<sha>\` line covering the head${v.offBranch.length ? `; unknown commit: ${v.offBranch.map((sha) => `@${sha}`).join(' ')} (unavailable on GitHub). Review a pushed commit or record a passing review at the head` : ''}${v.stale.length ? `; stale review: ${v.stale.map((sha) => `@${sha}`).join(' ')}` : ''}`;
     rows.push(`| review | ${mark(v.ok)} | ${where}: ${detail} |`);
   }
   if (t.notChecked) rows.push(unchecked('tests'));
@@ -742,7 +741,6 @@ function selfTest() {
   const history = {
     resolve: (ref) => commits.find((sha) => sha.startsWith(ref)),
     coversHead: (sha) => sha === commits.at(-1),
-    isAncestor: (from, to) => commits.indexOf(from) < commits.indexOf(to),
   };
   const reviewOf = (body, files = fullFiles) => reviewVerdict({ body, files, fullRegex, history });
   const unresolvedReview = 'Review: review-final PASS @0123456\nReview: review-recheck CHANGES-REQUIRED @fedcba9';
@@ -795,6 +793,7 @@ function selfTest() {
   assert.equal(reviewOf(unresolvedReview.replace('@fedcba9', '@abcdef0')).ok, false, 'rebasing does not erase a recorded blocker');
   assert.equal(reviewOf(unresolvedReview, [src('site/x/a.ts')]).ok, false, 'a recorded blocker applies even on a light path');
   assert.equal(reviewOf(unresolvedReview.replace('@fedcba9', '@0123456')).ok, false, 'a later review can block the same SHA');
+  assert.equal(reviewOf('Review: r CHANGES-REQUIRED @abcdef0\nReview: r PASS @fedcba9').ok, true, 'a head PASS closes an unresolvable blocker');
   const reviewed = intentFull(filled, { review: reviewOf('Review: r PASS @fedcba9') });
   const fourRuns = { ...guardBase, workflowRuns: 4, intent: reviewed, menuChangelog: menuChangelogVerdict([]),
     docs: docsVerdict({ body: '고친 문서: 없음 — 시험', createdAt: '2026-01-02', since: '2026-01-01' }) };
@@ -805,7 +804,7 @@ function selfTest() {
   assert.equal(guardOk({ ...fourRuns, intent: intentFull(filled, { review: reviewOf('Review: r PASS @0123456') }) }), false,
     'four-run PR with an unreviewed round-2 fix fails, even without a recorded blocker');
   assert.equal(reviewOf('Review: r CHANGES-REQUIRED @fedcba9\nReview: r PASS @0123456').ok, false,
-    'a PASS listed later cannot close a blocker on a newer commit');
+    'a stale PASS listed later cannot close a blocker');
   const barrel = 'packages/host/app-host/src/index.ts';
   const manifest = 'packages/host/app-host/package.json';
   const renamedHostEntry = 'packages/host/app-host/src/start-app-host.tsx';
@@ -949,9 +948,13 @@ function localSelfTest() {
     put('body.md', `${goodBody}\nReview: review-final CHANGES-REQUIRED @${first}\n`);
     assert.equal(checkCandidate('main', first), 1, 'a body-only edit adding a blocker fails the same head');
     put('body.md', `${goodBody}\nReview: review-final CHANGES-REQUIRED @${fix}\nReview: review-final PASS @${first}\n`);
-    assert.equal(checkCandidate('main', first), 1, 'a PASS that covers the current head cannot close a blocker on its descendant');
+    assert.equal(checkCandidate('main', first), 0, 'a later head PASS closes a blocker whose SHA is a descendant');
+    put('body.md', `${goodBody}\nReview: review-final CHANGES-REQUIRED @${fix}\n`);
+    assert.equal(checkCandidate('main', first), 1, 'a blocker listed after the head PASS stays open');
     assert.match(out.join('\n'), /unresolved newer/);
     put('body.md', goodBody);
+    run('update-ref', 'refs/remotes/origin/main', 'main');
+    const unknownReview = 'abcdef0';
     const mockedCi = (head, body) => {
       const base = run('rev-parse', 'main');
       const routes = {
@@ -964,10 +967,11 @@ function localSelfTest() {
         '/contents/.planning/releases': [], '/git/matching-refs/tags/v': [], '/issues/1/events': [],
       };
       const preload = `const routes = ${JSON.stringify(routes)};
+        routes['/commits/${unknownReview}'] = null;
         globalThis.fetch = async (url) => {
           const key = new URL(url).pathname.replace('/repos/fake/repo', '');
           if (!(key in routes)) throw new Error('Unexpected API call: ' + key);
-          return Response.json(routes[key]);
+          return routes[key] === null ? new Response(null, { status: 404 }) : Response.json(routes[key]);
         };`;
       return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, fileURLToPath(import.meta.url)],
         { cwd: dir, env: { ...env, REPO: 'fake/repo', GITHUB_TOKEN: 'fake', PR_NUMBER: '1', PR_HEAD_SHA: head, GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' });
@@ -981,6 +985,11 @@ function localSelfTest() {
     const editedCi = mockedCi(first, `${goodBody}\nReview: review-final CHANGES-REQUIRED @${first}\n`);
     assert.equal(editedCi.status, 1, editedCi.stderr);
     assert.match(editedCi.stdout, /unresolved newer/);
+    const unresolvableBlockerCi = mockedCi(first, goodBody.replace('Review: review-final PASS', `Review: review-final CHANGES-REQUIRED @${unknownReview}\nReview: review-final PASS`));
+    assert.equal(unresolvableBlockerCi.status, 0, 'CI accepts a head PASS after a blocker with an unresolvable SHA');
+    const unresolvablePassCi = mockedCi(first, goodBody.replace(first, unknownReview));
+    assert.equal(unresolvablePassCi.status, 1, 'an unresolvable PASS fails CI');
+    assert.match(unresolvablePassCi.stdout, /unknown commit: @abcdef0.*Review a pushed commit or record a passing review at the head/);
     run('checkout', '-qb', 'upstream', 'main');
     put('upstream.ts', 'export const upstream = 1;\n');
     run('add', '--', 'upstream.ts'); run('commit', '-qm', 'main advances');
@@ -994,6 +1003,51 @@ function localSelfTest() {
     run('add', 'apps'); run('commit', '--amend', '--no-edit', '-q');
     assert.equal(checkCandidate('upstream', 'merged'), 1, 'behavior changes introduced in a merge invalidate the PASS');
     assert.match(out.join('\n'), /stale review/);
+    run('checkout', '-qb', 'amended', first);
+    run('commit', '--amend', '-qm', 'reword the reviewed commit');
+    assert.notEqual(run('rev-parse', 'HEAD'), first);
+    assert.equal(checkCandidate('main', 'amended'), 0, 'a message-only amend preserves the PASS');
+
+    run('checkout', '-qb', 'reverted', fix);
+    run('revert', '--no-edit', fix);
+    assert.equal(checkCandidate('main', 'reverted'), 0, 'a commit followed by its revert preserves the PASS');
+
+    const path = 'apps/platform-web/src/a.ts';
+    const block = ['padding 1', 'padding 2', 'padding 3', 'same', 'padding 4', 'padding 5', 'padding 6'];
+    const original = [...block, 'separator', ...block, 'upstream before', ''];
+    const commitLines = (lines, message) => {
+      put(path, lines.join('\n'));
+      run('add', path);
+      run('commit', '-qm', message);
+    };
+    run('checkout', '-qb', 'repeated-base', 'main');
+    commitLines(original, 'file with repeated lines');
+    run('checkout', '-qb', 'reviewed-position');
+    commitLines(original.with(3, 'changed'), 'change first occurrence');
+    const reviewedPosition = run('rev-parse', 'HEAD');
+    put('body.md', goodBody.replace(first, reviewedPosition));
+    run('checkout', '-qb', 'different-position', 'repeated-base');
+    commitLines(original.with(block.length + 4, 'changed'), 'change last occurrence');
+    assert.equal(checkCandidate('repeated-base', 'different-position'), 1, 'a change in a different position invalidates the PASS');
+
+    run('checkout', '-qb', 'same-file-upstream', 'repeated-base');
+    commitLines(original.with(-2, 'upstream after'), 'main changes the same file');
+    run('checkout', '-qb', 'same-file-rebase', reviewedPosition);
+    run('rebase', 'same-file-upstream');
+    assert.equal(checkCandidate('same-file-upstream', 'same-file-rebase'), 1, 'a rebase onto a changed source blob invalidates the PASS');
+
+    const baseTree = run('rev-parse', 'repeated-base^{tree}');
+    const reviewedTree = run('rev-parse', `${reviewedPosition}^{tree}`);
+    const forkLeft = run('commit-tree', baseTree, '-p', 'repeated-base', '-m', 'left fork');
+    const forkRight = run('commit-tree', baseTree, '-p', 'repeated-base', '-m', 'right fork');
+    const crossedBase = run('commit-tree', baseTree, '-p', forkLeft, '-p', forkRight, '-m', 'merge right into left');
+    const crossedTopic = run('commit-tree', baseTree, '-p', forkRight, '-p', forkLeft, '-m', 'merge left into right');
+    const crossedReview = run('commit-tree', reviewedTree, '-p', crossedTopic, '-m', 'reviewed change');
+    const crossedHead = run('commit-tree', reviewedTree, '-p', crossedTopic, '-m', 'reworded reviewed change');
+    assert.deepEqual(run('merge-base', '--all', crossedBase, crossedHead).split('\n').sort(), [forkLeft, forkRight].sort());
+    put('body.md', goodBody.replace(first, crossedReview));
+    assert.equal(checkCandidate(crossedBase, crossedHead), 1, 'multiple merge bases invalidate a non-head PASS');
+
     const journal = MIGRATION_JOURNAL;
     const entry = (idx, when, name = 'migration') => ({ idx, when, tag: `${String(idx).padStart(4, '0')}_${name}` });
     const writeJournal = (...entries) => put(journal, JSON.stringify({ entries }));
@@ -1052,33 +1106,6 @@ async function paged(path, options) {
   return out;
 }
 
-export async function workspaceEvidence({ runs, jobsFor, runId, mergeSha }) {
-  const stepName = `Workspace gates for ${mergeSha}`;
-  // The Actions list is newest first. Ignore policy-only runs, but don't fall back to an older success
-  // when the newest full run for this merge candidate has failed or has not finished.
-  for (const run of runs) {
-    if (String(run.id) === runId) continue;
-    const jobs = await jobsFor(run);
-    const workspace = jobs.find((job) => job.name === 'Platform workspace (pnpm monorepo)');
-    const verdict = workspace?.steps?.find((step) => step.name === stepName);
-    const fullRun = jobs.some((job) => job.name === 'Platform static' && job.conclusion !== 'skipped');
-    if (verdict && (verdict.conclusion !== 'skipped' || fullRun)) return verdict.conclusion === 'success' ? run.id : null;
-    if (run.status !== 'completed' && fullRun) return null;
-  }
-  return null;
-}
-
-async function reuseWorkspace() {
-  const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: runId, GITHUB_SHA: mergeSha, PR_HEAD_SHA: headSha } = process.env;
-  if (!repo || !runId || !mergeSha || !headSha || !process.env.GITHUB_TOKEN) throw new Error('Workspace reuse needs the current Actions run and PR head');
-  const actions = `/repos/${repo}/actions`;
-  const runs = await paged(`${actions}/workflows/ci.yml/runs?event=pull_request&head_sha=${encodeURIComponent(headSha)}`);
-  const prior = await workspaceEvidence({ runs, runId, mergeSha,
-    jobsFor: (run) => paged(`${actions}/runs/${run.id}/attempts/${run.run_attempt}/jobs`) });
-  if (!prior) throw new Error('No successful workspace gates for this merge candidate. Rerun this policy check after full CI passes.');
-  console.log(`Workspace gates passed in full CI run ${prior} for ${mergeSha}.`);
-}
-
 async function main() {
   const repo = process.env.REPO;
   const n = process.env.PR_NUMBER;
@@ -1133,19 +1160,23 @@ async function main() {
   const fullRegex = loadFullRegex();
   const resolved = new Map();
   if (intentState === 'on' && !exempt.review && (nonLightPaths(files, fullRegex).length || reviewRecords(pr.body).some((m) => m[2] === 'CHANGES-REQUIRED'))) {
-    for (const ref of new Set(reviewRecords(pr.body).map((m) => m[3].toLowerCase()))) {
+    const refs = reviewRecords(pr.body).filter((m) => m[2] !== 'CHANGES-REQUIRED').map((m) => m[3].toLowerCase());
+    for (const ref of new Set(refs)) {
       if (resolveCommit(ref)) continue;
       // A force-pushed pre-rebase SHA may not be reachable from any fetched ref.
       const commit = await api(`/repos/${repo}/commits/${ref}`, { missing: true });
       if (commit && /^[a-f0-9]{40}$/.test(commit.sha)) {
-        if (!resolveCommit(commit.sha)) git(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', commit.sha]);
+        if (!resolveCommit(commit.sha)) {
+          const fetch = spawnSync('git', ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', commit.sha]);
+          if (fetch.status !== 0) continue;
+        }
         resolved.set(ref, commit.sha);
       }
     }
   }
   const intent = intentVerdict({
     state: intentState, body: pr.body ?? '', releaseNotes, exempt,
-    review: intentState === 'on' ? reviewVerdict({ body: pr.body, files, fullRegex, history: reviewHistory(pr.base.sha, pr.head.sha, resolved), exempt: exempt.review }) : NOT_CHECKED,
+    review: intentState === 'on' ? reviewVerdict({ body: pr.body, files, fullRegex, history: reviewHistory(`origin/${pr.base.ref}`, pr.head.sha, resolved), exempt: exempt.review }) : NOT_CHECKED,
     tests: testsVerdict({ body: pr.body, files, exempt: exempt.tests }),
   });
   const size = sizeVerdict(files, labels, pr.body);
@@ -1161,8 +1192,8 @@ async function main() {
   }
 }
 
-function git(args, { input, allowMissing = false } = {}) {
-  const result = spawnSync('git', args, { input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+function git(args, { encoding = 'utf8', allowMissing = false } = {}) {
+  const result = spawnSync('git', args, { encoding, maxBuffer: 64 * 1024 * 1024 });
   if (allowMissing && [1, 128].includes(result.status)) return '';
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr.trim()}`);
   return result.stdout;
@@ -1173,31 +1204,19 @@ function resolveCommit(ref) {
 }
 
 function reviewHistory(base, head, resolved = new Map()) {
-  const diffOpts = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--binary'];
-  const patchIds = (patch, mode) => git(['patch-id', mode], { input: patch }).trim().split('\n').filter(Boolean).map((line) => line.split(' ')[0]);
-  const ownPatches = (tip, exclude = [base]) => patchIds(git(['log', '--no-merges', '--format=commit %H', '-p', ...diffOpts, tip, '--not', ...exclude]), '--stable');
-  const netPatch = (tip) => {
-    const fork = git(['merge-base', base, tip]).trim();
-    // Include merge resolutions and literal whitespace. Ignore context so unrelated base movement can be reused.
-    return patchIds(git(['diff', '-U0', ...diffOpts, fork, tip]), '--verbatim');
+  const changes = (tip) => {
+    const forks = git(['merge-base', '--all', base, tip], { allowMissing: true }).trim().split('\n');
+    if (forks.length !== 1 || !forks[0]) return '';
+    // Preserve every pathname byte in the raw comparison, including non-UTF-8 bytes.
+    return git(['diff-tree', '-r', '--no-renames', '-z', forks[0], tip], { encoding: 'latin1' });
   };
-  const isAncestor = (ancestor, tip) => git(['merge-base', ancestor, tip], { allowMissing: true }).trim() === ancestor;
-  let candidate;
-  const coverage = new Map();
+  let headChanges;
   return {
     resolve: (ref) => resolved.get(ref) ?? resolveCommit(ref),
-    isAncestor,
     coversHead(sha) {
       if (sha === head) return true;
-      if (!coverage.has(sha)) {
-        candidate ??= { ids: [...new Set(ownPatches(head))].sort(), net: netPatch(head) };
-        // A later ordinary commit with a patch needs review, even if another commit cancels its net changes.
-        const appended = isAncestor(sha, head) && ownPatches(head, [base, sha]).length > 0;
-        const patches = [...new Set(ownPatches(sha))].sort();
-        coverage.set(sha, !appended && patches.length > 0 && isDeepStrictEqual(patches, candidate.ids)
-          && isDeepStrictEqual(netPatch(sha), candidate.net));
-      }
-      return coverage.get(sha);
+      const reviewedChanges = changes(sha);
+      return reviewedChanges !== '' && reviewedChanges === (headChanges ??= changes(head));
     },
   };
 }
@@ -1267,7 +1286,6 @@ function localCheck(argv) {
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/^.*\//, ''))) {
   if (process.argv.includes('--self-test')) selfTest();
-  else if (process.argv.includes('--reuse-workspace')) await reuseWorkspace();
   else if (process.argv.includes('--local')) {
     try { process.exitCode = localCheck(process.argv.slice(2)); } catch (e) { console.error(`pr-guard --local: ${e.message}`); process.exitCode = 2; }
   } else main().catch((e) => { console.error(`pr-guard: ${e.message}`); process.exit(1); });
