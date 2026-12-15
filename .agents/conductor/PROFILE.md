@@ -59,9 +59,11 @@ See the [UX lens](addenda/lens-ux.md#browser-evidence) for isolated previews and
 
 - One independent review by default; a PASS ends it. Non-behavioral nits need delta verification, not a new full review. A reviewer independently closes named blockers on the affected diff, including compatibility, accessibility and contract defects. Recheck material behavior changes and invalidated proof, especially for permissions, data boundaries and state/races. Green CI or the author cannot clear a blocker.
 - Genuine light work needs no code review. Public API, permissions, Scope, data boundaries, contract and state/ordering changes stay reviewed even if their paths or size look light; permissions use full tier. `review-plan.py` discovers **Read first** guides and risk flags. UX path hints prompt a check for visible impact, not another reviewer. [Fix history](hotspots.json) is a lookup for relevant prior defects, not a tier rule.
-- Keep a passing `Review:` receipt at a PR commit where required. If retaining multiple verdicts, list them oldest first and keep the later closure for recorded blockers. If ship reports missing applicable review evidence, obtain it before merging through the engine's guard.
+- Keep a passing `Review:` receipt that covers the candidate head where required. A patch-equivalent rebase or clean merge from main can reuse it. List multiple verdicts oldest first and keep the later closure that covers recorded blockers. Review host runtime renames even if the installed classifier calls an unchanged-content move light.
 - For recurring blockers split or revert the risky slice, or seek [one advisor judgment](addenda/lens-quality.md#advisor) on the actual disagreement or redesign. Use the [review rules](addenda/review-rules.md) and add only the relevant [UX](addenda/lens-ux.md), [docs](addenda/lens-docs.md) or [quality](addenda/lens-quality.md) lens.
 - Put durable cross-boundary rules in the owning guide's `## Invariants` only if changed-package tests could miss the violation. Follow the [checker's format and caps](../../.github/scripts/check-doc-code-paths.mjs); otherwise put the reason in the relevant test.
+
+Until the compatible engine release is installed, keep satisfying `ship-check.sh` as before: `Guides read:` in full-tier review reports and `over-cap:` after more than two `review-final` launches. Remove this note when the compatible release ships.
 
 ## Pre-go-live
 
