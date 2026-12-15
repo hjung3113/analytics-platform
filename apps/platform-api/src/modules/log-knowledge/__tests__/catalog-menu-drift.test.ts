@@ -30,6 +30,12 @@ import {
   IMPORT_APPLY_STATUSES as MENU_IMPORT_APPLY_STATUSES,
   IMPORT_RESOLUTIONS as MENU_IMPORT_RESOLUTIONS,
   IMPORT_ROW_SORT_IDS as MENU_IMPORT_ROW_SORT_IDS,
+  type importApply,
+  type importCancel,
+  type importDetailEndpoint,
+  type importMap,
+  type importResolve,
+  type importValidate,
   importActionSpecs,
   importEndpointSpecs,
   importRowFilterSpecs,
@@ -48,6 +54,10 @@ import {
   processFilterSpecs,
   softwareFilterSpecs,
   vendorFilterSpecs,
+  type ImportApplyResult,
+  type ImportDetail,
+  type ImportRowView,
+  type ImportStepResult,
   type ModelRow,
   type ProcessRow,
   type SoftwareRow,
@@ -59,6 +69,7 @@ import { ITEM_MENU_PERMISSION } from '../item-actions.js';
 import { SPEC_MENU_PERMISSION } from '../spec-actions.js';
 import { REJECT_REASON_MAX, SPEC_BODY_MAX_BYTES, SPEC_FIELD_TYPES, SPEC_ROWS_MAX } from '../domain/spec-input.js';
 import { buildLogKnowledgeContribution } from '../catalog-endpoints.js';
+import { logKnowledgeContribution } from '../index.js';
 import type { AccessEffect, AccessMode, AccessTargetKind } from '../domain/access-visibility.js';
 import { APPLY_STATUSES, RESOLUTIONS } from '../domain/import-apply.js';
 import { IMPORT_ROW_FILTER_SPECS, IMPORT_ROW_SORT_IDS } from '../import-endpoints.js';
@@ -77,6 +88,7 @@ import {
 } from '../domain/item-input.js';
 import { MODEL_SORT_IDS, PROCESS_SORT_IDS, SOFTWARE_SORT_IDS, VENDOR_SORT_IDS } from '../repositories/catalog-read.js';
 import { ITEM_SORT_IDS } from '../repositories/item-read.js';
+import type { WireDrift } from '../../menu-dispatch/wire-shape.js';
 
 // The server declares the catalog reads and writes (it may not import the menu package at runtime) and the menu
 // declares the same ids, keys and filter fields for the client and the mock. This test imports the menu's client-safe
@@ -87,6 +99,55 @@ type Read = typeof server.endpoints[number];
 type Reply<Name extends string> =
   Awaited<ReturnType<Extract<Read, { spec: { id: `logKnowledge.${Name}` } }>['handle']>>;
 type Success<Name extends string> = Extract<Reply<Name>, { outcome: 'ok' }>['data'];
+
+type MenuData<Spec extends { readonly _types?: { data: unknown } }> = NonNullable<Spec['_types']>['data'];
+type ImportActionReply<Name extends string> = Awaited<ReturnType<
+  Extract<typeof server.actions[number], { spec: { id: `logKnowledge.${Name}` } }>['handle']
+>>;
+
+it('the registered import detail returns the full page and required null data on refusal', () => {
+  expect(logKnowledgeContribution).toBe(buildLogKnowledgeContribution);
+  expectTypeOf<MenuData<typeof importDetailEndpoint>>().toEqualTypeOf<ImportDetail>();
+  // Migration 0087 permits persisted abort resolutions. Detail has always returned the stored value.
+  type StoredRowView = Omit<ImportRowView, 'resolution'> & { resolution: ImportRowView['resolution'] | 'abort' };
+  type Detail = Omit<ImportDetail, 'rows'> & { rows: StoredRowView[] };
+  type DetailReply =
+    | { outcome: 'ok'; data: Detail }
+    | { outcome: 'error'; data: null; message: string }
+    | { outcome: 'forbidden'; data: null; message: string };
+  expectTypeOf<WireDrift<DetailReply, Reply<'importDetail'>>>().toBeNever();
+  expectTypeOf<WireDrift<Reply<'importDetail'>, DetailReply>>().toBeNever();
+  expectTypeOf<Success<'importDetail'>>().branded.toEqualTypeOf<Detail>();
+  // The JSON column is intentionally opaque, so require unknown even where a wire check allows any.
+  expectTypeOf<Success<'importDetail'>['rows'][number]['normalized']>().toBeUnknown();
+});
+
+it('the registered staging actions return the declared step fields and versions', () => {
+  type Step = Omit<ImportStepResult, 'counts'>;
+  type Validated = Step & Required<Pick<ImportStepResult, 'counts'>>;
+  type Resolved = Step & Pick<MenuData<typeof importResolve>, 'resolved'>;
+  type StepReplies = {
+    importMap: { data: Step; version: string };
+    importValidate: { data: Validated; version: string };
+    importResolve: { data: Resolved; version: string };
+    importCancel: { data: Step; version: string };
+  };
+  type RegisteredSteps = { [Name in keyof StepReplies]: ImportActionReply<Name> };
+  expectTypeOf<MenuData<typeof importMap>>().toEqualTypeOf<ImportStepResult>();
+  expectTypeOf<MenuData<typeof importValidate>>().toEqualTypeOf<ImportStepResult>();
+  expectTypeOf<MenuData<typeof importCancel>>().toEqualTypeOf<ImportStepResult>();
+  expectTypeOf<MenuData<typeof importResolve>>().branded.toEqualTypeOf<ImportStepResult & { resolved: number }>();
+  expectTypeOf<WireDrift<StepReplies, RegisteredSteps>>().toBeNever();
+  expectTypeOf<WireDrift<RegisteredSteps, StepReplies>>().toBeNever();
+});
+
+it('the registered apply action returns progress and every refusal with a null version', () => {
+  type Apply = ImportActionReply<'importApply'>;
+  expectTypeOf<MenuData<typeof importApply>>().branded.toEqualTypeOf<ImportApplyResult>();
+  expectTypeOf<WireDrift<{ data: ImportApplyResult; version: null }, Apply>>().toBeNever();
+  expectTypeOf<WireDrift<Apply['data'], ImportApplyResult>>().toBeNever();
+  expectTypeOf<Apply['version']>().toEqualTypeOf<null>();
+});
 
 it('registered catalog reads produce the menu pages', () => {
   expectTypeOf<Success<'vendors'>>().not.toBeAny();

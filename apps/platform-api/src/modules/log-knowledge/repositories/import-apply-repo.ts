@@ -20,10 +20,11 @@ import {
   type ApplyStatus,
   type Resolution,
   type ResolutionInput,
+  type StoredResolution,
   emptyApplyCounts,
 } from '../domain/import-apply.js';
 import { toCodeKey } from '../domain/code-key.js';
-import type { PlanState } from '../domain/import-plan.js';
+import type { PlanState, RowError } from '../domain/import-plan.js';
 import type { CatalogKind } from './catalog-write.js';
 import { type ImportJob, getJob } from './import-repo.js';
 
@@ -49,7 +50,7 @@ export interface PlanRow {
   targetId: string | null;
   targetVersion: number | null;
   /** The row's validation errors (a conflict row carries its reason here); only `readPlanRows` fills it. */
-  errors?: { field: string; code: string }[];
+  errors?: RowError[];
 }
 
 export async function readPlanRows(tx: Tx, workspaceId: string, jobId: string, rowNos?: readonly number[]): Promise<PlanRow[]> {
@@ -71,7 +72,8 @@ export async function readPlanRows(tx: Tx, workspaceId: string, jobId: string, r
       ),
     )
     .orderBy(asc(catalogImportRows.rowNo));
-  return rows as PlanRow[];
+  // Validation writes the error array as JSONB. Keep every other field inferred from its column.
+  return rows as (typeof rows[number] & { errors: RowError[] })[];
 }
 
 export interface ResolutionWrite {
@@ -140,7 +142,7 @@ export async function readResolutions(
   return new Map(
     rows.map((r) => [
       r.rowNo,
-      { resolution: r.resolution as Resolution, mapTargetId: r.mapTargetId, expectedTargetVersion: r.expectedTargetVersion },
+      { resolution: r.resolution, mapTargetId: r.mapTargetId, expectedTargetVersion: r.expectedTargetVersion },
     ]),
   );
 }
@@ -214,7 +216,7 @@ export async function applyCounts(tx: Tx, workspaceId: string, jobId: string, jo
     .from(catalogImportRows)
     .where(and(eq(catalogImportRows.workspaceId, workspaceId), eq(catalogImportRows.jobId, jobId)))
     .groupBy(catalogImportRows.applyStatus);
-  for (const r of rows) if (r.status !== null) counts[r.status as ApplyStatus] = r.n;
+  for (const r of rows) if (r.status !== null) counts[r.status] = r.n;
   const [remaining] = await tx
     .select({ n: sql<number>`count(*)::int` })
     .from(catalogImportRows)
@@ -273,7 +275,7 @@ export async function finishJob(
 
 export interface ApplyRow extends PlanRow {
   planHash: string | null;
-  applyStatus: string | null;
+  applyStatus: ApplyStatus | null;
 }
 
 export async function lockApplyRow(tx: Tx, workspaceId: string, jobId: string, rowNo: number): Promise<ApplyRow | null> {
@@ -296,7 +298,7 @@ export async function lockApplyRow(tx: Tx, workspaceId: string, jobId: string, r
       ),
     )
     .for('update');
-  return (row as ApplyRow | undefined) ?? null;
+  return row ?? null;
 }
 
 export async function setRowResult(
@@ -471,9 +473,9 @@ export async function claimIdentity(
 
 export interface ReportRow {
   rowNo: number;
-  planState: string;
-  resolution: string | null;
-  applyStatus: string | null;
+  planState: PlanState;
+  resolution: StoredResolution | null;
+  applyStatus: ApplyStatus | null;
   applyError: string | null;
   resultTargetId: string | null;
   raw: Record<string, string>;

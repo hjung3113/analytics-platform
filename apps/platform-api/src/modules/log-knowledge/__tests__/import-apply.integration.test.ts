@@ -256,6 +256,27 @@ describe.skipIf(!runIntegration)('catalog import resolve and apply (#1195 b)', (
   });
 
   describe('resolve and cancel', () => {
+    it('shows a stored abort resolution from the current validation', async () => {
+      const jobId = await stage('vendor', `code,name\n${code('R-LEGACY')},Legacy vendor`, vendorMapping);
+      const { validation_generation } = await jobRow(jobId);
+      await sql(
+        `insert into knowledge.catalog_import_resolution (workspace_id, job_id, row_no, resolution, based_on_validation, resolved_by)
+         values ($1, $2, 1, 'abort', $3, $4)`,
+        [WORKSPACE_ID, jobId, validation_generation, admin.id],
+      );
+      const detail = await app.inject({
+        method: 'POST',
+        url: '/api/v1/menu-query',
+        headers: { 'content-type': 'application/json', ...cookieHeader(admin.cookie) },
+        payload: JSON.stringify({ endpoint: 'logKnowledge.importDetail', context: {}, params: { jobId } }),
+      });
+      expect(detail.statusCode).toBe(200);
+      expect(detail.json()).toMatchObject({
+        outcome: 'ok',
+        data: { rows: [{ rowNo: 1, resolution: 'abort' }] },
+      });
+    });
+
     it('stores resolutions with CAS, refuses the disallowed ones and invalidates them on a re-validation', async () => {
       const vAcme = await seedVendor('R-ACME', 'Acme');
       await seedVendor('R-OLD', 'Old', false);
