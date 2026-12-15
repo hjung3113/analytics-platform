@@ -196,7 +196,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
         url.searchParams.get('view') === 'diagnostics' && url.searchParams.get('diagnosticRule') === ruleId && !url.searchParams.has('rule'));
       await expect(detail.getByRole('heading', { name: '이벤트 간격 차이', exact: true })).toBeVisible();
       await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
-      await expect(page.getByRole('region', { name: '사람 등록 항목', exact: true })).toBeVisible();
+      await expect(page.getByRole('table', { name: '사람 등록 항목', exact: true })).toBeVisible();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(diagnosis).toBeFocused();
     };
