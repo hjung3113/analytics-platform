@@ -29,7 +29,7 @@ it('rounds produces the consumer list fields', () => {
 
 it('round detail produces the consumer fields including the ordered sample and permits hidden Rounds', () => {
   type Consumer = Omit<RoundDetail, 'specPin' | 'gateDecisions' | 'gateAvailability'> & RoundState;
-  expectTypeOf<Success<'roundDetail'>>().not.toBeNever();
+  expectTypeOf<NonNullable<Success<'roundDetail'>>>().not.toBeNever();
   expectTypeOf<Success<'roundDetail'>>().toExtend<Consumer | null>();
   expectTypeOf<null>().toExtend<Success<'roundDetail'>>();
 });

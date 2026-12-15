@@ -4,6 +4,7 @@
 
 import { z } from 'zod';
 
+import { OPEN_PROJECT_STAGES, PROJECT_KINDS, PROJECT_STAGES } from '../enums/log-lifecycle.js';
 import { PROJECT_MATERIALS_PER_ATTACH } from '../project-materials.js';
 import { attachmentDeletedDetail } from './attachments.js';
 
@@ -63,8 +64,8 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
 /** Subject id of the project events is the project id; of the round events the round id. */
 export const LOG_LIFECYCLE_SUBJECT_TYPES = ['development_project', 'validation_round', 'execution_request', 'queue_settings', 'excerpt_reader', 'validation_issue', 'vf_followup_request'] as const;
 
-const STAGE = z.enum(['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled']);
-const OPEN_STAGE = z.enum(['registered', 'kickoff', 'alpha', 'beta']);
+const STAGE = z.enum(PROJECT_STAGES);
+const OPEN_STAGE = z.enum(OPEN_PROJECT_STAGES);
 
 export const isClosedProjectStage = (stage: string): boolean => stage === 'completed' || stage === 'cancelled';
 
@@ -72,7 +73,7 @@ export const lifecycleProjectCreatedDetailSchema = z
   .object({
     modelId: z.string().uuid(),
     softwareId: z.string().uuid().nullable(),
-    kind: z.enum(['new', 'redevelopment']),
+    kind: z.enum(PROJECT_KINDS),
     ownerActorId: z.string().uuid(),
   })
   .strict();
