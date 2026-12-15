@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { act, render } from '@testing-library/react';
+import { vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayout } from '../DockLayout';
 import type { DockLayoutProps, DockPanel } from '../dockTypes';
@@ -124,4 +125,34 @@ export function groupsOnScreen(root: ParentNode = document): string[][] {
 }
 export function activeTabs(root: ParentNode = document): string[] {
   return Array.from(root.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]')).map(tab => tab.dataset.tabPanelId ?? '');
+}
+
+/** Drives Dockview's HTML5 group source and content target with the target box supplied by the test. */
+export async function dropDockGroup(source: HTMLElement, target: HTMLElement, options: { position: 'center' | 'bottom'; beforeDrop?: () => void }) {
+  const handle = source.querySelector('.dv-void-container');
+  const content = target.querySelector('.dv-content-container');
+  if (!handle || !content) throw new Error('Expected the native group drag handle and content target');
+  const size = 300;
+  Object.defineProperties(target, {
+    offsetWidth: { configurable: true, value: size },
+    offsetHeight: { configurable: true, value: size },
+  });
+  const rect = vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, size, size));
+  const drag = (type: string, element: Element) => element.dispatchEvent(new MouseEvent(type, {
+    bubbles: true, cancelable: true, clientX: size / 2, clientY: options.position === 'center' ? size / 2 : size - 1,
+  }));
+  try {
+    act(() => { drag('dragstart', handle); });
+    await Promise.resolve();
+    act(() => {
+      options.beforeDrop?.();
+      drag('dragover', content);
+      drag('drop', content);
+    });
+  } finally {
+    act(() => { drag('dragend', handle); });
+    rect.mockRestore();
+    Reflect.deleteProperty(target, 'offsetWidth');
+    Reflect.deleteProperty(target, 'offsetHeight');
+  }
 }

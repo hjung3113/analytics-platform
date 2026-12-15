@@ -5,7 +5,7 @@ import type { DockviewApi, DockviewReadyEvent, DockviewWillDropEvent } from 'doc
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
-import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
+import { dropDockGroup, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { seedWorkspacePreference } from './workspacePreferenceSeed';
 import { PanelWorkspace, type PanelWorkspaceLayout } from '../PanelWorkspace';
 import type { Command, WorkspaceState } from '../state/types';
@@ -134,9 +134,9 @@ it('F4-R saves a whole-group grid drop in the same preference as a floating resi
   const api = engine.api!;
   const sourceGroup = api.getPanel('detail')!.group;
   const targetGroup = api.getPanel('trend')!.group;
-  act(() => {
-    api.getPanel('distribution')!.group.api.setSize({ width: 360, height: 300 });
-    fireWillDrop({ sourceGroupId: sourceGroup.id, panelId: null, targetGroupId: targetGroup.id, position: 'bottom' });
+  await dropDockGroup(sourceGroup.element, targetGroup.element, {
+    position: 'bottom',
+    beforeDrop: () => { api.getPanel('distribution')!.group.api.setSize({ width: 360, height: 300 }); },
   });
   await waitFor(() => {
     const saved = preference();
@@ -158,9 +158,7 @@ describe('#3451 F4: native engine placement edits', () => {
     const api = engine.api!;
     const sourceGroup = api.getPanel('distribution')!.group;
     const targetGroup = api.getPanel('trend')!.group;
-    act(() => {
-      fireWillDrop({ sourceGroupId: sourceGroup.id, panelId: null, targetGroupId: targetGroup.id, position: 'bottom' });
-    });
+    await dropDockGroup(sourceGroup.element, targetGroup.element, { position: 'bottom' });
     await flush();
 
     await waitFor(() => expect(receivers(preference())).toEqual({ distribution: 'trend', detail: 'trend' }));

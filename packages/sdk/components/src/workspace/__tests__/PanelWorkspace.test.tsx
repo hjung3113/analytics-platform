@@ -17,7 +17,7 @@ import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery } from '@a
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { WorkspaceCommandsHost, useWorkspaceCommands, type WorkspaceCommand } from '../../dock';
-import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
+import { dropDockGroup, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { encodeV1Tree, movePanel } from '../../dock/percent';
 import type { DockFloating } from '../../dock/dockTypes';
 import { PageFlowContext } from '../../pageFlow';
@@ -1254,11 +1254,9 @@ describe('PanelWorkspace: height mode (#686)', () => {
 
       const api = dropEngine.api!;
       const source = api.getPanel('selector')!.group;
-      act(() => dropEngine.willDrop!({
-        kind: 'content', position: 'center', api, group: api.getPanel('trend')!.group,
-        getData: () => ({ viewId: api.id, groupId: source.id, panelId: null }),
-        preventDefault: vi.fn(),
-      } as unknown as DockviewWillDropEvent));
+      const target = api.getPanel('trend')?.group.element;
+      if (!target) throw new Error('Expected the native group drop target');
+      await dropDockGroup(source.element, target, { position: 'center' });
       expect(groups()).toEqual([['detail', 'selector', 'trend']]);
       expect(rowHeights()).toEqual([800]);
       fireEvent(window, new Event('pagehide'));

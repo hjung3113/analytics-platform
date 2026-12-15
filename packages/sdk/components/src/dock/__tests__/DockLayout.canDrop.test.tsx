@@ -121,10 +121,10 @@ describe('DockLayout canDropAt', () => {
     expect(canDropAt).toHaveBeenLastCalledWith({ panelId: 'a', targetGroupPanelIds: [], position: 'top' });
   });
 
-  it('is not asked for a dragged whole group, which keeps the engine behaviour', async () => {
+  it('refuses an untracked whole-group preview without asking the panel judge', async () => {
     const canDropAt = vi.fn(() => false);
     await mount(canDropAt);
-    expect(overlay({ panelId: null, position: 'left', group: ['c'] }).preventDefault).not.toHaveBeenCalled();
+    expect(overlay({ panelId: null, position: 'left', group: ['c'] }).preventDefault).toHaveBeenCalled();
     expect(canDropAt).not.toHaveBeenCalled();
   });
 
