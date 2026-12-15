@@ -29,7 +29,7 @@ export async function attachIssueFiles(
       workspaceId: viewer.workspaceId,
       issueId: input.issueId,
       attachmentId: row.id,
-      action: 'attached',
+      action: 'attached' as const,
       reason: null,
       actorId: viewer.actorId,
       createdAt: sql`clock_timestamp()`,

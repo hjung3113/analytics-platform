@@ -60,11 +60,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   // #4185: smallint .$type narrows writes but does not expose runtime enumValues.
   'survey_questions.branch_depth': missingCheckEnum,
   'usage_events.via': missingCheckEnum,
-  'validation_issue_attachment_event.action': missingCheckEnum,
-  'validation_issue_comment_reference.delimiter': missingCheckEnum,
-  'validation_issue_event.field': missingCheckEnum,
-  'validation_issue_transition.from_state': missingCheckEnum,
-  'validation_issue_transition.to_state': missingCheckEnum,
   'vf_followup_request.state': missingNamedEnum,
   'vf_item_decision.choice': missingCheckEnum,
   'vf_review_item.review_kind': missingCheckEnum,

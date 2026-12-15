@@ -41,5 +41,9 @@ export type GateDecisionKind = (typeof GATE_DECISIONS)[number];
 
 export const GATE_TARGET_STAGES = ['kickoff', 'alpha', 'beta', 'completed'] as const satisfies readonly ProjectStage[];
 
+export const VALIDATION_ISSUE_STATES = ['reported', 'investigating', 'fix_requested', 'vendor_inquiry', 'on_hold', 'fix_verified', 'by_design', 'waived', 'dismissed'] as const;
+
+export const VALIDATION_ISSUE_FIELDS = ['title', 'body', 'expected', 'actual', 'repro'] as const;
+
 export const EVIDENCE_REF_STATUSES = ['match', 'hash_mismatch', 'unresolved'] as const;
 export const EVIDENCE_REF_ORIGIN_KINDS = ['log_explorer'] as const;

@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import { ATTACHMENT_PREVIEW_DELIMITERS } from '@ap/contract-schemas';
 import { type RowReference, ROW_REFERENCE_LIMITS } from '@ap/contract-schemas/row-reference';
 import type { ValidationIssueActivityEntry, ValidationIssueActivityPage } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
@@ -196,6 +197,16 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue commen
     // The audit and the menu receipt stay ids only: no file name, no row numbers.
     const { rows } = await sql("select detail from core.audit_log where event_type = 'lifecycle.validation_issue.commented' and subject_id = $1", [issueId]);
     expect(rows).toEqual([{ detail: { commentId: id, correctsCommentId: null } }]);
+  });
+
+  it('round-trips every preview delimiter through citation storage and activity', async () => {
+    const issueId = await seedIssue();
+    const file = await attached(issueId);
+    const refs = ATTACHMENT_PREVIEW_DELIMITERS.map(delimiter => ({ ...textRef(file), delimiter }));
+    const id = commentId(await comment(issueId, refs));
+    expect((await storedReferences(id)).map(row => row.delimiter)).toEqual([...ATTACHMENT_PREVIEW_DELIMITERS]);
+    const [entry] = await comments(issueId);
+    expect(entry?.references.map(row => row.delimiter)).toEqual([...ATTACHMENT_PREVIEW_DELIMITERS]);
   });
 
   it('reads a comment without references as an empty list', async () => {

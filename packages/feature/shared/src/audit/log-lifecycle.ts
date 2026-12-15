@@ -4,7 +4,7 @@
 
 import { z } from 'zod';
 
-import { EVIDENCE_REF_ORIGIN_KINDS, GATE_DECISIONS, OPEN_PROJECT_STAGES, PROJECT_KINDS, PROJECT_STAGES } from '../enums/log-lifecycle.js';
+import { EVIDENCE_REF_ORIGIN_KINDS, GATE_DECISIONS, OPEN_PROJECT_STAGES, PROJECT_KINDS, PROJECT_STAGES, VALIDATION_ISSUE_FIELDS, VALIDATION_ISSUE_STATES } from '../enums/log-lifecycle.js';
 import { PROJECT_MATERIALS_PER_ATTACH } from '../project-materials.js';
 import { attachmentDeletedDetail } from './attachments.js';
 
@@ -224,11 +224,10 @@ const issueOccurrenceDetail = z.object({ occurrenceId: z.string().uuid(), roundI
 const issueEvidenceDetail = z.object({ occurrenceId: z.string().uuid(), count: z.number().int().min(1).max(20) }).strict();
 const issueFilesAttachedDetail = z.object({ attachmentIds: z.array(z.string().uuid()).min(1).max(VALIDATION_ISSUE_FILES_PER_ATTACH) }).strict();
 const discussionCommentDetail = z.object({ commentId: z.string().uuid(), correctsCommentId: z.string().uuid().nullable() }).strict();
-// #1808 H3: the one list of validation issue states; platform-api `domain/validation-issue-states.ts` re-exports it as ISSUE_STATES. No reason or comment text.
-export const VALIDATION_ISSUE_STATES = ['reported', 'investigating', 'fix_requested', 'vendor_inquiry', 'on_hold', 'fix_verified', 'by_design', 'waived', 'dismissed'] as const;
+export { VALIDATION_ISSUE_STATES } from '../enums/log-lifecycle.js';
 const ISSUE_STATE = z.enum(VALIDATION_ISSUE_STATES);
 const issueStateChangedDetail = z.object({ transitionId: z.string().uuid(), seq: z.number().int().min(1), fromState: ISSUE_STATE, toState: ISSUE_STATE }).strict();
-const issueCorrectionDetail = z.object({ eventId: z.string().uuid(), field: z.enum(['title', 'body', 'expected', 'actual', 'repro']), correctsEventId: z.string().uuid().nullable() }).strict();
+const issueCorrectionDetail = z.object({ eventId: z.string().uuid(), field: z.enum(VALIDATION_ISSUE_FIELDS), correctsEventId: z.string().uuid().nullable() }).strict();
 
 /** #3809 d: a VF review item linked to the issue that carries its discussion; ids only. Subject id is the issue id. */
 const issueVfItemLinkedDetail = z.object({

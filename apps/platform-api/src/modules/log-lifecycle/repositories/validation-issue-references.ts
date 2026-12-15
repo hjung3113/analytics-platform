@@ -5,6 +5,7 @@ import { type SQL, sql } from 'drizzle-orm';
 import { validationIssueCommentReferences } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
+import type { ParsedRowReference } from '../../../lib/input/row-references.js';
 import { attachmentArchivedSql } from '../../attachments/index.js';
 import type { Viewer } from '../../log-knowledge/index.js';
 
@@ -31,7 +32,7 @@ export async function assertCitableFiles(tx: Tx, viewer: Viewer, issueId: string
 }
 
 /** Stores the citations of a just-inserted comment in the given order (`ordinal` 1..n), on the comment's transaction. */
-export async function insertCommentReferences(tx: Tx, viewer: Viewer, comment: { id: string; issueId: string }, refs: readonly RowReference[]): Promise<void> {
+export async function insertCommentReferences(tx: Tx, viewer: Viewer, comment: { id: string; issueId: string }, refs: readonly ParsedRowReference[]): Promise<void> {
   if (refs.length === 0) return;
   await tx.insert(validationIssueCommentReferences).values(refs.map((ref, i) => ({
     workspaceId: viewer.workspaceId,

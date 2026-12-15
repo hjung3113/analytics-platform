@@ -17,7 +17,8 @@ const schemas = {
   roundDiscussion: z.object({ roundId: id, ...page }).strict(),
 };
 export type ValidationIssueRead = keyof typeof schemas;
+export type ValidationIssueParams<Name extends ValidationIssueRead> = z.output<(typeof schemas)[Name]>;
 export const VALIDATION_ISSUE_PARAM_KEYS = Object.fromEntries(Object.entries(schemas).map(([name, schema]) => [name, Object.keys(schema.shape)])) as Record<ValidationIssueRead, string[]>;
-export function parseValidationIssueParams<A extends ValidationIssueRead>(name: A, params: unknown): z.SafeParseReturnType<unknown, z.output<(typeof schemas)[A]>> {
-  return schemas[name].safeParse(params) as z.SafeParseReturnType<unknown, z.output<(typeof schemas)[A]>>;
+export function parseValidationIssueParams<A extends ValidationIssueRead>(name: A, params: unknown): z.SafeParseReturnType<unknown, ValidationIssueParams<A>> {
+  return schemas[name].safeParse(params) as z.SafeParseReturnType<unknown, ValidationIssueParams<A>>;
 }

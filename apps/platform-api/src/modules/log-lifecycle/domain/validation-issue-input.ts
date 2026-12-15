@@ -1,3 +1,4 @@
+import { VALIDATION_ISSUE_FIELDS } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 import { COMMENT_BODY_MAX, normalizeCommentDocument } from '@ap/contract-schemas/rich-content';
 import { type TipTapDoc, VALIDATION_ISSUE_FILES_PER_ATTACH, VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
@@ -55,7 +56,6 @@ const commentIssue = z.object({ issueId: id, body: z.unknown(), bodyRichContent:
     return { issueId, body: normalized.body, bodyRichContent: doc, correctsCommentId, references };
   });
 
-export const VALIDATION_ISSUE_FIELDS = ['title', 'body', 'expected', 'actual', 'repro'] as const;
 const evidence = z.array(z.object({ fileRef: z.string(), line: z.number(), fileSha256: z.string() }).strict())
   .min(1).max(L.evidencePerOccurrence).transform((refs, ctx) => {
     const parsed = parseEvidenceRefs(refs.map(ref => ({ ...ref, sourceResolved: true })));

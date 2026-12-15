@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import { type Viewer } from '../../log-knowledge/index.js';
+import type { IssueState } from '../domain/validation-issue-states.js';
 import { projectVisibleSql, roundVisibleSql, lockRoundOwner } from './access-visibility.js';
 import { validationIssueOccurrences } from '../../../db/schema/log-lifecycle.js';
 import type { SampleSet } from '../domain/sample-set.js';
@@ -74,11 +75,11 @@ export async function assertCorrection(tx: Tx, viewer: Viewer, kind: 'issue' | '
 }
 
 /** #1808 H3: the chain head of an issue (no row = `reported`, seq 0). Read under the project lock taken by the caller. */
-export interface TransitionHead { seq: number; to_state: string; created_at: string }
+export interface TransitionHead { seq: number; to_state: IssueState; created_at: string }
 export async function lastTransition(tx: Tx, workspaceId: string, issueId: string): Promise<TransitionHead | null> {
   const rows = await tx.execute(sql`select t.seq, t.to_state, t.created_at::text as created_at from log_lifecycle.validation_issue_transition t
     where t.workspace_id = ${workspaceId}::uuid and t.issue_id = ${issueId}::uuid order by t.seq desc limit 1`);
-  const row = rows.rows[0] as { seq: number | string; to_state: string; created_at: string } | undefined;
+  const row = rows.rows[0] as { seq: number | string; to_state: IssueState; created_at: string } | undefined;
   return row ? { seq: Number(row.seq), to_state: row.to_state, created_at: row.created_at } : null;
 }
 export async function issueCommentExists(tx: Tx, workspaceId: string, issueId: string, commentId: string): Promise<boolean> {
