@@ -6,9 +6,26 @@ const PROJECT = '14470000-0000-4000-8000-000000000101';
 const ROUND = '14470000-0000-4000-8000-000000000201';
 const REQUEST = '14470000-0000-4000-8000-000000000301';
 const ATTEMPT = '14470000-0000-4000-8000-000000000401';
+const SOURCE_REQUEST = '14470000-0000-4000-8000-000001778301';
+const SOURCE_ATTEMPT = '14470000-0000-4000-8000-000001778401';
+const SOURCE_FOCUS = '1:184';
+const SOURCE_LOCATION = 's3://synthetic/sample-01.log:184';
+const SOURCE_LINE = '184 Module 1 End Job-2';
+const openRuleSource = { name: /s3:\/\/synthetic\/sample-01\.log:184 원본에서 보기$/ };
+const DIAGNOSTIC = 'synthetic-validator:synthetic-long';
 const modelNode = 'v/14470000-0000-4000-8000-000000000011/p/14470000-0000-4000-8000-000000000021/m/14470000-0000-4000-8000-000000000001';
 const roundPath = `/log-dev/log-model-round/${PROJECT}/${ROUND}`;
 const projectPath = `/log-dev/log-model-project/${PROJECT}`;
+const projectResults = `${projectPath}?v=1&round=${ROUND}&stage=validate&view=verify`;
+
+async function openRule(page: Page, rule: string) {
+  const results = page.getByRole('table', { name: '규칙 결과', exact: true });
+  await results.getByRole('button', { name: new RegExp(`^${rule} · .+ 상세 열기$`) }).click();
+  return page.getByRole('dialog', { name: '규칙 상세', exact: true });
+}
+
+const originalLine = (page: Page) => page.getByRole('dialog', { name: '레코드 상세', exact: true })
+  .getByRole('heading', { name: '원문 줄', exact: true }).locator('xpath=..');
 
 type RoundFixture = {
   id: string;
@@ -113,49 +130,97 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
 
   test('restores the original record drawer at the linked file and line', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
-    await page.goto(`${projectPath}?v=1&round=${ROUND}&stage=validate&view=verify&request=${REQUEST}&attempt=${ATTEMPT}`);
-    const results = page.getByRole('table', { name: '규칙 결과', exact: true });
-    await expect(results).toBeVisible();
-    await results.getByRole('button', { name: /상세 열기$/ }).first().click();
-    await page.getByRole('button', { name: '원본에서 보기' }).first().click();
-    await expect(page).toHaveURL(url => url.searchParams.get('view') === 'source' &&
-      /^1:18\d$/.test(url.searchParams.get('sourceFocus') ?? '') && url.searchParams.get('sourceDrawer') === 'record');
+    await page.goto(`${projectResults}&request=${SOURCE_REQUEST}&attempt=${SOURCE_ATTEMPT}`);
+    const rule = await openRule(page, 'RULE-001');
+    await rule.getByRole('button', openRuleSource).first().click();
+    const selected = (url: URL) => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
+      url.searchParams.get('request') === SOURCE_REQUEST && url.searchParams.get('attempt') === SOURCE_ATTEMPT &&
+      url.searchParams.get('view') === 'source' && url.searchParams.get('sourceFocus') === SOURCE_FOCUS &&
+      url.searchParams.get('sourceDrawer') === 'record';
+    await expect(page).toHaveURL(selected);
     const record = page.getByRole('dialog', { name: '레코드 상세', exact: true });
-    const line = new URL(page.url()).searchParams.get('sourceFocus')!.split(':')[1]!;
-    const original = record.getByRole('heading', { name: '원문 줄', exact: true }).locator('xpath=..');
-    const contents = new RegExp(`${line} Module \\d (Start|End) Job-\\d`);
-    await expect(original).toContainText(contents);
+    await expect(record.getByRole('region', { name: '레코드 상세' }).getByText(SOURCE_LOCATION, { exact: true })).toBeVisible();
+    await expect(originalLine(page)).toContainText(SOURCE_LINE);
     await page.reload();
-    await expect(original).toContainText(contents);
-    await page.getByRole('tab', { name: '시퀀스', exact: true }).click();
-    await expect(page).toHaveURL(url => url.searchParams.get('sourceTab') === 'sequence' && url.searchParams.get('sourceFocus') === `1:${line}`);
-    await expect(original).toContainText(contents);
+    await expect(page).toHaveURL(selected);
+    await expect(originalLine(page)).toContainText(SOURCE_LINE);
+    const sequence = page.getByRole('tablist', { name: '로그 보기' }).getByRole('tab', { name: '시퀀스', exact: true });
+    await sequence.click();
+    await expect(sequence).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(url => selected(url) && url.searchParams.get('sourceTab') === 'sequence');
+    await expect(record.getByRole('region', { name: '레코드 상세' }).getByText(SOURCE_LOCATION, { exact: true })).toBeVisible();
+    await expect(originalLine(page)).toContainText(SOURCE_LINE);
     await expect(page.getByRole('dialog')).toHaveCount(1);
     await evidence(page, testInfo, 'project-round-source-record-after-reload');
     await record.getByRole('button', { name: '상세 닫기' }).click();
     await expect(page).toHaveURL(url => !url.searchParams.has('sourceFocus') && !url.searchParams.has('sourceDrawer'));
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.goBack();
-    await expect(original).toContainText(contents);
+    await expect(page).toHaveURL(url => selected(url) && url.searchParams.get('sourceTab') === 'sequence');
+    await expect(originalLine(page)).toContainText(SOURCE_LINE);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+  });
+
+  test('mismatched Source evidence stays on the earlier attempt on both Round addresses', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    for (const path of [`${roundPath}?v=1&view=verify`, projectResults]) {
+      await page.goto(`${path}&request=${REQUEST}&attempt=${ATTEMPT}`);
+      const drawer = await openRule(page, 'SEQ-002');
+      await expect(drawer.getByText('원본 해시 불일치', { exact: true })).toBeVisible();
+      await expect(drawer.getByText('s3://synthetic/sample-01.log:185', { exact: true })).toBeVisible();
+      await expect(drawer.getByRole('button', { name: /원본에서 보기$/ })).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: '원문 줄', exact: true })).toHaveCount(0);
+      await expect(page).toHaveURL(url => url.searchParams.get('request') === REQUEST &&
+        url.searchParams.get('attempt') === ATTEMPT && !url.searchParams.has('sourceFocus') && !url.searchParams.has('sourceDrawer'));
+    }
+    await evidence(page, testInfo, 'project-round-earlier-attempt-source-mismatch');
   });
 
   for (const outcome of ['empty', 'forbidden'] as const) {
     test(`project Source keeps the requested record unavailable when the exact read is ${outcome}`, async ({ page }, testInfo) => {
       await signInAs(page, 'admin');
-      await page.goto(`${projectPath}?v=1&round=${ROUND}&stage=validate&view=verify&request=${REQUEST}&attempt=${ATTEMPT}`);
-      const results = page.getByRole('table', { name: '규칙 결과', exact: true });
-      await expect(results).toBeVisible();
+      await page.goto(`${projectResults}&request=${SOURCE_REQUEST}&attempt=${SOURCE_ATTEMPT}`);
+      const rule = await openRule(page, 'RULE-001');
       await forceEndpointOutcome(page, 'logExplorer.window', outcome);
-      await results.getByRole('button', { name: /상세 열기$/ }).first().click();
-      await page.getByRole('button', { name: '원본에서 보기' }).first().click();
+      await rule.getByRole('button', openRuleSource).first().click();
       const record = page.getByRole('dialog', { name: '레코드 상세', exact: true });
-      await expect(record).toBeVisible();
+      const message = outcome === 'empty' ? '조건에 맞는 결과가 없습니다' : '권한 철회 · 원문을 열 수 없습니다.';
+      await expect(record.getByText(message, { exact: true })).toBeVisible();
       await expect(record.locator('[aria-busy="true"]')).toHaveCount(0);
       await expect(record.getByRole('heading', { name: '원문 줄', exact: true })).toHaveCount(0);
+      await expect(record.getByRole('region', { name: '레코드 상세' }).getByText(SOURCE_LOCATION, { exact: true })).toBeVisible();
       await expect(page).toHaveURL(url => url.searchParams.get('round') === ROUND &&
-        /^1:18\d$/.test(url.searchParams.get('sourceFocus') ?? '') && url.searchParams.get('sourceDrawer') === 'record');
+        url.searchParams.get('request') === SOURCE_REQUEST && url.searchParams.get('attempt') === SOURCE_ATTEMPT &&
+        url.searchParams.get('sourceFocus') === SOURCE_FOCUS && url.searchParams.get('sourceDrawer') === 'record');
       await evidence(page, testInfo, `project-round-source-${outcome}`);
     });
   }
+
+  test('restores the same exact diagnostic on both Round addresses after reload and Source Back', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    for (const path of [`${roundPath}?v=1`, `${projectPath}?v=1&round=${ROUND}&stage=validate`]) {
+      await page.goto(`${path}&view=diagnostics&request=${REQUEST}&attempt=${ATTEMPT}&diagnostic=${encodeURIComponent(DIAGNOSTIC)}`);
+      const detail = page.getByTestId('diagnostic-detail-frame');
+      const assertDiagnostic = async () => {
+        await expect(detail.getByRole('heading', { name: '시도 전체 분석 · 긴 설명', exact: true })).toBeVisible();
+        await expect(detail.getByRole('table', { name: '합성 16열 표', exact: true })).toBeVisible();
+        await expect(page).toHaveURL(url => url.pathname === path.split('?')[0] &&
+          url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT &&
+          url.searchParams.get('diagnostic') === DIAGNOSTIC && url.searchParams.get('view') === 'diagnostics');
+      };
+      await assertDiagnostic();
+      await page.reload();
+      await assertDiagnostic();
+      await detail.getByRole('button', { name: '원본에서 보기', exact: true }).click();
+      await expect(originalLine(page)).toContainText(SOURCE_LINE);
+      await expect(page).toHaveURL(url => url.searchParams.get('view') === 'source' && url.searchParams.get('sourceFocus') === SOURCE_FOCUS);
+      await expect(page.getByRole('dialog')).toHaveCount(1);
+      await page.goBack();
+      await assertDiagnostic();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+    await evidence(page, testInfo, 'project-round-exact-diagnostic-after-source-back');
+  });
 
   for (const { label, pathname, role, name, item, returns } of [
     { label: 'Development work', pathname: '/log-dev/log-start-board', role: 'admin', name: /VF-002 · 결함 후보 · 검사/, item: 'VF-002', returns: true },
@@ -188,12 +253,21 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
       else await expect(back).toHaveCount(0);
       await evidence(page, testInfo, `project-round-item-from-${pathname.split('/').at(-1)}`);
       await drawer.getByRole('button', { name: '상세 닫기', exact: true }).click();
-      await expect(drawer).toBeHidden();
-      await expect(page.locator('#platform-main')).toBeFocused();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
+        url.searchParams.get('stage') === 'review' && url.searchParams.get('view') === 'vf-review' &&
+        url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT &&
+        !url.searchParams.has('vfItem') && url.searchParams.get('returnTo') === returnTo);
+      const content = page.getByRole('main').locator('[data-platform-page-content]');
+      await expect(content).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(content.locator(':focus')).toHaveCount(1);
       if (returnTo) {
-        await back.click();
-        await expect(page).toHaveURL(url => url.pathname === pathname);
-      }
+        await back.press('Enter');
+        const expected = new URL(returnTo, produced.origin);
+        await expect(page).toHaveURL(url => url.pathname === expected.pathname &&
+          [...expected.searchParams].every(([key, value]) => url.searchParams.get(key) === value));
+      } else await expect(back).toHaveCount(0);
     });
   }
 
