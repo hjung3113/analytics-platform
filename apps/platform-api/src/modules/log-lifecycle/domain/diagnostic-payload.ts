@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { DIAGNOSTIC_ITEM_ORIGINS } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 import { unsafeText } from '../../../lib/text-safety.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
@@ -27,7 +28,7 @@ const evidence = z.object({ fileRef: text(1, 1024), line: z.number().int().min(1
 const column = z.object({ key, label: text(1, 80), type: z.enum(['string', 'number', 'boolean']) }).strict();
 const table = z.object({ tableKey: key, title: text(0, 200).optional(), columns: z.array(column).min(1).max(16), rows: z.array(z.record(z.unknown())).max(200) }).strict();
 const item = z.object({
-  itemKey: z.string().regex(/^[A-Za-z0-9._:-]{1,200}$/), origin: z.enum(['rule', 'analysis']), ruleId: text(1, 200).optional(),
+  itemKey: z.string().regex(/^[A-Za-z0-9._:-]{1,200}$/), origin: z.enum(DIAGNOSTIC_ITEM_ORIGINS), ruleId: text(1, 200).optional(),
   title: text(1, 200), explanation: text(0, 4000).optional(), evidenceRefs: z.array(evidence).max(20).optional(), tables: z.array(table).max(4).optional(),
 }).strict();
 const schema = z.object({ schemaVersion: z.literal(1), producer: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/), producerVersion: z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/), inputManifestDigest: sha, items: z.array(item).min(1).max(500) }).strict();
