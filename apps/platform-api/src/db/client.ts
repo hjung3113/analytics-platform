@@ -21,11 +21,15 @@ export type Db = NodePgDatabase<typeof schema>;
 /** A `Db` bound to one checked-out connection: everything (and every transaction) on it uses that connection only. */
 export const dbOnClient = (client: pg.PoolClient): Db => drizzle(client, { schema });
 
+// Drizzle builds relational schema metadata when binding a client. Reuse the
+// adapter across checkouts of that client, while Drizzle creates a fresh transaction each time.
+const transactionDbs = new WeakMap<pg.PoolClient, Db>();
+
 /** Own checkout through transaction startup and cleanup. Drizzle 0.38.2 starts BEGIN before its release guard. */
 export async function transactionOnPool<T>(
   db: Db,
   work: (tx: DrizzleTx) => Promise<T>,
-  config: PgTransactionConfig,
+  config?: PgTransactionConfig,
 ): Promise<T> {
   if (!('$client' in db) || !(db.$client instanceof pg.Pool)) {
     throw new Error('Expected a pool-backed database');
@@ -34,7 +38,12 @@ export async function transactionOnPool<T>(
   let discard = true;
   let callbackFailure: Error | undefined;
   try {
-    const result = await dbOnClient(client).transaction(async tx => {
+    let clientDb = transactionDbs.get(client);
+    if (!clientDb) {
+      clientDb = dbOnClient(client);
+      transactionDbs.set(client, clientDb);
+    }
+    const result = await clientDb.transaction(async tx => {
       try {
         return await work(tx);
       } catch (cause) {
@@ -102,6 +111,7 @@ export function createDb(url: string, opts: CreateDbOptions = {}): DbHandle {
   });
   if (onPoolError) attachPoolErrorListener(pool, onPoolError);
   const db = drizzle(pool, { schema });
+  db.transaction = (work, config) => transactionOnPool(db, work, config);
   return {
     db,
     pool,
