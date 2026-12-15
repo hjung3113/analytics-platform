@@ -151,8 +151,8 @@ export function useMyMenuSelectionChange(view: MenuView, href: string) {
   const menu = registry.menuById(view.menuId);
   const support = useSyncExternalStore(supports?.subscribe ?? noSubscribe, () => resolveSavedViewSupport(menu, supports));
   if (!menu.features.savedView || !canOpen(view.menuId) || (view.context.relativePeriod && defaultRangeTo === null)) return null;
-  // An unresolved or unreadable address exposes fallback Context, which cannot establish the applied selection.
-  if (platformScreen === 'share' || contractError !== null) return null;
+  // The incomplete metric pair is checked after decoding, so the applied selection is still known.
+  if (platformScreen === 'share' || (contractError !== null && contractError.code !== 'metric_pair_incomplete')) return null;
   const { global: arrival } = parseQuery(href.split('?')[1] ?? '');
   if (arrival.scopeId === scope.scopeId && arrival.scopeId !== null && scope.status !== 'valid') {
     // An authorized row can queue a pick during validation. Only the forecast uses the existing session grant.

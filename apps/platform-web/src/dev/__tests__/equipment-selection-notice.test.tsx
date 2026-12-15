@@ -74,7 +74,7 @@ async function mount(href: string, { shell = false, children, mode = 'v1', prepa
   render(<I18nProvider>
     <PlatformProvider registry={registry} adapter={assembly.adapter} equipmentAxes={EQUIPMENT_AXES}
       location={createBasePathLocation(base)} addressMode={mode} addressStates={assembly.addressStates} savedViews={savedViews}
-      slots={shell ? { features: featureSlot() } : undefined}>
+      slots={shell ? { features: featureSlot(), ...(pinned && { contextBar: <GlobalContextBar /> }) } : undefined}>
       {shell ? <AppShell>{content}</AppShell> : content}
     </PlatformProvider>
   </I18nProvider>);
@@ -221,6 +221,58 @@ describe('§22 equipment selection changes', () => {
       expect(get).toHaveBeenCalledTimes(1);
       expect(parseQuery(window.location.search).global.selection).toEqual(restored);
     });
+  });
+
+  function RouteErrorMyMenusFixture() {
+    const { scope } = usePlatform();
+    return <><RouteOutlet /><AppliedSelection /><output aria-label="Scope validation">{scope.status}</output></>;
+  }
+
+  it.each(['validating', 'valid'] as const)('forecasts a My Menus restore from readable Context with an incomplete metric pair and %s Scope', async status => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const validation = deferred<ScopeCheck>();
+    const finishRead = deferred<void>();
+    const metric = '&metricId=cycle_time';
+    const store = await mount(master + scope + applied + periodAndRoom + metric, {
+      shell: true, pinned: { selection: ['PHOTO0103'] }, children: <RouteErrorMyMenusFixture />,
+      prepare: ({ adapter }) => { vi.spyOn(adapter, 'validateScope').mockReturnValue(validation.promise); },
+    });
+    if (status === 'valid') await act(async () => validation.resolve(validScope));
+
+    const main = screen.getByRole('main');
+    expect(within(main).getByText(/^지표만 있고 버전이 없습니다\./)).toBeVisible();
+    expect(screen.getByLabelText('Scope validation').textContent).toBe(status);
+    expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0105');
+    const toggle = screen.getByRole('button', { name: '설비관리' });
+    if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+    const myMenus = await screen.findByRole('region', { name: '내 메뉴' });
+    const link = within(myMenus).getByRole('link', { name: viewName });
+    const href = base + '/mars/cycle-time' + scope + periodAndRoom.replaceAll(':', '%3A') + applied + metric;
+    expect(link).toHaveAttribute('href', href);
+    expectNotice(link, mayReplace);
+
+    const read = store!.get.bind(store);
+    const get = vi.spyOn(store!, 'get').mockImplementation(async id => {
+      const result = await read(id);
+      await finishRead.promise;
+      return result;
+    });
+    Object.defineProperty(main, 'scrollTo', { value: vi.fn() });
+    fireEvent.click(link);
+    await screen.findByRole('heading', { level: 1, name: '사이클타임 상세' });
+    expect(window.location.pathname).toBe(base + '/mars/cycle-time');
+    if (status === 'validating') {
+      expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0105');
+      expect(screen.getByLabelText('Scope validation')).toHaveTextContent('validating');
+      expect(get).not.toHaveBeenCalled();
+      await act(async () => validation.resolve(validScope));
+    }
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText('Scope validation').textContent).toBe('valid');
+    expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0105');
+    await act(async () => finishRead.resolve());
+    await waitFor(() => expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0103'));
+    expect(parseQuery(window.location.search).global.selection).toEqual(['PHOTO0103']);
   });
 
   it.each(['forbidden', 'unknown_scope', 'error'] as const)('removes a pending forecast and skips restore on a %s Scope verdict', async status => {
