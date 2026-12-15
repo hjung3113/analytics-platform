@@ -150,6 +150,8 @@ function withBound(options: readonly string[], value: string): string[] {
 
 export type ChartPoint = { x: string; seriesId: string; value: number | null };
 export type ChartPointAction = { id: string; label: string; onSelect: (point: ChartPoint) => void; disabled?: boolean;
+  /** A nonempty reason disables the action and is shown below its label. */
+  disabledReason?: string;
   /** The action may change page keys while staying on the chart: close returns focus to the opener (06 §16). */
   keepsFocus?: boolean };
 type PointEvent = { seriesId?: string; value?: unknown; name?: string; dataIndex?: number; event?: { event?: PointerGesture & { preventDefault?: () => void; clientX?: number; clientY?: number } } };

@@ -427,6 +427,36 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
   });
 });
 
+test.describe('HW Time cross-menu return (#4061)', () => {
+  const returnRow = (page: Page) => page.getByRole('main').locator('[data-return-row]');
+
+  test('HW Time returns to the explicit source with its original conditions', async ({ page }, testInfo) => {
+    await signInAs(page, 'engineer');
+    const source = `/clas/operation-time?v=1&scopeId=MEM${TWO_DAYS}&roomNames=PHOTO&eqp=PHOTO0103&days=09-24/09-24`;
+    await page.goto(source);
+    const ranking = page.getByRole('region', { name: '설비별 동작시간', exact: true });
+    await expect(ranking.getByText(/^합성 데이터 · 2026-09-24 00:00:00 – 2026-09-25 00:00:00/)).toBeVisible();
+    const original = new URL(page.url());
+    // Direct arrivals have the same safe return target but no in-tab source record.
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&returnTo=${encodeURIComponent(original.pathname + original.search)}`);
+    await expect(panel(page, 'current').getByRole('img')).toBeVisible();
+    await evidence(page, testInfo, 'hw-time-explicit-return-arrival');
+    const back = returnRow(page).getByRole('link', { name: '← 이전 화면으로 돌아가기', exact: true });
+    await expect(back).toBeVisible();
+    await back.click();
+    await expect(page).toHaveURL(original.href);
+    await expect(ranking.getByText(/^합성 데이터 · 2026-09-24 00:00:00 – 2026-09-25 00:00:00/)).toBeVisible();
+  });
+
+  test('HW Time ordinary arrival keeps its existing return behavior', async ({ page }) => {
+    await signInAs(page, 'engineer');
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
+    await expect(panel(page, 'current').getByRole('img')).toBeVisible();
+    await expect(returnRow(page)).toHaveCount(0);
+    expect(query(page).has('returnTo')).toBe(false);
+  });
+});
+
 test.describe('HW Time stepped workspace — drill, options, add and pin', () => {
   test.beforeEach(async ({ page }) => { await signInAs(page, 'engineer'); });
 

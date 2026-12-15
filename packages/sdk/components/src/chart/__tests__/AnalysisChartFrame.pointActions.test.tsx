@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
@@ -81,6 +82,97 @@ describe('point-dependent pointActions (#690n)', () => {
     expect((screen.getByRole('button', { name: '지점 동작' }) as HTMLButtonElement).disabled).toBe(true);
     openMenu();
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+});
+
+describe('point menu availability (#4061)', () => {
+  const point = { x: 'R2', seriesId: 'b', value: 2 };
+  const reason = 'This series has no comparison data';
+  const openOnMark = () => act(() => plotProps?.onEvents?.contextmenu?.({
+    seriesId: point.seriesId, name: point.x, dataIndex: 1, value: point.value,
+    event: { event: new MouseEvent('contextmenu', { button: 2, buttons: 2, clientX: 50, clientY: 60 }) },
+  }, {} as never));
+
+  it('Point menu exposes a disabled reason on the clicked mark', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const pointActions = vi.fn((target: ChartPoint) => [{
+      id: 'compare', label: 'Compare', onSelect, disabled: true,
+      disabledReason: target.seriesId === point.seriesId && target.x === point.x ? reason : 'Other point',
+    }]);
+    mount({ pointActions });
+    await screen.findByRole('img');
+    choose('R1');
+    openOnMark();
+    const item = await screen.findByRole('menuitem', { name: 'Compare' });
+    expect(pointActions).toHaveBeenLastCalledWith(point);
+    expect.soft(within(item).queryByText(reason)).toBeVisible();
+    expect.soft(item).toHaveAccessibleDescription(reason);
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    await user.click(item);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, false])('Point menu exposes a disabled reason from the keyboard (disabled=%s)', async disabled => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const pointActions = vi.fn((target: ChartPoint) => [{
+      id: 'compare', label: 'Compare', onSelect, disabled,
+      disabledReason: target.seriesId === point.seriesId && target.x === point.x ? reason : 'Other point',
+    }]);
+    mount({ pointActions });
+    const image = await screen.findByRole('img');
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 300, 200));
+    act(() => plotProps?.onReady?.({
+      getWidth: () => 300,
+      getDom: () => image,
+      dispatchAction: vi.fn(),
+      getModel: () => ({ getSeries: () => [{
+        id: point.seriesId,
+        getData: () => ({ indexOfRawIndex: (index: number) => index,
+          getItemLayout: () => ({ x: 40, y: 80, width: 20, height: 30 }) }),
+      }] }),
+    } as unknown as Parameters<NonNullable<EChartProps['onReady']>>[0]));
+    await user.selectOptions(picker(), JSON.stringify([point.seriesId, point.x]));
+    screen.getByRole('group', { name: '차트 지점' }).focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    const item = await screen.findByRole('menuitem', { name: 'Compare' });
+    const anchorId = screen.getByRole('menu').getAttribute('aria-labelledby');
+    expect(document.getElementById(anchorId!)?.style.getPropertyValue('--point-menu-height')).toBe('30px');
+    expect(pointActions).toHaveBeenLastCalledWith(point);
+    expect.soft(within(item).queryByText(reason)).toBeVisible();
+    expect.soft(item).toHaveAccessibleDescription(reason);
+    expect.soft(item).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{ArrowDown}');
+    expect(item).toHaveFocus();
+    await user.keyboard('{Enter}[Space]');
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, ''])('Point menu keeps legacy disabled actions unavailable (reason=%j)', async disabledReason => {
+    const onSelect = vi.fn();
+    mount({ pointActions: [{ id: 'compare', label: 'Compare', disabled: true, disabledReason, onSelect }] });
+    await screen.findByRole('img');
+    openMenu();
+    const item = await screen.findByRole('menuitem', { name: 'Compare' });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item).not.toHaveAccessibleDescription();
+    fireEvent.click(item);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, ''])('Point menu runs the enabled action for the menu point (reason=%j)', async disabledReason => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    mount({ pointActions: [{ id: 'inspect', label: 'Inspect', disabledReason, onSelect }] });
+    await screen.findByRole('img');
+    choose('R1');
+    openOnMark();
+    const item = await screen.findByRole('menuitem', { name: 'Inspect' });
+    expect(item).not.toHaveAttribute('aria-disabled');
+    expect(item).not.toHaveAccessibleDescription();
+    await user.click(item);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(point);
   });
 });
 

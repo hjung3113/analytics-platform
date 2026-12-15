@@ -6,6 +6,11 @@ import { HW_TIME_CONTEXT, hwTime, hwTimeOverview } from './endpoints';
 import { CHART_MARK_PAGE_KEYS } from './shared/chartMarkKeys';
 
 describe('manifest', () => {
+  it('accepts the explicit return address as navigation state outside saved views', () => {
+    expect(manifests[0]?.pageKeys).toContain('returnTo');
+    expect(manifests[0]?.savedViewSupport?.pageKeys).not.toContain('returnTo');
+  });
+
   it('makes HW Time discoverable by 가동 and runtime', () => {
     expect(manifests.find(menu => menu.id === 'hw-time')?.keywords)
       .toMatchObject({ ko: expect.arrayContaining(['가동']), en: expect.arrayContaining(['runtime']) });
