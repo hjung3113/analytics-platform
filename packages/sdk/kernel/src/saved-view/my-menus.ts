@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useRef, useState, useSyncExternalStore } from 'react';
-import { parseQuery, type MenuView } from '@ap/contracts';
+import { incompleteMetricPair, parseQuery, type MenuView } from '@ap/contracts';
 import { AppContext, type UsageNavTrail } from '../platform/contexts';
 import { useHostPlatform } from '../platform/hooks';
 import { compareEquipmentSelection } from '../platform/equipment-selection-notice';
+import { classifyMetricInit } from '../registry/metric-init';
 import { siteBoundDropped } from './restore';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 
@@ -147,13 +148,20 @@ const noSubscribe = () => () => {};
 /** Forecast what the ordinary sidebar activation can apply. The native href only opens the menu. */
 export function useMyMenuSelectionChange(view: MenuView, href: string) {
   const supports = useContext(AppContext)?.internal.savedViewSupports;
-  const { registry, canOpen, session, scope, global, defaultRangeTo, platformScreen, contractError } = useHostPlatform();
+  const { adapter, registry, canOpen, session, scope, global, defaultRangeTo, platformScreen, contractError } = useHostPlatform();
   const menu = registry.menuById(view.menuId);
   const support = useSyncExternalStore(supports?.subscribe ?? noSubscribe, () => resolveSavedViewSupport(menu, supports));
   if (!menu.features.savedView || !canOpen(view.menuId) || (view.context.relativePeriod && defaultRangeTo === null)) return null;
   // The incomplete metric pair is checked after decoding, so the applied selection is still known.
   if (platformScreen === 'share' || (contractError !== null && contractError.code !== 'metric_pair_incomplete')) return null;
   const { global: arrival } = parseQuery(href.split('?')[1] ?? '');
+  const { metricId, metricVersion } = arrival;
+  if (metricId !== null && metricVersion === null) {
+    // An ID-only metric can block the pinned menu before it can restore the view.
+    if (incompleteMetricPair(menu, metricId, metricVersion)) return null;
+    const metricInit = classifyMetricInit(adapter.publishedMetrics(), menu.initializesMetric === true, metricId, metricVersion);
+    if (metricInit.phase === 'blocked') return null;
+  }
   if (arrival.scopeId === scope.scopeId && arrival.scopeId !== null && scope.status !== 'valid') {
     // An authorized row can queue a pick during validation. Only the forecast uses the existing session grant.
     if (scope.status !== 'validating' || !session.scopes.some(grant => grant.id === arrival.scopeId)) return null;

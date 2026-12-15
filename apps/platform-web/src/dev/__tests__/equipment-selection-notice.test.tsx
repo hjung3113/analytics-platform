@@ -32,7 +32,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function pinnedViewStore(assembly: Assembly, { selection, scopeId = 'MEM' }: { selection?: string[]; scopeId?: string | null }) {
+type PinnedView = { selection?: string[]; scopeId?: string | null; menuId?: string; menuSchemaVersion?: number };
+
+async function pinnedViewStore(assembly: Assembly, { selection, scopeId = 'MEM', menuId = 'cycle-time', menuSchemaVersion = 2 }: PinnedView) {
   const entries = new Map<string, string>();
   const storage = {
     getItem: (key: string) => entries.get(key) ?? null,
@@ -50,16 +52,16 @@ async function pinnedViewStore(assembly: Assembly, { selection, scopeId = 'MEM' 
     menuPermissionsOf: id => registry.has(id) ? menuPermissions(registry.menuById(id)) : undefined,
   });
   expect(await store.save({
-    schemaVersion: 1, kind: 'menu-view', name: '설비 뷰', menuId: 'cycle-time', myMenu: true,
+    schemaVersion: 1, kind: 'menu-view', name: '설비 뷰', menuId, myMenu: true,
     ...(scopeId === null ? {} : { savedScopeId: scopeId }),
-    menuSchemaVersion: 2, page: {}, chartOptions: {}, layout: null, panels: null,
+    menuSchemaVersion, page: {}, chartOptions: {}, layout: null, panels: null,
     context: { from, to, roomNames: ['PHOTO'], ...(selection === undefined ? {} : { selection }) },
   })).toMatchObject({ ok: true });
   return store;
 }
 
 async function mount(href: string, { shell = false, children, mode = 'v1', prepare, pinned }: {
-  shell?: boolean; children?: React.ReactNode; mode?: AddressMode; prepare?: (assembly: Assembly, store?: SavedViewStore) => Promise<void> | void; pinned?: { selection?: string[]; scopeId?: string | null };
+  shell?: boolean; children?: React.ReactNode; mode?: AddressMode; prepare?: (assembly: Assembly, store?: SavedViewStore) => Promise<void> | void; pinned?: PinnedView;
 } = {}) {
   if (shell) setRole('admin');
   const assembly = await createAssembly({ registry }) as Assembly;
@@ -273,6 +275,60 @@ describe('§22 equipment selection changes', () => {
     await act(async () => finishRead.resolve());
     await waitFor(() => expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0103'));
     expect(parseQuery(window.location.search).global.selection).toEqual(['PHOTO0103']);
+  });
+
+  it.each([
+    {
+      menuId: 'hw-time', menuSchemaVersion: 1, name: '설비 뷰 · HW Time', metricId: 'cycle_time',
+      error: '주소에 쓸 수 없는 값이 있습니다', body: /^지표만 있고 버전이 없습니다\./,
+    },
+    {
+      menuId: 'cycle-time', menuSchemaVersion: 2, name: viewName, metricId: 'review_unknown_metric',
+      error: '지표를 확인하지 못했습니다', body: 'review_unknown_metric 지표를 열 수 없습니다. 지우고 다시 고르세요.',
+    },
+    {
+      menuId: 'cycle-time', menuSchemaVersion: 2, name: viewName, metricId: 'queue_time',
+      error: '발행 버전이 없습니다', body: '발행된 버전이 없습니다. 다른 지표를 고르세요.',
+    },
+    {
+      source: '/mars/cycle-time', sourceBody: 'review_unknown_metric 지표를 열 수 없습니다. 지우고 다시 고르세요.',
+      menuId: 'hw-time', menuSchemaVersion: 1, name: '설비 뷰 · HW Time', metricId: 'review_unknown_metric',
+      error: '주소에 쓸 수 없는 값이 있습니다', body: /^지표만 있고 버전이 없습니다\./,
+    },
+  ])('omits the My Menus forecast when $metricId blocks the $menuId destination', async ({
+    source = master, sourceBody = /^지표만 있고 버전이 없습니다\./, menuId, menuSchemaVersion, name, metricId, error, body,
+  }) => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const metric = '&metricId=' + metricId;
+    const store = await mount(source + scope + applied + periodAndRoom + metric, {
+      shell: true, pinned: { selection: ['PHOTO0103'], menuId, menuSchemaVersion }, children: <RouteErrorMyMenusFixture />,
+      prepare: ({ adapter }) => { vi.spyOn(adapter, 'validateScope').mockResolvedValue(validScope); },
+    });
+    await waitFor(() => expect(screen.getByLabelText('Scope validation').textContent).toBe('valid'));
+    const main = within(screen.getByRole('main'));
+    expect(main.getByText(sourceBody)).toBeVisible();
+    expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0105');
+
+    const rail = within(screen.getByRole('group', { name: '시스템 섹션' }));
+    const toggle = rail.getByRole('button', { current: true });
+    if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+    const myMenus = await screen.findByRole('region', { name: '내 메뉴' });
+    const link = within(myMenus).getByRole('link', { name });
+    const href = base + '/mars/' + menuId + scope + periodAndRoom.replaceAll(':', '%3A') + applied + metric;
+    expect(link).toHaveAttribute('href', href);
+    expect.soft(link).not.toHaveAccessibleDescription();
+    expect.soft(within(link).queryByText(mayReplace)).not.toBeInTheDocument();
+    expect.soft(within(link).queryByText(mayClear)).not.toBeInTheDocument();
+
+    const get = vi.spyOn(store!, 'get');
+    Object.defineProperty(screen.getByRole('main'), 'scrollTo', { value: vi.fn() });
+    fireEvent.click(link);
+    expect(window.location.pathname + window.location.search).toBe(href);
+    // The contract-error state repeats its label in the page heading and the message.
+    expect((await main.findAllByText(error))[0]).toBeVisible();
+    expect(main.getByText(body)).toBeVisible();
+    expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0105');
+    expect(get).not.toHaveBeenCalled();
   });
 
   it.each(['forbidden', 'unknown_scope', 'error'] as const)('removes a pending forecast and skips restore on a %s Scope verdict', async status => {
