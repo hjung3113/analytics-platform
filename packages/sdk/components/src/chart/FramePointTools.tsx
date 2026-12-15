@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import type { Lang, useMessages } from '@ap/kernel';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@ap/ui';
 import type { COMPONENTS_MESSAGES } from '../messages';
+import { PanelListRows } from '../workspace/PanelListRows';
 import type { AnalysisChartHorizontalOptions, ChartPoint, ChartPointAction, ChartSeries } from './AnalysisChartFrame';
 import { unknownLabel } from './analysisChartShared';
 import { chartPointKey, statusText, type ChartStatus } from './chartStatus';
@@ -23,11 +24,15 @@ type MenuProps = {
 function FramePointMenuContent({ menu, menuAnchor, menuActions, pointMenuOpen, menuPoint }: MenuProps) {
   return <DropdownMenuContent ref={menu.contentRef} align={menuAnchor ? 'start' : 'end'} side={menuAnchor?.kind === 'point' ? 'right' : 'bottom'}
     sideOffset={menuAnchor?.kind === 'pointer' ? 0 : undefined} collisionPadding={menuAnchor ? 8 : undefined} onCloseAutoFocus={menu.onCloseAutoFocus}>
-    {menuActions.map(action => <DropdownMenuItem key={action.id} disabled={action.disabled} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring" onSelect={() => {
-      if (!pointMenuOpen || !menuPoint) return;
-      if (action.keepsFocus) menu.stayOnChart();
-      action.onSelect(menuPoint);
-    }}>{action.label}</DropdownMenuItem>)}
+    {menuActions.map(action => {
+      if (action.disabledReason) return <PanelListRows key={action.id} presentation="named-menu"
+        rows={[{ id: action.id, label: action.label, reason: action.disabledReason }]} />;
+      return <DropdownMenuItem key={action.id} disabled={action.disabled} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring" onSelect={() => {
+        if (!pointMenuOpen || !menuPoint) return;
+        if (action.keepsFocus) menu.stayOnChart();
+        action.onSelect(menuPoint);
+      }}>{action.label}</DropdownMenuItem>;
+    })}
   </DropdownMenuContent>;
 }
 

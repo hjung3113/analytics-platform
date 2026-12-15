@@ -2,7 +2,8 @@
 
 `AnalysisChartFrame`의 선택 API는 메뉴가 의미를 정하고 프레임은 지점·행·시리즈 표시만 제공한다([ADR-0063](../../adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md)). 메뉴는 지점 드릴과 보조 동작을 선택해 연결한다.
 
-- `pointActivation?: { on: 'click' | 'dblclick'; onActivate(point); skipBasisOnDoubleClick?: boolean }`, `pointActions?: readonly { id; label; onSelect(point); disabled? }[]`의 `point: ChartPoint`는 `{ x: string; seriesId: string; value: number | null }`이다. 시간 x는 원래 wall-clock 문자열, 범주는 소비자 문자열 그대로다. 콜백 방식에서는 메뉴가 단계와 목적지를 정하고 `useDrill` 등으로 이동을 실행한다.
+- `pointActivation?: { on: 'click' | 'dblclick'; onActivate(point); skipBasisOnDoubleClick?: boolean }`, `pointActions?: readonly { id; label; onSelect(point); disabled?; disabledReason?: string }[]`의 `point: ChartPoint`는 `{ x: string; seriesId: string; value: number | null }`이다. 시간 x는 원래 wall-clock 문자열, 범주는 소비자 문자열 그대로다. 콜백 방식에서는 메뉴가 단계와 목적지를 정하고 `useDrill` 등으로 이동을 실행한다.
+- `disabledReason`이 비어 있지 않으면 `disabled` 값과 관계없이 동작을 끈다. 선택 동작과 같은 메뉴 행으로 이름 아래에 이유를 표시하고 `aria-describedby`로 연결한다. 이유가 없거나 빈 문자열이면 `disabled`를 따른다. 비활성 동작은 포인터와 키보드 모두에서 실행되지 않는다.
 - 클릭은 지점을 선택하고 Ctrl(⌘)/Shift+클릭은 지점을 추가한다(macOS Ctrl+클릭 포함, §16 «조작 안내»). 콜백 방식에서는 네이티브 더블클릭과 포커스한 차트의 Enter가 `pointActivation.onActivate`를 실행한다. `pointActivation`이 없으면 기존 `onPointClick(x, seriesId)`를 같은 제스처로 호출한다. `on`은 소스 호환을 위해 받는다.
 - `pointActivation.skipBasisOnDoubleClick`을 켜면 네이티브 더블클릭이 나누기 기준 목록을 거치지 않고 `onActivate`를 실행한다. Enter·`선택 지점 실행`·`다음 분석`의 기준 선택은 기존 규칙을 따른다.
 - 다음 단계와 일치하는 `nextAnalysisPointDrill` 또는 집합 출력의 `selection.drillLevel`이 있고 그 단계가 `bases`를 선언하면 기본적으로 더블클릭·차트의 Enter·`선택 지점 실행`은 그릴 수 있는 막대 바로 아래에 나누기 기준 목록을 연다. 꺾은선 지점과 값이 없는 막대 지점은 기존 활성화 콜백을 호출한다. 단계 이름을 기본 기준으로 표시하고 사용 가능한 대안만 이어서 표시한다. 키보드나 도구줄에서 실행하면 차트와 바깥 스크롤 영역을 움직여 막대를 드러낸다. 막대가 보이지 않거나 선택할 수 없게 되거나 드릴 대상 값이 바뀌면 목록을 닫는다. 같은 화면에서 같은 경로·단계·값으로 돌아오면 마지막으로 고른 기준이 여전히 가능한 경우 체크한다. Context나 권한이 바뀌면 이 기억을 지운다. 고르면 Kernel `enter`가 단계 값과 기준을 한 번에 기록한다. Esc는 선택을 취소하고 차트로 포커스를 돌려준다.

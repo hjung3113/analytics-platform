@@ -68,6 +68,8 @@ Registry는 조립 시 `RegistryError`로 다음을 거부한다: 종류가 `sub
 
 **복귀 줄 (Decided, [ADR-0081](../adr/0081-feedbackops-operator-screens-platform-frame.md)):** `PlatformPage`는 본문 맨 위에 Kernel이 채택한 `returnTo`로 가는 복귀 줄을 한 번 표시한다. 채택 여부는 `returnOrigin().accepted`(`safeReturnTo`와 `canOpen`을 통과하면 true)를 따른다. 기록된 이동(`recorded`)에만 출발 메뉴 이름을 넣은 돌아가기 링크와 드릴 경로 전체를 표시하고, `sameSpace`가 false이고 `spaceLabel`이 있으면 `<출발 시스템>에서 왔습니다`를 함께 표시한다. 기록이 없으면 같은 주소를 가리키는 `← 이전 화면으로 돌아가기`만 표시한다. parent·홈 fallback은 본문 줄을 만들지 않으며 명시적으로 배치한 `ReturnLink`가 제공한다. 클릭 동작(반환 포커스·되돌린 Context 알림)은 `ReturnLink`와 같은 내부 훅이다. `returnTo`를 이어가는 carry set 안에서는 기존 출발지를 보존하고 새로 만들거나 덮어쓰지 않는다. 공간 마지막 화면 복원과 최근 방문은 저장할 때 모든 메뉴에서 `returnTo`를 뺀다.
 
+HW Time은 `returnTo`를 페이지 키로 받는다. 명시 링크의 복귀 주소를 Kernel이 채택하면 공통 복귀 줄이 출발 화면의 조회 조건과 페이지 상태를 복원한다. 일반 진입에서는 복귀 줄을 표시하지 않는다.
+
 이름이 있는 돌아가기 문구는 「← 플랫폼 홈으로 돌아가기」, 「← 파일로 돌아가기」처럼 이름 뒤에 [방향 조사(§23)](components/23-design-tokens.md#23-design-tokens)를 붙인다. 선택을 유지하는 분석 선택의 출발 메뉴 복귀 링크에도 같은 조사를 쓴다.
 
 **실제 이동 기록** — Kernel이 주 화면의 마지막 도착 주소와 방문 위치를 확인한 뒤, 떠나는 주소와 같은 `returnTo`를 담아 새 방문을 추가하면 출발 메뉴를 기록한다. `resolveSelectionLink`와 `objectSelectionLinks`가 전달할 선택을 주소에 담으면 해당 링크에 선택 사항인 `proof`를 제공한다. 링크를 실행할 때 `navigate(href, { carryProof: link.proof })`로 넘기면 Kernel이 링크를 만들 때 확인한 주소, 출발 위치, 방문 세대와 Scope를 검증해 칩의 출처를 기록한다. 주소만 넘기는 `navigate`와 `PlatformLink`로 이동해도 출발 위치를 확인하면 새 복귀 기록이 생긴다. 이 기록에는 칩 출처가 없다. 기록은 현재 탭의 Provider 메모리에만 있어 새로고침, 주소 직접 입력, 외부 링크 진입에는 없다. `returnTo`가 그대로이고 목적지 메뉴·경로 값·객체 선택이 같거나 `returnTo`를 전달하는 같은 carry set의 메뉴 사이를 이동할 때만 복귀 기록을 잇는다. carry set의 다른 메뉴로 이동하면 칩의 출처는 지워진다. 같은 목적지에서도 전달받은 값이 바뀌거나 지워지면 해당 키의 출처는 사라진다. 현재 Scope에서 채택한 복귀 주소에 기록이 있으면 `returnOrigin().recorded`가 true이고, 출처 기록과 값이 일치하는 분석 선택 칩은 `arrival.origin.menuLabel`을 제공한다.

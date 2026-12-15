@@ -36,7 +36,7 @@ export const manifests: MenuEntry[] = [
     savedViewSupport: SAVED_VIEW_SUPPORT,
     savedViewResetKeys: CHART_MARK_PAGE_KEYS,
     features: { ...NO_FEATURES, board: true, export: true },
-    pageKeys: [...PAGE_KEYS, MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS],
+    pageKeys: [...PAGE_KEYS, 'returnTo', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS],
     repeatedPageKeys: [...HW_TIME_FILTER_REPEATED_KEYS, 'pins', MOTION_EQUIPMENT_KEY, ...CHART_MARK_PAGE_KEYS],
     hiddenPageKeys: [...HW_TIME_FILTER_HIDDEN_KEYS, ...OPTION_KEYS],
     contextResetKeys: ['date', 'moduleType', 'drillMotion', MOTION_BASIS_KEY, 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS],
