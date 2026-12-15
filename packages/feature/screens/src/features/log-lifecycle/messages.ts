@@ -66,6 +66,7 @@ export const requestsText = {
   noOpenProject: { ko: '선택할 개발 건이 없습니다. 모델에서 개발 건을 먼저 만들어 주세요.', en: 'No development project to select. Create one from a model first.' },
   roundLabel: { ko: '차수', en: 'Round' },
   selectOpenRound: { ko: '열린 차수 선택', en: 'Select an open Round' },
+  selectedRoundClosed: { ko: '고른 차수가 닫혀 선택을 지웠습니다.', en: 'The selected Round closed, so the selection was cleared.' },
   noOpenRound: { ko: '열린 차수가 없습니다. 개발 건 작업 공간에서 받은 로그를 올리면 차수가 열립니다.', en: 'No open Round. Upload received logs in the project workspace to open a Round.' },
   openWorkspaceForLogs: { ko: '개발 건 작업 공간으로 이동', en: 'Open project workspace' },
   sampleReadonlyNote: { ko: '차수의 샘플과 명세는 읽기 전용입니다. 샘플을 바꾸려면 새 차수를 열어 주세요.', en: 'A Round’s samples and specification are read-only. Open a new Round to change samples.' },

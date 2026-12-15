@@ -146,6 +146,7 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   const [immediate, setImmediate] = useState(false);
   const [result, setResult] = useState<WriteResult | null>(null);
   const [generation, setGeneration] = useState(0);
+  const [roundClosedNotice, setRoundClosedNotice] = useState(false);
   const { action: create, onAction } = useWriteAction(generation, true);
   const [profile, setProfile] = useState<ProfileSelection>({ kind: 'unset' });
   const [profilePicker, setProfilePicker] = useState<{ control: ProfileControl; shown: boolean; initialRef: string | null } | null>(null);
@@ -159,6 +160,7 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   }));
   const checkedModels = props.protectedApi ? { ...models, data: modelSubject.value } : models;
   const checkedRounds = props.protectedApi ? { ...rounds, data: roundChoices.value } : rounds;
+  const selectedRound = roundChoices.value?.rows.find(round => round.id === roundId);
   function selectRound(id: string) {
     if (id === roundId) return;
     setRoundId(id);
@@ -170,9 +172,11 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   if (props.protectedApi && !fixedRound && projectId && (modelSubject.isLost
     || (modelSubject.value && !modelSubject.value.rows.some(model => model.project?.projectId === projectId)))) {
     setProjectId('');
+    setRoundClosedNotice(false);
     selectRound('none');
   } else if (props.protectedApi && !fixedRound && roundId !== 'none' && (roundChoices.isLost
-    || (roundChoices.value && !roundChoices.value.rows.some(round => round.id === roundId && round.status === 'open')))) {
+    || (roundChoices.value && selectedRound?.status !== 'open'))) {
+    setRoundClosedNotice(selectedRound?.status === 'closed');
     selectRound('none');
   }
   const profiles = queue.data?.engineProfiles;
@@ -247,7 +251,18 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   const noOpenProject = tx(requestsText.noOpenProject);
   const registration = !locked && modelQ.trim() ? props.emptyModelSearchAction : undefined;
   const errorText = (code: string | undefined) => (code === 'projectRequired' || code === 'roundRequired' ? tx(formText[code]) : code);
-  const chooseProject = (id: string) => { setProjectId(id); selectRound('none'); clearError('projectId'); clearError('roundId'); };
+  const chooseProject = (id: string) => {
+    setProjectId(id);
+    selectRound('none');
+    setRoundClosedNotice(false);
+    clearError('projectId');
+    clearError('roundId');
+  };
+  const chooseRound = (id: string) => {
+    selectRound(id);
+    setRoundClosedNotice(false);
+    clearError('roundId');
+  };
   const actionSlot = <WriteActionSlot key={generation} api={api} name="requestCreate" onAction={onAction} />;
   const submitRegister = handleSubmit({ projectId, roundId, engineProfileRef });
   return <>{actionSlot}{!props.hidden && ui.drawer({ draft: true, dirty, title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create?.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={e => { if (locked) e.preventDefault(); else submitRegister(e); }}>
@@ -276,7 +291,7 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
       {projectId ? <ReadView query={checkedRounds}>{data => {
         const openRounds = data.rows.filter(r => r.status === 'open');
         return <div className="grid gap-2">
-          <ChoiceField id="request-round" label={tx(requestsText.roundLabel)} value={roundId} onChange={id => { selectRound(id); clearError('roundId'); }} disabled={locked} error={errorText(errors.roundId)} options={[[ 'none', tx(requestsText.selectOpenRound) ], ...openRounds.map(r => [r.id, tx(projectText.roundSeq(r.seq))] as const)]} />
+          <ChoiceField id="request-round" label={tx(requestsText.roundLabel)} value={roundId} onChange={chooseRound} disabled={locked} hint={roundClosedNotice ? tx(requestsText.selectedRoundClosed) : undefined} error={errorText(errors.roundId)} options={[[ 'none', tx(requestsText.selectOpenRound) ], ...openRounds.map(r => [r.id, tx(projectText.roundSeq(r.seq))] as const)]} />
           {openRounds.length === 0 ? <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
             <span>{tx(requestsText.noOpenRound)}</span>
             <Button type="button" variant="link" size="toolbar" onClick={() => navigate('project', projectId)}>{tx(requestsText.openWorkspaceForLogs)}</Button>

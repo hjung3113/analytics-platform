@@ -560,6 +560,8 @@ describe('lifecycle interactions with the real Kernel host', () => {
     const dialog = within(view);
     const model = dialog.getByRole('textbox', { name: '모델 검색' });
     const submit = dialog.getByRole('button', { name: '요청 등록' });
+    const roundPicker = () => dialog.getByRole('combobox', { name: /^차수/ });
+    const closedNotice = '고른 차수가 닫혀 선택을 지웠습니다.';
     const retry = () => dialog.queryByRole('button', { name: '같은 요청 다시 확인' });
     async function choose(picker: RegExp, option: string) {
       await waitFor(() => expect(dialog.getByRole('combobox', { name: picker })).toBeEnabled());
@@ -591,10 +593,19 @@ describe('lifecycle interactions with the real Kernel host', () => {
       expect(model).not.toHaveAttribute('readonly');
     });
     expect(host.sent).toHaveLength(2);
-    modelMissing = false;
-    change('#request-model', 'MODEL-B');
-    await choose(/개발 건 선택/, 'MODEL-B · 다른 모델');
+    if (loss === 'rounds') {
+      expect(roundPicker()).toHaveTextContent('열린 차수 선택');
+      expect(roundPicker()).toHaveAccessibleDescription(closedNotice);
+    } else {
+      expect(dialog.queryByText(closedNotice)).toBeNull();
+    }
+    if (loss === 'models') {
+      modelMissing = false;
+      change('#request-model', 'MODEL-B');
+      await choose(/개발 건 선택/, 'MODEL-B · 다른 모델');
+    }
     await choose(/^차수/, `${viable.seq}차`);
+    expect(dialog.queryByText(closedNotice)).toBeNull();
     act(() => model.focus());
     click(submit);
     await waitFor(() => expect(host.sent[2]?.request).toMatchObject({
