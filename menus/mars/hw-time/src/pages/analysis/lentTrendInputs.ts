@@ -22,5 +22,6 @@ export function readLentTrendInputs({ page, context }: LentPanelProps['inputs'])
   if (typeof drillMotion !== 'string' || !isHierarchyId(drillMotion)) return { missing: 'drillMotion' };
   const drill = { moduleType, drillModule, drillMotion };
   if (equipmentIds === null) return { params: drill };
-  return equipmentIds.length === 1 ? { params: { ...drill, equipmentId: equipmentIds[0]! } } : { params: { ...drill, equipmentIds } };
+  const [equipmentId] = equipmentIds;
+  return equipmentIds.length === 1 && equipmentId !== undefined ? { params: { ...drill, equipmentId } } : { params: { ...drill, equipmentIds } };
 }

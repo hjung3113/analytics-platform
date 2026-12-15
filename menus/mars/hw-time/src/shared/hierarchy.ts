@@ -28,7 +28,7 @@ export function isHwTimeHierarchy(value: unknown): value is readonly HwTimeModul
 }
 
 export function modulesForMotion(type: HwTimeModuleType | undefined, motion: string): readonly string[] {
-  return type && Object.hasOwn(type.modulesByMotion, motion) ? type.modulesByMotion[motion]! : [];
+  return type && Object.hasOwn(type.modulesByMotion, motion) ? type.modulesByMotion[motion] ?? [] : [];
 }
 
 export type CheckedAxes = { modules: readonly string[]; motions: readonly string[] };
@@ -42,9 +42,14 @@ export function checkedMotionsByModule(type: HwTimeModuleType, checks: CheckedAx
   return new Map([...byModule].filter(([, motions]) => motions.length > 0));
 }
 
+export function resolveTrendTarget(types: readonly HwTimeModuleType[], target: string, preferred?: string | null) {
+  const [moduleId, motionId, extra] = target.split('/');
+  if (extra !== undefined || !moduleId || !motionId || !isHierarchyId(moduleId) || !isHierarchyId(motionId)) return;
+  const candidates = types.filter(type => modulesForMotion(type, motionId).includes(moduleId));
+  const type = candidates.find(type => type.id === preferred) ?? candidates[0];
+  return type && { type, moduleId, motionId };
+}
+
 export function typeForTrend(types: readonly HwTimeModuleType[], target: string, preferred?: string | null): HwTimeModuleType | undefined {
-  const [module, motion, extra] = target.split('/');
-  if (extra !== undefined || !module || !motion || !isHierarchyId(module) || !isHierarchyId(motion)) return;
-  const candidates = types.filter(type => modulesForMotion(type, motion).includes(module));
-  return candidates.find(type => type.id === preferred) ?? candidates[0];
+  return resolveTrendTarget(types, target, preferred)?.type;
 }

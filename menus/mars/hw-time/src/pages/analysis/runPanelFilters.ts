@@ -19,7 +19,8 @@ export function validatePanelFilters(filters: readonly ColumnFilter[], fields: r
   if (!validation.ok) return validation;
   // validateFilters guards grammar; enum membership must also stay inside the inherited menu population.
   for (const filter of filters) {
-    const spec = fields.find(field => field.id === filter.id)!.spec;
+    const spec = fields.find(field => field.id === filter.id)?.spec;
+    if (!spec) return { ok: false, reason: 'undeclared-field', filter };
     if (spec.kind === 'enum' && filter.op === 'in' && filter.value.some(value => !spec.options.some(option => option.value === value))) return { ok: false, reason: 'bad-value', filter };
   }
   return validation;

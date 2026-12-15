@@ -15,8 +15,8 @@ export function useTrendRangeDates(query: TrendQuery): TrendDates {
     if (!response && (query.status === 'loading' || query.status === 'refreshing')) return { kind: 'pending' };
     if (response && response.outcome !== 'ok' && response.outcome !== 'empty') return { kind: 'failed' };
     if (!source?.length) return { kind: 'none' };
-    const { categories, dates } = trendDateKeys(source);
-    return { kind: 'ready', source, labels: new Map(categories.map((label, index) => [label, dates[index]!])) };
+    const { dates, dayKey } = trendDateKeys(source);
+    return { kind: 'ready', source, labels: new Map(dates.map(date => [dayKey(date), date])) };
   }, [query.status, response, source]);
 }
 
