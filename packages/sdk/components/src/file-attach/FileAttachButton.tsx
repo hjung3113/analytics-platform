@@ -88,6 +88,8 @@ type FileAttachCommonProps = {
   multiple?: boolean;
   disabled?: boolean;
   disabledReason?: string;
+  /** For a plain picker, place the disabled reason at the start of the rows slot. */
+  disabledReasonPlacement?: 'button' | 'rows';
   /** Recheck committed selection authority before opening, accepting or starting an upload. */
   canPickFile?: (() => boolean) | undefined;
   label?: string;
@@ -206,7 +208,7 @@ export function FileAttachButton(props: FileAttachButtonProps) {
 }
 
 function FileUploadSession({
-  profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, canPickFile, label, children, adapter, isCurrentGeneration, stagedClaims,
+  profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, disabledReasonPlacement, canPickFile, label, children, adapter, isCurrentGeneration, stagedClaims,
 }: FileAttachButtonProps & { adapter: PlatformAdapter; isCurrentGeneration: () => boolean; stagedClaims: WeakMap<object, StagedClaim> }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { t, tx, lang } = useI18n();
@@ -685,6 +687,8 @@ function FileUploadSession({
     pickerReason = failed ? blocker : m('fileAttachWaitPicker');
   }
   const reasonId = pickerReason ? `${baseId}-disabled` : undefined;
+  const reason = reasonId ? <span id={reasonId} className="t-caption break-keep text-text-muted">{pickerReason}</span> : null;
+  const reasonInRows = !!adapter.uploadFile && !dropZone && disabledReasonPlacement === 'rows';
   const hintId = dropZone ? `${baseId}-hint` : undefined;
   const titleId = `${baseId}-drop-title`;
   const allowsMultiple = !!dropZone || multiple;
@@ -713,7 +717,7 @@ function FileUploadSession({
         if (id && files[0]) replaceFile(id, files[0]);
         else if (!id) pickFiles(allowsMultiple ? files : files.slice(0, 1));
       }} />
-    {reasonId && <span id={reasonId} className="t-caption break-keep text-text-muted">{pickerReason}</span>}
+    {!reasonInRows && reason}
   </>;
   let notice: string | undefined;
   if (selectionNotice?.kind === 'discarded') notice = m('fileAttachDiscardedWithStored', selectionNotice);
@@ -854,14 +858,15 @@ function FileUploadSession({
   const visibleNotice = notice && <p className="t-caption break-keep text-text-secondary">{notice}</p>;
   const warning = storageWarning && <p role={dropZone ? undefined : 'status'} className="t-caption break-keep text-text-secondary">{storageWarning}</p>;
   function renderSlots(announcement: ReactNode, waitSummary: ReactNode) {
+    const rows = (atomic && (visibleNotice || uploadRows || (noticeAfterRows && waitSummary))) || warning ? <div className="grid gap-1.5">
+      {!noticeAfterRows && visibleNotice}
+      {uploadRows}
+      {noticeAfterRows && <>{visibleNotice}{waitSummary}</>}
+      {warning}
+    </div> : uploadRows;
     return children({
       button: announcement ? <>{button}{announcement}{!noticeAfterRows && waitSummary}</> : button,
-      rows: (atomic && (visibleNotice || uploadRows || (noticeAfterRows && waitSummary))) || warning ? <div className="grid gap-1.5">
-        {!noticeAfterRows && visibleNotice}
-        {uploadRows}
-        {noticeAfterRows && <>{visibleNotice}{waitSummary}</>}
-        {warning}
-      </div> : uploadRows,
+      rows: reasonInRows && (reason || rows) ? <>{reason}{rows}</> : rows,
     });
   }
   if (!waitStatus) return renderSlots(null, null);

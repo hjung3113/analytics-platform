@@ -25,7 +25,7 @@ export type FileAttachmentRegionProps<T extends AttachmentFileRow> = {
   deletePending: boolean;
   deleteHint: Text;
   disabledReason?: string | undefined;
-  /** Control fresh file selection independently of links for receipts already uploaded. */
+  /** Control fresh selection independently of uploaded receipts. The picker reason appears below the header. */
   picker?: { disabledReason?: string | undefined; canPickFile(): boolean };
   /** Whether the attachment list is awaiting a result for the current owner. */
   attachmentQueryPending?: boolean;
@@ -130,7 +130,9 @@ function AttachmentRegion<T extends AttachmentFileRow>({
   }
 
   return canAttach ? <FileAttachButton profile="data-file" accept={DATA_FILE_EXTENSIONS} generation={generation}
-    disabled={busy || !!pickerReason} canPickFile={picker?.canPickFile} {...(pickerReason ? { disabledReason: pickerReason } : {})} onUploaded={link.attach}>
+    disabled={busy || !!pickerReason} canPickFile={picker?.canPickFile}
+    disabledReasonPlacement={picker ? 'rows' : 'button'}
+    {...(pickerReason ? { disabledReason: pickerReason } : {})} onUploaded={link.attach}>
     {({ button, rows }) => region(button, rows)}
   </FileAttachButton> : region();
 }
