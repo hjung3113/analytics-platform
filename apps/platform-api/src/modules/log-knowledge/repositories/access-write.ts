@@ -120,14 +120,14 @@ export async function insertRule(
     .returning(ruleColumns);
   if (!row) throw new Error('access rule insert returned no row');
   await enqueueAccessChange(tx, values.workspaceId, values.kind, values.targetId);
-  return row as RuleRow;
+  return row;
 }
 
 export async function lockRule(tx: Tx, workspaceId: string, ruleId: string): Promise<RuleRow | null> {
   const [target] = await tx.select({ kind: r.targetKind, id: r.targetId }).from(r).where(and(eq(r.workspaceId, workspaceId), eq(r.ruleId, ruleId)));
-  if (!target || !(await lockTarget(tx, workspaceId, target.kind as AccessTargetKind, target.id))) return null;
+  if (!target || !(await lockTarget(tx, workspaceId, target.kind, target.id))) return null;
   const [row] = await tx.select(ruleColumns).from(r).where(and(eq(r.workspaceId, workspaceId), eq(r.ruleId, ruleId))).for('update');
-  return (row as RuleRow | undefined) ?? null;
+  return row ?? null;
 }
 
 export async function revokeRule(tx: Tx, workspaceId: string, actorId: string, ruleId: string): Promise<void> {
@@ -136,7 +136,7 @@ export async function revokeRule(tx: Tx, workspaceId: string, actorId: string, r
     .set({ revokedAt: sql`now()`, revokedBy: actorId })
     .where(and(eq(r.workspaceId, workspaceId), eq(r.ruleId, ruleId)))
     .returning({ kind: r.targetKind, targetId: r.targetId });
-  if (row) await enqueueAccessChange(tx, workspaceId, row.kind as AccessTargetKind, row.targetId);
+  if (row) await enqueueAccessChange(tx, workspaceId, row.kind, row.targetId);
 }
 
 export async function listRules(
@@ -155,5 +155,5 @@ export async function listRules(
     .limit(paging.pageSize)
     .offset(paging.page * paging.pageSize);
   const [total] = await tx.select({ n: sql<number>`count(*)::int` }).from(r).where(where);
-  return { total: total?.n ?? 0, rows: rows as RuleRow[] };
+  return { total: total?.n ?? 0, rows };
 }

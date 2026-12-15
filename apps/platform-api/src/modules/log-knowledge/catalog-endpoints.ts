@@ -46,6 +46,7 @@ import { searchIndexActions, searchIndexEndpoints } from './search-index-ops.js'
 export { LOG_KNOWLEDGE_MENU_ID };
 import {
   type ListQuery,
+  type Page,
   MODEL_SORT_IDS,
   PROCESS_SORT_IDS,
   SOFTWARE_SORT_IDS,
@@ -60,15 +61,15 @@ export { PAGE_SIZE_MAX, Q_MAX, parseListParams };
 export type { LogKnowledgeDeps };
 
 
-function declare(
+function declare<Name extends CatalogEndpointName, Row>(
   deps: LogKnowledgeDeps,
-  name: CatalogEndpointName,
+  name: Name,
   sortIds: readonly string[],
-  run: (args: EndpointHandlerArgs, query: ListQuery, viewer: Viewer) => Promise<{ rows: unknown[]; total: number }>,
-): MenuEndpointDeclaration {
+  run: (args: EndpointHandlerArgs, query: ListQuery, viewer: Viewer) => Promise<Page<Row>>,
+) {
   return {
     spec: {
-      id: `logKnowledge.${name}`,
+      id: `logKnowledge.${name}` as const,
       menuId: LOG_KNOWLEDGE_MENU_ID,
       paramKeys: ['q', 'page', 'pageSize', 'sorting', 'filters'],
       permission: 'platform:view',
@@ -90,10 +91,10 @@ function declare(
       // A page with no rows is still a page ({ rows: [], total: 0 }): the table needs `total`, so it is `ok`.
       return { outcome: 'ok', data: page };
     },
-  };
+  } satisfies MenuEndpointDeclaration<Page<Row> | null>;
 }
 
-export function logKnowledgeContribution(deps: LogKnowledgeDeps): MenuDispatchContribution {
+export function buildLogKnowledgeContribution(deps: LogKnowledgeDeps) {
   return {
     replayJudges: knowledgeReplayJudges,
     actions: [
@@ -139,5 +140,7 @@ export function logKnowledgeContribution(deps: LogKnowledgeDeps): MenuDispatchCo
       ...searchIndexEndpoints(deps),
       ...searchEndpoints(deps),
     ],
-  };
+  } satisfies MenuDispatchContribution;
 }
+
+export const logKnowledgeContribution: (deps: LogKnowledgeDeps) => MenuDispatchContribution = buildLogKnowledgeContribution;
