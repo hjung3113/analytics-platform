@@ -239,6 +239,28 @@ describe.skipIf(!runIntegration)('knowledge draft submission over API tokens (#1
       expect(await draftRow(a.data.id)).toMatchObject({ origin: 'validator', validator_source_system: r.sourceSystem, validator_run_id: r.runId, validator_finding_id: r.findingId });
     });
 
+    it('a validator edit keeps its finding identity and records the verified token author', async () => {
+      const t = await serviceToken();
+      const validatorRef = ref();
+      const created = await tokenAct(t, 'draftCreate', { proposalType: 'create', proposal: proposal('val-edit'), validatorRef });
+      expect(created.outcome).toBe('ok');
+      const id = created.data.id as string;
+      const updated = await tokenAct(t, 'draftUpdate', { id, proposal: proposal('val-edit', { observation: 'revised' }) }, { expectedVersion: created.version as string });
+      expect(updated).toMatchObject({ outcome: 'ok', version: '2', data: { id, latestDraftRev: 2 } });
+      expect(await draftRow(id)).toMatchObject({
+        origin: 'validator', submitter_actor_id: sysActorId, validator_source_system: validatorRef.sourceSystem,
+        validator_run_id: validatorRef.runId, validator_finding_id: validatorRef.findingId,
+      });
+      expect(await draftRevs(id)).toMatchObject([
+        { draft_rev_no: 1, author_actor_id: sysActorId, author_auth: 'token' },
+        { draft_rev_no: 2, author_actor_id: sysActorId, author_auth: 'token', payload_digest: updated.data.payloadDigest },
+      ]);
+      expect(await audit(id)).toMatchObject([
+        { event_type: 'knowledge.draft.created', actor_id: sysActorId },
+        { event_type: 'knowledge.draft.updated', actor_id: sysActorId, detail: { origin: 'validator', draftRevNo: 2 } },
+      ]);
+    });
+
     it('resending the same ref with a new idempotency key answers the same draft: 1 draft, 1 revision, 1 create audit', async () => {
       const t = await serviceToken();
       const r = ref();

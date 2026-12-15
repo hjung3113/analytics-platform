@@ -21,3 +21,18 @@ export const IMPORT_APPLY_STATUSES = ['applied', 'unchanged', 'skipped', 'exclud
 export const IMPORT_RESOLUTIONS = ['skip', 'map', 'create'] as const;
 // Migration 0087 accepts abort; the resolution action has never offered it.
 export const STORED_IMPORT_RESOLUTIONS = [...IMPORT_RESOLUTIONS, 'abort'] as const;
+
+export const DRAFT_ORIGINS = ['human', 'ai', 'validator'] as const;
+export type DraftOrigin = (typeof DRAFT_ORIGINS)[number];
+
+export const DRAFT_PROPOSAL_TYPES = ['create', 'revise'] as const;
+export type DraftProposalType = (typeof DRAFT_PROPOSAL_TYPES)[number];
+
+export const DRAFT_STATUSES = ['draft', 'submitted', 'changes_requested', 'approved', 'rejected', 'withdrawn'] as const;
+export type DraftStatus = (typeof DRAFT_STATUSES)[number];
+
+export const DRAFT_REVIEW_DECISIONS = ['approved', 'rejected', 'changes_requested'] as const satisfies readonly DraftStatus[];
+export type DraftReviewDecision = (typeof DRAFT_REVIEW_DECISIONS)[number];
+
+export const DRAFT_AUTHOR_AUTHS = ['session', 'token'] as const;
+export type DraftAuthorAuth = (typeof DRAFT_AUTHOR_AUTHS)[number];

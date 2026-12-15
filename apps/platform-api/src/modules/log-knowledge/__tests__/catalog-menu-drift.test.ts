@@ -73,6 +73,8 @@ import { SPEC_MENU_PERMISSION } from '../spec-actions.js';
 import { REJECT_REASON_MAX, SPEC_BODY_MAX_BYTES, SPEC_FIELD_TYPES, SPEC_ROWS_MAX } from '../domain/spec-input.js';
 import { buildLogKnowledgeContribution } from '../catalog-endpoints.js';
 import { logKnowledgeContribution } from '../index.js';
+import type { DraftDetail, DraftListRow } from '../repositories/draft-read.js';
+import type { patchDraft } from '../repositories/draft-write.js';
 import type { AccessEffect, AccessMode, AccessTargetKind } from '../domain/access-visibility.js';
 import { APPLY_STATUSES, RESOLUTIONS } from '../domain/import-apply.js';
 import { IMPORT_ROW_FILTER_SPECS, IMPORT_ROW_SORT_IDS } from '../import-endpoints.js';
@@ -89,7 +91,7 @@ import {
   RATIONALE_MAX,
   TITLE_MAX,
 } from '../domain/item-input.js';
-import { MODEL_SORT_IDS, PROCESS_SORT_IDS, SOFTWARE_SORT_IDS, VENDOR_SORT_IDS } from '../repositories/catalog-read.js';
+import { MODEL_SORT_IDS, PROCESS_SORT_IDS, SOFTWARE_SORT_IDS, VENDOR_SORT_IDS, type Page } from '../repositories/catalog-read.js';
 import { ITEM_SORT_IDS } from '../repositories/item-read.js';
 import type { WireDrift } from '../../menu-dispatch/wire-shape.js';
 
@@ -215,6 +217,37 @@ const serverImportActions = (server.actions ?? []).filter((a) => isImport(a.spec
 // The Top View pointer reads and writes (#1656) have their own block below.
 const isTopView = (id: string) => /^logKnowledge\.(modelTopView|topViewRevisionOptions|linkTopView|unlinkTopView)$/.test(id);
 const sorted = (keys: Iterable<string>) => [...keys].sort();
+
+it('registers the draft reads on the server with offset pagination and no client draft reads', () => {
+  expect(logKnowledgeContribution).toBe(buildLogKnowledgeContribution);
+  expect(itemEndpointSpecs.map(spec => spec.id).filter(isDraft)).toEqual([]);
+  expect(server.endpoints.filter(endpoint => isDraft(endpoint.spec.id)).map(endpoint => endpoint.spec)).toEqual([
+    {
+      id: 'logKnowledge.drafts', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID, permission: 'platform:view',
+      paramKeys: ['q', 'page', 'pageSize', 'sorting', 'filters'], requiresScope: false, context: {}, mergeTimeDomain: false,
+    },
+    {
+      id: 'logKnowledge.draftDetail', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID, permission: 'platform:view',
+      paramKeys: ['draftId'], requiresScope: false, context: {}, mergeTimeDomain: false,
+    },
+  ]);
+});
+
+it('the registered draft producers return the private read shapes and required null on refusal', () => {
+  type Refusal = { outcome: 'error'; data: null; message: string };
+  type List = { outcome: 'ok'; data: Page<DraftListRow> } | Refusal;
+  type Detail = { outcome: 'ok'; data: DraftDetail | null } | Refusal;
+  expectTypeOf<WireDrift<List, Reply<'drafts'>>>().toBeNever();
+  expectTypeOf<WireDrift<Detail, Reply<'draftDetail'>>>().toBeNever();
+  expectTypeOf<Success<'drafts'>>().branded.toEqualTypeOf<Page<DraftListRow>>();
+  expectTypeOf<Success<'draftDetail'>>().branded.toEqualTypeOf<DraftDetail | null>();
+  expectTypeOf<NonNullable<Success<'draftDetail'>>['proposal']>().toBeUnknown();
+});
+
+it('the actual draft patch writer exposes the stored status vocabulary', () => {
+  type Status = NonNullable<Parameters<typeof patchDraft>[4]['status']>;
+  expectTypeOf<Status>().toEqualTypeOf<'draft' | 'submitted' | 'changes_requested' | 'approved' | 'rejected' | 'withdrawn'>();
+});
 
 describe('log knowledge menu declarations vs the server', () => {
   it('uses one menu id and one menu permission name for the writes', () => {

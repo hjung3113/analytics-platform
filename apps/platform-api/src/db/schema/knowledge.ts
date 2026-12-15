@@ -3,6 +3,11 @@ import {
   ACCESS_MODES,
   ACCESS_TARGET_KINDS,
   CATALOG_TARGET_KINDS,
+  DRAFT_AUTHOR_AUTHS,
+  DRAFT_ORIGINS,
+  DRAFT_PROPOSAL_TYPES,
+  DRAFT_REVIEW_DECISIONS,
+  DRAFT_STATUSES,
   EXTERNAL_IDENTITY_MAPPING_STATES,
   IMPORT_APPLY_STATUSES,
   IMPORT_FILE_TYPES,
@@ -1279,8 +1284,6 @@ export const itemEventRelationRecords = knowledgeSchema.table(
 // Log knowledge drafts (#1198 a, design v0.6 §5 rows 33–35 without `draft_review`): a proposal for a new or revised
 // item, kept as immutable revisions with a payload digest until a reviewer decides (node b). A draft never writes the
 // `knowledge_item*` tables in node a. `origin` and `author_auth` are set by the server from the authenticated actor.
-const DRAFT_STATUSES = "('draft','submitted','changes_requested','approved','rejected','withdrawn')";
-
 export const knowledgeDrafts = knowledgeSchema.table(
   'draft',
   {
@@ -1288,16 +1291,16 @@ export const knowledgeDrafts = knowledgeSchema.table(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id),
-    origin: text('origin').notNull(),
+    origin: text('origin', { enum: DRAFT_ORIGINS }).notNull(),
     validatorSourceSystem: text('validator_source_system'),
     validatorRunId: text('validator_run_id'),
     validatorFindingId: text('validator_finding_id'),
-    proposalType: text('proposal_type').notNull(),
+    proposalType: text('proposal_type', { enum: DRAFT_PROPOSAL_TYPES }).notNull(),
     targetItemId: uuid('target_item_id'),
     baseRevisionNo: integer('base_revision_no'),
     ownerModelId: uuid('owner_model_id'),
     ownerSoftwareId: uuid('owner_software_id'),
-    status: text('status').notNull().default('draft'),
+    status: text('status', { enum: DRAFT_STATUSES }).notNull().default('draft'),
     latestDraftRev: integer('latest_draft_rev').notNull().default(1),
     submitterActorId: uuid('submitter_actor_id')
       .notNull()
@@ -1336,7 +1339,7 @@ export const knowledgeDrafts = knowledgeSchema.table(
     submitterIdx: index('draft_submitter_idx').on(t.workspaceId, t.submitterActorId, t.updatedAt),
     statusIdx: index('draft_status_idx').on(t.workspaceId, t.status, t.updatedAt),
     targetIdx: index('draft_target_item_idx').on(t.workspaceId, t.targetItemId),
-    originCheck: check('draft_origin_check', sql`${t.origin} in ('human','ai','validator')`),
+    originCheck: check('draft_origin_check', sql`${t.origin} in ${checkValues(DRAFT_ORIGINS)}`),
     validatorRefCheck: check(
       'draft_validator_ref_check',
       sql`num_nonnulls(${t.validatorSourceSystem}, ${t.validatorRunId}, ${t.validatorFindingId}) in (0, 3)`,
@@ -1344,13 +1347,13 @@ export const knowledgeDrafts = knowledgeSchema.table(
     validatorRefUq: uniqueIndex('draft_validator_ref_uq')
       .on(t.workspaceId, t.validatorSourceSystem, t.validatorRunId, t.validatorFindingId)
       .where(sql`${t.validatorSourceSystem} is not null`),
-    proposalTypeCheck: check('draft_proposal_type_check', sql`${t.proposalType} in ('create','revise')`),
+    proposalTypeCheck: check('draft_proposal_type_check', sql`${t.proposalType} in ${checkValues(DRAFT_PROPOSAL_TYPES)}`),
     pairingCheck: check(
       'draft_proposal_pairing_check',
       sql`(${t.proposalType} = 'create' and ${t.targetItemId} is null and ${t.baseRevisionNo} is null) or (${t.proposalType} = 'revise' and ${t.targetItemId} is not null and ${t.baseRevisionNo} is not null and ${t.baseRevisionNo} >= 1)`,
     ),
     ownerXor: check('draft_owner_xor', sql`num_nonnulls(${t.ownerModelId}, ${t.ownerSoftwareId}) = 1`),
-    statusCheck: check('draft_status_check', sql`${t.status} in ${sql.raw(DRAFT_STATUSES)}`),
+    statusCheck: check('draft_status_check', sql`${t.status} in ${checkValues(DRAFT_STATUSES)}`),
     latestRevCheck: check('draft_latest_draft_rev_check', sql`${t.latestDraftRev} >= 1`),
     versionCheck: check('draft_row_version_check', sql`${t.rowVersion} >= 1`),
     closeReasonCheck: check('draft_close_reason_check', sql`coalesce(char_length(${t.closeReason}), 0) <= 500`),
@@ -1375,7 +1378,7 @@ export const knowledgeDraftRevisions = knowledgeSchema.table(
     authorActorId: uuid('author_actor_id')
       .notNull()
       .references(() => actors.id),
-    authorAuth: text('author_auth').notNull(),
+    authorAuth: text('author_auth', { enum: DRAFT_AUTHOR_AUTHS }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
@@ -1389,7 +1392,7 @@ export const knowledgeDraftRevisions = knowledgeSchema.table(
     proposalCheck: check('draft_revision_proposal_check', sql`jsonb_typeof(${t.proposalJson}) = 'object'`),
     digestCheck: check('draft_revision_digest_check', sql`${t.payloadDigest} ~ '^[0-9a-f]{64}$'`),
     schemaVersionCheck: check('draft_revision_schema_version_check', sql`${t.schemaVersion} >= 1`),
-    authorAuthCheck: check('draft_revision_author_auth_check', sql`${t.authorAuth} in ('session','token')`),
+    authorAuthCheck: check('draft_revision_author_auth_check', sql`${t.authorAuth} in ${checkValues(DRAFT_AUTHOR_AUTHS)}`),
   }),
 );
 
@@ -1407,7 +1410,7 @@ export const knowledgeDraftReviews = knowledgeSchema.table(
     draftId: uuid('draft_id').notNull(),
     reviewedDraftRevNo: integer('reviewed_draft_rev_no').notNull(),
     approvedDigest: text('approved_digest'),
-    decision: text('decision').notNull(),
+    decision: text('decision', { enum: DRAFT_REVIEW_DECISIONS }).notNull(),
     selfApproval: boolean('self_approval').notNull().default(false),
     rationale: text('rationale'),
     postedItemId: uuid('posted_item_id'),
@@ -1441,7 +1444,7 @@ export const knowledgeDraftReviews = knowledgeSchema.table(
     finalUq: uniqueIndex('draft_review_final_uq')
       .on(t.workspaceId, t.draftId)
       .where(sql`${t.decision} in ('approved','rejected')`),
-    decisionCheck: check('draft_review_decision_check', sql`${t.decision} in ('approved','rejected','changes_requested')`),
+    decisionCheck: check('draft_review_decision_check', sql`${t.decision} in ${checkValues(DRAFT_REVIEW_DECISIONS)}`),
     revNoCheck: check('draft_review_rev_no_check', sql`${t.reviewedDraftRevNo} >= 1`),
     digestCheck: check(
       'draft_review_digest_check',
