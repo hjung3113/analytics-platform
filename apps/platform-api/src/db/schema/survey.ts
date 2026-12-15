@@ -1,4 +1,9 @@
-import { SURVEY_QUESTION_KINDS, SURVEY_STATUSES, SURVEY_TYPES } from '@ap/feature-shared/enums';
+import {
+  OUTCOME_FOLLOW_UP_DECISION_STATES,
+  SURVEY_QUESTION_KINDS,
+  SURVEY_STATUSES,
+  SURVEY_TYPES,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -254,7 +259,7 @@ export const outcomeFollowUpDecisions = surveySchema.table(
     managedSystemId: uuid('managed_system_id')
       .notNull()
       .references(() => managedSystems.id),
-    state: text('state').notNull(),
+    state: text('state', { enum: OUTCOME_FOLLOW_UP_DECISION_STATES }).notNull(),
     reason: text('reason').notNull(),
     decidedByActorId: uuid('decided_by_actor_id')
       .notNull()
@@ -269,7 +274,7 @@ export const outcomeFollowUpDecisions = surveySchema.table(
     ),
     stateCheck: check(
       'outcome_follow_up_decisions_state_check',
-      sql`${t.state} in ('no_follow_up','reopened')`,
+      sql`${t.state} in ${checkValues(OUTCOME_FOLLOW_UP_DECISION_STATES)}`,
     ),
     reasonNonemptyCheck: check(
       'outcome_follow_up_decisions_reason_nonempty',

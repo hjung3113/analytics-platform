@@ -55,7 +55,8 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
       actor,
       survey.primary_managed_system_id,
     );
-    if (survey.status === 'draft')
+    const { status } = survey;
+    if (status === 'draft')
       throw new HttpError('conflict.survey_results_unavailable', 'survey results unavailable');
     const holder = personal.allow;
     const personalResponseAccess = await resolvePersonalResponseAccess(
@@ -164,13 +165,13 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
           : {};
       const result = surveyResultDtoSchema.parse({
         survey_id: survey.id,
-        status: survey.status,
+        status,
         identity_protected: survey.responses_identity_protected,
         personal_response_access: personalResponseAccess,
         ...(!survey.responses_identity_protected ? { response_count: responseCount } : {}),
         response_state: responseState,
         anonymity_threshold: anonymityThreshold,
-        questions: questions.map((question) => {
+        questions: questions.map((question): SurveyResultDto['questions'][number] => {
           if (hideSmallAggregates && cohortBelowThreshold) return suppressed(question.id);
           const rows = rowsByQuestion.get(question.id) ?? [];
           const answerCount = rows.find((row) => row.bucket_key === null)?.bucket_count ?? 0;
@@ -249,7 +250,7 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
           },
           ...requestTaskActions,
         ],
-      });
+      } satisfies SurveyResultDto);
       if (holder) {
         const exposed = new Map<string, { responseId: string; questionId: string }>();
         for (const question of result.questions)

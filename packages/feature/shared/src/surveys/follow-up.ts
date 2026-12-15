@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OUTCOME_FOLLOW_UP_DECISION_STATES } from '../enums/surveys.js';
 
 /**
  * Route-shaped request for POST /survey-responses/:id/mark-no-follow-up and
@@ -91,7 +92,7 @@ export type OutcomeFollowUpFinding = z.infer<typeof outcomeFollowUpFindingSchema
 /** The current decision row on a response, whenever one exists. */
 export const outcomeFollowUpDecisionStateSchema = z
   .object({
-    state: z.enum(['no_follow_up', 'reopened']),
+    state: z.enum(OUTCOME_FOLLOW_UP_DECISION_STATES),
     reason: z.string(),
     updated_at: z.string().datetime(),
   })

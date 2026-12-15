@@ -1,4 +1,10 @@
-import type { SurveyQuestionKind } from '@ap/feature-shared';
+import type {
+  OutcomeFollowUpDecisionState,
+  OutcomeFollowUpFinding,
+  OutcomeFollowUpItem,
+  SurveyQuestionKind,
+  SurveyStatus,
+} from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 
@@ -42,11 +48,11 @@ export async function readSurveyResultResponseCount(
 
 export type OutcomeFollowUpStateRow = {
   survey_id: string;
-  survey_status: 'draft' | 'open' | 'closed';
+  survey_status: SurveyStatus;
   is_outcome: boolean;
   meets_threshold: boolean;
   is_poor: boolean;
-  resolution: 'open' | 'finding' | 'no_follow_up';
+  resolution: OutcomeFollowUpItem['resolution'];
 };
 
 /**
@@ -97,12 +103,12 @@ export type OutcomeFollowUpItemRow = {
   answer_value: number;
   rating_min: number;
   rating_max: number;
-  resolution: 'open' | 'finding' | 'no_follow_up';
+  resolution: OutcomeFollowUpItem['resolution'];
   finding_id: string | null;
   finding_display_id: string | null;
-  finding_status: 'draft' | 'active' | 'converted' | null;
+  finding_status: OutcomeFollowUpFinding['status'] | null;
   finding_managed_system_id: string | null;
-  decision_state: 'no_follow_up' | 'reopened' | null;
+  decision_state: OutcomeFollowUpDecisionState['state'] | null;
   decision_reason: string | null;
   decision_updated_at: Date | string | null;
 };

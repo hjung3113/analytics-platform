@@ -160,7 +160,7 @@ export function createSurveyFollowUp(deps: SurveysServiceDeps) {
               response_id: responseId,
               resolution: 'no_follow_up',
               updated_at: updatedAt.toISOString(),
-            }),
+            } satisfies OutcomeFollowUpMarkedResult),
           };
         },
         {
@@ -271,7 +271,7 @@ export function createSurveyFollowUp(deps: SurveysServiceDeps) {
               response_id: responseId,
               resolution: 'open',
               updated_at: updatedAt.toISOString(),
-            }),
+            } satisfies OutcomeFollowUpReopenedResult),
           };
         },
         {
@@ -411,9 +411,8 @@ export function createSurveyFollowUp(deps: SurveysServiceDeps) {
         survey_id: survey.id,
         classifiable: surveyState.classifiable,
         follow_up_needed: surveyState.follow_up_needed,
-        personal_access: holder,
-        items: holder ? items : null,
-      });
+        ...(holder ? { personal_access: true, items } : { personal_access: false, items: null }),
+      } satisfies OutcomeFollowUpReadDto);
     });
   }
 

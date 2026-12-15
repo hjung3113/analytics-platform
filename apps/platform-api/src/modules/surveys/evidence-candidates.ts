@@ -117,12 +117,14 @@ export function createSurveyEvidenceCandidates(deps: SurveysServiceDeps) {
           query.limit + 1,
         );
         const has_more = rows.length > query.limit;
-        const items = rows.slice(0, query.limit).map((row) => ({
-          ...row,
-          survey_type: survey.type,
-          survey_display_id: survey.display_id,
-          identity_protected: survey.responses_identity_protected,
-        }));
+        const items = rows.slice(0, query.limit).map(
+          (row): SurveyEvidenceCandidatesResponse['items'][number] => ({
+            ...row,
+            survey_type: survey.type,
+            survey_display_id: survey.display_id,
+            identity_protected: survey.responses_identity_protected,
+          }),
+        );
         const last = items.at(-1);
         const cursor =
           has_more && last
@@ -139,7 +141,7 @@ export function createSurveyEvidenceCandidates(deps: SurveysServiceDeps) {
           response_state: audience.response_state,
           items,
           page: { has_more, ...(cursor ? { cursor } : {}) },
-        });
+        } satisfies SurveyEvidenceCandidatesResponse);
       },
       { isolationLevel: 'repeatable read' },
     );
