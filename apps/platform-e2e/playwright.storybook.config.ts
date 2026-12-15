@@ -2,8 +2,9 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { parsePort } from './tests-real/port';
 
+const host = '127.0.0.1';
 const port = parsePort('E2E_STORYBOOK_PORT', 6193);
-const baseURL = `http://127.0.0.1:${port}`;
+const baseURL = `http://${host}:${port}`;
 
 export default defineConfig({
   testDir: './tests-storybook',
@@ -21,7 +22,9 @@ export default defineConfig({
   },
   webServer: {
     cwd: fileURLToPath(new URL('../../tooling/storybook/', import.meta.url)),
-    command: `pnpm exec storybook dev --host 127.0.0.1 --port ${port} --exact-port --ci --no-open --disable-telemetry`,
+    command: process.env.CI === 'true'
+      ? `pnpm run build-storybook && pnpm exec vite preview --host ${host} --port ${port} --strictPort --outDir storybook-static`
+      : `pnpm exec storybook dev --host ${host} --port ${port} --exact-port --ci --no-open --disable-telemetry`,
     url: baseURL,
     reuseExistingServer: false,
     timeout: 90_000,
