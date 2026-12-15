@@ -3,8 +3,8 @@ import { Cpu } from 'lucide-react';
 import { buildQuery, emptyGlobal, groupId, parseQuery, spaceId } from '@ap/contracts';
 import { createBasePathLocation, createRegistry, pathFor } from '@ap/kernel';
 import { expect, it } from 'vitest';
-import { manifests } from './index';
-import { mapLegacyRoundAddress } from './round-address';
+import { manifests } from '../index';
+import { mapLegacyRoundAddress } from '../round-address';
 
 const project = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const round = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
