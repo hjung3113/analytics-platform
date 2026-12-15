@@ -77,8 +77,10 @@ type PageSingleRegionProps = {
   reading?: boolean;
   /** Drop the earlier answer and its geometry, and render children as a fresh outcome. Takes precedence over reading. */
   terminal?: boolean;
-  /** Visual stand-in. The region provides the accessible loading status. */
+  /** Visual stand-in for the read. */
   standIn?: ReactNode;
+  /** Whether to provide the accessible loading status. Defaults to true. */
+  announce?: boolean;
   /** Change with the subject to discard its rendered output and geometry immediately. */
   identity?: string | number;
   className?: string;
@@ -89,6 +91,7 @@ export type DetailRegionsProps = (PageRegionsProps & {
   reading?: never;
   terminal?: never;
   standIn?: never;
+  announce?: never;
   identity?: never;
   className?: never;
   children?: never;
@@ -98,19 +101,20 @@ export function DetailRegions(props: DetailRegionsProps) {
   return props.regions === undefined ? <PageSingleRegion {...props} /> : <PageRegions regions={props.regions} />;
 }
 
-function PageSingleRegion({ reading = false, terminal = false, standIn, identity, className, children }: PageSingleRegionProps) {
+function PageSingleRegion({ reading = false, terminal = false, standIn, announce = true, identity, className, children }: PageSingleRegionProps) {
   const root = useRef<HTMLDivElement>(null);
   const answerKey = identity === undefined ? undefined : `${typeof identity}:${identity}`;
   return <div ref={root} data-detail-region-root className={className}>
-    {terminal ? children : <PageRegionAnswer key={answerKey} root={root} identity={identity} reading={reading} standIn={standIn}>{children}</PageRegionAnswer>}
+    {terminal ? children : <PageRegionAnswer key={answerKey} root={root} identity={identity} reading={reading} standIn={standIn} announce={announce}>{children}</PageRegionAnswer>}
   </div>;
 }
 
-function PageRegionAnswer({ root, identity, reading, standIn, children }: {
+function PageRegionAnswer({ root, identity, reading, standIn, announce, children }: {
   root: RefObject<HTMLDivElement | null>;
   identity: string | number | undefined;
   reading: boolean;
   standIn: ReactNode;
+  announce: boolean;
   children: ReactNode;
 }) {
   const covered = usePageHold();
@@ -138,7 +142,7 @@ function PageRegionAnswer({ root, identity, reading, standIn, children }: {
     const pageCovered = boundary?.matches('[data-platform-page-body][inert]');
     setDestination(pageCovered && statusHost && !statusHost.closest(unavailable) ? statusHost : null);
   }, [statusHost, reading, covered, paused, dockVisible]);
-  const status = reading && !covered && !paused && dockVisible && <span role="status" className="sr-only">{t('loading')}</span>;
+  const status = announce && reading && !covered && !paused && dockVisible && <span role="status" className="sr-only">{t('loading')}</span>;
   const relocate = destination !== null && statusHost === destination;
 
   return <>

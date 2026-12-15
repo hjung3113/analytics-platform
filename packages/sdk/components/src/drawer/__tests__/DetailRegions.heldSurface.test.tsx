@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { startTransition, StrictMode, Suspense, useLayoutEffect, useState, type ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { useToastList } from '@ap/kernel/host';
@@ -20,7 +20,7 @@ import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import * as visibleArea from '../../visibleArea';
 import { LoadingBlock } from '../../StateView';
 import { DetailDrawer } from '../DetailDrawer';
-import { DetailRegions, useDetailPartLoading, useDetailReading } from '../DetailRegions';
+import { DetailRegions, useDetailPartLoading, useDetailReading, type DetailRegionsProps } from '../DetailRegions';
 
 const testRegistry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'home' })],
@@ -133,7 +133,101 @@ function ExpandedPageStatus({
   </I18nProvider>;
 }
 
+function CoveredPage({ children }: { children: ReactNode }) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  return <I18nProvider>
+    <div ref={setHost} data-testid="loading-status-host" />
+    <PageHeldStatusContext.Provider value={host}>
+      <div data-platform-page-body inert>{children}</div>
+    </PageHeldStatusContext.Provider>
+  </I18nProvider>;
+}
+
 describe('DetailRegions single-region page surface (b)', () => {
+  it('single region announces its first read by default', () => {
+    const { container } = render(<I18nProvider><DetailRegions reading>Pending answer</DetailRegions></I18nProvider>);
+    expect(visibleLoadingStatuses()).toEqual([screen.getByRole('status')]);
+    expect(screen.getByRole('status').parentElement).toBe(container.querySelector('[data-detail-reading-stand-in]'));
+  });
+
+  it('silent single region keeps its first stand-in without a status', () => {
+    const { container } = render(<I18nProvider><DetailRegions reading announce={false}>Pending answer</DetailRegions></I18nProvider>);
+    expect(container.querySelector('[data-detail-default-stand-in]')).toBeVisible();
+    expect(screen.queryByText('Pending answer')).toBeNull();
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('silent detail region keeps stand-in and geometry without status', () => {
+    const scene = (reading: boolean) => <I18nProvider>
+      <DetailRegions reading={reading}>Primary answer</DetailRegions>
+      <DetailRegions reading={reading} announce={false} standIn={<p>Secondary stand-in</p>}><DraftInput /></DetailRegions>
+    </I18nProvider>;
+    const view = render(scene(false));
+    const draft = screen.getByRole('textbox');
+    const root = draft.closest<HTMLElement>('[data-detail-region-root]')!;
+    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 900, 480));
+    fireEvent.change(draft, { target: { value: 'kept draft' } });
+
+    view.rerender(scene(true));
+    expect(root.style.minBlockSize).toBe('480px');
+    expect(draft.closest('[data-detail-held-body]')).toHaveAttribute('inert');
+    expect(draft).not.toBeVisible();
+    expect(screen.getByText('Secondary stand-in')).toBeVisible();
+    expect(root.querySelector('[role="status"]')).toBeNull();
+    expect(visibleLoadingStatuses()).toHaveLength(1);
+
+    view.rerender(scene(false));
+    expect(root.style.minBlockSize).toBe('');
+    expect(screen.getByRole('textbox')).toBe(draft);
+    expect(draft).toHaveValue('kept draft');
+  });
+
+  it.each(['first read', 'retained answer'] as const)('covered single region relocates only enabled loading statuses (%s)', phase => {
+    const scene = (reading: boolean) => <CoveredPage>
+      <DetailRegions reading={reading}>Primary answer</DetailRegions>
+      <DetailRegions reading={reading} announce={false}>Secondary answer</DetailRegions>
+    </CoveredPage>;
+    const view = render(scene(phase === 'first read'));
+    if (phase === 'retained answer') view.rerender(scene(true));
+    const host = screen.getByTestId('loading-status-host');
+    expect(view.container.querySelectorAll('[data-detail-default-stand-in]')).toHaveLength(2);
+    expect(view.container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(visibleLoadingStatuses()[0]?.parentElement).toBe(host);
+  });
+
+  it('toggling announcement preserves the retained answer and removes status on settle', () => {
+    const scene = ({ reading, announce }: { reading: boolean; announce: boolean }) => <CoveredPage>
+      <DetailRegions reading={reading} announce={announce}><DraftInput /></DetailRegions>
+    </CoveredPage>;
+    const view = render(scene({ reading: false, announce: true }));
+    const draft = screen.getByLabelText('Region draft');
+    const host = screen.getByTestId('loading-status-host');
+    fireEvent.change(draft, { target: { value: 'kept draft' } });
+    view.rerender(scene({ reading: true, announce: true }));
+    expect(visibleLoadingStatuses()[0]?.parentElement).toBe(host);
+    const standIn = view.container.querySelector('[data-detail-reading-stand-in]');
+    expect(standIn).toBeInTheDocument();
+
+    view.rerender(scene({ reading: true, announce: false }));
+    expect(host).toBeEmptyDOMElement();
+    expect(standIn).toBeInTheDocument();
+    expect(draft.closest('[data-detail-held-body]')).toHaveAttribute('hidden');
+    expect(draft).toHaveValue('kept draft');
+
+    view.rerender(scene({ reading: true, announce: true }));
+    expect(visibleLoadingStatuses()[0]?.parentElement).toBe(host);
+    view.rerender(scene({ reading: false, announce: true }));
+    expect(host).toBeEmptyDOMElement();
+    expect(standIn).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Region draft')).toBe(draft);
+    expect(draft).toHaveValue('kept draft');
+  });
+
+  it('legacy detail regions exclude the announcement option', () => {
+    type Legacy = Extract<DetailRegionsProps, { regions: unknown }>;
+    expectTypeOf<NonNullable<Legacy['announce']>>().toEqualTypeOf<never>();
+  });
+
   it('updates the held indicator inset when an outer scrollport clips the inner one', () => {
     const scene = (reading: boolean) => <I18nProvider>
       <div data-outer-clip style={{ overflowY: 'auto' }}>
