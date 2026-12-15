@@ -509,5 +509,6 @@ export async function readReportRows(
     )
     .where(and(eq(catalogImportRows.workspaceId, workspaceId), eq(catalogImportRows.jobId, jobId)))
     .orderBy(asc(catalogImportRows.rowNo));
-  return rows as ReportRow[];
+  // insertRows writes string cells, but the JSONB column is typed as unknown.
+  return (rows satisfies Omit<ReportRow, 'raw'>[]) as ReportRow[];
 }
