@@ -1,11 +1,14 @@
 import { groupId, spaceId, type ActionResult, type PlatformAdapter, type UploadedFile } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useI18n, useScopeValidationId } from '@ap/kernel';
 import { testAdapter, testMenu, testSpace } from '@ap/kernel/testing';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { StrictMode, useState } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RichCommentComposer } from '../../activity/RichCommentComposer';
+import { DetailRegions } from '../../drawer/DetailRegions';
+import { LoadingBlock } from '../../StateView';
 import { FileAttachmentRegion } from '../FileAttachmentRegion';
 import { useFileAttachments, type FileCitationDraft, type FileAttachmentsOptions } from '../useFileAttachments';
 
@@ -48,6 +51,212 @@ function mount({ uploadFile, linkFile = async () => ok, deleteFile = async () =>
 }
 
 afterEach(cleanup);
+
+const deleteDraft = 'Synthetic delete reason';
+const deleteTrigger = 'existing.csv 삭제';
+const deleteAdapter = testAdapter();
+
+function deleteRegion(
+  deleteFile: NonNullable<Setup['deleteFile']>,
+  { files = [existing], generation = 'fixture', loading = false }: {
+    files?: readonly (typeof existing)[]; generation?: string; loading?: boolean;
+  } = {},
+) {
+  return <FileAttachmentRegion generation={generation} files={files} canAttach={false} canDelete onPreview={vi.fn()}
+    link={{ attach: vi.fn(), pending: false, failures: [] }} deleteFile={deleteFile} deletePending={false}
+    deleteHint={hint} linkFailed={linkFailed} status={loading ? <LoadingBlock /> : undefined} />;
+}
+
+async function openDelete(trigger = deleteTrigger) {
+  fireEvent.click(screen.getByRole('button', { name: trigger }));
+  return within(await screen.findByRole('dialog', { name: '파일 삭제' }));
+}
+
+it('R3 held delete neither submits nor redirects focus', async () => {
+  const result = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn<NonNullable<Setup['deleteFile']>>().mockReturnValue(result.promise);
+  const view = (reading: boolean) => <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    <DetailRegions reading={reading}>{deleteRegion(deleteFile)}</DetailRegions>
+  </PlatformProvider></I18nProvider></StrictMode>;
+  const { rerender } = render(view(false));
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  const submit = dialog.getByRole('button', { name: '삭제' });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  try {
+    rerender(view(true));
+    expect(screen.getByRole('dialog', { name: '파일 삭제' })).toContainElement(submit);
+    act(() => submit.focus());
+    await userEvent.keyboard('{Enter}');
+    expect(deleteFile).not.toHaveBeenCalled();
+
+    rerender(view(false));
+    fireEvent.click(submit);
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+    rerender(view(true));
+    const cancel = dialog.getByRole('button', { name: '취소' });
+    act(() => cancel.focus());
+    const focusReason = vi.spyOn(reason, 'focus');
+    try {
+      await act(async () => result.resolve({
+        ...ok, outcome: 'invalid', fieldErrors: [{ path: ['reason'], code: 'contains_email' }],
+      }));
+      expect(reason).toHaveAccessibleDescription('사유에서 이메일 주소를 빼 주세요.');
+      expect(focusReason).not.toHaveBeenCalled();
+      expect(cancel).toHaveFocus();
+      rerender(view(false));
+      expect(cancel).toHaveFocus();
+    } finally {
+      focusReason.mockRestore();
+    }
+  } finally {
+    result.resolve(ok);
+  }
+});
+
+it.each(['cancel', 'success', 'terminal result', 'file replacement', 'file omission', 'generation replacement'] as const)(
+  'R3 only reuses the draft for the retained file (%s)', async boundary => {
+    const result = deferred<ActionResult<unknown>>();
+    const deleteFile = vi.fn<NonNullable<Setup['deleteFile']>>().mockReturnValue(result.promise);
+    const replacement = { ...existing, id: 'replacement' };
+    const view = (mode: 'answer' | 'holding' | 'terminal' = 'answer', owner?: Parameters<typeof deleteRegion>[1]) =>
+      <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+        <DetailRegions regions={{ reading: mode === 'holding', body: mode === 'answer' ? deleteRegion(deleteFile, owner) : null }} />
+      </PlatformProvider></I18nProvider></StrictMode>;
+    const { rerender } = render(view());
+    const dialog = await openDelete();
+    fireEvent.change(dialog.getByRole('textbox', { name: /사유/ }), { target: { value: deleteDraft } });
+    rerender(view('holding'));
+    expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+    if (boundary === 'terminal result') rerender(view('terminal'));
+    if (boundary === 'file omission') {
+      rerender(view('answer', { files: [], loading: true }));
+      rerender(view('answer', { files: [] }));
+    }
+    rerender(view('answer', {
+      files: boundary === 'file replacement' ? [replacement] : [existing],
+      generation: boundary === 'generation replacement' ? 'replacement' : 'fixture',
+    }));
+    if (boundary === 'cancel' || boundary === 'success') {
+      const retained = await openDelete();
+      expect(retained.getByRole('textbox', { name: /사유/ })).toHaveValue(deleteDraft);
+      if (boundary === 'cancel') {
+        fireEvent.click(retained.getByRole('button', { name: '취소' }));
+      } else {
+        fireEvent.click(retained.getByRole('button', { name: '삭제' }));
+        expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+        rerender(view('holding'));
+        await act(async () => result.resolve(ok));
+        rerender(view());
+      }
+    }
+    expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+    const reopened = await openDelete();
+    expect(reopened.getByRole('textbox', { name: /사유/ })).toHaveValue('');
+    expect(deleteFile).toHaveBeenCalledTimes(boundary === 'success' ? 1 : 0);
+    if (boundary === 'file replacement') {
+      fireEvent.click(reopened.getByRole('button', { name: '취소' }));
+      rerender(view());
+      expect((await openDelete()).getByRole('textbox', { name: /사유/ })).toHaveValue('');
+    }
+  },
+);
+
+it.each([
+  ['Scope even for the same file', 'Scope'],
+  ['item identity', 'item'],
+] as const)('R3 clears the delete reason across %s', async (_name, boundary) => {
+  const address = (scope: string) => `/?v=1&scopeId=${scope}`;
+  const initialAddress = window.location.href;
+  const deleteFile = vi.fn().mockResolvedValue(ok);
+  function Validation() {
+    const validationId = useScopeValidationId();
+    return <output aria-label="Scope validation">{validationId}</output>;
+  }
+  const view = (generation: string, reading = false) => <StrictMode><I18nProvider>
+    <PlatformProvider registry={registry} adapter={deleteAdapter}>
+      <Validation />
+      <DetailRegions regions={{ reading, body: deleteRegion(deleteFile, { generation }) }} />
+    </PlatformProvider>
+  </I18nProvider></StrictMode>;
+  window.history.replaceState(null, '', address('MEM'));
+  const { rerender, unmount } = render(view('item-1'));
+  try {
+    const validation = screen.getByLabelText('Scope validation');
+    await waitFor(() => expect(validation).toHaveTextContent(/^\d+$/));
+    const originalValidation = validation.textContent;
+    const region = screen.getByRole('region', { name: '첨부' });
+    const trigger = screen.getByRole('button', { name: deleteTrigger });
+    const dialog = await openDelete();
+    fireEvent.change(dialog.getByRole('textbox', { name: /사유/ }), { target: { value: deleteDraft } });
+    rerender(view('item-1', true));
+    expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+    rerender(view('item-1'));
+    expect((await openDelete()).getByRole('textbox', { name: /사유/ })).toHaveValue(deleteDraft);
+    rerender(view('item-1', true));
+    rerender(view('item-1'));
+
+    const navigateScope = async (scope: string) => {
+      const before = validation.textContent;
+      await act(async () => {
+        window.history.replaceState(null, '', address(scope));
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await waitFor(() => {
+        expect(validation).toHaveTextContent(/^\d+$/);
+        expect(validation.textContent).not.toBe(before);
+      });
+    };
+    if (boundary === 'Scope') {
+      await navigateScope('XIA');
+    } else {
+      rerender(view('item-2'));
+      expect(validation.textContent).toBe(originalValidation);
+    }
+    expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+    expect(screen.getByRole('region', { name: '첨부' })).toBe(region);
+    expect(screen.getByRole('button', { name: deleteTrigger })).toBe(trigger);
+    const reason = (await openDelete()).getByRole('textbox', { name: /사유/ });
+    expect(reason).toHaveValue('');
+    fireEvent.change(reason, { target: { value: 'Typed in the new owner' } });
+    if (boundary === 'Scope') await navigateScope('MEM');
+    else rerender(view('item-1'));
+    expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+    expect((await openDelete()).getByRole('textbox', { name: /사유/ })).toHaveValue('');
+    expect(deleteFile).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    window.history.replaceState(null, '', initialAddress);
+  }
+});
+
+it('R3 deleted file never restores a prior reason after late settlement and remount', async () => {
+  const result = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn().mockReturnValue(result.promise);
+  const view = (files: readonly (typeof existing)[] = [existing], reading = false) =>
+    <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+      <DetailRegions regions={{ reading, body: deleteRegion(deleteFile, { files }) }} />
+    </PlatformProvider></I18nProvider></StrictMode>;
+  const { rerender } = render(view());
+  const dialog = await openDelete();
+  fireEvent.change(dialog.getByRole('textbox', { name: /사유/ }), { target: { value: deleteDraft } });
+  fireEvent.click(dialog.getByRole('button', { name: '삭제' }));
+  expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+  rerender(view([], true));
+  expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+  rerender(view([]));
+  expect(screen.queryByRole('button', { name: deleteTrigger })).toBeNull();
+  rerender(view());
+  const reopened = await openDelete();
+  const reason = reopened.getByRole('textbox', { name: /사유/ });
+  expect(reason).toHaveValue('');
+  const newDraft = 'New reason after the settled list removed the file';
+  fireEvent.change(reason, { target: { value: newDraft } });
+  rerender(view([existing], true));
+  await act(async () => result.resolve(ok));
+  rerender(view());
+  expect((await openDelete()).getByRole('textbox', { name: /사유/ })).toHaveValue(newDraft);
+});
 
 describe('FileAttachmentRegion in Strict Mode', () => {
   it('links each upload once, in completion order, waiting for the first link', async () => {

@@ -581,3 +581,42 @@ describe('Validation issue attachment files in Strict Mode', () => {
     expect(send.disabled).toBe(false);
   });
 });
+
+it('R3 keeps a delete reason after own Issue re-read closes the confirmation', async () => {
+  const { queries, query } = mount('admin');
+  const removeTrigger = within(await attachmentRegion()).getByRole('button', { name: `${SEED_NAME} 삭제` });
+  await pasteComment('Synthetic Issue revalidation trigger');
+  let release = () => {};
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let releaseFiles = () => {};
+  const pendingFiles = new Promise<void>(resolve => { releaseFiles = resolve; });
+  queries.mockImplementation(async (request, signal) => {
+    if (request.endpoint === 'logLifecycle.validationIssueDetail') await pending;
+    if (request.endpoint === 'logLifecycle.validationIssueActivity'
+      && Array.isArray((request.params as { categories?: string[] }).categories)) await pendingFiles;
+    return query(request, signal);
+  });
+  const send = within(activityRegion()).getByRole('button', { name: '댓글 남기기' });
+  fireEvent.click(removeTrigger);
+  const dialog = await screen.findByRole('dialog', { name: '파일 삭제' }, wait);
+  const draft = 'Synthetic delete draft retained under own Issue hold';
+  fireEvent.change(within(dialog).getByRole('textbox', { name: /사유/ }), { target: { value: draft } });
+  expect(within(dialog).getByRole('textbox', { name: /사유/ })).toHaveValue(draft);
+  try {
+    fireEvent.click(send);
+    await waitFor(() => expect(activityRegion().closest('[hidden]')).not.toBeNull(), wait);
+    expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+    await act(async () => release());
+    const revealed = within(await attachmentRegion());
+    expect(revealed.getByRole('status')).toHaveAttribute('aria-busy', 'true');
+    expect(revealed.queryByRole('button', { name: `${SEED_NAME} 삭제` })).toBeNull();
+    await act(async () => releaseFiles());
+    const reopenedTrigger = await revealed.findByRole('button', { name: `${SEED_NAME} 삭제` }, wait);
+    fireEvent.click(reopenedTrigger);
+    const reopened = await screen.findByRole('dialog', { name: '파일 삭제' }, wait);
+    expect(within(reopened).getByRole('textbox', { name: /사유/ })).toHaveValue(draft);
+  } finally {
+    release();
+    releaseFiles();
+  }
+});
