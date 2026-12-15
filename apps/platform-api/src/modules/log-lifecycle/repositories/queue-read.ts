@@ -25,10 +25,8 @@ import {
 import type { Tx } from '../../../db/tx.js';
 import { OPINION_GRADE_NONE, type RequestListQuery, type RuleResultListQuery } from '../domain/queue-params.js';
 import { type OpinionSummary, opinionCounts, opinionSummaries, summaryOut } from './opinion-read.js';
-import { claimableRequestSql, getQueueSettings } from './queue-write.js';
+import { type AttemptRow, type RequestRow, claimableRequestSql, getQueueSettings } from './queue-write.js';
 import { isWithinRunWindow } from '../domain/run-window.js';
-
-type EvidenceStateInput = { fileRef: string; line: number; fileSha256: string; hasExcerpt: boolean };
 
 const q = executionRequests;
 const a = executionAttempts;
@@ -83,7 +81,7 @@ export async function readQueueStatus(tx: Tx, viewer: Viewer) {
   return { runWindow, immediateLimit, engineProfiles, defaultEngineProfile, serverAt: at.toISOString(), withinWindow, unclaimedProfiles: rows.map(row => row.profile) };
 }
 
-interface Page<T> {
+export interface Page<T> {
   total: number;
   rows: T[];
 }
@@ -104,7 +102,7 @@ export interface RequestRowOut {
   engineProfileRef: string | null;
   priority: number;
   immediate: boolean;
-  state: string;
+  state: RequestRow['state'];
   attemptCount: number;
   maxAttempts: number;
   leaseExpiresAt: string | null;
@@ -112,11 +110,11 @@ export interface RequestRowOut {
   requestedBy: { id: string; displayName: string };
   createdAt: string;
   endedAt: string | null;
-  latestVerdict: string | null;
+  latestVerdict: AttemptRow['verdict'];
   version: string;
 }
 
-const verdictOfLatest = sql<string | null>`(select ea.verdict from log_lifecycle.execution_attempt ea where ea.request_id = ${q.id} order by ea.attempt_no desc limit 1)`;
+const verdictOfLatest = sql<AttemptRow['verdict']>`(select ea.verdict from log_lifecycle.execution_attempt ea where ea.request_id = ${q.id} order by ea.attempt_no desc limit 1)`;
 
 /** The request queue, newest first, with the immediate share of the filtered set (the admin's abuse view). */
 export async function listRequests(
@@ -187,7 +185,7 @@ export interface AttemptOut extends WorkerSummaryProjection {
   workerActorId: string;
   startedAt: string;
   endedAt: string | null;
-  outcome: string;
+  outcome: AttemptRow['outcome'];
   executorVersion: string | null;
   executorDigest: string | null;
   ruleSetRevision: string | null;
@@ -195,7 +193,7 @@ export interface AttemptOut extends WorkerSummaryProjection {
   /** The worker's manifest equals the request's; false = the verdict is `incomplete`. */
   manifestMatches: boolean;
   resultDigest: string | null;
-  verdict: string | null;
+  verdict: AttemptRow['verdict'];
   ruleCount: number;
   requiredUnchecked: number;
   /** Rule results by result value, e.g. `{ PASS: 8, FAIL: 1 }`. */
@@ -301,12 +299,12 @@ async function listRequestsById(tx: Tx, workspaceId: string, requestId: string, 
 export interface RuleResultOut {
   id: string;
   ruleId: string;
-  result: string;
+  result: (typeof rr.$inferSelect)['result'];
   required: boolean;
   expected: string | null;
   observed: string | null;
   /** `[{ fileRef, line, fileSha256, hasExcerpt }]`: the body of an excerpt is never here. */
-  evidence: unknown;
+  evidence: (typeof rr.$inferSelect)['evidence'];
   hasExcerpt: boolean;
   /** The latest opinion of the linked item (#1778); `null` when there is none. A separate axis: `result` and `required` never change with it. */
   opinion: OpinionSummary | null;
@@ -350,7 +348,7 @@ export async function listRuleResults(tx: Tx, workspaceId: string, query: RuleRe
       expected: r.expected,
       observed: r.observed,
       evidence: r.evidence,
-      hasExcerpt: Array.isArray(r.evidence) && r.evidence.some((e) => (e as { hasExcerpt?: unknown }).hasExcerpt === true),
+      hasExcerpt: Array.isArray(r.evidence) && r.evidence.some((e) => e.hasExcerpt === true),
       opinion: (() => {
         const s = summaries.get(r.id);
         return s && scale ? summaryOut(scale, s) : null;
@@ -413,5 +411,5 @@ export async function readEvidenceStates(tx: Tx, workspaceId: string, ruleResult
     .select({ evidenceIndex: ruleResultExcerpts.evidenceIndex, deletedAt: ruleResultExcerpts.deletedAt })
     .from(ruleResultExcerpts)
     .where(and(eq(ruleResultExcerpts.workspaceId, workspaceId), eq(ruleResultExcerpts.ruleResultId, ruleResultId))) : [];
-  return { rows: evidenceStateRows(ruleResultId, row.evidence as EvidenceStateInput[], (row.sampleSet as SampleSet).files, allowed, metadata) };
+  return { rows: evidenceStateRows(ruleResultId, row.evidence, (row.sampleSet as SampleSet).files, allowed, metadata) };
 }

@@ -23,3 +23,15 @@ export type DevelopmentEventKind = (typeof DEVELOPMENT_EVENT_KINDS)[number];
 
 export const ROUND_STATUSES = ['open', 'closed'] as const;
 export type RoundStatus = (typeof ROUND_STATUSES)[number];
+
+export const REQUEST_STATES = ['queued', 'claimed', 'succeeded', 'failed', 'cancelled', 'expired'] as const;
+
+export const ATTEMPT_OUTCOMES = ['running', 'succeeded', 'failed', 'lease_expired'] as const;
+
+export const VERDICTS = ['pass', 'fail', 'incomplete'] as const;
+
+export const RULE_RESULTS = ['PASS', 'FAIL', 'WARN', 'NOT_CHECKED', 'SKIPPED', 'NOT_APPLICABLE', 'ERROR'] as const;
+
+export const REQUEST_CANCELLED_FROM_STATES = ['queued', 'claimed'] as const;
+
+export const DIAGNOSTIC_ITEM_ORIGINS = ['rule', 'analysis'] as const;

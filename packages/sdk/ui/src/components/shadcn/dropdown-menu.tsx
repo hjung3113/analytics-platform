@@ -5,6 +5,9 @@ import { Check, ChevronRight, Circle } from 'lucide-react';
 import { cn } from '../../utils/cn.js';
 import { POPPER_CONTENT_MOTION } from '../../utils/motion.js';
 
+// Disabled items can include an inline reason. Keep text opaque against the menu surface.
+const DISABLED_ITEM_STYLE = 'data-disabled:pointer-events-none data-disabled:text-text-muted';
+
 export const DropdownMenu: React.FC<DropdownMenuPrimitive.DropdownMenuProps> = withScopedOverlay(DropdownMenuPrimitive.Root);
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 export const DropdownMenuGroup = DropdownMenuPrimitive.Group;
@@ -85,7 +88,7 @@ export const DropdownMenuItem = React.forwardRef<
     className={cn(
       'relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm text-text-primary outline-hidden transition-colors',
       'focus:bg-surface-row-hover focus:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
-      'data-disabled:pointer-events-none data-disabled:opacity-50',
+      DISABLED_ITEM_STYLE,
       inset && 'pl-8',
       className,
     )}
@@ -103,7 +106,7 @@ export const DropdownMenuCheckboxItem = React.forwardRef<
     className={cn(
       'relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm text-text-primary outline-hidden transition-colors',
       'focus:bg-surface-row-hover focus:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
-      'data-disabled:pointer-events-none data-disabled:opacity-50',
+      DISABLED_ITEM_STYLE,
       className,
     )}
     checked={checked}
@@ -128,7 +131,7 @@ export const DropdownMenuRadioItem = React.forwardRef<
     className={cn(
       'relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm text-text-primary outline-hidden transition-colors',
       'focus:bg-surface-row-hover focus:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
-      'data-disabled:pointer-events-none data-disabled:opacity-50',
+      DISABLED_ITEM_STYLE,
       className,
     )}
     {...props}

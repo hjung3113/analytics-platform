@@ -1,4 +1,7 @@
-import { DEVELOPMENT_EVENT_KINDS, OPEN_PROJECT_STAGES, PROJECT_KINDS, PROJECT_STAGES, ROUND_STATUSES } from '@ap/feature-shared/enums';
+import {
+  ATTEMPT_OUTCOMES, DEVELOPMENT_EVENT_KINDS, DIAGNOSTIC_ITEM_ORIGINS, OPEN_PROJECT_STAGES, PROJECT_KINDS,
+  PROJECT_STAGES, REQUEST_CANCELLED_FROM_STATES, REQUEST_STATES, ROUND_STATUSES, RULE_RESULTS, VERDICTS,
+} from '@ap/feature-shared/enums';
 import type { VfDecisionClass } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -18,6 +21,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { EvidenceRef } from '../../modules/log-lifecycle/domain/result-payload.js';
 import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupReceipt, VfFollowupState, VfFrozenDecision } from '../../modules/log-lifecycle/domain/vf-followup.js';
 import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfArtifactRef, VfReviewItem, VfStoredRecommendation } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
@@ -248,10 +252,6 @@ export const roundLogFileDeletions = logLifecycleSchema.table('round_log_file_de
 // round's sample_set is immutable from insert (round_guard), so a request always reads the samples it was made for.
 // The runtime role holds INSERT + a column-limited UPDATE on request and attempt, INSERT only on rule results and
 // excerpts (no UPDATE, no DELETE anywhere).
-const REQUEST_STATES = "('queued','claimed','succeeded','failed','cancelled','expired')";
-const ATTEMPT_OUTCOMES = "('running','succeeded','failed','lease_expired')";
-const VERDICT_VALUES = "('pass','fail','incomplete')";
-const RULE_RESULT_VALUES = "('PASS','FAIL','WARN','NOT_CHECKED','SKIPPED','NOT_APPLICABLE','ERROR')";
 
 export const executionRequests = logLifecycleSchema.table(
   'execution_request',
@@ -272,7 +272,7 @@ export const executionRequests = logLifecycleSchema.table(
     /** 0..2, a higher number is claimed first. */
     priority: integer('priority').notNull(),
     immediate: boolean('immediate').notNull().default(false),
-    state: text('state').notNull().default('queued'),
+    state: text('state', { enum: REQUEST_STATES }).notNull().default('queued'),
     /** sha256 of the canonical {roundId, sampleManifestDigest, engineProfileRef}. */
     requestDigest: text('request_digest').notNull(),
     engineProfileRef: text('engine_profile_ref'),
@@ -287,7 +287,7 @@ export const executionRequests = logLifecycleSchema.table(
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
     lastHeartbeatAt: timestamp('last_heartbeat_at', { withTimezone: true }),
     cancelReason: text('cancel_reason'),
-    cancelledFrom: text('cancelled_from'),
+    cancelledFrom: text('cancelled_from', { enum: REQUEST_CANCELLED_FROM_STATES }),
     rowVersion: integer('row_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -319,10 +319,10 @@ export const executionRequests = logLifecycleSchema.table(
       'execution_request_subject_digest_check',
       sql`${t.subjectSampleManifestDigest} is null or ${t.subjectSampleManifestDigest} ~ '^[0-9a-f]{64}$'`,
     ),
-    stateCheck: check('execution_request_state_check', sql`${t.state} in ${sql.raw(REQUEST_STATES)}`),
+    stateCheck: check('execution_request_state_check', sql`${t.state} in ${checkValues(REQUEST_STATES)}`),
     cancelledFromCheck: check(
       'execution_request_cancelled_from_check',
-      sql`${t.cancelledFrom} is null or (${t.state} = 'cancelled' and ${t.cancelledFrom} in ('queued', 'claimed'))`,
+      sql`${t.cancelledFrom} is null or (${t.state} = 'cancelled' and ${t.cancelledFrom} in ${checkValues(REQUEST_CANCELLED_FROM_STATES, ', ')})`,
     ),
     priorityCheck: check('execution_request_priority_check', sql`${t.priority} between 0 and 2`),
     attemptsCheck: check(
@@ -361,13 +361,13 @@ export const executionAttempts = logLifecycleSchema.table(
     workerName: text('worker_name'),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     endedAt: timestamp('ended_at', { withTimezone: true }),
-    outcome: text('outcome').notNull().default('running'),
+    outcome: text('outcome', { enum: ATTEMPT_OUTCOMES }).notNull().default('running'),
     executorVersion: text('executor_version'),
     executorDigest: text('executor_digest'),
     ruleSetRevision: text('rule_set_revision'),
     inputManifestDigest: text('input_manifest_digest').notNull(),
     resultDigest: text('result_digest'),
-    verdict: text('verdict'),
+    verdict: text('verdict', { enum: VERDICTS }),
     /** The worker's own summary, kept for reference; the verdict never reads it. */
     workerSummary: jsonb('worker_summary'),
   },
@@ -380,8 +380,8 @@ export const executionAttempts = logLifecycleSchema.table(
       foreignColumns: [executionRequests.workspaceId, executionRequests.id],
     }).onDelete('restrict'),
     attemptNoUq: unique('execution_attempt_request_no_uq').on(t.requestId, t.attemptNo),
-    outcomeCheck: check('execution_attempt_outcome_check', sql`${t.outcome} in ${sql.raw(ATTEMPT_OUTCOMES)}`),
-    verdictCheck: check('execution_attempt_verdict_check', sql`${t.verdict} is null or ${t.verdict} in ${sql.raw(VERDICT_VALUES)}`),
+    outcomeCheck: check('execution_attempt_outcome_check', sql`${t.outcome} in ${checkValues(ATTEMPT_OUTCOMES)}`),
+    verdictCheck: check('execution_attempt_verdict_check', sql`${t.verdict} is null or ${t.verdict} in ${checkValues(VERDICTS)}`),
     noCheck: check('execution_attempt_no_check', sql`${t.attemptNo} >= 1`),
     digestCheck: check(
       'execution_attempt_digest_check',
@@ -409,12 +409,12 @@ export const ruleResults = logLifecycleSchema.table(
       .references(() => workspaces.id),
     attemptId: uuid('attempt_id').notNull(),
     ruleId: text('rule_id').notNull(),
-    result: text('result').notNull(),
+    result: text('result', { enum: RULE_RESULTS }).notNull(),
     required: boolean('required').notNull(),
     expected: text('expected'),
     observed: text('observed'),
     /** `[{ fileRef, line, fileSha256, hasExcerpt }]`, at most 20; the excerpt bodies live in rule_result_excerpt. */
-    evidence: jsonb('evidence').notNull().default(sql`'[]'::jsonb`),
+    evidence: jsonb('evidence').$type<EvidenceRef[]>().notNull().default(sql`'[]'::jsonb`),
   },
   (t) => ({
     ownershipUq: unique('rule_result_ownership_uq').on(t.workspaceId, t.attemptId, t.id),
@@ -425,7 +425,7 @@ export const ruleResults = logLifecycleSchema.table(
       foreignColumns: [executionAttempts.workspaceId, executionAttempts.id],
     }).onDelete('restrict'),
     ruleUq: unique('rule_result_attempt_rule_uq').on(t.attemptId, t.ruleId),
-    resultCheck: check('rule_result_result_check', sql`${t.result} in ${sql.raw(RULE_RESULT_VALUES)}`),
+    resultCheck: check('rule_result_result_check', sql`${t.result} in ${checkValues(RULE_RESULTS)}`),
     textCheck: check(
       'rule_result_text_check',
       sql`char_length(${t.ruleId}) between 1 and 200 and coalesce(char_length(${t.expected}), 0) <= 500 and coalesce(char_length(${t.observed}), 0) <= 500`,
@@ -953,7 +953,7 @@ export const attemptDiagnosticItems = logLifecycleSchema.table('attempt_diagnost
   diagnosticId: uuid('diagnostic_id').notNull(),
   itemKey: text('item_key').notNull(),
   ordinal: integer('ordinal').notNull(),
-  origin: text('origin').notNull(),
+  origin: text('origin', { enum: DIAGNOSTIC_ITEM_ORIGINS }).notNull(),
   ruleResultId: uuid('rule_result_id'),
   evidence: jsonb('evidence').notNull(),
   title: text('title'),
@@ -967,7 +967,7 @@ export const attemptDiagnosticItems = logLifecycleSchema.table('attempt_diagnost
   documentFk: foreignKey({ name: 'attempt_diagnostic_item_document_fk', columns: [t.workspaceId, t.attemptId, t.diagnosticId], foreignColumns: [attemptDiagnostics.workspaceId, attemptDiagnostics.attemptId, attemptDiagnostics.id] }).onDelete('restrict'),
   resultFk: foreignKey({ name: 'attempt_diagnostic_item_result_fk', columns: [t.workspaceId, t.attemptId, t.ruleResultId], foreignColumns: [ruleResults.workspaceId, ruleResults.attemptId, ruleResults.id] }).onDelete('restrict'),
   liveIdx: index('attempt_diagnostic_item_live_idx').on(t.workspaceId, t.attemptId).where(sql`${t.erasedAt} is null`),
-  shapeCheck: check('attempt_diagnostic_item_shape_check', sql`${t.itemKey} ~ '^[A-Za-z0-9._:-]{1,200}$' and ${t.ordinal} between 0 and 499 and ${t.origin} in ('rule','analysis') and (${t.origin} <> 'rule' or ${t.ruleResultId} is not null) and jsonb_typeof(${t.evidence}) = 'array' and jsonb_array_length(${t.evidence}) <= 20 and jsonb_typeof(${t.tables}) = 'array' and jsonb_array_length(${t.tables}) <= 4 and coalesce(char_length(${t.explanation}),0) <= 4000 and ((${t.erasedAt} is null and ${t.erasedCause} is null and ${t.title} is not null and char_length(${t.title}) between 1 and 200) or (${t.erasedAt} is not null and ${t.erasedCause} is not null and ${t.erasedCause} in ('retention','admin') and ${t.title} is null and ${t.explanation} is null))`),
+  shapeCheck: check('attempt_diagnostic_item_shape_check', sql`${t.itemKey} ~ '^[A-Za-z0-9._:-]{1,200}$' and ${t.ordinal} between 0 and 499 and ${t.origin} in ${checkValues(DIAGNOSTIC_ITEM_ORIGINS)} and (${t.origin} <> 'rule' or ${t.ruleResultId} is not null) and jsonb_typeof(${t.evidence}) = 'array' and jsonb_array_length(${t.evidence}) <= 20 and jsonb_typeof(${t.tables}) = 'array' and jsonb_array_length(${t.tables}) <= 4 and coalesce(char_length(${t.explanation}),0) <= 4000 and ((${t.erasedAt} is null and ${t.erasedCause} is null and ${t.title} is not null and char_length(${t.title}) between 1 and 200) or (${t.erasedAt} is not null and ${t.erasedCause} is not null and ${t.erasedCause} in ('retention','admin') and ${t.title} is null and ${t.explanation} is null))`),
 }));
 
 export const vfFollowupOpenPredicate = sql`state in ('queued', 'claimed')`;

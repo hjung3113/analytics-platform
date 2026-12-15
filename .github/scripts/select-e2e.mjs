@@ -73,7 +73,7 @@ const STORYBOOK_INPUTS = [
   // These files directly produce appearance or geometry the suite measures. Main always runs the suite for other changes.
   /^packages\/sdk\/ui\/src\/data\/RowSelectionBar\.tsx$/,
   /^packages\/sdk\/ui\/src\/components\/shadcn\/checkbox\.tsx$/,
-  /^packages\/sdk\/ui\/src\/components\/shadcn\/(?:input|select|textarea|radio-group|toggle-group|combobox|multi-combobox|button|tooltip)\.tsx$/,
+  /^packages\/sdk\/ui\/src\/components\/shadcn\/(?:input|select|textarea|radio-group|toggle-group|combobox|multi-combobox|button|tooltip|dropdown-menu)\.tsx$/,
   /^packages\/sdk\/ui\/src\/components\/(?:shadcn\/searchPopup\.design\.ts|KeyboardShortcut\.tsx)$/,
   /^packages\/sdk\/ui\/src\/decision-rules\/DecisionRules\.tsx$/,
   /^packages\/sdk\/ui\/src\/forms\/(?:DatePicker|FieldLabel|FormField|FormLayout|FormSurface|GroupedSelectionList|SearchInput)\.tsx$/,
@@ -563,6 +563,7 @@ function selfTest() {
     for (const path of [
       'packages/sdk/ui/src/data/RowSelectionBar.tsx',
       'packages/sdk/ui/src/components/shadcn/checkbox.tsx',
+      'packages/sdk/ui/src/components/shadcn/dropdown-menu.tsx',
       'packages/sdk/ui/src/components/shadcn/button.tsx',
       'packages/sdk/ui/src/components/shadcn/tooltip.tsx',
       'packages/sdk/ui/src/components/shadcn/searchPopup.design.ts',

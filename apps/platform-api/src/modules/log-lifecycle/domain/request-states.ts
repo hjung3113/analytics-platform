@@ -5,7 +5,10 @@
 //   queued | claimed -> cancelled (human). Only a queued cancellation can be restored (REQUEST_RESTORE in the SQL guard).
 //   queued | expired -> succeeded | failed only for the late result / fail of the latest, lease-expired attempt (decision 4).
 
-export const REQUEST_STATES = ['queued', 'claimed', 'succeeded', 'failed', 'cancelled', 'expired'] as const;
+import { ATTEMPT_OUTCOMES, REQUEST_STATES, VERDICTS } from '@ap/feature-shared/enums';
+
+export { ATTEMPT_OUTCOMES, REQUEST_STATES, VERDICTS };
+
 export type RequestState = (typeof REQUEST_STATES)[number];
 
 export const LEGAL_REQUEST_PAIRS: Readonly<Record<RequestState, readonly RequestState[]>> = {
@@ -20,10 +23,8 @@ export const LEGAL_REQUEST_PAIRS: Readonly<Record<RequestState, readonly Request
 
 export const TERMINAL_REQUEST_STATES: readonly RequestState[] = REQUEST_STATES.filter((state) => LEGAL_REQUEST_PAIRS[state].length === 0);
 
-export const ATTEMPT_OUTCOMES = ['running', 'succeeded', 'failed', 'lease_expired'] as const;
 export type AttemptOutcome = (typeof ATTEMPT_OUTCOMES)[number];
 
-export const VERDICTS = ['pass', 'fail', 'incomplete'] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
 export function canMoveRequest(from: RequestState, to: RequestState): boolean {

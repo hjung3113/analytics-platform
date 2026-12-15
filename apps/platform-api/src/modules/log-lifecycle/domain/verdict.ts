@@ -5,9 +5,10 @@
 //   incomplete  no results, a required rule is ERROR / NOT_CHECKED / SKIPPED, or the worker's manifest digest differs from the request's
 //   pass        otherwise (WARN, NOT_APPLICABLE and a non-required ERROR/NOT_CHECKED/SKIPPED do not block)
 
+import { RULE_RESULTS } from '@ap/feature-shared/enums';
 import type { Verdict } from './request-states.js';
 
-export const RULE_RESULTS = ['PASS', 'FAIL', 'WARN', 'NOT_CHECKED', 'SKIPPED', 'NOT_APPLICABLE', 'ERROR'] as const;
+export { RULE_RESULTS };
 export type RuleResultValue = (typeof RULE_RESULTS)[number];
 
 const INCOMPLETE_WHEN_REQUIRED: readonly RuleResultValue[] = ['ERROR', 'NOT_CHECKED', 'SKIPPED'];
