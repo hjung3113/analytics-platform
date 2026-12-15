@@ -228,6 +228,8 @@ export const SHELL_MESSAGES = {
   dismissToast: { ko: '닫기', en: 'Dismiss' },
   toastRegion: { ko: '알림', en: 'Notifications' },
   myMenus: { ko: '내 메뉴', en: 'My Menus' },
+  myMenusSelectionMayChange: { ko: '저장된 뷰를 열면 설비 선택이 바뀔 수 있습니다.', en: 'Opening the saved view may change the equipment selection.' },
+  myMenusSelectionMayClear: { ko: '저장된 뷰를 열면 설비 선택이 해제될 수 있습니다.', en: 'Opening the saved view may clear the equipment selection.' },
   myMenusOwned: { ko: '내가 만든 것', en: 'Created by me' },
   myMenusShared: { ko: '공유받음', en: 'Shared with me' },
   myMenusSharedBy: { ko: '공유받음 ({owner})', en: 'Shared by {owner}' },

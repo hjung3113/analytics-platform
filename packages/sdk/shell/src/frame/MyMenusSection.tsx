@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, ChevronDown, ChevronRight, Users, type LucideIcon } from 'lucide-react';
 import type { MenuView } from '@ap/contracts';
 import { PlatformLink, useActorLabels, useI18n, useMessages } from '@ap/kernel';
-import { useHostPlatform, useMyMenus } from '@ap/kernel/host';
+import { useHostPlatform, useMyMenus, useMyMenuSelectionChange } from '@ap/kernel/host';
 import { Button, cn, navRowVariants, useIsTruncated } from '@ap/ui';
 import { SHELL_MESSAGES } from '../messages';
 import { useSavedViewPickWarning } from '../saved-view/useSavedViewPickWarning';
@@ -79,12 +79,14 @@ type Row = {
 
 function MyMenusRow({ view, owner, href, Icon, source, open, onOutcome }: Row) {
   const m = useMessages(SHELL_MESSAGES);
+  const noticeId = useId();
+  const change = useMyMenuSelectionChange(view, href);
   const nameRef = useRef<HTMLSpanElement>(null);
   const sourceRef = useRef<HTMLSpanElement>(null);
   const nameClipped = useIsTruncated(nameRef);
   const sourceClipped = useIsTruncated(sourceRef);
   const name = [view.name, source, owner === undefined ? null : m('myMenusSharedBy', { owner })].filter(Boolean).join(' · ');
-  return <li><PlatformLink href={href} aria-label={name} title={nameClipped || sourceClipped ? name : undefined}
+  return <li><PlatformLink href={href} aria-label={name} aria-describedby={change ? noticeId : undefined} title={nameClipped || sourceClipped ? name : undefined}
     className={cn(navRowVariants({ active: false }), 'h-auto py-1.5 items-start')}
     onClick={event => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -102,7 +104,11 @@ function MyMenusRow({ view, owner, href, Icon, source, open, onOutcome }: Row) {
     }}>
     <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
     <span className="min-w-0 flex-1"><span ref={nameRef} className="block truncate">{view.name}</span>
-      <span ref={sourceRef} className="block truncate text-caption text-text-muted">{source}{owner === undefined ? '' : ` · ${owner}`}</span></span>
+      <span ref={sourceRef} className="block truncate text-caption text-text-muted">{source}{owner === undefined ? '' : ` · ${owner}`}</span>
+      {change && <span id={noticeId} className="block whitespace-normal t-caption text-text-secondary" aria-hidden="true">
+        {m(change === 'clear' ? 'myMenusSelectionMayClear' : 'myMenusSelectionMayChange')}
+      </span>}
+    </span>
     {owner !== undefined && <Users className="mt-0.5 size-3.5 shrink-0 text-text-muted" aria-hidden />}
   </PlatformLink></li>;
 }

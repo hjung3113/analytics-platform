@@ -1,5 +1,10 @@
 import { createContext, useCallback, useContext, useRef, useState, useSyncExternalStore } from 'react';
+import { parseQuery, type MenuView } from '@ap/contracts';
 import { AppContext, type UsageNavTrail } from '../platform/contexts';
+import { useHostPlatform } from '../platform/hooks';
+import { compareEquipmentSelection } from '../platform/equipment-selection-notice';
+import { siteBoundDropped } from './restore';
+import { resolveSavedViewSupport } from './useSavedViewSupport';
 
 import type { SelectOutcome } from './useSavedViews';
 
@@ -138,6 +143,23 @@ export function createSavedViewChanges() {
 
 const zero = () => 0;
 const noSubscribe = () => () => {};
+
+/** Forecast what the ordinary sidebar activation can apply. The native href only opens the menu. */
+export function useMyMenuSelectionChange(view: MenuView, href: string) {
+  const supports = useContext(AppContext)?.internal.savedViewSupports;
+  const { registry, canOpen, scope, global, defaultRangeTo } = useHostPlatform();
+  const menu = registry.menuById(view.menuId);
+  const support = useSyncExternalStore(supports?.subscribe ?? noSubscribe, () => resolveSavedViewSupport(menu, supports));
+  if (!menu.features.savedView || !canOpen(view.menuId) || (view.context.relativePeriod && defaultRangeTo === null)) return null;
+  const { global: arrival } = parseQuery(href.split('?')[1] ?? '');
+  if (arrival.scopeId === scope.scopeId && scope.scopeId !== null && scope.status !== 'valid') return null;
+  if (support) {
+    if (support.menuSchemaVersion !== view.menuSchemaVersion || !support.contextKeys.includes('selection')) return null;
+  } else if (menu.savedViews !== 'screen' || menu.context.selection !== 'apply') return null;
+  // Screen-owned support may only register after arrival, and the pick always rechecks the listed view with the store.
+  const restored = siteBoundDropped(view, arrival.scopeId).includes('selection') ? null : view.context.selection ?? null;
+  return compareEquipmentSelection(global.selection, restored);
+}
 
 /** Host-only sidebar connection to committed navigation and saved-view writes. */
 export function useMyMenus(): {

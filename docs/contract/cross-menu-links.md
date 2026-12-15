@@ -38,7 +38,7 @@ Create VOC with current context
 - `allowed`: 목적지 메뉴 권한과 공간 진입 권한을 링크가 안다. 표시용이며 서버가 다시 검사한다. 등록된 목적지가 `false`면 호출자는 링크 대신 사유를 보인다(임의로 숨기지 않는다).
 - `droppedPageKeys`: 목적지가 받지 않아 버려진 page key.
 
-[설비 선택 변경 안내 (Decided, #4061)](cross-menu-links/22-equipment-selection-notices.md)
+[설비 선택 변경 안내 (Decided, #4061)](22-equipment-selection-notices.md)
 
 **목적지가 Registry에 없을 때 (Decided, [ADR-0158](../adr/0158-unregistered-link-destinations-and-declared-link-targets.md); 필드명 Candidate):** `resolveLink`는 던지지 않고 `kind: 'none'`을 돌려준다(`href`는 `null`, `allowed`는 `false`, `droppedPageKeys`는 빈 목록). `canOpen`도 등록되지 않은 id에 `false`다. 이유: 조립마다 메뉴 묶음이 다르고, 저장된 기록과 서버 응답의 메뉴 id는 지금 없는 메뉴를 가리킬 수 있다. 호출자는 `allowed`보다 `kind`를 먼저 본다. `none`이면 고정 진입점(버튼·동작)은 그리지 않고, 기록이 가리키는 목적지는 링크 없이 값만 글자로 보인다. 권한 사유로 표시하지 않으며(§17: 권한 없음과 구분), id나 다른 문자열로 URL을 대신 만들지 않는다. `linkTo`는 `resolveLink`의 `href`를 문자열로 돌려주는 줄임이고, 등록이 보증된 목적지(같은 패키지의 메뉴, 아래 `linkTargets.required`)에만 쓴다. 등록되지 않은 id에는 `RegistryError`를 던진다.
 

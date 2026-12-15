@@ -5,7 +5,7 @@ import { useState, type ReactElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry, usePlatform } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace, useToastsForTest } from '@ap/kernel/testing';
-import { carrySetId, groupId, spaceId } from '@ap/contracts';
+import { addressStateId, carrySetId, groupId, spaceId, type AddressStateStore } from '@ap/contracts';
 import { useHostSeam } from '@ap/feature-screens/global-screens/core';
 import type { HostSeam } from '@ap/feature-screens/global-screens/core';
 import { setFeatureApi } from '../../feature-api';
@@ -280,6 +280,47 @@ describe('FeatureBridge permission request return', () => {
     act(() => action?.navigate());
     expect(window.location.pathname).toBe('/base/mars/triage');
     expect(new URLSearchParams(window.location.search).get('selectedEquipmentIds')).toBe(equipment);
+  });
+
+  it.each([
+    { source: 'EQ02', reference: 'return', notice: undefined },
+    { source: 'EQ01', reference: 'return', notice: '설비 선택이 바뀝니다.' },
+    { source: null, reference: 'return', notice: '설비 선택이 바뀝니다.' },
+    { source: 'EQ01', reference: 'missing', notice: undefined },
+    { source: 'EQ01', reference: 'wrong-path', notice: undefined },
+  ])('describes $reference from $source using only the admitted logical address', async ({ source, reference, notice }) => {
+    const logical = '/mars/triage?v=1&selectedEquipmentIds=EQ02';
+    const id = addressStateId(logical);
+    const href = reference === 'missing' ? `/mars/triage?s=${addressStateId('/mars/triage?v=1&selectedEquipmentIds=EQ03')}`
+      : `${reference === 'wrong-path' ? '/mars/clusters' : '/mars/triage'}?s=${id}`;
+    const addressStates: AddressStateStore = {
+      put: async target => ({ ok: true, value: { id: addressStateId(target) } }),
+      open: async key => key === id ? { ok: true, value: { href: logical } } : { ok: false, reason: 'unavailable' },
+    };
+    setFeatureApi({ basePath: '/fo', onSessionLost: () => undefined });
+    at('/base' + logical);
+    const baseWrapper = ({ children }: { children: ReactNode }) => <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry} location={createBasePathLocation('/base')} addressMode="state" addressStates={addressStates}>
+        {children}
+      </PlatformProvider>
+    </I18nProvider>;
+    let platform!: ReturnType<typeof usePlatform>;
+    let resolve: ReturnType<NonNullable<HostSeam['usePermissionRequestReturn']>> | undefined;
+    function Probe() { resolve = useHostSeam().usePermissionRequestReturn?.(); return null; }
+    function Screen() {
+      platform = usePlatform();
+      return <FeatureBridge><Probe /></FeatureBridge>;
+    }
+    render(<Screen />, { wrapper: baseWrapper });
+    await waitFor(() => expect(window.location.search).toBe(`?s=${id}`));
+    await waitFor(() => expect(resolve).toBeDefined());
+    act(() => { platform.navigate(platform.linkTo('inbox', { global: { selection: source === null ? null : [source] } })); });
+    const action = resolve!(href);
+    expect(action).toMatchObject({ selectionNotice: notice, navigate: expect.any(Function) });
+    if (reference !== 'return') return;
+    act(() => action?.navigate());
+    await waitFor(() => expect(platform.global.selection).toEqual(['EQ02']));
+    expect(window.location.pathname + window.location.search).toBe(`/base/mars/triage?s=${id}`);
   });
 });
 

@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseQuery, type AddressMode } from '@ap/contracts';
+import { addressStateId, menuPermissions, parseQuery, type AddressMode } from '@ap/contracts';
+import { ReturnLink } from '@ap/components';
+import { setFeatureApi } from '@ap/feature-bridge';
 import { createBasePathLocation, I18nProvider, PlatformLink, PlatformProvider, usePlatform } from '@ap/kernel';
-import { getRole, setRole } from '@ap/mock-server';
-import { AppShell, RouteOutlet } from '@ap/shell';
+import { createLocalSavedViewStore, getRole, setRole } from '@ap/mock-server';
+import { AppShell, AppSidebar, GlobalContextBar, RouteOutlet } from '@ap/shell';
 import { createAssembly, type Assembly } from '#platform-assembly';
 import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { featureSlot } from '../../feature-systems';
@@ -16,12 +18,42 @@ const master = '/mars/equipment-master';
 const detail = '/mars/equipment-detail/PHOTO0103';
 const scope = '?v=1&scopeId=MEM';
 const applied = '&selectedEquipmentIds=PHOTO0105';
+const from = '2026-09-25T09:00:00';
+const to = '2026-09-26T09:00:00';
+const periodAndRoom = `&from=${from}&to=${to}&roomNames=PHOTO`;
 const replaces = '설비 선택이 바뀝니다.';
 const clears = '설비 선택이 해제됩니다.';
 
-async function mount(href: string, { shell = false, children, mode = 'v1' }: { shell?: boolean; children?: React.ReactNode; mode?: AddressMode } = {}) {
+async function pinnedViewStore(assembly: Assembly, equipment: string | undefined) {
+  const entries = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); },
+    removeItem: (key: string) => { entries.delete(key); },
+    key: (index: number) => [...entries.keys()][index] ?? null,
+    get length() { return entries.size; },
+  };
+  const { user } = assembly.adapter.session();
+  const store = createLocalSavedViewStore({
+    getStorage: () => storage, locks: { request: async (_name, write) => write() },
+    getActor: () => ({ userId: user.id, permissions: user.permissions, admin: false, rooms: ['PHOTO'] }),
+    menuPermissionsOf: id => registry.has(id) ? menuPermissions(registry.menuById(id)) : undefined,
+  });
+  expect(await store.save({
+    schemaVersion: 1, kind: 'menu-view', name: '설비 뷰', menuId: 'cycle-time', myMenu: true, savedScopeId: 'MEM',
+    menuSchemaVersion: 2, page: {}, chartOptions: {}, layout: null, panels: null,
+    context: { from, to, roomNames: ['PHOTO'], ...(equipment ? { selection: [equipment] } : {}) },
+  })).toMatchObject({ ok: true });
+  return store;
+}
+
+async function mount(href: string, { shell = false, children, mode = 'v1', prepare, pinned }: {
+  shell?: boolean; children?: React.ReactNode; mode?: AddressMode; prepare?: (assembly: Assembly) => Promise<void>; pinned?: { equipment?: string };
+} = {}) {
   if (shell) setRole('admin');
   const assembly = await createAssembly({ registry }) as Assembly;
+  await prepare?.(assembly);
+  const savedViews = pinned && await pinnedViewStore(assembly, pinned.equipment);
   window.history.replaceState(null, '', base + href);
   if (shell && assembly.spaceSystems) {
     const search = assembly.spaceSystems;
@@ -30,7 +62,8 @@ async function mount(href: string, { shell = false, children, mode = 'v1' }: { s
   const content = children ?? <RouteOutlet />;
   render(<I18nProvider>
     <PlatformProvider registry={registry} adapter={assembly.adapter} equipmentAxes={EQUIPMENT_AXES}
-      location={createBasePathLocation(base)} addressMode={mode} addressStates={assembly.addressStates} slots={shell ? { features: featureSlot() } : undefined}>
+      location={createBasePathLocation(base)} addressMode={mode} addressStates={assembly.addressStates} savedViews={savedViews}
+      slots={shell ? { features: featureSlot() } : undefined}>
       {shell ? <AppShell>{content}</AppShell> : content}
     </PlatformProvider>
   </I18nProvider>);
@@ -38,7 +71,9 @@ async function mount(href: string, { shell = false, children, mode = 'v1' }: { s
 
 afterEach(() => {
   cleanup();
+  setFeatureApi(null);
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   spaceSystems.reset();
   setRole(previousRole);
   window.history.replaceState(null, '', '/');
@@ -93,9 +128,67 @@ describe('§22 equipment selection changes', () => {
       const { selection } = parseQuery(url.search).global;
       expect(selection).toHaveLength(1);
       expect(row).toHaveTextContent(selection![0]);
-      expect(link).toHaveAttribute('title', '설비 선택을 이 설비로 바꾸고 사이클타임 상세로 이동합니다.');
+      expect(link).toHaveAttribute('title', '사이클타임 상세');
       expectNotice(link, replaces);
     }
+  });
+
+  it('keeps the Overview Cycle Time title accurate when the only applied equipment already matches', async () => {
+    const period = '&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
+    await mount('/mars/productivity-overview' + scope + period + '&roomNames=PHOTO&selectedEquipmentIds=PHOTO0103');
+    const links = await screen.findAllByRole('link', { name: '사이클타임 상세' });
+    for (const link of links) {
+      expect(parseQuery(address(link).search).global.selection).toEqual(['PHOTO0103']);
+      expect(link).toHaveAttribute('title', '사이클타임 상세');
+      expect(link).not.toHaveAccessibleDescription(expect.stringContaining(replaces));
+    }
+  });
+
+  it.each([
+    { equipment: 'PHOTO0103', notice: '저장된 뷰를 열면 설비 선택이 바뀔 수 있습니다.' },
+    { equipment: undefined, notice: '저장된 뷰를 열면 설비 선택이 해제될 수 있습니다.' },
+    { equipment: 'PHOTO0105', notice: undefined },
+  ])('describes ordinary sidebar view activation for $equipment and keeps the native href', async ({ equipment, notice }) => {
+    await mount(master + scope + applied + periodAndRoom, {
+      pinned: { equipment }, children: <><AppSidebar onToggle={() => {}} /><GlobalContextBar /><RouteOutlet /></>,
+    });
+    const link = await screen.findByRole('link', { name: '설비 뷰 · 사이클타임 상세' });
+    expect(address(link).pathname).toBe(base + '/mars/cycle-time');
+    expect(parseQuery(address(link).search).global.selection).toEqual(['PHOTO0105']);
+    const nativeDefault = vi.fn((event: MouseEvent) => {
+      const prevented = event.defaultPrevented;
+      event.preventDefault(); // jsdom cannot follow native navigation.
+      return prevented;
+    });
+    document.addEventListener('click', nativeDefault, { once: true });
+    fireEvent.click(link, { ctrlKey: true });
+    expect(nativeDefault).toHaveReturnedWith(false);
+    expect(window.location.pathname).toBe(base + master);
+    if (notice) await waitFor(() => expectNotice(link, notice));
+    else expect(link).not.toHaveAccessibleDescription();
+    fireEvent.click(link);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe(base + '/mars/cycle-time');
+      expect(parseQuery(window.location.search).global.selection).toEqual(equipment ? [equipment] : null);
+    });
+  });
+
+  it('shows compact copy in the AuditTrail action and composes its tooltip with the full description', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(900);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1440);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(740);
+    setRole('admin');
+    await mount('/operations/admin-audit?v=1&selectedEquipmentIds=PHOTO0105&filter=targetType:equals:equipment');
+    const grid = await screen.findByRole('grid', { name: /변경 감사 목록/ });
+    const link = (await within(grid).findAllByRole('link'))[0]!;
+    expect(address(link).pathname).toMatch(/^\/preview\/mars\/equipment-detail\//);
+    expect(link.querySelector('svg')).toBeInTheDocument();
+    expect(within(link).getByText('선택 해제')).toBeVisible();
+    expect(link).toHaveAccessibleDescription(clears);
+    link.focus();
+    const tooltip = await screen.findByRole('tooltip');
+    expect(link).toHaveAccessibleDescription(expect.stringContaining(tooltip.textContent!));
+    expect(link).toHaveAccessibleDescription(expect.stringContaining(clears));
   });
 
   it('keeps all three scoped feature destinations cleared and retains their return address', async () => {
@@ -140,6 +233,86 @@ describe('§22 equipment selection changes', () => {
     fireEvent.click(link);
     await waitFor(() => expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0103'));
     expect(window.location.pathname).toBe(base + master);
+  });
+
+  it.each(['body', 'drill'] as const)('describes an accepted persisted short address on the %s return', async surface => {
+    const origin = master + scope + '&selectedEquipmentIds=PHOTO0103';
+    const id = addressStateId(origin);
+    const short = `${master}?s=${id}`;
+    const addressWithReturn = detail + scope + applied + '&returnTo=' + encodeURIComponent(short);
+    function Screen() {
+      const { pathname } = usePlatform();
+      return <>
+        {surface === 'drill' && pathname === detail ? <ReturnLink /> : <RouteOutlet />}
+        {pathname === master && <PlatformLink href={addressWithReturn}>Open detail</PlatformLink>}
+        <AppliedSelection />
+      </>;
+    }
+    await mount(short, {
+      mode: 'state', children: <Screen />,
+      prepare: async ({ addressStates }) => { expect(await addressStates?.put(origin)).toEqual({ ok: true, value: { id } }); },
+    });
+    await waitFor(() => expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0103'));
+    fireEvent.click(screen.getByRole('link', { name: 'Open detail' }));
+    const link = await screen.findByRole('link', { name: surface === 'body' ? '← 이전 화면으로 돌아가기' : '← 이전 화면' });
+    expect(link).toHaveAttribute('href', base + short);
+    await waitFor(() => expectNotice(link, replaces));
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0103'));
+    expect(window.location.pathname).toBe(base + master);
+  });
+
+  it.each([
+    ['History', '/permission-requests?v=1&tab=history'],
+    ['Inbox', '/notifications?v=1'],
+  ])('describes the approved %s return to a persisted short address', async (_surface, path) => {
+    const origin = master + scope + '&selectedEquipmentIds=PHOTO0103';
+    const id = addressStateId(origin);
+    const short = `${master}?s=${id}`;
+    const requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const actorId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const time = '2026-09-25T09:00:00.000Z';
+    const request = {
+      id: requestId, requested_capability: 'workspace.read', requested_managed_system_id: null, reason: 'Request fixture',
+      requested_object_type: null, requested_object_id: null, source_object_type: null, source_object_id: null, source_action_id: null,
+      revision: 1, requested_expiration: null, updated_at: time, created_at: time, return_route_intent: short, status: 'approved',
+    };
+    const notification = {
+      id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', event_type: 'permission_request.decided', subject_type: 'permission_request',
+      subject_id: requestId, detail: { permission_request_id: requestId, status: 'approved' }, summary: 'Approved fixture',
+      created_at: time, read_at: null, archived_at: null,
+    };
+    async function prepare({ addressStates }: Assembly) {
+      expect(await addressStates?.put(origin)).toEqual({ ok: true, value: { id } });
+      setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+      vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        switch (new URL(url, window.location.origin).pathname) {
+          case '/api/features/permission-requests/mine': return Response.json({ requests: [request] });
+          case `/api/features/permission-requests/${requestId}`: return Response.json({
+            ...request, requester_actor_id: actorId, source_summary: null, latest_admin_question: null, editable_scope_candidates: [], allowed_actions: [],
+          });
+          case '/api/features/notifications': return Response.json({ items: [notification], page: { has_more: false }, unread_count: 1 });
+          case `/api/features/notifications/${notification.id}/read`: return Response.json({ ...notification, read_at: time });
+          default: return Response.json({ items: [], total: 0 });
+        }
+      }));
+    }
+    function Screen() {
+      const { pathname } = usePlatform();
+      return <><RouteOutlet />
+        {pathname === master && <PlatformLink href={path + applied}>Open approval</PlatformLink>}
+        <AppliedSelection />
+      </>;
+    }
+    await mount(short, { mode: 'state', children: <Screen />, prepare });
+    await waitFor(() => expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0103'));
+    fireEvent.click(screen.getByRole('link', { name: 'Open approval' }));
+    const button = await screen.findByRole('button', { name: '원래 화면으로' });
+    expectNotice(button, replaces);
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByLabelText('Applied equipment')).toHaveTextContent('PHOTO0103'));
+    expect(window.location.pathname + window.location.search).toBe(base + short);
   });
 
   it('does not describe a same-equipment Cycle Time destination', async () => {

@@ -223,7 +223,7 @@ export const ANALYTICS_MESSAGES = {
   productivityOverviewSlowestP95: { ko: "P95 상위", en: "Slowest P95" },
   productivityOverviewHJob3: { ko: "시간/Job", en: "h/Job" },
   productivityOverviewMin3: { ko: "분", en: "min" },
-  productivityOverviewChangesTheEquipmentSelectionToThisEquipment: { ko: "설비 선택을 이 설비로 바꾸고 사이클타임 상세로 이동합니다.", en: "Changes the equipment selection to this equipment and opens cycle time detail." },
+  productivityOverviewCycleTimeDetailTitle: { ko: "사이클타임 상세", en: "Cycle time detail" },
   productivityOverviewCycleTime: { ko: "사이클타임 상세 →", en: "Cycle time →" },
   productivityOverviewCycleTimeName: { ko: "사이클타임 상세", en: "Cycle time" },
   productivityOverviewObjectLinksKeepSelection: { ko: "다른 화면 링크로 설비를 열면 적용한 설비 선택은 유지됩니다.", en: "Opening equipment in another screen keeps the applied equipment selection." },

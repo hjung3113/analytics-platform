@@ -23,6 +23,7 @@ import type { HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, Retu
 import { type AppValue, type CommitOptions, type PageWriteOptions, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
 import { resolveLink as resolveLinkPlan, type LinkCarry, type OpeningOutput } from './resolve-link';
 import { useUsageTracking } from './useUsageTracking';
+import { knownShortAddressGlobal } from './equipment-selection-notice';
 
 const noSelectionChannels = { panels: [] };
 const noChartChannels = () => undefined;
@@ -500,13 +501,16 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
       const search = q === -1 ? '' : safe.slice(q);
       const matched = matchRoute(path);
       if (matched && canOpen(matched.menu.id)) {
-        const starting = parseQuery(search, matched.menu.pageKeys, { repeated: matched.menu.repeatedPageKeys }).global;
+        const parsed = parseQuery(search, matched.menu.pageKeys, { repeated: matched.menu.repeatedPageKeys });
+        const starting = parsed.extras.some(([key]) => key === ADDRESS_STATE_KEY)
+          ? knownShortAddressGlobal(safe, app, scopeView) : parsed.global;
         const fields: Record<ReturnContextKey, (keyof GlobalContext)[]> = {
           scope: ['scopeId'],
           time: ['from', 'to'], roomNames: ['roomNames'], line: ['lineNames'], prcGroup: ['prcGroups', 'membershipBasis'], condition: ['condition', 'membershipBasis'], selection: ['selection'],
           lot: ['lotIds'], ppid: ['ppid'], recipe: ['recipeIds'], metric: ['metricId', 'metricVersion'],
         };
         const revertedContext = (Object.keys(fields) as ReturnContextKey[]).filter(key => {
+          if (starting === null) return false;
           const pick = (context: GlobalContext): GlobalContext => ({ ...emptyGlobal, ...Object.fromEntries(fields[key].map(field => [field, context[field]])) });
           return !sameGlobal(pick(global), pick(starting));
         });
@@ -529,7 +533,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
     if (home) return { href: linkTo(home.id), menuLabel: home.label, trail: [], revertedContext: [], accepted: false, spaceLabel: null };
     // Emergency exception-prevention fallback only; '/' is not guaranteed to be a valid or accessible home.
     return { href: '/', menuLabel: { ko: '홈', en: 'Home' }, trail: [], revertedContext: [], accepted: false, spaceLabel: null };
-  }, [pageParam, safeReturnTo, matchRoute, route, linkTo, menuById, sidebarSpace, canOpen, global, registry, lang, origin, scopeView, routeContractError]);
+  }, [pageParam, safeReturnTo, matchRoute, route, linkTo, menuById, sidebarSpace, canOpen, global, registry, lang, origin, scopeView, routeContractError, app]);
   const returnTarget = useCallback(() => resolveReturnOrigin().href, [resolveReturnOrigin]);
   const returnOrigin = useCallback((): ReturnOrigin => resolveReturnOrigin(), [resolveReturnOrigin]);
 
