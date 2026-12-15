@@ -154,6 +154,38 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue detail
     }
   });
 
+  it('returns the same detail and Round list for hidden and missing targets', async () => {
+    async function read(endpoint: string, params: Record<string, string>) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/menu-query',
+        headers: { cookie },
+        payload: { endpoint: `logLifecycle.${endpoint}`, context: {}, params },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const { outcome, data } = res.json<{ outcome: string; data: unknown }>();
+      return { outcome, data };
+    }
+
+    expect(await read('validationIssueDetail', { issueId: duplicateIssueId })).toMatchObject({
+      outcome: 'ok', data: { id: duplicateIssueId, state: 'reported' },
+    });
+    expect(await read('validationIssues', { roundId: linkedRoundId })).toMatchObject({
+      outcome: 'ok', data: { rows: expect.arrayContaining([expect.objectContaining({ id: duplicateIssueId, state: 'reported' })]) },
+    });
+    try {
+      await restrictLinkedSoftware('restricted');
+      const missingDetail = await read('validationIssueDetail', { issueId: randomUUID() });
+      expect(missingDetail).toEqual({ outcome: 'ok', data: null });
+      expect(await read('validationIssueDetail', { issueId: duplicateIssueId })).toEqual(missingDetail);
+      const missingList = await read('validationIssues', { roundId: randomUUID() });
+      expect(missingList).toMatchObject({ outcome: 'ok', data: { rows: [], counts: { open: 0, closed: 0 } } });
+      expect(await read('validationIssues', { roundId: linkedRoundId })).toEqual(missingList);
+    } finally {
+      await restrictLinkedSoftware('internal');
+    }
+  });
+
   it('drops the occurrence and masks the cited occurrence of a Round hidden after the occurrences were read', async () => {
     const before = await detail(verifiedIssueId);
     expect(before.occurrences.rows.map(row => row.id).sort()).toEqual([ownOccurrenceId, linkedOccurrenceId].sort());

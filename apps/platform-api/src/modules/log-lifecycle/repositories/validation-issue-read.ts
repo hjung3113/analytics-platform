@@ -1,15 +1,17 @@
 import type { ValidationIssueActivityEntry } from '@ap/feature-shared';
+import { VALIDATION_ISSUE_FIELDS } from '@ap/feature-shared/enums';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Tx } from '../../../db/tx.js';
 import { isoInstantSql } from '../../../lib/pg-timestamp.js';
 import { attachmentArchivedSql } from '../../attachments/index.js';
 import type { Viewer } from '../../log-knowledge/index.js';
+import { INITIAL_ISSUE_STATE, type IssueState } from '../domain/validation-issue-states.js';
 import { projectVisibleSql, roundVisibleSql } from './access-visibility.js';
 import { commentReferencesSql } from './validation-issue-references.js';
 
-export interface IssueFilters { projectId?: string | undefined; roundId?: string | undefined; states?: readonly string[] | undefined }
+export interface IssueFilters { projectId?: string | undefined; roundId?: string | undefined; states?: readonly IssueState[] | undefined }
 export interface IssuePageKey { at: string; id: string }
-export interface IssueListRow { id: string; displayNo: number; projectId: string; firstRoundId: string; title: string; reporterActorId: string; createdAt: string; lastActivityAt: string; commentCount: number; occurrenceCount: number; roundCount: number; state: string; assigneeActorId: string | null }
+export interface IssueListRow { id: string; displayNo: number; projectId: string; firstRoundId: string; title: string; reporterActorId: string; createdAt: string; lastActivityAt: string; commentCount: number; occurrenceCount: number; roundCount: number; state: IssueState; assigneeActorId: string | null }
 export interface DiscussionRow { id: string; authorActorId: string; body: string; correctsCommentId: string | null; createdAt: string }
 export const issueVisibleSql = (viewer: Viewer, alias: SQL) => sql`${projectVisibleSql(viewer, sql`${alias}.project_id`)} and ${roundVisibleSql(viewer, sql`${alias}.first_round_id`)}`;
 
@@ -55,9 +57,9 @@ export async function readIssueList(tx: Tx, viewer: Viewer, filters: IssueFilter
 }
 
 /** Issue counts per state under the same visibility and project/Round filter (the state filter does not apply). */
-export async function readIssueStateCounts(tx: Tx, viewer: Viewer, filters: IssueFilters, snapshot: string): Promise<{ state: string; count: number }[]> {
+export async function readIssueStateCounts(tx: Tx, viewer: Viewer, filters: IssueFilters, snapshot: string): Promise<{ state: IssueState; count: number }[]> {
   const rows = await tx.execute(sql`with ${visibleIssuesSql(viewer, filters, snapshot)} select state, count(*)::int as count from visible_issues group by state order by state`);
-  return rows.rows as unknown as { state: string; count: number }[];
+  return rows.rows as unknown as { state: IssueState; count: number }[];
 }
 export async function readIssueDetail(tx: Tx, viewer: Viewer, issueId: string) {
   const result = await tx.execute(sql`select i.id, n.display_no as "displayNo", i.project_id as "projectId", i.first_round_id as "firstRoundId", i.title, i.body, i.expected, i.actual, i.repro,
@@ -71,14 +73,14 @@ export async function readIssueDetail(tx: Tx, viewer: Viewer, issueId: string) {
     join log_lifecycle.validation_issue i on i.workspace_id = e.workspace_id and i.id = e.issue_id where e.workspace_id = ${viewer.workspaceId}::uuid
     and e.issue_id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)} order by e.field, e.created_at desc, e.id desc`);
   for (const event of corrections.rows) {
-    const field = event.field;
-    if (field === 'title' || field === 'body' || field === 'expected' || field === 'actual' || field === 'repro') row[field] = event.body as string;
+    const field = VALIDATION_ISSUE_FIELDS.find(allowed => allowed === event.field);
+    if (field !== undefined) row[field] = event.body as string;
   }
   // #1808 H3: the current state is the last transition's `to_state`, or `reported` when there is none.
   const head = await tx.execute(sql`select ${transitionColumns(viewer)} from log_lifecycle.validation_issue_transition t
     where t.workspace_id = ${viewer.workspaceId}::uuid and t.issue_id = ${issueId}::uuid order by t.seq desc limit 1`);
   const lastTransition = (head.rows[0] as unknown as IssueTransitionRow | undefined) ?? null;
-  const state = { state: lastTransition?.toState ?? 'reported', assigneeActorId: lastTransition?.assigneeActorId ?? null, lastTransition, stateVersion: String(lastTransition?.seq ?? 0) };
+  const state = { state: lastTransition?.toState ?? INITIAL_ISSUE_STATE, assigneeActorId: lastTransition?.assigneeActorId ?? null, lastTransition, stateVersion: String(lastTransition?.seq ?? 0) };
   // A concurrent revocation between the statements must not leave a cached original visible.
   const visible = await tx.execute(sql`select i.id from log_lifecycle.validation_issue i where i.workspace_id = ${viewer.workspaceId}::uuid and i.id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)}`);
   return visible.rows.length ? { ...row, ...state } : null;
@@ -116,7 +118,7 @@ export async function readRoundDiscussion(tx: Tx, viewer: Viewer, roundId: strin
   return result.rows as unknown as DiscussionRow[];
 }
 
-export interface IssueTransitionRow { id: string; seq: number; fromState: string; toState: string; reason: string | null; assigneeActorId: string | null; basisCommentId: string | null; occurrenceId: string | null; duplicateOfIssueId: string | null; actorId: string; createdAt: string }
+export interface IssueTransitionRow { id: string; seq: number; fromState: IssueState; toState: IssueState; reason: string | null; assigneeActorId: string | null; basisCommentId: string | null; occurrenceId: string | null; duplicateOfIssueId: string | null; actorId: string; createdAt: string }
 /** Cited occurrences and duplicate issues the viewer cannot see now are returned as null, never as ids. */
 const transitionOccurrenceId = (viewer: Viewer) => sql`(select o.id from log_lifecycle.validation_issue_occurrence o
   where o.workspace_id = t.workspace_id and o.id = t.occurrence_id and ${roundVisibleSql(viewer, sql`o.round_id`)})`;
@@ -160,7 +162,7 @@ export async function readIssueActivity(
     kinds: readonly ActivityKind[];
     page: { snapshot: string; before: ActivityPageKey | null; limit: number };
   },
-): Promise<{ rows: ValidationIssueActivityEntry[]; olderAfter?: ActivityPageKey } | null> {
+) {
   const sources: Record<ActivityKind, { table: SQL; payload: SQL; visible?: SQL } | null> = {
     comment: {
       table: sql`log_lifecycle.validation_issue_comment`,
@@ -236,7 +238,8 @@ export async function readIssueActivity(
       select case candidate.kind ${sql.join(projections, sql` `)} end as visible_entry
       from (${visibleIssue}) issue left join ${source} on true
       order by candidate.position`);
-    return rows.length ? rows.flatMap(row => row.visible_entry ?? []) : null;
+    // Keep the named wire type at the SQL boundary for declaration emit.
+    return rows.length ? rows.flatMap<ValidationIssueActivityEntry>(row => row.visible_entry ?? []) : null;
   }
   let rows = await project(sql`unnest(${sql.param(keys.map(row => row.entry))}::uuid[], ${sql.param(keys.map(row => row.kind))}::text[])
     with ordinality as candidate(id, kind, position)`);

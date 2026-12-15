@@ -1,7 +1,8 @@
+import { ATTACHMENT_PREVIEW_DELIMITERS } from '@ap/contract-schemas';
 import {
   ATTEMPT_OUTCOMES, DEVELOPMENT_EVENT_KINDS, DIAGNOSTIC_ITEM_ORIGINS, EVIDENCE_REF_ORIGIN_KINDS,
   EVIDENCE_REF_STATUSES, GATE_DECISIONS, GATE_TARGET_STAGES, OPEN_PROJECT_STAGES, PROJECT_KINDS,
-  PROJECT_STAGES, REQUEST_CANCELLED_FROM_STATES, REQUEST_STATES, ROUND_STATUSES, RULE_RESULTS, VERDICTS,
+  PROJECT_STAGES, REQUEST_CANCELLED_FROM_STATES, REQUEST_STATES, ROUND_STATUSES, RULE_RESULTS, VALIDATION_ISSUE_FIELDS, VALIDATION_ISSUE_STATES, VERDICTS,
 } from '@ap/feature-shared/enums';
 import type { VfDecisionClass } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
@@ -831,7 +832,7 @@ export const validationIssueEvents = logLifecycleSchema.table('validation_issue_
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
     issueId: uuid('issue_id').notNull(),
     kind: text('kind').notNull(),
-    field: text('field').notNull(),
+    field: text('field', { enum: VALIDATION_ISSUE_FIELDS }).notNull(),
     body: text('body').notNull(),
     correctsEventId: uuid('corrects_event_id'),
     actorId: uuid('actor_id').notNull().references(() => actors.id),
@@ -841,11 +842,13 @@ export const validationIssueEvents = logLifecycleSchema.table('validation_issue_
     validation_issue_event_issue_fk: foreignKey({ name: 'validation_issue_event_issue_fk', columns: [t.workspaceId, t.issueId], foreignColumns: [validationIssues.workspaceId, validationIssues.id] }).onDelete('restrict'),
     validation_issue_event_correction_fk: foreignKey({ name: 'validation_issue_event_correction_fk', columns: [t.workspaceId, t.issueId, t.field, t.correctsEventId], foreignColumns: [t.workspaceId, t.issueId, t.field, t.id] }).onDelete('restrict'),
     kindCheck: check('validation_issue_event_kind_check', sql`${t.kind} = 'field_corrected'`),
-    fieldCheck: check('validation_issue_event_field_check', sql`${t.field} in ('title','body','expected','actual','repro')`),
+    fieldCheck: check('validation_issue_event_field_check', sql`${t.field} in ${checkValues(VALIDATION_ISSUE_FIELDS)}`),
     bodyCheck: check('validation_issue_event_body_check', sql`char_length(${t.body}) <= 8000 and (${t.field} <> 'title' or char_length(${t.body}) between 1 and 200) and (${t.field} <> 'body' or char_length(${t.body}) >= 1)`),
     selfCheck: check('validation_issue_event_self_check', sql`${t.correctsEventId} is null or ${t.correctsEventId} <> ${t.id}`),
     pageIdx: index('validation_issue_event_page_idx').on(t.workspaceId, t.issueId, t.createdAt, t.id),
   }));
+
+const ISSUE_ATTACHMENT_ACTIONS = ['attached', 'deleted'] as const;
 
 // #3807 b (ADR-0182): the attach / delete record of a person-attached log evidence file of an issue. One `attached`
 // and at most one `deleted` event per file; a delete carries a reason (node h), an attach never does. Append-only.
@@ -854,14 +857,14 @@ export const validationIssueAttachmentEvents = logLifecycleSchema.table('validat
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
     issueId: uuid('issue_id').notNull(),
     attachmentId: uuid('attachment_id').notNull().references(() => vocAttachments.id),
-    action: text('action').notNull(),
+    action: text('action', { enum: ISSUE_ATTACHMENT_ACTIONS }).notNull(),
     reason: text('reason'),
     actorId: uuid('actor_id').notNull().references(() => actors.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   }, (t) => ({
     actionUq: unique('validation_issue_attachment_event_action_uq').on(t.attachmentId, t.action),
     validation_issue_attachment_event_issue_fk: foreignKey({ name: 'validation_issue_attachment_event_issue_fk', columns: [t.workspaceId, t.issueId], foreignColumns: [validationIssues.workspaceId, validationIssues.id] }).onDelete('restrict'),
-    actionCheck: check('validation_issue_attachment_event_action_check', sql`${t.action} in ('attached','deleted')`),
+    actionCheck: check('validation_issue_attachment_event_action_check', sql`${t.action} in ${checkValues(ISSUE_ATTACHMENT_ACTIONS)}`),
     reasonCheck: check('validation_issue_attachment_event_reason_check', sql`(${t.action} = 'deleted') = (${t.reason} is not null) and (${t.reason} is null or char_length(${t.reason}) between 1 and 500)`),
     pageIdx: index('validation_issue_attachment_event_page_idx').on(t.workspaceId, t.issueId, t.createdAt, t.id),
   }));
@@ -879,7 +882,7 @@ export const validationIssueCommentReferences = logLifecycleSchema.table('valida
     sheet: text('sheet'),
     rowFrom: integer('row_from').notNull(),
     rowTo: integer('row_to').notNull(),
-    delimiter: text('delimiter'),
+    delimiter: text('delimiter', { enum: ATTACHMENT_PREVIEW_DELIMITERS }),
   }, (t) => ({
     pk: primaryKey({ name: 'validation_issue_comment_reference_pk', columns: [t.commentId, t.ordinal] }),
     validation_issue_comment_reference_comment_fk: foreignKey({ name: 'validation_issue_comment_reference_comment_fk', columns: [t.workspaceId, t.issueId, t.commentId], foreignColumns: [validationIssueComments.workspaceId, validationIssueComments.issueId, validationIssueComments.id] }).onDelete('restrict'),
@@ -888,8 +891,6 @@ export const validationIssueCommentReferences = logLifecycleSchema.table('valida
     attachmentIdx: index('validation_issue_comment_reference_attachment_idx').on(t.attachmentId),
   }));
 
-// Same list and order as ISSUE_STATES in modules/log-lifecycle/domain/validation-issue-states.ts (drift test).
-const VALIDATION_ISSUE_STATES_SQL = "('reported','investigating','fix_requested','vendor_inquiry','on_hold','fix_verified','by_design','waived','dismissed')";
 // #1808 H3: append-only state transitions of a human validation issue. No status column on `validation_issue`: the
 // current state is the last transition's `to_state`, or `reported` when there is none. `(issue_id, seq)` is the
 // concurrency judge. The legality table and the chain/`fix_verified` checks live in the guard trigger of migration 0130.
@@ -899,8 +900,8 @@ export const validationIssueTransitions = logLifecycleSchema.table('validation_i
     projectId: uuid('project_id').notNull(),
     issueId: uuid('issue_id').notNull(),
     seq: integer('seq').notNull(),
-    fromState: text('from_state').notNull(),
-    toState: text('to_state').notNull(),
+    fromState: text('from_state', { enum: VALIDATION_ISSUE_STATES }).notNull(),
+    toState: text('to_state', { enum: VALIDATION_ISSUE_STATES }).notNull(),
     duplicateOfIssueId: uuid('duplicate_of_issue_id'),
     reason: text('reason'),
     assigneeActorId: uuid('assignee_actor_id').references(() => actors.id),
@@ -914,7 +915,7 @@ export const validationIssueTransitions = logLifecycleSchema.table('validation_i
     validation_issue_transition_duplicate_fk: foreignKey({ name: 'validation_issue_transition_duplicate_fk', columns: [t.workspaceId, t.projectId, t.duplicateOfIssueId], foreignColumns: [validationIssues.workspaceId, validationIssues.projectId, validationIssues.id] }).onDelete('restrict'),
     validation_issue_transition_basis_fk: foreignKey({ name: 'validation_issue_transition_basis_fk', columns: [t.workspaceId, t.issueId, t.basisCommentId], foreignColumns: [validationIssueComments.workspaceId, validationIssueComments.issueId, validationIssueComments.id] }).onDelete('restrict'),
     validation_issue_transition_occurrence_fk: foreignKey({ name: 'validation_issue_transition_occurrence_fk', columns: [t.workspaceId, t.issueId, t.occurrenceId], foreignColumns: [validationIssueOccurrences.workspaceId, validationIssueOccurrences.issueId, validationIssueOccurrences.id] }).onDelete('restrict'),
-    stateCheck: check('validation_issue_transition_state_check', sql`${t.fromState} in ${sql.raw(VALIDATION_ISSUE_STATES_SQL)} and ${t.toState} in ${sql.raw(VALIDATION_ISSUE_STATES_SQL)} and ${t.fromState} <> ${t.toState}`),
+    stateCheck: check('validation_issue_transition_state_check', sql`${t.fromState} in ${checkValues(VALIDATION_ISSUE_STATES)} and ${t.toState} in ${checkValues(VALIDATION_ISSUE_STATES)} and ${t.fromState} <> ${t.toState}`),
     seqCheck: check('validation_issue_transition_seq_check', sql`${t.seq} >= 1 and (${t.seq} <> 1 or ${t.fromState} = 'reported')`),
     reasonCheck: check('validation_issue_transition_reason_check', sql`(${t.reason} is null or char_length(${t.reason}) between 1 and 4000) and (${t.reason} is not null or (${t.seq} = 1 and ${t.toState} <> 'dismissed'))`),
     assigneeCheck: check('validation_issue_transition_assignee_check', sql`${t.assigneeActorId} is not null or (${t.toState} = 'dismissed' and ${t.fromState} = 'reported')`),

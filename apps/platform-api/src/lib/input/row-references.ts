@@ -43,5 +43,7 @@ export const rowReferenceList = z.array(rowReference).superRefine((refs, ctx) =>
   if (refs.length > LIMITS.perComment) ctx.addIssue({ code: 'custom', message: 'too_many' });
 });
 
+export type ParsedRowReference = z.output<typeof rowReference>;
+
 /** The field code of an issue `rowReferenceList` raised: a bound is its named custom code, any type or format error `malformed`. */
 export const rowReferenceIssueCode = (issue: z.ZodIssue): string => (issue.code === 'custom' ? issue.message : 'malformed');
