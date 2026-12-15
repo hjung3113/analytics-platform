@@ -1,10 +1,52 @@
 diff --git a/lib/animation/customGraphicTransition.js b/lib/animation/customGraphicTransition.js
 --- a/lib/animation/customGraphicTransition.js
 +++ b/lib/animation/customGraphicTransition.js
-@@ -180,6 +180,91 @@
+@@ -95,17 +95,18 @@
+   var transFromProps = {};
+   var propsToSet = {};
+   prepareTransformAllPropsFinal(el, elOption, propsToSet);
+-  if (el.type === 'compound') {
+-    /**
+-     * We cannot directly clone shape for compoundPath,
+-     * because it makes the path to be an object instead of a Path instance,
+-     * and thus missing `buildPath` method.
+-     */
+-    var paths = el.shape.paths;
+-    var optionPaths = elOption.shape.paths;
+-    for (var i = 0; i < optionPaths.length; i++) {
+-      var path = optionPaths[i];
+-      prepareShapeOrExtraAllPropsFinal('shape', path, paths[i]);
++  var isCompound = el.type === 'compound';
++  if (isCompound) {
++    // Apply declared geometry to renderer paths before installing a return's new list.
++    var optionPaths = elOption.shape && elOption.shape.paths;
++    if (optionPaths) {
++      var paths = opts.compoundPaths || el.shape.paths;
++      for (var i = 0; i < optionPaths.length; i++) {
++        prepareShapeOrExtraAllPropsFinal('shape', optionPaths[i], paths[i]);
++      }
++      if (opts.compoundPaths) {
++        el.setShape('paths', paths);
++      }
+     }
+   } else {
+     prepareShapeOrExtraAllPropsFinal('shape', elOption, propsToSet);
+@@ -114,6 +115,10 @@
+   if (!isInit && hasAnimation) {
+     prepareTransformTransitionFrom(el, elOption, transFromProps);
+     prepareShapeOrExtraTransitionFrom('shape', el, elOption, transFromProps);
++    if (isCompound && opts.isReturning && transFromProps.shape) {
++      // The live renderer paths are installed as a unit, outside property animation.
++      delete transFromProps.shape.paths;
++    }
+     prepareShapeOrExtraTransitionFrom('extra', el, elOption, transFromProps);
+     prepareStyleTransitionFrom(el, elOption, styleOpt, transFromProps);
+   }
+@@ -179,6 +184,91 @@
+       onRemove && onRemove();
      }
    }
- }
++}
 +var CUSTOM_LEAVE_SCOPE = 'custom-leave';
 +export function rememberCustomLeaveAnimation(el, updateAnimation) {
 +  var store = transitionInnerStore(el);
@@ -89,10 +131,9 @@ diff --git a/lib/animation/customGraphicTransition.js b/lib/animation/customGrap
 +    }
 +  };
 +  el.animateTo(leaveToProps, config);
-+}
+ }
  export function isTransitionAll(transition) {
    return transition === 'all';
- }
 diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
 --- a/lib/chart/custom/CustomView.js
 +++ b/lib/chart/custom/CustomView.js
@@ -153,7 +194,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      // Clear previously rendered progressive elements.
      this._progressiveEls = null;
      var oldData = this._data;
-@@ -152,13 +186,17 @@
+@@ -152,13 +186,23 @@
      if (!oldData) {
        // Previous render is incremental render or first render.
        // Needs remove the incremental rendered elements.
@@ -162,11 +203,17 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      }
      data.diff(oldData).add(function (newIdx) {
 -      createOrUpdateItem(api, null, newIdx, renderItem(newIdx, payload), customSeries, group, data);
++      var elOption = renderItem(newIdx, payload);
 +      var pending = view._exitingItems;
 +      var items = pending && pending.size && pending.get(data.getId(newIdx));
 +      // SeriesData uses the same ID normalization in its diff. Match duplicate IDs in removal order.
 +      var outgoing = items && items.values().next().value;
-+      createOrUpdateItem(api, outgoing, newIdx, renderItem(newIdx, payload), customSeries, group, data);
++      if (outgoing) {
++        cancelCustomLeaveTransition(outgoing);
++        group.remove(outgoing);
++      }
++      // A data add has fresh placement, even if its ID matched an exit.
++      createOrUpdateItem(api, null, newIdx, elOption, customSeries, group, data);
      }).remove(function (oldIdx) {
 -      var el = oldData.getItemGraphicEl(oldIdx);
 -      el && applyLeaveTransition(el, customInnerStore(el).option, customSeries);
@@ -174,7 +221,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      }).update(function (newIdx, oldIdx) {
        var oldEl = oldData.getItemGraphicEl(oldIdx);
        createOrUpdateItem(api, oldEl, newIdx, renderItem(newIdx, payload), customSeries, group, data);
-@@ -172,7 +210,15 @@
+@@ -172,7 +216,15 @@
      }
      this._data = data;
    };
@@ -190,7 +237,72 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      this.group.removeAll();
      this._data = null;
    };
-@@ -649,6 +695,7 @@
+@@ -250,23 +302,9 @@
+       }
+       throwError(errMsg);
+     }
+-    var paths = map(shape.paths, function (path) {
+-      if (path.type === 'path') {
+-        return graphicUtil.makePath(path.shape.pathData, path, null);
+-      }
+-      var Clz = graphicUtil.getShapeClass(path.type);
+-      if (!Clz) {
+-        var errMsg = '';
+-        if (process.env.NODE_ENV !== 'production') {
+-          errMsg = 'graphic type "' + graphicType + '" can not be found.';
+-        }
+-        throwError(errMsg);
+-      }
+-      return new Clz();
+-    });
+     el = new graphicUtil.CompoundPath({
+       shape: {
+-        paths: paths
++        paths: createCompoundPaths(shape.paths)
+       }
+     });
+   } else {
+@@ -289,9 +327,25 @@
+   el.z2SelectLift = 1;
+   return el;
+ }
++function createCompoundPaths(optionPaths) {
++  return map(optionPaths, function (path) {
++    if (path.type === 'path') {
++      return graphicUtil.makePath(path.shape.pathData, path, null);
++    }
++    var Clz = graphicUtil.getShapeClass(path.type);
++    if (!Clz) {
++      var errMsg = '';
++      if (process.env.NODE_ENV !== 'production') {
++        errMsg = 'graphic type "compoundPath" can not be found.';
++      }
++      throwError(errMsg);
++    }
++    return new Clz();
++  });
++}
+ function updateElNormal(
+ // Can be null/undefined
+-api, el, dataIndex, elOption, attachedTxInfo, seriesModel, isInit) {
++api, el, dataIndex, elOption, attachedTxInfo, seriesModel, isInit, isReturning) {
+   // Stop and restore before update any other attributes.
+   stopPreviousKeyframeAnimationAndRestore(el);
+   var txCfgOpt = attachedTxInfo && attachedTxInfo.normal.cfg;
+@@ -330,9 +384,12 @@
+       }
+     }
+   }
++  var optionPaths = isReturning && el.type === 'compound' && elOption.shape && elOption.shape.paths;
+   applyUpdateTransition(el, elOption, seriesModel, {
+     dataIndex: dataIndex,
+     isInit: isInit,
++    isReturning: isReturning,
++    compoundPaths: optionPaths && createCompoundPaths(optionPaths),
+     clearStyle: true
+   });
+   applyKeyframeAnimation(el, elOption.keyframeAnimation, seriesModel);
+@@ -649,6 +706,7 @@
    // If `elOption` is `null`/`undefined`/`false` (when `renderItem` returns nothing).
    if (!elOption) {
      group.remove(existsEl);
@@ -198,7 +310,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      return;
    }
    var el = doCreateOrUpdateEl(api, existsEl, dataIndex, elOption, seriesModel, group);
-@@ -656,12 +703,25 @@
+@@ -656,12 +714,25 @@
    el && toggleHoverEmphasis(el, elOption.focus, elOption.blurScope, elOption.emphasisDisabled);
    return el;
  }
@@ -225,15 +337,33 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    if (existsEl && doesElNeedRecreate(existsEl, elOption, seriesModel)
    // || (
    //     // PENDING: even in one-to-one mapping case, if el is marked as morph,
-@@ -701,6 +761,7 @@
-   doCreateOrUpdateAttachedTx(el, dataIndex, elOption, seriesModel, isInit, attachedTxInfoTmp);
+@@ -675,6 +746,7 @@
+     existsEl = null;
+   }
+   var isInit = !existsEl;
++  var isReturning = leaving && !isInit;
+   var el = existsEl;
+   if (!el) {
+     el = createEl(elOption);
+@@ -698,9 +770,10 @@
+   }
+   attachedTxInfoTmp.normal.cfg = attachedTxInfoTmp.normal.conOpt = attachedTxInfoTmp.emphasis.cfg = attachedTxInfoTmp.emphasis.conOpt = attachedTxInfoTmp.blur.cfg = attachedTxInfoTmp.blur.conOpt = attachedTxInfoTmp.select.cfg = attachedTxInfoTmp.select.conOpt = null;
+   attachedTxInfoTmp.isLegacy = false;
+-  doCreateOrUpdateAttachedTx(el, dataIndex, elOption, seriesModel, isInit, attachedTxInfoTmp);
++  doCreateOrUpdateAttachedTx(el, dataIndex, elOption, seriesModel, isInit, attachedTxInfoTmp, isReturning);
    doCreateOrUpdateClipPath(el, dataIndex, elOption, seriesModel, isInit);
-   updateElNormal(api, el, dataIndex, elOption, attachedTxInfoTmp, seriesModel, isInit);
+-  updateElNormal(api, el, dataIndex, elOption, attachedTxInfoTmp, seriesModel, isInit);
++  updateElNormal(api, el, dataIndex, elOption, attachedTxInfoTmp, seriesModel, isInit, isReturning);
 +  rememberCustomLeaveAnimation(el, elOption.updateAnimation);
    // `elOption.info` enables user to mount some info on
    // elements and use them in event handlers.
    // Update them only when user specified, otherwise, remain.
-@@ -718,7 +779,13 @@
+@@ -714,11 +787,17 @@
+     }
+   }
+   updateZ(el, elOption, seriesModel);
+-  if (elOption.type === 'group') {
++  if (elOption.type === 'group' || isReturning && el.isGroup) {
      mergeChildren(api, el, dataIndex, elOption, seriesModel);
    }
    if (toBeReplacedIdx >= 0) {
@@ -247,7 +377,27 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    } else {
      group.add(el);
    }
-@@ -892,7 +959,9 @@
+@@ -768,7 +847,7 @@
+   }
+   // If not define `clipPath` in option, do nothing unnecessary.
+ }
+-function doCreateOrUpdateAttachedTx(el, dataIndex, elOption, seriesModel, isInit, attachedTxInfo) {
++function doCreateOrUpdateAttachedTx(el, dataIndex, elOption, seriesModel, isInit, attachedTxInfo, isReturning) {
+   // Group does not support textContent temporarily until necessary.
+   if (el.isGroup || el.type === 'compoundPath') {
+     return;
+@@ -776,6 +855,10 @@
+   // Normal must be called before emphasis, for `isLegacy` detection.
+   processTxInfo(elOption, null, attachedTxInfo);
+   processTxInfo(elOption, EMPHASIS, attachedTxInfo);
++  if (isReturning && elOption.textContent === false) {
++    // The explicit removal takes precedence over text derived from legacy style.
++    attachedTxInfo.normal.conOpt = false;
++  }
+   // If `elOption.textConfig` or `elOption.textContent` is null/undefined, it does not make sense.
+   // So for simplicity, if "elOption hasOwnProperty of them but be null/undefined", we do not
+   // trade them as set to null to el.
+@@ -892,7 +975,9 @@
    if (!newLen && !byName && !notMerge) {
      return;
    }
@@ -257,7 +407,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      diffGroupChildren({
        api: api,
        oldChildren: el.children() || [],
-@@ -903,41 +972,38 @@
+@@ -903,41 +988,38 @@
      });
      return;
    }
@@ -325,7 +475,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
  }
  function diffGroupChildren(context) {
    new DataDiffer(context.oldChildren, context.newChildren, getKey, getKey, context).add(processAddUpdate).update(processAddUpdate).remove(processRemove).execute();
-@@ -955,7 +1021,7 @@
+@@ -955,7 +1037,7 @@
  function processRemove(oldIndex) {
    var context = this.context;
    var child = context.oldChildren[oldIndex];
