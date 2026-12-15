@@ -63,7 +63,7 @@ const lifetimeReads = {
   roundDiscussion: lifetimeRefresh('roundDiscussion'),
 };
 type LifetimeRead = keyof typeof lifetimeReads;
-function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean; omitGatePermission?: boolean; probes?: boolean; contribute?: boolean; link?: boolean } = {}) {
+function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; roundPath?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean; omitGatePermission?: boolean; probes?: boolean; contribute?: boolean; link?: boolean } = {}) {
   const projectId = options.projectId ?? ID;
   const extraPermissions = Array.isArray(extra) ? extra : [];
   const override = typeof extra === 'function' ? extra : undefined;
@@ -124,9 +124,11 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     updateProject = () => { void action.run({ id: ID, ownerActorId: ID }, { expectedVersion: '7' }); };
     return null;
   }
-  window.history.replaceState(null, '', route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${projectId}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
+  window.history.replaceState(null, '', options.roundPath ? `${options.roundPath}?v=1${search}` : route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${projectId}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
+  const params = options.roundPath ? registry.matchRoute(window.location.pathname)?.params : route === 'requests' || route === 'models' ? {} : { projectId, ...(route === 'round' ? { roundId: ID } : {}) };
+  if (!params) throw new Error(`Unmatched lifecycle route ${window.location.pathname}`);
   const history = vi.spyOn(window.history, 'pushState');
-  const render = () => act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /><LanguageProbe />{options.probes && <LifetimeProbe />}</DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  const render = () => act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={params} /><DetailHost /><ToastProbe /><LanguageProbe />{options.probes && <LifetimeProbe />}</DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   render();
   return {
     queries, sent, history,
@@ -207,6 +209,28 @@ function change(selector: string, value: string) {
 }
 
 describe('lifecycle interactions with the real Kernel host', () => {
+  it.each([
+    ['canonical', ID],
+    ['uppercase', ID.toUpperCase()],
+    ['mixed-case', `A${ID.slice(1)}`],
+  ])('admits a %s Round link with the canonical Round response', async (_spelling, roundId) => {
+    const roundPath = `/logDev/log-model-round/${ID}/${roundId}`;
+    const t = mount('', 1, 'round', [], { roundPath });
+
+    await ready();
+    expect(t.queries.find(q => q.endpoint === 'logLifecycle.roundDetail')?.params).toEqual({ roundId: ID });
+    expect(window.location.pathname).toBe(roundPath);
+  });
+
+  it('refuses a mixed-case Round link under a different development project', async () => {
+    const roundPath = `/logDev/log-model-round/${B}/A${ID.slice(1)}`;
+    const t = mount('', 1, 'round', q => q.endpoint === 'logLifecycle.projectDetail' ? ok({ ...project, id: B }) : undefined, { roundPath });
+
+    await waitFor(() => expect(within(container).getByRole('alert')).toHaveTextContent('이 개발 건에 속한 차수가 아닙니다.'));
+    expect(text('R-002')).toBe(false);
+    expect(t.queries.some(q => q.endpoint === 'logLifecycle.ruleResults')).toBe(false);
+  });
+
   it('re-reads evidence states on every drawer open and never re-shows a prior answer after revocation', async () => {
     const ev = { fileRef: 'synthetic://sample-01', line: 7, fileSha256: 'a'.repeat(64), hasExcerpt: true };
     let revoked = false;
