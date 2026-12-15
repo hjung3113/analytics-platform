@@ -4,7 +4,7 @@ import { I18nProvider } from '@ap/kernel';
 import { DockLayout } from '../DockLayout';
 import type { DockLayoutProps, DockPanel } from '../dockTypes';
 import { topLevelRows } from '../displayModel';
-import type { Layout, StackRow } from '../engine/tree';
+import { isStackRowNode, type Layout } from '../engine/tree';
 import { decodeV1Tree } from '../percent';
 import type { DockNode } from '../schema';
 
@@ -54,14 +54,22 @@ function Counter({ id, children }: { id: string; children?: ReactNode }) {
   return <div data-testid={`content-${id}`}>content {id}{children}</div>;
 }
 
-export const group = (panels: string[], active = panels[0]!): DockNode => ({ type: 'group', panels, active });
+// Raw tree fixtures can deliberately contain an empty group. Decoded fixtures below require a valid tree.
+export const group = (panels: string[], active = panels[0] ?? ''): DockNode => ({ type: 'group', panels, active });
 export const row = (sizes: number[], ...children: DockNode[]): DockNode => ({ type: 'branch', dir: 'row', sizes, children });
 export const column = (sizes: number[], ...children: DockNode[]): DockNode => ({ type: 'branch', dir: 'column', sizes, children });
 
-export const fitFixture = (tree: DockNode): Extract<Layout, { mode: 'fit' }> => ({ mode: 'fit', root: decodeV1Tree(tree)! });
+export const fitFixture = (tree: DockNode): Extract<Layout, { mode: 'fit' }> => {
+  const root = decodeV1Tree(tree);
+  if (!root) throw new Error('Expected a valid dock tree fixture.');
+  return { mode: 'fit', root };
+};
 
 export function stackFixture(tree: DockNode): Extract<Layout, { mode: 'stack' }> {
-  return { mode: 'stack', rows: topLevelRows(decodeV1Tree(tree)!).map(node => ({ node: node as StackRow['node'] })) };
+  return { mode: 'stack', rows: topLevelRows(fitFixture(tree).root).map(node => {
+    if (!isStackRowNode(node)) throw new Error('Expected a dock stack row fixture.');
+    return { node };
+  }) };
 }
 
 export type Controls = {

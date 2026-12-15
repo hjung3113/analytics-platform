@@ -70,13 +70,19 @@ export function dockBoundaries(layout: DockNode, min: { width: number; height: n
     if (node.type === 'group') return;
     const total = sumWeights(node.sizes);
     for (let index = 0; index + 1 < node.children.length; index++) {
-      const before = node.children[index]!;
-      const after = node.children[index + 1]!;
-      const beforePercent = node.sizes[index]! / total * 100;
-      const afterPercent = node.sizes[index + 1]! / total * 100;
+      const before = node.children[index];
+      const after = node.children[index + 1];
+      const beforeSize = node.sizes[index];
+      const afterSize = node.sizes[index + 1];
+      if (!before || !after || beforeSize === undefined || afterSize === undefined || total <= 0) continue;
+      const beforeControl = dockGroups(before)[0]?.active;
+      const afterControl = dockGroups(after)[0]?.active;
+      if (beforeControl === undefined || afterControl === undefined) continue;
+      const beforePercent = beforeSize / total * 100;
+      const afterPercent = afterSize / total * 100;
       found.push({
         key: `${path.join('.')}/${index}`, path, index, dir: node.dir, before: panelOrder(before), after: panelOrder(after),
-        beforeControl: dockGroups(before)[0]!.active, afterControl: dockGroups(after)[0]!.active,
+        beforeControl, afterControl,
         pairPercent: beforePercent + afterPercent, beforePercent,
         minBefore: minAlong(before, node.dir, min, own), minAfter: minAlong(after, node.dir, min, own),
       });

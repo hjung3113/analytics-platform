@@ -36,9 +36,9 @@ function union(ids: readonly string[], rects: Readonly<Record<string, DockRect>>
 function place(boundary: DockBoundary, rects: Readonly<Record<string, DockRect>>) {
   const before = union(boundary.before, rects);
   const after = union(boundary.after, rects);
-  if (!before || !after) return { placed: false, pairPx: 0, left: 0, top: 0, width: 0, height: 0 };
+  const pair = before && after && union([...boundary.before, ...boundary.after], rects);
+  if (!before || !after || !pair) return { placed: false, pairPx: 0, left: 0, top: 0, width: 0, height: 0 };
   const row = boundary.dir === 'row';
-  const pair = union([...boundary.before, ...boundary.after], rects)!;
   const pairPx = row ? pair.width : pair.height;
   const centre = row ? (before.left + before.width + after.left) / 2 : (before.top + before.height + after.top) / 2;
   return row
@@ -114,7 +114,7 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
       const now = rows.heights[index] ?? 0;
       const min = rows.minimums[index] ?? 0;
       const max = Math.max(rows.maximum, now);
-      const controls = [dockGroups(part)[0]!.active, following ? dockGroups(following)[0]!.active : undefined].filter(Boolean).map(id => `${instanceId}-panel-${id}`).join(' ');
+      const controls = [dockGroups(part)[0]?.active, following && dockGroups(following)[0]?.active].filter(Boolean).map(id => `${instanceId}-panel-${id}`).join(' ');
       return <div key={`row/${index}`} role="separator" tabIndex={0} data-dock-separator data-dock-row-separator={index}
         aria-orientation="horizontal" aria-valuenow={Math.round(now)} aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)}
         aria-label={label({ dir: 'column', before: ids, after: following ? panelOrder(following) : [] })} aria-controls={controls}

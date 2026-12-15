@@ -6,7 +6,6 @@ const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 // #4032 L1b: remove each entry when its last production assertion is fixed. A trailing slash marks a directory.
 export const componentsNonNullExceptions = {
   'packages/sdk/components/src/chart/': 'The motion lane owns the chart tree.',
-  'packages/sdk/components/src/dock/': 'L1b part 2 owns the dock cleanup after the motion lane.',
 };
 
 /** @param {string} file */

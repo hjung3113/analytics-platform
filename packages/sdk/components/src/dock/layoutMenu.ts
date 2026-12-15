@@ -28,5 +28,5 @@ export function dockLayoutMenu(tree: DockNode, panelId: string, options: { maxim
   const moves = mine
     ? groups.filter(group => group !== mine).map(group => ({ order: options.orderOf(group), target: group.active, group })).sort((a, b) => a.order - b.order)
     : [];
-  return { maximized: false, split: mine && mine.panels.length >= 2 ? mine.panels.find(id => id !== panelId)! : null, moves };
+  return { maximized: false, split: mine?.panels.find(id => id !== panelId) ?? null, moves };
 }

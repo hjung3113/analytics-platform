@@ -1124,7 +1124,7 @@ describe('components non-null assertion exceptions', () => {
   it.each([
     { filePath: 'src/table/NewProductionFile.ts', shouldReport: true },
     { filePath: 'src/chart/NewProductionFile.ts', shouldReport: false },
-    { filePath: 'src/dock/NewProductionFile.ts', shouldReport: false },
+    { filePath: 'src/dock/NewProductionFile.ts', shouldReport: true },
     { filePath: 'src/workspace/NewProductionFile.ts', shouldReport: true },
     { filePath: 'src/table/PlatformDataTable.tsx', shouldReport: true },
     { filePath: 'src/table/PlatformDataTableExtra.tsx', shouldReport: true },

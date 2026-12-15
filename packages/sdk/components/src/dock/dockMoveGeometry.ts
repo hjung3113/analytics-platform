@@ -80,7 +80,7 @@ export function moveTarget(point: Point, geometry: MoveGeometry, id: string, jud
   const outer = overTab ? undefined : sideAt(point, geometry.bounds, { width: edge, height: edge });
   const ids = recipient?.tabs.map(tab => tab.id) ?? [];
   const anchor = ids.find(panel => panel !== id);
-  if (!outer && (!recipient || recipient.locked || !anchor)) return null;
+  if (!outer && (!recipient || recipient.locked)) return null;
 
   const contentY = recipient ? recipient.header.y + recipient.header.height : 0;
   const content = recipient && { ...recipient.box, y: contentY, height: recipient.box.y + recipient.box.height - contentY };
@@ -88,6 +88,8 @@ export function moveTarget(point: Point, geometry: MoveGeometry, id: string, jud
     width: content.width * CONTENT_HIT_FRACTION, height: content.height * CONTENT_HIT_FRACTION,
   }) : undefined;
   const position: DockDrop['position'] = outer ?? inner ?? 'center';
+  const target = outer ? { root: outer } : anchor && { panelId: anchor, position };
+  if (!target) return null;
   if (judge && !judge({ panelId: id, targetGroupPanelIds: outer ? [] : ids, position })) return null;
 
   const otherTabs = recipient?.tabs.filter(tab => tab.id !== id) ?? [];
@@ -95,7 +97,6 @@ export function moveTarget(point: Point, geometry: MoveGeometry, id: string, jud
   const tabIndex = !outer && header ? (before === -1 ? otherTabs.length : before) : undefined;
   const oldIndex = ids.indexOf(id);
   if (!outer && oldIndex >= 0 && position === 'center' && (tabIndex === undefined || tabIndex === oldIndex)) return null;
-  const target = outer ? { root: outer } : { panelId: anchor!, position };
   const edit: MoveEdit = { kind: 'drop', panels: [id], whole: false, target, ...(tabIndex !== undefined && { tabIndex }) };
   return { edit, position };
 }
