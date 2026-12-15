@@ -92,6 +92,10 @@ function scrollOptionIntoView(option: HTMLLIElement | null) {
   option?.scrollIntoView?.({ block: 'nearest' });
 }
 
+function isOptionEligible(option: ComboboxOption) {
+  return !option.disabled;
+}
+
 export function Combobox({
   getLabel, selectedContent, emptyContent, searchLabel, onClear, truncateOptionLabels = false,
   loading = false, hasMore = false, onLoadMore, loadingText = '불러오는 중…', moreLabel = '더 보기',
@@ -117,13 +121,14 @@ export function Combobox({
   const [requestedOpen, setOpen] = React.useState(false);
   const open = requestedOpen && !disabled;
   const [search, setSearch] = React.useState('');
-  const [activeIndex, setActiveIndex] = React.useState<number>(-1);
+  const [activeValue, setActiveValue] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const ime = useImeEnterGuard();
 
   React.useEffect(() => {
     if (!disabled || !requestedOpen) return;
     setOpen(false);
+    setActiveValue(null);
     setSearch('');
     onSearchChange?.('');
   }, [disabled, requestedOpen, onSearchChange]);
@@ -142,44 +147,38 @@ export function Combobox({
   const selectedLabel = selected?.label ?? (value === null ? undefined : getLabel?.(value));
   const showsPlaceholder = (selectedContent ?? selectedLabel) === undefined;
 
-  // Typing or opening starts a new choice: nothing stays highlighted.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional — search and open are signals, not values read here.
-  React.useEffect(() => {
-    setActiveIndex(-1);
-  }, [search, open]);
+  const activeIndex = activeValue === null ? -1 : filtered.findIndex(
+    option => option.value === activeValue && isOptionEligible(option),
+  );
+  if (activeValue !== null && activeIndex < 0) {
+    setActiveValue(null);
+  }
+  const activeOptionId = activeIndex < 0 ? undefined : `${optionIdPrefix}-opt-${activeIndex}`;
 
-  // Anything else that changes the list (a parent re-render, a late server result) keeps the highlight on the same option, or clears it if that option is gone.
-  const previousFiltered = React.useRef(filtered);
-  React.useEffect(() => {
-    const before = previousFiltered.current;
-    previousFiltered.current = filtered;
-    setActiveIndex((index) => {
-      if (index < 0 || before === filtered) return index;
-      const value = before[index]?.value;
-      return value === undefined ? -1 : filtered.findIndex((option) => option.value === value);
-    });
-  }, [filtered]);
-
-  const activeOptionId =
-    activeIndex >= 0 && activeIndex < filtered.length
-      ? `${optionIdPrefix}-opt-${activeIndex}`
-      : undefined;
-
-  function selectOption(option: ComboboxOption) {
-    if (disabled || option.disabled) return;
-    onChange(option.value);
-    setOpen(false);
-    setSearch('');
-    onSearchChange?.('');
-    setActiveIndex(-1);
+  function handleOpenChange(next: boolean) {
+    if (disabled) return;
+    setActiveValue(null);
+    setOpen(next);
   }
 
-  function nextEnabledIndex(from: number, direction: 1 | -1): number {
+  function selectOption(option: ComboboxOption) {
+    if (disabled || !isOptionEligible(option)) return;
+    onChange(option.value);
+    handleOpenChange(false);
+    setSearch('');
+    onSearchChange?.('');
+  }
+
+  function move(from: number, direction: 1 | -1) {
     for (let step = 1; step <= filtered.length; step += 1) {
       const index = (from + direction * step + filtered.length) % filtered.length;
-      if (!filtered[index]?.disabled) return index;
+      const option = filtered[index];
+      if (option && isOptionEligible(option)) {
+        setActiveValue(option.value);
+        return;
+      }
     }
-    return -1;
+    setActiveValue(null);
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -195,22 +194,22 @@ export function Combobox({
     switch (e.key) {
       case 'ArrowDown': {
         e.preventDefault();
-        setActiveIndex((prev) => nextEnabledIndex(prev, 1));
+        move(activeIndex, 1);
         break;
       }
       case 'ArrowUp': {
         e.preventDefault();
-        setActiveIndex((prev) => nextEnabledIndex(prev < 0 ? 0 : prev, -1));
+        move(activeIndex < 0 ? 0 : activeIndex, -1);
         break;
       }
       case 'Home': {
         e.preventDefault();
-        setActiveIndex(nextEnabledIndex(-1, 1));
+        move(-1, 1);
         break;
       }
       case 'End': {
         e.preventDefault();
-        setActiveIndex(nextEnabledIndex(0, -1));
+        move(0, -1);
         break;
       }
       case 'Enter': {
@@ -223,14 +222,12 @@ export function Combobox({
       }
       case 'Escape': {
         e.preventDefault();
-        setOpen(false);
+        handleOpenChange(false);
         break;
       }
     }
   }
 
-  // WAI-ARIA combobox pattern: ArrowDown/Enter/Space on a closed trigger opens
-  // the popover and primes the first option as active.
   function handleTriggerKeyDown(e: React.KeyboardEvent<HTMLButtonElement>) {
     if (disabled) return;
     if (e.key === 'Backspace' && value !== null && onClear) {
@@ -238,13 +235,11 @@ export function Combobox({
       onClear();
       return;
     }
-    if (
-      !open &&
-      (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ')
-    ) {
+    if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       setOpen(true);
-      setActiveIndex(nextEnabledIndex(-1, 1));
+      if (e.key === 'ArrowUp') move(0, -1);
+      else move(-1, 1);
     }
   }
 
@@ -255,6 +250,7 @@ export function Combobox({
       autoFocus
       value={search}
       onChange={e => {
+        setActiveValue(null);
         setSearch(e.target.value);
         onSearchChange?.(e.target.value);
       }}
@@ -296,16 +292,16 @@ export function Combobox({
             // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: <li role="option"> is canonical ARIA listbox option per APG §combobox
             role="option"
             aria-selected={option.value === value}
-            aria-disabled={option.disabled || undefined}
+            aria-disabled={!isOptionEligible(option) || undefined}
             tabIndex={-1}
             className={cn(
               'relative flex cursor-pointer select-none items-center rounded-md px-2 py-1.5 text-sm text-text-primary outline-hidden',
               option.value === value && 'font-medium',
               activeIndex === idx && 'popup-search-option-active forced-active-outline',
-              option.disabled && 'cursor-not-allowed opacity-50',
+              !isOptionEligible(option) && 'cursor-not-allowed opacity-50',
             )}
             onMouseEnter={() => {
-              if (!option.disabled) setActiveIndex(idx);
+              if (isOptionEligible(option)) setActiveValue(option.value);
             }}
             onClick={() => selectOption(option)}
           >
@@ -332,7 +328,7 @@ export function Combobox({
     )}
   </>;
   return (
-    <Popover open={open} onOpenChange={next => { if (!disabled) setOpen(next); }}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <button
           type="button"

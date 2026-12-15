@@ -1,6 +1,50 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { Combobox } from '../combobox.js';
 
+it.each([
+  ['ArrowUp', 'last', 'Gamma', 'c'],
+  ['ArrowDown', 'first', 'Alpha', 'a'],
+])('Combobox closed %s starts at %s enabled', (key, _edge, label, value) => {
+  const onChange = vi.fn();
+  render(<Combobox value={null} onChange={onChange} options={[
+    { value: 'start', label: 'Disabled start', disabled: true },
+    { value: 'a', label: 'Alpha' },
+    { value: 'c', label: 'Gamma' },
+    { value: 'end', label: 'Disabled end', disabled: true },
+  ]} />);
+
+  fireEvent.keyDown(screen.getByRole('combobox'), { key });
+  const input = screen.getByRole('textbox');
+  expect(input).toHaveFocus();
+  expect(onChange).not.toHaveBeenCalled();
+  expect.soft(input).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: label }).id);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(value);
+});
+
+it('Combobox clears an active option when refreshed options disable it', () => {
+  const onChange = vi.fn();
+  const alpha = { value: 'a', label: 'Alpha' };
+  const gamma = { value: 'c', label: 'Gamma' };
+  const props = { value: null, onChange };
+  const { rerender } = render(<Combobox {...props} options={[alpha, gamma]} />);
+  fireEvent.click(screen.getByRole('combobox'));
+  const input = screen.getByRole('textbox');
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  const alphaOption = () => screen.getByRole('option', { name: 'Alpha' });
+  expect(input).toHaveAttribute('aria-activedescendant', alphaOption().id);
+
+  rerender(<Combobox {...props} options={[gamma, alpha]} />);
+  expect(input).toHaveAttribute('aria-activedescendant', alphaOption().id);
+  rerender(<Combobox {...props} options={[gamma, { ...alpha, disabled: true }]} />);
+  expect(alphaOption()).toHaveAttribute('aria-disabled', 'true');
+  expect.soft(input).not.toHaveAttribute('aria-activedescendant');
+  fireEvent.mouseEnter(alphaOption());
+  fireEvent.click(alphaOption());
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 describe('Combobox accessible labels', () => {
   it('uses its configured listbox label and empty text', () => {
     render(

@@ -79,16 +79,31 @@ export function MultiCombobox({
   const listId = React.useId();
   const summaryId = React.useId();
   const popupId = React.useId();
+  const selectionLimitId = `${popupId}-selection-limit`;
+  const atSelectionLimit = maxSelected !== undefined && values.length >= maxSelected;
+  const selectedValues = new Set(values);
   const search = controlledSearch ?? localSearch;
   const filtered = controlledSearch !== undefined ? options : options.filter(option =>
     option.label.toLowerCase().includes(search.toLowerCase()));
-  const activeIndex = filtered.findIndex(option => option.value === activeValue && !option.disabled);
+  const activeIndex = filtered.findIndex(option => option.value === activeValue && isOptionEligible(option));
   const activeId = activeIndex < 0 ? undefined : `${listId}-option-${activeIndex}`;
+  if (activeValue !== null && isAdditionBlocked(activeValue)) {
+    setActiveValue(null);
+  }
+
+  function isAdditionBlocked(value: string) {
+    return atSelectionLimit && !selectedValues.has(value);
+  }
+
+  function isOptionEligible(option: MultiComboboxOption) {
+    return !option.disabled && !isAdditionBlocked(option.value);
+  }
+
   function move(from: number, direction: 1 | -1) {
     for (let step = 1; step <= filtered.length; step += 1) {
       const index = (from + direction * step + filtered.length) % filtered.length;
       const option = filtered[index];
-      if (option && !option.disabled) { setActiveValue(option.value); return; }
+      if (option && isOptionEligible(option)) { setActiveValue(option.value); return; }
     }
     setActiveValue(null);
   }
@@ -117,16 +132,13 @@ export function MultiCombobox({
       case 'Escape': event.preventDefault(); setOpen(false); break;
     }
   }
-  const selectedValues = new Set(values);
   const labels = new Map(options.map(option => [option.value, option.label]));
   const valueLabel = (value: string) => labels.get(value) ?? getLabel?.(value) ?? value;
   const remove = (value: string) => onValuesChange(values.filter(item => item !== value));
   function toggle(option: MultiComboboxOption) {
-    if (disabled || option.disabled) return;
+    if (disabled || !isOptionEligible(option)) return;
     if (selectedValues.has(option.value)) remove(option.value);
-    else if (maxSelected === undefined || values.length < maxSelected) {
-      onValuesChange([...values, option.value]);
-    }
+    else onValuesChange([...values, option.value]);
     inputRef.current?.focus();
   }
   return (
@@ -150,9 +162,10 @@ export function MultiCombobox({
               aria-expanded={open && !disabled} aria-controls={open && !disabled ? popupId : undefined}
               aria-invalid={invalid} aria-describedby={describedBy}
               onKeyDown={event => {
-                if (!disabled && !open && ['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
+                if (!disabled && !open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                   event.preventDefault(); setSelectedView(false); setOpen(true);
-                  move(event.key === 'ArrowUp' ? 0 : -1, event.key === 'ArrowUp' ? -1 : 1);
+                  if (event.key === 'ArrowUp') move(0, -1);
+                  else move(-1, 1);
                 }
               }}
               className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50">
@@ -187,6 +200,7 @@ export function MultiCombobox({
         ) : <>
         <div className="popup-search-inset overflow-hidden border-b border-border-subtle py-1.5">
           <input ref={inputRef} role="combobox" value={search} aria-label={label} aria-labelledby={labelledBy}
+            aria-describedby={atSelectionLimit ? selectionLimitId : undefined}
             aria-expanded={open} aria-controls={listId} aria-activedescendant={activeId} onKeyDown={handleKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} aria-autocomplete="list" placeholder={searchPlaceholder}
             onChange={event => { setActiveValue(null); setLocalSearch(event.target.value); onSearchChange?.(event.target.value); }}
             className="popup-search-field rounded-md" />
@@ -195,14 +209,16 @@ export function MultiCombobox({
           className="popup-search-inset max-h-60 overflow-y-auto py-1">
           {filtered.map((option, index) => {
             const selected = selectedValues.has(option.value);
+            const eligible = isOptionEligible(option);
             return (
             <button key={option.value} ref={node => { if (activeIndex === index) node?.scrollIntoView?.({ block: 'nearest' }); }} id={`${listId}-option-${index}`} type="button" role="option" aria-selected={selected}
-              aria-disabled={option.disabled} tabIndex={-1} onMouseDown={event => event.preventDefault()}
-              onClick={() => toggle(option)} onMouseEnter={() => { if (!option.disabled) setActiveValue(option.value); }}
+              aria-disabled={!eligible || undefined} aria-describedby={!eligible && !option.disabled ? selectionLimitId : undefined}
+              tabIndex={-1} onMouseDown={event => event.preventDefault()}
+              onClick={() => toggle(option)} onMouseEnter={() => { if (eligible) setActiveValue(option.value); }}
               className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-text-primary outline-hidden',
                 activeIndex === index && 'popup-search-option-active forced-active-outline',
                 selected && 'font-medium',
-                option.disabled && 'cursor-not-allowed opacity-50')}>
+                !eligible && 'cursor-not-allowed opacity-50')}>
               <Check className={cn('size-4 shrink-0', selected ? 'opacity-100' : 'opacity-0')} aria-hidden="true" />
               <span><span className="block">{option.label}</span>{option.description && <span className="block text-xs text-text-secondary">{option.description}</span>}</span>
             </button>
@@ -214,7 +230,7 @@ export function MultiCombobox({
         {error && <div className="px-3 py-2"><p role="alert" className="text-sm text-text-danger-label">{error}</p>{onRetry && <Button type="button" variant="ghost" size="sm" onClick={onRetry}>{retryLabel}</Button>}</div>}
         {hasMore && onLoadMore && <Button type="button" variant="ghost" size="sm" disabled={loading} onMouseDown={event => event.preventDefault()} onClick={() => { inputRef.current?.focus(); onLoadMore(); }}>{moreLabel}</Button>}
         </>}
-        {maxSelected !== undefined && values.length >= maxSelected && <p role="note" className="px-3 py-2 text-xs text-text-secondary">{maxSelectedText}</p>}
+        {atSelectionLimit && <p id={selectionLimitId} role="note" className="px-3 py-2 text-xs text-text-secondary">{maxSelectedText}</p>}
       </PopoverContent>
     </Popover>
   );
