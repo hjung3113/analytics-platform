@@ -56,6 +56,7 @@ import {
   vendorFilterSpecs,
   type ImportApplyResult,
   type ImportDetail,
+  type ImportResolveInput,
   type ImportRowView,
   type ImportStepResult,
   type ModelRow,
@@ -108,16 +109,15 @@ type ImportActionReply<Name extends string> = Awaited<ReturnType<
 it('the registered import detail returns the full page and required null data on refusal', () => {
   expect(logKnowledgeContribution).toBe(buildLogKnowledgeContribution);
   expectTypeOf<MenuData<typeof importDetailEndpoint>>().toEqualTypeOf<ImportDetail>();
-  // Migration 0087 permits persisted abort resolutions. Detail has always returned the stored value.
-  type StoredRowView = Omit<ImportRowView, 'resolution'> & { resolution: ImportRowView['resolution'] | 'abort' };
-  type Detail = Omit<ImportDetail, 'rows'> & { rows: StoredRowView[] };
+  expectTypeOf<ImportRowView['resolution']>().toEqualTypeOf<'skip' | 'map' | 'create' | 'abort' | null>();
+  expectTypeOf<ImportResolveInput['resolutions'][number]['resolution']>().toEqualTypeOf<'skip' | 'map' | 'create'>();
   type DetailReply =
-    | { outcome: 'ok'; data: Detail }
+    | { outcome: 'ok'; data: ImportDetail }
     | { outcome: 'error'; data: null; message: string }
     | { outcome: 'forbidden'; data: null; message: string };
   expectTypeOf<WireDrift<DetailReply, Reply<'importDetail'>>>().toBeNever();
   expectTypeOf<WireDrift<Reply<'importDetail'>, DetailReply>>().toBeNever();
-  expectTypeOf<Success<'importDetail'>>().branded.toEqualTypeOf<Detail>();
+  expectTypeOf<Success<'importDetail'>>().branded.toEqualTypeOf<ImportDetail>();
   // The JSON column is intentionally opaque, so require unknown even where a wire check allows any.
   expectTypeOf<Success<'importDetail'>['rows'][number]['normalized']>().toBeUnknown();
 });
