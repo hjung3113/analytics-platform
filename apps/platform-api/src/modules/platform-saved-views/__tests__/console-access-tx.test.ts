@@ -70,7 +70,9 @@ describe('people directory', () => {
       { id: '3', display_name: displayName, department: null },
       { id: '4', display_name: displayName, department: '  ' },
     ];
-    const tx = { execute: async () => ({ rows }) } as unknown as Tx;
+    const projected = rows.map(({ id, display_name }) => ({ id, display_name, email: null, displayed: true }));
+    const execute = vi.fn().mockResolvedValueOnce({ rows }).mockResolvedValueOnce({ rows: projected });
+    const tx = { execute } as unknown as Tx;
     const db = {
       transaction: async (work: (t: Tx) => Promise<unknown>) => work(tx),
     } as unknown as Db;

@@ -1,8 +1,8 @@
-import { OutcomeView, personLabel, StatusChangeControl, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
-import { isUuid, personFallbackLabel, type AnyActionSpec, type PeopleSearch } from '@ap/contracts';
+import { OutcomeView, StatusChangeControl, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
+import { disambiguateLabels, isUuid, personChoice, personFallbackLabel, preferDistinctLabels, type AnyActionSpec, type PeopleSearch } from '@ap/contracts';
 import { useActorLabels, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ISSUE_STATE_TEXT, type Action } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actionNamed, type IssueActivityPage, type IssueOccurrence, type ValidationIssueDetail } from '../../endpoints';
 import { issueText, stateChangeErrorText } from '../../messages';
@@ -87,12 +87,23 @@ function AssigneeField({ fields, required, issue, actorId }: AssigneeProps) {
 function AssigneeSearch({ fields, required, choices, search }: Pick<AssigneeProps, 'fields' | 'required'> & { choices: readonly ComboboxOption[]; search: PeopleSearch }) {
   const { tx } = useI18n();
   const [query, setQuery] = useState('');
-  const people = usePeopleSearch(search, query);
+  const searchAssignees = useCallback<PeopleSearch>((text, signal) => search(text, signal, { personPresentation: true }), [search]);
+  const people = usePeopleSearch(searchAssignees, query);
   // A searched person stays named after the search text (and with it the results) is cleared.
   const [picked, setPicked] = useState<ComboboxOption | null>(null);
   const fixed = new Set(choices.map(choice => choice.value));
-  const options = [...choices, ...people.results.filter(person => !fixed.has(person.userId))
-    .map(person => ({ value: person.userId, label: personLabel(person, people.results) }))];
+  const results = people.results.filter(person => !fixed.has(person.userId));
+  const visible = [...choices.map(({ value, label }) => ({ id: value, text: label })), ...results.map(personChoice)];
+  const selectedId = fields.values.assigneeActorId;
+  const held = picked?.value === selectedId ? picked : null;
+  const shown = visible.some(choice => choice.id === selectedId);
+  const entries = held && !shown ? [...visible, { id: held.value, text: held.label }] : visible;
+  const preferred = preferDistinctLabels(entries);
+  const distinct = disambiguateLabels(entries.map(({ id, text }, index) => ({ id, text: preferred[index] ?? text })));
+  const options = visible.map(({ id, text }, index) => ({ value: id, label: distinct[index] ?? text }));
+  const current = options.find(option => option.value === selectedId);
+  if (held && current && held.label !== current.label) setPicked(current);
+  const pickedLabel = current?.label ?? (held ? distinct.at(-1) : undefined);
   const error = fields.errors.assigneeActorId;
   let status: string | undefined;
   if (people.status === 'loading') status = tx(issueText.peopleSearching);
@@ -100,7 +111,7 @@ function AssigneeSearch({ fields, required, choices, search }: Pick<AssigneeProp
   return <FormField label={tx(issueText.assignee)} required={required} error={error}>
     {control => <>
       <Combobox {...control} options={options} value={fields.values.assigneeActorId || null} filterOptions={false} disabled={fields.disabled}
-        getLabel={value => picked?.value === value ? picked.label : undefined} loading={people.status === 'loading'}
+        selectedContent={pickedLabel} loading={people.status === 'loading'}
         onSearchChange={setQuery} onChange={value => { setPicked(options.find(option => option.value === value) ?? null); fields.setValue('assigneeActorId', value); }}
         placeholder={tx(issueText.assigneePlaceholder)} searchPlaceholder={tx(issueText.peopleSearchPlaceholder)} listboxLabel={tx(issueText.assignee)}
         emptyText={tx(issueText.peopleSearchEmpty)} loadingText={tx(issueText.peopleSearching)} footerText={status} />

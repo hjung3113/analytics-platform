@@ -1,10 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { word } from './text';
 import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
-import { personNotations, toggleMember } from './people';
+import { usePersonNotations, toggleMember, type PersonNotation } from './people';
 import { PersonNotationText, revealFocusedPersonChip } from './PersonNotationText';
 
 export type GroupEditorProps = {
@@ -29,11 +29,17 @@ export type GroupEditorProps = {
 
 /** State resets every time `open` turns true; nothing is kept between openings. */
 export function GroupEditor(props: GroupEditorProps) {
+  return <GroupEditorWithNotations {...props} />;
+}
+
+type EditorProps = GroupEditorProps & { initialNotations?: readonly PersonNotation[] };
+
+export function GroupEditorWithNotations(props: EditorProps) {
   const { open, onOpenChange } = props;
   return <Dialog open={open} onOpenChange={onOpenChange}>{open && <EditorBody {...props} />}</Dialog>;
 }
 
-function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentUserId, searchPeople, onCreate, onUpdate, onDone, onCloseAutoFocus }: GroupEditorProps) {
+function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, initialNotations, currentUserId, searchPeople, onCreate, onUpdate, onDone, onCloseAutoFocus }: EditorProps) {
   const editing = entry !== undefined;
   const readOnlyMembers = editing && !entry.capabilities.canEditMembers;
   const canRename = !editing || entry.capabilities.canRename;
@@ -51,9 +57,7 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
   const isManager = editing ? (entry.group.managerIds ?? []).includes(currentUserId) : true;
   const iAmMember = members.some(member => member.userId === currentUserId);
   const unavailableName = word('personNameUnavailable', lang);
-  const { results, selected } = useMemo(() => {
-    return personNotations(members, search.results, unavailableName);
-  }, [members, search.results, unavailableName]);
+  const { results, selected, remember } = usePersonNotations(members, search.results, unavailableName, initialNotations);
 
   const submit = async () => {
     const trimmed = name.trim();
@@ -107,7 +111,7 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
         return <li key={member.userId} className="min-w-0 max-w-full scroll-my-px" onFocus={revealFocusedPersonChip}><Badge variant="secondary" className="max-w-full">
           <div className="flex min-w-0 items-center gap-1">
             <PersonNotationText notation={notation} place="chip" />
-            {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setMembers(list => toggleMember(list, member))}><X className="h-3 w-3" aria-hidden="true" /></Button>}
+            {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => { remember(notation, { checked: false }); setMembers(list => toggleMember(list, member)); }}><X className="h-3 w-3" aria-hidden="true" /></Button>}
           </div>
         </Badge></li>;
       })}
@@ -125,7 +129,7 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, currentU
         {results.map(notation => {
           const { member: person, text } = notation;
           return <li key={person.userId}><label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={members.some(member => member.userId === person.userId)} onCheckedChange={() => setMembers(list => toggleMember(list, person))} aria-label={text} />
+            <Checkbox checked={members.some(member => member.userId === person.userId)} onCheckedChange={checked => { remember(notation, { checked: checked === true }); setMembers(list => toggleMember(list, person)); }} aria-label={text} />
             <PersonNotationText notation={notation} place="row" />
           </label></li>;
         })}

@@ -206,10 +206,11 @@ const myMenuEntry = strict({
 const denied = strict({ id, denied: lit(true), reason: str });
 const listItem = anyOf(entry, denied);
 const approvalRequest = strict({ viewId: id, requestedBy: str, requestedAt: num, targetVersion: int, changes: strings }, { approverSpace: id, rejectReason: str, approvedCopy: menuView });
-const member = strict({ userId: str, displayName: str, affiliation: str });
+const member = strict({ userId: str, displayName: str, affiliation: str }, { disambiguation: str });
+const groupMember = strict({ userId: str, displayName: str, affiliation: str }, { disambiguation: str, personDisplayName: str });
 const groupEntry = strict({
   group: strict({ id, kind: oneOf('org-team', 'custom'), name: str, memberCount: int }, { managerIds: strings }),
-  members: arrayOf(member),
+  members: arrayOf(groupMember),
   capabilities: strict({ canView: bool, canEditMembers: bool, canRename: bool, canDelete: bool }),
 });
 const result = (value: Guard): Guard =>

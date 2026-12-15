@@ -14,6 +14,7 @@ import type { Db } from '../../db/client.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';
 import { createAuditService } from '../core/audit/index.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
+import { projectInternalPeople } from '../core/person-display.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { canonicalJson } from '../platform-port/session-version.js';
@@ -103,6 +104,18 @@ const asMember = (row: repo.PersonRow) => ({
   displayName: row.displayName,
   affiliation: row.department?.trim() ?? '',
 });
+
+function projectGroupMember(
+  member: ReturnType<typeof asMember>,
+  people: Awaited<ReturnType<typeof projectInternalPeople>>,
+) {
+  const person = people.get(member.userId);
+  return {
+    ...member,
+    ...(person && person.displayName !== member.displayName && { personDisplayName: person.displayName }),
+    ...(person?.disambiguation !== undefined && { disambiguation: person.disambiguation }),
+  };
+}
 
 export function createSavedViewService(deps: SavedViewServiceDeps) {
   const now = deps.now ?? Date.now;
@@ -745,15 +758,32 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
     };
   };
 
-  const listGroups = (session: SavedViewSession) =>
-    read(session, async (tx, actor) =>
-      (await repo.groupsOf(tx, actor.workspaceId))
-        .map((g) => groupEntry(g, actor))
-        .filter((g) => g.canView)
-        .map((g) => g.entry),
-    );
+  type GroupEntry = ReturnType<typeof groupEntry>['entry'];
+  const projectGroups = async (tx: Tx, actor: ActorContext, entries: GroupEntry[], personPresentation: boolean) => {
+    if (!personPresentation) return entries;
+    const editable = new Set(entries.filter(entry => entry.capabilities.canEditMembers));
+    if (editable.size === 0) return entries;
+    const people = await projectInternalPeople(tx, actor.workspaceId,
+      [...editable].flatMap(entry => entry.members.map(member => member.userId)));
+    return entries.map(entry => editable.has(entry)
+      ? { ...entry, members: entry.members.map(member => projectGroupMember(member, people)) }
+      : entry);
+  };
+  const projectGroup = async (tx: Tx, actor: ActorContext, entry: GroupEntry, personPresentation: boolean) => {
+    const [presented = entry] = await projectGroups(tx, actor, [entry], personPresentation);
+    return presented;
+  };
 
-  const createGroup = (session: SavedViewSession, cmd: CommandOf<'createGroup'>) =>
+  const listGroups = (session: SavedViewSession, personPresentation: boolean) =>
+    read(session, async (tx, actor) => {
+      const entries = (await repo.groupsOf(tx, actor.workspaceId))
+        .map(group => groupEntry(group, actor))
+        .filter(group => group.canView)
+        .map(group => group.entry);
+      return projectGroups(tx, actor, entries, personPresentation);
+    });
+
+  const createGroup = (session: SavedViewSession, cmd: CommandOf<'createGroup'>, personPresentation: boolean) =>
     write(session, async (tx, _standings, actor) => {
       const name = cmd.name.trim();
       if (!name || name.length > NAME_MAX || !isPgSafeString(name)) return fail('invalid', 'name');
@@ -779,13 +809,11 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         'Saved view group created',
         { group_id: id, member_count: memberIds.length },
       );
-      return ok(
-        groupEntry((await repo.groupById(tx, actor.workspaceId, id)) as repo.GroupRecord, actor)
-          .entry,
-      );
+      const entry = groupEntry((await repo.groupById(tx, actor.workspaceId, id)) as repo.GroupRecord, actor).entry;
+      return ok(await projectGroup(tx, actor, entry, personPresentation));
     });
 
-  const updateGroup = (session: SavedViewSession, cmd: CommandOf<'updateGroup'>) =>
+  const updateGroup = (session: SavedViewSession, cmd: CommandOf<'updateGroup'>, personPresentation: boolean) =>
     write(session, async (tx, _standings, actor) => {
       const gid = asUuid(cmd.id);
       const group = gid ? await repo.groupById(tx, actor.workspaceId, gid) : null;
@@ -826,7 +854,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         return fail('invalid', 'unknown person');
       const renamed = name !== group.name;
       if (removedEffective.length === 0 && addedEffective.length === 0 && !renamed)
-        return ok(view.entry);
+        return ok(await projectGroup(tx, actor, view.entry, personPresentation));
       if (renamed) await repo.renameGroup(tx, actor.workspaceId, group.id, name);
       await repo.removeFromGroup(tx, group.id, removedEffective);
       await repo.addToGroup(tx, group.id, addedEffective);
@@ -844,18 +872,14 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
           renamed,
         },
       );
-      return ok(
-        groupEntry(
-          (await repo.groupById(tx, actor.workspaceId, group.id)) as repo.GroupRecord,
-          actor,
-        ).entry,
-      );
+      const entry = groupEntry((await repo.groupById(tx, actor.workspaceId, group.id)) as repo.GroupRecord, actor).entry;
+      return ok(await projectGroup(tx, actor, entry, personPresentation));
     });
 
   // ---- people ----
 
   /** Same directory as `lookupPeople`; an exact id hit is always kept, whatever the result cap. */
-  const searchPeople = (session: SavedViewSession, rawQuery: string) =>
+  const searchPeople = (session: SavedViewSession, rawQuery: string, personPresentation: boolean) =>
     read(session, async (tx, actor) => {
       const query = rawQuery.trim().slice(0, QUERY_MAX);
       if (!query || !isPgSafeString(query)) return [];
@@ -863,7 +887,18 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       const exact = exactId ? await repo.peopleByIds(tx, actor.workspaceId, [exactId]) : [];
       const named = await repo.searchPeopleByName(tx, actor.workspaceId, query, SEARCH_MAX);
       const seen = new Set(exact.map((p) => p.id));
-      return [...exact, ...named.filter((p) => !seen.has(p.id))].map(asMember);
+      const members = [...exact, ...named.filter((p) => !seen.has(p.id))].map(asMember);
+      if (!personPresentation) return members;
+      const people = await projectInternalPeople(tx, actor.workspaceId, members.map(member => member.userId));
+      return members.map(({ userId, displayName, affiliation }) => {
+        const person = people.get(userId);
+        return {
+          userId,
+          displayName: person?.displayName ?? displayName,
+          affiliation,
+          ...(person?.disambiguation !== undefined && { disambiguation: person.disambiguation }),
+        };
+      });
     });
 
   /** Exact opaque ids (`POST /people/lookup`): a non-uuid or unknown id is simply omitted. */
@@ -982,7 +1017,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         });
 
   /** Runs one parsed command for the session's actor. The response is exactly the port's return shape. */
-  async function execute(session: SavedViewSession, cmd: SavedViewCommandIn): Promise<unknown> {
+  async function execute(session: SavedViewSession, cmd: SavedViewCommandIn, { personPresentation = false } = {}): Promise<unknown> {
     switch (cmd.op) {
       case 'list':
         return list(session, cmd.key.menuId, cmd.key.kind);
@@ -1015,13 +1050,13 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       case 'listMyMenus':
         return listMyMenus(session);
       case 'listGroups':
-        return listGroups(session);
+        return listGroups(session, personPresentation);
       case 'createGroup':
-        return createGroup(session, cmd);
+        return createGroup(session, cmd, personPresentation);
       case 'updateGroup':
-        return updateGroup(session, cmd);
+        return updateGroup(session, cmd, personPresentation);
       case 'searchPeople':
-        return searchPeople(session, cmd.query);
+        return searchPeople(session, cmd.query, personPresentation);
       case 'importLocal':
         return importLocal(session, cmd);
     }

@@ -487,7 +487,7 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
 
   const homeTodo = slots.homeTodo ?? null;
   // One identity per store, so a menu's people search does not run again on unrelated platform changes.
-  const searchPeople = useMemo((): PeopleSearch | undefined => savedViews && ((query, signal) => savedViews.searchPeople(query, signal)), [savedViews]);
+  const searchPeople = useMemo((): PeopleSearch | undefined => savedViews && ((...args) => savedViews.searchPeople(...args)), [savedViews]);
   const value = useMemo((): AppValue => ({
     pub: {
       registry, adapter, location, absoluteUrl, equipmentAxes, queryHistoryStore: queryHistory, savedViewStore: savedViews, searchPeople, shareSnapshotStore: shareSnapshots,

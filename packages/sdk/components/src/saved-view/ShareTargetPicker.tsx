@@ -1,12 +1,12 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { word, memberCountText, shareSummaryText, groupCreatedText } from './text';
 import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
 import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
 import { SegmentedRadio } from '../RadioGroup';
-import { GroupEditor } from './GroupEditor';
+import { GroupEditorWithNotations } from './GroupEditor';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
-import { personNotations, toggleMember } from './people';
+import { usePersonNotations, toggleMember, type PersonNotation } from './people';
 import { PersonNotationText, revealFocusedPersonChip } from './PersonNotationText';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
 
@@ -39,7 +39,7 @@ export function ShareTargetPicker(props: ShareTargetPickerProps) {
   return <Dialog open={props.open} onOpenChange={props.onOpenChange}>{props.open && <PickerBody {...props} />}</Dialog>;
 }
 
-type EditorState = { kind: 'create'; members: readonly GroupMember[] } | { kind: 'edit'; id: string } | null;
+type EditorState = { kind: 'create'; people: readonly PersonNotation[] } | { kind: 'edit'; id: string } | null;
 
 function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, searchPeople, onCreateGroup, onUpdateGroup, onConfirm, confirmError, saveBlock }: ShareTargetPickerProps) {
   const [busy, setBusy] = useState(false);
@@ -80,10 +80,7 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
   const custom = shown.filter(e => e.group.kind === 'custom');
   const selectedGroups = draft.groupIds.map(id => entries.find(e => e.group.id === id)?.group.name ?? id);
   const unavailableName = word('personNameUnavailable', lang);
-  const { results, selected } = useMemo(() => {
-    if (draft.mode !== 'people') return { results: [], selected: [] };
-    return personNotations(draft.people, people.results, unavailableName);
-  }, [draft.mode, draft.people, people.results, unavailableName]);
+  const { results, selected, remember } = usePersonNotations(draft.people, people.results, unavailableName);
 
   useEffect(() => {
     if (lastMadeId) rows.current.get(lastMadeId)?.scrollIntoView?.({ block: 'nearest' });
@@ -146,7 +143,7 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
           return <li key={p.userId} className="min-w-0 max-w-full scroll-my-px" onFocus={revealFocusedPersonChip}><Badge variant="secondary" className="max-w-full">
             <div className="flex min-w-0 items-center gap-1">
               <PersonNotationText notation={notation} place="chip" />
-              <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))}><X className="h-3 w-3" aria-hidden="true" /></Button>
+              <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => { remember(notation, { checked: false }); setDraft(d => ({ ...d, people: toggleMember(d.people, p) })); }}><X className="h-3 w-3" aria-hidden="true" /></Button>
             </div>
           </Badge></li>;
         })}
@@ -162,12 +159,12 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
         {results.map(notation => {
           const { member: p, text } = notation;
           return <li key={p.userId}><label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={() => setDraft(d => ({ ...d, people: toggleMember(d.people, p) }))} aria-label={text} />
+            <Checkbox checked={draft.people.some(x => x.userId === p.userId)} onCheckedChange={checked => { remember(notation, { checked: checked === true }); setDraft(d => ({ ...d, people: toggleMember(d.people, p) })); }} aria-label={text} />
             <PersonNotationText notation={notation} place="row" />
           </label></li>;
         })}
       </ul>
-      <Button type="button" variant="outline" size="sm" disabled={draft.people.length === 0} onClick={() => openEditor({ kind: 'create', members: draft.people })}>{word('savePeopleGroup', lang)}</Button>
+      <Button type="button" variant="outline" size="sm" disabled={draft.people.length === 0} onClick={() => openEditor({ kind: 'create', people: selected })}>{word('savePeopleGroup', lang)}</Button>
     </div>}
 
     {draft.mode === 'groups' && <div className="grid gap-2">
@@ -186,7 +183,7 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
             {groups.status === 'ready' && custom.length === 0 && <p className="text-xs text-text-secondary">{word('customGroupsEmpty', lang)}</p>}</section>
         </>}
       </div>
-      <Button type="button" variant="outline" size="sm" onClick={() => openEditor({ kind: 'create', members: [] })}>{word('createGroup', lang)}</Button>
+      <Button type="button" variant="outline" size="sm" onClick={() => openEditor({ kind: 'create', people: [] })}>{word('createGroup', lang)}</Button>
     </div>}
 
     {draft.mode === 'official' && <p className="text-xs text-text-secondary">{word('officialNotice', lang)}</p>}
@@ -202,12 +199,12 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
       <Button type="button" disabled={!saveBlock && (incomplete || busy)} aria-disabled={saveBlock ? true : undefined} aria-describedby={saveBlock ? saveBlockId : undefined} className={saveBlock ? 'aria-disabled:opacity-50' : undefined} onClick={() => { void confirm(); }}>{word('saveTargets', lang)}</Button>
     </DialogFooter>
 
-    <GroupEditor
+    <GroupEditorWithNotations
       lang={lang}
       open={editor !== null && (editor.kind === 'create' || editing !== undefined)}
       onOpenChange={next => { if (!next) setEditor(null); }}
       {...(editing ? { entry: editing } : {})}
-      {...(editor?.kind === 'create' ? { initialMembers: editor.members } : {})}
+      {...(editor?.kind === 'create' ? { initialMembers: editor.people.map(person => person.member), initialNotations: editor.people } : {})}
       currentUserId={currentUserId}
       searchPeople={searchPeople}
       onCreate={onCreateGroup}

@@ -32,7 +32,8 @@ function optionOutcomeSuffix(field: ResolvedFilterField, i18n: ReturnType<typeof
 function filterValue(filter: ColumnFilter, field: ResolvedFilterField, lang: Lang): string {
   const choices = field.choices;
   if (choices && filter.op === 'equals') {
-    return choices.options.find(option => option.value === filter.value)?.label
+    return choices.confirmedValueLabels?.get(filter.value)
+      ?? choices.options.find(option => option.value === filter.value)?.label
       ?? choices.appliedValueLabels?.get(filter.value)
       ?? choices.fallbackLabel
       ?? filter.value;

@@ -86,7 +86,11 @@ function decodeAuditCursor(ref: EntityAuditRequest, cursor: string): { ms: numbe
 function withoutLabels(event: AuditEvent): AuditEvent {
   const copy = { ...event, target: { ...event.target } };
   delete copy.actorLabel;
+  delete copy.actorLabelIsLogin;
+  delete copy.actorDisambiguation;
+  delete copy.actorIsTarget;
   delete copy.target.label;
+  delete copy.target.disambiguation;
   return copy;
 }
 

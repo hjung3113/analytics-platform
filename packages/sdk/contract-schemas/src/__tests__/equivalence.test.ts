@@ -116,8 +116,9 @@ describe('schemas and @ap/contracts types are the same type', () => {
     expectTypeOf<Wire<z.infer<typeof preferencesSnapshotSchema>>>().toEqualTypeOf<Wire<PreferencesSnapshot>>();
     expectTypeOf<Wire<z.infer<typeof preferencesPatchSchema>>>().toEqualTypeOf<Wire<PreferencesPatch>>();
     expectTypeOf<Wire<z.infer<typeof preferencesImportSchema>>>().toEqualTypeOf<Wire<PreferencesImport>>();
-    expectTypeOf<Wire<z.infer<typeof groupMemberSchema>>>().toEqualTypeOf<Wire<GroupMember>>();
-    expectTypeOf<Wire<z.infer<typeof peopleLookupResponseSchema>>['items']>().toEqualTypeOf<Wire<GroupMember>[]>();
+    type DirectoryMember = Omit<GroupMember, 'disambiguation' | 'personDisplayName'>;
+    expectTypeOf<Wire<z.infer<typeof groupMemberSchema>>>().toEqualTypeOf<Wire<DirectoryMember>>();
+    expectTypeOf<Wire<z.infer<typeof peopleLookupResponseSchema>>['items']>().toEqualTypeOf<Wire<DirectoryMember>[]>();
     expectTypeOf<Wire<z.infer<typeof noticeSchema>>>().toEqualTypeOf<Wire<Notice>>();
     expectTypeOf<Wire<z.infer<typeof noticeListPageSchema>>>().toEqualTypeOf<Wire<NoticeListPage>>();
     expectTypeOf<Wire<z.infer<typeof createNoticeInputSchema>>>().toEqualTypeOf<Wire<CreateNoticeInput>>();

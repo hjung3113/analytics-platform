@@ -44,22 +44,22 @@ const DIALOGS = [
   {
     search: '멤버 검색',
     chosen: '선택한 멤버',
-    render: (results: GroupMember[], selected: GroupMember[]) => {
+    render: (results: GroupMember[], selected: GroupMember[], search = async (_query: string) => results) => {
       const entry: ViewGroupEntry = {
         group: { id: 'sample', kind: 'custom', name: 'Sample Group', memberCount: selected.length, managerIds: ['me'] },
         capabilities: { canView: true, canRename: true, canEditMembers: true, canDelete: true },
         members: selected,
       };
       return render(<GroupEditor open onOpenChange={() => {}} entry={entry} currentUserId="me"
-        searchPeople={async () => results} onCreate={saveUnused} onUpdate={saveUnused} onDone={() => {}} />);
+        searchPeople={search} onCreate={saveUnused} onUpdate={saveUnused} onDone={() => {}} />);
     },
   },
   {
     search: '사람 검색',
     chosen: '선택한 사람',
-    render: (results: GroupMember[], selected: GroupMember[]) => render(<ShareTargetPicker open onOpenChange={() => {}}
+    render: (results: GroupMember[], selected: GroupMember[], search = async (_query: string) => results) => render(<ShareTargetPicker open onOpenChange={() => {}}
       value={{ mode: 'people', people: selected, groupIds: [] }} groups={{ status: 'ready', entries: [], retry: () => {} }}
-      currentUserId="me" searchPeople={async () => results} onCreateGroup={saveUnused} onUpdateGroup={saveUnused} onConfirm={saveUnused} />),
+      currentUserId="me" searchPeople={search} onCreateGroup={saveUnused} onUpdateGroup={saveUnused} onConfirm={saveUnused} />),
   },
 ];
 
@@ -120,3 +120,98 @@ it.each(DIALOGS)(`keeps choices distinct and uses one notation in $search (seed 
     unmount();
   }
 }, 30_000);
+
+it.each(DIALOGS)('distinguishes duplicate selectable people and keeps selection by ID in $search', async dialog => {
+  const first = { userId: 'person-1', displayName: '김민수', affiliation: '포토', disambiguation: 'minsu.kim' };
+  const second = { ...first, userId: 'person-2', disambiguation: 'minsu.second' };
+  dialog.render([first, second], []);
+  const search = screen.getByLabelText(dialog.search);
+  await act(async () => { fireEvent.change(search, { target: { value: '김민수' } }); });
+  const pick = screen.getByRole('checkbox', { name: '김민수 포토 · minsu.second' });
+  pick.focus();
+  fireEvent.keyDown(pick, { key: ' ' });
+  fireEvent.keyUp(pick, { key: ' ' });
+  // JSDOM does not synthesize the native spacebar click.
+  fireEvent.click(pick);
+  fireEvent.change(search, { target: { value: '' } });
+  expect(within(screen.getByRole('list', { name: dialog.chosen })).getByRole('button', {
+    name: '김민수 포토 · minsu.second 제거',
+  })).toBeInTheDocument();
+});
+
+it.each(DIALOGS)('adds a suffix only to simultaneously visible duplicate labels in $search', dialog => {
+  const first = { userId: 'person-1', displayName: '김민수', affiliation: '포토', disambiguation: 'minsu.kim' };
+  const second = { ...first, userId: 'person-2', disambiguation: 'minsu.second' };
+  for (const member of [first, second]) {
+    const { unmount } = dialog.render([], [member]);
+    expect(within(screen.getByRole('list', { name: dialog.chosen })).getByRole('button', {
+      name: '김민수 포토 제거',
+    })).toBeInTheDocument();
+    unmount();
+  }
+});
+
+it.each(DIALOGS)('shows a confirmed full address once when it extends the projected login name in $search', async dialog => {
+  const first = { userId: 'person-1', displayName: 'minsu', affiliation: '포토', disambiguation: 'minsu@first.test' };
+  const second = { ...first, userId: 'person-2', disambiguation: 'minsu@second.test' };
+  dialog.render([first, second], []);
+  await act(async () => { fireEvent.change(screen.getByLabelText(dialog.search), { target: { value: 'minsu' } }); });
+  expect(screen.getByRole('checkbox', { name: 'minsu@first.test 포토' })).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: 'minsu@second.test 포토' })).toBeInTheDocument();
+});
+
+it.each(DIALOGS)('keeps held and refreshed people distinct in $search', async dialog => {
+  const first = { userId: 'person-1', displayName: 'Kim', affiliation: '', disambiguation: 'alice' };
+  const second = { ...first, userId: 'person-2', disambiguation: 'bob' };
+  const peer = { ...second, displayName: 'Kim · alice', disambiguation: 'charlie' };
+  const refreshed = { ...first, displayName: 'Park', disambiguation: 'new' };
+  dialog.render([], [], async query => {
+    if (query === 'Kim') return [first, second];
+    return query === 'peer' ? [peer] : [refreshed];
+  });
+  const type = (value: string) => act(async () => { fireEvent.change(screen.getByLabelText(dialog.search), { target: { value } }); });
+  const chosen = () => within(screen.getByRole('list', { name: dialog.chosen }));
+  await type('Kim');
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Kim · alice' }));
+  await type('');
+  expect(chosen().getByRole('button', { name: 'Kim · alice 제거' })).toBeInTheDocument();
+  await type('peer');
+  const option = await screen.findByRole('checkbox');
+  const chip = chosen().getByRole('button');
+  expect(chip.getAttribute('aria-label')).not.toBe(`${option.getAttribute('aria-label')} 제거`);
+  await type('refresh');
+  expect(await screen.findByRole('checkbox', { name: 'Park', checked: true })).toBeInTheDocument();
+  expect(chosen().getByRole('button', { name: 'Park 제거' })).toBeInTheDocument();
+  await type('');
+  expect(chosen().getByRole('button', { name: 'Park 제거' })).toBeInTheDocument();
+});
+
+it('carries a single confirmed choice into the nested group and submits its exact ID', async () => {
+  const first = { userId: 'person-1', displayName: 'Kim', affiliation: '', disambiguation: 'alice' };
+  const second = { ...first, userId: 'person-2', disambiguation: 'bob' };
+  const submitted: string[][] = [];
+  render(<ShareTargetPicker open onOpenChange={() => {}}
+    value={{ mode: 'people', people: [], groupIds: [] }} groups={{ status: 'ready', entries: [], retry: () => {} }}
+    currentUserId="me" searchPeople={async () => [first, second]}
+    onCreateGroup={async ({ memberIds }) => { submitted.push(memberIds); return { ok: false, reason: 'unavailable' }; }}
+    onUpdateGroup={saveUnused} onConfirm={saveUnused} />);
+  fireEvent.change(screen.getByLabelText('사람 검색'), { target: { value: 'Kim' } });
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Kim · alice' }));
+  fireEvent.change(screen.getByLabelText('사람 검색'), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: '사람 목록을 그룹으로 저장' }));
+  const editor = await screen.findByRole('dialog', { name: '새 그룹 만들기' });
+  expect(within(editor).getByRole('button', { name: 'Kim · alice 제거' })).toBeInTheDocument();
+  fireEvent.change(within(editor).getByLabelText('그룹 이름'), { target: { value: 'Test group' } });
+  await act(async () => { fireEvent.click(within(editor).getByRole('button', { name: '그룹 만들기' })); });
+  expect(submitted).toEqual([[first.userId]]);
+});
+
+it('uses the projected member name and full collision values in the group editor', () => {
+  const member = { userId: 'person-1', displayName: 'old@example.test', affiliation: 'Ops',
+    personDisplayName: 'Na', disambiguation: 'Na@first.test' };
+  DIALOGS[0]!.render([], [member, { ...member, userId: 'person-2', disambiguation: 'Na@second.test' }]);
+  const selected = within(screen.getByRole('list', { name: '선택한 멤버' }));
+  expect(selected.getByRole('button', { name: 'Na@first.test Ops 제거' })).toBeInTheDocument();
+  expect(selected.getByRole('button', { name: 'Na@second.test Ops 제거' })).toBeInTheDocument();
+  expect(selected.queryByText('old@example.test')).toBeNull();
+});

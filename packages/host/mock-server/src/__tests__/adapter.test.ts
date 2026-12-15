@@ -133,6 +133,25 @@ describe('createMockAdapter auditEvents (ADR-0048: menu-owned audit seeds)', () 
     } finally { setRole(before); }
   });
 
+  it('keeps projected person values on labeled global Audit only', async () => {
+    const before = getRole();
+    try {
+      setRole('admin');
+      const event = seed({ actorLabel: 'Kim', actorLabelIsLogin: true, actorDisambiguation: 'one',
+        target: { type: 'metric', id: 'x', scopeId: null, label: 'Metric', disambiguation: 'two' } });
+      const adapter = build([event])();
+      const labeled = await adapter.auditTrail({ type: 'metric', includeLabels: true });
+      expect(labeled.data?.items).toEqual([event]);
+      const plain = await adapter.auditTrail({ type: 'metric' });
+      const entity = await adapter.entityAudit({ type: 'metric', id: 'x', scopeId: null });
+      const legacy = seed();
+      expect(plain.data?.items).toEqual([legacy]);
+      expect(entity.data?.events).toEqual([legacy]);
+      setRole('viewer');
+      expect(await adapter.auditTrail({ type: 'metric', includeLabels: true })).toMatchObject({ outcome: 'forbidden', data: null });
+    } finally { setRole(before); }
+  });
+
   it.each(['permission_request', 'finding'])('serves a seed for %s', async type => {
     const before = getRole();
     try {

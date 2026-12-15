@@ -15,6 +15,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
 import { randomUUID, uid } from '../../../test-support/ids.js';
+import { measureQueries } from '../../../test-support/measure-queries.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -82,7 +83,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     return { id, cookie, csrf: boot.json<{ csrfToken: string }>().csrfToken, name: displayName };
   }
 
-  const send = (a: Acct, url: string, payload: unknown, csrf = a.csrf) =>
+  const send = (a: Acct, url: string, payload: unknown, csrf = a.csrf, headers: Record<string, string> = {}) =>
     app.inject({
       method: 'POST',
       url,
@@ -90,13 +91,14 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
         cookie: `${SESSION_COOKIE_NAME}=${a.cookie}`,
         'x-csrf-token': csrf,
         'content-type': 'application/json',
+        ...headers,
       },
       payload: JSON.stringify(payload),
     });
 
   /** One command; asserts 200 + no-store and that the response is accepted by the shared schema for that op. */
-  async function call(a: Acct, op: Op, fields: Record<string, unknown> = {}): Promise<Any> {
-    const res = await send(a, URL, { version: 1, op, ...fields });
+  async function call(a: Acct, op: Op, fields: Record<string, unknown> = {}, headers?: Record<string, string>): Promise<Any> {
+    const res = await send(a, URL, { version: 1, op, ...fields }, a.csrf, headers);
     expect(res.statusCode, res.body).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
     const body = res.json();
@@ -1491,6 +1493,149 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     });
   });
 
+  describe('authorized person display', () => {
+    const presentation = { 'x-ap-person-presentation': '1' };
+    const projected = (a: Acct, op: Op, fields: Record<string, unknown> = {}) => call(a, op, fields, presentation);
+    let sequence = 0;
+    async function person(displayName: string, email: string, workspaceId = WORKSPACE_ID, actorType: 'internal_member' | 'system' = 'internal_member') {
+      const { id } = await insertActorRow(dbHandle, {
+        workspaceId, actorType, displayName, email, roleLevel: 'user',
+        externalId: `${PREFIX}-identity-${sequence++}`,
+      });
+      actorIds.push(id);
+      return id;
+    }
+
+    async function group(memberIds: string[]) {
+      const created = await projected(alice, 'createGroup', { name: `${PREFIX} Identity`, memberIds });
+      expect(created.ok).toBe(true);
+      return created.value;
+    }
+
+    it.each([
+      ['projects a login ID for same-workspace internal name collisions', ['iris@example.test', 'reed@example.test', 'unconfirmed-collision'], ['iris', 'reed', undefined]],
+      ['uses confirmed addresses when stale stored names project to the same login ID', ['Fern@example.test', 'Fern@other.test'], ['Fern@example.test', 'Fern@other.test']],
+    ] as const)('%s', async (_title, emails, values) => {
+      const name = emails.length === 2 ? 'stale-identity@example.test' : `${PREFIX} people with colliding names`;
+      const projectedName = emails.length === 2 ? 'Fern' : name;
+      const ids: string[] = [];
+      for (const email of emails) ids.push(await person(name, email));
+      await q('update core.actors set department = $1 where id = $2', ['Platform', ids[0]]);
+      const created = await group([...ids, bob.id]);
+      const managedByBob = await projected(bob, 'createGroup', { name: `${PREFIX} Bob's group`, memberIds: ids });
+      const bobGroups = await projected(bob, 'listGroups');
+      const listed = bobGroups.find((entry: Any) => entry.group.id === created.group.id);
+      expect(bobGroups).toContainEqual(managedByBob.value);
+      const editable = (await projected(alice, 'listGroups')).find((entry: Any) => entry.group.id === created.group.id);
+      for (const id of ids) {
+        expect(listed.members.find((row: Any) => row.userId === id)).toEqual({ userId: id, displayName: name, affiliation: id === ids[0] ? 'Platform' : '' });
+      }
+      const legacyGroups = await call(alice, 'listGroups');
+      expect(legacyGroups.find((entry: Any) => entry.group.id === created.group.id).members.find((row: Any) => row.userId === ids[0]))
+        .toEqual({ userId: ids[0], displayName: name, affiliation: 'Platform' });
+      expect((await call(alice, 'searchPeople', { query: ids[0] }))[0]).toEqual({ userId: ids[0], displayName: name, affiliation: 'Platform' });
+
+      const unchanged = { id: created.group.id, patch: {} };
+      const readerLegacy = await call(bob, 'updateGroup', unchanged);
+      const reader = await projected(bob, 'updateGroup', unchanged);
+      const editor = await projected(alice, 'updateGroup', unchanged);
+      expect(editor).toEqual({ ok: true, value: created });
+      expect(editor.value.capabilities.canEditMembers).toBe(true);
+      expect(editor.value.members.find((row: Any) => row.userId === ids[0])).toEqual({
+        userId: ids[0], displayName: name, affiliation: 'Platform', disambiguation: values[0],
+        ...(projectedName !== name && { personDisplayName: projectedName }),
+      });
+      expect((await audits(['saved_view_group_updated'])).filter(row => row.subject_id === created.group.id)).toEqual([]);
+      expect(readerLegacy).toEqual({ ok: true, value: listed });
+      expect(reader).toEqual(readerLegacy);
+
+      const updated = await projected(alice, 'updateGroup', { id: created.group.id, patch: { name: `${name} updated`.slice(0, 80) } });
+      const results = await projected(alice, 'searchPeople', { query: ids[0] });
+      const named = await projected(alice, 'searchPeople', { query: name });
+      for (const rows of [created.members, editable.members, updated.value.members, named]) {
+        expect(ids.map(id => rows.find((row: Any) => row.userId === id)?.disambiguation)).toEqual(values);
+      }
+      expect(results[0]).toMatchObject({ userId: ids[0], displayName: projectedName, disambiguation: values[0] });
+      expect(listed.capabilities.canEditMembers).toBe(false);
+      expect(await call(bob, 'updateGroup', { id: created.group.id, patch: { name: 'Denied' } })).toMatchObject({ reason: 'forbidden' });
+      expect(await call(carol, 'updateGroup', { id: created.group.id, patch: { name: 'Denied' } })).toMatchObject({ detail: 'not-found' });
+      expect((await call(carol, 'listGroups')).some((entry: Any) => entry.group.id === created.group.id)).toBe(false);
+      const lookup = await send(alice, '/api/v1/platform/people/lookup', { ids });
+      expect(lookup.json().items).toHaveLength(ids.length);
+      for (const row of lookup.json().items) expect(row).not.toHaveProperty('disambiguation');
+      expect((await send(alice, URL, { op: 'searchPeople', version: 1, query: name }, 'invalid')).statusCode).toBe(403);
+    });
+
+    it('counts only same-workspace internal collision peers and omits the value for a unique name', async () => {
+      const name = `${PREFIX} Isolated name`;
+      const id = await person(name, 'solo@example.test');
+      await person(name, 'neighbor@example.test', foreignWorkspaceId);
+      await person(name, 'automation@example.test', WORKSPACE_ID, 'system');
+      const expected = { userId: id, displayName: name, affiliation: '' };
+      expect(await projected(alice, 'searchPeople', { query: name })).toEqual([expected]);
+      expect((await group([id])).members).toEqual([expected]);
+    });
+
+    it.each([
+      ['\t\u00a0same@example.test\n', 'same@example.test', 'same'],
+      ['old@example.test', 'current@example.test', 'current'],
+      [' \t\n\u00a0', 'blank@example.test', 'blank'],
+      ['\tunknown@example.test\n', 'unconfirmed-unknown', '\tunknown@example.test\n'],
+      ['', '', ''],
+    ])('projects a confirmed login once or keeps the stored name without a confirmed address (%j, %j)', async (name, email, displayName) => {
+      const id = await person(name, email);
+      expect(await projected(alice, 'searchPeople', { query: id })).toEqual([{ userId: id, displayName, affiliation: '' }]);
+      expect((await group([id])).members).toEqual([{
+        userId: id, displayName: name, affiliation: '', ...(name !== displayName && { personDisplayName: displayName }),
+      }]);
+      expect((await q('select display_name from core.actors where id = $1', [id])).rows).toEqual([{ display_name: name }]);
+    });
+
+    it('applies the resulting group capabilities when a manager becomes a plain member during an edit', async () => {
+      const name = `${PREFIX} Manager transition`;
+      const first = await person(name, 'transition-one@example.test');
+      const second = await person(name, 'transition-two@example.test');
+      const created = await group([first, second, bob.id]);
+      const id: string = created.group.id;
+      expect(created.members.find((row: Any) => row.userId === first)).toHaveProperty('disambiguation', 'transition-one');
+      // The command API only assigns a manager at creation. Seed the second manager, then use the public edit path.
+      await q('update platform.saved_view_group_members set is_manager = true where group_id = $1 and actor_id = $2', [id, bob.id]);
+
+      const response = await projected(alice, 'updateGroup', {
+        id, patch: { removeMembers: [alice.id], addMembers: [alice.id] },
+      });
+      expect(response).toMatchObject({
+        ok: true, value: { group: { id, managerIds: [bob.id] }, capabilities: { canEditMembers: false } },
+      });
+      const reader = (await call(alice, 'listGroups')).find((entry: Any) => entry.group.id === id);
+      expect(response.value).toEqual(reader);
+      expect(response.value.members).toContainEqual({ userId: first, displayName: name, affiliation: '' });
+      const manager = (await projected(bob, 'listGroups')).find((entry: Any) => entry.group.id === id);
+      expect(manager.capabilities.canEditMembers).toBe(true);
+      expect(manager.members.find((row: Any) => row.userId === first)).toHaveProperty('disambiguation', 'transition-one');
+      expect((await audits(['saved_view_group_updated'])).filter(row => row.subject_id === id)).toHaveLength(1);
+    });
+
+    it('batches people collision resolution across each response', async () => {
+      const name = `${PREFIX} Measured colleagues`;
+      const ids: string[] = [];
+      for (let index = 0; index < 12; index++) ids.push(await person(name, `measure-${index}@example.test`));
+      await group(ids.slice(0, 1));
+      const small = await measureQueries('group list (one measured member)', () => projected(alice, 'listGroups'));
+      await group(ids);
+      const large = await measureQueries('group list (13 measured memberships)', () => projected(alice, 'listGroups'));
+      expect(large).toBe(small);
+      await measureQueries('search (12 collision peers)', () => projected(alice, 'searchPeople', { query: name }));
+
+      const shared = await group([...ids.slice(0, 1), bob.id]);
+      const unchanged = { id: shared.group.id, patch: {} };
+      const readerLegacy = await measureQueries('reader legacy no-change group', () => call(bob, 'updateGroup', unchanged));
+      const reader = await measureQueries('reader opted-in no-change group', () => projected(bob, 'updateGroup', unchanged));
+      await measureQueries('editor opted-in no-change group', () => projected(alice, 'updateGroup', unchanged));
+      expect(reader).toBe(readerLegacy);
+    });
+  });
+
   describe('people', () => {
     describe('department affiliation', () => {
       const displayName = `${PREFIX} Directory Colleague`;
@@ -1528,8 +1673,10 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
       });
 
       it('distinguishes same-named members by department in search and excludes other workspaces and system actors', async () => {
-        const found = await call(alice, 'searchPeople', { query: displayName });
-        expect(found).toEqual(expect.arrayContaining(members));
+        const found = await call(alice, 'searchPeople', { query: displayName }, { 'x-ap-person-presentation': '1' });
+        expect(found).toEqual(expect.arrayContaining(members.map(member => ({
+          ...member, disambiguation: expect.stringMatching(/-directory-\d$/),
+        }))));
         expect(found).toHaveLength(members.length);
       });
 
@@ -1548,13 +1695,22 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
           memberIds: members.map((member) => member.userId),
         });
         expect(created.ok).toBe(true);
-        const groups = await call(alice, 'listGroups');
+        const groups = await call(alice, 'listGroups', {}, { 'x-ap-person-presentation': '1' });
         const listed = defined(
           groups.find((entry: Any) => entry.group.id === created.value.group.id),
           'directory group',
         );
-        expect(listed.members).toEqual(expect.arrayContaining(members));
+        expect(listed.members).toEqual(expect.arrayContaining(members.map(member => ({
+          ...member, disambiguation: expect.stringMatching(/-directory-\d$/),
+        }))));
         expect(listed.members).toHaveLength(members.length);
+        expect((await call(alice, 'updateGroup', { id: created.value.group.id, patch: { addMembers: [bob.id] } })).ok).toBe(true);
+        const readOnly = (await call(bob, 'listGroups', {}, { 'x-ap-person-presentation': '1' }))
+          .find((entry: Any) => entry.group.id === created.value.group.id);
+        expect(readOnly.capabilities.canEditMembers).toBe(false);
+        for (const member of members) {
+          expect(readOnly.members.find((row: Any) => row.userId === member.userId)).toEqual(member);
+        }
       });
     });
 
