@@ -7,6 +7,8 @@ import { withPlatform } from '../../platform';
 import * as stories from '../ShellLayoutStates.stories';
 
 const { AllStates } = composeStories(stories, { decorators: [withPlatform] });
+const managerCanvasWidth = 1140;
+const shellSidebarPreferenceKey = 'platform:sidebar-collapsed:v1:storybook-shell-layout:';
 
 beforeEach(() => {
   localStorage.clear();
@@ -88,6 +90,35 @@ it('FIX1 C1 resets the collapsed sidebar on reentry', async () => {
   expect(reopened.getByRole('navigation', { name: '주 메뉴' })).toBeVisible();
 });
 
+it('FIX2 opens the sidebar on a clean launch at the 1140px Manager Canvas width', async () => {
+  vi.stubGlobal('innerWidth', managerCanvasWidth);
+  const sample = launch('app-shell-sidebar');
+  const rail = await sample.findByRole('button', { name: '분석' });
+  expect(rail).toHaveAttribute('aria-expanded', 'true');
+  expect(rail).toHaveAttribute('aria-controls', 'platform-sidebar');
+  expect(sample.getByRole('navigation', { name: '주 메뉴' })).toBeVisible();
+  expect(sample.getByRole('button', { name: '사이드바 접기' })).toBeVisible();
+});
+
+it('FIX2 reopens the sidebar after collapsing and switching cards at 1140px', async () => {
+  vi.stubGlobal('innerWidth', managerCanvasWidth);
+  const initial = launch('app-shell-sidebar');
+  const rail = await initial.findByRole('button', { name: '분석', expanded: true });
+  fireEvent.click(initial.getByRole('button', { name: '사이드바 접기' }));
+  expect(rail).toHaveAttribute('aria-expanded', 'false');
+  expect(initial.queryByRole('navigation', { name: '주 메뉴' })).not.toBeInTheDocument();
+  expect(localStorage.getItem(shellSidebarPreferenceKey)).toBe('true');
+
+  openSample('page-list-workbench-shells');
+  const reopened = openSample('app-shell-sidebar');
+  const reopenedRail = await reopened.findByRole('button', { name: '분석' });
+  expect(reopenedRail, 'The rail should be expanded on reentry').toHaveAttribute('aria-expanded', 'true');
+  expect(reopenedRail).toHaveAttribute('aria-controls', 'platform-sidebar');
+  expect(reopened.getByRole('navigation', { name: '주 메뉴' })).toBeVisible();
+  expect(reopened.getByRole('button', { name: '사이드바 접기' })).toBeVisible();
+  expect(localStorage.getItem(shellSidebarPreferenceKey)).toBe('false');
+});
+
 const analysisDialog = (density: 'regular' | 'compact') =>
   within(screen.getByRole('dialog', { name: `AnalysisLayout · ${density}` }));
 
@@ -145,25 +176,24 @@ it('FIX1 C2 keeps the width selection visible when focus moves away', () => {
 });
 
 it('FIX1 C1 pre-clears the authorized legacy sidebar key before AppShell reads preferences', async () => {
-  const scopedKey = 'platform:sidebar-collapsed:v1:storybook-shell-layout:';
   const legacyKey = 'platform:sidebar-collapsed';
   const paletteKey = 'platform:sidebar-collapsed:v1:storybook-palette:';
   const ordinaryKey = 'platform:sidebar-collapsed:v1:sb:';
   localStorage.setItem(legacyKey, '1');
-  localStorage.setItem(scopedKey, 'true');
+  localStorage.setItem(shellSidebarPreferenceKey, 'true');
   localStorage.setItem(paletteKey, 'true');
   localStorage.setItem(ordinaryKey, 'true');
 
   const getItem = Storage.prototype.getItem;
   const legacyAtScopedRead: (string | null)[] = [];
   const reads = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
-    if (key === scopedKey) legacyAtScopedRead.push(getItem.call(this, legacyKey));
+    if (key === shellSidebarPreferenceKey) legacyAtScopedRead.push(getItem.call(this, legacyKey));
     return getItem.call(this, key);
   });
   try {
     const sample = launch('app-shell-sidebar');
     const rail = await sample.findByRole('button', { name: '분석' });
-    expect(reads).toHaveBeenCalledWith(scopedKey);
+    expect(reads).toHaveBeenCalledWith(shellSidebarPreferenceKey);
     expect(legacyAtScopedRead[0]).toBeNull();
     expect(rail).toHaveAttribute('aria-expanded', 'true');
     expect(localStorage.getItem(legacyKey)).toBeNull();

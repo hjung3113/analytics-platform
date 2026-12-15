@@ -104,7 +104,7 @@ export function AppShellHostPreview({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     // On the Storybook origin, clear the legacy source before AppShell can migrate it.
     writeLocalStorage('platform:sidebar-collapsed', null);
-    writeLocalStorage(`platform:sidebar-collapsed:v1:${shellLayoutAccount}:`, null);
+    writeLocalStorage(`platform:sidebar-collapsed:v1:${shellLayoutAccount}:`, 'false');
     setReady(true);
   }, []);
   return ready ? <PreviewHost accountId={shellLayoutAccount}><AppShell>{children}</AppShell></PreviewHost> : null;
