@@ -33,7 +33,7 @@ const base = (itemId: string) => ({
   itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
   reason: '두 이벤트의 순서가 명세와 다릅니다.', validationIssueId: null, issueLink: 'none',
 } as const);
-const decision = { decisionId: '14470000-0000-4000-8000-000000342651', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '검토자 A' }, recordedAt: '2026-12-01T00:20:00Z' } as const;
+const decision = { decisionId: '14470000-0000-4000-8000-000000342651', choice: 'confirm', classification: 'defect', version: 1, actor: { id: ACTOR_1, displayName: '검토자 A' }, recordedAt: '2026-12-01T00:20:00Z' } as const;
 const defect = (itemId: string, overrides: Partial<VfDefectRow> = {}): VfDefectRow => ({ ...base(itemId), applyState: 'applied', confirmation: decision, ...overrides });
 const reconfirm = (itemId: string): VfReconfirmRow => ({ ...base(itemId), applyState: 'changed', previousDecision: decision, roundClosed: false });
 function page(defects: readonly VfDefectRow[], reconfirmRows: readonly VfReconfirmRow[] = []) {

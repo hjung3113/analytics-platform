@@ -61,6 +61,7 @@ const CONFIRMED_ROWS: readonly Omit<VfDefectRow, 'softwareLabel'>[] = [
     confirmation: {
       decisionId: '14470000-0000-4000-8000-000000342651',
       choice: 'confirm',
+      classification: 'defect',
       version: 1,
       actor: { id: ACTOR_A_ID, displayName: '검토자 A' },
       recordedAt: '2026-12-01T00:20:00Z',
@@ -86,6 +87,7 @@ const CONFIRMED_ROWS: readonly Omit<VfDefectRow, 'softwareLabel'>[] = [
     confirmation: {
       decisionId: '14470000-0000-4000-8000-000000342707',
       choice: 'confirm',
+      classification: 'defect',
       version: 1,
       actor: { id: ACTOR_B_ID, displayName: '검토자 B' },
       recordedAt: '2026-11-21T09:32:00Z',
@@ -111,6 +113,7 @@ const CONFIRMED_ROWS: readonly Omit<VfDefectRow, 'softwareLabel'>[] = [
     confirmation: {
       decisionId: '14470000-0000-4000-8000-000000342712',
       choice: 'confirm',
+      classification: 'defect',
       version: 2,
       actor: { id: ACTOR_A_ID, displayName: '검토자 A' },
       recordedAt: '2026-10-15T04:10:00Z',
@@ -139,6 +142,7 @@ const RECONFIRM_ROWS: readonly Omit<VfReconfirmRow, 'softwareLabel'>[] = [
     previousDecision: {
       decisionId: '14470000-0000-4000-8000-000000342654',
       choice: 'confirm',
+      classification: 'defect',
       version: 1,
       actor: { id: ACTOR_A_ID, displayName: '검토자 A' },
       recordedAt: '2026-12-01T00:20:00Z',
@@ -165,6 +169,7 @@ const RECONFIRM_ROWS: readonly Omit<VfReconfirmRow, 'softwareLabel'>[] = [
     previousDecision: {
       decisionId: '14470000-0000-4000-8000-000000342709',
       choice: 'confirm',
+      classification: 'defect',
       version: 1,
       actor: { id: ACTOR_B_ID, displayName: '검토자 B' },
       recordedAt: '2026-11-28T06:00:00Z',

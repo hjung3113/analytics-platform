@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
-import type { DrizzleTx } from '../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { viewerOf, type Viewer } from '../log-knowledge/index.js';
-import type { EndpointResult, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { vfRowId } from './domain/vf-human-input.js';
@@ -15,7 +15,7 @@ import {
   readWorkspaceVfQueue,
   type WorkspaceVfDecisionRow, type WorkspaceVfItemClassification, type WorkspaceVfTip,
 } from './repositories/vf-review-read.js';
-import { vfItemIssueLinkStates, type VfItemIssueLinkRead } from './repositories/vf-item-issue-links.js';
+import { vfItemIssueLinkStates } from './repositories/vf-item-issue-links.js';
 import { VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
 import { createSealedCursor } from '../../lib/cursor/sealed-cursor.js';
 import { VF_CURSOR_MAX_LENGTH, vfReviewCursorExpiry, vfReviewCursorSchema } from './vf-review-cursor.js';
@@ -88,17 +88,17 @@ function decisionSummary(decision: WorkspaceVfDecisionRow, displayName: string |
   };
 }
 
-function queueEndpoint<Shape extends z.ZodRawShape>(
-  deps: LogLifecycleDeps, id: string, menuId: string, schema: z.ZodObject<Shape, 'strict'>,
-  read: (tx: DrizzleTx, viewer: Viewer, params: z.output<typeof schema>) => Promise<EndpointResult>,
+function queueEndpoint<const Id extends string, const MenuId extends string, Shape extends z.ZodRawShape, Result extends EndpointResult>(
+  deps: LogLifecycleDeps, id: Id, menuId: MenuId, schema: z.ZodObject<Shape, 'strict'>,
+  read: (tx: DrizzleTx, viewer: Viewer, params: z.output<typeof schema>) => Promise<Result>,
   { humanOnly = false }: { humanOnly?: boolean } = {},
-): MenuEndpointDeclaration {
+) {
   return {
     spec: {
       id, menuId, paramKeys: Object.keys(schema.shape), permission: 'platform:view',
       requiresScope: false, context: {}, mergeTimeDomain: false,
     },
-    async authorize(actor, tx) {
+    async authorize(actor, tx?: Tx) {
       if (humanOnly && currentAuthContext().kind === 'token') return false;
       const options = tx ? { tx } : {};
       if (!await holdsPlatformPermission(deps.checkService, actor, 'platform:view', options)) return false;
@@ -114,7 +114,7 @@ function queueEndpoint<Shape extends z.ZodRawShape>(
       return deps.db.transaction(tx => read(tx, viewerOf(actor), parsed.data),
         { isolationLevel: 'repeatable read', accessMode: 'read only' });
     },
-  };
+  } satisfies MenuEndpointDeclaration<Result['data'] | null>;
 }
 
 function vfDefectsEndpoint(deps: LogLifecycleDeps) {
@@ -156,9 +156,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
     const frozen = new Map(lastApplies.map(apply =>
       [apply.requestId, new Map(apply.frozenDecisions?.map(decision => [decision.itemId, decision]))]));
 
-    type DefectRow = ReturnType<typeof rowFields> & { reason: string; applyState: ReturnType<typeof deriveVfReviewItem>['applyState'] } & VfItemIssueLinkRead;
-    type Summary = ReturnType<typeof decisionSummary>;
-    const confirmed: TimedRow<DefectRow & { confirmation: Summary }>[] = [];
+    const confirmed = [];
     for (const { item, decision, displayName } of snapshot.confirmed) {
       const tip = tips.get(item.requestId);
       if (!tip) throw new VfQueueInvariantError('confirmed', item.requestId, item.itemId, 'missing visible tip');
@@ -174,7 +172,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
         },
       });
     }
-    const stale: TimedRow<DefectRow & { previousDecision: Summary; roundClosed: boolean }>[] = [];
+    const stale = [];
     for (const { item, decision, displayName } of snapshot.reconfirm) {
       const tip = tips.get(item.requestId);
       if (!tip) throw new VfQueueInvariantError('reconfirm', item.requestId, item.itemId, 'missing visible tip');
@@ -245,6 +243,11 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
       if (waitingReason === null) {
         throw new VfQueueInvariantError('pending', item.requestId, item.itemId, 'SQL pending row failed TS waitingReason check');
       }
+      // Page keys and counts share the pending set in this read snapshot.
+      const roundPendingCount = roundCounts.get(tip.roundId);
+      if (roundPendingCount === undefined) {
+        throw new VfQueueInvariantError('pending', item.requestId, item.itemId, 'missing count for visible Round');
+      }
       rows.push({
         time: waitingSince.getTime(),
         row: {
@@ -252,7 +255,7 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
           checkIds,
           waitingSince: waitingSince.toISOString(),
           waitingReason,
-          roundPendingCount: roundCounts.get(tip.roundId),
+          roundPendingCount,
           ...linkOf(item),
         },
       });
@@ -262,5 +265,5 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
 }
 
 export function vfWorkspaceQueueEndpoints(deps: LogLifecycleDeps) {
-  return [vfDefectsEndpoint(deps), vfMyQueueEndpoint(deps)];
+  return [markTypedHandler(vfDefectsEndpoint(deps)), markTypedHandler(vfMyQueueEndpoint(deps))];
 }

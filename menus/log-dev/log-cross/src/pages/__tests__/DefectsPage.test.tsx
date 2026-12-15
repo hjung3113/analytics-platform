@@ -57,6 +57,7 @@ function makeDefect(overrides: Partial<VfDefectRow> = {}): VfDefectRow {
     confirmation: {
       decisionId: '14470000-0000-4000-8000-000000342651',
       choice: 'confirm',
+      classification: 'defect',
       version: 1,
       actor: { id: ACTOR_1, displayName: '검토자 A' },
       recordedAt: '2026-12-01T00:20:00Z',
@@ -87,6 +88,7 @@ function makeReconfirm(overrides: Partial<VfReconfirmRow> = {}): VfReconfirmRow 
     previousDecision: {
       decisionId: '14470000-0000-4000-8000-000000342654',
       choice: 'confirm',
+      classification: 'defect',
       version: 1,
       actor: { id: ACTOR_1, displayName: '검토자 A' },
       recordedAt: '2026-12-01T00:20:00Z',
@@ -288,7 +290,7 @@ describe('DefectsPage', () => {
             itemId: 'VF-007',
             applyState: 'changed',
             reason: '동일한 이벤트가 두 번 기록됐습니다.',
-            confirmation: { decisionId: 'd2', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '' }, recordedAt: '2026-11-21T09:32:00Z' },
+            confirmation: { decisionId: 'd2', choice: 'confirm', classification: 'defect', version: 1, actor: { id: ACTOR_1, displayName: '' }, recordedAt: '2026-11-21T09:32:00Z' },
           }),
         ],
         total: 2,
@@ -339,7 +341,7 @@ describe('DefectsPage', () => {
       applyState: 'applied',
       reason: '두 이벤트의 순서가 명세와 다릅니다.',
       validationIssueId: null,
-      confirmation: { decisionId: 'd1', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '검토자 A' }, recordedAt: '2026-12-01T00:20:00Z' },
+      confirmation: { decisionId: 'd1', choice: 'confirm', classification: 'defect', version: 1, actor: { id: ACTOR_1, displayName: '검토자 A' }, recordedAt: '2026-12-01T00:20:00Z' },
     });
     const row2 = makeDefect({
       requestId: '14470000-0000-4000-8000-000000000302',
@@ -352,7 +354,7 @@ describe('DefectsPage', () => {
       reason: '동일한 이벤트가 두 번 기록됐습니다.',
       issueLink: 'visible',
       validationIssueId: '14470000-0000-4000-8000-000000000501',
-      confirmation: { decisionId: 'd2', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '' }, recordedAt: '2026-11-21T09:32:00Z' },
+      confirmation: { decisionId: 'd2', choice: 'confirm', classification: 'defect', version: 1, actor: { id: ACTOR_1, displayName: '' }, recordedAt: '2026-11-21T09:32:00Z' },
     });
     const row3 = makeDefect({
       requestId: '14470000-0000-4000-8000-000000000303',
@@ -757,7 +759,7 @@ describe('DefectsPage', () => {
   it('hides every protected surface when a same-page invalidation pauses offline and shows the denied state on reconnect', async () => {
     let revoked = false;
     const host = mount(() => (revoked ? forbidden : ok(makeResponse({
-      rows: [makeDefect({ reason: '오프라인 보호 사유', confirmation: { decisionId: 'd1', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '보호 확인자' }, recordedAt: '2026-12-01T00:20:00Z' } })],
+      rows: [makeDefect({ reason: '오프라인 보호 사유', confirmation: { decisionId: 'd1', choice: 'confirm', classification: 'defect', version: 1, actor: { id: ACTOR_1, displayName: '보호 확인자' }, recordedAt: '2026-12-01T00:20:00Z' } })],
       total: 7,
       reconfirm: { rows: [makeReconfirm({ itemId: 'VF-004', reason: '재확인 보호 사유' })], total: 3, nextCursor: null, closedTotal: 1 },
     }))));
