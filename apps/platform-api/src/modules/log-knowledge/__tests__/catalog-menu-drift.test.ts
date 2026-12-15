@@ -115,47 +115,42 @@ type ImportActionReply<Name extends string> = Awaited<ReturnType<
 it('registered item reads preserve the list, current and historical detail wire fields', () => {
   type List = Success<'items'>;
   type Detail = NonNullable<Success<'itemDetail'>>;
+  type MenuList = MenuData<typeof itemsEndpoint>;
   type MenuDetail = NonNullable<MenuData<typeof itemDetailEndpoint>>;
+  type MenuOwner = MenuList['rows'][number]['owner'];
+  // Both producers carry the model identity. Only the software owner carries the SW fields.
+  type Owner = Pick<MenuOwner, 'modelId' | 'modelName'> & (
+    | { kind: 'model' }
+    | ({ kind: 'software' } & Required<Pick<MenuOwner, 'softwareId' | 'versionLabel'>>)
+  );
+  type WithOwner<Row> = Omit<Row, 'owner'> & { owner: Owner };
+  type ExpectedList = Omit<MenuList, 'rows'> & { rows: WithOwner<MenuList['rows'][number]>[] };
   expectTypeOf<List>().not.toBeAny();
   expectTypeOf<List>().not.toBeNever();
-  expectTypeOf<WireDrift<MenuData<typeof itemsEndpoint>, List>>().toBeNever();
-  expectTypeOf<WireDrift<List, MenuData<typeof itemsEndpoint>>>().toBeNever();
+  expectTypeOf<WireDrift<ExpectedList, List>>().toBeNever();
+  expectTypeOf<WireDrift<List, ExpectedList>>().toBeNever();
   expectTypeOf<Success<'itemDetail'>>().toEqualTypeOf<Detail | null>();
   expectTypeOf<Detail>().not.toBeAny();
   expectTypeOf<Detail>().not.toBeNever();
   expectTypeOf<keyof Detail>().toEqualTypeOf<keyof MenuDetail>();
-  type CoreFields = 'item' | 'revision' | 'revisions' | 'files';
-  expectTypeOf<WireDrift<Pick<MenuDetail, CoreFields>, Pick<Detail, CoreFields>>>().toBeNever();
-  expectTypeOf<WireDrift<Pick<Detail, CoreFields>, Pick<MenuDetail, CoreFields>>>().toBeNever();
+  // The deferred or grandfathered columns still project text.
+  type TextFields<Row, Fields extends keyof Row> = { [K in keyof Row]: K extends Fields ? string : Row[K] };
+  type Collections = {
+    assessments: TextFields<MenuDetail['assessments'][number], 'priorState' | 'newState'>[];
+    links: TextFields<WithOwner<MenuDetail['links'][number]>, 'kind'>[];
+    subjects: TextFields<MenuDetail['subjects'][number], 'targetKind' | 'subjectRelation'>[];
+    relations: TextFields<MenuDetail['relations'][number], 'kind' | 'predicate'>[];
+  };
+  type ExpectedDetail = Omit<MenuDetail, 'item' | 'archivedAttachmentIds' | keyof Collections> & Collections & {
+    item: WithOwner<MenuDetail['item']>;
+    archivedAttachmentIds: string[];
+  };
+  expectTypeOf<WireDrift<ExpectedDetail, Detail>>().toBeNever();
+  expectTypeOf<WireDrift<Detail, ExpectedDetail>>().toBeNever();
   // The attachment metadata is optional on evidence, and older servers could omit the archive list.
   expectTypeOf<Detail['revision']['evidence'][number]['fileName']>().toEqualTypeOf<string | null | undefined>();
   expectTypeOf<Detail['revision']['evidence'][number]['deleted']>().toEqualTypeOf<boolean | undefined>();
   expectTypeOf<Detail['archivedAttachmentIds']>().toEqualTypeOf<string[]>();
-  // Assessment states still come from separately grandfathered columns.
-  type Event = Detail['assessments'][number];
-  type MenuEvent = MenuDetail['assessments'][number];
-  type StateFields = 'priorState' | 'newState';
-  expectTypeOf<WireDrift<Omit<Event, StateFields>, Omit<MenuEvent, StateFields>>>().toBeNever();
-  expectTypeOf<WireDrift<Omit<MenuEvent, StateFields>, Omit<Event, StateFields>>>().toBeNever();
-  expectTypeOf<Event['priorState']>().toEqualTypeOf<string>();
-  expectTypeOf<Event['newState']>().toEqualTypeOf<string>();
-
-  // These projections still read the checked but separately grandfathered columns as text.
-  type ProjectedFields = {
-    links: 'kind';
-    subjects: 'targetKind' | 'subjectRelation';
-    relations: 'kind' | 'predicate';
-  };
-  type Comparable<T extends Pick<MenuDetail, keyof ProjectedFields> | Pick<Detail, keyof ProjectedFields>> = {
-    [K in keyof ProjectedFields]: Omit<T[K][number], ProjectedFields[K]>[];
-  };
-  expectTypeOf<WireDrift<Comparable<MenuDetail>, Comparable<Detail>>>().toBeNever();
-  expectTypeOf<WireDrift<Comparable<Detail>, Comparable<MenuDetail>>>().toBeNever();
-  expectTypeOf<Detail['links'][number]['kind']>().toEqualTypeOf<string>();
-  expectTypeOf<Detail['subjects'][number]['targetKind']>().toEqualTypeOf<string>();
-  expectTypeOf<Detail['subjects'][number]['subjectRelation']>().toEqualTypeOf<string>();
-  expectTypeOf<Detail['relations'][number]['kind']>().toEqualTypeOf<string>();
-  expectTypeOf<Detail['relations'][number]['predicate']>().toEqualTypeOf<string>();
 });
 
 it('the registered import detail returns the full page and required null data on refusal', () => {

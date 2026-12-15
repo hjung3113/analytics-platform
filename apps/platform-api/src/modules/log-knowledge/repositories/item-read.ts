@@ -72,7 +72,7 @@ function itemSelect(tx: Tx) {
 type Joined = Awaited<ReturnType<typeof itemSelect>>[number];
 
 function toRow(row: Joined) {
-  const owner: ItemOwner =
+  const owner = (
     row.item.ownerSoftwareId === null
       ? { kind: 'model', modelId: row.modelId, modelName: row.modelName }
       : {
@@ -81,7 +81,8 @@ function toRow(row: Joined) {
           modelName: row.modelName,
           softwareId: row.softwareId as string,
           versionLabel: row.versionLabel as string,
-        };
+        }
+  ) satisfies ItemOwner;
   return {
     id: row.item.id,
     itemNo: row.item.itemNo,

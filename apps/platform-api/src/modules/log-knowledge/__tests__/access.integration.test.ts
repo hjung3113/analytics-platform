@@ -354,10 +354,10 @@ describe.skipIf(!runIntegration)('log knowledge object access (#1504 S-a)', () =
       const params = { q: TAG, pageSize: 1, sorting: [{ id: 'title', desc: false }] };
       const first = await read('logKnowledge.items', params);
       const second = await read('logKnowledge.items', { ...params, page: 1 });
-      expect(first.data.total).toBe(4);
-      expect(second.data.total).toBe(4);
       expect(titles(first)).toEqual([T('denied item')]);
       expect(titles(second)).toEqual([T('open item')]);
+      expect(first.data.total).toBe(4);
+      expect(second.data.total).toBe(4);
       const restricted = await read('logKnowledge.itemDetail', { itemId: ids.iRestricted });
       expect(restricted.data.item).toMatchObject({ title: T('restricted item'), version: '1' });
       expect((await read('logKnowledge.itemDetail', { itemId: ids.iClosed })).data).toBeNull();
