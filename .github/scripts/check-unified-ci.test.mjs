@@ -7,14 +7,16 @@ import { dirname, matchesGlob } from 'node:path';
 import { parse } from 'yaml';
 import { test } from 'node:test';
 import { matrixParallel, maxPrE2eShards } from './select-e2e.mjs';
+import { workspaceEvidence } from './pr-guard.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
 const aggregate = workflow.split('  platform-workspace:\n')[1].split('\n  # #666:')[0];
 const verdict = aggregate.split('        run: |\n')[1].split('\n      - ')[0].trim().replace(/^          /gm, '');
+const workspaceStepName = 'Workspace gates for ${{ github.sha }}';
 
 test('required workspace verdict fails every failed, cancelled or accidental skipped feature gate', () => {
-  assert.match(aggregate, /needs: \[changes, platform-static, platform-typecheck, platform-test, feature-integration, pr-guard\]/);
+  assert.match(aggregate, /needs: \[changes, platform-static, platform-typecheck, platform-test, feature-integration\]/);
   let cases = 0;
   for (const CODE of ['true', '', 'false']) {
     for (const STATIC of ['success', 'failure', 'cancelled', 'skipped', '']) {
@@ -53,7 +55,7 @@ test('a failed changes job discards populated skip and matrix outputs at every c
     assert.equal(prJobActive(jobs.get(id).condition, partial), false, id);
     assert.equal(prJobActive(jobs.get(id).condition, {}), true, id);
   }
-  const workspace = parsed.jobs['platform-workspace'].steps.find(step => step.name === 'All workspace gates succeeded');
+  const workspace = parsed.jobs['platform-workspace'].steps.find(step => step.name === workspaceStepName);
   const e2e = parsed.jobs['platform-contracts-e2e'].steps.find(step => step.name === 'Shard verdict');
   for (const step of [workspace, e2e]) {
     for (const expression of Object.values(step.env).filter(value => value.includes('needs.changes.outputs.'))) {
@@ -98,19 +100,47 @@ test('only a PR with code=false or server=false may skip integration; server PRs
   }
 });
 
-// The PR guard is required through the workspace verdict on every event; a skipped or failed guard fails it.
-test('required workspace verdict fails unless the PR guard succeeded', () => {
-  const guardJob = workflow.split('  pr-guard:\n')[1].split('\n  # The required check')[0];
-  assert.match(guardJob, /if: \$\{\{ github\.event_name == 'pull_request' \}\}/);
-  assert.match(guardJob, /pull-requests: read\n\s+actions: read/);
-  assert.match(guardJob, /run: node \.github\/scripts\/pr-guard\.mjs/);
-  assert.match(workflow, /node \.github\/scripts\/pr-guard\.mjs --self-test/);
-  for (const GUARD of ['success', 'failure', 'cancelled', 'skipped', '']) {
-    const run = spawnSync('bash', ['-e', '-c', verdict], {
-      cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: 'push', CODE: 'true', STATIC: 'success', TYPECHECK: 'success', TEST: 'success', INTEGRATION: 'success', GUARD },
-    });
-    assert.equal(run.status === 0, GUARD === 'success', `guard=${GUARD}`);
+test('body edits rerun policy under the required workspace name without running or masking heavy CI', () => {
+  const parsed = parse(workflow);
+  assert.ok(parsed.on.pull_request.types.includes('edited'));
+  const { jobs } = parsed;
+  for (const [id, job] of Object.entries(jobs)) {
+    const expected = id === 'platform-workspace';
+    assert.equal(prJobActive(job.if, {}, 'edited'), expected, id);
   }
+  assert.match(jobs['platform-contracts-e2e'].name, /Platform contracts \(E2E\).*policy only/);
+  assert.equal(jobs['platform-workspace'].name, 'Platform workspace (pnpm monorepo)');
+  assert.match(parsed.concurrency.group, /policy-/);
+  const workspace = jobs['platform-workspace'].steps;
+  assert.equal(prJobActive(workspace.find(step => step.name === workspaceStepName).if, {}, 'edited'), false);
+  assert.equal(prJobActive(workspace.find(step => step.name === workspaceStepName).if, {}, 'edited', true), true, 'changing the base is not a metadata-only edit');
+  const reuse = workspace.find(step => step.run?.includes('--reuse-workspace'));
+  assert.ok(reuse);
+  assert.equal(prJobActive(reuse.if, {}, 'edited'), true);
+  assert.equal(prJobActive(reuse.if, {}, 'synchronize'), false);
+});
+
+test('policy-only CI can reuse successful workspace gates only for the same merge candidate', async () => {
+  const job = (sha, conclusion) => ({ name: 'Platform workspace (pnpm monorepo)', steps: [{ name: `Workspace gates for ${sha}`, conclusion }] });
+  const proof = async (...jobs) => workspaceEvidence({ runId: '99', mergeSha: 'candidate',
+    runs: jobs.map((_, id) => ({ id: id + 1, status: 'completed' })), jobsFor: (run) => [jobs[run.id - 1]].flat() });
+  assert.equal(await proof(job('other', 'success'), job('candidate', 'skipped'), job('candidate', 'success')), 3);
+  assert.equal(await proof(job('candidate', 'failure'), job('candidate', 'success')), null, 'do not mask a failed full run');
+  assert.equal(await proof(job('candidate', null), job('candidate', 'success')), null, 'do not mask pending gates');
+  assert.equal(await proof(job('other', 'success'), job('candidate', 'skipped')), null, 'no reuse after the base changes without full CI');
+  assert.equal(await proof([job('candidate', 'skipped'), { name: 'Platform static', conclusion: 'cancelled' }], job('candidate', 'success')), null,
+    'a skipped verdict from a cancelled full run is not a policy-only run');
+});
+
+test('on every PR event the required workspace job runs the guard as a blocking step', () => {
+  const workspace = parse(workflow).jobs['platform-workspace'];
+  const guard = workspace.steps.find((step) => step.run === 'node .github/scripts/pr-guard.mjs');
+  assert.ok(guard);
+  assert.deepEqual(workspace.permissions, { contents: 'read', 'pull-requests': 'read', actions: 'read' });
+  assert.equal(guard['continue-on-error'], undefined);
+  for (const action of ['opened', 'synchronize', 'reopened', 'edited']) assert.equal(prJobActive(guard.if, {}, action), true);
+  for (const event of ['push', 'workflow_dispatch']) assert.equal(requiredAggregateRuns(guard.if, { event, needResults: [] }), false);
+  assert.match(workflow, /node \.github\/scripts\/pr-guard\.mjs --self-test/);
 });
 
 test('mock-dist readers precede real production build; folded feature coverage stays required', () => {
@@ -227,12 +257,16 @@ function workflowJobs(yaml) {
   }));
 }
 
-function prJobActive(condition, outputs) {
+function prJobActive(condition, outputs, action = 'synchronize', baseChanged = false) {
   if (condition === undefined) return true;
   assert.match(condition, /^\$\{\{ .+ \}\}$/);
   const evalTerm = (term) => {
     if (term === '!cancelled()' || term === 'failure()') return true;
     if (/^needs\.[\w-]+\.result == 'success'$/.test(term)) return true;
+    if (term === "github.event.action != 'edited'") return action !== 'edited';
+    if (term === "github.event.action == 'edited'") return action === 'edited';
+    if (term === 'github.event.changes.base != null') return baseChanged;
+    if (term === 'github.event.changes.base == null') return !baseChanged;
     const match = /^(github\.event_name|changes\.(\w+)) (==|!=) '([^']+)'$/.exec(term);
     assert.ok(match, `unsupported job condition term: ${term}`);
     const value = match[2] ? resultGuard(match[2], '', outputs) : 'pull_request';
@@ -242,8 +276,8 @@ function prJobActive(condition, outputs) {
     assert.equal(fallback, '', `unsupported comparison fallback: ${expression}`);
     return `changes.${key}`;
   }).split(' && ').map((term) => {
-    if (term.startsWith('(') && term.endsWith(')')) return term.slice(1, -1).split(' || ').map(evalTerm).some(Boolean);
-    return evalTerm(term);
+    const group = term.startsWith('(') && term.endsWith(')') ? term.slice(1, -1) : term;
+    return group.split(' || ').map(evalTerm).some(Boolean);
   }).every(Boolean);
 }
 
@@ -352,6 +386,7 @@ function requiredAggregateRuns(condition, { event, cancelled = false, needResult
   const expr = condition.slice(4, -3).trim();
   const hasStatusFn = /\b(?:always|cancelled|success|failure)\(\)/.test(expr);
   const terms = expr
+    .replace(/\(?github\.event\.action != 'edited' \|\| github\.event\.changes\.base != null\)?/g, '!cancelled()')
     .replace(comparableOutput, (expression, key, fallback) => {
       assert.equal(fallback, '', `unsupported comparison fallback: ${expression}`);
       return `changes.${key}`;
@@ -442,8 +477,8 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
 test('both required aggregate jobs run on live events when a prerequisite failed or was skipped', () => {
   const parsed = parse(workflow);
   const required = [
-    { id: 'platform-workspace', name: 'Platform workspace (pnpm monorepo)', verdictSteps: ['All workspace gates succeeded'] },
-    { id: 'platform-contracts-e2e', name: 'Platform contracts (E2E)', verdictSteps: ['SDK upgrade verdict', 'Shard verdict'] },
+    { id: 'platform-workspace', name: 'Platform workspace (pnpm monorepo)', verdictSteps: [workspaceStepName] },
+    { id: 'platform-contracts-e2e', name: "${{ (github.event.action != 'edited' || github.event.changes.base != null) && 'Platform contracts (E2E)' || 'E2E not run (policy only)' }}", verdictSteps: ['SDK upgrade verdict', 'Shard verdict'] },
   ];
   const needMatrices = [
     ['success', 'success'],
@@ -642,7 +677,7 @@ test('typecheck runs in its own job, not in Platform static', () => {
   const typecheckJob = workflow.split('  platform-typecheck:\n')[1].split('\n  platform-test:\n')[0];
   assert.doesNotMatch(staticJob, /pnpm typecheck/);
   assert.match(typecheckJob, /needs: changes\n/);
-  assert.match(typecheckJob, /if: \$\{\{ !cancelled\(\) \}\}/);
+  assert.match(typecheckJob, /if: \$\{\{ !cancelled\(\) && /);
   assert.match(typecheckJob, /- run: pnpm typecheck --concurrency=4/);
   assert.match(typecheckJob, /-typecheck-\$\{\{ github\.sha \}\}/);
   assert.match(aggregate, /"typecheck=\$TYPECHECK"/);

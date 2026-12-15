@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
   # Cold whole run (#1019): `gh workflow run ci.yml -f full=true`, once a week by hand (#2153); a release tags on the tag SHA's main-push result, not on this run.
   workflow_dispatch:
     inputs:
@@ -18,8 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  # A manual run has its own group so it never cancels, or is cancelled by, the push/PR run on the same ref.
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'dispatch-' || '' }}${{ github.ref }}
+  # Manual runs and policy-only edits have separate groups so they cannot cancel full CI.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'dispatch-' || '' }}${{ github.event.action == 'edited' && github.event.changes.base == null && 'policy-' || '' }}${{ github.ref }}
   # Superseded PR runs are cancelled. A running main push or manual run is never cancelled, but GitHub keeps only one pending run per group:
   # when several main pushes queue behind a running one, only the newest waits and the older pending ones end `cancelled` with no jobs (#1884).
   # The newest run checks the whole tree, so a break is not hidden; what is lost is which of the skipped commits broke it (bisect from the last green SHA).
@@ -47,6 +47,7 @@ concurrency:
 jobs:
   changes:
     name: Changes
+    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # `actions: read` lists the earlier CI runs for the main-push baseline (this job only).
@@ -106,8 +107,8 @@ jobs:
   platform-static:
     name: Platform static
     needs: changes
-    # Runs even when `changes` failed (then every step runs). Never skipped as a whole: the aggregate required check reads its result.
-    if: ${{ !cancelled() }}
+    # Runs even when `changes` failed (then every step runs), except on policy-only edits.
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -290,8 +291,8 @@ jobs:
   platform-typecheck:
     name: Platform typecheck
     needs: changes
-    # Never skipped as a whole: the aggregate required check reads its result.
-    if: ${{ !cancelled() }}
+    # Runs even when `changes` failed, except on policy-only edits.
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -340,7 +341,7 @@ jobs:
   platform-test:
     name: Platform test (${{ matrix.label }})
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     # Runaway guard, not a budget (#1680: #1749 was cancelled twice at 30 with no failing test on the old single job).
     timeout-minutes: 30
@@ -426,7 +427,7 @@ jobs:
   feature-integration:
     needs: changes
     # Runs on main push, manual runs, and PRs that touch the server or a contract (#4032). Empty outputs (`changes` failed) run it.
-    if: ${{ !cancelled() && (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && (needs.changes.result == 'success' && needs.changes.outputs.server || '') != 'false' }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && (needs.changes.result == 'success' && needs.changes.outputs.server || '') != 'false' }}
     name: Platform API · Backend integration (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -668,14 +669,12 @@ jobs:
           path: ${{ runner.temp }}/static-report
           retention-days: 30
 
-  # PR guard checks size, release scope, review evidence and other PR policies in PROFILE.md §Size and path.
-  # The PR workflow run count in the summary is telemetry, not a merge condition.
-  # `Platform workspace` requires it, so the ruleset enforces it without a new required check. PR only: on a main push or manual run the step is
-  # skipped and the job succeeds. Blocking API reads fail closed; telemetry is best effort.
-  pr-guard:
-    name: PR guard
-    # Reuses the static job's PR runner slot, including when static failed.
-    needs: platform-static
+  # The required check keeps its name (ruleset `main: required CI`). A required job skipped as a whole would report Success, so this one always runs
+  # and fails unless the workspace gates and PR guard succeeded. A metadata-only edit checks policy again but must reuse
+  # successful workspace evidence for the exact merge candidate, not treat the skipped jobs as success.
+  platform-workspace:
+    name: Platform workspace (pnpm monorepo)
+    needs: [changes, platform-static, platform-typecheck, platform-test, feature-integration]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -686,51 +685,43 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # .agents/conductor: conductor.json's lanes.tier_full_regex decides the review row (#3746).
+          # PR policy compares the reviewed and current Git history, using the conductor's review paths.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           sparse-checkout: |
             .github/scripts
             .agents/conductor
-      - name: Check PR policy and summarize workflow runs
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: node .github/scripts/pr-guard.mjs
-
-  # The required check keeps its name (ruleset `main: required CI`). A required job skipped as a whole would report Success, so this one always runs
-  # and fails unless static, test, integration and the PR guard are success (only a docs-only run or a PR with server=false permits the intentional integration skip, #4032).
-  platform-workspace:
-    name: Platform workspace (pnpm monorepo)
-    needs: [changes, platform-static, platform-typecheck, platform-test, feature-integration, pr-guard]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github
-      - name: All workspace gates succeeded
+      - name: Workspace gates for ${{ github.sha }}
+        if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
         env:
           STATIC: ${{ needs.platform-static.result }}
           TYPECHECK: ${{ needs.platform-typecheck.result }}
           TEST: ${{ needs.platform-test.result }}
           INTEGRATION: ${{ needs.feature-integration.result }}
-          GUARD: ${{ needs.pr-guard.result }}
           CODE: ${{ needs.changes.result == 'success' && needs.changes.outputs.code || '' }}
           SERVER: ${{ needs.changes.result == 'success' && needs.changes.outputs.server || '' }}
         run: |
-          .github/scripts/require-success.sh "static=$STATIC" "typecheck=$TYPECHECK" "test=$TEST" "guard=$GUARD"
+          .github/scripts/require-success.sh "static=$STATIC" "typecheck=$TYPECHECK" "test=$TEST"
           if [ "$INTEGRATION" = skipped ] && { [ "$CODE" = false ] || { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$SERVER" = false ]; }; }; then
             echo "integration=skipped"
           else
             .github/scripts/require-success.sh "integration=$INTEGRATION"
           fi
+      - name: Check PR policy and summarize workflow runs
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/pr-guard.mjs
+      - name: Reuse workspace results for this merge candidate
+        if: ${{ github.event.action == 'edited' && github.event.changes.base == null }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/pr-guard.mjs --reuse-workspace
       - name: Report CI runner usage
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event_name == 'pull_request' || github.event_name == 'push') }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -743,7 +734,7 @@ jobs:
     name: Platform contracts (E2E shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_total || '8' }})
     needs: changes
     # The required aggregate uses the same selection to decide whether a successful shard is needed.
-    if: ${{ !cancelled() && (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && ((needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'none' || (needs.changes.result == 'success' && needs.changes.outputs.e2e_storybook || '') == 'true') }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && ((needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'none' || (needs.changes.result == 'success' && needs.changes.outputs.e2e_storybook || '') == 'true') }}
     runs-on: ubuntu-latest
     # #669: the shard time was never the test slices (≈220–250 s each, balanced) but `playwright install --with-deps`,
     # whose apt download of fonts/libnss3 from the runner mirror sometimes took 700+ s on one shard. The official image
@@ -847,13 +838,14 @@ jobs:
   # One job under the old name: it merges the shard blobs into the single per-item report and carries the verdict, so a
   # required status check keeps naming `Platform contracts (E2E)` however the shards change.
   platform-contracts-e2e:
-    name: Platform contracts (E2E)
+    # A skipped job reports success. Use a distinct name on an edit so that cannot mask a failed required E2E check.
+    name: ${{ (github.event.action != 'edited' || github.event.changes.base != null) && 'Platform contracts (E2E)' || 'E2E not run (policy only)' }}
     # Reuses the typecheck runner slot if E2E finishes first or is deliberately skipped on a PR.
     needs: [changes, platform-typecheck, platform-contracts-e2e-shard, sdk-upgrade-gate, sdk-upgrade-gate-selftest]
     # Required check: always runs, including after shard failure. MERGE_REPORT is true when main-config specs produce blobs.
     # BASE_ONLY downloads and publishes the base-path report without a merge. Storybook publishes from shard 1.
     # Empty outputs (`changes` failed) → the whole run.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
     env:
       MERGE_REPORT: ${{ (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'none' && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') != 'base-path-only' }}
       BASE_ONLY: ${{ (needs.changes.result == 'success' && needs.changes.outputs.code || '') != 'false' && (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') == 'base-path-only' }}
