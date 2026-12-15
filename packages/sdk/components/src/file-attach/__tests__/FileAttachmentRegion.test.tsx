@@ -58,12 +58,12 @@ const deleteAdapter = testAdapter();
 
 function deleteRegion(
   deleteFile: NonNullable<Setup['deleteFile']>,
-  { files = [existing], generation = 'fixture', loading = false, attachmentQueryPending }: {
-    files?: readonly (typeof existing)[]; generation?: string; loading?: boolean; attachmentQueryPending?: boolean;
+  { files = [existing], generation = 'fixture', loading = false, pending = false, attachmentQueryPending }: {
+    files?: readonly (typeof existing)[]; generation?: string; loading?: boolean; pending?: boolean; attachmentQueryPending?: boolean;
   } = {},
 ) {
   return <FileAttachmentRegion generation={generation} files={files} canAttach={false} canDelete onPreview={vi.fn()}
-    link={{ attach: vi.fn(), pending: false, failures: [] }} deleteFile={deleteFile} deletePending={false}
+    link={{ attach: vi.fn(), pending: false, failures: [] }} deleteFile={deleteFile} deletePending={pending}
     deleteHint={hint} linkFailed={linkFailed} status={loading ? <LoadingBlock /> : undefined}
     {...(attachmentQueryPending === undefined ? {} : { attachmentQueryPending })} />;
 }
@@ -73,7 +73,7 @@ async function openDelete(trigger = deleteTrigger) {
   return within(await screen.findByRole('dialog', { name: '파일 삭제' }));
 }
 
-it('R3 held delete neither submits nor redirects focus', async () => {
+it.each(['Close', 'Cancel', 'left Close'] as const)('R3 held delete gates writes and errors with focus on %s', async destination => {
   const result = deferred<ActionResult<unknown>>();
   const deleteFile = vi.fn<NonNullable<Setup['deleteFile']>>().mockReturnValue(result.promise);
   const view = (reading: boolean) => <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
@@ -87,8 +87,10 @@ it('R3 held delete neither submits nor redirects focus', async () => {
   try {
     rerender(view(true));
     expect(screen.getByRole('dialog', { name: '파일 삭제' })).toContainElement(submit);
-    act(() => submit.focus());
+    expect(submit).toBeDisabled();
+    act(() => { reason.blur(); submit.focus(); });
     await userEvent.keyboard('{Enter}');
+    fireEvent.submit(reason.closest('form')!);
     expect(deleteFile).not.toHaveBeenCalled();
 
     rerender(view(false));
@@ -96,23 +98,164 @@ it('R3 held delete neither submits nor redirects focus', async () => {
     expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
     rerender(view(true));
     const cancel = dialog.getByRole('button', { name: '취소' });
-    act(() => cancel.focus());
+    const close = dialog.getByRole('button', { name: '닫기' });
+    const parked = destination === 'Cancel' ? cancel : close;
+    act(() => parked.focus());
     const focusReason = vi.spyOn(reason, 'focus');
     try {
       await act(async () => result.resolve({
         ...ok, outcome: 'invalid', fieldErrors: [{ path: ['reason'], code: 'contains_email' }],
       }));
-      expect(reason).toHaveAccessibleDescription('사유에서 이메일 주소를 빼 주세요.');
+      expect(reason).toHaveValue(deleteDraft);
+      expect(reason).not.toHaveAccessibleDescription();
+      expect(reason).not.toHaveAttribute('aria-invalid');
+      expect(dialog.queryByText('사유에서 이메일 주소를 빼 주세요.')).toBeNull();
+      expect(submit).toBeDisabled();
+      fireEvent.click(submit);
+      fireEvent.submit(reason.closest('form')!);
+      expect(deleteFile).toHaveBeenCalledTimes(1);
       expect(focusReason).not.toHaveBeenCalled();
-      expect(cancel).toHaveFocus();
+      expect(parked).toHaveFocus();
+      if (destination === 'left Close') act(() => { cancel.focus(); close.focus(); });
       rerender(view(false));
-      expect(cancel).toHaveFocus();
+      expect(reason).toHaveAccessibleDescription('사유에서 이메일 주소를 빼 주세요.');
+      expect(submit).toBeEnabled();
+      expect(destination === 'Close' ? reason : parked).toHaveFocus();
+      expect(focusReason).toHaveBeenCalledTimes(destination === 'Close' ? 1 : 0);
+      rerender(view(true));
+      act(() => close.focus());
+      rerender(view(false));
+      expect(close).toHaveFocus();
+      expect(focusReason).toHaveBeenCalledTimes(destination === 'Close' ? 1 : 0);
     } finally {
       focusReason.mockRestore();
     }
   } finally {
     result.resolve(ok);
   }
+});
+
+const reasonRejection = {
+  ...ok, outcome: 'invalid', fieldErrors: [{ path: ['reason'], code: 'contains_email' }],
+} satisfies ActionResult<unknown>;
+const requestRejection = { ...ok, outcome: 'error' } satisfies ActionResult<unknown>;
+
+function pageDeleteView(deleteFile: NonNullable<Setup['deleteFile']>, reading: boolean, pending = false) {
+  return <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    <DetailRegions reading={reading}>{deleteRegion(deleteFile, { pending })}</DetailRegions>
+  </PlatformProvider></I18nProvider></StrictMode>;
+}
+
+it('shows field and request errors immediately outside a reading context', async () => {
+  const deleteFile = vi.fn<NonNullable<Setup['deleteFile']>>()
+    .mockResolvedValueOnce(reasonRejection).mockResolvedValueOnce(requestRejection);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    {deleteRegion(deleteFile)}
+  </PlatformProvider></I18nProvider>);
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  const submit = dialog.getByRole('button', { name: '삭제' });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  await act(async () => { fireEvent.click(submit); });
+  expect(reason).toHaveAccessibleDescription('사유에서 이메일 주소를 빼 주세요.');
+  expect(reason).toHaveFocus();
+  await act(async () => { fireEvent.click(submit); });
+  expect(dialog.getByRole('alert')).toBeVisible();
+  expect(reason).not.toHaveAccessibleDescription();
+  expect(submit).toBeEnabled();
+  expect(deleteFile).toHaveBeenCalledTimes(2);
+});
+
+it('masks a request failure until reveal without moving focus', async () => {
+  const result = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn().mockReturnValue(result.promise);
+  const { rerender } = render(pageDeleteView(deleteFile, false));
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  const close = dialog.getByRole('button', { name: '닫기' });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  fireEvent.click(dialog.getByRole('button', { name: '삭제' }));
+  rerender(pageDeleteView(deleteFile, true));
+  act(() => close.focus());
+  await act(async () => result.resolve(requestRejection));
+  expect(dialog.queryByRole('alert')).toBeNull();
+  expect(close).toHaveFocus();
+  rerender(pageDeleteView(deleteFile, false));
+  expect(dialog.getByRole('alert')).toBeVisible();
+  expect(close).toHaveFocus();
+});
+
+it.each(['pending', 'settled'] as const)('can dismiss a retained dialog with a %s response', async settlement => {
+  const result = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn().mockReturnValue(result.promise);
+  const { rerender } = render(pageDeleteView(deleteFile, false));
+  const dialog = await openDelete();
+  fireEvent.change(dialog.getByRole('textbox', { name: /사유/ }), { target: { value: deleteDraft } });
+  fireEvent.click(dialog.getByRole('button', { name: '삭제' }));
+  rerender(pageDeleteView(deleteFile, false, settlement === 'pending'));
+  rerender(pageDeleteView(deleteFile, true, settlement === 'pending'));
+  const close = dialog.getByRole('button', { name: '닫기' });
+  expect(close).toBeEnabled();
+  if (settlement === 'settled') {
+    act(() => close.focus());
+    await act(async () => result.resolve(reasonRejection));
+  }
+  fireEvent.click(close);
+  expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+  rerender(pageDeleteView(deleteFile, false));
+  const reopened = await openDelete();
+  const reason = reopened.getByRole('textbox', { name: /사유/ });
+  expect(reason).toHaveValue('');
+  fireEvent.change(reason, { target: { value: 'Replacement draft' } });
+  if (settlement === 'pending') await act(async () => result.resolve(reasonRejection));
+  expect(reason).toHaveValue('Replacement draft');
+  expect(reason).not.toHaveAccessibleDescription();
+  expect(reopened.queryByRole('alert')).toBeNull();
+  expect(deleteFile).toHaveBeenCalledTimes(1);
+});
+
+it.each(['before', 'after'] as const)('retires a held field error when its reason is edited %s settlement', async order => {
+  const result = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn().mockReturnValue(result.promise);
+  const { rerender } = render(pageDeleteView(deleteFile, false));
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  const close = dialog.getByRole('button', { name: '닫기' });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  fireEvent.click(dialog.getByRole('button', { name: '삭제' }));
+  rerender(pageDeleteView(deleteFile, true));
+  act(() => close.focus());
+  const editReason = () => fireEvent.change(reason, { target: { value: 'Revised reason' } });
+  if (order === 'before') editReason();
+  await act(async () => result.resolve(reasonRejection));
+  if (order === 'after') editReason();
+  rerender(pageDeleteView(deleteFile, false));
+  expect(reason).toHaveValue('Revised reason');
+  expect(reason).not.toHaveAccessibleDescription();
+  expect(close).toHaveFocus();
+});
+
+it('ignores an older failure when a newer response owns the same draft', async () => {
+  const older = deferred<ActionResult<unknown>>();
+  const newer = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn().mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+  const { rerender } = render(pageDeleteView(deleteFile, false));
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  const submit = dialog.getByRole('button', { name: '삭제' });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  fireEvent.click(submit);
+  fireEvent.click(submit);
+  expect(deleteFile).toHaveBeenCalledTimes(2);
+  rerender(pageDeleteView(deleteFile, true));
+  const close = dialog.getByRole('button', { name: '닫기' });
+  act(() => close.focus());
+  await act(async () => newer.resolve(requestRejection));
+  await act(async () => older.resolve(reasonRejection));
+  rerender(pageDeleteView(deleteFile, false));
+  expect(dialog.getByRole('alert')).toBeVisible();
+  expect(reason).not.toHaveAccessibleDescription();
+  expect(close).toHaveFocus();
 });
 
 it.each(['cancel', 'success', 'terminal result', 'file replacement', 'file omission', 'generation replacement'] as const)(
