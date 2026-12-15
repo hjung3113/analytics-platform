@@ -2,6 +2,9 @@
 
 결정을 미루는 규칙은 [PROFILE.md §Deferrals](../.agents/conductor/PROFILE.md#deferrals) 하나다. 여기 남는 행은 다시 여는 조건과 이유를 적는다.
 
+- **미구현 — EntityPicker 필드 바깥의 지우기 버튼 (#4132):** 240px 열의 긴 선택값 예시에서 스크롤 폭이 426px까지 늘어났다. 이유는 이 버튼을 쓰는 실제 화면이 없어 필요한 배치를 확인할 사용처가 없기 때문이다. 다시 여는 조건은 필드 바깥의 지우기 버튼이 필요한 실제 화면이 생길 때다. [#4132의 보류 결정](https://github.com/hjung3113/analytics-platform/issues/4132#issuecomment-7714694251)
+- **미구현 — 히트맵에서 방향키로 칸 사이를 직접 이동 (#4132):** 상태 정의에서 방향키 칸 이동을 후보로 두기로 했다. 이 후보를 구현 범위에 넣기로 결정할 때 다시 연다. [#4132의 상태 정의 결정 2항](https://github.com/hjung3113/analytics-platform/issues/4132#issuecomment-7679954135)
+
 - **미구현 — VF 후속 작업자 상태 전이(선점·임대 만료/재대기·실패·적용/무변경 재병합 완료)를 `projectActivity` 정렬에 반영 (#4133):** `logLifecycle.models`의 `projectActivity` 정렬은 `vf_followup_request`의 생성(`created_at`)·취소(`cancelled_at`)와 새 스냅샷을 발행하는 재병합(`vf_review_snapshot.recorded_at`)만 반영하고, 작업자의 선점(claim)·임대 만료/재대기(expiry/requeue)·실패(failed)·적용(apply) 및 무변경 재병합(unchanged remerge) 완료 전이는 반영하지 않는다. 이유: `vf_followup_request` 테이블과 작업자 쓰기(`repositories/vf-followup-worker.ts`)에 상태 전이 시각 열이 없다. 다시 열 조건: 소유자가 해당 작업자 상태 전이를 개발 건 활동 시각에 포함해 달라고 요청하거나 작업자 쓰기에 전이 시각 열이 추가될 때(기존 요청 가시성 조건을 유지하고 같은 트랜잭션에서 시각을 갱신한다).
 - **미구현 — `vf_review_item_set_waiting_since` 트리거 제거 및 `waiting_since` 앱 측 계산 이전 (#3727):** 마이그레이션 `0150_vf_review_item_waiting_since.sql`의 `BEFORE INSERT` 트리거 `vf_review_item_set_waiting_since`는 롤백 전용이 아니라 `vf_review_item.waiting_since`의 유일한 활성 작성자다(`insertVfReviewSnapshot`은 해당 열을 비우고 삽입하며 트리거가 같은 문장에서 계산한다). 트리거를 제거하려면 먼저 TypeScript 등 앱 측 작성자를 복구해야 한다. 이유: ADR-0177 N-1 롤백 창에서 0150 이전 백엔드가 열 없이 삽입해도 일관되게 채워지며, 단일 작성자로 중복 규칙을 없애기 위해 트리거를 유지했다. 다시 열 조건: ADR-0177 N-1 롤백 창에 `waiting_since` 열을 모르는 백엔드가 더 이상 포함되지 않고, 소유자가 해당 규칙을 앱 측으로 옮기기로 결정할 때.
 - **미구현 — 폐기와 커밋의 엄격한 직렬화 (#3431 §9):** 커밋 전 판정은 토큰·행위자 행을 `FOR SHARE`로 잡지 않는 평범한 읽기라, 판정과 COMMIT 사이에 커밋된 폐기는 그 쓰기를 막지 못한다(창은 한 문장 길이). 이유: 폐기 호출이 «돌아온 뒤에는 어떤 쓰기도 커밋되지 않는다»를 보장하라는 요구가 없고, 행 잠금은 폐기를 쓰기 뒤로 줄 세운다. 다시 열 조건: 그런 보장이 요구될 때.
