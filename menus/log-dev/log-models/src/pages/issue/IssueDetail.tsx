@@ -133,7 +133,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
         <IssueDetailLoading loading={loadingFiles || roundNamesLoading} />
         {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute} canDelete={canDelete}
-          onPreview={preview.openFile} link={preview.link} status={fileStatus}
+          onPreview={preview.openFile} link={preview.link} attachmentQueryPending={loadingFiles} status={fileStatus}
           linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} deletePending={remove.pending}
           deleteFile={(attachmentId, reason) => remove.run({ issueId, attachmentId, reason })}
           renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · {uploader(file.uploadedBy)}</>} />}
