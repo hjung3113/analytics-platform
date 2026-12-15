@@ -13,7 +13,8 @@ export const TONE: Record<Axis, Record<string, Tone>> = {
 };
 
 function labelFor(labels: Readonly<Record<string, Text>>, code: string, tx: (text: Text) => string): string {
-  return Object.hasOwn(labels, code) ? tx(labels[code]!) : code;
+  const label = Object.hasOwn(labels, code) ? labels[code] : undefined;
+  return label ? tx(label) : code;
 }
 
 /** One state axis as a badge that names the axis in text, so the meaning never rests on colour alone (design §7.2: 발행 ≠ 검증). */

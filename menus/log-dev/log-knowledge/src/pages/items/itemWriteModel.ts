@@ -108,9 +108,12 @@ export function mapItemErrors(errors: readonly FieldError[], known: readonly str
     const [head = '', second, third] = path;
     if (head === 'evidence' && second !== undefined) {
       const index = Number(second);
-      if (Number.isInteger(index) && index >= 0 && index < evidenceCount && FILE_LEFT_CODES.includes(code)) { put(`evidence.${index}`, code); continue; }
-      if (Number.isInteger(index) && index >= 0 && index < evidenceCount && (EVIDENCE_FIELDS as readonly string[]).includes(third ?? '')) { put(evidenceKey(index, third!), third === 'sourceKind' && code === 'malformed' ? 'bad_kind' : code); continue; }
-      if (Number.isInteger(index) && index >= 0 && index < evidenceCount) { put(`evidence.${index}`, code); continue; }
+      if (Number.isInteger(index) && index >= 0 && index < evidenceCount) {
+        const field = EVIDENCE_FIELDS.find(field => field === third);
+        if (!field || FILE_LEFT_CODES.includes(code)) put(`evidence.${index}`, code);
+        else put(evidenceKey(index, field), field === 'sourceKind' && code === 'malformed' ? 'bad_kind' : code);
+        continue;
+      }
     } else if (head === 'evidence') { put('evidenceList', code); continue; }
     else if (head === 'owner' || head === 'ownerModelId' || head === 'ownerSoftwareId') { put('owner', code); continue; }
     else if (known.includes(head)) { put(head, code); continue; }

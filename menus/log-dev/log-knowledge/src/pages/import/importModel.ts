@@ -236,13 +236,14 @@ export async function fetchAllRows(fetchPage: DetailFetch, filters?: ColumnFilte
   let first: ImportDetail | null = null;
   for (let page = 0; ; page += 1) {
     const res = await fetchPage({ page, pageSize, ...(filters && filters.length > 0 ? { filters } : {}) });
-    if (res.outcome === 'empty' && first) break;
+    if (res.outcome === 'empty' && first) return { ok: true, detail: first, rows };
     if (!isAnswered(res.outcome) || !res.data) return { ok: false, outcome: res.outcome };
     first ??= res.data;
     rows.push(...res.data.rows);
-    if (res.data.rows.length === 0 || rows.length >= res.data.total || page >= Math.ceil(PASTE_ROW_LIMIT / pageSize)) break;
+    if (res.data.rows.length === 0 || rows.length >= res.data.total || page >= Math.ceil(PASTE_ROW_LIMIT / pageSize)) {
+      return { ok: true, detail: first, rows };
+    }
   }
-  return { ok: true, detail: first!, rows };
 }
 
 export type ResolveEnd = { ok: true; version: string | null; planVersion: number | null } | { ok: false; outcome: ActionResult<unknown>['outcome']; version: string | null; done: number };

@@ -12,7 +12,12 @@ export const eventIdentity = (e: { moduleKey: string; eventKey: string }) => `${
 export function modulePath(spec: Spec, selected: string): string[] {
   const modules = modulesOf(spec), path: string[] = [], seen = new Set<string>();
   let current = modules.find(m => m.moduleKey === selected);
-  while (current && !seen.has(current.moduleKey)) { seen.add(current.moduleKey); path.unshift(current.name); current = modules.find(m => m.moduleKey === current!.parentKey); }
+  while (current && !seen.has(current.moduleKey)) {
+    const { moduleKey, name, parentKey } = current;
+    seen.add(moduleKey);
+    path.unshift(name);
+    current = modules.find(m => m.moduleKey === parentKey);
+  }
   return path;
 }
 /** Real writes accept names or stable keys; escaped target segments stay intact when round-tripped. */

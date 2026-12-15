@@ -75,7 +75,7 @@ function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFo
   function settle(r: HandoffAnswer) {
     setBusy(false);
     if (r.outcome === 'ok' && r.data?.targetKind === 'round') { setAgain(null); onDone(msg('roundHandoffDone', { handedOff: r.data.handedOff, alreadyAttached: r.data.alreadyAttached, unresolved: r.data.byStatus.unresolved })); return; }
-    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { setAgain(() => r.retry!); setError(msg(r.outcome === 'unknown' ? 'handoffUnknown' : 'handoffRetryError')); return; }
+    if ((r.outcome === 'unknown' || r.outcome === 'error') && r.retry) { const retry = r.retry; setAgain(() => retry); setError(msg(r.outcome === 'unknown' ? 'handoffUnknown' : 'handoffRetryError')); return; }
     setAgain(null);
     setError(msg(r.outcome === 'conflict' ? 'investigationChangedReopen' : r.outcome === 'forbidden' ? 'handoffErrForbidden' : HANDOFF_ERROR_KEYS[r.fieldErrors[0]?.code ?? ''] ?? 'handoffFailed'));
   }
@@ -152,9 +152,10 @@ export function useRoundInvestigationStart(investigation: Investigation): RoundS
     }));
   }
   const allowed = can(investigationCreate.permission);
+  const { roundId } = investigation;
   let reason: string | null = null;
   if (!allowed) reason = t('roundInvestigationPermission');
-  else if (!investigation.roundId) reason = t('roundInvestigationMissing');
+  else if (!roundId) reason = t('roundInvestigationMissing');
   const pending = create.pending;
 
   function settle(answer: ActionResult<{ id: string; version: string }>, focus: string | undefined, location: RoundStartLocation) {
@@ -165,7 +166,7 @@ export function useRoundInvestigationStart(investigation: Investigation): RoundS
       return;
     }
     if ((answer.outcome === 'unknown' || answer.outcome === 'error') && answer.retry) {
-      const retry = { run: answer.retry!, focus };
+      const retry = { run: answer.retry, focus };
       const retryMessage = answer.outcome === 'unknown' ? 'roundInvestigationUnknown' : 'roundInvestigationError';
       updateAttempt({ again: retry, notice: t(retryMessage), noticeLocation: location });
       return;
@@ -183,7 +184,7 @@ export function useRoundInvestigationStart(investigation: Investigation): RoundS
   }
 
   function start(focus: string | undefined, location: RoundStartLocation) {
-    if (pending || reason) return;
+    if (pending || !allowed || !roundId) return;
     updateAttempt({ notice: '', noticeLocation: null });
     if (again) {
       const retry = again;
@@ -198,7 +199,7 @@ export function useRoundInvestigationStart(investigation: Investigation): RoundS
       const shortenedFile = [...firstFile].slice(0, available).join('') + '…';
       title = t('roundInvestigationTitle', { fileRef: shortenedFile });
     }
-    void create.run({ title, origin: 'round', roundId: investigation.roundId! }).then(answer => settle(answer, focus, location)).catch(() => fail(location));
+    void create.run({ title, origin: 'round', roundId }).then(answer => settle(answer, focus, location)).catch(() => fail(location));
   }
 
   return { pending, retrying: again !== null, reason, notice, noticeLocation, start };
@@ -571,8 +572,8 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     const source = copied && (owner === copied.sourceOwner || withoutCopiedFiles(text, copied.files) !== text) ? copied : null;
     void create.run({ title: titleValue, origin: 'standalone', sampleSet: { sourceOwner: owner, files } }).then(result => settle(result, source)).catch(() => undefined);
   }
-  const fileErrorKeys = Object.keys(fieldErrors).filter(key => key.startsWith('file:'));
-  const filesDescribedBy = [fieldErrors.files ? 'explorer-files-error' : '', ...fileErrorKeys.map(key => `explorer-files-line-${key.split(':')[1]}-${key.split(':')[2]}-error`)].filter(Boolean).join(' ') || undefined;
+  const fileErrors = Object.entries(fieldErrors).filter(([key]) => key.startsWith('file:'));
+  const filesDescribedBy = [fieldErrors.files ? 'explorer-files-error' : '', ...fileErrors.map(([key]) => `explorer-files-line-${key.split(':')[1]}-${key.split(':')[2]}-error`)].filter(Boolean).join(' ') || undefined;
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent closeLabel={kt('close')}><DialogHeader><DialogTitle>{t('createInvestigation')}</DialogTitle><DialogDescription>{t('createInvestigationDescription')}</DialogDescription></DialogHeader>
     <InvestigationDetailRetryNotice />
     <section aria-labelledby="explorer-recent-heading" className="grid gap-2">
@@ -596,7 +597,7 @@ function SampleDialogContent({ open, onOpenChange, identity }: { open: boolean; 
     <Label htmlFor="explorer-files">{t('fileListLabel')}</Label><Textarea id="explorer-files" aria-invalid={!!filesDescribedBy || undefined} aria-describedby={filesDescribedBy} value={text} onChange={e => editSource(setText)(e.target.value)} />
     </details>
     {fieldErrors.files && <p id="explorer-files-error" className="text-xs text-text-danger-label">{t(fieldErrors.files.key, fieldErrors.files.params)}</p>}
-    {fileErrorKeys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(key => { const [, line, field] = key.split(':'); const ref = fieldErrors[key]!; return <p key={key} id={`explorer-files-line-${line}-${field}-error`} className="text-xs text-text-danger-label">{t('sampleFileLineError', { line, field: t(field === 'fileRef' ? 'fieldFileRef' : 'fieldSha256'), message: t(ref.key, ref.params) })}</p>; })}
+    {fileErrors.sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true })).map(([key, ref]) => { const [, line, field] = key.split(':'); return <p key={key} id={`explorer-files-line-${line}-${field}-error`} className="text-xs text-text-danger-label">{t('sampleFileLineError', { line, field: t(field === 'fileRef' ? 'fieldFileRef' : 'fieldSha256'), message: t(ref.key, ref.params) })}</p>; })}
     {error && <p role="alert" className="text-sm">{t(error.key, error.params)}</p>}{!can(investigationCreate.permission) && <p className="text-xs text-text-secondary">{t('roundInvestigationPermission')}</p>}
     <DialogFooter><Button variant="ghost" onClick={() => onOpenChange(false)}>{kt('cancel')}</Button><Button disabled={!!detailRetry || create.pending || !can(investigationCreate.permission)} onClick={submit}>{again ? t('roundInvestigationRetry') : t('createInvestigation')}</Button></DialogFooter>
   </DialogContent></Dialog>;

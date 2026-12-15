@@ -23,11 +23,12 @@ const FIELD_OPTIONS: Record<string, Record<string, Text>> = {
 const COLUMN_SIZE = { ko: { type: 92, verification: 130, processing: 130 }, en: { type: 126, verification: 180, processing: 216 } } as const;
 
 function filterSpecs(lang: Lang = 'ko'): Record<string, ColumnFilterSpec> {
-  return Object.fromEntries(Object.entries(FIELD_OPTIONS).map(([id, labels]) => {
-    const spec = itemFilterSpecs[id]!;
-    return [id, spec.kind === 'enum'
+  return Object.fromEntries(Object.entries(FIELD_OPTIONS).flatMap(([id, labels]) => {
+    const spec = itemFilterSpecs[id];
+    if (!spec) return [];
+    return [[id, spec.kind === 'enum'
       ? { ...spec, options: spec.options.map(option => ({ ...option, label: labels[option.value]?.[lang] ?? option.label })) }
-      : spec];
+      : spec]];
   }));
 }
 
@@ -100,10 +101,15 @@ function ItemTable({ q }: { q: string }) {
     { id: 'updatedAt', header: tx(itemMessages.updatedAt), size: 172, cell: r => <span className="tabular whitespace-nowrap">{instantText(r.updatedAt)}</span> },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `href` only reads `linkTo`, which is stable per route
   ], [lang, linkTo, specs, tx]);
-  const fields = useMemo<TableFilterField[]>(() => [
-    ...(Object.keys(FIELD_PINNED) as (keyof typeof FIELD_PINNED)[]).map(id => ({ id, label: FIELD_NAME[id], spec: specs[id]!, pinned: FIELD_PINNED[id] })),
-    ...(ownerModels.length > 0 ? [{ id: 'ownerModelId', label: FIELD_NAME.ownerModelId, spec: specs['ownerModelId']!, pinned: 6 }] : []),
-  ], [ownerModels, specs]);
+  const fields = useMemo<TableFilterField[]>(() => {
+    const fields = (Object.keys(FIELD_PINNED) as (keyof typeof FIELD_PINNED)[]).flatMap<TableFilterField>(id => {
+      const spec = specs[id];
+      return spec ? [{ id, label: FIELD_NAME[id], spec, pinned: FIELD_PINNED[id] }] : [];
+    });
+    const ownerSpec = specs.ownerModelId;
+    if (ownerModels.length > 0 && ownerSpec) fields.push({ id: 'ownerModelId', label: FIELD_NAME.ownerModelId, spec: ownerSpec, pinned: 6 });
+    return fields;
+  }, [ownerModels, specs]);
 
   if (invalid) return <TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} />;
   const loadPage = async (query: TableQuery, signal: AbortSignal): Promise<ApiResponse<PageResult<ItemRow>>> =>

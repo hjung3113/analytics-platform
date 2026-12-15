@@ -40,13 +40,13 @@ export type PickerNode = { kind: ConceptKind; key: string; name: string; moduleK
 export function buildPickerTree(spec: Spec | null | undefined): PickerNode[] {
   if (!spec) return [];
   const modules = modulesOf(spec), events = eventsOf(spec);
-  const make = (moduleKey: string, trail: string[], seen: Set<string>): PickerNode => {
-    const m = modules.find(x => x.moduleKey === moduleKey)!, path = [...trail, m.name], next = new Set(seen).add(moduleKey);
-    const subs = modules.filter(c => c.parentKey === moduleKey && !next.has(c.moduleKey)).map(c => make(c.moduleKey, path, next));
+  const make = (m: (typeof modules)[number], trail: string[], seen: Set<string>): PickerNode => {
+    const { moduleKey } = m, path = [...trail, m.name], next = new Set(seen).add(moduleKey);
+    const subs = modules.filter(c => c.parentKey === moduleKey && !next.has(c.moduleKey)).map(c => make(c, path, next));
     const evs = events.filter(e => e.moduleKey === moduleKey).map((e): PickerNode => ({ kind: 'event', key: eventIdentity(e), name: e.name, moduleKey, eventKey: e.eventKey, path: [...path, e.name], children: [], matched: true }));
     return { kind: 'module', key: encodeKey(moduleKey), name: m.name, moduleKey, path, children: [...subs, ...evs], matched: true };
   };
-  return modules.filter(m => m.parentKey === null || !modules.some(p => p.moduleKey === m.parentKey)).map(m => make(m.moduleKey, [], new Set()));
+  return modules.filter(m => m.parentKey === null || !modules.some(p => p.moduleKey === m.parentKey)).map(m => make(m, [], new Set()));
 }
 const fold = (v: string): string => v.normalize('NFKC').toLowerCase();
 /** Search by name or key: matching nodes plus their ancestors (`matched: false`), so the path stays readable. Blank = the whole tree. */

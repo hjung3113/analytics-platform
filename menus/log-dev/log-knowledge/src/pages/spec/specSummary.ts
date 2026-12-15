@@ -103,8 +103,8 @@ function snapshotFromPublication(publication: ModelSpecData): Snapshot | null {
     moduleKeys.set(module.id, key);
   }
   for (const module of publication.modules) {
-    const key = moduleKeys.get(module.id)!, parentKey = module.parentModuleId ? moduleKeys.get(module.parentModuleId) : null;
-    if (module.parentModuleId && !parentKey) return null;
+    const key = moduleKeys.get(module.id), parentKey = module.parentModuleId ? moduleKeys.get(module.parentModuleId) : null;
+    if (!key || (module.parentModuleId && !parentKey)) return null;
     snapshot.module.set(key, { label: normalizedName(module.name), value: { name: normalizedName(module.name), parentKey } });
   }
   const eventKeys = new Map<string, string>();
@@ -140,8 +140,9 @@ export function parseSpecDraftText(text: string): { ok: true; rows: DraftRows } 
   if (new TextEncoder().encode(text).length > SPEC_SAVE_LIMITS.bodyBytes) return { ok: false };
   const lines = (text.startsWith('\uFEFF') ? text.slice(1) : text).split(/\r\n|\r|\n/u);
   const headerIndex = lines.findIndex(line => line.trim() !== '');
-  if (headerIndex < 0) return { ok: false };
-  const header = lines[headerIndex]!.split('\t').map(value => value.trim());
+  const headerLine = lines[headerIndex];
+  if (headerLine === undefined) return { ok: false };
+  const header = headerLine.split('\t').map(value => value.trim());
   const positions = new Map<Column, number>();
   for (const [index, column] of header.entries()) {
     if (!(SPEC_TSV_COLUMNS as readonly string[]).includes(column) || positions.has(column as Column)) return { ok: false };

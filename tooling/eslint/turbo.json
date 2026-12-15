@@ -27,8 +27,6 @@
         "$TURBO_ROOT$/platform/*/tsconfig*.json",
         "$TURBO_ROOT$/apps/platform-web/tsconfig*.json",
         "$TURBO_ROOT$/menus/*/*/eslint.config.js",
-        "$TURBO_ROOT$/menus/log-dev/**/*.ts",
-        "$TURBO_ROOT$/menus/log-dev/**/*.tsx",
         "$TURBO_ROOT$/platform/*/eslint.config.js",
         "$TURBO_ROOT$/apps/platform-api/package.json",
         "$TURBO_ROOT$/apps/platform-api/eslint.config.js",

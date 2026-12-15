@@ -149,10 +149,11 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
     const applied = { ...investigation.filters };
     const partialContext = (urlFilterValues.contextKey !== null) !== (urlFilterValues.contextValue !== null);
     for (const key of FILTER_KEYS) {
-      if (urlFilterValues[key] === null) continue;
+      const value = urlFilterValues[key];
+      if (value === null) continue;
       if (partialContext && (key === 'contextKey' || key === 'contextValue')) continue;
-      draft[key] = urlFilterValues[key]!;
-      applied[key] = urlFilterValues[key]!;
+      draft[key] = value;
+      applied[key] = value;
     }
     if (partialContext) {
       draft.contextKey = urlFilterValues.contextKey ?? '';
@@ -189,8 +190,9 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
   if (periodPaging.key !== filterKey) setPeriodPaging({ key: filterKey, cursors: [null], index: 0 });
   const periodCursor = periodPaging.key === filterKey ? periodPaging.cursors[periodPaging.index] ?? null : null;
   const [accessDenied, setAccessDenied] = useState(false);
-  const records = useSourceRead(recordsEndpoint, { sampleSet: set!, query, cursor, limit: 200 }, !!set && !keys.invalid && tab === 'raw' && !accessDenied);
-  const periods = useSourceRead(periodsEndpoint, { sampleSet: set!, query, cursor: periodCursor, limit: 200 }, !!set && !keys.invalid && tab === 'sequence' && !accessDenied);
+  const canReadSource = !keys.invalid && !accessDenied;
+  const records = useSourceRead(recordsEndpoint, set ? { sampleSet: set, query, cursor, limit: 200 } : null, canReadSource && tab === 'raw');
+  const periods = useSourceRead(periodsEndpoint, set ? { sampleSet: set, query, cursor: periodCursor, limit: 200 } : null, canReadSource && tab === 'sequence');
   const update = useMenuAction(investigationUpdate);
   const [noticeState, setNoticeState] = useState<{ source: string; notice: MessageRef | null }>({ source: drawerIdentity, notice: null });
   if (noticeState.source !== drawerIdentity) setNoticeState({ source: drawerIdentity, notice: null });
