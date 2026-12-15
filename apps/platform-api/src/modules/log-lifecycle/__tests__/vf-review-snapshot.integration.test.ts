@@ -110,7 +110,7 @@ describe.skipIf(!runIntegration)('VF first snapshot worker REST (#3422)', { time
     }
     const subject = roundId ? { roundId } : { suiteRunItemId: randomUUID(), suiteRunId: randomUUID(), subjectSampleSet: sampleSet, subjectSampleManifestDigest: digest };
     const finishedAt = new Date();
-    const requestState = outcome === 'succeeded'
+    const requestState: Pick<typeof executionRequests.$inferInsert, 'state' | 'endedAt' | 'claimedByActorId' | 'leaseExpiresAt'> = outcome === 'succeeded'
       ? { state: 'succeeded', endedAt: finishedAt }
       : { state: 'claimed', claimedByActorId: workerId, leaseExpiresAt: new Date(finishedAt.getTime() + TEST_LEASE_MS) };
     const [request] = await db.insert(executionRequests).values({
@@ -119,7 +119,8 @@ describe.skipIf(!runIntegration)('VF first snapshot worker REST (#3422)', { time
     }).returning();
     const requestId = defined(request).id;
     requestIds.push(requestId);
-    const finished = outcome === 'succeeded' ? { resultDigest: digest, verdict: 'pass', endedAt: finishedAt } : {};
+    const finished: Pick<typeof executionAttempts.$inferInsert, 'resultDigest' | 'verdict' | 'endedAt'> =
+      outcome === 'succeeded' ? { resultDigest: digest, verdict: 'pass', endedAt: finishedAt } : {};
     const [attempt] = await db.insert(executionAttempts).values({ ...finished, outcome, workspaceId, requestId, attemptNo: 1, workerActorId: workerId, inputManifestDigest: digest }).returning();
     const [ruleResult] = await db.insert(ruleResults).values({ workspaceId, attemptId: defined(attempt).id, ruleId: 'R1', result: 'PASS', required: true }).returning();
     return { requestId, modelId, roundId, ruleResultId: defined(ruleResult).id };

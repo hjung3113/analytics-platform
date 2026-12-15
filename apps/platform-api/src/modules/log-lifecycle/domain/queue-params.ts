@@ -3,8 +3,8 @@
 
 import { PAGE_SIZE_MAX } from '../../../lib/list-params/list-params.js';
 import { SCALE_KEY_PATTERN } from './opinion-input.js';
-import { REQUEST_STATES } from './request-states.js';
-import { RULE_RESULTS } from './verdict.js';
+import { REQUEST_STATES, type RequestState } from './request-states.js';
+import { RULE_RESULTS, type RuleResultValue } from './verdict.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fail = { ok: false; message: string };
@@ -49,7 +49,7 @@ function instant(raw: unknown, key: string): { ok: true; value: Date | undefined
 export interface RequestListQuery {
   page: number;
   pageSize: number;
-  states: string[] | undefined;
+  states: RequestState[] | undefined;
   priority: number | undefined;
   immediate: boolean | undefined;
   roundId: string | undefined;
@@ -93,7 +93,7 @@ export interface RuleResultListQuery {
   attemptId: string;
   page: number;
   pageSize: number;
-  results: string[] | undefined;
+  results: RuleResultValue[] | undefined;
   required: boolean | undefined;
   sorting: { id: string; desc: boolean }[];
   /** A declared grade key, or `none` (no opinion): filters on the latest opinion of the item; never on `verdict` (#1778). */

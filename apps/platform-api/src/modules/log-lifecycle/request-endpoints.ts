@@ -10,7 +10,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { createAuditService } from '../core/audit/audit-service.js';
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import type { EndpointHandlerArgs, EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { withAttemptRuleSets } from './attempt-rule-set.js';
 import type { LogLifecycleDeps } from './deps.js';
@@ -37,20 +37,20 @@ import { getQueueSettings, holdsExcerptRead } from './repositories/queue-write.j
 type Actor = { actor_id: string; workspace_id: string };
 type Judged<T> = { ok: true; value: T } | { ok: false; message: string };
 
-function declare<T>(
+function declare<const Name extends string, T, Result extends EndpointResult>(
   deps: LogLifecycleDeps,
-  name: string,
+  name: Name,
   paramKeys: readonly string[],
   parse: (p: Record<string, unknown>) => Judged<T>,
-  run: (actor: Actor, value: T) => Promise<EndpointResult>,
-): MenuEndpointDeclaration {
+  run: (actor: Actor, value: T) => Promise<Result>,
+) {
   const judge = (p: Record<string, unknown>): ParamsJudgment => {
     const r = parse(p);
     return r.ok ? { ok: true } : { ok: false, message: r.message };
   };
   return {
     spec: {
-      id: `logLifecycle.${name}`,
+      id: `logLifecycle.${name}` as const,
       menuId: LOG_VALIDATION_REQUESTS_MENU_ID,
       paramKeys,
       permission: 'platform:view',
@@ -60,15 +60,15 @@ function declare<T>(
     },
     authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
     validate: judge,
-    async handle(args) {
+    async handle(args: EndpointHandlerArgs) {
       const parsed = parse(args.params);
-      if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
+      if (!parsed.ok) return { outcome: 'error' as const, data: null, message: parsed.message };
       return run(args.actor, parsed.value);
     },
-  };
+  } satisfies MenuEndpointDeclaration<Result['data'] | null>;
 }
 
-export function requestEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclaration[] {
+export function requestEndpoints(deps: LogLifecycleDeps) {
   const audit = createAuditService();
   return [
     declare(deps, 'queueStatus', [], () => ({ ok: true, value: null }), async (actor) => ({

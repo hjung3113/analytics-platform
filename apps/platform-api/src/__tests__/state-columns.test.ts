@@ -14,7 +14,6 @@ const missingNamedEnum = 'missing enumValues for a state name';
 
 // Grandfathered at #4032 T0. Remove each entry when its column complies or is removed.
 const existingViolations: Readonly<Record<string, string>> = {
-  'attempt_diagnostic_item.origin': missingCheckEnum,
   'catalog_import_job.entity_type': missingCheckEnum,
   'catalog_import_job.file_type': missingCheckEnum,
   'catalog_import_job.status': missingCheckEnum,
@@ -28,10 +27,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'draft_review.decision': missingCheckEnum,
   'draft_revision.author_auth': missingCheckEnum,
   'equipment_model.access_mode': missingCheckEnum,
-  'execution_attempt.outcome': missingCheckEnum,
-  'execution_attempt.verdict': missingCheckEnum,
-  'execution_request.cancelled_from': missingCheckEnum,
-  'execution_request.state': missingCheckEnum,
   'external_identity_map.mapping_state': missingCheckEnum,
   'external_identity_map.target_kind': missingCheckEnum,
   'gate_decision.decision': missingCheckEnum,
@@ -57,7 +52,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'public_update_review_candidates.status': missingCheckEnum,
   'round_evidence_ref.origin_kind': missingCheckEnum,
   'round_evidence_ref.status': missingCheckEnum,
-  'rule_result.result': missingCheckEnum,
   'search_backfill_progress.state': missingCheckEnum,
   'search_outbox.reason': missingCheckEnum,
   'search_outbox.state': missingCheckEnum,

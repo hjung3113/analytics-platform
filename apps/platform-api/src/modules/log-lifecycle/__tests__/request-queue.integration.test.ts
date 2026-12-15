@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 
+import { sql as sqlExpr } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
@@ -15,6 +16,7 @@ import pg from 'pg';
 import { runMockWorker } from '../../../../../../tooling/scripts/validation-worker-mock.mjs';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { executionRequests } from '../../../db/schema/log-lifecycle.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -2023,6 +2025,21 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect((await read('requestDetail', { requestId: randomUUID() })).data).toBeNull();
       expect((await read('ruleResults', { attemptId: randomUUID() })).data).toEqual({ total: 0, rows: [] });
     });
+
+    it('returns attempts only while the request is visible', async () => {
+      const { modelId, roundId } = await makeRound();
+      const { id: requestId } = await makeRequest(roundId);
+      const claimed = await claim();
+      expect(claimed.statusCode).toBe(200);
+      const { attempt } = claimed.json<{ attempt: { id: string } }>();
+      const params = { requestId };
+      expect(await read('requestDetail', params, user)).toMatchObject({
+        outcome: 'ok', data: { id: requestId, attempts: [{ id: attempt.id, attemptNo: 1 }] },
+      });
+
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+      expect(await read('requestDetail', params, user)).toMatchObject({ outcome: 'ok', data: null });
+    });
   });
 
   describe('evidence side table and logExplorer.evidenceLinks (#1470 X-d)', () => {
@@ -2312,6 +2329,19 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
   });
 
   describe('DB walls', () => {
+    it('rejects an execution request with an unknown initial state', async () => {
+      const { roundId } = await makeRound();
+      await expect(dbHandle.db.insert(executionRequests).values({
+        workspaceId: WORKSPACE_ID,
+        roundId,
+        priority: 0,
+        state: sqlExpr`${'unknown'}`,
+        requestDigest: H('a'),
+        requestedByActorId: admin.id,
+        idempotencyKey: randomUUID(),
+      })).rejects.toMatchObject({ code: '23514', constraint: 'execution_request_state_check' });
+    });
+
     const updateRequestAsApp = (id: string, assignments: string) => dbHandle.pool.query(
       `update log_lifecycle.execution_request set ${assignments}, row_version = row_version + 1 where id = $1`, [id],
     );
