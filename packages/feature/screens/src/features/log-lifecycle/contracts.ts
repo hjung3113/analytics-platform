@@ -145,6 +145,8 @@ export type ReadState<T> = {
   code?: string | undefined;
   /** The host SDK notice for a refused or failed answer, or for an explicit empty answer when the read declares its own empty sentence. */
   notice?: ReactNode;
+  /** Render the same host notice with a screen-owned retry action. */
+  renderNotice?(onRetry: () => void): ReactNode;
   /**
    * The short name of `notice`'s outcome («권한 없음», «조회 과대», «0건», …) for a place with room for one phrase, such as a summary line.
    * An element, not text: it renders in the reader's current language even when held after the read (a withdrawn VF target).

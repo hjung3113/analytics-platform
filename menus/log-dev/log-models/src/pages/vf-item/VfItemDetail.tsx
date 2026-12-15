@@ -150,14 +150,15 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
 export function VfItemDetail(props: Props) {
   const { api, writes: { reads }, target, itemId, onWithdraw, fromReviewPreview = false } = props;
   const [read, setRead] = useState<DetailRead | null>(null);
-  // The nested owner still relays its dedicated per-write read to the legacy drawer.
+  // Redrawing the legacy Issue offer also redraws its reader, with the same per-write query identity.
+  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged);
   const onRead = useCallback((query: ReadState<VfReview>, blocked: VfBlock | null) =>
     setRead(old => old?.reads === reads && sameDetailRead(old, query, blocked) ? old : { reads, query, blocked }), [reads]);
   const current = read?.reads === reads ? read : null;
   const reader = <VfDetailRead key={reads} api={api} params={{ ...target, itemId, limit: 1 }} withdrawMissingItem={fromReviewPreview}
     onWithdraw={onWithdraw} onRead={onRead} />;
   return <>{reader}<VfItemContent {...props} query={current?.query ?? DETAIL_LOADING}
-    blocked={current?.blocked ?? null} drawer={{ kind: 'legacy' }} /></>;
+    blocked={current?.blocked ?? null} issueOffer={issueOffer} drawer={{ kind: 'legacy' }} /></>;
 }
 
 export function ProtectedVfItemDetail({ projectId, ...props }: Omit<Props, 'api'> & { api: ProtectedLifecycleApi; projectId: string }) {
@@ -169,6 +170,7 @@ export function ProtectedVfItemDetail({ projectId, ...props }: Omit<Props, 'api'
       && item.requestId === target.requestId && item.attemptId === target.attemptId && item.reviewState !== 'missing' ? value : null;
   }));
   const { send, canSend } = useSubject(subject);
+  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged, canSend);
   // An answered review can omit the item after a decision conflict or receipt. Keep only the local receipt/draft UI.
   const receiptOnly = !query.protection?.gateClosed && query.protection?.outcome === 'answered' && query.data?.selected === null
     && (writes.draft(itemId)?.conflict || writes.unconfirmed(itemId) || postSaveItemId(writes.postSave) === itemId);
@@ -178,24 +180,21 @@ export function ProtectedVfItemDetail({ projectId, ...props }: Omit<Props, 'api'
     if (blocked) onWithdraw(blocked, query.notice, query.noticeLabel);
   }, [blocked, onWithdraw, query.notice, query.noticeLabel]);
   return <VfItemContent {...props} query={{ ...query, data: subject.value }} blocked={blocked}
-    drawer={{ kind: 'protected', subject, send, canSend }} />;
+    issueOffer={issueOffer} drawer={{ kind: 'protected', subject, send }} />;
 }
 
 type DrawerBinding =
   | { kind: 'legacy' }
-  | ({ kind: 'protected'; subject: SubjectHandle<VfReview> } & Pick<ReturnType<typeof useSubject<VfReview>>, 'send' | 'canSend'>);
+  | ({ kind: 'protected'; subject: SubjectHandle<VfReview> } & Pick<ReturnType<typeof useSubject<VfReview>>, 'send'>);
 
 function VfItemContent({
-  api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onMissing, ruleLabels, issueLabels, onOpenRule,
-  onOpenIssue, onIssueChanged, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, query, blocked, drawer,
-}: Props & { query: ReadState<VfReview>; blocked: VfBlock | null; drawer: DrawerBinding }) {
+  issueRights, itemId, roundSeq, attemptNo, writes, postSave, onMissing, ruleLabels, issueLabels, onOpenRule,
+  onOpenIssue, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, query, blocked, drawer, issueOffer,
+}: Props & { query: ReadState<VfReview>; blocked: VfBlock | null; drawer: DrawerBinding; issueOffer: ReturnType<typeof useVfIssueOffer> }) {
   const { tx } = useI18n();
   const { absoluteUrl, route, toast } = usePlatform();
   const { deleteDraft, observeRead } = writes;
   const [authorized, setAuthorized] = useState(false);
-  // The offer lives above the regions, including when the detail outcome replaces the content.
-  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), onIssueChanged,
-    drawer.kind === 'protected' ? drawer.canSend : undefined);
   function decideWhenHeld(run: () => void) {
     if (drawer.kind === 'legacy') { run(); return; }
     drawer.send(current => {

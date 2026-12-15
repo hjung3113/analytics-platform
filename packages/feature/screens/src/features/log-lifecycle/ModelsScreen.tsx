@@ -2,7 +2,7 @@ import { useHostIds } from '../../lib/host/host-seam';
 import { useLifecycleNavigate } from './host';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { usePageValue } from './usePageValue';
-import { useCallback, useId, type ReactNode } from 'react';
+import { useCallback, useId, useRef, type ReactNode } from 'react';
 import { Button, SearchInput, useImeEnterGuard } from '@ap/ui';
 import { STAGES, STAGE_TEXT, STATE_TEXT, isClosedProjectStage, type Model, type Page, type ScreenProps, type ProtectedLifecycleApi } from './contracts';
 import { useCommittedSearchDraft } from '../../lib/useCommittedSearchDraft';
@@ -29,12 +29,13 @@ export function ProtectedModelsScreen(props: Omit<ModelScreenProps, 'api'> & { a
 }
 
 export function ModelsScreen({ title, emptySearchAction, protectedApi, ...props }: ModelScreenProps & { protectedApi?: ProtectedLifecycleApi }) {
-  const { shortUuidsIn } = useHostIds();
+  const { isUuid, shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const ime = useImeEnterGuard();
   const { api, ui, canProject } = props;
   const navigate = useLifecycleNavigate();
   const [modelId, setModelId] = usePageValue(props, 'modelId', '');
+  const proofModelId = isUuid(modelId) ? modelId.toLowerCase() : modelId;
   const [q, setQ] = usePageValue(props, 'q', '');
   const writeSearch = useCallback((text: string) => {
     const next = text.trim();
@@ -66,7 +67,7 @@ export function ModelsScreen({ title, emptySearchAction, protectedApi, ...props 
   const useLookup = protectedApi?.useSharedRead ?? api.useRead;
   const query = useRead<Page<Model>>('models', { includeClosedProjects: true, q: q || null, page, pageSize: 25, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: [...(vendorId === 'all' ? [] : [{ id: 'vendorId', op: 'in', value: [vendorId] }]), ...(processId === 'all' ? [] : [{ id: 'processes', op: 'in', value: [processId] }]), ...(active === 'all' ? [] : [{ id: 'active', op: 'in', value: [active] }]), ...(stage === 'all' ? [] : [{ id: 'stage', op: stage === 'empty' ? 'isEmpty' : 'in', ...(stage === 'empty' ? {} : { value: [stage] }) }]), ...(validation === 'all' ? [] : [{ id: 'validation', op: 'in', value: [validation] }])] });
   const subject = evaluateSubject(query.protection?.key ?? 'models', proveRead(query, (data, empty) => {
-    if (Array.isArray(data?.rows) && (!modelId || data.rows.every(row => row.id === modelId))) return data;
+    if (Array.isArray(data?.rows) && (!proofModelId || data.rows.every(row => row.id === proofModelId))) return data;
     return empty ? { rows: [], total: 0 } : null;
   }));
   const { send } = useSubject(subject);
@@ -95,9 +96,17 @@ export function ModelsScreen({ title, emptySearchAction, protectedApi, ...props 
       // Reserved column slot: roundState (차수 상태), log-lifecycle design §15.
       { id: 'updatedAt', size: 130, header: tx(modelsText.colUpdated), sortable: false, cell: m => <FeatureTimestamp at={m.updatedAt} notation="list" /> },
     ], rowAction: m => eligible(m) ? <Button variant="secondary" size="toolbar" onClick={() => withModel(m, current => { if (eligible(current)) props.setState?.({ register: current.id }, { focus: 'page' }); })}>{tx(modelsText.createProject)}</Button> : null });
+  const resultRegion = useRef<HTMLElement>(null);
+  const retry = () => {
+    resultRegion.current?.focus({ preventScroll: true });
+    query.retry();
+  };
+  const resultRead = protectedApi && query.status === 'error'
+    ? { ...query, retry, notice: query.renderNotice?.(retry) ?? query.notice }
+    : query;
   let results: ReactNode;
   if (protectedApi && (subject.isHeld || subject.keepsHeldOutput)) results = renderResults(subject.value);
-  else results = <ReadView query={query} empty={empty} emptyAction={registration}>{data => protectedApi
+  else results = <ReadView query={resultRead} empty={empty} emptyAction={registration}>{data => protectedApi
     ? <ReadEmpty text={tx(sharedText.loadError)} /> : renderResults(data)}</ReadView>;
   const completedAt = protectedApi && !subject.isHeld ? null : query.completedAt;
   return ui.page({ title: title ?? tx(modelsText.title), trust: { reasons: [], completedAt }, children: <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="log-models">
@@ -115,6 +124,8 @@ export function ModelsScreen({ title, emptySearchAction, protectedApi, ...props 
       </Disclosure>
     </div>
     {modelId && <div className="flex flex-wrap items-center gap-2 text-sm"><span title={modelId}>{tx(modelsText.modelId(shortUuidsIn(modelId)))}</span><Button variant="secondary" size="toolbar" onClick={() => setModelId('')}>{tx(modelsText.clearModelId)}</Button></div>}
-    {results}
+    {protectedApi
+      ? <section ref={resultRegion} tabIndex={-1} aria-label={tx(modelsText.title)} className="min-w-0">{results}</section>
+      : results}
   </div> });
 }

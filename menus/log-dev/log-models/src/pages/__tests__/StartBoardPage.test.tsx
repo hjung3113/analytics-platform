@@ -298,8 +298,8 @@ it('shows both lists loading and combines the empty state only after both reads 
   const reviewRegion = listRegion(reviewTitle);
   expectLoading(projectRegion);
   expectLoading(reviewRegion);
-  expect(projectRegion.queryByRole('status')).toBeNull();
-  expect(reviewRegion.queryByRole('status')).toBeNull();
+  expect(projectRegion.getByRole('status')).toHaveTextContent('불러오는 중…');
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('불러오는 중…');
   expect(screen.queryByText(combinedEmpty)).toBeNull();
   await act(async () => projects.resolve(answer({ rows: [], total: 0 })));
   expect(await projectRegion.findByText('진행 중인 개발 건이 없습니다.')).toBeVisible();
@@ -1182,7 +1182,7 @@ it('withholds the project count and rows on a held refetch after a save', async 
 
   const projectRegion = listRegion('Development projects in progress');
   expectLoading(projectRegion);
-  expect(projectRegion.queryByRole('status')).toBeNull();
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Loading…');
 
   await act(async () => firstRead.resolve(answer({ rows: projects.slice(0, 4), total: 5 })));
   await projectRegion.findByText('프로젝트 1');
@@ -1194,7 +1194,7 @@ it('withholds the project count and rows on a held refetch after a save', async 
   fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
   await waitFor(() => expect(modelsReadCount).toBe(2));
 
-  expect(projectRegion.queryByRole('status')).toBeNull();
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Loading…');
   expect(projectRegion.queryByText('프로젝트 1')).toBeNull();
   expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
 
@@ -1255,7 +1255,7 @@ it('withholds the empty project preview and count on a held refetch after a save
   await waitFor(() => expect(modelsReadCount).toBe(2));
 
   expect(projectRegion.queryByText('There are no in-progress projects.')).toBeNull();
-  expect(projectRegion.queryByRole('status')).toBeNull();
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Loading…');
   expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
 
   await act(async () => heldRefetch.resolve(answer({ rows: [], total: 0 })));
@@ -1329,7 +1329,7 @@ it('keeps answered review cell DOM nodes across later renders and hides old rows
 
   // While the protected cursor list is re-reading, hide the previous rows, total, and formatted labels.
   expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
-  expect(reviewRegion.queryByRole('status')).toBeNull();
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Loading…');
   expect(reviewRegion.queryByText('Evidence changed · Re-decide')).toBeNull();
   expect(reviewRegion.queryByRole('link', { name: /VF-001/ })).toBeNull();
   expect(reviewRegion.queryByRole('link', { name: /VF-002/ })).toBeNull();
@@ -1387,7 +1387,7 @@ it('hides the old empty review preview and count badge while a re-read is held',
   await waitFor(() => expect(queueReadCount).toBe(2));
 
   expect(reviewRegion.queryByText('No review items are ready for your decision.')).toBeNull();
-  expect(reviewRegion.queryByRole('status')).toBeNull();
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Loading…');
   expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
 
   await act(async () => heldQueueRefetch.resolve(answer({ rows: [], total: 0 })));
@@ -1429,8 +1429,8 @@ it('start board refresh masks tables and preserves independent VF preview', asyn
   await waitFor(() => {
     expectLoading(development);
     expectLoading(review);
-    expect(development.queryByRole('status')).toBeNull();
-    expect(review.queryByRole('status')).toBeNull();
+    expect(development.getByRole('status')).toHaveTextContent('Loading…');
+    expect(review.getByRole('status')).toHaveTextContent('Loading…');
   });
   expect(dialog.getByLabelText(reasonLabel)).toHaveValue(DRAFT_REASON);
   expect(query.mock.calls.filter(([request]) => request.endpoint === 'logLifecycle.vfReviewItems')).toHaveLength(1);
@@ -1470,8 +1470,8 @@ it('withholds previous project rows and marks the table busy while a new project
   let modelsReadCount = 0;
   const query = mount({
     lang: 'en',
-    review: false,
     respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow], total: 1 });
       modelsReadCount += 1;
       return (request.params as { q?: string | null }).q ? heldSearch.promise : answer({ rows: [model], total: 1 });
     },
@@ -1481,6 +1481,9 @@ it('withholds previous project rows and marks the table busy while a new project
   expect(await projectRegion.findByRole('link', { name: /합성 모델 A/ })).toBeVisible();
   expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
 
+  const queueStatus = await listRegion('Review queue').findByRole('status');
+  expect(queueStatus).toHaveTextContent('Total: 1');
+
   const field = screen.getByRole('searchbox');
   fireEvent.change(field, { target: { value: 'SYN-2' } });
   fireEvent.submit(field.closest('form')!);
@@ -1488,6 +1491,10 @@ it('withholds previous project rows and marks the table busy while a new project
   expect(query.mock.calls.some(([request]) => (request.params as { q?: string | null }).q === 'SYN-2')).toBe(true);
 
   expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Loading…');
+  expect(listRegion('Review queue').getByRole('status')).toBe(queueStatus);
+  expect(queueStatus).toHaveTextContent('Total: 1');
+  expect(query.mock.calls.filter(([request]) => request.endpoint === 'logLifecycle.vfMyQueue')).toHaveLength(1);
   expect(projectRegion.queryByRole('link', { name: /합성 모델 A/ })).toBeNull();
 
   await act(async () => heldSearch.resolve(answer({ rows: [searchedModel], total: 1 })));

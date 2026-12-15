@@ -80,7 +80,9 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
     <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
       <div className="flex items-baseline gap-3">
         <h2 className="t-body font-semibold">{title}</h2>
-        {count && <span role="status" className="t-caption text-text-secondary">{tx(count)}</span>}
+        {(count || read.status === 'loading') && <span role="status" className={count ? 't-caption text-text-secondary' : 'sr-only'}>
+          {tx(count ?? sharedText.loading)}
+        </span>}
       </div>
       {controls}
     </div>

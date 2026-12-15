@@ -188,7 +188,7 @@ it('models filters stay usable while results are withheld', async () => {
   expect(document.activeElement).toBe(search);
 });
 
-it('protected lifecycle activation only exposes current answer', async () => {
+it.each([false, true])('protected lifecycle activation and Retry preserve focus (move away: %s)', async moveAway => {
   window.history.replaceState(null, '', '/log/models?v=1&q=A');
   const session = testSession(['platform:view', PROJECT_MANAGE], { user: { id: 'admin' } });
   const calls: { q: unknown; resolve: (response: ApiResponse<never>) => void }[] = [];
@@ -226,10 +226,15 @@ it('protected lifecycle activation only exposes current answer', async () => {
   expect(container.textContent).not.toContain('RETIRED-ANSWER');
   await act(async () => calls[2]!.resolve({ ...ok(null), outcome: 'error', recovery: { retryable: true } }));
   await waitFor(() => expect(button('다시 시도')).toBeTruthy());
-  act(() => button('다시 시도').click());
+  act(() => { button('다시 시도').focus(); button('다시 시도').click(); });
   await waitFor(() => expect(calls.map(call => call.q)).toEqual(['A', 'B', 'A', 'A']));
+  const results = container.querySelector('[data-testid="log-models"] > section[tabindex="-1"]');
+  expect(results).not.toBeNull();
+  expect(document.activeElement).toBe(results);
+  if (moveAway) button('Read B').focus();
   await act(async () => calls[3]!.resolve(result('CURRENT-ANSWER')));
   await waitFor(() => expect(container.textContent).toContain('CURRENT-ANSWER'));
+  expect(document.activeElement).toBe(moveAway ? button('Read B') : results);
 });
 
 it.each([false, true])('protected A entry withholds Models data without read proof (registration: %s)', async registration => {
@@ -252,4 +257,25 @@ it.each([false, true])('protected A entry withholds Models data without read pro
   } finally {
     stripProof.mockRestore();
   }
+});
+
+
+it.each([true, false])('Models uses a canonical URL target and admits only the same UUID (%s)', async sameTarget => {
+  const modelId = 'abcdef00-0000-4000-8000-000000000101';
+  const code = 'B4164M-EXACT-UUID';
+  window.history.replaceState(null, '', `/logDev/log-models?v=1&modelId=${modelId.toUpperCase()}`);
+  const query = vi.fn(async (q: { endpoint: string }) => ok(q.endpoint === 'logLifecycle.models' ? {
+    rows: [{ id: sameTarget ? modelId : PROJECT, code, name: code, vendorName: 'Synthetic maker', processes: [],
+      updatedAt: '', validation: 'none', pendingRequests: 0, gateDecision: null, project: null }], total: 1,
+  } : null));
+  const session = testSession(['platform:view', PROJECT_MANAGE], { user: { id: 'admin' } });
+  const adapter = testAdapter({ session: () => session, menuQuery: query });
+  act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><LifecyclePage params={{}} /></PlatformProvider></I18nProvider>));
+  await waitFor(() => expect(query).toHaveBeenCalledWith(expect.objectContaining({
+    endpoint: 'logLifecycle.models', params: expect.objectContaining({ filters: [{ id: 'id', op: 'in', value: [modelId] }] }),
+  }), expect.anything()));
+  await waitFor(() => sameTarget
+    ? expect(button(code)).toBeTruthy()
+    : expect(container.textContent).toContain('불러오지 못했습니다'));
+  if (!sameTarget) expect(container.textContent).not.toContain(code);
 });

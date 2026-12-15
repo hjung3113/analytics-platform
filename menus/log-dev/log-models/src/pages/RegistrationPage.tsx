@@ -1,11 +1,11 @@
 import { useActionOutcome } from '@ap/components';
 import { formatNumber, isUuid, personFallbackLabel, type Text } from '@ap/contracts';
 import {
-  formatModelLabel, formText, isClosedProjectStage, projectText, sharedText, writeErrorText, ProjectRegistrationFields, ReadView, WriteError, HeldRegion, evaluateSubject, proveRead,
+  formatModelLabel, formText, isClosedProjectStage, projectText, sharedText, writeErrorText, ProjectRegistrationFields, ReadView, WriteError, HeldRegion, evaluateSubject, proveRead, useSubject,
   type Model, type ProtectedPresentation, type ReadState, type SubjectHandle, type ProjectOwnerInput, type ProjectRegistrationInput, type WriteResult,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { PlatformLink, useI18n, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
-import { Button, FieldList, FieldRow, FormLayout, Stepper, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
+import { Button, FieldList, FieldRow, FormLayout, Stepper, TransientOverlayScope, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 import { protectedLifecycleApi } from './lifecycleApi';
@@ -79,6 +79,7 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
   const outcome = useActionOutcome();
   const documents = useRegistrationBatch(draft.documents, ids => setDraft(value => ({ ...value, documents: ids })), 'documents');
   const logs = useRegistrationBatch(draft.logs, ids => setDraft(value => ({ ...value, logs: ids })), 'logs');
+  const { send: withModel } = useSubject(subject);
   const { state, start, proof, proofNotice } = useRegistrationStart(modelId, modelRead, subject);
   useLayoutEffect(() => { if (subject.isLost) discard(); }, [subject.isLost, discard]);
   const model = subject.value;
@@ -93,6 +94,7 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
   const stageChanged = !suspended && cursor.next === 'open' && failure?.fieldErrors.some(field => field.code === 'project_stage_changed');
   const running = state.status === 'running';
   const locked = running || failure?.outcome === 'unknown';
+  const fieldsLocked = suspended || locked || cursor.next !== 'create';
   const retired = state.status === 'retired';
   const activeWrites = registrationWrites.filter(({ id }) => id === 'create' || (id === 'attach' ? draft.documents.length : draft.logs.length));
   const writeIndex = registrationWrites.findIndex(({ id }) => id === cursor.next);
@@ -202,13 +204,18 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
       </>}
       <div hidden={stage !== 'model'}><div className="grid gap-4">
         {stage === 'model' && modelBanner}
-        <ProjectRegistrationFields modelId={modelId} value={draft.form} errors={validation.errors}
-          locked={suspended || locked || cursor.next !== 'create'} dateValid={dateValid} setDateValid={setDateValid}
-          projectOwner={projectOwner} ProjectSoftwarePicker={ProjectSoftwarePicker} onChange={(key, value) => {
-            setDraft(old => ({ ...old, form: { ...old.form, [key]: value } }));
-            const errorField = errorFields[key];
-            if (errorField) validation.clearError(errorField);
-          }} />
+        <TransientOverlayScope active={!suspended}>
+          <ProjectRegistrationFields modelId={modelId} value={draft.form} errors={validation.errors}
+            locked={fieldsLocked} dateValid={dateValid} setDateValid={setDateValid}
+            projectOwner={projectOwner} ProjectSoftwarePicker={ProjectSoftwarePicker} onChange={(key, value) => {
+              if (fieldsLocked) return;
+              withModel(() => {
+                setDraft(old => ({ ...old, form: { ...old.form, [key]: value } }));
+                const errorField = errorFields[key];
+                if (errorField) validation.clearError(errorField);
+              });
+            }} />
+        </TransientOverlayScope>
         <RegistrationAttachments kind="documents" ids={draft.documents} batch={documents} locked={suspended || locked || writeIndex > ATTACH_STEP_INDEX} reason={uploadReason} stepHeading={stepHeading} />
       </div></div>
 

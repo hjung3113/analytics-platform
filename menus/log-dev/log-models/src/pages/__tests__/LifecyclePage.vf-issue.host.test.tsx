@@ -108,7 +108,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, issues: () => unknown, options: { createOnly?: boolean } = {}) {
+function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, issues: () => unknown, options: { createOnly?: boolean } = {}) {
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const actions: MenuAction[] = [];
   const listeners = new Set<() => void>();
@@ -396,6 +396,50 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     await waitFor(() => expect(button('VI-4 합성 연결 후보 항목')).toBeTruthy());
     expect(actions.map(a => a.action)).toEqual(['logLifecycle.vfItemLinkIssue']);
     await waitFor(() => expect(tableReads(queries)).toBeGreaterThan(before));
+  });
+
+  it('keeps a refused link local and leaves focus alone when a later legacy answer finds the link', async () => {
+    const linkName = 'VI-4 합성 연결 후보 항목';
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    let linked = false;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      async q => {
+        const itemId = q.params.itemId;
+        if (linked && itemId) await held;
+        return ok(review({ rows: [row('VF-001')], selected: itemId
+          ? detail('VF-001', linked ? { issueLink: 'visible', validationIssueId: ISSUE } : {}) : null }));
+      },
+      req => {
+        if (req.action === 'logLifecycle.vfItemLinkIssue') {
+          return { ...answer('not_found'), outcome: 'invalid', fieldErrors: [{ path: ['expectedVersion'], code: 'already_linked' }] };
+        }
+        linked = true;
+        return { ...answer('ok'), data: { decisionVersion: 1 }, version: null };
+      },
+      () => ({ rows: [issueRow] }));
+    const itemReads = () => queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.itemId === 'VF-001').length;
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('기존 항목 번호'), ISSUE);
+    const before = itemReads();
+    act(() => { button('연결').focus(); button('연결').click(); });
+    await waitFor(() => {
+      expect(actions.map(action => action.action)).toEqual(['logLifecycle.vfItemLinkIssue']);
+      expect(button('연결').disabled).toBe(false);
+    });
+    expect(itemReads()).toBe(before);
+
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '결정 사유');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(itemReads()).toBeGreaterThan(before));
+    expect(container.textContent).not.toContain(linkName);
+    await act(async () => release());
+    await waitFor(() => expect(button(linkName)).toBeTruthy());
+    expect(focus.mock.contexts).not.toContain(button(linkName));
+    expect(actions.map(action => action.action)).toEqual(['logLifecycle.vfItemLinkIssue', 'logLifecycle.itemDecide']);
   });
 
   it('after an ok whose re-read still reads the item unlinked, the link a later re-read draws does not take focus', async () => {

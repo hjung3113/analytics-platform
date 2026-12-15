@@ -24,7 +24,8 @@ function OutcomeName({ response }: { response: ApiResponse<unknown> }) { return 
 function useReadInputs(name: string, params: Params, { projectModelsRoute = true } = {}) {
   const { pageParam, route } = usePlatform();
   const listRead = projectModelsRoute && name === 'models' && route?.menu.id === 'log-models' && !pageParam('register');
-  const modelId = listRead ? pageParam('modelId') : null;
+  const rawModelId = listRead ? pageParam('modelId') : null;
+  const modelId = rawModelId && isUuid(rawModelId) ? rawModelId.toLowerCase() : rawModelId;
   const projected = listRead ? { ...params, filters: [
     ...((params.filters ?? []) as { id: string; op: string; value?: string[] }[]).map(f => f.id === 'processes' && f.value?.includes('none') ? { id: 'processes', op: 'isEmpty' } : f),
     ...(modelId ? [{ id: 'id', op: 'in', value: [modelId] }] : []),
@@ -75,12 +76,15 @@ function useSharedRead<T>(name: SharedLifecycleRead, params: Params): ReadState<
 
 function presentRead<T>(response: ApiResponse<T> | null, completedAt: number | null, retry: () => void): ReadState<T> {
   const answered = response !== null && isAnswered(response.outcome);
-  const notice = response && !answered ? <OutcomeView response={response} onRetry={retry} compact>{() => null}</OutcomeView> : undefined;
+  const renderNotice = response && !answered
+    ? (onRetry: () => void) => <OutcomeView response={response} onRetry={onRetry} compact>{() => null}</OutcomeView>
+    : undefined;
+  const notice = renderNotice?.(retry);
   return {
     status: response ? answered ? 'done' : 'error' : 'loading',
     completedAt, data: answered ? response.data : null, denied: response?.outcome === 'forbidden',
     code: response && !answered ? response.message : undefined,
-    notice, noticeLabel: notice && response ? <OutcomeName response={response} /> : undefined, retry,
+    notice, ...(renderNotice ? { renderNotice } : {}), noticeLabel: notice && response ? <OutcomeName response={response} /> : undefined, retry,
   };
 }
 

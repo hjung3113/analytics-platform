@@ -46,7 +46,10 @@ type Submission = {
   retry?: WriteResult['retry'];
 };
 type Running = { status: 'running'; cursor: Cursor; submission: Submission; previousModelEpoch?: number };
-type Failure = { status: 'failed'; cursor: Cursor & { next: Step }; submission: Submission; result: WriteResult; submittedAttachmentIds: readonly string[] };
+type Failure = {
+  status: 'failed'; cursor: Cursor & { next: Step }; submission: Submission; result: WriteResult;
+  submittedAttachmentIds: readonly string[]; recheckProject: boolean;
+};
 type State = { status: 'idle' | 'retired'; cursor: Cursor } | Running | Failure;
 
 function attachmentsForStep(step: Step, { documents, logs }: Input): readonly string[] {
@@ -62,10 +65,12 @@ function useRegistrationProof(modelId: string, modelRead: ReadState<{ rows: Mode
   const projectId = cursor.next === 'create' ? undefined : cursor.projectId;
   const roundId = 'roundId' in cursor ? cursor.roundId : undefined;
   const projected = model.value?.project;
-  const matchingProject = projectId !== undefined && projected?.projectId === projectId && typeof projected.stage === 'string'
+  // A stage refusal supersedes the old projection. Only a new exact Project read can authorize the workspace link.
+  const recheckProject = state.status === 'failed' && state.recheckProject;
+  const matchingProject = !recheckProject && projectId !== undefined && projected?.projectId === projectId && typeof projected.stage === 'string'
     ? projected : null;
   const useExactProject = state.status !== 'retired' && model.isHeld && projectId !== undefined && !matchingProject;
-  const projectRead = protectedLifecycleApi.useRead<Project>('projectDetail', { projectId }, useExactProject);
+  const projectRead = protectedLifecycleApi.useRead<Project>('projectDetail', { projectId }, useExactProject, recheckProject ? 'registration-stage-change' : undefined);
   const projectProof = proveRead(projectRead, item =>
     item && item.id === projectId && item.modelId === modelId && typeof item.stage === 'string' ? item : null);
   const project = matchingProject ?? (projectProof.kind === 'held' ? projectProof.value : null);
@@ -89,6 +94,7 @@ function useRegistrationProof(modelId: string, modelRead: ReadState<{ rows: Mode
     ...(right ? [requireRight(can(right.permission))] : []),
     ...(useExactProject ? [projectProof] : []),
     ...(useExactRound ? [roundProof] : []),
+    ...(cursor.next === 'request' && round ? [requireRight(round.status === 'open')] : []),
     ...(requiresFreshModel ? [{ kind: 'proving', gateClosed: false } as const] : []),
   ];
   const subject = evaluateSubject(JSON.stringify([modelId, projectId, roundId]), modelProof, ...prerequisites);
@@ -96,7 +102,7 @@ function useRegistrationProof(modelId: string, modelRead: ReadState<{ rows: Mode
     (replayCreate || !projected || isClosedProjectStage(projected.stage)));
   const notice = useExactProject && project === null ? projectRead : useExactRound && round === null ? roundRead : null;
 
-  return { subject, project, round, eligible, notice };
+  return { subject, project, eligible, notice };
 }
 
 export function useRegistrationStart(modelId: string, modelRead: ReadState<{ rows: Model[] }>, model: SubjectHandle<Model>) {
@@ -149,14 +155,10 @@ export function useRegistrationStart(modelId: string, modelRead: ReadState<{ row
       }
       const step = cursor.next;
       const submittedAttachmentIds = attachmentsForStep(step, input);
-      const fail = (result: WriteResult) => setState(current => current === state
-        ? { status: 'failed', cursor, submission, result, submittedAttachmentIds } : current);
+      const fail = (result: WriteResult, recheckProject = false) => setState(current => current === state
+        ? { status: 'failed', cursor, submission, result, submittedAttachmentIds, recheckProject } : current);
       if (step === 'open' && proof.project?.stage !== 'kickoff') {
         fail(stageChanged);
-        return;
-      }
-      if (step === 'request' && proof.round?.status !== 'open') {
-        setState({ status: 'retired', cursor });
         return;
       }
       const modelEpoch = modelRead.protection?.refreshEpoch;
@@ -176,9 +178,13 @@ export function useRegistrationStart(modelId: string, modelRead: ReadState<{ row
       }
       void dispatch().then(result => {
         if (flight.current !== state) return;
-        const next = acknowledge(cursor, result);
+        if (refusesRegistrationTarget(step, result)) {
+          setState(current => current === state ? { status: 'retired', cursor } : current);
+          return;
+        }
+        const next = acknowledge(cursor, result, submittedAttachmentIds);
         if (next) advance(next, step === 'request' ? undefined : modelEpoch);
-        else fail(result.outcome === 'ok' ? missingReceipt : result);
+        else fail(result.outcome === 'ok' ? missingReceipt : result, step === 'open' && rejectsField(result, 'expectedStage', 'project_stage_changed'));
       }, error => {
         // Kernel still records invalidation for writes whose delivery is rejected with their owner.
         if (flight.current === state && !(error instanceof DOMException && error.name === 'AbortError')) fail(missingReceipt);
@@ -187,7 +193,7 @@ export function useRegistrationStart(modelId: string, modelRead: ReadState<{ row
   });
 
   function start(input: Input, onSuccess: Submission['onSuccess'], onFailure: Submission['onFailure']) {
-    if (input.modelId !== modelId || state.status === 'running' || state.status === 'retired' || !proof.eligible) return;
+    if (input.modelId !== modelId || state.status === 'running' || state.status === 'retired' || (state.status === 'failed' && state.recheckProject) || !proof.eligible) return;
     const unknown = state.status === 'failed' && state.result.outcome === 'unknown' ? state : null;
     if (unknown && !unknown.result.retry) return;
     send(() => setState(current => current === state ? {
@@ -198,19 +204,41 @@ export function useRegistrationStart(modelId: string, modelRead: ReadState<{ row
   return { state, start, proof: proof.subject, proofNotice: proof.notice };
 }
 
-function acknowledge(cursor: Cursor, result: WriteResult): Cursor | null {
+function rejectsField(result: WriteResult, field: string, ...codes: string[]): boolean {
+  return result.outcome === 'invalid' && result.fieldErrors.some(({ path, code }) =>
+    path.length === 1 && path[0] === field && codes.includes(code));
+}
+
+function refusesRegistrationTarget(step: Step, result: WriteResult): boolean {
+  switch (step) {
+    case 'create': return rejectsField(result, 'modelId', 'not_found', 'inactive');
+    case 'attach': return result.outcome === 'not_found';
+    case 'open': return rejectsField(result, 'projectId', 'not_found');
+    case 'request': return rejectsField(result, 'roundId', 'not_found', 'round_closed');
+  }
+}
+
+function acknowledge(cursor: Cursor, result: WriteResult, submittedAttachmentIds: readonly string[]): Cursor | null {
   if (result.outcome !== 'ok') return null;
   switch (cursor.next) {
     case 'create': {
       const id = result.data?.projectId;
       return typeof id === 'string' && isUuid(id) ? { next: 'attach', projectId: id.toLowerCase() } : null;
     }
-    case 'attach': return { next: 'open', projectId: cursor.projectId };
+    case 'attach': {
+      const attachmentIds = result.data?.attachmentIds;
+      if (!Array.isArray(attachmentIds) || attachmentIds.length !== submittedAttachmentIds.length) return null;
+      const confirmed = new Set<unknown>(attachmentIds);
+      return submittedAttachmentIds.every(id => confirmed.has(id)) ? { next: 'open', projectId: cursor.projectId } : null;
+    }
     case 'open': {
       const id = result.data?.roundId;
       return typeof id === 'string' && isUuid(id) ? { next: 'request', projectId: cursor.projectId, roundId: id.toLowerCase() } : null;
     }
-    case 'request': return { ...cursor, next: 'done' };
+    case 'request': {
+      const id = result.data?.requestId;
+      return typeof id === 'string' && isUuid(id) ? { ...cursor, next: 'done' } : null;
+    }
     case 'done': return null;
   }
 }

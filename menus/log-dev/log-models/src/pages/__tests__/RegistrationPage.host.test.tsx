@@ -55,7 +55,7 @@ function RefreshModels() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, budgetInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen, proofFixture }: {
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, budgetInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen, writeRefusal, proofFixture }: {
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
   beforeUpload?: Promise<void>;
@@ -63,14 +63,15 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   budgetInspection?: boolean;
   beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
   refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean; advanceBeforeOpen?: boolean;
+  writeRefusal?: (step: number) => ActionResponse<unknown> | undefined;
   proofFixture?: {
     afterCreate?: Promise<void>;
     holdRefresh?: () => Promise<void>;
     hideProject?: boolean;
     latestRoundId?: string;
     rejectProject?: () => boolean;
-    project?: () => Promise<{ id: string; modelId: string; stage: string }>;
-    round?: () => Promise<{ id: string; projectId: string; status: string }>;
+    project?: () => Promise<{ id: string; modelId: string; stage: string } | null>;
+    round?: () => Promise<{ id: string; projectId: string; status: string } | null>;
   };
 } = {}) {
   const storage = memoryStorage();
@@ -110,7 +111,8 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       }
       if (req.endpoint === 'logLifecycle.projectDetail' && proofFixture?.project) {
         if (proofFixture.rejectProject?.()) return { ...ok(null), outcome: 'error', recovery: { retryable: true } };
-        return ok(await proofFixture.project());
+        const detail = await proofFixture.project();
+        return ok(detail);
       }
       if (req.endpoint === 'logLifecycle.roundDetail' && proofFixture?.round) return ok(await proofFixture.round());
       if (req.endpoint === 'logLifecycle.roundWorkspace') return ok({
@@ -157,6 +159,8 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       const tried = actions.some(previous => previous.action === action.action);
       actions.push(action);
       if (beforeWrite) await beforeWrite(step);
+      const refusal = writeRefusal?.(step);
+      if (refusal) return refusal;
       if (step === 0 && committedCreateKey && action.idempotencyKey === committedCreateKey) return { ...saved({ projectId, version: '2' }), replayed: true };
       if (step === 0 && createConflict) existing = true;
       if (step === 0 && existing) return invalid(['modelId'], 'open_project_exists');
@@ -183,7 +187,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
         workspaceStage = 'kickoff';
         return saved(missingCreateReceipt ? null : { projectId, version: '2' });
       }
-      if (step === 1) return saved({ attachmentIds: [modelId] });
+      if (step === 1) return saved({ attachmentIds: (action.input as { attachmentIds: string[] }).attachmentIds });
       if (step === 2 && advanceBeforeOpen) {
         workspaceStage = 'alpha';
         if ((action.input as Record<string, unknown>).expectedStage === 'kickoff') return invalid(['expectedStage'], 'project_stage_changed');
@@ -1206,11 +1210,11 @@ it('shows plain failure when an unknown outcome has no retry callback', async ()
 });
 
 it('explains the stage change and links the workspace when the first Round is refused', async () => {
-  const { actions } = mount({ advanceBeforeOpen: true });
+  const { actions } = mount({ advanceBeforeOpen: true, proofFixture: { project: async () => ({ id: projectId, modelId, stage: 'alpha' }) } });
   await review({ logs: true });
   click('등록하고 자동 검증 시작');
   expect(await screen.findByRole('alert')).toHaveTextContent('개발 단계가 바뀌었습니다');
-  const workspace = screen.getByRole('link', { name: '작업 공간 열기' });
+  const workspace = await screen.findByRole('link', { name: '작업 공간 열기' });
   expect(workspace).toHaveAttribute('href', expect.stringContaining(`/logDev/log-model-project/${projectId}`));
   expect(button('다시 시도')).toBeDisabled();
   expect(actions.map(action => action.action)).toEqual([steps[0], steps[2]]);
@@ -1409,4 +1413,127 @@ it.each([false, true])('registration waits to navigate after a receipt arrives u
     await waitFor(() => expect(location.pathname).toContain(projectId));
   }
   expect(actions.map(action => action.action)).toEqual([steps[0], steps[2], steps[3]]);
+});
+
+it.each([false, true])('dismisses the open Model-step calendar and protects the date (forced input: %s)', async forceInput => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let hold = false;
+  const { modelReads } = mount({ proofFixture: { holdRefresh: async () => { if (hold) await held; } } });
+  const input = await ready();
+  fireEvent.change(input, { target: { value: '2026-12-20' } });
+  click('달력 열기');
+  const calendar = await screen.findByRole('table', { name: /2026/ });
+  const selectedDay = within(calendar).getByRole('button', { pressed: true });
+  const anotherDay = within(calendar).getAllByRole('button').find(day => day !== selectedDay)!;
+
+  hold = true;
+  click('Refresh Models fixture');
+  await waitFor(() => expect(input).toBeDisabled());
+  expect(screen.queryByRole('table', { name: /2026/ })).toBeNull();
+  fireEvent.keyDown(anotherDay, { key: 'Enter' });
+  fireEvent.click(anotherDay);
+  if (forceInput) fireEvent.change(input, { target: { value: '2026-12-21' } });
+  else await userEvent.type(input, '2026-12-21');
+  expect(modelReads).toEqual([false]);
+
+  await act(async () => release());
+  await waitFor(() => expect(input).toBeEnabled());
+  expect(screen.queryByRole('table', { name: /2026/ })).toBeNull();
+  if (!forceInput) {
+    expect(input).toHaveValue('2026-12-20');
+    click('달력 열기');
+    expect(within(await screen.findByRole('table', { name: /2026/ })).getByRole('button', { pressed: true })).toHaveTextContent('20');
+    await userEvent.keyboard('{Escape}');
+  }
+  click('다음');
+  click('로그 없이 등록');
+  expect(screen.getByText('목표일', { selector: 'dt' }).nextElementSibling).toHaveTextContent('2026-12-20');
+});
+
+it.each([
+  { step: 0, result: invalid(['modelId'], 'not_found') },
+  { step: 0, result: invalid(['modelId'], 'inactive') },
+  { step: 1, result: { ...saved(null), outcome: 'not_found' } as const },
+  { step: 2, result: invalid(['projectId'], 'not_found') },
+  { step: 3, result: invalid(['roundId'], 'not_found') },
+  { step: 3, result: invalid(['roundId'], 'round_closed') },
+])('retires registration after current target loss reported by step $step ($result.fieldErrors)', async ({ step, result }) => {
+  const { actions } = mount({ writeRefusal: index => index === step ? result : undefined });
+  await review({ documents: true, logs: true });
+  const submit = button('등록하고 자동 검증 시작');
+  fireEvent.click(submit);
+  expect(await screen.findByRole('alert')).toHaveTextContent('항목을 찾을 수 없거나 읽을 수 없습니다.');
+  expect(submit).toBeDisabled();
+  expect(screen.queryByRole('link', { name: '작업 공간 열기' })).toBeNull();
+  fireEvent.submit(submit.closest('form')!);
+  expect(actions.map(action => action.action)).toEqual(steps.slice(0, step + 1));
+  expect(location.pathname).toBe('/logDev/log-models');
+});
+
+it.each([true, false])('requires a new exact Project answer after a server stage change (found: %s)', async found => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const project = vi.fn(async () => {
+    await held;
+    return found ? { id: projectId, modelId, stage: 'alpha' } : null;
+  });
+  const { actions } = mount({
+    proofFixture: { project },
+    writeRefusal: step => step === 2 ? invalid(['expectedStage'], 'project_stage_changed') : undefined,
+  });
+  await review({ logs: true });
+  click('등록하고 자동 검증 시작');
+  expect(await screen.findByRole('alert')).toHaveTextContent('개발 단계가 바뀌었습니다');
+  const retry = button('다시 시도');
+  expect(retry).toBeDisabled();
+  expect(screen.queryByRole('link', { name: '작업 공간 열기' })).toBeNull();
+  await waitFor(() => expect(project).toHaveBeenCalledTimes(1));
+  await act(async () => release());
+  if (found) {
+    const link = await screen.findByRole('link', { name: '작업 공간 열기' });
+    expect(link).toHaveAttribute('href', expect.stringContaining(projectId));
+  } else {
+    expect(await screen.findByRole('alert')).toHaveTextContent('항목을 찾을 수 없거나 읽을 수 없습니다.');
+    expect(screen.queryByRole('link', { name: '작업 공간 열기' })).toBeNull();
+  }
+  expect(retry).toBeDisabled();
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[2]]);
+});
+
+
+it.each([
+  { step: 1, receipt: { attachmentIds: [projectId] } },
+  { step: 3, receipt: { requestId: 'invalid' } },
+])('keeps registration at step $step after an unconfirmed success receipt', async ({ step, receipt }) => {
+  const { actions } = mount({ writeRefusal: index => index === step ? saved(receipt) : undefined });
+  await review({ documents: true, logs: true });
+  click('등록하고 자동 검증 시작');
+  expect(await screen.findByRole('button', { name: '다시 시도' })).toBeDisabled();
+  expect(actions.map(action => action.action)).toEqual(steps.slice(0, step + 1));
+  expect(location.pathname).toBe('/logDev/log-models');
+});
+
+
+it.each([true, false])('withholds Request when the exact Round is closed or absent (closed: %s)', async closed => {
+  const round = vi.fn(async () => closed ? { id: roundId, projectId, status: 'closed' } : null);
+  const { actions } = mount({ proofFixture: { latestRoundId: modelId, round } });
+  await review({ logs: true });
+  const submit = button('등록하고 자동 검증 시작');
+  fireEvent.click(submit);
+  expect(await screen.findByRole('alert')).toHaveTextContent('항목을 찾을 수 없거나 읽을 수 없습니다.');
+  expect(round).toHaveBeenCalledTimes(1);
+  expect(submit).toBeDisabled();
+  expect(screen.queryByRole('link', { name: '작업 공간 열기' })).toBeNull();
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[2]]);
+});
+
+
+it.each(['ownerActorId', 'softwareId'])('returns a create refusal for %s to the editable Model step', async field => {
+  const { actions } = mount({ writeRefusal: step => step === 0 ? invalid([field], 'not_found') : undefined });
+  await review();
+  click('등록');
+  expect(await screen.findByRole('combobox', { name: field === 'ownerActorId' ? '담당자' : 'SW 버전' }))
+    .toHaveAccessibleDescription(expect.stringContaining('찾을 수 없'));
+  expect(actions.map(action => action.action)).toEqual([steps[0]]);
 });
