@@ -69,12 +69,15 @@ export function draftEndpoints(deps: LogKnowledgeDeps) {
       async handle(args) {
         const draftId = draftIdOf(args.params);
         if (draftId === null) return { outcome: 'error', data: null, message: 'draftId must be a uuid string' };
-        const holdsPublish = await holdsMenuPermission(deps.checkService, args.actor, ITEM_PERMISSION);
-        const detail = await getDraftDetail(deps.db, args.actor.workspace_id, draftId, {
-          workspaceId: args.actor.workspace_id,
-          actorId: args.actor.actor_id,
-          holdsPublish,
-        });
+        const { actor } = args;
+        const detail = await deps.db.transaction(async (tx) => {
+          const holdsPublish = await holdsMenuPermission(deps.checkService, actor, ITEM_PERMISSION, { tx });
+          return getDraftDetail(tx, actor.workspace_id, draftId, {
+            workspaceId: actor.workspace_id,
+            actorId: actor.actor_id,
+            holdsPublish,
+          });
+        }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
         return { outcome: 'ok', data: detail };
       },
     } satisfies MenuEndpointDeclaration<DraftDetail | null>,
