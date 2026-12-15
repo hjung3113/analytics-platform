@@ -246,6 +246,19 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     expect((await act('validationIssueCorrect', input('validationIssueCorrect'), other)).outcome).toBe('forbidden');
     expect(detailOf(await read('validationIssueDetail')).occurrences.rows).toMatchObject([{ id: occurrenceId, evidence: [{ fileRef: 'synthetic.log', fileSha256: 'b'.repeat(64) }] }]);
   });
+  it.each(['title', 'body', 'expected', 'actual', 'repro'])('replays a validated %s correction in issue detail', async field => {
+    const reporter = await person();
+    await grant(reporter, 'lifecycle.issue.contribute');
+    const target = await service.execute(caller(reporter), 'create', input('validationIssueRegister'), id());
+    const privateText = `Synthetic correction for ${field}`;
+    const correction = await act('validationIssueCorrect', { issueId: target.id, field, body: privateText }, reporter);
+    expect(correction.outcome).toBe('ok');
+    const audit = await query("select detail from core.audit_log where subject_id=$1 and event_type='lifecycle.validation_issue.field_corrected'", [target.id]);
+    expect(audit.rows).toEqual([{ detail: { eventId: idOf(correction), field, correctsEventId: null } }]);
+    expect(await read('validationIssueDetail', { issueId: target.id }))
+      .toMatchObject({ outcome: 'ok', data: { [field]: privateText } });
+  });
+
   it('revokes a capability in the same session before replay and the next write', async () => {
     const who = await person();
     await grant(who, 'lifecycle.issue.contribute');

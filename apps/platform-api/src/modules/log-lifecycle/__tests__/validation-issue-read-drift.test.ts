@@ -21,6 +21,8 @@ it('returns a visible issue list with the screen rows and counts', () => {
   expectTypeOf<List>().not.toBeAny();
   expectTypeOf<List>().not.toBeNever();
   expectTypeOf<List>().toExtend<CursorPage<ValidationIssueRow>>();
+  expectTypeOf<keyof List>().toEqualTypeOf<keyof CursorPage<ValidationIssueRow> | 'counts'>();
+  expectTypeOf<List['nextCursor']>().toEqualTypeOf<CursorPage<ValidationIssueRow>['nextCursor']>();
   expectTypeOf<List['rows'][number]>().toEqualTypeOf<ValidationIssueRow>();
   expectTypeOf<List['counts']>().toEqualTypeOf<{ open: number; closed: number; byState: Record<string, number> }>();
 });
@@ -31,6 +33,7 @@ it('returns the menu detail with screen occurrences or null for a hidden issue',
   expectTypeOf<Detail>().not.toBeAny();
   expectTypeOf<Visible>().not.toBeNever();
   expectTypeOf<Detail>().toExtend<ValidationIssueDetail | null>();
+  expectTypeOf<keyof Visible>().toEqualTypeOf<keyof ValidationIssueDetail>();
   expectTypeOf<null>().toExtend<Detail>();
   expectTypeOf<Visible['occurrences']>().toEqualTypeOf<ValidationIssueDetail['occurrences']>();
   expectTypeOf<null>().toExtend<Visible['lastTransition']>();

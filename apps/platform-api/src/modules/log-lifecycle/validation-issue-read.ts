@@ -10,7 +10,6 @@ import {
   VALIDATION_ISSUE_ACTIVITY_KINDS_BY_CATEGORY,
   VALIDATION_ISSUE_LIMITS as L,
   type ValidationIssueActivityCategory,
-  type ValidationIssueActivityResponse,
 } from '@ap/feature-shared';
 import { CLOSED_ISSUE_STATES, ISSUE_STATES, OPEN_ISSUE_STATES } from './domain/validation-issue-states.js';
 import { discussionVisible, readIssueActivity, readIssueDetail, readIssueList, readIssueOccurrences, readIssueStateCounts, readRoundDiscussion, rejudgeIssueDetail, type ActivityPageKey, type DiscussionTarget, type IssueFilters, type IssuePageKey } from './repositories/validation-issue-read.js';
@@ -77,7 +76,7 @@ export function createValidationIssueReader(deps: { db: Db }) {
     return page(caller, ['occurrences', issueId], options,
       (snapshot, after, limit) => readIssueOccurrences(deps.db, viewerOf(caller), issueId, snapshot, after, limit), row => row.createdAt);
   }
-  async function activity(caller: Caller, issueId: string, options: unknown, categories?: readonly ValidationIssueActivityCategory[]): Promise<ValidationIssueActivityResponse> {
+  async function activity(caller: Caller, issueId: string, options: unknown, categories?: readonly ValidationIssueActivityCategory[]) {
     id.parse(issueId);
     const target: DiscussionTarget = { kind: 'issue', id: issueId };
     const viewer = viewerOf(caller);

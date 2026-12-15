@@ -1,4 +1,5 @@
 import type { ValidationIssueActivityEntry } from '@ap/feature-shared';
+import { VALIDATION_ISSUE_FIELDS } from '@ap/feature-shared/enums';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Tx } from '../../../db/tx.js';
 import { isoInstantSql } from '../../../lib/pg-timestamp.js';
@@ -72,8 +73,8 @@ export async function readIssueDetail(tx: Tx, viewer: Viewer, issueId: string) {
     join log_lifecycle.validation_issue i on i.workspace_id = e.workspace_id and i.id = e.issue_id where e.workspace_id = ${viewer.workspaceId}::uuid
     and e.issue_id = ${issueId}::uuid and ${issueVisibleSql(viewer, sql`i`)} order by e.field, e.created_at desc, e.id desc`);
   for (const event of corrections.rows) {
-    const field = event.field;
-    if (field === 'title' || field === 'body' || field === 'expected' || field === 'actual' || field === 'repro') row[field] = event.body as string;
+    const field = VALIDATION_ISSUE_FIELDS.find(allowed => allowed === event.field);
+    if (field !== undefined) row[field] = event.body as string;
   }
   // #1808 H3: the current state is the last transition's `to_state`, or `reported` when there is none.
   const head = await tx.execute(sql`select ${transitionColumns(viewer)} from log_lifecycle.validation_issue_transition t
@@ -161,7 +162,7 @@ export async function readIssueActivity(
     kinds: readonly ActivityKind[];
     page: { snapshot: string; before: ActivityPageKey | null; limit: number };
   },
-): Promise<{ rows: ValidationIssueActivityEntry[]; olderAfter?: ActivityPageKey } | null> {
+) {
   const sources: Record<ActivityKind, { table: SQL; payload: SQL; visible?: SQL } | null> = {
     comment: {
       table: sql`log_lifecycle.validation_issue_comment`,
@@ -237,7 +238,8 @@ export async function readIssueActivity(
       select case candidate.kind ${sql.join(projections, sql` `)} end as visible_entry
       from (${visibleIssue}) issue left join ${source} on true
       order by candidate.position`);
-    return rows.length ? rows.flatMap(row => row.visible_entry ?? []) : null;
+    // Keep the named wire type at the SQL boundary for declaration emit.
+    return rows.length ? rows.flatMap<ValidationIssueActivityEntry>(row => row.visible_entry ?? []) : null;
   }
   let rows = await project(sql`unnest(${sql.param(keys.map(row => row.entry))}::uuid[], ${sql.param(keys.map(row => row.kind))}::text[])
     with ordinality as candidate(id, kind, position)`);

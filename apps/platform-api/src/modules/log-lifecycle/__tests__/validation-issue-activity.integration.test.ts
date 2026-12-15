@@ -221,6 +221,19 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue activi
     expect(await read({ categories: ['history'], cursor, limit: 1 })).toMatchObject({ outcome: 'error', data: null, message: 'cursor_invalid' });
   });
 
+  it('exposes only public keys on a populated activity page and its projected entries', async () => {
+    const result = await page({ limit: 4 });
+    expect(Object.keys(result).sort()).toEqual(['olderCursor', 'rows']);
+    expect(result.olderCursor).toBeTypeOf('string');
+    const common = ['actorId', 'at', 'id', 'kind'];
+    expect(result.rows.map(row => Object.keys(row).sort())).toEqual([
+      ['attemptId', 'evidenceCount', 'roundId', 'ruleResultId'],
+      ['body', 'correctsEventId', 'field'],
+      ['assigneeActorId', 'basisCommentId', 'duplicateOfIssueId', 'from', 'occurrenceId', 'reason', 'to'],
+      ['body', 'bodyRichContent', 'correctsCommentId', 'references'],
+    ].map(keys => [...common, ...keys].sort()));
+  });
+
   it('returns rich content and correction provenance, with empty references', async () => {
     const { rows } = await page({ categories: ['comment'] });
     expect(rows).toEqual([
