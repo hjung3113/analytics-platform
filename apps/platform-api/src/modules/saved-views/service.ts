@@ -4,6 +4,7 @@ import type { DatabaseError } from 'pg';
 import { z } from 'zod';
 
 import {
+  isVocTabAllowedForView,
   listFindingsQuerySchema,
   listTaskRequestsQuerySchema,
   listTasksQuerySchema,
@@ -28,6 +29,10 @@ const filterSchemaBySurface: Record<SavedViewSurface, z.ZodTypeAny> = {
   findings: listFindingsQuerySchema.omit({ cursor: true, limit: true }).strict(),
 };
 
+const vocWriteFilterSchema = listVocsQuerySchema.refine(({ view, tab }) =>
+  isVocTabAllowedForView(view, tab),
+);
+
 export interface SavedViewDto {
   id: string;
   surface: SavedViewSurface;
@@ -48,11 +53,18 @@ export interface UpdateSavedViewInput {
   filter?: Record<string, unknown>;
 }
 
-function validateFilter(surface: SavedViewSurface, filter: unknown): Record<string, unknown> {
+function validateFilter(
+  surface: SavedViewSurface,
+  filter: unknown,
+  operation: 'read' | 'write',
+): Record<string, unknown> {
   if (filter === null || typeof filter !== 'object' || Array.isArray(filter)) {
     throw new HttpError('validation.failed', 'saved view filter must be an object');
   }
-  const parsed = filterSchemaBySurface[surface].safeParse(filter);
+  const schema = surface === 'voc' && operation === 'write'
+    ? vocWriteFilterSchema
+    : filterSchemaBySurface[surface];
+  const parsed = schema.safeParse(filter);
   if (!parsed.success) {
     throw new HttpError('validation.failed', 'saved view filter is not valid for its surface');
   }
@@ -68,9 +80,9 @@ function toDto(row: typeof savedViews.$inferSelect): SavedViewDto {
     id: row.id,
     surface,
     name: row.name,
-    // Stored payload is always rechecked. A stale/manual DB value therefore
-    // rejects this read with 422 instead of becoming an omitted/unfiltered list.
-    filter: validateFilter(surface, row.filterPayload),
+    // Recheck the stored wire shape. Keep historical cross-view VOC tabs
+    // listed so the sidebar can reject apply and still offer deletion.
+    filter: validateFilter(surface, row.filterPayload, 'read'),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };
@@ -111,7 +123,7 @@ export function createSavedViewsService({ db }: { db: Db }) {
       const name = input.name.trim();
       if (name.length === 0)
         throw new HttpError('validation.failed', 'saved view name is required');
-      const filter = validateFilter(input.surface, input.filter);
+      const filter = validateFilter(input.surface, input.filter, 'write');
       try {
         const rows = await db
           .insert(savedViews)
@@ -143,10 +155,11 @@ export function createSavedViewsService({ db }: { db: Db }) {
       const name = input.name === undefined ? current.name : input.name.trim();
       if (name.length === 0)
         throw new HttpError('validation.failed', 'saved view name is required');
-      const filter =
-        input.filter === undefined
-          ? validateFilter(savedViewSurfaceSchema.parse(current.surface), current.filterPayload)
-          : validateFilter(savedViewSurfaceSchema.parse(current.surface), input.filter);
+      const filter = validateFilter(
+        savedViewSurfaceSchema.parse(current.surface),
+        input.filter === undefined ? current.filterPayload : input.filter,
+        'write',
+      );
       try {
         const rows = await db
           .update(savedViews)

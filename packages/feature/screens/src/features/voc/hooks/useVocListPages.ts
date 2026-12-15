@@ -4,6 +4,7 @@ import { permissionCheckQueryOptions } from '../../../lib/cross-system/usePermis
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import { hashKey, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { vocListPagesKey } from '../lib/voc-list-pages-cache';
 import { type UseVocListParams, type VocListPage, fetchVocListPage } from './useVocList';
 
 export const VOC_PAGE_SIZE = 50;
@@ -59,7 +60,7 @@ export type UseVocListPagesParams = Pick<
 export function useVocListPages(params: UseVocListPagesParams) {
   const { view, managedSystemId, tab, q, filters, sort } = params;
   // q sits in a plain-object segment so placeholderDataForSearchOnly can drop it.
-  const queryKey = ['vocs', view, 'pages', { managedSystemId, tab, q, filters, sort }] as const;
+  const queryKey = [...vocListPagesKey(view), { managedSystemId, tab, q, filters, sort }] as const;
   // TanStack supplies the last data-bearing query, which may predate a pending
   // search. Track the immediately requested key too, so a later tab click cannot
   // inherit that search's exception. State adjustment avoids render-time ref writes.

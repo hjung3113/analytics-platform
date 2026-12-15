@@ -30,8 +30,12 @@ function commaListOf<T extends z.ZodTypeAny>(itemSchema: T) {
 const inboxOnlyTabs = ['all', 'mine'] as const;
 type InboxOnlyTab = typeof inboxOnlyTabs[number];
 
-export function isInboxOnlyVocTab(tab: string | undefined): tab is InboxOnlyTab {
+export function isInboxOnlyVocTab(tab: unknown): tab is InboxOnlyTab {
   return inboxOnlyTabs.some((value) => value === tab);
+}
+
+export function isVocTabAllowedForView(view: string, tab: unknown): boolean {
+  return view === 'inbox' || !isInboxOnlyVocTab(tab);
 }
 
 export const vocTabEnumSchema = z.enum([

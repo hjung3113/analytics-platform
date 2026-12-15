@@ -37,6 +37,7 @@ import {
   type TriageSnapshot,
   isTriageFullOutput,
 } from '../lib/triage-types';
+import { refreshInboxPagesAfterOwnershipChange } from '../lib/voc-list-pages-cache';
 import type { TriageQueueOutcome } from './useTriageQueue';
 import { type CallToken, useUndoableMutation } from './useUndoableMutation';
 
@@ -76,6 +77,15 @@ export function useTriageCommand({
   const invalidateTriageLists = () => {
     void queryClient.invalidateQueries({ queryKey: ['vocs', 'triage'] });
   };
+  const refreshInboxIfOwnerChanged = (
+    input: TriageInput,
+    prior: Pick<TriageSnapshot, 'ownerUserId' | 'ownerTeamId'>,
+  ) => {
+    if (input.kind !== 'skip' &&
+      (input.ownerUserId !== prior.ownerUserId || input.ownerTeamId !== prior.ownerTeamId)) {
+      refreshInboxPagesAfterOwnershipChange(queryClient);
+    }
+  };
 
   // Panel-level lock for idempotency_key_reuse (per spec §5.3 + PLAN-21 §307)
   const [panelLocked, setPanelLocked] = React.useState(false);
@@ -111,6 +121,10 @@ export function useTriageCommand({
     mutationFn: async (input: TriageInput): Promise<TriageOutput> => {
       try {
         const output = await patchVocTriage(input);
+        refreshInboxIfOwnerChanged(input, {
+          ownerUserId: voc.owner_user_id ?? null,
+          ownerTeamId: voc.owner_team_id ?? null,
+        });
         if (!undoneRef.current.has(input)) {
           countedRef.current.add(input);
           onProcessedRef.current?.(1);
@@ -164,6 +178,7 @@ export function useTriageCommand({
           snapshot,
           output,
           restore: (vocId: string) => {
+            refreshInboxIfOwnerChanged(snapshot.input, snapshot);
             onOptimisticRestoreRef.current?.(
               vocId,
               ...(onQueueOutcomeRef.current ? [snapshot.input] : []),

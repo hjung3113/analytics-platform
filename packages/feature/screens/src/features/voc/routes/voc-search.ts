@@ -4,7 +4,7 @@ import { isSearchFieldValueValid, parseRouteSearch, returnToField } from '../../
 // The route file re-exports these for existing consumers (findings route,
 // tests).
 
-import { isInboxOnlyVocTab, listVocsQuerySchema, vocTabEnumSchema } from '@ap/feature-shared';
+import { isVocTabAllowedForView, listVocsQuerySchema, vocTabEnumSchema } from '@ap/feature-shared';
 import { z } from 'zod';
 
 export const vocSearchSchema = z
@@ -41,7 +41,7 @@ export type VocSearch = z.infer<typeof vocSearchSchema>;
 
 export function validateVocSearch(raw: unknown) {
   const search = parseRouteSearch(vocSearchSchema, raw);
-  if ((search.view === 'my' || search.view === 'triage') && isInboxOnlyVocTab(search.tab)) {
+  if (!isVocTabAllowedForView(search.view ?? VOC_DEFAULT_VIEW, search.tab)) {
     return { ...search, tab: undefined };
   }
   return search;
@@ -53,6 +53,11 @@ export function validateVocSearch(raw: unknown) {
  */
 export function isVocSearchValueValid(key: string, value: string): boolean {
   return isSearchFieldValueValid(vocSearchSchema, key, value);
+}
+
+export function isTriageSearchValueValid(key: string, value: string): boolean {
+  return isVocSearchValueValid(key, value) &&
+    (key !== 'tab' || isVocTabAllowedForView('triage', value));
 }
 
 // Lives here (not in VocRouteShell.tsx) so the route file's component import
