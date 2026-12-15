@@ -3,7 +3,7 @@ import * as echarts from 'echarts/core';
 import { BarChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, LegendComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
-import type { ECharts } from 'echarts/core';
+import type { ECharts, SeriesModel } from 'echarts/core';
 import type { CustomSeriesOption } from 'echarts/charts';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
@@ -1115,6 +1115,18 @@ function draw(option: Record<string, unknown>, label: string) {
   return { ...view, chart: echarts.getInstanceByDom(view.getByRole('img', { name: label }))! };
 }
 
+function seriesMark(chart: ECharts, dataIndex: number) {
+  const data = (chart as unknown as { getModel(): { getSeriesByIndex(index: number): SeriesModel } })
+    .getModel().getSeriesByIndex(0).getData();
+  const mark = data.getItemGraphicEl(dataIndex);
+  assert(mark, `Expected a rendered mark at index ${dataIndex}`);
+  return mark;
+}
+
+function isMarkPainted(chart: ECharts, mark: ReturnType<typeof seriesMark>) {
+  return chart.getZr().storage.getDisplayList().some(element => element === mark);
+}
+
 type MotionPointer = { animation?: boolean; value?: number; status?: string };
 function motionOption(chart: ECharts) {
   return chart.getOption() as {
@@ -1133,6 +1145,7 @@ describe('real-engine chart motion', () => {
     } as CanvasRenderingContext2D);
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     document.documentElement.removeAttribute('data-motion');
@@ -1207,27 +1220,48 @@ describe('real-engine chart motion', () => {
       '__fromStateTransition' in animator && animator.__fromStateTransition === 'emphasis'))).toBe(true);
   });
 
-  it('leaves zoom, legend and Brush actions on the engine motion path', async () => {
+  it('runs animated zoom and Brush actions and hides stock bars on the legend paint', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     setMotion('on');
+    const seriesName = 'values';
+    const brushFill = '#13579b';
     const { chart } = mount({
-      ...motionDrawing, series: [{ ...bars(), name: 'values' }],
-      dataZoom: { type: 'inside', start: 0, end: 100 }, legend: { data: ['values'] }, brush: { xAxisIndex: 0 },
+      ...motionDrawing, series: [{ ...bars(), name: seriesName }],
+      dataZoom: { type: 'inside', start: 0, end: 100 },
+      legend: { data: [seriesName] }, brush: { xAxisIndex: 0, brushStyle: { color: brushFill } },
     }, 'action motion');
     const zr = chart.getZr();
     const zoomDuration = 400;
     chart.dispatchAction({ type: 'dataZoom', start: 0, end: 75, animation: { duration: zoomDuration } });
     zr.flush();
     expect(liveZoom(chart)).toMatchObject({ start: 0, end: 75 });
-    expect(zr.animation.isFinished()).toBe(false);
+    const zoomedBar = seriesMark(chart, 0);
+    const zoomAnimator = zoomedBar.animators.find(animator =>
+      animator.scope === 'update' && animator.getMaxTime() === zoomDuration);
+    expect(zoomAnimator?.getClip()?.animation === zr.animation).toBe(true);
     chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [0, 1] }] });
     zr.flush();
     const brush = (chart as unknown as { getModel(): { getComponent(type: 'brush'): { areas: unknown[] } } })
       .getModel().getComponent('brush');
     expect(brush.areas).toMatchObject([{ coordRange: [0, 1] }]);
+    expect(chart.getDom().querySelector(`svg [fill="${brushFill}"]`)).toBeInTheDocument();
     expect(zr.animation.isFinished()).toBe(false);
-    chart.dispatchAction({ type: 'legendToggleSelect', name: 'values' });
-    zr.flush();
-    expect(zr.storage.getDisplayList().some(el => el.animators.some(animator => animator.scope === 'leave'))).toBe(true);
+
+    for (const choice of ['on', 'reduce'] as const) {
+      setMotion(choice);
+      zr.flush();
+      const bar = seriesMark(chart, 0);
+      expect(isMarkPainted(chart, bar)).toBe(true);
+      const animate = vi.spyOn(bar, 'animateTo');
+      chart.dispatchAction({ type: 'legendToggleSelect', name: seriesName });
+      zr.flush();
+      expect.soft(isMarkPainted(chart, bar), choice).toBe(false);
+      expect.soft(bar.parent === null, choice).toBe(true);
+      expect.soft(animate, choice).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ scope: 'leave' }));
+      chart.dispatchAction({ type: 'legendToggleSelect', name: seriesName });
+      zr.flush();
+      expect(isMarkPainted(chart, seriesMark(chart, 0))).toBe(true);
+    }
   });
 
   it('keeps overlapping media animation declarations on both switches', () => {
@@ -1424,19 +1458,57 @@ describe('real-engine chart motion', () => {
     for (const [stage, expected] of instant) expect(reduced.get(stage), stage).toBe(expected);
   });
 
-  it('completes the leave callback for a dropped bar on the first reduced paint', async () => {
-    setMotion('on');
+  it.each(['on', 'reduce'] as const)('detaches a dropped bar on the first paint in %s', async choice => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    setMotion(choice);
     const option = { ...motionDrawing, dataZoom: [], series: [bars()] };
-    const { chart, rerender } = draw(option, 'bar leave');
-    const dropped = chart.getZr().storage.getDisplayList().filter(el => el.type === 'rect').at(-1)!;
-    rerender(<EChartImpl option={{ ...option, series: [bars(marks([1, 2, 3]))] }} ariaLabel="bar leave" markContinuity />);
+    const label = 'dropped bar';
+    const { chart, rerender } = draw(option, label);
+    const zr = chart.getZr();
+    const dropped = seriesMark(chart, CATEGORIES.length - 1);
+    expect(isMarkPainted(chart, dropped)).toBe(true);
+    const animate = vi.spyOn(dropped, 'animateTo');
+    const painted = vi.fn(() => isMarkPainted(chart, dropped));
+    zr.on('rendered', painted);
+    rerender(<EChartImpl option={{ ...option, series: [bars(marks([1, 2, 3]))] }} ariaLabel={label} markContinuity />);
     await frame();
-    expect(dropped.animators.some(animator => animator.scope === 'leave')).toBe(true);
-    expect(chart.getZr().storage.getDisplayList().includes(dropped)).toBe(true);
+    zr.off('rendered', painted);
+    expect.soft(painted.mock.results[0]?.value).toBe(false);
+    expect.soft(dropped.parent === null).toBe(true);
+    expect.soft(animate).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ scope: 'leave' }));
+  });
+
+  it('completes a declared custom leave callback on the first reduced paint', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    setMotion('on');
+    const duration = 400;
+    const series = {
+      id: 's', type: 'custom', coordinateSystem: 'none', data: [1],
+      renderItem: () => ({
+        type: 'rect', shape: { x: 10, y: 10, width: 20, height: 20 },
+        style: { fill: 'blue', opacity: 1, leaveTo: { opacity: 0 } },
+        updateAnimation: { duration },
+      }),
+    };
+    const option = { dataZoom: [], series: [series] };
+    const label = 'custom leave';
+    const { chart, rerender } = draw(option, label);
+    const zr = chart.getZr();
+    const leaving = seriesMark(chart, 0);
+    rerender(<EChartImpl option={{ ...option, series: [{ ...series, data: [] }] }} ariaLabel={label} markContinuity />);
+    await frame();
+    expect(leaving.animators.some(animator =>
+      animator.scope === 'custom-leave' && animator.getMaxTime() === duration)).toBe(true);
+    expect(isMarkPainted(chart, leaving)).toBe(true);
+    expect(leaving.parent).not.toBeNull();
+    const painted = vi.fn(() => isMarkPainted(chart, leaving));
+    zr.on('rendered', painted);
     setMotion('reduce');
-    chart.getZr().flush();
-    expect(chart.getZr().storage.getDisplayList().includes(dropped)).toBe(false);
-    expect(dropped.parent).toBeNull();
+    zr.flush();
+    zr.off('rendered', painted);
+    expect(painted.mock.results[0]?.value).toBe(false);
+    expect(leaving.parent).toBeNull();
+    expect(zr.animation.isFinished()).toBe(true);
   });
 
   it('completes scatter group animation on the first reduced paint', () => {

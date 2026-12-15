@@ -533,3 +533,340 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
  }
  /**
   * @return SVG Path data.
+diff --git a/lib/chart/bar/BarView.js b/lib/chart/bar/BarView.js
+--- a/lib/chart/bar/BarView.js
++++ b/lib/chart/bar/BarView.js
+@@ -72,7 +72,6 @@
+     return _this;
+   }
+   BarView.prototype.render = function (seriesModel, ecModel, api, payload) {
+-    this._model = seriesModel;
+     this._removeOnRenderedListener(api);
+     this._updateDrawMode(seriesModel);
+     var coordinateSystemType = seriesModel.get('coordinateSystem');
+@@ -293,7 +292,7 @@
+       group.add(el);
+     }).remove(function (dataIndex) {
+       var el = oldData.getItemGraphicEl(dataIndex);
+-      el && removeElementWithFadeOut(el, seriesModel, dataIndex);
++      group.remove(el);
+     }).execute();
+     var bgGroup = this._backgroundGroup || (this._backgroundGroup = new Group());
+     bgGroup.removeAll();
+@@ -434,7 +433,9 @@
+     });
+   };
+   BarView.prototype.remove = function (ecModel, api) {
+-    this._clear(this._model);
++    this._clear();
++    this._removeBackground();
++    this._backgroundEls = [];
+     this._removeOnRenderedListener(api);
+   };
+   BarView.prototype.dispose = function (ecModel, api) {
+@@ -446,18 +447,8 @@
+       this._onRendered = null;
+     }
+   };
+-  BarView.prototype._clear = function (model) {
+-    var group = this.group;
+-    var data = this._data;
+-    if (model && model.isAnimationEnabled() && data && !this._isLargeDraw) {
+-      this._removeBackground();
+-      this._backgroundEls = [];
+-      data.eachItemGraphicEl(function (el) {
+-        removeElementWithFadeOut(el, model, getECData(el).dataIndex);
+-      });
+-    } else {
+-      group.removeAll();
+-    }
++  BarView.prototype._clear = function () {
++    this.group.removeAll();
+     this._data = null;
+     this._isFirstFrame = true;
+   };
+diff --git a/lib/chart/helper/SymbolDraw.js b/lib/chart/helper/SymbolDraw.js
+--- a/lib/chart/helper/SymbolDraw.js
++++ b/lib/chart/helper/SymbolDraw.js
+@@ -144,9 +144,13 @@
+       data.setItemGraphicEl(newIdx, symbolEl);
+     }).remove(function (oldIdx) {
+       var el = oldData.getItemGraphicEl(oldIdx);
+-      el && el.fadeOut(function () {
++      if (opt.disableRemoveAnimation) {
+         group.remove(el);
+-      }, seriesModel);
++      } else if (el) {
++        el.fadeOut(function () {
++          group.remove(el);
++        }, seriesModel);
++      }
+     }).execute();
+     this._getSymbolPoint = getSymbolPoint;
+     this._data = data;
+diff --git a/lib/chart/line/LineView.js b/lib/chart/line/LineView.js
+--- a/lib/chart/line/LineView.js
++++ b/lib/chart/line/LineView.js
+@@ -546,7 +546,12 @@
+           return [points[idx * 2], points[idx * 2 + 1]];
+         }
+       });
+-      hasAnimation && this._initSymbolLabelAnimation(data, coordSys, clipShapeForSymbol);
++      // Preserve the existing LabelManager policy for symbols created with the line.
++      if (hasAnimation) {
++        data.eachItemGraphicEl(function (symbol) {
++          symbol.getSymbolPath().disableLabelAnimation = true;
++        });
++      }
+       if (step) {
+         if (stackedOnPoints) {
+           stackedOnPoints = turnPointsIntoStep(stackedOnPoints, points, coordSys, step, connectNulls);
+@@ -812,91 +817,6 @@
+     this._polygon = polygon;
+     return polygon;
+   };
+-  LineView.prototype._initSymbolLabelAnimation = function (data, coordSys, clipShape) {
+-    var isHorizontalOrRadial;
+-    var isCoordSysPolar;
+-    var baseAxis = coordSys.getBaseAxis();
+-    var isAxisInverse = baseAxis.inverse;
+-    if (coordSys.type === 'cartesian2d') {
+-      isHorizontalOrRadial = baseAxis.isHorizontal();
+-      isCoordSysPolar = false;
+-    } else if (coordSys.type === 'polar') {
+-      isHorizontalOrRadial = baseAxis.dim === 'angle';
+-      isCoordSysPolar = true;
+-    }
+-    var seriesModel = data.hostModel;
+-    var seriesDuration = seriesModel.get('animationDuration');
+-    if (zrUtil.isFunction(seriesDuration)) {
+-      seriesDuration = seriesDuration(null);
+-    }
+-    var seriesDelay = seriesModel.get('animationDelay') || 0;
+-    var seriesDelayValue = zrUtil.isFunction(seriesDelay) ? seriesDelay(null) : seriesDelay;
+-    data.eachItemGraphicEl(function (symbol, idx) {
+-      var el = symbol;
+-      if (el) {
+-        var point = [symbol.x, symbol.y];
+-        var start = void 0;
+-        var end = void 0;
+-        var current = void 0;
+-        if (clipShape) {
+-          if (isCoordSysPolar) {
+-            var polarClip = clipShape;
+-            var coord = coordSys.pointToCoord(point);
+-            if (isHorizontalOrRadial) {
+-              start = polarClip.startAngle;
+-              end = polarClip.endAngle;
+-              current = -coord[1] / 180 * Math.PI;
+-            } else {
+-              start = polarClip.r0;
+-              end = polarClip.r;
+-              current = coord[0];
+-            }
+-          } else {
+-            var gridClip = clipShape;
+-            if (isHorizontalOrRadial) {
+-              start = gridClip.x;
+-              end = gridClip.x + gridClip.width;
+-              current = symbol.x;
+-            } else {
+-              start = gridClip.y + gridClip.height;
+-              end = gridClip.y;
+-              current = symbol.y;
+-            }
+-          }
+-        }
+-        var ratio = end === start ? 0 : (current - start) / (end - start);
+-        if (isAxisInverse) {
+-          ratio = 1 - ratio;
+-        }
+-        var delay = zrUtil.isFunction(seriesDelay) ? seriesDelay(idx) : seriesDuration * ratio + seriesDelayValue;
+-        var symbolPath = el.getSymbolPath();
+-        var text = symbolPath.getTextContent();
+-        el.attr({
+-          scaleX: 0,
+-          scaleY: 0
+-        });
+-        el.animateTo({
+-          scaleX: 1,
+-          scaleY: 1
+-        }, {
+-          duration: 200,
+-          setToFinal: true,
+-          delay: delay
+-        });
+-        if (text) {
+-          text.animateFrom({
+-            style: {
+-              opacity: 0
+-            }
+-          }, {
+-            duration: 300,
+-            delay: delay
+-          });
+-        }
+-        symbolPath.disableLabelAnimation = true;
+-      }
+-    });
+-  };
+   LineView.prototype._initOrUpdateEndLabel = function (seriesModel, coordSys, inheritColor) {
+     var endLabelModel = seriesModel.getModel('endLabel');
+     if (anyStateShowEndLabel(seriesModel)) {
+diff --git a/lib/chart/pie/PieView.js b/lib/chart/pie/PieView.js
+--- a/lib/chart/pie/PieView.js
++++ b/lib/chart/pie/PieView.js
+@@ -259,7 +259,7 @@
+       data.setItemGraphicEl(newIdx, piePiece);
+     }).remove(function (idx) {
+       var piePiece = oldData.getItemGraphicEl(idx);
+-      graphic.removeElementWithFadeOut(piePiece, seriesModel, idx);
++      group.remove(piePiece);
+     }).execute();
+     labelLayout(seriesModel);
+     // Always use initial animation.
+diff --git a/lib/chart/scatter/ScatterView.js b/lib/chart/scatter/ScatterView.js
+--- a/lib/chart/scatter/ScatterView.js
++++ b/lib/chart/scatter/ScatterView.js
+@@ -113,7 +113,7 @@
+     return symbolDraw;
+   };
+   ScatterView.prototype.remove = function (ecModel, api) {
+-    this._symbolDraw && this._symbolDraw.remove(true);
++    this.group.removeAll();
+     this._symbolDraw = null;
+   };
+   ScatterView.prototype.dispose = function () {};
+@@ -126,7 +126,8 @@
+     // If this parameter should be a shape or a bounding volume
+     // shape will be more general.
+     // But bounding volume like bounding rect will be much faster in the contain calculation
+-    clipShape: createCoordSysClipAreaSimply(seriesModel)
++    clipShape: createCoordSysClipAreaSimply(seriesModel),
++    disableRemoveAnimation: true
+   };
+ }
+ export default ScatterView;
+\ No newline at end of file
+diff --git a/lib/core/echarts.js b/lib/core/echarts.js
+index e4d4c86..6fe3801 100644
+--- a/lib/core/echarts.js
++++ b/lib/core/echarts.js
+@@ -1001,6 +1001,8 @@
+           // Disable animation
+           duration: 0
+         }, opts && opts.animation)
++      }, {
++        selectionFromOption: needPrepare
+       });
+     } catch (e) {
+       this[IN_EC_CYCLE_KEY] = false;
+@@ -1750,6 +1752,10 @@
+         updateStates(componentModel, componentView);
+       });
+     };
++    function isStockSelectionSeries(model) {
++      var type = model.subType;
++      return type === 'line' || type === 'bar' || type === 'scatter' || type === 'pie';
++    }
+     /**
+      * Render each chart and component
+      */
+@@ -1762,13 +1768,22 @@
+       // TODO progressive?
+       lifecycle.trigger('series:beforeupdate', ecModel, api, updateParams);
+       var unfinished = false;
++      var applyingOptions = updateParams.optionChanged || updateParams.selectionFromOption;
++      var retainedElements = applyingOptions ? null : new WeakSet();
++      var remaining = payload === 'remain';
+       ecModel.eachSeries(function (seriesModel) {
+         var chartView = ecIns._chartsMap[seriesModel.__viewId];
+         chartView.__alive = true;
+         var renderTask = chartView.renderTask;
+         scheduler.updatePayload(renderTask, payload);
+-        // TODO states on marker.
+-        clearStates(seriesModel, chartView);
++        var pipeline = seriesModel.pipelineContext;
++        // A normal scatter continuation only appends symbols. eachRendered still
++        // points to the preceding batch until the render task produces the next one.
++        var appendingScatter = remaining && seriesModel.subType === 'scatter'
++          && pipeline.progressiveRender && !pipeline.large;
++        if (!appendingScatter) {
++          clearStates(seriesModel, chartView, isStockSelectionSeries(seriesModel) && retainedElements);
++        }
+         if (dirtyMap && dirtyMap.get(seriesModel.uid)) {
+           renderTask.dirty();
+         }
+@@ -1792,7 +1807,8 @@
+         updateZ(seriesModel, chartView);
+         // NOTE: Update states after label is updated.
+         // label should be in normal status when layouting.
+-        updateStates(seriesModel, chartView);
++        var stock = isStockSelectionSeries(seriesModel);
++        updateStates(seriesModel, chartView, stock && applyingOptions, stock && retainedElements);
+       });
+       // If use hover layer
+       updateHoverLayerStatus(ecIns, ecModel);
+@@ -1819,7 +1835,7 @@
+       });
+       ecIns[STATUS_NEEDS_UPDATE_KEY] = false;
+     };
+-    function applyElementStates(el) {
++    function applyElementStates(el, optionSelection) {
+       var newStates = [];
+       var oldStates = el.currentStates;
+       // Keep other states.
+@@ -1838,7 +1854,14 @@
+       } else if (el.hoverState === HOVER_STATE_BLUR && el.states.blur) {
+         newStates.push('blur');
+       }
+-      el.useStates(newStates);
++      // Option selection is part of the drawing. Keep state animation for input actions.
++      var selectionChanged = optionSelection && (indexOf(oldStates, 'select') >= 0) !== (indexOf(newStates, 'select') >= 0);
++      if (selectionChanged && !newStates.length) {
++        // ZRender's useStates([]) does not forward noAnimation to clearStates.
++        el.clearStates(true);
++      } else {
++        el.useStates(newStates, selectionChanged);
++      }
+     }
+     function updateHoverLayerStatus(ecIns, ecModel) {
+       var zr = ecIns._zr;
+@@ -1905,11 +1928,14 @@
+     ;
+     // Clear states without animation.
+     // TODO States on component.
+-    function clearStates(model, view) {
++    function clearStates(model, view, retainedElements) {
+       view.eachRendered(function (el) {
+         // Not applied on removed elements, it may still in fading.
+         if (graphic.isElementRemoved(el)) {
+           return;
++        }
++        if (retainedElements) {
++          retainedElements.add(el);
+         }
+         var textContent = el.getTextContent();
+         var textGuide = el.getTextGuideLine();
+@@ -1931,7 +1957,7 @@
+         }
+       });
+     }
+-    function updateStates(model, view) {
++    function updateStates(model, view, optionSelection, retainedElements) {
+       var stateAnimationModel = model.getModel('stateAnimation');
+       var enableAnimation = model.isAnimationEnabled();
+       var duration = stateAnimationModel.get('duration');
+@@ -1974,7 +2000,11 @@
+           }
+           // Use highlighted and selected flag to toggle states.
+           if (el.__dirty) {
+-            applyElementStates(el);
++            // A stock datum entering the scene has no visible state to animate
++            // from. Use the model selection already synchronized by the render.
++            var enteringDatum = retainedElements && (el.selected || indexOf(el.currentStates, 'select') >= 0)
++              && !retainedElements.has(el) && getECData(el).dataIndex != null;
++            applyElementStates(el, optionSelection || enteringDatum);
+           }
+         }
+       });
