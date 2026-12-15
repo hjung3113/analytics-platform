@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { WorkspaceSendPanel } from '../WorkspaceSendPanel';
-import type { GateDecision, Presentation, RoundWorkspace, RuleResult, ScreenProps } from '../contracts';
+import type { GateDecision, Presentation, RoundDetail, RoundWorkspace, RuleResult, ScreenProps } from '../contracts';
 
 const { copy } = vi.hoisted(() => ({ copy: vi.fn() }));
 vi.mock('@ap/ui', async importOriginal => ({ ...await importOriginal<typeof import('@ap/ui')>(), copyText: copy }));
@@ -35,7 +35,9 @@ const decision: GateDecision = { id, decision: 'approved', targetStage: 'beta', 
   selfApproved: false, exception: null, basis: null, basisSummary: { attemptCount: 1, decisiveVerdict: 'fail', evidenceLinkCount: 1 } };
 const detail = { ...round, projectId: id, sampleSet: { files: [{ fileRef: 'file', order: 1, sha256: 'a'.repeat(64) }] } };
 function open(selected: typeof round, files?: NonNullable<Parameters<typeof ProjectScreen>[0]['files']>, failure = rule, lang?: 'ko' | 'en',
-  { canRound = true, detailLoading = false }: { canRound?: boolean; detailLoading?: boolean } = {}) {
+  { canRound = true, detailLoading = false, snapshotAttempt = selected.vfSnapshot?.attemptId }: {
+    canRound?: boolean; detailLoading?: boolean; snapshotAttempt?: string;
+  } = {}) {
   const navigate = vi.fn();
   const completed = selected.latestCompletedVerdict ?? (selected.latestAttempt?.outcome === 'succeeded' ? selected.latestAttempt.verdict : null);
   const basis = completed !== null ? { decisiveAttemptId: id, decisiveVerdict: completed,
@@ -53,7 +55,7 @@ function open(selected: typeof round, files?: NonNullable<Parameters<typeof Proj
     } }, gateDecisions: selected.gateDecision ? [decision] : [] },
     requests: { rows: [], total: 0 },
     requestDetail: snapshot && { id: snapshot.requestId, roundId: selected.id, projectId: project.id,
-      attempts: [{ ...latestAttempt, id: snapshot.attemptId, attemptNo: 1 }] },
+      attempts: [{ ...latestAttempt, id: snapshotAttempt, attemptNo: 1 }] },
     vfReviewItems: { verdictRevision: null },
     evidenceStates: { rows: [{ evidenceIndex: 0, evidenceRef: failure.evidence[0], sourceState: 'not_checked', excerptState: 'not_submitted' }] },
   };
@@ -128,6 +130,14 @@ it('embeds the existing VF review panel in the workspace', () => {
   fireEvent.click(stage('검수'));
   expect(screen.getByRole('heading', { name: '1차 검수' })).toBeVisible();
   expect(within(screen.getByTestId('vf-review-items')).getByText('이 시도의 로그 검증 항목이 없습니다.')).toBeVisible();
+});
+
+it('withholds the VF review panel when the snapshot attempt is absent from the request', () => {
+  open({ ...round, vfSnapshot: { requestId: id, attemptId: id, itemCount: 0, pendingCount: 0, verdictRevision: '1', recordedAt: at } },
+    undefined, rule, undefined, { snapshotAttempt: newerId });
+  fireEvent.click(stage('검수'));
+  expect(screen.getByRole('heading', { name: '1차 검수' })).toBeVisible();
+  expect(screen.queryByTestId('vf-review-items')).toBeNull();
 });
 
 it('copies the results and review opinion as a plain-text email summary', async () => {
@@ -338,10 +348,10 @@ function selectRound(label: string) {
 function roundSelection() {
   const current = { ...round, id: newerId, seq: 3 };
   const past = { ...round, id: olderId, seq: 2, status: 'closed', resultSent: { at, recipient: '합성 기록', actorId: id } };
-  const navigate = vi.fn();
+  const writeAddress = vi.fn();
   const send = vi.fn();
   const run = vi.fn();
-  function Host({ rounds, openRound, roundId }: { rounds: (typeof round)[]; openRound: typeof round; roundId?: string | undefined }) {
+  function Host({ rounds, openRound }: { rounds: (typeof round)[]; openRound: typeof round }) {
     const [state, setState] = useState<Record<string, string>>({ stage: 'send' });
     const projectData = { ...project, openRound, softwareLabel: null };
     const values: Record<string, unknown> = {
@@ -350,15 +360,22 @@ function roundSelection() {
       queueStatus: { serverAt: at, withinWindow: false, runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 } } },
     };
     const api: ScreenProps['api'] = {
-      useRead: <T,>(name: string, params: Record<string, unknown>) => ({
-        status: 'done', retry: vi.fn(), data: (name === 'roundDetail'
-          ? { ...detail, ...rounds.find(r => r.id === params.roundId), gateDecisions: [], gateAvailability: { basis: null } }
-          : values[name] ?? null) as T,
-      }),
+      useRead: <T,>(name: string, params: Record<string, unknown>) => {
+        const round = rounds.find(item => item.id === params.roundId);
+        const reasons = round?.status === 'closed' ? ['round_not_current'] : [];
+        const unavailable = { allowed: false, reasons };
+        const gateAvailability: RoundDetail['gateAvailability'] = {
+          targetStage: null, projectVersion: projectData.version, basis: null, reasons,
+          decisions: { approved: unavailable, rejected: unavailable, exception: unavailable },
+        };
+        const data = name === 'roundDetail' ? round && { ...detail, ...round, gateDecisions: [], gateAvailability } : values[name];
+        return { status: 'done', retry: vi.fn(), data: (data ?? null) as T };
+      },
       useAction: () => ({ pending: false, run }),
     };
-    return <MenuQueryHost navigate={navigate}><ProjectScreen api={api} ui={ui} actorId={id} projectId={id} canRound canProject canGate
-      {...(roundId ? { roundId } : {})} state={state} setState={(patch, options) => {
+    return <MenuQueryHost><ProjectScreen api={api} ui={ui} actorId={id} projectId={id} canRound canProject canGate
+      state={state} setState={(patch, options) => {
+        writeAddress(patch);
         setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined)));
         options?.onWritten?.();
       }} setSelection={vi.fn()} files={{
@@ -367,23 +384,22 @@ function roundSelection() {
           : <><input aria-label="받는 사람" /><button type="button" onClick={() => send(target)}>{labels.submit}</button></> },
       }} /></MenuQueryHost>;
   }
-  const view = (rounds = [past, current], openRound = current, roundId?: string) => <Host rounds={rounds} openRound={openRound} roundId={roundId} />;
-  return { current, past, navigate, send, run, view };
+  const view = (rounds = [past, current], openRound = current) => <Host rounds={rounds} openRound={openRound} />;
+  return { current, past, writeAddress, send, run, view };
 }
 
 it('opens the visible open round from a legacy send URL and restores the selected round from round detail', () => {
-  const { view, past, current, navigate } = roundSelection();
-  const page = render(view());
+  const { view, past, writeAddress } = roundSelection();
+  render(view());
   expect(screen.getByRole('heading', { name: '3차 결과 정리' })).toBeVisible();
   const selector = screen.getByRole('combobox', { name: '차수 목록' });
   expect(selector.compareDocumentPosition(stage('로그')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   selectRound('2차 종료');
   fireEvent.click(stage('로그'));
   fireEvent.click(screen.getByRole('button', { name: '차수 상세' }));
+  expect(writeAddress).toHaveBeenLastCalledWith(expect.objectContaining({ round: past.id, stage: 'validate', view: 'verify' }));
   fireEvent.click(stage('결과 정리'));
-  expect(navigate).toHaveBeenCalledWith(`/log/models/${id}/rounds/${past.id}`);
-  page.rerender(view([past, current], current, past.id));
-  page.rerender(view());
+  expect(writeAddress).toHaveBeenLastCalledWith(expect.objectContaining({ round: past.id, stage: 'send', view: undefined }));
   expect(stage('결과 정리')).toHaveAttribute('aria-pressed', 'true');
   expect(stage('로그')).toBeVisible();
   expect(screen.getByRole('heading', { name: '2차 결과 정리' })).toBeVisible();

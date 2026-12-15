@@ -117,6 +117,9 @@ export function addresses(menu: MenuEntry) {
   }
   if (menu.id === 'log-knowledge-search') searches.push(new URLSearchParams([...base, ['q', 'STEP_PROCESS']]));
   if (menu.id === 'configuration') searches.push(new URLSearchParams([...base, ['axis', 'equipment']]));
+  if (menu.id === 'log-model-project') {
+    searches.push(new URLSearchParams([...base, ['round', routeSamples.roundId!], ['stage', 'validate'], ['view', 'verify']]));
+  }
   for (const level of menu.drill?.levels ?? []) {
     const value = drillSamples[level.key];
     if (!value) break;
@@ -140,7 +143,10 @@ export function addresses(menu: MenuEntry) {
       searches.push(pinned);
     }
   }
-  return searches.map(search => ({ params, search }));
+  const result: { params: Record<string, string>; search: URLSearchParams; manageProject?: boolean }[] =
+    searches.map(search => ({ params, search }));
+  if (menu.id === 'log-model-project') result.push({ params, search: base, manageProject: true });
+  return result;
 }
 
 function DetailHost() {
@@ -153,7 +159,7 @@ const SDK_LOADING = '[role="status"][aria-busy="true"]';
 const LOADING_WAIT_MS = 3000;
 const LOADING_POLL_MS = 10;
 
-export async function mount(menu: MenuEntry, { search, params }: Address, {
+export async function mount(menu: MenuEntry, { search, params, manageProject }: Address, {
   crashes, endpointOutcomes, answered, readPanel,
 }: { crashes?: string[]; endpointOutcomes?: Overrides; answered?: Set<string>; readPanel?: ReadPanel } = {}) {
   const Page = menu.component;
@@ -203,6 +209,10 @@ export async function mount(menu: MenuEntry, { search, params }: Address, {
   </I18nProvider>, crashes ? { onCaughtError: error => crashes.push(`React error boundary: ${String(error)}`) } : undefined);
   await act(async () => { await vi.dynamicImportSettled(); });
   await settleMount();
+  if (manageProject) {
+    await userEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
+    await settleMount();
+  }
   for (const panel of panelsToOpen) {
     const name = formatText(panel.title, 'ko', { module: search.get('drillModule') ?? 'Module' });
     const target = `${menu.id} / ${panel.id} (${name}) at ${address}`;

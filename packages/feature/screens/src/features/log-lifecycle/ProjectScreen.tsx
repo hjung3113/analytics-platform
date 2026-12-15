@@ -10,7 +10,7 @@ import { LifecycleForm } from './forms';
 import { gatePermissionWithdrawn } from './GatePanel';
 import { evaluateSubject, isReadPending, proveRead, requireRight, type SubjectHandle } from './readAdmission';
 import { useSubject } from './protectedSubject';
-import { RoundFrame } from './RoundScreen';
+import { RoundFrame, RoundHistoryDraft, useRoundHistorySubject, type HistoryForm } from './RoundScreen';
 import { CurrentRoundContent, RoundHeldContent, RoundWriteHold, useRoundHold } from './roundHold';
 import { RequestRegister } from './RequestsScreen';
 import { projectText, sharedText, workspaceText } from './messages';
@@ -40,6 +40,7 @@ type WorkspaceSlots = {
 type ProjectProps = ScreenProps & { projectId: string; canReview?: boolean; protectedRegion: Pick<ProtectedPresentation, 'region'>; api: ProtectedLifecycleApi };
 type WorkspaceProps = ProjectProps & { files?: WorkspaceSlots; recoverLogsAddress?: () => void };
 type Form = { name: 'projectSetStage' | 'projectUpdate' | 'projectReopen'; initial: Params; version: string; label: HostText };
+type WorkspaceHistoryDraft = { form: HistoryForm; round: Pick<RoundDetail, 'id' | 'seq' | 'version'> };
 
 export function ProjectScreen(props: WorkspaceProps & { roundId?: string }) {
   if (props.roundId) return <ProjectRound key={props.roundId} {...props} roundId={props.roundId} />;
@@ -79,7 +80,7 @@ function ProjectWorkspace(props: WorkspaceProps) {
   const workspaceProof = proveRead(query, answer => answer?.project.id === projectId ? answer : null);
   const managementRead = evaluateSubject(identity, detailProof, workspaceProof);
   const management = useSubject(evaluateSubject(identity, detailProof, workspaceProof, requireRight(props.canProject)));
-  const keepManagement = manage && keepWorkspace && !managementRead.isLost;
+  const keepManagement = manage && keepWorkspace;
   if (manage && !keepManagement) setManage(false);
   const history = tab === 'history';
   const address = props.state;
@@ -89,6 +90,17 @@ function ProjectWorkspace(props: WorkspaceProps) {
   const sourceOpen = showingRoundTabs && address?.view === 'source';
   // Closing a Round refreshes the Project first. Keep History held until its exact readers settle too.
   const hold = useRoundHold(api, admitted && exactWorkspace.keepsHeldOutput, !!data, roundHistoryOpen);
+  // The draft is a sibling of held Main, so its panel stays present while its exact reads recheck.
+  const [historyDraft, setHistoryDraft] = useState<WorkspaceHistoryDraft | null>(null);
+  const draftRound = historyDraft?.round.id ?? '';
+  const draftStage = address?.stage;
+  const draftWorkbench = draftStage === 'validate' || draftStage === 'review' || (!draftStage && address?.view === 'history');
+  const draftAddressMatches = !!draftRound && address?.round === draftRound
+    && draftWorkbench && address.view !== 'gate';
+  const draftRead = hold.trackedApi.useRead<RoundDetail>('roundDetail', { roundId: draftRound }, draftAddressMatches);
+  const historyOwner = useRoundHistorySubject(JSON.stringify([identity, draftRound]), projectId, draftRound, draftRead, projectQuery,
+    props.canRound && draftAddressMatches && (!data || data.rounds.some(round => round.id === draftRound && round.status === 'open')));
+  if (historyDraft && historyOwner.subject.isLost) setHistoryDraft(null);
   const sourcePane = sourceOpen ? 'flex min-h-0 min-w-0 flex-1 flex-col' : '';
   const stillRegistered = data?.project.stage === 'registered' && data.project.version === completedKickoff?.fromVersion;
   if (completedKickoff && !completedKickoff.expired && data && !stillRegistered && data.project.stage !== 'kickoff') {
@@ -137,6 +149,7 @@ function ProjectWorkspace(props: WorkspaceProps) {
         <TabsContent value="rounds" forceMount hidden={history} className={sourcePane}>
           <WorkspaceBody {...props} data={data} workspaceOwner={workspaceOwner} projectSubject={exactProject} projectQuery={projectQuery}
             roundApi={hold.trackedApi} sourcePane={sourcePane} visible={!history} kickoffAction={kickoffAction} onKickoffStart={trackKickoffFocus}
+            historyDraft={historyDraft} onHistoryDraft={setHistoryDraft}
             onKickoffComplete={fromVersion => setCompletedKickoff({ fromVersion, expired: false })} onRefresh={query.retry} {...(files ? { files } : {})} />
         </TabsContent>
         <TabsContent value="history" forceMount hidden={!history}>
@@ -169,11 +182,14 @@ function ProjectWorkspace(props: WorkspaceProps) {
           children: <CurrentRoundContent />,
         })}
       </RoundHeldContent.Provider>
+      {historyDraft && !historyOwner.subject.isLost && <RoundHistoryDraft {...props} api={hold.trackedApi}
+        form={historyDraft.form} round={historyOwner.subject.value ?? historyDraft.round} owner={historyOwner}
+        hidden={history} onClose={() => setHistoryDraft(null)} />}
     </RoundWriteHold.Provider>,
   });
 }
 
-function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, roundApi, sourcePane, visible, files, recoverLogsAddress, kickoffAction, onKickoffStart, onKickoffComplete, onRefresh, ...props }: WorkspaceProps & {
+function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, roundApi, sourcePane, visible, files, recoverLogsAddress, kickoffAction, onKickoffStart, onKickoffComplete, onRefresh, historyDraft, onHistoryDraft, ...props }: WorkspaceProps & {
   data: RoundWorkspace | null;
   roundApi: ProtectedLifecycleApi;
   sourcePane: string;
@@ -182,6 +198,8 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
   onKickoffStart(button: HTMLButtonElement): () => void;
   onKickoffComplete(fromVersion: string): void;
   onRefresh(): void;
+  historyDraft: WorkspaceHistoryDraft | null;
+  onHistoryDraft(draft: WorkspaceHistoryDraft): void;
 }) {
   const workspace = visible ? data : null;
   const { lang, tx } = useHostText();
@@ -449,6 +467,8 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
           canLink={props.canLink === true && selected.status === 'open'} roundId={selected.id}
           projectQuery={projectQuery}
           workspaceRound={{ mode: roundMode, round: selected, formatCount, suspended: !visible, hidden: !visible, previewEvidence: files?.previewEvidence, linkedGate, canWriteLinkedGate,
+            ...(props.setState ? { history: { form: historyDraft?.round.id === selected.id ? historyDraft.form : null,
+              open: (form, round) => onHistoryDraft({ form, round }) } } : {}),
             ...(resultJump === selected.id && view === 'verify' ? { takeResultFocus } : {}) }}
           {...(roundMode === 'gate' ? { onWorkspaceReview: ({ requestId, attemptId }: { requestId: string; attemptId: string }) =>
             pageMove(props, { ...workspaceRoundPanelAddress, round: selected.id, stage: 'review', view: 'vf-review', request: requestId, attempt: attemptId }, () => setRoundAddressWarning(null), () => setStageValue('review')), onWorkspaceGateDetail: (patch: Record<string, string>) =>
@@ -520,12 +540,12 @@ function ProjectManagement({ onClose, returnFocus, query, workspaceRead, managem
   const { ui, canProject } = props;
   const { tx } = useHostText();
   const [form, setForm] = useState<Form | null>(null);
-  if (form && !canProject) setForm(null);
+  if (form && management.subject.isLost) setForm(null);
   const workspace = workspaceRead.data;
   const project = query.data;
   const pendingRead = !workspace ? workspaceRead : query;
   const suspended = !workspace || !project;
-  const readNotice = suspended ? <ReadView query={{ ...pendingRead, status: pendingRead.status === 'error' ? 'error' : 'loading', data: null }}>{() => null}</ReadView> : null;
+  const readNotice = suspended ? <ReadView<unknown> query={pendingRead}>{() => null}</ReadView> : null;
   if (form && canProject) {
     const stillAllowed = !project || (form.name === 'projectUpdate' ? project.nextStages.length > 0
       : form.name === 'projectReopen' ? !!project.reopenTo : project.nextStages.includes(String(form.initial.toStage)));

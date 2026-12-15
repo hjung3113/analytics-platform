@@ -37,6 +37,7 @@ type WorkspaceRoundOptions = {
   formatCount(value: number): string;
   suspended: boolean;
   hidden?: boolean;
+  history?: { form: HistoryForm | null; open(form: HistoryForm, round: HistoryRound): void };
   takeResultFocus?: () => void;
   previewEvidence?: ComponentProps<typeof WorkspaceValidation>['previewEvidence'];
 };
@@ -302,7 +303,29 @@ function StandaloneRoundFrame(frame: RoundFrameReadProps & { gate: ReturnType<ty
   });
 }
 
-type HistoryForm = 'register' | 'close';
+export type HistoryForm = 'register' | 'close';
+type HistoryRound = Pick<RoundDetail, 'id' | 'seq' | 'version'>;
+
+export function useRoundHistorySubject(identity: string, projectId: string, roundId: string, round: ReadState<RoundDetail>, project: ReadState<RoundProject>, allowed: boolean) {
+  return useSubject(evaluateSubject(identity, proveRead(round, value =>
+    value?.id === roundId && value.projectId === projectId && value.status === 'open' ? value : null),
+  proveRead(project, value => value?.id === projectId ? value : null), requireRight(allowed)));
+}
+
+export function RoundHistoryDraft({ form, round, owner, hidden, onClose, ...props }: ScreenProps & {
+  api: ProtectedLifecycleApi; form: HistoryForm; round: HistoryRound; owner: ReturnType<typeof useRoundHistorySubject>;
+  hidden: boolean; onClose(): void;
+}) {
+  const { tx } = useHostText();
+  const writes = useContext(RoundWriteHold);
+  const suspended = !owner.subject.isHeld || writes.locked;
+  if (form === 'register') return <RequestRegister {...props} fixedRound={round} hidden={hidden}
+    suspended={suspended} protectedApi={props.api} fixedRoundOwner={owner} onClose={onClose} />;
+  if (hidden) return null;
+  return <LifecycleForm {...props} name="roundClose" title={tx(roundText.roundClose)} initial={{ id: round.id }}
+    version={round.version} suspended={suspended} canDispatch={() => writes.canDispatch() && owner.canSend()}
+    isCurrent={owner.isCurrent} onClose={onClose} />;
+}
 type RoundWorkbenchProps = ScreenProps & {
   round: RoundDetail; project: RoundProject; roundProof: ReadState<RoundDetail>; projectQuery: ReadState<RoundProject>; gateController: GateController;
   workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(target: VfTarget): void; onWorkspaceGateDetail?(patch: Record<string, string>): void;
@@ -350,19 +373,27 @@ function RoundWorkbench(props: RoundWorkbenchProps & { show: boolean }) {
   const roundClosed = r.status === 'closed' || props.roundProof.data?.status === 'closed' || workspace?.round.status === 'closed';
   const discussion = useDiscussionController(api, r, identity, props.roundProof, props.projectQuery, props.canContribute, props.canLink, discussionVisited, roundClosed);
   // History forms are owned by the identity-keyed Round workbench so their open state and drafts survive access rechecks.
-  const [historyForm, setHistoryForm] = useState<HistoryForm | null>(null);
+  const [localHistoryForm, setLocalHistoryForm] = useState<HistoryForm | null>(null);
+  const historyForm = workspace?.history ? workspace.history.form : localHistoryForm;
   const canManageOpenRound = props.canRound === true && r.status === 'open'
     && (!workspace || workspace.mode === 'validate' || workspace.mode === 'review');
-  const liveHistory = useSubject(evaluateSubject(identity, proveRead(props.roundProof, round =>
-    round?.id === r.id && round.projectId === r.projectId && round.status === 'open' ? round : null),
-  proveRead(props.projectQuery, project => project?.id === r.projectId ? project : null), requireRight(canManageOpenRound)));
-  if (historyForm !== null && liveHistory.subject.isLost) setHistoryForm(null);
-  const historyFormHidden = workspace?.hidden === true;
+  const liveHistory = useRoundHistorySubject(identity, r.projectId, r.id, props.roundProof, props.projectQuery, canManageOpenRound);
+  if (localHistoryForm !== null && liveHistory.subject.isLost) setLocalHistoryForm(null);
   const roundWrites = useContext(RoundWriteHold);
-  const historyFormLocked = !liveHistory.subject.isHeld || roundWrites.locked;
   const snapshot = workspace?.mode === 'review' ? workspace.round.vfSnapshot : null;
-  const [selected, setSelected] = usePageValue(props, 'request', snapshot?.requestId ?? '');
-  const [attemptId, setAttemptId] = usePageValue(props, 'attempt', selected === snapshot?.requestId ? snapshot.attemptId : '');
+  const [requestValue, setSelected] = usePageValue(props, 'request', props.state ? snapshot?.requestId ?? '' : '');
+  const selected = !props.state && !requestValue ? snapshot?.requestId ?? '' : requestValue;
+  const snapshotAttempt = selected === snapshot?.requestId ? snapshot.attemptId : '';
+  const [attemptValue, setAttemptId] = usePageValue(props, 'attempt', props.state ? snapshotAttempt : '');
+  const attemptId = !props.state && !attemptValue ? snapshotAttempt : attemptValue;
+  const [selectionMode, setSelectionMode] = useState(workspace?.mode);
+  if (selectionMode !== workspace?.mode) {
+    setSelectionMode(workspace?.mode);
+    if (!props.state && !props.setState) {
+      setSelected('');
+      setAttemptId('');
+    }
+  }
   const execution = useRoundExecution(api, r, selected, attemptId, { showLatest: !workspace });
   const { request, requestId, attempt } = execution;
   const hasLinkedRequest = !!workspace && !!(props.state?.request || props.state?.attempt);
@@ -421,7 +452,11 @@ function RoundWorkbench(props: RoundWorkbenchProps & { show: boolean }) {
     issueComposing={issueComposing} setIssueComposing={setIssueComposing}
     gateFocus={{ returnFocusRef: props.navigation?.returnFocusRef ?? returnFocusRef, bindGateOpener, rememberGateOpener }}
     historyForm={historyForm} onOpenHistoryForm={form => {
-      if (roundWrites.canDispatch()) liveHistory.send(() => setHistoryForm(form));
+      if (!roundWrites.canDispatch()) return;
+      liveHistory.send(() => {
+        if (workspace?.history) workspace.history.open(form, { id: r.id, seq: r.seq, version: r.version });
+        else setLocalHistoryForm(form);
+      });
     }} />;
   // The action owner remains mounted while the same exact subject changes presentation mode.
   const workbench = <RoundGateOwner api={api} actorId={props.actorId} proof={props.roundProof}
@@ -429,9 +464,8 @@ function RoundWorkbench(props: RoundWorkbenchProps & { show: boolean }) {
     {renderWorkbench}
   </RoundGateOwner>;
   return <>{vfWrites.slot}{discussion.actionSlot}{workbench}
-    {historyForm === 'register' && <RequestRegister {...props} fixedRound={{ id: r.id, seq: r.seq }} hidden={historyFormHidden} suspended={historyFormLocked} protectedApi={props.api} fixedRoundOwner={liveHistory}
-      onClose={() => setHistoryForm(null)} />}
-    {historyForm === 'close' && !historyFormHidden && <LifecycleForm {...props} name="roundClose" title={tx(roundText.roundClose)} initial={{ id: r.id }} version={r.version} suspended={historyFormLocked} canDispatch={() => roundWrites.canDispatch() && liveHistory.canSend()} isCurrent={liveHistory.isCurrent} onClose={() => setHistoryForm(null)} />}
+    {localHistoryForm && <RoundHistoryDraft {...props} form={localHistoryForm} round={r} owner={liveHistory}
+      hidden={workspace?.hidden === true} onClose={() => setLocalHistoryForm(null)} />}
   </>;
 }
 
