@@ -22,9 +22,9 @@ import type { Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { type Viewer, ref, visibleItemSql, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
 import { escapeLike, type ListQuery, type Page } from './catalog-read.js';
-import { type EvidenceFile, type ItemFile, readItemFiles } from './item-attachments.js';
-import { type ItemRelationRow, itemRelations } from './item-relation.js';
-import { type ResolvedSubject, resolvedSubjects } from './item-subject.js';
+import { type EvidenceFile, readItemFiles } from './item-attachments.js';
+import { itemRelations } from './item-relation.js';
+import { resolvedSubjects } from './item-subject.js';
 
 export const ITEM_SORT_IDS = ['itemNo', 'title', 'updatedAt'] as const;
 /**
@@ -41,19 +41,6 @@ export interface ItemOwner {
   softwareId?: string;
   versionLabel?: string;
 }
-export interface ItemRow {
-  id: string;
-  itemNo: number;
-  title: string;
-  typeCode: string;
-  owner: ItemOwner;
-  verificationState: string;
-  processingState: string;
-  publicationState: string;
-  latestRevisionNo: number;
-  updatedAt: string;
-}
-
 const iso = (value: Date | string): string => (value instanceof Date ? value : new Date(value)).toISOString();
 
 const i = knowledgeItems;
@@ -84,7 +71,7 @@ function itemSelect(tx: Tx) {
 }
 type Joined = Awaited<ReturnType<typeof itemSelect>>[number];
 
-function toRow(row: Joined): ItemRow {
+function toRow(row: Joined) {
   const owner: ItemOwner =
     row.item.ownerSoftwareId === null
       ? { kind: 'model', modelId: row.modelId, modelName: row.modelName }
@@ -108,6 +95,8 @@ function toRow(row: Joined): ItemRow {
     updatedAt: iso(row.item.updatedAt),
   };
 }
+
+export type ItemRow = ReturnType<typeof toRow>;
 
 function inOrNot(column: AnyPgColumn, condition: FilterCondition | undefined): SQL | undefined {
   if (!condition) return undefined;
@@ -175,60 +164,6 @@ export async function listItems(tx: Tx, q: ListQuery, viewer: Viewer): Promise<P
   return { total: Number(totalRow?.n ?? 0), rows: rows.map(toRow) };
 }
 
-export interface ItemDetail {
-  item: ItemRow & { version: string; createdBy: string; createdAt: string };
-  revision: {
-    revisionNo: number;
-    title: string;
-    typeCode: string;
-    observation: string | null;
-    expected: string | null;
-    analysisOpinion: string | null;
-    improvement: string | null;
-    changeNote: string | null;
-    publishedBy: string;
-    publishedAt: string;
-    /** An `attachment` pointer (#3808 f) also carries its file's `fileName` and `deleted`; other kinds as stored. */
-    evidence: ({
-      ordinal: number;
-      sourceKind: string;
-      sourceOwner: string;
-      sourceRef: string;
-      sourceVersion: string | null;
-      contentHash: string | null;
-      locator: string | null;
-      note: string | null;
-    } & Partial<EvidenceFile>)[];
-  };
-  revisions: { revisionNo: number; title: string; publishedBy: string; publishedAt: string; changeNote: string | null }[];
-  assessments: {
-    id: string;
-    dimension: string;
-    priorState: string;
-    newState: string;
-    rationale: string;
-    actorId: string;
-    basedOnRevisionNo: number;
-    observedAt: string;
-  }[];
-  links: {
-    kind: string;
-    direction: 'outgoing' | 'incoming';
-    itemId: string;
-    itemNo: number;
-    title: string;
-    owner: ItemOwner;
-    sourceRevisionNo: number | null;
-  }[];
-  /** The targets the shown revision is about (#1196 f), resolved against each model's current published spec. */
-  subjects: ResolvedSubject[];
-  /** The Event relation records of the shown revision (#1505): `before` pairs, empty for an item without any. */
-  relations: ItemRelationRow[];
-  /** The Item's active files (#3808 f2), oldest first, whatever Revision is shown. */
-  files: ItemFile[];
-  archivedAttachmentIds: string[];
-}
-
 /** One item with one revision (`revisionNo`, default the latest); null when the item or the revision does not exist in the workspace. */
 export async function getItemDetail(
   tx: Tx,
@@ -236,7 +171,7 @@ export async function getItemDetail(
   workspaceId: string,
   itemId: string,
   revisionNo: number | null,
-): Promise<ItemDetail | null> {
+) {
   // A hidden item is not found: the same `null` as an id that does not exist (ADR-0124).
   const [found] = await itemSelect(tx).where(and(eq(i.workspaceId, workspaceId), eq(i.id, itemId), visibleItemSql(viewer, ref(i.id)))).limit(1);
   if (!found) return null;
@@ -361,6 +296,8 @@ export async function getItemDetail(
     archivedAttachmentIds: files.archivedAttachmentIds,
   };
 }
+
+export type ItemDetail = NonNullable<Awaited<ReturnType<typeof getItemDetail>>>;
 
 export interface SubjectItemRow extends ItemRow {
   subjectRelation: string;

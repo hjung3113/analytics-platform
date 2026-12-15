@@ -1,6 +1,13 @@
 export const ACCESS_MODES = ['internal', 'restricted'] as const;
 export type AccessMode = (typeof ACCESS_MODES)[number];
 
+export const ITEM_TYPE_CODES = ['anomaly', 'needs_check', 'behavior_note', 'guideline'] as const;
+export type ItemTypeCode = (typeof ITEM_TYPE_CODES)[number];
+
+export const PUBLICATION_STATES = ['published', 'archived'] as const;
+export const VERIFICATION_STATES = ['not_checked', 'observed', 'verified', 'disputed'] as const;
+export const PROCESSING_STATES = ['open', 'under_investigation', 'resolved'] as const;
+
 export const ACCESS_TARGET_KINDS = ['model', 'software', 'item'] as const;
 export type AccessTargetKind = (typeof ACCESS_TARGET_KINDS)[number];
 

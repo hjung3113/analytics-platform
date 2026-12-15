@@ -1,12 +1,9 @@
 // Closed vocabularies of the knowledge item (ADR-0109) and the filter fields of the item reads. The wire shape
 // and parser are the catalog's (`parseCatalogFilters`, ADR-0105); only the fields differ.
 
-import type { CatalogFilterFieldSpec } from '../../../lib/list-params/catalog-filters.js';
+import { ITEM_TYPE_CODES, PROCESSING_STATES, PUBLICATION_STATES, VERIFICATION_STATES } from '@ap/feature-shared/enums';
 
-export const ITEM_TYPE_CODES = ['anomaly', 'needs_check', 'behavior_note', 'guideline'] as const;
-export const VERIFICATION_STATES = ['not_checked', 'observed', 'verified', 'disputed'] as const;
-export const PROCESSING_STATES = ['open', 'under_investigation', 'resolved'] as const;
-export const PUBLICATION_STATES = ['published', 'archived'] as const;
+import type { CatalogFilterFieldSpec } from '../../../lib/list-params/catalog-filters.js';
 export const OWNER_KINDS = ['model', 'software'] as const;
 export const LINK_KINDS = ['derived_from', 'related'] as const;
 

@@ -28,7 +28,7 @@ const REVISION_NO_MAX = 1_000_000;
 const LIST_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters'] as const;
 const ITEM_DEFAULT_SORT = { id: 'updatedAt', desc: true } as const;
 
-function spec(id: string, menuId: string, paramKeys: readonly string[]) {
+function spec<Id extends string>(id: Id, menuId: string, paramKeys: readonly string[]) {
   return {
     id,
     menuId,
@@ -42,14 +42,14 @@ function spec(id: string, menuId: string, paramKeys: readonly string[]) {
 
 export type Judge = (params: Record<string, unknown>) => { ok: true } | { ok: false; message: string };
 
-export function declareRead(
+export function declareRead<Id extends string, Result extends EndpointResult>(
   deps: LogKnowledgeDeps,
-  id: string,
+  id: Id,
   menuId: string,
   paramKeys: readonly string[],
   judge: Judge,
-  run: (viewer: Viewer, params: Record<string, unknown>) => Promise<EndpointResult>,
-): MenuEndpointDeclaration {
+  run: (viewer: Viewer, params: Record<string, unknown>) => Promise<Result>,
+) {
   return {
     spec: spec(id, menuId, paramKeys),
     authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
@@ -62,7 +62,7 @@ export function declareRead(
       if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
       return run({ workspaceId: args.actor.workspace_id, actorId: args.actor.actor_id }, args.params);
     },
-  };
+  } satisfies MenuEndpointDeclaration;
 }
 
 const exploreJudge: Judge = (params) =>
@@ -135,7 +135,7 @@ export function itemActivityEndpoint(deps: LogKnowledgeDeps): MenuEndpointDeclar
   });
 }
 
-export function itemEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+export function itemEndpoints(deps: LogKnowledgeDeps) {
   return [
     declareRead(deps, 'logKnowledge.exploreModels', LOG_KNOWLEDGE_MODELS_MENU_ID, LIST_PARAM_KEYS, exploreJudge, async (viewer, params) => {
       const { workspaceId } = viewer;

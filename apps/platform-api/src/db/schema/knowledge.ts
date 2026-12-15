@@ -13,7 +13,11 @@ import {
   IMPORT_FILE_TYPES,
   IMPORT_JOB_STATUSES,
   IMPORT_PLAN_STATES,
+  ITEM_TYPE_CODES,
+  PROCESSING_STATES,
+  PUBLICATION_STATES,
   STORED_IMPORT_RESOLUTIONS,
+  VERIFICATION_STATES,
 } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
@@ -309,8 +313,6 @@ export const externalIdentityMaps = knowledgeSchema.table(
 // one software version and never changes owner; revisions, evidence, assessment events and links are
 // append-only (the runtime role holds SELECT and INSERT only, see migration 0082).
 const ITEM_TEXT_MAX = 20000;
-const VERIFICATION_STATES = "('not_checked','observed','verified','disputed')";
-const PROCESSING_STATES = "('open','under_investigation','resolved')";
 
 /** Per-workspace allocator of `knowledge_item.item_no`: one atomic `INSERT … ON CONFLICT DO UPDATE … RETURNING`. */
 export const itemCounters = knowledgeSchema.table('item_counter', {
@@ -331,11 +333,11 @@ export const knowledgeItems = knowledgeSchema.table(
     ownerModelId: uuid('owner_model_id'),
     ownerSoftwareId: uuid('owner_software_id'),
     latestRevisionNo: integer('latest_revision_no').notNull(),
-    publicationState: text('publication_state').notNull(),
-    verificationState: text('verification_state').notNull().default('not_checked'),
-    processingState: text('processing_state').notNull().default('open'),
+    publicationState: text('publication_state', { enum: PUBLICATION_STATES }).notNull(),
+    verificationState: text('verification_state', { enum: VERIFICATION_STATES }).notNull().default('not_checked'),
+    processingState: text('processing_state', { enum: PROCESSING_STATES }).notNull().default('open'),
     // Object access (#1504 S-a, ADR-0124): `internal` = every logged-in workspace member; `restricted` = only actors an active allow rule names.
-    accessMode: text('access_mode').notNull().default('internal'),
+    accessMode: text('access_mode', { enum: ACCESS_MODES }).notNull().default('internal'),
     rowVersion: integer('row_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -366,18 +368,18 @@ export const knowledgeItems = knowledgeSchema.table(
     latestCheck: check('knowledge_item_latest_revision_no_check', sql`${t.latestRevisionNo} >= 1`),
     publicationCheck: check(
       'knowledge_item_publication_state_check',
-      sql`${t.publicationState} in ('published','archived')`,
+      sql`${t.publicationState} in ${checkValues(PUBLICATION_STATES)}`,
     ),
     verificationCheck: check(
       'knowledge_item_verification_state_check',
-      sql`${t.verificationState} in ${sql.raw(VERIFICATION_STATES)}`,
+      sql`${t.verificationState} in ${checkValues(VERIFICATION_STATES)}`,
     ),
     processingCheck: check(
       'knowledge_item_processing_state_check',
-      sql`${t.processingState} in ${sql.raw(PROCESSING_STATES)}`,
+      sql`${t.processingState} in ${checkValues(PROCESSING_STATES)}`,
     ),
     versionCheck: check('knowledge_item_row_version_check', sql`${t.rowVersion} >= 1`),
-    accessModeCheck: check('knowledge_item_access_mode_check', sql`${t.accessMode} in ('internal','restricted')`),
+    accessModeCheck: check('knowledge_item_access_mode_check', sql`${t.accessMode} in ${checkValues(ACCESS_MODES)}`),
   }),
 );
 
@@ -390,7 +392,7 @@ export const knowledgeItemRevisions = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
     title: text('title').notNull(),
-    typeCode: text('type_code').notNull(),
+    typeCode: text('type_code', { enum: ITEM_TYPE_CODES }).notNull(),
     observation: text('observation'),
     expected: text('expected'),
     analysisOpinion: text('analysis_opinion'),
@@ -415,7 +417,7 @@ export const knowledgeItemRevisions = knowledgeSchema.table(
     ),
     typeCheck: check(
       'knowledge_item_revision_type_code_check',
-      sql`${t.typeCode} in ('anomaly','needs_check','behavior_note','guideline')`,
+      sql`${t.typeCode} in ${checkValues(ITEM_TYPE_CODES)}`,
     ),
     textCheck: check(
       'knowledge_item_revision_text_check',
@@ -509,7 +511,7 @@ export const itemAssessmentEvents = knowledgeSchema.table(
     }).onDelete('restrict'),
     dimensionCheck: check(
       'item_assessment_event_states_check',
-      sql`(${t.dimension} = 'verification' and ${t.priorState} in ${sql.raw(VERIFICATION_STATES)} and ${t.newState} in ${sql.raw(VERIFICATION_STATES)}) or (${t.dimension} = 'processing' and ${t.priorState} in ${sql.raw(PROCESSING_STATES)} and ${t.newState} in ${sql.raw(PROCESSING_STATES)})`,
+      sql`(${t.dimension} = 'verification' and ${t.priorState} in ${checkValues(VERIFICATION_STATES)} and ${t.newState} in ${checkValues(VERIFICATION_STATES)}) or (${t.dimension} = 'processing' and ${t.priorState} in ${checkValues(PROCESSING_STATES)} and ${t.newState} in ${checkValues(PROCESSING_STATES)})`,
     ),
     rationaleCheck: check(
       'item_assessment_event_rationale_check',

@@ -21,10 +21,15 @@ import {
 import { toCodeKey } from '../modules/log-knowledge/domain/code-key.js';
 import { allocateItemNo } from '../modules/log-knowledge/repositories/item-number.js';
 
-type Axis = 'verification' | 'processing';
+type Item = typeof knowledgeItems.$inferSelect;
+type AssessmentStates = { verification: Item['verificationState']; processing: Item['processingState'] };
+type Axis = keyof AssessmentStates;
+type SeedAssessment = {
+  [Dimension in Axis]: { axis: Dimension; to: AssessmentStates[Dimension]; basedOn: number; rationale: string };
+}[Axis];
 interface SeedRevision {
   title: string;
-  typeCode: 'anomaly' | 'needs_check' | 'behavior_note' | 'guideline';
+  typeCode: (typeof knowledgeItemRevisions.$inferSelect)['typeCode'];
   observation?: string;
   expected?: string;
   analysisOpinion?: string;
@@ -40,7 +45,7 @@ interface SeedItem {
   archived?: boolean;
   revisions: SeedRevision[];
   /** Assessment events in order; the last event per axis is the item's projection. */
-  events?: { axis: Axis; to: string; basedOn: number; rationale: string }[];
+  events?: SeedAssessment[];
   derivedFrom?: { key: string };
   related?: { key: string }[];
 }
@@ -297,8 +302,11 @@ export async function seedKnowledgeItems(
     const firstTitle = (item.revisions[0] as SeedRevision).title;
     const ownerCond = softwareId === null ? eq(knowledgeItems.ownerModelId, model.id) : eq(knowledgeItems.ownerSoftwareId, softwareId);
     const ownerModelId = softwareId === null ? model.id : null;
-    const state = { verification: 'not_checked', processing: 'open' } as Record<Axis, string>;
-    for (const e of item.events ?? []) state[e.axis] = e.to;
+    const state: AssessmentStates = { verification: 'not_checked', processing: 'open' };
+    for (const e of item.events ?? []) {
+      if (e.axis === 'verification') state.verification = e.to;
+      else state.processing = e.to;
+    }
 
     // One transaction per item: allocation, item row, revisions, evidence and events commit together, so an
     // interrupted seed leaves no half item. A rerun completes whatever an item is still missing (rows written by an
