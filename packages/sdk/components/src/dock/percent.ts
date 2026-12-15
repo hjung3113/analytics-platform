@@ -159,8 +159,10 @@ export function movePanel(tree: DockNode, panelId: string, target: { panelId: st
       if (target.position === 'center') return fitRoot(activate(fit(root), panelId));
       if (source.panels.length === 1) return root;
     }
-    const { layout } = removePanels(fit(root), new Set([panelId]));
-    return layout ? fitRoot(insert(layout, { type: 'group', panels: [panelId], active: panelId }, target, half).layout) : root;
+    const { layout: removed } = removePanels(fit(root), new Set([panelId]));
+    if (!removed) return root;
+    const { layout: placed } = insert(removed, { type: 'group', panels: [panelId], active: panelId }, target, half);
+    return placed === removed ? root : fitRoot(placed);
   });
 }
 
