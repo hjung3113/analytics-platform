@@ -29,7 +29,7 @@ Closes #
 
 <!-- 돌린 검사와 결과. CI로 확인할 수 없는 동작은 좁혀서 확인. 문서만 바꿨으면 `pnpm docs:links` (PROFILE §Verify). -->
 
-<!-- Review: <역할> <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<리뷰한 커밋 sha> (현재 PR 변경을 검토한 통과 판정 필요. 여러 판정은 오래된 것부터. 수정 요구보다 오래된 커밋의 통과 판정으로는 닫을 수 없음.) -->
+<!-- Review: <역할> <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<리뷰한 커밋 sha> (현재 PR 변경을 검토한 통과 판정 필요. 여러 판정은 오래된 것부터. 수정 요구는 그 아래에 적힌, 현재 head를 덮는 통과 판정으로만 닫을 수 있음.) -->
 <!-- 바꾼 시험: <기존 시험 파일 — 바뀐 결정> -->
 <!-- 변이 증명: <무엇을 깨뜨림 → 어느 시험이 실패>. Vitest는 `pnpm --config.verify-deps-before-run=false test:proof <명세.json>`의 결과 줄을 붙일 수 있다. -->
 
