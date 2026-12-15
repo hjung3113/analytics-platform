@@ -30,6 +30,14 @@ export function awaitsReadAnswer(proof: Proof<unknown>): boolean {
   return proof.kind === 'proving';
 }
 
+export function isReadLost(proof: Proof<unknown>): boolean {
+  return proof.kind === 'lost';
+}
+
+export function isReadBlocked(proof: Proof<unknown>): proof is Extract<Proof<unknown>, { kind: 'blocked' }> {
+  return proof.kind === 'blocked';
+}
+
 export function proveRead<T, V>(
   read: ReadState<T>,
   select: (data: T | null, empty: boolean) => V | null,
@@ -66,8 +74,8 @@ export type SubjectHandle<T> = {
 export function evaluateSubject<T>(key: string, primary: Proof<T>, ...required: readonly Proof<unknown>[]): SubjectHandle<T> {
   const proofs = [primary, ...required];
   const gateClosed = proofs.some(proof => proof.gateClosed);
-  const isLost = proofs.some(proof => proof.kind === 'lost');
-  const blocked = proofs.some(proof => proof.kind === 'blocked');
+  const isLost = proofs.some(isReadLost);
+  const blocked = proofs.some(isReadBlocked);
   const isHeld = !gateClosed && primary.kind === 'held' && required.every(proof => proof.kind === 'held');
   const subject = Object.freeze({
     key,
@@ -78,7 +86,7 @@ export function evaluateSubject<T>(key: string, primary: Proof<T>, ...required: 
     keepsHeldOutput: !gateClosed && !isLost && !blocked && !isHeld,
     retry: () => {
       if (isLost) return;
-      const retries = new Set(proofs.flatMap(proof => proof.kind === 'blocked' && !proof.gateClosed && proof.retry ? [proof.retry] : []));
+      const retries = new Set(proofs.flatMap(proof => isReadBlocked(proof) && !proof.gateClosed && proof.retry ? [proof.retry] : []));
       for (const retry of retries) retry();
     },
   }) as SubjectHandle<T>;

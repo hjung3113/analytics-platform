@@ -4,7 +4,7 @@ import { PeopleNamesScope, PlatformLink, formatSummaryTime, useActorLabels, useI
 import { Button, FieldList, FieldRow, StatusBadge, TransientOverlayScope } from '@ap/ui';
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleAlert } from 'lucide-react';
-import { ISSUE_STATE_TEXT, evaluateSubject, proveRead, requireRight, useSubject, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { ISSUE_STATE_TEXT, evaluateSubject, hasReadAnswer, isReadBlocked, isReadLost, proveRead, requireRight, useSubject, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { isUuid, issueAttachmentPreviewEndpoint, validationIssueDeleteFile, type IssueActivityPage, type Round, type ValidationIssueDetail } from '../../endpoints';
 import { fileMessages, issueText } from '../../messages';
 import { IssueAttachmentContext, IssueAttachmentOwner, type IssueLinkAdmission } from './IssueAttachmentOwner';
@@ -91,7 +91,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
       const next = api.useRead<IssueActivityPage>('validationIssueActivity', { ...filesParams, cursor }, cursor !== undefined && !!readable, binding);
       // The cursor walk understands a denied or answered hidden page as terminal.
       // Classify the active page like the first read, while leaving cursor expiry to the walk.
-      return cursor !== undefined && next.code !== 'cursor_invalid' && proveRead(next, page => page).kind === 'lost'
+      return cursor !== undefined && next.code !== 'cursor_invalid' && isReadLost(proveRead(next, page => page))
         ? { ...next, status: 'done', data: null } : next;
     },
     select: page => ({ rows: page.rows, cursor: page.olderCursor }),
@@ -99,7 +99,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   const bindingOwner = useContext(IssueAttachmentContext);
   const attachmentOwner = bindingOwner?.issueId === issueId ? bindingOwner : null;
   const publish = attachmentOwner?.publish;
-  const fileListLost = fileProof.kind === 'lost' || fileProof.gateClosed || !!filePages.blocked;
+  const fileListLost = isReadLost(fileProof) || fileProof.gateClosed || !!filePages.blocked;
   const linkSubject = evaluateSubject(identity, exactIssue, fileProof,
     requireRight(!pages.blocked && !filePages.blocked && canContribute));
   let linkAdmission: IssueLinkAdmission = 'wait';
@@ -107,7 +107,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   else if (linkSubject.isHeld && !outerReading) linkAdmission = 'send';
   useLayoutEffect(() => () => publish?.('wait'), [publish]);
   useLayoutEffect(() => { publish?.(linkAdmission); }, [linkAdmission, publish]);
-  const showFileRows = fileProof.kind === 'held' && !filePages.blocked;
+  const showFileRows = hasReadAnswer(fileProof) && !filePages.blocked;
   const files = filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.action === 'attached' && entry.fileName !== null
     ? [{ id: entry.attachmentId, fileName: entry.fileName, sizeBytes: entry.sizeBytes, uploadedBy: entry.actorId, uploadedAt: entry.at }] : []);
   const archivedAttachmentIds = new Set(filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.fileName === null
@@ -132,13 +132,13 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     }} />;
   const canDelete = can(validationIssueDeleteFile.permission);
   const canAttach = canContribute && !!attachmentOwner;
+  const failedFirst = isReadBlocked(fileProof);
   let pickerReason: string | undefined;
   let fileStatus: ReactNode;
   if (fileListLost) {
     pickerReason = tx(fileMessages.listUnavailable);
     if (!canAttach) fileStatus = <p className="t-caption">{pickerReason}</p>;
-  } else if (fileProof.kind === 'blocked' || filePages.error) {
-    const failedFirst = fileProof.kind === 'blocked';
+  } else if (failedFirst || filePages.error) {
     const message = tx(fileMessages.listFailed);
     if (failedFirst) pickerReason = message;
     fileStatus = <div className="flex flex-wrap items-center gap-2">
