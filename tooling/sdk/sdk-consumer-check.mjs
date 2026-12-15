@@ -17,7 +17,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SDK_PACKAGES, releasePackages } from './sdk-exports.mjs';
 import { hasCssSelector, selectCssProbes } from './sdk-css-probes.mjs';
-import { readAutoAnimatePatch, readWorkspaceBlock } from './sdk-pnpm-config.mjs';
+import { readAutoAnimatePatch, readRequiredPatch, readWorkspaceBlock } from './sdk-pnpm-config.mjs';
 import { assertReadme } from './sdk-pack.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -161,7 +161,7 @@ export function singleCopyPeers(root) {
 /**
  * Writes the kit project: the fixture copy, its package.json dependencies (`apSpec(name)` → the @ap/<name> specifier; the
  * toolchain at the versions this repo resolved) and the pnpm-workspace.yaml consumer conditions (tiptap overrides,
- * auto-animate patch). Shared by this check (URL specifiers) and sdk-kit.mjs (file:./vendor specifiers, the release asset).
+ * engine patches). Shared by this check (URL specifiers) and sdk-kit.mjs (file:./vendor specifiers, the release asset).
  */
 export function writeKitProject(root, apSpec, { withoutInHouseMenu = false } = {}) {
   if (!existsSync(join(KIT_FIXTURE, 'menus.ts'))) fail(`kit fixture not found at ${KIT_FIXTURE}`);
@@ -176,16 +176,21 @@ export function writeKitProject(root, apSpec, { withoutInHouseMenu = false } = {
   for (const name of RELEASE_NAMES) dependencies[`@ap/${name}`] = apSpec(name);
   const external = { 'lucide-react': installedVersion('lucide-react') };
   for (const name of CONSUMER_DEPENDENCIES) external[name] = installedVersion(name);
+  const workspaceYaml = readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8');
+  const echartsPatch = readRequiredPatch(workspaceYaml, 'echarts');
+  // The installed-SDK SVG test imports the same engine as the SDK.
+  external.echarts = echartsPatch.id.slice('echarts@'.length);
   template.dependencies = { ...dependencies, ...external };
   writeFileSync(join(root, 'package.json'), `${JSON.stringify(template, null, 2)}\n`);
 
-  const workspaceYaml = readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8');
-  const autoAnimatePatch = readAutoAnimatePatch(workspaceYaml);
-  const sourcePatch = join(repoRoot, autoAnimatePatch.path);
-  const consumerPatch = join(root, autoAnimatePatch.path);
-  if (!existsSync(sourcePatch)) fail(`patch file from pnpm-workspace.yaml not found: ${autoAnimatePatch.path}`);
-  mkdirSync(dirname(consumerPatch), { recursive: true });
-  cpSync(sourcePatch, consumerPatch);
+  const patchEntries = [readAutoAnimatePatch(workspaceYaml), echartsPatch].map(({ id, path }) => {
+    const sourcePatch = join(repoRoot, path);
+    const consumerPatch = join(root, path);
+    if (!existsSync(sourcePatch)) fail(`patch file from pnpm-workspace.yaml not found: ${path}`);
+    mkdirSync(dirname(consumerPatch), { recursive: true });
+    cpSync(sourcePatch, consumerPatch);
+    return `  ${JSON.stringify(id)}: ${JSON.stringify(path)}`;
+  });
   writeFileSync(join(root, 'pnpm-workspace.yaml'), [
     'packages: []',
     // Explicit, so the gate does not depend on pnpm's default: a sibling a tarball pulls in by URL is rejected (#806).
@@ -195,7 +200,7 @@ export function writeKitProject(root, apSpec, { withoutInHouseMenu = false } = {
     'allowBuilds:',
     '  esbuild: true',
     'patchedDependencies:',
-    `  ${JSON.stringify(autoAnimatePatch.id)}: ${JSON.stringify(autoAnimatePatch.path)}`,
+    ...patchEntries,
     'overrides:',
     ...tiptapOverrides(),
     '',
@@ -319,7 +324,7 @@ async function main() {
       if (relativeRoot === '' || !relativeRoot.startsWith(`..${sep}`)) fail('consumer directory must be outside the repository');
     }
     runStep('write consumer project (kit fixture: Host assembly, public + in-house-role synthetic menus)', () => writeProject(root, tarballDir, base));
-    await runStepAsync('pnpm install (nine tarballs over http://127.0.0.1, no @ap overrides, tiptap overrides, auto-animate patch)', () => runAsync('pnpm', ['install', '--no-frozen-lockfile'], root));
+    await runStepAsync('pnpm install (nine tarballs over http://127.0.0.1, no @ap overrides, tiptap overrides, engine patches)', () => runAsync('pnpm', ['install', '--no-frozen-lockfile'], root));
     runStep('single copy of react and @ap/* packages (nine release packages)', () => assertSingleCopies(root));
     runStep('installed SDK packages carry a README that reads without the repository (five release packages)', () => assertSdkReadmes(root));
     runStep('browser tsc self-test: a Node-only declaration is rejected', () => assertBrowserCheckRejectsNode(root));
