@@ -46,6 +46,12 @@ export type Share =
 type CreditOf = (child: FreeNode, parent: FreeBranch) => number | undefined;
 type EditResult = { layout: Layout; rebased: boolean };
 
+function trackWeight(sizes: readonly number[], index: number): number {
+  const weight = sizes[index];
+  if (weight === undefined) throw new RangeError('dock: missing track weight');
+  return weight;
+}
+
 export function removePanels(
   layout: Layout,
   ids: ReadonlySet<string>,
@@ -59,14 +65,16 @@ export function removePanels(
 
   function remove(node: FreeNode, row?: number): FreeNode | null {
     if (node.type === 'group') {
-      if (node.panels.length === 1) return ids.has(node.panels[0]!) ? null : node;
+      const [only] = node.panels;
+      if (node.panels.length === 1 && only !== undefined) return ids.has(only) ? null : node;
       if (!node.panels.some(id => ids.has(id))) return node;
       const panels = node.panels.filter((id) => !ids.has(id));
-      if (panels.length === 0) return null;
+      const [first] = panels;
+      if (first === undefined) return null;
       const previous = node.panels.indexOf(node.active);
       const next = node.panels.slice(0, previous).reduce((count, id) => count + Number(!ids.has(id)), 0);
-      const active = panels.includes(node.active) ? node.active
-        : activeFallback === 'first' ? panels[0]! : panels[next] ?? panels.at(-1)!;
+      const fallbackIndex = activeFallback === 'first' ? 0 : Math.min(next, panels.length - 1);
+      const active = panels.includes(node.active) ? node.active : panels[fallbackIndex] ?? first;
       const remaining: FreeGroup = { type: 'group', panels, active };
       for (const [index, id] of node.panels.entries()) {
         if (ids.has(id)) slots.push({ ...location(row), panels: [id], index, remaining, tab: { group: node.panels, at: index } });
@@ -77,8 +85,7 @@ export function removePanels(
     const removedAt = slots.length;
     let children: (FreeNode | null)[] | undefined;
     let survivors = node.children.length;
-    for (let index = 0; index < node.children.length; index++) {
-      const child = node.children[index]!;
+    for (const [index, child] of node.children.entries()) {
       path.push(index);
       const next = remove(child, row);
       path.pop();
@@ -98,41 +105,42 @@ export function removePanels(
       const total = sumWeights(sizes);
       const remaining: FreeNode[] = [];
       const indices: number[] = [];
-      for (let index = 0; index < children.length; index++) {
+      for (const [index, departed] of node.children.entries()) {
         const child = children[index];
         if (child) {
           remaining.push(child);
           indices.push(index);
           continue;
         }
-        const departed = node.children[index]!;
         const recipientIndex = creditOf?.(departed, node);
         const receiver = recipientIndex === undefined ? undefined : children[recipientIndex];
         const recipient = receiver ? panelOrder(receiver)[0] : undefined;
-        if (recipientIndex !== undefined && receiver) sizes[recipientIndex]! += node.sizes[index]!;
+        const weight = trackWeight(node.sizes, index);
+        if (recipientIndex !== undefined && receiver) sizes[recipientIndex] = trackWeight(sizes, recipientIndex) + weight;
         slots.push({
-          ...location(row), panels: panelOrder(departed), index, share: { w: node.sizes[index]!, of: total },
+          ...location(row), panels: panelOrder(departed), index, share: { w: weight, of: total },
           branch: node, ...(survivors === 1 ? { collapsed: node } : {}), ...(recipient ? { recipient } : {}),
         });
       }
-      const keptSizes = indices.map(index => sizes[index]!);
+      const keptSizes = indices.map(index => trackWeight(sizes, index));
       if (creditOf) {
         // The saved branch contains the surviving tracks and their credits.
         // Departures without a recipient no longer contribute to its budget.
         const creditedTotal = sumWeights(keptSizes);
         for (let index = direct; index < slots.length; index++) {
-          const slot = slots[index]!;
-          if ('branch' in slot && slot.recipient) slot.share.of = creditedTotal;
+          const slot = slots[index];
+          if (slot && 'branch' in slot && slot.recipient) slot.share.of = creditedTotal;
         }
       }
       if (survivors === 1) {
-        const child = remaining[0]!;
-        const index = indices[0]!;
+        const [child] = remaining;
+        const [index] = indices;
+        if (!child || index === undefined) throw new RangeError('dock: missing surviving track');
         for (const slot of slots.slice(direct)) {
           slot.remaining = child;
           if ('collapsed' in slot && slot.collapsed) {
             // Reopening this slot repays only its own credit, leaving the other departures' credits in place.
-            const survivorWeight = sizes[index]! - (slot.recipient ? slot.share.w : 0);
+            const survivorWeight = trackWeight(sizes, index) - (slot.recipient ? slot.share.w : 0);
             if (survivorWeight !== node.sizes[index]) slot.survivorWeight = survivorWeight;
           }
         }
@@ -141,13 +149,14 @@ export function removePanels(
       branch = { ...node, children: remaining, sizes: keptSizes };
     }
     for (let index = 0; index < branch.children.length; index += 1) {
-      const child = branch.children[index]!;
-      if (child.type !== 'branch' || child.dir !== branch.dir) continue;
+      const child = branch.children[index];
+      if (child?.type !== 'branch' || child.dir !== branch.dir) continue;
       const flattened = flattenChild(branch, index, child);
       for (const slot of slots.slice(removedAt)) {
         if (!('collapsed' in slot) || !slot.collapsed || slot.path.length !== path.length + 1 || slot.remaining !== child) continue;
         const collapsed = slot.collapsed;
-        const lead = panelOrder(child)[0]!;
+        const [lead] = panelOrder(child);
+        if (lead === undefined) continue;
         slot.collapsed = { ...collapsed, children: collapsed.children.map(original => locate(original, lead) ? child : original) };
         slot.flatten = { k: flattened.k, before: [...branch.sizes, ...collapsed.sizes] };
         slot.after = flattened.branch.sizes;
@@ -223,7 +232,8 @@ function replaceNode(
 ): FreeNode {
   if (path.length === 0) return update(node);
   if (node.type !== 'branch') return node;
-  const index = path[0]!;
+  const [index] = path;
+  if (index === undefined) return node;
   const oldChild = node.children[index];
   if (!oldChild) return node;
   const child = replaceNode(oldChild, path.slice(1), update, flatten);
@@ -316,13 +326,16 @@ export function insert(
         sizes = allot(FULL - sizes.length - weight, sizes).map((entry) => entry + 1);
       }
     } else {
-      if (sizes[split] === 1 && sumWeights(sizes) * 2 > CAP) {
+      const targetWeight = sizes[split];
+      if (targetWeight === undefined) return branch;
+      if (targetWeight === 1 && sumWeights(sizes) * 2 > CAP) {
         sizes = rebase(sizes);
         rebased = true;
       }
       if (sizes[split] === 1) sizes = refine(sizes, 2);
-      weight = splitWeight(sizes[split]!, shareOfTarget(share));
-      sizes = replaceAt(sizes, split, sizes[split]! - weight);
+      const adjusted = trackWeight(sizes, split);
+      weight = splitWeight(adjusted, shareOfTarget(share));
+      sizes = replaceAt(sizes, split, adjusted - weight);
     }
     return {
       ...branch,
@@ -351,11 +364,14 @@ export function insert(
       }
       return wrap(root);
     }
-    const index = path.at(-1)!;
+    const index = path.at(-1);
+    if (index === undefined) return root;
     return replaceNode(root, path.slice(0, -1), (parent) => {
       if (parent.type !== 'branch') return parent;
+      const child = parent.children[index];
+      if (!child) return parent;
       if (parent.dir === dir) return siblings(parent, before ? index : index + 1, index);
-      return { ...parent, children: replaceAt(parent.children, index, wrap(parent.children[index]!)) };
+      return { ...parent, children: replaceAt(parent.children, index, wrap(child)) };
     });
   });
   return { layout: next, rebased };
@@ -459,7 +475,7 @@ function repay(weights: number[], share: Fraction, recipient?: number, recipient
     if (!feasible(1)) rebased = true;
   }
 
-  const donor = sizes[recipient]!;
+  const donor = trackWeight(sizes, recipient);
   const paid = Math.min(value, donor - recipientFloor);
   const shortfall = value - paid;
   if (!shortfall) return { sizes: replaceAt(sizes, recipient, donor - paid), value, rebased };
@@ -472,7 +488,7 @@ function repay(weights: number[], share: Fraction, recipient?: number, recipient
     const available = balance.map((size) => size > 1 ? size : 0);
     const debits = allot(remaining, available);
     balance = balance.map((size, index) => {
-      const debit = Math.min(size - 1, debits[index]!);
+      const debit = Math.min(size - 1, trackWeight(debits, index));
       remaining -= debit;
       return size - debit;
     });
@@ -481,20 +497,25 @@ function repay(weights: number[], share: Fraction, recipient?: number, recipient
 }
 
 function repayBranch(current: FreeBranch, slot: Extract<Slot, { branch: FreeBranch }>) {
-  if (slot.recipient === undefined) return repay(current.sizes, slot.share);
-  const receiver = slot.branch.children.find((child) => Boolean(locate(child, slot.recipient!)));
+  const { recipient } = slot;
+  if (recipient === undefined) return repay(current.sizes, slot.share);
+  const receiver = slot.branch.children.find((child) => Boolean(locate(child, recipient)));
   if (!receiver) return undefined;
   const members = new Set(panelOrder(receiver));
   // A recipient may have collapsed and flattened into several consecutive siblings.
   const start = current.children.findIndex((child) => panelOrder(child).some((id) => members.has(id)));
   if (start < 0) return undefined;
   let end = start + 1;
-  while (end < current.children.length && panelOrder(current.children[end]!).every((id) => members.has(id))) end++;
+  let child = current.children[end];
+  while (child && panelOrder(child).every((id) => members.has(id))) {
+    end++;
+    child = current.children[end];
+  }
   if (end === start + 1) return repay(current.sizes, slot.share, start);
   const live = current.sizes.slice(start, end);
   const weights = [...current.sizes.slice(0, start), sumWeights(live), ...current.sizes.slice(end)];
   const result = repay(weights, slot.share, start, live.length);
-  const remaining = allotSurvivors(result.sizes[start]!, live);
+  const remaining = allotSurvivors(trackWeight(result.sizes, start), live);
   return {
     ...result,
     sizes: [...result.sizes.slice(0, start), ...remaining, ...result.sizes.slice(start + 1)],
@@ -529,16 +550,22 @@ function insertAtSlot(layout: Layout, group: FreeGroup, target: RestoreTarget): 
       const end = flattenAt + count;
       const inner = current.sizes.slice(flattenAt, end);
       const children = current.children.slice(flattenAt, end);
+      if (inner.length !== count || children.length !== count) return current;
       const untouched = after.length === current.sizes.length && after.every((weight, i) => weight === current.sizes[i]);
       const child: FreeBranch = { ...sibling, sizes: untouched ? sibling.sizes : inner, children };
       const live = sumWeights(inner);
       const inside = repay([live], share, slot.recipient === undefined ? undefined : 0);
       const beforeIndex = slot.index < survivorIndex ? 0 : 1;
-      const innerSizes = insertAt(inside.sizes, beforeIndex, inside.value);
+      let innerSizes = insertAt(inside.sizes, beforeIndex, inside.value);
+      if (untouched) {
+        const savedWeight = survivorWeight ?? collapsed.sizes[survivorIndex];
+        if (savedWeight === undefined) return current;
+        innerSizes = insertAt([savedWeight], beforeIndex, share.w);
+      }
       rebased ||= inside.rebased;
       const reopened: FreeBranch = {
         ...collapsed,
-        sizes: untouched ? insertAt([survivorWeight ?? collapsed.sizes[survivorIndex]!], beforeIndex, share.w) : innerSizes,
+        sizes: innerSizes,
         children: insertAt<FreeNode>([child], beforeIndex, group),
       };
       const sizes = untouched
@@ -549,13 +576,15 @@ function insertAtSlot(layout: Layout, group: FreeGroup, target: RestoreTarget): 
     if (collapsed) {
       // The sole surviving child took the original branch's place, so its relative weight
       // inside that branch could not be resized. Keep its independently edited descendants.
-      const lead = panelOrder(slot.remaining ?? current)[0]!;
+      const [lead] = panelOrder(slot.remaining ?? current);
+      if (lead === undefined) return current;
       const survivor = collapsed.children.findIndex((node) => Boolean(locate(node, lead)));
-      if (survivor < 0) return current;
+      const savedWeight = survivorWeight ?? collapsed.sizes[survivor];
+      if (survivor < 0 || savedWeight === undefined) return current;
       const index = slot.index < survivor ? 0 : 1;
       const reopened = {
         ...collapsed,
-        sizes: insertAt([survivorWeight ?? collapsed.sizes[survivor]!], index, share.w),
+        sizes: insertAt([savedWeight], index, share.w),
         children: insertAt([current], index, group),
       };
       if (target.deferFlatten || current.type !== 'branch' || current.dir !== reopened.dir) return reopened;
@@ -581,8 +610,10 @@ function insertAtSlot(layout: Layout, group: FreeGroup, target: RestoreTarget): 
 }
 
 export function resizePair(sizes: number[], index: number, delta: number, minimum: [number, number]): number[] {
-  const before = sizes[index]!;
-  const total = before + sizes[index + 1]!;
+  const before = sizes[index];
+  const after = sizes[index + 1];
+  if (before === undefined || after === undefined) return sizes;
+  const total = before + after;
   const low = Math.max(1, minimum[0]);
   const high = total - Math.max(1, minimum[1]);
   if (low > high || !Number.isSafeInteger(delta)) return sizes;
@@ -604,19 +635,23 @@ export function resizeWeights(
   const unchanged = { sizes: weights, fallback: false, rebased: false };
   const matches = (sizes: number[]) => drawTracks(sizes, extent, limits).every((size, index) => size === px[index]);
   if (extent < 1 || extent > CAP || px.length !== weights.length ||
-      px.some((size, index) => !Number.isInteger(size) || size < limits[index]!.minimum || size > limits[index]!.maximum) ||
-      sumWeights(px) !== extent || matches(weights)) return unchanged;
+      px.some((size, index) => {
+        const limit = limits[index];
+        return !limit || !Number.isInteger(size) || size < limit.minimum || size > limit.maximum;
+      }) || sumWeights(px) !== extent) return unchanged;
+  const total = sumWeights(weights);
+  if (total <= 0 || matches(weights)) return unchanged;
 
-  if (pair && pair.index >= 0 && pair.index + 1 < weights.length) {
+  const reported = pair && px[pair.index];
+  if (pair && reported !== undefined && pair.index >= 0 && pair.index + 1 < weights.length) {
     const index = pair.index;
-    const total = sumWeights(weights);
     const factor = Math.ceil(2 * extent / total);
     const scaled = total >= 2 * extent ? weights : refine(weights, factor);
     const sum = sumWeights(scaled);
     if (sum <= CAP) {
-      const width = scaled[index]! + scaled[index + 1]!;
+      const width = trackWeight(scaled, index) + trackWeight(scaled, index + 1);
       if (width > 1) {
-        const left = Math.max(1, Math.min(width - 1, roundProduct(sum, px[index]!, extent)));
+        const left = Math.max(1, Math.min(width - 1, roundProduct(sum, reported, extent)));
         const sizes = replaceAt(replaceAt(scaled, index, left), index + 1, width - left);
         if (matches(sizes)) return { sizes, fallback: false, rebased: false };
       }
@@ -654,8 +689,9 @@ export function resizeBranchBoundary(layout: Layout, path: readonly number[] | L
   if (address === undefined) return layout;
   const { row, path: branch } = address;
   return updateLayout(layout, row, (root) => replaceNode(root, branch, (node) => {
-    if (node.type !== 'branch' || index < 0 || index + 1 >= node.sizes.length) return node;
+    if (node.type !== 'branch' || !Number.isInteger(index) || index < 0 || index + 1 >= node.sizes.length) return node;
     const total = sumWeights(node.sizes);
+    if (total <= 0) return node;
     const scale = Math.min(Math.ceil(FULL / total), Math.floor(CAP / total));
     const sizes = scale === 1 ? node.sizes : refine(node.sizes, scale);
     const weight = (units: number) => roundProduct(total * scale, units < 0 ? -units : units, FULL);

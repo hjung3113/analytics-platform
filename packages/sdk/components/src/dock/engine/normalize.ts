@@ -27,10 +27,11 @@ export function normalizeTree(
         accepted?.push(id);
       }
       const panels = accepted ?? value.panels;
-      if (panels.length === 0) return null;
+      const first: unknown = panels[0];
+      if (typeof first !== 'string') return null;
       const active = typeof value.active === 'string' && (!allowed || allowed.has(value.active)) && panels.includes(value.active)
         ? value.active
-        : (allowed ? panels.find((id) => allowed.has(id)) : undefined) ?? panels[0]!;
+        : (allowed ? panels.find((id) => allowed.has(id)) : undefined) ?? first;
       if (!accepted && active === value.active && Object.keys(value).length === 3) {
         return value as FreeNode;
       }
@@ -65,8 +66,8 @@ export function normalizeTree(
     let branch: FreeBranch = { type: 'branch', dir, sizes: bounded, children: nodes };
     if (!flatten) return branch;
     for (let index = 0; index < branch.children.length; index += 1) {
-      const child = branch.children[index]!;
-      if (child.type === 'branch' && child.dir === dir) {
+      const child = branch.children[index];
+      if (child?.type === 'branch' && child.dir === dir) {
         branch = flattenChild(branch, index, child).branch;
         index += child.children.length - 1;
       }

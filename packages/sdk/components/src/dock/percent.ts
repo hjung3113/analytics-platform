@@ -68,13 +68,17 @@ export function normalizeDockTree(raw: unknown, panelIds: readonly string[]): Do
     root = null;
   }
   if (!root) return { type: 'group', panels: ids, active: ids[0] ?? '' };
-  const present = new Set(enginePanelOrder(root));
+  const ordered = enginePanelOrder(root);
+  const present = new Set(ordered);
   const missing = ids.filter((id) => !present.has(id));
-  if (missing.length) {
-    const first = present.values().next().value!;
-    const added = insert(fit(root), { type: 'group', panels: missing, active: missing[0]! },
+  const [active] = missing;
+  const [first] = ordered;
+  if (active !== undefined && first !== undefined) {
+    const anchor = locate(root, first);
+    if (!anchor) return encodeV1Tree(root);
+    const added = insert(fit(root), { type: 'group', panels: missing, active },
       { panelId: first, position: 'center' }, half,
-      { tabIndex: locate(root, first)!.group.panels.length });
+      { tabIndex: anchor.group.panels.length });
     root = fitRoot(added.layout);
   }
   return encodeV1Tree(root);
@@ -183,7 +187,8 @@ export function resizeBoundary(tree: DockNode, branchPath: readonly number[], in
   function resize(node: DockNode, depth: number): DockNode {
     if (node.type !== 'branch') throw new RangeError('dock: no branch at that path');
     if (depth < branchPath.length) {
-      const at = branchPath[depth]!;
+      const at = branchPath[depth];
+      if (at === undefined) throw new RangeError('dock: no branch at that path');
       const child = node.children[at];
       if (!child) throw new RangeError('dock: no branch at that path');
       const updated = resize(child, depth + 1);
@@ -195,9 +200,12 @@ export function resizeBoundary(tree: DockNode, branchPath: readonly number[], in
     const previous = node.sizes.map(percentToUnits);
     const sizes = resizePair(previous, index, percentToUnits(deltaPercent), [percentToUnits(minPercent[0]), percentToUnits(minPercent[1])]);
     if (sizes === previous) return node;
+    const left = sizes[index];
+    const right = sizes[index + 1];
+    if (left === undefined || right === undefined) return node;
     const percent = [...node.sizes];
-    percent[index] = sizes[index]! / UNIT;
-    percent[index + 1] = sizes[index + 1]! / UNIT;
+    percent[index] = left / UNIT;
+    percent[index + 1] = right / UNIT;
     return { ...node, sizes: percent };
   }
   return resize(tree, 0);
