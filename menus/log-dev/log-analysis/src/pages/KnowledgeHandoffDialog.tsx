@@ -230,7 +230,8 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
     if (submitBlocked) return;
     setBusy(true); setErrorRefs([]); setFieldErrors({});
     const refs = eligible.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, fileSha256: ref.fileSha256 }));
-    const addPayload = freshLine && refs.length === 1 ? { add: refs[0]! } : {};
+    const [first] = refs;
+    const addPayload = freshLine && refs.length === 1 && first ? { add: first } : {};
     const work = retry ? retry.run() : send.run({ id: investigation.id, refs, ...addPayload, target: mode === 'create'
       ? { kind: 'knowledgeDraft', mode: 'create', owner: form.ownerKind === 'model' ? { modelId: form.modelId } : { softwareId: form.softwareId }, title: form.title.trim(), observation: form.observation.trim() }
       : { kind: 'knowledgeDraft', mode: 'append', draftId, draftExpectedVersion: selected?.version ?? '' } }, { expectedVersion: investigation.version });

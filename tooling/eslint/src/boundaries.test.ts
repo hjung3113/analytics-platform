@@ -1,5 +1,5 @@
 // turbo-cross-reads: names-only — most repo paths here are ESLint `lintText` targets. Package manifests,
-// ESLint configs, held menu and components sources, and the design-system lint inputs (components.json, its stylesheets,
+// ESLint configs, held components sources, and the design-system lint inputs (components.json, its stylesheets,
 // and UI components) are `test` inputs in tooling/eslint/turbo.json.
 import { ESLint } from 'eslint';
 import type { Linter, Rule } from 'eslint';
@@ -38,7 +38,6 @@ import { PACKAGE_PREFIX } from './prefix.js';
 import * as allPresets from './index.js';
 import { featureBridgeEntrySources, featureBridgeEntrySubpaths } from './feature-bridge-entries.js';
 import { componentsNonNullExceptions } from './components-non-null-exceptions.js';
-import { menuNonNullExceptions } from './menu-non-null-exceptions.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
@@ -64,6 +63,7 @@ const PRESETS: Record<string, Linter.Config[]> = {
   'platform/voc': featureBridgeMenuPreset,
   'menus/log-dev/log-models': featureBridgeMenuPreset,
   'menus/log-dev/log-analysis': menu,
+  'menus/log-dev/log-knowledge': menu,
   'menus/log-dev/log-cross': menu,
   'menus/log-dev/log-my-work': menu,
   'menus/tools/topview-studio': eqvMenu,
@@ -1095,10 +1095,10 @@ for (const pkg of ['packages/sdk/kernel', 'packages/sdk/shell', 'packages/host/a
     { file: `${pkg}/src/x.test.ts`, code: NON_NULL_FIXTURE, rule: '' },
   );
 }
-// Held paths still run the rest of the preset. A menu's mock fixtures are test data (#2181).
-for (const pkg of ['menus/log-dev/log-models', 'menus/log-dev/log-analysis']) {
+// Log Dev production files narrow values and still run the menu import rules.
+for (const pkg of ['menus/log-dev/log-models', 'menus/log-dev/log-analysis', 'menus/log-dev/log-knowledge']) {
   rows.push(
-    { file: `${pkg}/src/x.ts`, code: NON_NULL_FIXTURE, rule: '' },
+    { file: `${pkg}/src/x.ts`, code: NON_NULL_FIXTURE, rule: NON_NULL_RULE },
     { file: `${pkg}/src/x.ts`, code: `import { x } from '@ap/shell';`, rule: 'no-restricted-imports' },
   );
 }
@@ -1151,36 +1151,21 @@ describe('components non-null assertion exceptions', () => {
   }, FOLDER_LINT_TIMEOUT);
 });
 
-describe('menu non-null assertion exceptions', () => {
-  it('works through defineConfig extends in the held package config', async () => {
-    const cwd = path.join(REPO_ROOT, 'menus/log-dev/log-analysis');
+describe('Log Dev package non-null assertion coverage', () => {
+  it.each([
+    ['log-analysis', 'src/pages/LogExplorer.tsx', NON_NULL_RULE],
+    ['log-analysis', 'src/pages/MissingModelRegistration.tsx', NON_NULL_RULE],
+    ['log-knowledge', 'src/pages/items/ItemList.tsx', NON_NULL_RULE],
+    ['log-analysis', 'src/pages/x.test.tsx', ''],
+    ['log-knowledge', 'src/mock/x.ts', ''],
+    ['log-knowledge', 'src/pages/test-support.tsx', ''],
+    ['log-knowledge', 'test-setup.ts', ''],
+  ])('%s applies the configured rule to %s', async (directory, filePath, rule) => {
+    const cwd = path.join(REPO_ROOT, 'menus/log-dev', directory);
     const eslint = new ESLint({ cwd });
-    const results = await eslint.lintText(NON_NULL_FIXTURE, { filePath: 'src/pages/MissingModelRegistration.tsx' });
-    expect(results.map(result => result.messages)).toEqual([[]]);
+    const [result] = await eslint.lintText(NON_NULL_FIXTURE, { filePath });
+    expect(result?.messages.map(message => message.ruleId)).toEqual(rule ? [rule] : []);
   });
-
-  it.each(Object.keys(menuNonNullExceptions))('%s still has a production assertion', async directory => {
-    const rule = menu.find(config => config.rules?.[NON_NULL_RULE] === 'error');
-    if (!rule) throw new Error('The menu preset must enable the non-null assertion rule.');
-    const overrideConfig = [{
-      ...rule,
-      // Run the rule without the path callback. Keep the test, mock and build-output exemptions.
-      ignores: [...(rule.ignores ?? []).filter(matcher => typeof matcher === 'string'), 'dist/**'],
-      languageOptions: { parser: tsParser },
-    }];
-
-    const configs = [];
-    for await (const config of glob([`${directory}/eslint.config.js`, `${directory}/*/eslint.config.js`], { cwd: REPO_ROOT })) configs.push(config);
-    expect(configs.length, `Remove the missing exception for ${directory}`).toBeGreaterThan(0);
-    const reports = await Promise.all(configs.map(config => new ESLint({
-      cwd: path.join(REPO_ROOT, path.dirname(config)),
-      errorOnUnmatchedPattern: false,
-      overrideConfigFile: true,
-      overrideConfig,
-    }).lintFiles(['**/*.{ts,tsx}'])));
-    expect(reports.flat().some(result => result.messages.some(message => message.ruleId === NON_NULL_RULE)),
-      `Remove the resolved exception for ${directory}`).toBe(true);
-  }, FOLDER_LINT_TIMEOUT);
 });
 
 // #2181: instants and numbers print through the Kernel notation or the contracts formatters; the formatter sources are a file allow-list.

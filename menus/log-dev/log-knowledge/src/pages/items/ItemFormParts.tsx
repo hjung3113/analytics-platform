@@ -87,10 +87,10 @@ export function OwnerPicker({ uid, form, onChange, error }: { uid: string; form:
 export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; rows: EvidenceRow[]; onChange: (rows: EvidenceRow[]) => void; errors: Record<string, string> }) {
   const { lang, t, tx } = useI18n();
   const patch = (i: number, change: Partial<EvidenceRow>) => onChange(rows.map((row, at) => (at === i ? { ...row, ...change } : row)));
-  const text = (i: number, field: Exclude<keyof EvidenceRow, 'file'>, label: string, required = false) => {
+  const text = (row: EvidenceRow, i: number, field: Exclude<keyof EvidenceRow, 'file'>, label: string, required = false) => {
     const key = evidenceKey(i, field), id = `${uid}-ev-${i}-${field}`;
     return <FormField key={field} id={id} label={label} required={required} requiredMark="text" requiredText={t('requiredMark')} error={errors[key]}>
-      {control => <Input {...control} value={rows[i]![field]} onChange={e => patch(i, { [field]: e.target.value })} />}
+      {control => <Input {...control} value={row[field]} onChange={e => patch(i, { [field]: e.target.value })} />}
     </FormField>;
   };
   // Field, row and list errors are tied to their control or group (#2574 C2): no live role, focus on the first invalid input announces them.
@@ -109,9 +109,9 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
           <SelectContent>{EVIDENCE_SOURCE_KINDS.filter(kind => kind !== 'attachment' || row.sourceKind === kind).map(kind => <SelectItem key={kind} value={kind}>{evidenceKindLabel(kind, lang)}</SelectItem>)}</SelectContent>
         </Select>}
       </FormField>
-      <div className="grid grid-cols-2 gap-2">{text(i, 'sourceOwner', tx(itemMessages.sourceOwner), true)}{text(i, 'sourceRef', tx(itemMessages.reference), true)}</div>
-      <div className="grid grid-cols-3 gap-2">{text(i, 'sourceVersion', tx(modelsMessages.version))}{text(i, 'contentHash', tx(itemMessages.hash))}{text(i, 'locator', tx(itemMessages.location))}</div>
-      {text(i, 'note', tx(commonMessages.note))}
+      <div className="grid grid-cols-2 gap-2">{text(row, i, 'sourceOwner', tx(itemMessages.sourceOwner), true)}{text(row, i, 'sourceRef', tx(itemMessages.reference), true)}</div>
+      <div className="grid grid-cols-3 gap-2">{text(row, i, 'sourceVersion', tx(modelsMessages.version))}{text(row, i, 'contentHash', tx(itemMessages.hash))}{text(row, i, 'locator', tx(itemMessages.location))}</div>
+      {text(row, i, 'note', tx(commonMessages.note))}
       </>}
     </fieldset>)}
     <div><Button type="button" size="sm" variant="secondary" disabled={rows.length >= ITEM_LIMITS.evidence} onClick={() => onChange([...rows, emptyEvidence()])}><Plus className="size-3.5" aria-hidden />{tx(itemMessages.addEvidence)}</Button>

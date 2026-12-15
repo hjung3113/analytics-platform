@@ -3,7 +3,8 @@ import { clientCorrelationId, type ApiResponse, type EndpointSpec } from '@ap/co
 import { useMenuFetch, usePlatform } from '@ap/kernel';
 
 /** A caller-driven read: abort on condition/session changes; never show the previous source body under a new identity. */
-export function useSourceRead<P, T>(endpoint: EndpointSpec<P, T>, params: P, enabled = true, snapshot?: string) {
+export function useSourceRead<P, T>(endpoint: EndpointSpec<P, T>, params: P | null, requested = true, snapshot?: string) {
+  const enabled = requested && params !== null;
   const request = useMenuFetch(endpoint);
   const { revision, user } = usePlatform();
   const latest = useRef(request.fetch);
@@ -18,7 +19,7 @@ export function useSourceRead<P, T>(endpoint: EndpointSpec<P, T>, params: P, ena
   const controller = useRef<AbortController | null>(null);
   const ready = request.ready;
   useEffect(() => {
-    if (!enabled || !ready) return;
+    if (!enabled || !ready || params === null) return;
     const abort = new AbortController();
     controller.current = abort;
     void latest.current(params, abort.signal).then(response => {

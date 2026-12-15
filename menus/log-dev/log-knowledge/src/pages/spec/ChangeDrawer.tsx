@@ -96,7 +96,14 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
   const formId = `${uid}-change`;
   function payload(): SpecChangeAddInput | null {
     const { target, before, after } = parsed(input);
-    const body = input.changeKind === 'behavior' ? {} : input.changeKind === 'added' ? { after: after! } : input.changeKind === 'removed' ? { before: before! } : { before: before!, after: after! };
+    if (!target || !before || !after) return null;
+    let body: SpecChangeAddInput['change'];
+    switch (input.changeKind) {
+      case 'added': body = { after }; break;
+      case 'removed': body = { before }; break;
+      case 'changed': body = { before, after }; break;
+      case 'behavior': body = {}; break;
+    }
     if (new TextEncoder().encode(JSON.stringify(body)).length > SPEC_CHANGE_LIMITS.changeJsonBytes) { setProblem(specMessages.changeContentTooLarge); return null; }
     return { modelId, softwareId: input.softwareId, ...(input.end === 'none' ? {} : { endsBeforeSoftwareId: input.end }), targetKind: input.targetKind, target: target as SpecChangeAddInput['target'], changeKind: input.changeKind, change: body, note: input.note || null, evidenceRef: input.evidenceRef || null };
   }
@@ -148,7 +155,12 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
             <SpecSelect label={tx(specMessages.endsBeforeSoftware)} value={input.end} options={[{ value: 'none', label: tx(specMessages.noEnd) }, ...software.map(s => ({ value: s.id, label: s.versionLabel }))]} onChange={value => change('end', value)} disabled={disabled} />
             <SpecSelect label={tx(specMessages.targetKind)} value={input.targetKind} options={['module', 'event', 'field', 'relation'].map(value => ({ value, label: value }))} onChange={value => change('targetKind', value as SpecTargetKind)} disabled={disabled || mode === 'retire'} />
             <SpecField id={`${uid}-target`} label={tx(specMessages.targetJson)} value={input.target} onChange={value => change('target', value)} multiline disabled={disabled || mode === 'retire'} error={fieldError('target')} hint={example('target')} />
-            <SpecSelect label={tx(specMessages.changeKind)} value={input.changeKind} options={[['added', tx(specMessages.added)], ['changed', tx(specMessages.changed)], ['removed', tx(specMessages.removed)], ['behavior', tx(specMessages.behaviorNote)]].map(([value, label]) => ({ value: value!, label: label! }))} onChange={value => change('changeKind', value as SpecChangeKind)} disabled={disabled} />
+            <SpecSelect label={tx(specMessages.changeKind)} value={input.changeKind} options={[
+              { value: 'added', label: tx(specMessages.added) },
+              { value: 'changed', label: tx(specMessages.changed) },
+              { value: 'removed', label: tx(specMessages.removed) },
+              { value: 'behavior', label: tx(specMessages.behaviorNote) },
+            ]} onChange={value => change('changeKind', value as SpecChangeKind)} disabled={disabled} />
             {['removed', 'changed'].includes(input.changeKind) && <SpecField id={`${uid}-before`} label={tx(specMessages.beforeJson)} value={input.before} onChange={value => change('before', value)} multiline disabled={disabled} error={fieldError('before')} hint={example('before')} />}
             {['added', 'changed'].includes(input.changeKind) && <SpecField id={`${uid}-after`} label={tx(specMessages.afterJson)} value={input.after} onChange={value => change('after', value)} multiline disabled={disabled} error={fieldError('after')} hint={example('after')} />}
             <SpecField id={`${uid}-note`} label={tx(commonMessages.note)} value={input.note} onChange={value => change('note', value)} multiline disabled={disabled} error={fieldError('note')} />

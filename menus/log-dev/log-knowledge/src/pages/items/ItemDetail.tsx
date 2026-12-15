@@ -91,19 +91,19 @@ function WriteDrawerOwner({
   if (detail && !pinnedSource) setPinnedSource(detail);
   const [pinnedRevisionNo] = useState(revisionNo);
 
-  const shownIsLatest = detail ? detail.revision.revisionNo === detail.item.latestRevisionNo : false;
-  const latestQuery = useMenuQuery(itemDetailEndpoint, { itemId } satisfies ItemDetailParams, kind === 'revise' && !!detail && !shownIsLatest);
+  const shownLatest = detail && detail.revision.revisionNo === detail.item.latestRevisionNo ? detail : null;
+  const latestQuery = useMenuQuery(itemDetailEndpoint, { itemId } satisfies ItemDetailParams, kind === 'revise' && !!detail && !shownLatest);
   const latestAnswer = latestQuery.response;
   const fresh = latestAnswer?.outcome === 'ok' ? latestAnswer.data : null;
   const canRetainLatest = !latestAnswer || latestAnswer.outcome === 'error' || latestAnswer.outcome === 'timeout';
   // A failed re-read after a conflict keeps the form (and its draft) on the last good latest instead of unmounting it.
   // One source per render (the shown detail when it is the latest, else the re-read), so the two can never alternate in an update loop.
-  const source = detail ? (shownIsLatest ? detail : fresh) : null;
+  const source = detail ? shownLatest ?? fresh : null;
   const [kept, setKept] = useState(source);
   const [retain, setRetain] = useState(false);
   if (source && source !== kept) setKept(source);
   else if (!source && !canRetainLatest && kept) setKept(null);
-  const latest = shownIsLatest ? detail! : fresh ?? (retain && canRetainLatest ? kept : null);
+  const latest = shownLatest ?? fresh ?? (retain && canRetainLatest ? kept : null);
 
   const archived = detail?.item.publicationState === 'archived';
   const target: ItemWriteTarget | null = !detail

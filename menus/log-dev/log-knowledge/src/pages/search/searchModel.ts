@@ -32,7 +32,10 @@ export function parseSearchAddress(page: Record<string, string | null | undefine
 /** Mirror the server's Event/operator/Event grammar; ordinary text must keep every word. */
 export function plainQuery(q: string): string {
   const words = q.replace(/→/gu, ' → ').normalize('NFKC').trim().split(/\s+/u);
-  return words.length === 3 && (SEARCH_ORDER_OPERATORS as readonly string[]).includes(words[1]!.toLowerCase()) && isSearchEventToken(words[0]!) && isSearchEventToken(words[2]!) ? `${words[0]} ${words[2]}` : q;
+  const [source, operator, target] = words;
+  if (words.length !== 3 || !source || !operator || !target) return q;
+  return SEARCH_ORDER_OPERATORS.some(value => value === operator.toLowerCase()) && isSearchEventToken(source) && isSearchEventToken(target)
+    ? `${source} ${target}` : q;
 }
 
 export type RecentKnowledgeTargets = {
