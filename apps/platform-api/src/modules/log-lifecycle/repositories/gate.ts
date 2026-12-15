@@ -16,10 +16,11 @@ import {
   validationRounds,
 } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
-import type { GateAttempt } from '../domain/gate-rules.js';
+import type { GateAttempt, GateBasis } from '../domain/gate-rules.js';
 import type { Verdict } from '../domain/request-states.js';
 
 const g = gateDecisions;
+type GateDecisionRow = typeof g.$inferSelect;
 const iso = (d: Date | string): string => (d instanceof Date ? d : new Date(d)).toISOString();
 
 /** The newest Round (highest seq) of a project: the one a Gate decision may rest on. */
@@ -128,15 +129,15 @@ export async function actorIsHuman(tx: Tx, workspaceId: string, actorId: string)
   return row?.type === 'internal_member';
 }
 
-export interface NewGateDecision {
+interface NewGateDecision {
   workspaceId: string;
   roundId: string;
-  fromStage: string;
-  targetStage: string;
-  decision: string;
-  basis: unknown;
+  fromStage: GateDecisionRow['fromStage'];
+  targetStage: GateDecisionRow['targetStage'];
+  decision: GateDecisionRow['decision'];
+  basis: GateBasis;
   reason: string;
-  exception: unknown;
+  exception: GateDecisionRow['exception'];
   selfApproved: boolean;
   actorId: string;
 }
@@ -164,12 +165,12 @@ export async function insertGateDecision(tx: Tx, v: NewGateDecision): Promise<st
 export interface GateDecisionOut {
   id: string;
   roundId: string;
-  fromStage: string;
-  targetStage: string;
-  decision: string;
+  fromStage: GateDecisionRow['fromStage'];
+  targetStage: GateDecisionRow['targetStage'];
+  decision: GateDecisionRow['decision'];
   /** Anyone who can read the Round reads the reason text of every decider (same visibility as the Round). */
   reason: string;
-  exception: unknown;
+  exception: GateDecisionRow['exception'];
   selfApproved: boolean;
   decidedBy: { id: string; displayName: string };
   at: string;
@@ -187,7 +188,7 @@ function summaryOf(basis: unknown): GateDecisionOut['basisSummary'] {
   };
 }
 
-async function readDecisions(tx: Tx, workspaceId: string, roundIds: readonly string[], viewer: Viewer): Promise<GateDecisionOut[]> {
+async function readDecisions(tx: Tx, workspaceId: string, roundIds: readonly string[], viewer: Viewer) {
   if (roundIds.length === 0) return [];
   const decider = alias(actors, 'gate_decider');
   const rows = await tx
@@ -209,7 +210,7 @@ async function readDecisions(tx: Tx, workspaceId: string, roundIds: readonly str
     at: iso(row.at),
     basis: row.basis,
     basisSummary: summaryOf(row.basis),
-  }));
+  } satisfies GateDecisionOut));
 }
 
 /** The Gate decision history of one Round, oldest first. */
@@ -224,20 +225,20 @@ export interface ProjectGateState {
 }
 
 /** The current Gate state of a project: the newest decision (with its basis summary, not the basis) and the count. */
-export async function projectGateState(tx: Tx, workspaceId: string, projectId: string, viewer: Viewer): Promise<ProjectGateState> {
+export async function projectGateState(tx: Tx, workspaceId: string, projectId: string, viewer: Viewer) {
   const rounds = await tx
     .select({ id: validationRounds.id })
     .from(validationRounds)
     .where(and(eq(validationRounds.workspaceId, workspaceId), eq(validationRounds.projectId, projectId), roundVisibleSql(viewer, ref(validationRounds.id))))
     .orderBy(desc(validationRounds.seq));
   const all = await readDecisions(tx, workspaceId, rounds.map((r) => r.id), viewer);
-  const last = all.length === 0 ? null : (all[all.length - 1] as GateDecisionOut);
+  const last = all.length === 0 ? null : (all[all.length - 1] as (typeof all)[number]);
   const newest = rounds[0]?.id ?? null;
   const latest = last === null ? null : brief(last);
-  return { latest, decidedOnLatestRound: newest !== null && all.some((d) => d.roundId === newest), decisionCount: all.length };
+  return { latest, decidedOnLatestRound: newest !== null && all.some((d) => d.roundId === newest), decisionCount: all.length } satisfies ProjectGateState;
 }
 
-function brief(d: GateDecisionOut): Omit<GateDecisionOut, 'basis'> {
+function brief(d: Awaited<ReturnType<typeof readDecisions>>[number]) {
   return {
     id: d.id,
     roundId: d.roundId,

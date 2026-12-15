@@ -40,7 +40,7 @@ export interface RoundEvidenceRefIntakeDeps {
 export interface RoundEvidenceRefAttachInput {
   roundId: string;
   refs: readonly RoundEvidenceRefInput[];
-  origin: { kind: 'log_explorer'; id: string };
+  origin: EvidenceRefOrigin;
 }
 
 export interface RoundEvidenceRefAttachResult {

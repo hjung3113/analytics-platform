@@ -4,7 +4,7 @@
 
 import { z } from 'zod';
 
-import { OPEN_PROJECT_STAGES, PROJECT_KINDS, PROJECT_STAGES } from '../enums/log-lifecycle.js';
+import { EVIDENCE_REF_ORIGIN_KINDS, GATE_DECISIONS, OPEN_PROJECT_STAGES, PROJECT_KINDS, PROJECT_STAGES } from '../enums/log-lifecycle.js';
 import { PROJECT_MATERIALS_PER_ATTACH } from '../project-materials.js';
 import { attachmentDeletedDetail } from './attachments.js';
 
@@ -119,7 +119,7 @@ export const lifecycleRoundEvidenceRefAttachedDetailSchema = z
     match: z.number().int().min(0),
     hashMismatch: z.number().int().min(0),
     unresolved: z.number().int().min(0),
-    originKind: z.enum(['log_explorer']),
+    originKind: z.enum(EVIDENCE_REF_ORIGIN_KINDS),
     originId: z.string().uuid(),
   })
   .strict();
@@ -207,7 +207,7 @@ export const lifecycleGateDecidedDetailSchema = z
     projectId: z.string().uuid(),
     seq: z.number().int().min(1),
     gateDecisionId: z.string().uuid(),
-    decision: z.enum(['approved', 'rejected', 'exception']),
+    decision: z.enum(GATE_DECISIONS),
     from: OPEN_STAGE,
     targetStage: STAGE,
     /** True when the decider is the requester of the latest 검증 실행 요청 (or, with none, the opener of the Round). */

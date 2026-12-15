@@ -1,7 +1,7 @@
 import type { OpenProjectStage, ProjectKind, ProjectStage, RoundStatus } from '@ap/feature-shared/enums';
 import { expectTypeOf, it } from 'vitest';
 
-import type { Project, Round, RoundDetail } from '../../../../../../menus/log-dev/log-models/src/endpoints.js';
+import type { GateDecision, Project, Round, RoundDetail } from '../../../../../../menus/log-dev/log-models/src/endpoints.js';
 import type { lifecycleEndpoints } from '../lifecycle-endpoints.js';
 
 type Read = ReturnType<typeof lifecycleEndpoints>[number];
@@ -9,6 +9,18 @@ type Reply<Name extends string> =
   Awaited<ReturnType<Extract<Read, { spec: { id: `logLifecycle.${Name}` } }>['handle']>>;
 type Success<Name extends string> = Extract<Reply<Name>, { outcome: 'ok' }>['data'];
 type RoundState = { stage: OpenProjectStage; status: RoundStatus };
+type GateFields = {
+  id: string;
+  roundId: string;
+  fromStage: OpenProjectStage;
+  targetStage: 'kickoff' | 'alpha' | 'beta' | 'completed';
+  decision: 'approved' | 'rejected' | 'exception';
+  reason: string;
+  selfApproved: boolean;
+  decidedBy: { id: string; displayName: string };
+  at: string;
+  basisSummary: { attemptCount: number; decisiveVerdict: string | null; evidenceLinkCount: number };
+};
 
 it('project detail produces the consumer project fields and permits hidden projects', () => {
   // The project projection omits the latest Gate decision basis by contract.
@@ -32,4 +44,47 @@ it('round detail produces the consumer fields including the ordered sample and p
   expectTypeOf<NonNullable<Success<'roundDetail'>>>().not.toBeNever();
   expectTypeOf<Success<'roundDetail'>>().toExtend<Consumer | null>();
   expectTypeOf<null>().toExtend<Success<'roundDetail'>>();
+});
+
+it('round detail produces Gate history and keeps absent exception details nullable', () => {
+  type History = NonNullable<Success<'roundDetail'>>['gateDecisions'][number];
+  expectTypeOf<History>().toExtend<GateDecision>();
+  expectTypeOf<Omit<History, 'basis' | 'exception'>>().toEqualTypeOf<GateFields>();
+  expectTypeOf<History['basis']>().toBeUnknown();
+  expectTypeOf<Exclude<History['exception'], null>>().toEqualTypeOf<Exclude<GateDecision['exception'], null>>();
+  expectTypeOf<null>().toExtend<History['exception']>();
+});
+
+it('project detail carries the nullable latest Gate decision without its frozen basis', () => {
+  type Gate = NonNullable<Success<'projectDetail'>>['gate'];
+  type Latest = Gate['latest'];
+  type Visible = Exclude<Latest, null>;
+  expectTypeOf<Omit<Gate, 'latest'>>().toEqualTypeOf<{ decidedOnLatestRound: boolean; decisionCount: number }>();
+  expectTypeOf<Omit<Visible, 'exception'>>().toEqualTypeOf<GateFields>();
+  expectTypeOf<Exclude<Visible['exception'], null>>().toEqualTypeOf<Exclude<GateDecision['exception'], null>>();
+  expectTypeOf<null>().toExtend<Visible['exception']>();
+  expectTypeOf<null>().toExtend<Latest>();
+});
+
+it('round detail produces the body-free evidence locations', () => {
+  type EvidenceRef = {
+    seq: number;
+    fileRef: string;
+    line: number;
+    fileSha256: string;
+    note: string | null;
+    status: 'match' | 'hash_mismatch' | 'unresolved';
+    originKind: 'log_explorer';
+    originId: string;
+    handedOffBy: string;
+    at: string;
+  };
+  expectTypeOf<NonNullable<Success<'roundDetail'>>['evidenceRefs'][number]>().toEqualTypeOf<EvidenceRef>();
+});
+
+it('round evidence produces only the manual attachment fields or null', () => {
+  type Evidence = {
+    rows: { id: string; name: string; sizeBytes: number; mimeType: string; uploadedByActorId: string; linkedAt: string }[];
+  };
+  expectTypeOf<Success<'roundEvidence'>>().toEqualTypeOf<Evidence | null>();
 });

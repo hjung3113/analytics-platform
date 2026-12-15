@@ -417,6 +417,19 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
       expect((await projectRow(round.projectId)).stage).toBe('kickoff');
       const [row] = await decisions(round.roundId);
       expect(row).toMatchObject({ decision: 'exception', exception });
+      const detail = await read('roundDetail', { roundId: round.roundId }, plain);
+      expect(detail.outcome).toBe('ok');
+      expect(detail.data.gateDecisions[0].exception).toEqual(exception);
+      expect(detail.data.gateDecisions[0].basis).toEqual(row?.basis);
+      const project = await read('projectDetail', { projectId: round.projectId }, user);
+      expect(project.outcome).toBe('ok');
+      expect(project.data.gate).toMatchObject({
+        decidedOnLatestRound: true,
+        decisionCount: 1,
+        latest: { decision: 'exception', roundId: round.roundId, fromStage: 'registered', targetStage: 'kickoff' },
+      });
+      expect(project.data.gate.latest.exception).toEqual(exception);
+      expect(project.data.gate.latest).not.toHaveProperty('basis');
       if (seeded) {
         const attempt = (await sql('select verdict, outcome from log_lifecycle.execution_attempt where id = $1', [seeded.attemptId])).rows[0];
         expect(attempt).toEqual({ verdict, outcome: 'succeeded' });
@@ -923,10 +936,12 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
       const detail = await read('roundDetail', { roundId: round.roundId }, plain);
       expect(detail.outcome).toBe('ok');
       expect(detail.data.gateDecisions.map((d: Row) => d.decision)).toEqual(['rejected', 'approved']);
+      expect(detail.data.gateDecisions.map((d: Row) => d.exception)).toEqual([null, null]);
       expect(detail.data.gateDecisions[1]).toMatchObject({ targetStage: 'kickoff', reason: 'second look', selfApproved: true, decidedBy: { id: decider.id }, basisSummary: { attemptCount: 1, decisiveVerdict: 'pass', evidenceLinkCount: 0 } });
       const project = await read('projectDetail', { projectId: round.projectId }, user);
       expect(project.data.gateTarget).toBe('alpha');
       expect(project.data.gate).toMatchObject({ decisionCount: 2, latest: { decision: 'approved', targetStage: 'kickoff' } });
+      expect(project.data.gate.latest.exception).toBeNull();
       expect(project.data.gate.latest.basis).toBeUndefined();
     });
 

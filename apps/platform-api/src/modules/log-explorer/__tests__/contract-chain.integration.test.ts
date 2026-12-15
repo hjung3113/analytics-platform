@@ -269,6 +269,9 @@ describe.skipIf(!runIntegration)('log explorer contract chain (#1476 k)', () => 
     expect(again.data).toMatchObject({ handedOff: 0, alreadyAttached: 2 });
     const handed = (await roundDetail()).evidenceRefs;
     expect(handed.map((r) => r.line).sort()).toEqual([3, 5]);
+    for (const ref of handed) {
+      expect(Object.keys(ref).sort()).toEqual(['at', 'fileRef', 'fileSha256', 'handedOffBy', 'line', 'note', 'originId', 'originKind', 'seq', 'status']);
+    }
     expect(handed.every((r) => r.originKind === 'log_explorer' && r.originId === investigationId && r.handedOffBy === analyst.id)).toBe(true);
     expect(((await sql('select count(*)::int as n from log_lifecycle.round_evidence_ref where round_id = $1', [roundId])).rows[0] as { n: number }).n).toBe(2);
 

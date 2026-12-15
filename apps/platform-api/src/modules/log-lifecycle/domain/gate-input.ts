@@ -2,16 +2,14 @@
 // `validate` and the handler's typed parse. What needs the database (round, project, verdict, the accepting actor) is
 // the handler's. Codes as the other lifecycle inputs: `required`, `too_long`, `malformed`.
 
-import type { ProjectStage } from '@ap/feature-shared/enums';
+import { GATE_DECISIONS, GATE_TARGET_STAGES } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 
 import { requiredText, uuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
-import { GATE_DECISIONS } from './gate-rules.js';
 import { REASON_MAX } from './lifecycle-input.js';
 
 export const EXCEPTION_SCOPE_MAX = 500;
-export const GATE_TARGET_STAGES = ['kickoff', 'alpha', 'beta', 'completed'] as const satisfies readonly ProjectStage[];
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 function isCalendarDay(value: string): boolean {

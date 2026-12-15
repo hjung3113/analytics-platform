@@ -1,3 +1,4 @@
+import { GATE_DECISIONS } from '@ap/feature-shared/enums';
 import { viewerOf } from '../log-knowledge/index.js';
 // Screen hint only. gateDecide rechecks under locks; this read never reserves a decision or writes a verdict.
 import type { Tx } from '../../db/tx.js';
@@ -5,7 +6,7 @@ import { currentAuthContext } from '../../lib/auth-context.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
-import { buildBasis, decisiveAttempt, GATE_DECISIONS, judgeDecision, judgeTarget, movesStage } from './domain/gate-rules.js';
+import { buildBasis, decisiveAttempt, judgeDecision, judgeTarget, movesStage } from './domain/gate-rules.js';
 import type { Verdict } from './domain/request-states.js';
 import { gateTargetFor, isOpenStage } from './domain/stage-transitions.js';
 import { LIFECYCLE_GATE_PERMISSION } from './gate-actions.js';

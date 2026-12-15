@@ -496,16 +496,8 @@ export interface RoundSummary {
   closedAt: string | null;
 }
 /** An evidence location handed to a round (#1474): a body-free pointer with the status the round gave it. */
-export interface RoundEvidenceRefRow {
-  seq: number;
-  fileRef: string;
-  line: number;
-  fileSha256: string;
-  note: string | null;
-  status: string;
-  originKind: string;
-  originId: string;
-  handedOffBy: string;
+export interface RoundEvidenceRefRow extends Pick<typeof roundEvidenceRefs.$inferSelect,
+  'seq' | 'fileRef' | 'line' | 'fileSha256' | 'note' | 'status' | 'originKind' | 'originId' | 'handedOffBy'> {
   at: string;
 }
 export interface RoundDetail extends Omit<RoundSummary, 'sampleCount'> {
@@ -552,7 +544,7 @@ export async function listRounds(tx: Tx, workspaceId: string, projectId: string,
 }
 
 /** One round with its ordered sample list; null when it does not exist in the workspace. */
-export async function getRoundDetail(tx: Tx, workspaceId: string, roundId: string, viewer: Viewer): Promise<RoundDetail | null> {
+export async function getRoundDetail(tx: Tx, workspaceId: string, roundId: string, viewer: Viewer) {
   const [row] = await tx
     .select()
     .from(r)
@@ -576,7 +568,7 @@ export async function getRoundDetail(tx: Tx, workspaceId: string, roundId: strin
     handedOffBy: x.handedOffBy,
     at: iso(x.at),
   }));
-  return { ...baseRound(row), ownerModelId: row.ownerModelId, ownerSoftwareId: row.ownerSoftwareId, sampleSet: filesOf(row), evidenceRefs };
+  return { ...baseRound(row), ownerModelId: row.ownerModelId, ownerSoftwareId: row.ownerSoftwareId, sampleSet: filesOf(row), evidenceRefs } satisfies RoundDetail;
 }
 
 /** The pinned Source and model binding for a visible Round, without its evidence locations. */

@@ -2,12 +2,10 @@
 // the machine verdicts, never instead of them: nothing here reads or changes a verdict, a rule result or an AI opinion
 // (there is none). Self approval (decider = requester) is NOT refused (owner 2026-11-07, D3): `isSelfApproved` only marks it.
 
+import type { GateDecisionKind } from '@ap/feature-shared/enums';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import type { Verdict } from './request-states.js';
 import { gateTargetFor, type Stage } from './stage-transitions.js';
-
-export const GATE_DECISIONS = ['approved', 'rejected', 'exception'] as const;
-export type GateDecisionKind = (typeof GATE_DECISIONS)[number];
 
 /** A decision that moves the project's stage. `rejected` records the refusal and leaves the stage. */
 export const movesStage = (decision: GateDecisionKind): boolean => decision !== 'rejected';
