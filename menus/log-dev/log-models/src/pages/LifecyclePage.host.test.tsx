@@ -146,7 +146,8 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
   }
   let params: Record<string, string> = {};
   if (options.roundPath) {
-    window.history.replaceState(null, '', `${options.roundPath}?v=1${search}`);
+    const initialQuery = options.migrateRound && !search ? '' : `?v=1${search}`;
+    window.history.replaceState(null, '', options.roundPath + initialQuery);
     const match = registry.matchRoute(window.location.pathname);
     if (match?.menu.id !== 'log-model-round') {
       throw new Error(`Expected log-model-round to match ${window.location.pathname}`);
@@ -4369,8 +4370,8 @@ describe('Round owner lifetime', () => {
     click(button('Gate 결정'));
     await waitFor(() => expect(reason()).not.toBeNull());
   };
-  async function sendGate(t: Host) {
-    click(element('[role="radio"][value="rejected"]'));
+  async function sendGate(t: Host, decision: 'approved' | 'rejected' = 'rejected') {
+    click(element(`[role="radio"][value="${decision}"]`));
     typeWorkspaceGateDraft();
     click(button('Gate 결정 기록'));
     click(button('기록', element('[role="alertdialog"]')));
@@ -4563,14 +4564,15 @@ describe('Round owner lifetime', () => {
     expect(t.sent).toHaveLength(1);
   });
 
-  function migratedClosedRound(kind: 'eligible' | 'historical' | 'denied') {
+  function migratedClosedRound(kind: 'eligible' | 'historical' | 'denied', address: 'exact' | 'bare' = 'exact') {
     const selected = kind === 'historical' ? historicalRound : { ...historyRound, status: 'closed' };
     const reasons = kind === 'eligible' ? [] : [kind === 'denied' ? 'permission_denied' : 'round_not_current'];
     const decisions = kind === 'eligible' ? {
       ...round.gateAvailability.decisions,
       rejected: { allowed: false, reasons: ['verdict_not_fail'] }, exception: { allowed: false, reasons: ['verdict_not_fail'] },
     } : Object.fromEntries(['approved', 'rejected', 'exception'].map(decision => [decision, { allowed: false, reasons }]));
-    return mount(`&view=verify&request=${ID}&attempt=${ID}`, 1, 'round', q => {
+    const search = address === 'exact' ? `&view=verify&request=${ID}&attempt=${ID}` : '';
+    return mount(search, 1, 'round', q => {
       if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
         ...twoRoundWorkspace,
         project: kind === 'historical' ? twoRoundWorkspace.project : { ...twoRoundWorkspace.project, openRound: null },
@@ -4606,6 +4608,103 @@ describe('Round owner lifetime', () => {
     expect(within(container).queryByRole('button', { name: 'Gate 결정' })).toBeNull();
     click(button('Gate'));
     await waitFor(() => expect(query().get('view')).toBe('gate'));
+    expect(reason()).toBeNull();
+    expect(t.sent).toHaveLength(0);
+  });
+
+  const expectBareAddress = (roundId: string, stage: string, view: string) => {
+    expect(window.location.pathname).toBe(`/logDev/log-model-project/${ID}`);
+    expect(Object.fromEntries(query())).toMatchObject({ round: roundId, stage, view });
+    expect(query().has('request')).toBe(false);
+    expect(query().has('attempt')).toBe(false);
+  };
+
+  async function openBareGate() {
+    await waitFor(() => expect(button('Gate 결정')).toBeEnabled());
+    button('Gate 결정').focus();
+    click(button('Gate 결정'));
+    expectBareAddress(ID, 'review', 'gate');
+    await waitFor(() => expect(reason()).toBeInTheDocument());
+  }
+
+  it('keeps a bare migrated closed Round Gate write across Back and Forward', async () => {
+    const t = migratedClosedRound('eligible', 'bare');
+    await waitFor(() => expectBareAddress(ID, 'validate', 'verify'));
+    await openBareGate();
+    await sendGate(t, 'approved');
+    await traverse('back');
+    expectBareAddress(ID, 'validate', 'verify');
+    await waitFor(() => expect(reason()).toBeNull());
+    await answer(t, 0, 'unknown');
+    expect(t.sent).toHaveLength(1);
+    expect(text(retryName)).toBe(false);
+    const restoredFocus = document.activeElement === button('Gate 결정');
+
+    await traverse('forward');
+    expectBareAddress(ID, 'review', 'gate');
+    await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
+    await retryWrite(t);
+    expect(t.sent[1]?.request.input).toMatchObject({ roundId: ID, decision: 'approved' });
+    expect(t.sent[1]?.request.idempotencyKey).toBe(t.sent[0]?.request.idempotencyKey);
+    expect(restoredFocus).toBe(true);
+  });
+
+  it('keeps a bare migrated closed Round Gate receipt after drawer close and reopen', async () => {
+    const t = migratedClosedRound('eligible', 'bare');
+    await openBareGate();
+    await sendGate(t, 'approved');
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    const originalReceipt = within(gateDialog()).getByRole('alert').textContent;
+    closeLinkedGate();
+    await waitFor(() => expect(reason()).toBeNull());
+    expectBareAddress(ID, 'review', 'verify');
+    expect(t.sent).toHaveLength(1);
+
+    await openBareGate();
+    expect(reason()).toHaveValue(gateDraftReason);
+    expect(within(gateDialog()).getByRole('alert').textContent).toBe(originalReceipt);
+    await retryWrite(t);
+    await answer(t, 1, 'unknown');
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    click(button(retryName));
+    await waitFor(() => expect(t.sent).toHaveLength(3));
+    expect(t.sent.map(({ request }) => request.idempotencyKey)).toEqual(Array(3).fill(t.sent[0]!.request.idempotencyKey));
+  });
+
+  it('retires a bare migrated closed Round Gate receipt on live grant loss', async () => {
+    const t = migratedClosedRound('eligible', 'bare');
+    await openBareGate();
+    await sendGate(t, 'approved');
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    const staleRetry = button(retryName);
+    closeLinkedGate();
+    await waitFor(() => expect(reason()).toBeNull());
+
+    t.setLivePermission(GATE_DECIDE, false);
+    await waitFor(() => expect(within(container).queryByRole('button', { name: 'Gate 결정' })).toBeNull());
+    expectBareAddress(ID, 'review', 'verify');
+    t.setLivePermission(GATE_DECIDE, true);
+    await openBareGate();
+    await waitFor(emptyGate);
+    click(staleRetry);
+    expect(t.sent).toHaveLength(1);
+    await sendGate(t, 'approved');
+    await waitFor(() => expect(t.sent).toHaveLength(2));
+    expect(t.sent[1]?.request.idempotencyKey).not.toBe(t.sent[0]?.request.idempotencyKey);
+  });
+
+  it.each(['eligible', 'historical', 'denied'] as const)('keeps the ordinary workspace Gate read-only from a bare migrated closed Round (%s)', async kind => {
+    const t = migratedClosedRound(kind, 'bare');
+    const roundId = kind === 'historical' ? B : ID;
+    await waitFor(() => expectBareAddress(roundId, 'validate', 'verify'));
+    if (kind !== 'eligible') {
+      expect(within(container).queryByRole('button', { name: 'Gate 결정' })).toBeNull();
+    }
+    click(button('Gate'));
+    await waitFor(() => expect(query().get('view')).toBe('gate'));
+    expect(query().get('stage')).not.toBe('review');
     expect(reason()).toBeNull();
     expect(t.sent).toHaveLength(0);
   });
