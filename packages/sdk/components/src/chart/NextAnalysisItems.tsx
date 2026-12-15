@@ -87,7 +87,7 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
 
   const panels = platform.registry.panels(menu.id);
   const channel = panels.find(panel => panel.id === output?.panelId)?.outputs.find(item => item.key === output?.key)?.selection;
-  const value = selection?.shape === 'set' && selection.values.length === 1 ? selection.values[0]! : null;
+  const value = selection?.shape === 'set' && selection.values.length === 1 ? selection.values[0] ?? null : null;
   const singleRequired = m('chartNextSingle');
   const actions: GroupAction[] = [];
   const next = invalid ? undefined : levels[depth];

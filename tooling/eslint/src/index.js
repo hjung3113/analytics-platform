@@ -6,7 +6,6 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import { PACKAGE_PREFIX } from './prefix.js';
 import { FEATURE_PACKAGES } from './feature-packages.js';
 import { featureBridgeEntrySources } from './feature-bridge-entries.js';
-import { isComponentsNonNullException } from './components-non-null-exceptions.js';
 import { isMenuNonNullException } from './menu-non-null-exceptions.js';
 import { EQV_PACKAGES, EQV_UI_PACKAGE } from './eqv-packages.js';
 import noHandBuiltUrl from './hand-built-url.js';
@@ -467,7 +466,6 @@ const NON_NULL = {
 };
 
 // ESLint passes absolute filenames to ignore matchers, including when a menu uses defineConfig({ extends }).
-const COMPONENTS_NON_NULL = { ...NON_NULL, ignores: [...NON_NULL.ignores, isComponentsNonNullException] };
 const MENU_NON_NULL = { ...NON_NULL, ignores: [...NON_NULL.ignores, isMenuNonNullException] };
 
 // #2181: instants and numbers print through the Kernel notation or the contracts formatters, never a direct `toLocale*String`,
@@ -590,7 +588,7 @@ function dockImportBoundary(files, extra) {
 
 /** @type {import('eslint').Linter.Config[]} */
 export const components = [
-  COMPONENTS_NON_NULL,
+  NON_NULL,
   REACT_HOOKS,
   ...SDK_SYNTAX,
   BUILD_OUTPUT,

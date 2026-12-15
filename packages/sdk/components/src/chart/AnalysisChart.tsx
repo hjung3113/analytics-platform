@@ -353,7 +353,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
     return colors;
   }, [statusLegend, themeRevision]);
   // `fill`: the plot box takes the height its container leaves; a top-N bar keeps its row-count height only until that is measured.
-  const rowFloor = spec.kind === 'heatmap' && Number.isFinite(spec.minRowHeight) && spec.minRowHeight! > 0 ? spec.minRowHeight : undefined;
+  const minRowHeight = spec.kind === 'heatmap' ? spec.minRowHeight : undefined;
+  const rowFloor = minRowHeight !== undefined && Number.isFinite(minRowHeight) && minRowHeight > 0 ? minRowHeight : undefined;
   const fill = useElementSize(size === 'fill' || rowFloor !== undefined);
   const fittedDonut = spec.kind === 'donut' && size === 'fill' && chrome === 'standard';
   const donutMinimumHeight = 112;
@@ -506,7 +507,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
     function cellColor(value: number | null) {
       if (value === null) return tone(colors.unknown);
       if (scale?.type === 'threshold' && validThreshold) return tone(value < scale.breaks[0] ? colors.good : value < scale.breaks[1] ? colors.warn : colors.critical);
-      const shade = ramp!.colorFor(value);
+      const shade = ramp?.colorFor(value);
       return shade === undefined ? undefined : tone(shade);
     }
     const heatmapSeries = () => {
@@ -624,7 +625,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
         const row = rows[params.dataIndex];
         return row && [`${row.groupLabel ?? row.label}: ${valueText(row.value)}`, percent(row.share ?? 0)];
       }),
-      series: [{ type: 'pie', radius: ['55%', '80%'], itemStyle: { borderRadius: CHART_MARKS.donutRadius }, selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: rows.map(row => ({ name: row.label, value: row.value, itemStyle: { color: token(row.color!), borderColor: token(colors.selection), borderWidth: selectionRing(activeSet.has(row.key)) } })) }],
+      series: [{ type: 'pie', radius: ['55%', '80%'], itemStyle: { borderRadius: CHART_MARKS.donutRadius }, selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: rows.map(row => ({ name: row.label, value: row.value, itemStyle: { color: row.color === undefined ? undefined : token(row.color), borderColor: token(colors.selection), borderWidth: selectionRing(activeSet.has(row.key)) } })) }],
     };
     // Each kind builds this single tooltip through kindItemTooltip.
     const tooltip = option.tooltip as { formatter: (params: unknown) => string };
@@ -715,8 +716,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const headers = extended?.headers ?? (spec.kind === 'heatmap' ? ['x', 'y', m('chartHeaderValue'), ...(categorical ? [m('chartHeaderCategory')] : []), ...(showHeatmapStatusColumn ? [m('chartHeaderStatus')] : [])] : [m('chartHeaderName'), m('chartHeaderValue'), '%']);
   const tableValues = extended?.tableValues ?? rows.map(row => {
     if (spec.kind !== 'heatmap') return [row.groupLabel ?? row.label, valueText(row.value), percent(row.share ?? 0)];
-    const values = [row.x!, row.y!, valueText(row.value)];
-    if (categorical) values.push(row.categoryLabel!);
+    const values = [row.x, row.y, valueText(row.value)];
+    if (categorical) values.push(row.categoryLabel);
     if (showHeatmapStatusColumn) {
       const { status, detail } = heatmapVisibleReading(row);
       values.push([statusText(status), detail].filter(Boolean).join(' · '));
@@ -746,7 +747,14 @@ export function AnalysisChart(p: AnalysisChartProps) {
   function exportCsv() {
     const exportHeaders = showHeatmapStatusColumn && !hasStatuses ? headers.slice(0, -1) : headers;
     const csvHeaders = extended?.csvHeaders ?? [...exportHeaders.map((header, i) => i === (spec.kind === 'heatmap' ? 2 : 1) ? `${header} (${p.unit})` : header), ...(hasStatuses ? [m('chartHeaderReason')] : [])];
-    const csvValues = extended?.csvValues ?? rows.map(row => spec.kind === 'heatmap' ? [row.x!, row.y!, row.value ?? nullLabel, ...(categorical ? [row.categoryLabel!] : []), ...(hasStatuses ? [row.status?.label ?? '', row.status?.reason ?? ''] : [])] : [row.groupLabel ?? row.label, row.value ?? nullLabel, row.share ?? 0]);
+    const csvValues = extended?.csvValues ?? rows.flatMap(row => {
+      if (spec.kind !== 'heatmap') return [[row.groupLabel ?? row.label, row.value ?? nullLabel, row.share ?? 0]];
+      const { x, y } = row;
+      const categoryLabel = categorical ? row.categoryLabel : undefined;
+      if (x === undefined || y === undefined || (categorical && categoryLabel === undefined)) return [];
+      return [[x, y, row.value ?? nullLabel, ...(categoryLabel === undefined ? [] : [categoryLabel]),
+        ...(hasStatuses ? [row.status?.label ?? '', row.status?.reason ?? ''] : [])]];
+    });
     try { downloadChartCsv({ ...p, context: global ?? {} }, csvHeaders, csvValues); } catch {
       exportGate.say(m('chartExportCsvFailed', { chartId: p.chartId }), 'warning');
       return;
@@ -766,12 +774,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
         {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex gap-3">{scale.labels.map((label, i) => {
           const shade = thresholdColors[i];
           return <span key={i} className="flex items-center gap-1"><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
-        })}</div> : <HeatmapRamp scale={ramp!} unit={p.unit} format={format} pivot={pivotLabel} />)}
+        })}</div> : ramp && <HeatmapRamp scale={ramp} unit={p.unit} format={format} pivot={pivotLabel} />)}
         <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>
         {hasStatuses && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={statusLegend} /></div>}
       </div>}
       {extended && <KindLegend compact={compact} items={extended.legend} label={m('chartLegend')} />}
-      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={token(row.color!)} rounded />{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</li>)}</ul>}</>;
+      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</li>)}</ul>}</>;
   const standardLegend = <>
     {spec.kind === 'heatmap' && <>
       {categorical && categoryLegend}
@@ -780,13 +788,13 @@ export function AnalysisChart(p: AnalysisChartProps) {
         return <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
           <Swatch color={shade === undefined ? undefined : token(shade)} fixed /><ChartLegendLabel name={label} />
         </span>;
-      }) : <HeatmapRamp scale={ramp!} unit={p.unit} format={format} pivot={pivotLabel} inline />)}
+      }) : ramp && <HeatmapRamp scale={ramp} unit={p.unit} format={format} pivot={pivotLabel} inline />)}
       <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>
       <ChartStatusLegend statuses={statusLegend} singleLine />
     </>}
     {extended && <KindLegend compact singleLine items={extended.legend} />}
     {spec.kind === 'donut' && rows.map(row => <span key={row.key} className="inline-flex min-w-0 max-w-full items-center gap-1">
-      <Swatch color={token(row.color!)} fixed rounded /><ChartLegendLabel name={row.label}>{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</ChartLegendLabel>
+      <Swatch color={row.color === undefined ? undefined : token(row.color)} fixed rounded /><ChartLegendLabel name={row.label}>{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</ChartLegendLabel>
     </span>)}
   </>;
   const rankingToolbar = spec.kind === 'topNBar' && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}

@@ -397,7 +397,10 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
   const canChooseBasis = !p.zoomOnly && route && platform.canOpen(route.menu.id) && !drill.invalid && next &&
     (pointTarget?.level ?? outputLevel) === next.key;
   const basisDrill: ChartBasisDrill | undefined = canChooseBasis && route.menu.drill?.levels[drill.depth]?.bases?.length ? {
-    choices: value => drillBasisChoices(platform, next.key, value, tx(next.label), lang)!,
+    choices: value => {
+      const label = tx(next.label);
+      return drillBasisChoices(platform, next.key, value, label, lang) ?? [{ id: '', label }];
+    },
     current: value => memory.current(next.key, value), value: pointTarget?.value ?? (point => point.x),
     enter: (value, basis) => {
       memory.remember(next.key, value, basis);
@@ -726,7 +729,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const plotFormat = percent ? formatNumberValue : format;
   const rightFormat = verticalOptions?.rightAxis?.valueFormat ?? format;
   const fmtOf = (s: ChartSeries) => (isRight(s) ? rightFormat : format);
-  const unitOf = (s: ChartSeries) => s.unit?.trim() || (isRight(s) ? rightUnit! : p.unit);
+  const unitOf = (s: ChartSeries) => s.unit?.trim() || ((isRight(s) ? rightUnit : undefined) ?? p.unit);
   const tooltipSeries = useMemo(() => new Map(plotSeries.map(series => [series.id, series])), [plotSeries]);
   const tooltipSeriesUnit = (seriesId: string) => tooltipSeries.get(seriesId)?.unit?.trim();
   const tooltipRowName = (x: string) => {
@@ -752,8 +755,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     return membership;
   }, [itemTooltipMode, plotSeries]);
   const tooltipRowLabel = (x: string) => {
-    const text = plotRowLabels?.byCategory.get(x);
-    return text === undefined ? undefined : `${plotRowLabels!.name}: ${text}`;
+    if (!plotRowLabels) return undefined;
+    const text = plotRowLabels.byCategory.get(x);
+    return text === undefined ? undefined : `${plotRowLabels.name}: ${text}`;
   };
   const renderValues = { plotFormat, rightFormat, itemText, axisApplicability, tooltipSeriesUnit, tooltipRowName, tooltipRowLabel };
   // Option callbacks read live values only from this ref instead of capturing render data.
@@ -1151,8 +1155,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }
   function toggleCompare() {
     const next = !compare;
-    if (next && canCompare && xType === 'time' && (selection || preview)) {
-      const source = selection ?? preview!;
+    const source = selection ?? preview;
+    if (next && canCompare && xType === 'time' && source) {
       const snapped = snapOutward(toMs(source.from), toMs(source.to), timeBounds);
       const result: ClipResult = snapped ? clipToPeriod(snapped, global.from, global.to, true) : { range: null, notice: 'outside' };
       rangeActions.compareClip(result);
@@ -1302,6 +1306,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     }
   }
   const nextSelectionCount = urlSet?.values.length ?? (p.nextAnalysisPointDrill ? chosenPoints.length : 0);
+  const singleChosenPoint = chosenPoints.length === 1 ? chosenPoints[0]?.point : undefined;
   const equipmentAction: DirectNextAnalysisAction | null = equipmentSet ? {
     id: 'apply-equipment',
     label: m('chartApplySelection'),
@@ -1561,7 +1566,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       <NextAnalysisItems chartId={p.chartId} output={output} selection={selectionOutput.selection}
         pointDrill={!setOutput && !selection && chosenPoints.length > 0 && p.nextAnalysisPointDrill ? {
           level: p.nextAnalysisPointDrill.level,
-          value: chosenPoints.length === 1 ? p.nextAnalysisPointDrill.value(chosenPoints[0]!.point) : null,
+          value: singleChosenPoint ? p.nextAnalysisPointDrill.value(singleChosenPoint) : null,
         } : undefined}
         localActions={[rowsAction, ...plainSelectionActions, applyRangeAction, equipmentAction].filter(action => action !== null)}
         renderRow={renderNextAnalysisRow} />}

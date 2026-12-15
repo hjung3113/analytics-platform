@@ -1,9 +1,8 @@
 // turbo-cross-reads: names-only — most repo paths here are ESLint `lintText` targets. Package manifests,
-// ESLint configs, held components sources, and the design-system lint inputs (components.json, its stylesheets,
+// ESLint configs and the design-system lint inputs (components.json, its stylesheets,
 // and UI components) are `test` inputs in tooling/eslint/turbo.json.
 import { ESLint } from 'eslint';
 import type { Linter, Rule } from 'eslint';
-import tsParser from '@typescript-eslint/parser';
 import { glob, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,7 +36,6 @@ import {
 import { PACKAGE_PREFIX } from './prefix.js';
 import * as allPresets from './index.js';
 import { featureBridgeEntrySources, featureBridgeEntrySubpaths } from './feature-bridge-entries.js';
-import { componentsNonNullExceptions } from './components-non-null-exceptions.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
@@ -1117,13 +1115,14 @@ rows.push(
   { file: 'menus/bravo/metrics/src/x.ts', code: NON_NULL_FIXTURE, rule: NON_NULL_RULE },
 );
 
-// These cases lint a whole source folder, which took 5.1 s on a loaded CI runner against the 5 s default.
-const FOLDER_LINT_TIMEOUT = 30_000;
-
-describe('components non-null assertion exceptions', () => {
+describe('Components package non-null assertion coverage', () => {
   it.each([
     { filePath: 'src/table/NewProductionFile.ts', shouldReport: true },
-    { filePath: 'src/chart/NewProductionFile.ts', shouldReport: false },
+    { filePath: 'src/chart/NextAnalysisItems.tsx', shouldReport: true },
+    { filePath: 'src/chart/__tests__/NextAnalysisItems.test.tsx', shouldReport: false },
+    { filePath: 'src/chart/__tests__/test-support.ts', shouldReport: false },
+    { filePath: 'src/test-setup.ts', shouldReport: false },
+    { filePath: 'src/mock/chart.ts', shouldReport: false },
     { filePath: 'src/dock/NewProductionFile.ts', shouldReport: true },
     { filePath: 'src/workspace/NewProductionFile.ts', shouldReport: true },
     { filePath: 'src/table/PlatformDataTable.tsx', shouldReport: true },
@@ -1134,26 +1133,6 @@ describe('components non-null assertion exceptions', () => {
     const [result] = await eslint.lintText(NON_NULL_FIXTURE, { filePath });
     expect(result?.messages.map(message => message.ruleId)).toEqual(shouldReport ? [NON_NULL_RULE] : []);
   });
-
-  it.each(Object.keys(componentsNonNullExceptions))('%s still has a production assertion', async entry => {
-    const rule = components.find(config => config.rules?.[NON_NULL_RULE] === 'error');
-    if (!rule) throw new Error('The components preset must enable the non-null assertion rule.');
-    const cwd = path.join(REPO_ROOT, 'packages/sdk/components');
-    const eslint = new ESLint({
-      cwd,
-      errorOnUnmatchedPattern: false,
-      overrideConfigFile: true,
-      overrideConfig: [{
-        ...rule,
-        ignores: rule.ignores?.filter(matcher => typeof matcher === 'string'),
-        languageOptions: { parser: tsParser },
-      }],
-    });
-    const target = path.relative(cwd, path.join(REPO_ROOT, entry));
-    const reports = await eslint.lintFiles([entry.endsWith('/') ? `${target}/**/*.{ts,tsx}` : target]);
-    expect(reports.some(result => result.messages.some(message => message.ruleId === NON_NULL_RULE)),
-      `Remove the missing or resolved exception for ${entry}`).toBe(true);
-  }, FOLDER_LINT_TIMEOUT);
 });
 
 describe('Log Dev package non-null assertion coverage', () => {
