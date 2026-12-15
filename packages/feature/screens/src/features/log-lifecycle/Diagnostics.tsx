@@ -79,12 +79,12 @@ function DiagnosticListReader(props: Props & { attempt: Attempt; filter: string;
       const fallback = row.bodyState === 'live' ? tx(copy.untitled) : tx(copy[row.bodyState]);
       return row.title ?? fallback;
     };
-    // The page supplies the height budget; the shared grid row stretches both frames. Natural content can grow the
-    // row (one shell scroll layer), while a short list leaves its slack inside the frame. Stack to content below 64rem.
+    // The frames share a natural-height grid row above 64rem. The table fills its content-sized frame
+    // so Main owns vertical scrolling even when the list is longer than the detail.
     return <div className="flex min-w-0 flex-col @5xl:flex-1">
       <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 @5xl:flex-1 @5xl:grid-cols-4">
         <div data-testid="diagnostic-list-frame" className="flex min-w-0 flex-col self-stretch rounded-lg border border-border-subtle bg-surface-card elevation-panel">
-          {rows.length ? ui.table({ title: tx(copy.list), hideTitle: true, fill: !inResults, embedded: true, preferenceKey: 'log-lifecycle-diagnostic-list', rows, activeRowId: identity,
+          {rows.length ? ui.table({ title: tx(copy.list), hideTitle: !inResults, fill: true, embedded: true, preferenceKey: 'log-lifecycle-diagnostic-list', rows, activeRowId: identity,
             pagination: !inResults || hasPageNavigation(page, data.total) ? <Pager page={page} total={data.total} onChange={onPage} /> : null,
             columns: [{ id: 'title', header: tx(copy.title), sortable: false, cell: r => <div className="grid min-w-0 gap-1 break-keep">
           <Button variant="link" size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" onClick={() => onSelect(r.id)}>{rowTitle(r)}</Button>

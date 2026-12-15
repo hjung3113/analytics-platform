@@ -56,10 +56,13 @@ export function WorkspaceStages({ workspace, progress, selected, upload, onStage
     id,
     label: <><Button type="button" size="toolbar" variant={selected === id ? 'toggle' : 'ghost'}
       aria-pressed={selected === id} className="h-auto justify-start whitespace-normal break-keep text-left" onClick={() => onStage(id)}>{tx(text[id])}</Button>
-      {statuses?.[id] && <span className="block font-normal text-text-secondary">{statuses[id]}</span>}</>,
+      {statuses?.[id] && <span data-validation-status={id === 'validate' || undefined} className="block break-keep font-normal text-text-secondary">{statuses[id]}</span>}</>,
   }));
-  return <Stepper steps={steps} current={upload ? 'logs' : current}
-    completed={upload ? [] : completed} aria-label={tx(text.title)} completedLabel={tx(sharedText.stageDone)} />;
+  // Let the existing flex stepper wrap against Main's width. Validation needs room for verdict and count.
+  return <div className="min-w-0 [&>ol>li]:basis-24 [&>ol>li:has([data-validation-status])]:basis-40">
+    <Stepper steps={steps} current={upload ? 'logs' : current}
+      completed={upload ? [] : completed} aria-label={tx(text.title)} completedLabel={tx(sharedText.stageDone)} />
+  </div>;
 }
 
 export function WorkspaceKickoff({ workspace, allowed, canGate, pending, error, onStart, onRetry, onOpenRound }: {

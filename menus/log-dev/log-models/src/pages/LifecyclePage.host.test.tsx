@@ -1754,6 +1754,9 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
       return diagnosticRead(q);
     });
     await waitFor(() => expect(text('복원된 진단 본문')).toBe(true));
+    const list = within(element('[data-testid="diagnostic-list-frame"]'));
+    expect(list.getByRole('heading', { name: '진단 목록' })).not.toHaveClass('sr-only');
+    expect(list.getByLabelText('스크롤 가능한 행 영역')).not.toHaveAttribute('data-table-auto-fit');
     expect(within(container).getByRole('tab', { name: '결과·결함' })).toHaveAttribute('aria-selected', 'true');
     expect(button('규칙 필터 해제')).toBeTruthy();
     click(button('합성 진단'));

@@ -13,6 +13,7 @@ const SOURCE_LOCATION = 's3://synthetic/sample-01.log:184';
 const SOURCE_LINE = '184 Module 1 End Job-2';
 const openRuleSource = { name: /s3:\/\/synthetic\/sample-01\.log:184 원본에서 보기$/ };
 const DIAGNOSTIC = 'synthetic-validator:synthetic-long';
+const LAST_DIAGNOSTIC = 'synthetic-validator:synthetic-layout-14';
 const modelNode = 'v/14470000-0000-4000-8000-000000000011/p/14470000-0000-4000-8000-000000000021/m/14470000-0000-4000-8000-000000000001';
 const roundPath = `/log-dev/log-model-round/${PROJECT}/${ROUND}`;
 const projectPath = `/log-dev/log-model-project/${PROJECT}`;
@@ -128,6 +129,48 @@ async function installRoundScrollFixture(page: Page) {
   }, { roundId: ROUND, projectId: PROJECT, requestId: REQUEST });
 }
 
+async function installDiagnosisLayoutFixture(page: Page) {
+  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: await response.text() + '\nwindow.installDiagnosisLayoutFixture(MOCK_ENDPOINTS);' });
+  });
+  await page.addInitScript(({ attemptId, projectId, roundId }) => {
+    type Input = { params: Record<string, unknown> };
+    type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
+    const browser = window as unknown as { installDiagnosisLayoutFixture(endpoints: Endpoint[]): void };
+    browser.installDiagnosisLayoutFixture = endpoints => {
+      const list = endpoints.find(endpoint => endpoint.spec.id === 'logLifecycle.diagnostics')!;
+      const readList = list.handle;
+      const item = endpoints.find(endpoint => endpoint.spec.id === 'logLifecycle.diagnosticItem')!;
+      const readItem = item.handle;
+      const workspace = endpoints.find(endpoint => endpoint.spec.id === 'logLifecycle.roundWorkspace')!;
+      const readWorkspace = workspace.handle;
+      const title = (number: number) => `합성 검사 진단 ${String(number).padStart(2, '0')}`;
+      list.handle = async input => {
+        const result = await readList(input) as { access: string; rows: Record<string, unknown>[]; documents: Record<string, unknown>[] };
+        if (input.params.attemptId !== attemptId || input.params.ruleResultId || result?.access !== 'granted') return result;
+        return { ...result, documents: result.documents.map(document => ({ ...document, itemCount: 14 })),
+          total: 14, rows: Array.from({ length: 14 }, (_, index) => ({
+            ...result.rows[index === 13 ? 1 : 0], itemKey: `synthetic-layout-${index + 1}`, title: title(index + 1),
+          })) };
+      };
+      item.handle = async input => {
+        const match = /^synthetic-layout-(\d+)$/.exec(String(input.params.itemKey));
+        if (input.params.attemptId !== attemptId || !match) return readItem(input);
+        const number = Number(match[1]);
+        const itemKey = number === 14 ? 'synthetic-long' : 'synthetic-timing';
+        const result = await readItem({ ...input, params: { ...input.params, itemKey } }) as { item: Record<string, unknown> } | null;
+        return result && { item: { ...result.item, itemKey: input.params.itemKey, title: title(number), explanation: '합성 진단 설명' } };
+      };
+      workspace.handle = async input => {
+        const result = await readWorkspace(input) as { rounds: { id: string; latestCompletedRequiredUnchecked: number | null }[] } | null;
+        if (input.params.projectId !== projectId || !result) return result;
+        return { ...result, rounds: result.rounds.map(round => round.id === roundId ? { ...round, latestCompletedRequiredUnchecked: 3 } : round) };
+      };
+    };
+  }, { attemptId: ATTEMPT, projectId: PROJECT, roundId: ROUND });
+}
+
 test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
   test('opens legacy Round links in the project and preserves address state', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
@@ -226,6 +269,198 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(rule.getByRole('button', { name: '이 규칙의 진단 보기' })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(1);
   });
+
+  test('diagnosis layout gives fourteen rows to Main and stacks at a narrow content width', async ({ page }, testInfo) => {
+    await installDiagnosisLayoutFixture(page);
+    await signInAs(page, 'admin');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${projectPath}?v=1&round=${ROUND}&stage=validate&view=diagnostics&request=${REQUEST}&attempt=${ATTEMPT}&diagnostic=${LAST_DIAGNOSTIC}`);
+    const main = page.getByRole('main');
+    const diagnosis = main.getByRole('region', { name: '진단', exact: true });
+    const list = diagnosis.getByTestId('diagnostic-list-frame');
+    const detail = diagnosis.getByTestId('diagnostic-detail-frame');
+    const port = list.getByLabel('스크롤 가능한 행 영역', { exact: true });
+    const rows = list.locator('[data-row-id]');
+    await expect(detail.getByRole('heading', { name: '합성 검사 진단 14', exact: true })).toBeVisible();
+    await expect(main.getByLabel('선택 시도 서버 판정')).toContainText('시도 #1');
+    await expect(page).toHaveURL(url => url.searchParams.get('attempt') === ATTEMPT && url.searchParams.get('diagnostic') === LAST_DIAGNOSTIC);
+    const geometry = () => port.evaluate(el => {
+      const list = el.closest('[data-testid="diagnostic-list-frame"]')!;
+      const detail = list.nextElementSibling!;
+      const main = list.closest('main')!;
+      const box = (node: Element) => {
+        const { top, left, right, bottom, height, width } = node.getBoundingClientRect();
+        return { top, left, right, bottom, height, width };
+      };
+      const scrollAreas = [];
+      for (let node: Element | null = el; node && node !== main; node = node.parentElement) {
+        if (/auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight - node.clientHeight > 1) {
+          scrollAreas.push({ range: node.scrollHeight - node.clientHeight });
+        }
+      }
+      const first = el.querySelector('[data-row-id]');
+      const last = el.querySelector('[data-row-id$=":synthetic-layout-14"]');
+      return {
+        scrollAreas, mainRange: main.scrollHeight - main.clientHeight, rowRange: el.scrollHeight - el.clientHeight,
+        list: box(list), detail: box(detail), heading: box(list.querySelector('h2')!),
+        rowExtent: first && last ? box(last).bottom - box(first).top : 0,
+        width: list.parentElement!.getBoundingClientRect().width,
+        breakpoint: 64 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+      };
+    });
+    const initial = await geometry();
+    await testInfo.attach('diagnosis-layout-initial', { body: JSON.stringify(initial), contentType: 'application/json' });
+    expect.soft(initial.heading.height, 'visible list heading').toBeGreaterThan(8);
+    expect.soft(initial.heading.width, 'visible list heading width').toBeGreaterThan(16);
+    await expect.poll(async () => (await geometry()).rowRange, { message: 'Main owns diagnosis vertical scroll' }).toBeLessThanOrEqual(1);
+    await expect(rows).toHaveCount(14);
+    const wide = await geometry();
+    expect(wide.width).toBeGreaterThanOrEqual(wide.breakpoint);
+    expect(Math.abs(wide.list.top - wide.detail.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(wide.list.height - wide.detail.height)).toBeLessThanOrEqual(1);
+    expect(wide.list.right).toBeLessThan(wide.detail.left);
+    expect(wide.rowExtent).toBeGreaterThan(900);
+    expect(wide.mainRange).toBeGreaterThan(900);
+    expect(wide.scrollAreas).toEqual([]);
+    const wideEvidence = detail.getByLabel('스크롤 가능한 행 영역', { exact: true });
+    expect(await wideEvidence.evaluate(el => {
+      if (el.scrollWidth <= el.clientWidth) return 0;
+      el.scrollLeft = 100;
+      return el.scrollLeft;
+    })).toBeGreaterThan(0);
+    expect(await main.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+
+    // Scroll Main alone and hit-test each button against nested clips and the sticky summary.
+    const reachable = await rows.evaluateAll(async nodes => {
+      const main = nodes[0]!.closest('main')!;
+      main.scrollTop = 0;
+      const start = main.scrollTop;
+      const hit: boolean[] = [];
+      for (const node of nodes) {
+        const button = node.querySelector('button')!;
+        const target = button.getBoundingClientRect();
+        const host = main.getBoundingClientRect();
+        main.scrollTop += target.top - host.top - host.height / 2;
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        const box = button.getBoundingClientRect();
+        hit.push(button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)));
+      }
+      return { hit, start, end: main.scrollTop };
+    });
+    expect(reachable.hit).toEqual(Array(14).fill(true));
+    expect(reachable.end).toBeGreaterThan(reachable.start);
+    await expect(rows.last()).toHaveAttribute('aria-current', 'true');
+    await expect(rows.last().getByRole('button')).toBeInViewport();
+    await testInfo.attach('diagnosis-layout-wide', { body: JSON.stringify(wide), contentType: 'application/json' });
+    await evidence(page, testInfo, 'diagnosis-layout-wide-selected-last');
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await expect.poll(async () => {
+      const stacked = await geometry();
+      return stacked.width < stacked.breakpoint && stacked.list.bottom < stacked.detail.top
+        && stacked.list.height - stacked.detail.height > 250 && stacked.rowRange <= 1;
+    }).toBe(true);
+    await expect(rows.last()).toHaveAttribute('aria-current', 'true');
+    await expect(detail.getByRole('heading', { name: '합성 검사 진단 14', exact: true })).toBeVisible();
+    await testInfo.attach('diagnosis-layout-stacked', { body: JSON.stringify(await geometry()), contentType: 'application/json' });
+    await evidence(page, testInfo, 'diagnosis-layout-stacked');
+  });
+
+  for (const denied of [false, true]) {
+    test(`diagnosis layout keeps the one-row ${denied ? 'denied' : 'readable'} body in its frame`, async ({ page }) => {
+      await signInAs(page, 'admin');
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${projectResults}&request=${REQUEST}&attempt=${ATTEMPT}`);
+      if (denied) await forceEndpointOutcome(page, 'logLifecycle.diagnosticItem', 'forbidden');
+      const rule = await openRule(page, 'TIME-001');
+      await rule.getByRole('button', { name: '이 규칙의 진단 보기', exact: true }).press('Enter');
+      const diagnosis = page.getByRole('region', { name: '진단', exact: true });
+      const list = diagnosis.getByTestId('diagnostic-list-frame');
+      const detail = diagnosis.getByTestId('diagnostic-detail-frame');
+      await expect(diagnosis).toBeFocused();
+      await expect(list.locator('[data-row-id]')).toHaveCount(1);
+      if (denied) {
+        await list.getByRole('button', { name: '제목 열람 불가' }).click();
+        await expect(page).toHaveURL(url => url.searchParams.get('diagnostic') === 'synthetic-validator:synthetic-timing');
+        await expect(detail.getByText('본문 열람 권한 없음', { exact: true })).toBeVisible();
+        await expect(detail.getByText('synthetic-timing', { exact: true })).toBeVisible();
+        await expect(diagnosis.getByText('이벤트 간격 차이', { exact: true })).toHaveCount(0);
+        await expect(detail.getByRole('table')).toHaveCount(0);
+      } else {
+        await expect(detail.getByRole('heading', { name: '이벤트 간격 차이', exact: true })).toBeVisible();
+        await expect(detail.getByRole('table', { name: '합성 이벤트 간격' })).toBeVisible();
+      }
+      const left = (await settledBox(list))!;
+      const right = (await settledBox(detail))!;
+      expect(left.x + left.width).toBeLessThan(right.x);
+      expect(Math.abs(left.height - right.height)).toBeLessThanOrEqual(1);
+    });
+  }
+
+  for (const width of [1440, 1280]) {
+    test(`diagnosis layout keeps the validation step readable beside the Rule drawer at ${width}`, async ({ page }, testInfo) => {
+      await installDiagnosisLayoutFixture(page);
+      await signInAs(page, 'admin');
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${roundPath}?request=${REQUEST}&attempt=${ATTEMPT}&view=verify&result=all`);
+      const rule = await openRule(page, 'TIME-001');
+      await expect(rule).toBeVisible();
+      await settledBox(rule);
+      const main = page.getByRole('main');
+      const progress = main.getByRole('list', { name: '작업 진행', exact: true });
+      const labels = ['로그', '자동 검증', '검수', 'Gate', '결과 정리'];
+      const steps = progress.getByRole('listitem');
+      await expect(steps).toHaveCount(labels.length);
+      for (const [index, label] of labels.entries()) {
+        await expect(steps.nth(index).getByRole('button', { name: label, exact: true })).toBeVisible();
+      }
+      const count = progress.getByRole('button', { name: '필수 오류·미검증·건너뜀 3건', exact: true });
+      const measure = () => count.evaluate(link => {
+        const main = link.closest('main')!;
+        const label = link.closest('li')!.querySelector('button')!;
+        const text = (node: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const bounds = range.getBoundingClientRect();
+          return { width: bounds.width, height: bounds.height };
+        };
+        const hit = (node: Element) => {
+          const box = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        };
+        return { count: text(link), label: text(label), verdict: text(link.previousElementSibling!),
+          summaryHeight: link.closest('section')!.getBoundingClientRect().height,
+          mainTop: main.scrollTop, mainWidth: main.clientWidth, labelHit: hit(label), countHit: hit(link) };
+      });
+      await main.evaluate(el => { el.scrollTop = 0; });
+      const before = await measure();
+      await main.evaluate(el => { el.scrollTop += 240; });
+      await expect.poll(async () => (await measure()).mainTop).toBeGreaterThan(before.mainTop);
+      const after = await measure();
+      await testInfo.attach('diagnosis-layout-stepper', { body: JSON.stringify({ before, after }), contentType: 'application/json' });
+      for (const state of [before, after]) {
+        expect.soft(state.label.width).toBeGreaterThan(38);
+        expect.soft(state.label.height).toBeLessThan(24);
+        expect.soft(state.verdict.width).toBeGreaterThan(60);
+        expect.soft(state.verdict.height).toBeLessThan(40);
+        expect.soft(state.count.width).toBeGreaterThan(75);
+        expect.soft(state.count.height).toBeLessThan(54);
+        expect.soft(state.summaryHeight).toBeLessThan(300);
+        expect.soft(state.labelHit && state.countHit).toBe(true);
+      }
+      await evidence(page, testInfo, `diagnosis-layout-rule-drawer-${width}`);
+      await count.focus();
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND
+        && url.searchParams.get('view') === 'verify' && url.searchParams.get('required') === 'true' && !url.searchParams.has('rule'));
+      await expect(rule).toHaveCount(0);
+      const results = main.getByRole('table', { name: '규칙 결과', exact: true });
+      await expect(results).toBeVisible();
+      await expect.poll(() => results.evaluate(el => {
+        const active = document.activeElement;
+        return !!active && active.matches('main [tabindex="-1"]') && active.contains(el);
+      })).toBe(true);
+    });
+  }
 
   test('mismatched Source evidence stays on the earlier attempt on both Round addresses', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
