@@ -144,16 +144,16 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   useEffect(() => { rangeLoader.current = props.onRangeRequest; }, [props.onRangeRequest]);
   const hasRangeLoader = !!props.onRangeRequest;
   useEffect(() => {
-    if (restricted || (kind === 'error' && !recoveringError) || !hasRangeLoader) {
+    const loader = rangeLoader.current;
+    if (restricted || (kind === 'error' && !recoveringError) || !hasRangeLoader || !loader) {
       setRequest('ready');
       return;
     }
     const controller = new AbortController();
-    const loader = rangeLoader.current!;
     const generation = requestGen.n;
     setRequest('loading');
     reportLoad('loading');
-    async function load() {
+    const load = async () => {
       try {
         const result = await loader(view[0], view[1], controller.signal);
         if (controller.signal.aborted) return;
@@ -169,7 +169,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
           reportLoad('error');
         }
       }
-    }
+    };
     void load();
     return () => controller.abort();
   }, [restricted, kind, recoveringError, hasRangeLoader, view, round, reportLoad, requestGen.n]);

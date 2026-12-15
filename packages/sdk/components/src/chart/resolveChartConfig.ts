@@ -1,4 +1,5 @@
 import { CHART_CONFIG_COLORS, canClientSum, formatNumber, wallClockEpochMs, type ChartConfig, type ChartValueFormat, type Reaggregation } from '@ap/contracts';
+import { itemAt } from '../itemAt';
 import type { AnalysisChartFrameProps, AnalysisChartVerticalOptions, ChartSeries } from './AnalysisChartFrame';
 
 /** What the menu knows about one field of its rows: display name, unit and, for measures, how values may be recombined. */
@@ -52,29 +53,39 @@ export function resolveChartConfig(config: ChartConfig, rows: readonly ChartConf
   const problem = (code: ChartConfigProblem['code'], field: string): ResolveChartConfigResult => ({ status: 'problem', problem: { code, field } });
   const meta = (field: string) => (Object.hasOwn(fieldMeta, field) ? fieldMeta[field] : undefined);
   const read = (row: ChartConfigRow, field: string) => (Object.hasOwn(row, field) ? row[field] : undefined);
-  for (const field of [config.x.field, ...config.measures.map(m => m.field), ...(config.split ? [config.split.field] : [])]) {
-    if (!meta(field)) return problem('unknown-field', field);
+  if (!meta(config.x.field)) return problem('unknown-field', config.x.field);
+  const measures = [];
+  for (const measure of config.measures) {
+    const field = meta(measure.field);
+    if (!field) return problem('unknown-field', measure.field);
+    const points: [string, number | null][] = [];
+    measures.push({ measure, field, unit: field.unit?.trim() ?? '', points });
   }
+  if (config.split && !meta(config.split.field)) return problem('unknown-field', config.split.field);
 
   const percent = config.valueFormat?.kind === 'percent';
-  const metaUnit = (field: string) => meta(field)?.unit?.trim() ?? '';
-  const unitOf = (field: string) => (percent ? '%' : metaUnit(field));
-  const missing = config.measures.find(m => metaUnit(m.field) === '');
-  if (missing) return problem('missing-unit', missing.field);
-  const left = config.measures.filter(m => m.axis !== 'right');
-  const right = config.measures.filter(m => m.axis === 'right');
-  if (left.length === 0) return problem('right-axis-only', config.measures[0]!.field);
+  const unitOf = (unit: string) => (percent ? '%' : unit);
+  const missing = measures.find(m => m.unit === '');
+  if (missing) return problem('missing-unit', missing.measure.field);
+  const left = measures.filter(m => m.measure.axis !== 'right');
+  const right = measures.filter(m => m.measure.axis === 'right');
+  const first = itemAt(measures, 0); // The stored config validator requires at least one measure.
+  const [leftMeasure] = left;
+  const [rightMeasure] = right;
+  if (!leftMeasure) return problem('right-axis-only', first.measure.field);
   for (const side of [left, right]) {
-    const differs = side.find(m => metaUnit(m.field) !== metaUnit(side[0]!.field));
-    if (differs) return problem('mixed-units', differs.field);
+    const [baseline] = side;
+    if (!baseline) continue;
+    const differs = side.find(m => m.unit !== baseline.unit);
+    if (differs) return problem('mixed-units', differs.measure.field);
   }
-  const reaggregations = new Set(config.measures.map(m => meta(m.field)?.reaggregation));
+  const reaggregations = new Set(measures.map(m => m.field.reaggregation));
   const reaggregation = reaggregations.size === 1 ? [...reaggregations][0] : undefined;
   const stackMode = config.stack ?? 'none';
-  if (stackMode === 'percent' && percent) return problem('format-conflict', config.measures[0]!.field);
+  if (stackMode === 'percent' && percent) return problem('format-conflict', first.measure.field);
   if (stackMode !== 'none') {
-    const notAdditive = config.measures.find(m => { const r = meta(m.field)?.reaggregation; return r === undefined || !canClientSum({ reaggregation: r }); });
-    if (notAdditive) return problem('not-additive', notAdditive.field);
+    const notAdditive = measures.find(({ field: { reaggregation: r } }) => r === undefined || !canClientSum({ reaggregation: r }));
+    if (notAdditive) return problem('not-additive', notAdditive.measure.field);
   }
 
   // A label is the text the Frame keys a point or series by; a number and a text value that print alike would merge silently.
@@ -101,12 +112,12 @@ export function resolveChartConfig(config: ChartConfig, rows: readonly ChartConf
   };
 
   const series: ChartSeries[] = [];
-  const token = (i: number) => CHART_CONFIG_COLORS[i % CHART_CONFIG_COLORS.length]!;
+  const token = (i: number) => itemAt(CHART_CONFIG_COLORS, i % CHART_CONFIG_COLORS.length);
   const axisOf = (m: ChartConfig['measures'][number]) => (m.axis ? { axis: m.axis } : {});
   const xs = new Set<string>();
   if (config.split) {
     // Every split series covers every x in first-seen order: an x a value has no row for is unknown (null), so stacks line up.
-    const measure = config.measures[0]!;
+    const { measure, unit } = first;
     const bySplit = new Map<string, Map<string, number | null>>();
     for (const row of rows) {
       const x = key(row, config.x.field, time);
@@ -125,41 +136,40 @@ export function resolveChartConfig(config: ChartConfig, rows: readonly ChartConf
     const start = measure.color ? CHART_CONFIG_COLORS.indexOf(measure.color) : 0;
     for (const [label, values] of bySplit) {
       const points = [...xs].map((x): [string, number | null] => [x, values.get(x) ?? null]);
-      series.push({ id: label, name: label, color: token(start + series.length), points, unit: unitOf(measure.field), kind: config.kind, ...axisOf(measure) });
+      series.push({ id: label, name: label, color: token(start + series.length), points, unit: unitOf(unit), kind: config.kind, ...axisOf(measure) });
     }
   } else {
-    const points = config.measures.map((): [string, number | null][] => []);
     for (const row of rows) {
       const x = key(row, config.x.field, time);
       if (x instanceof Collision) return problem('duplicate-point', x.field);
       if (!x) return problem('bad-value', config.x.field);
       if (xs.has(x.label)) return problem('duplicate-point', config.x.field);
       xs.add(x.label);
-      for (const [i, measure] of config.measures.entries()) {
+      for (const { measure, points } of measures) {
         const v = value(row, measure.field);
         if (v === undefined) return problem('bad-value', measure.field);
-        points[i]!.push([x.label, v]);
+        points.push([x.label, v]);
       }
     }
-    for (const [i, measure] of config.measures.entries()) {
-      series.push({ id: measure.field, name: meta(measure.field)!.label, color: measure.color ?? token(i), points: points[i]!, unit: unitOf(measure.field), kind: config.kind, ...axisOf(measure) });
+    for (const [i, { measure, field, unit, points }] of measures.entries()) {
+      series.push({ id: measure.field, name: field.label, color: measure.color ?? token(i), points, unit: unitOf(unit), kind: config.kind, ...axisOf(measure) });
     }
   }
 
   const valueFormat = formatter(config.valueFormat, lang);
-  const versions = new Set(config.measures.map(m => meta(m.field)?.metricVersion));
+  const versions = new Set(measures.map(m => m.field.metricVersion));
   const metricVersion = versions.size === 1 ? [...versions][0] : undefined;
   return {
     status: 'ok',
     frame: {
       series,
-      unit: unitOf(left[0]!.field),
+      unit: unitOf(leftMeasure.unit),
       xType: config.x.type,
       ...(config.orientation === 'horizontal'
         ? { orientation: 'horizontal' }
         : {
           orientation: 'vertical',
-          ...(right.length ? { vertical: { rightAxis: { unit: unitOf(right[0]!.field), ...(valueFormat ? { valueFormat } : {}) } } } : {}),
+          ...(rightMeasure ? { vertical: { rightAxis: { unit: unitOf(rightMeasure.unit), ...(valueFormat ? { valueFormat } : {}) } } } : {}),
         }),
       stackMode,
       ...(config.areaFill === undefined ? {} : { areaFill: config.areaFill }),

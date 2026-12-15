@@ -5,8 +5,7 @@ import { cn } from '@ap/ui';
 import type { EChartsCoreOption } from 'echarts/core';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { BoxPlotSpec, BoxStats, ParetoSpec, ScatterSpec } from './AnalysisChart';
-import type { ChartRow } from './analysisChartData';
-import { chartDiagnostic, readCategoryTopN } from './analysisChartData';
+import { chartDiagnostic, readCategoryTopN, type ChartRow } from './analysisChartData';
 import { otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues } from './categoryTopN';
 import { chartTheme, strokeToken, token } from './EChart';
 import { CHART_MARKS, lineSymbolShown, selectionRing } from './chartMarks';
@@ -51,24 +50,31 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
   const defaultLabel = formatText(COMPONENTS_MESSAGES.chartDefaultGroup, lang);
   // JSON tags keep an ungrouped point separate from every caller-supplied string ID.
   const groupKey = (id?: string) => JSON.stringify(id === undefined ? ['default'] : ['group', id]);
-  const groups = unique(spec.groups ?? []).map(g => ({ ...g, key: groupKey(g.id) }));
+  const groupByKey = new Map<string, { label: string; color?: ThemeColorToken; plotted: ScatterSpec['points'] }>(
+    unique(spec.groups ?? []).map(g => [groupKey(g.id), { label: g.label, color: g.color, plotted: [] }]),
+  );
   const points = unique(spec.points).filter(p => {
     const valid = (p.x === null || Number.isFinite(p.x)) && (p.y === null || Number.isFinite(p.y));
     if (!valid) chartDiagnostic('non-finite scatter coordinates dropped');
     return valid;
-  });
-  for (const point of points) {
-    if (!groups.some(g => g.key === groupKey(point.group))) {
+  }).map(point => {
+    const key = groupKey(point.group);
+    let group = groupByKey.get(key);
+    if (!group) {
       if (spec.groups) chartDiagnostic('undeclared scatter group appended');
-      groups.push({ id: point.group ?? '', key: groupKey(point.group), label: point.group ?? defaultLabel });
+      group = { label: point.group ?? defaultLabel, plotted: [] };
+      groupByKey.set(key, group);
     }
-  }
+    if (point.x !== null && point.y !== null) group.plotted.push(point);
+    return { point, group };
+  });
+  const groups = [...groupByKey.values()];
   if (groups.length > 4) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
   const legend = groups.map((g, i) => ({ label: g.label, color: i > 3 ? 'chart-remainder' as const : g.color ?? itemAt(fills, i), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
   const text = (v: number | null, u: string) => v === null ? unknown : `${v} ${u}`;
-  const rows: ChartRow[] = points.map(p => ({ key: rowKey('scatter', p.id), label: p.label ?? p.id, value: p.y, drill: spec.onPointClick ? () => spec.onPointClick?.(p.id) : undefined }));
-  const tableValues = points.map(p => [p.id, p.label ?? p.id, groups.find(g => g.key === groupKey(p.group))!.label, text(p.x, spec.xUnit), text(p.y, unit)]);
-  const plotted = groups.map(g => points.filter(p => groupKey(p.group) === g.key && p.x !== null && p.y !== null));
+  const rows: ChartRow[] = points.map(({ point: p }) => ({ key: rowKey('scatter', p.id), label: p.label ?? p.id, value: p.y, drill: spec.onPointClick ? () => spec.onPointClick?.(p.id) : undefined }));
+  const tableValues = points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, text(p.x, spec.xUnit), text(p.y, unit)]);
+  const plotted = groups.map(g => g.plotted);
   const marks = scatterReferenceMarks(spec);
   const bounds = (axis: 'x' | 'y', extent: { min: number; max: number }) => {
     const references = referenceValues(marks, axis);
@@ -83,14 +89,14 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
     rows, total: 0, empty: !plotted.some(g => g.length),
     summary: formatText(COMPONENTS_MESSAGES.chartScatterSummary, lang, {
       total: points.length,
-      unknown: points.filter(p => p.x === null || p.y === null).length,
+      unknown: points.filter(({ point }) => point.x === null || point.y === null).length,
       legend: legend.map(g => g.label).join(', '),
       xLabel: spec.xLabel,
       xUnit: spec.xUnit,
       yLabel: spec.yLabel,
       unit,
     }),
-    csvValues: points.map(p => [p.id, p.label ?? p.id, groups.find(g => g.key === groupKey(p.group))!.label, p.x ?? unknown, p.y ?? unknown]),
+    csvValues: points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, p.x ?? unknown, p.y ?? unknown]),
     csvHeaders: ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), `${spec.xLabel} (${spec.xUnit})`, `${spec.yLabel} (${unit})`],
     headers: ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), `${spec.xLabel} (${spec.xUnit})`, `${spec.yLabel} (${unit})`], tableValues, legend,
     seriesKeys,
@@ -111,7 +117,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
           ...(spec.density === 'quiet' ? { symbolSize: QUIET_SCATTER.normalSize } : {}),
           markLine: i === 0 ? referenceLineOption(theme, marks, { scatterX: true }) : undefined,
           ...(i === 0 && bands.length ? { markArea: { silent: true, data: bands } } : {}),
-          data: group.map((p, j) => ({ value: [p.x, p.y], itemStyle: { ...(spec.density === 'quiet' ? { opacity: QUIET_SCATTER.normalOpacity } : {}), color: legendColor(itemAt(legend, i).color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(itemAt(itemAt(seriesKeys, i), j)!)) } })),
+          data: group.map((p, j) => ({ value: [p.x, p.y], itemStyle: { ...(spec.density === 'quiet' ? { opacity: QUIET_SCATTER.normalOpacity } : {}), color: legendColor(itemAt(legend, i).color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(itemAt(itemAt(seriesKeys, i), j))) } })),
         })),
       };
     },
@@ -148,7 +154,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
   const tableValues = groups.map(g => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(text), g.stats?.n === undefined ? unknown : String(g.stats.n), g.stats ? (g.stats.outliers ?? []).map(text).join('; ') || noneLabel : unknown]);
   const headers = [formatText(COMPONENTS_MESSAGES.chartGroup, lang), 'Min', 'Q1', formatText(COMPONENTS_MESSAGES.chartMedian, lang), 'Q3', 'Max', 'n', formatText(COMPONENTS_MESSAGES.chartOutliers, lang)];
   const outliers = groups.flatMap((g, i) => (g.stats?.outliers ?? []).map(value => ({ group: i, value })));
-  const medianGroups = groups.flatMap((g, i) => g.stats ? [i] : []);
+  const medians = groups.flatMap((g, group) => g.stats ? [{ group, value: g.stats.median }] : []);
   const unknownGroups = groups.flatMap((g, i) => g.stats ? [] : [i]);
   const marks = (spec.referenceMarks ?? spec.referenceLines?.map<ChartReferenceMark>(line => ({ ...line, type: 'line', axis: 'y' })))?.filter(isFiniteReferenceMark);
   const yReferences = referenceValues(marks, 'y', { bandExtent: 'required' });
@@ -163,7 +169,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
       unit,
     }),
     legend: groups.map((g, i) => { const fill = itemAt(fills, i % 4); return { label: g.label, color: g.stats ? fill : 'chart-no-data', stroke: g.stats ? strokeToken(fill) : 'chart-no-data-pattern', unknown: !g.stats, symbol: 'rect' }; }),
-    seriesKeys: [rows.map((r, i) => itemAt(groups, i).stats ? r.key : undefined), outliers.map(o => itemAt(rows, o.group).key), medianGroups.map(i => itemAt(rows, i).key)],
+    seriesKeys: [rows.map((r, i) => itemAt(groups, i).stats ? r.key : undefined), outliers.map(o => itemAt(rows, o.group).key), medians.map(m => itemAt(rows, m.group).key)],
     option: active => {
       const theme = chartTheme();
       const chosen = new Set(active);
@@ -173,7 +179,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
         tooltip: kindItemTooltip<{ seriesIndex: number; dataIndex: number }>(p => {
           let index: number | undefined = p.dataIndex;
           if (p.seriesIndex === 1) index = outliers[p.dataIndex]?.group;
-          else if (p.seriesIndex === 2) index = medianGroups[p.dataIndex];
+          else if (p.seriesIndex === 2) index = medians[p.dataIndex]?.group;
           const values = index === undefined ? undefined : tableValues[index];
           return values && tooltipValueSegments(headers, values);
         }),
@@ -192,7 +198,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
           },
           { type: 'scatter', symbolSize: 5, data: outliers.map(o => ({ value: [o.group, o.value], itemStyle: { color: token(strokeToken(itemAt(fills, o.group % 4))) } })) },
           // ECharts boxplot draws its median and outline in one path. Overlay an exact-width median in the on-fill token.
-          { type: 'scatter', symbol: 'rect', symbolSize: [24, 2], z: 3, itemStyle: { color: token('chart-median-on-fill') }, data: medianGroups.map(i => ({ value: [i, itemAt(groups, i).stats!.median] })) },
+          { type: 'scatter', symbol: 'rect', symbolSize: [24, 2], z: 3, itemStyle: { color: token('chart-median-on-fill') }, data: medians.map(({ group, value }) => ({ value: [group, value] })) },
           // A separate hidden 0..1 axis centres text without inventing a box statistic or altering its value axis.
           { type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true, tooltip: { show: false },
             label: { show: true, position: 'inside', formatter: unknown, color: theme.axisLabel.color }, data: unknownGroups.map(i => [i, 0.5]) },
@@ -211,18 +217,20 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const total = items.reduce((sum, item) => sum + item.value, 0);
   const options = readCategoryTopN(spec.categoryTopN, spec.reaggregation);
   if (!options && spec.maxItems !== undefined && !Number.isFinite(spec.maxItems)) chartDiagnostic('non-finite Pareto cap; using 10');
-  const cap = Math.max(2, Math.floor(Number.isFinite(spec.maxItems) ? spec.maxItems! : 10));
+  const { maxItems } = spec;
+  const cap = Math.max(2, Math.floor(maxItems !== undefined && Number.isFinite(maxItems) ? maxItems : 10));
   const validTarget = spec.cumulativeTarget === undefined || (Number.isFinite(spec.cumulativeTarget) && spec.cumulativeTarget > 0 && spec.cumulativeTarget <= 1);
   if (!validTarget) chartDiagnostic('invalid Pareto target; using 0.8');
   const target = validTarget ? spec.cumulativeTarget ?? 0.8 : 0.8;
   const { kept, remainder } = options ? rankCategories(source, options, item => item.value)
     : splitCategories(items, items.length > cap ? cap - 1 : cap, { other: true });
-  const grouped = remainder.length > 0;
+  const remainderValue = sumCategoryValues(remainder, item => item.value);
+  const grouped = remainderValue !== null;
   const label = otherLabel(lang);
-  const rows: ChartRow[] = kept.map(item => ({ key: rowKey('pareto', item.id), label: item.label, value: item.value, color: 'chart-series-1', drill: spec.onItemClick ? () => spec.onItemClick?.(item.id) : undefined }));
-  if (grouped) rows.push({ key: JSON.stringify(['pareto', 'other', null]), label, value: sumCategoryValues(remainder, item => item.value), color: REMAINDER_COLOR, ...(options ? { groupLabel: otherGroupLabel(lang, remainder.length) } : {}) });
+  const rows: (ChartRow & { value: number; color: ThemeColorToken })[] = kept.map(item => ({ key: rowKey('pareto', item.id), label: item.label, value: item.value, color: 'chart-series-1', drill: spec.onItemClick ? () => spec.onItemClick?.(item.id) : undefined }));
+  if (grouped) rows.push({ key: JSON.stringify(['pareto', 'other', null]), label, value: remainderValue, color: REMAINDER_COLOR, ...(options ? { groupLabel: otherGroupLabel(lang, remainder.length) } : {}) });
   let sum = 0;
-  const cumulative = rows.map(row => { sum += row.value!; return total ? sum / total * 100 : 0; });
+  const cumulative = rows.map(row => { sum += row.value; return total ? sum / total * 100 : 0; });
   let originalSum = 0;
   const reached = total ? items.findIndex(item => { originalSum += item.value; return originalSum >= total * target; }) + 1 : 0;
   const tableValues = rows.map((row, i) => [row.groupLabel ?? row.label, `${row.value} ${unit}`, pct(itemAt(cumulative, i))]);
@@ -239,7 +247,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
       : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total, unit }),
     headers: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), valueHeader, cumulativeLabel], tableValues,
     csvHeaders: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), `${valueHeader} (${unit})`, cumulativeLabel],
-    csvValues: rows.map((row, i) => [row.groupLabel ?? row.label, row.value!, itemAt(cumulative, i)]),
+    csvValues: rows.map((row, i) => [row.groupLabel ?? row.label, row.value, itemAt(cumulative, i)]),
     legend: [{ label: valueHeader, color: 'chart-series-1', symbol: 'rect' }, ...(grouped ? [{ label, color: REMAINDER_COLOR, symbol: 'rect' } satisfies KindProjection['legend'][number]] : []), { label: cumulativeLabel, color: 'chart-series-2-stroke', symbol: 'line' }],
     seriesKeys: [rows.map(row => row.key), []],
     option: active => {
@@ -251,7 +259,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
         yAxis: [{ type: 'value', min: 0, name: unit, axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, name: '%', position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
         series: [
-          { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color!), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
+          { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
           { type: 'line', yAxisIndex: 1, data: cumulative, showSymbol: lineSymbolShown(cumulative.length), lineStyle: { color: token('chart-series-2-stroke') }, itemStyle: { color: token('chart-series-2-stroke') },
             ...referenceMarkOptions(theme, [{ type: 'line', axis: 'y', value: target * 100, label: pct(target * 100), kind: 'target' }, ...(spec.referenceMarks ?? [])]) },
         ],
