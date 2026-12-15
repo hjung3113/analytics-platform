@@ -1,6 +1,6 @@
 import { cloneElement, useState, type ReactElement, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, Popover, PopoverContent, PopoverTrigger, buttonVariants } from '@ap/ui';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, Popover, PopoverContent, PopoverTrigger, buttonVariants, cn } from '@ap/ui';
 
 const TEXT_LINK = {
   primary: 'text-xs font-medium text-accent-primary hover:underline',
@@ -46,7 +46,10 @@ export function RowAction({ compact, icon: Icon, label, text, variant = 'ghost',
   const named = compact || label !== text ? label : undefined;
   const content = compact ? <Icon className="size-4" aria-hidden /> : text;
   const control = link
-    ? cloneElement(link, { className, 'aria-label': named }, content)
+    ? cloneElement(link, {
+      className: cn(className, 'has-[>[data-equipment-selection-notice]]:inline-flex has-[>[data-equipment-selection-notice]]:h-auto has-[>[data-equipment-selection-notice]]:max-w-full has-[>[data-equipment-selection-notice]]:flex-col has-[>[data-equipment-selection-notice]]:gap-0 has-[>[data-equipment-selection-notice]]:py-1'),
+      'aria-label': named,
+    }, content)
     : <button type={menu ? 'button' : undefined} title={menu && compact ? label : undefined} className={className} aria-label={named} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>{content}</button>;
   const trigger = <TooltipProvider delayDuration={200}><Tooltip>
     <TooltipTrigger asChild>{menu ? <PopoverTrigger asChild>{control}</PopoverTrigger> : control}</TooltipTrigger>

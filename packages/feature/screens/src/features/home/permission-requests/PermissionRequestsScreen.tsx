@@ -43,6 +43,7 @@ import { permissionCheckQueryKey } from '../../../lib/cross-system/usePermission
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { managedSystemLabels } from '../../../lib/format/managed-system-label';
 import { useHostLang, useHostPermissionRequestReturn, useHostSeam } from '../../../lib/host/host-seam';
+import { PermissionReturnButton } from '../PermissionReturnButton';
 import {
   CAPABILITIES,
   type MinePermissionRequestRow,
@@ -787,9 +788,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
               )}
               {returnAction ? (
                 <div className="pt-1" data-row-actions="">
-                  <Button type="button" variant="secondary" size="sm" onClick={returnAction}>
-                    {homeCopy.returnToScreen}
-                  </Button>
+                  <PermissionReturnButton label={homeCopy.returnToScreen} selectionNotice={returnAction.selectionNotice} onClick={returnAction.navigate} />
                 </div>
               ) : null}
               {OPEN_PERMISSION_REQUEST_STATUSES.has(row.status) &&

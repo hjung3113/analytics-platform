@@ -433,7 +433,7 @@ export default function ProductivityOverview(_: PageProps) {
               </ul>)}
             </div>
             <p className="t-caption mt-2 text-text-muted">
-              {m('productivityOverviewTheCycleTimeLinkChangesTheEquipment')}
+              {m('productivityOverviewObjectLinksKeepSelection')}
             </p>
           </>;
         }}

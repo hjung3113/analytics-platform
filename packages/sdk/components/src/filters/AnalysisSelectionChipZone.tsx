@@ -87,6 +87,7 @@ function SelectionFields({ chip, editor, close }: { chip: AnalysisSelectionChip;
 }
 
 const chipButtonClass = cn('inline-flex size-6.5 shrink-0 items-center justify-center rounded-full hover:bg-surface-row-hover', focusClass);
+const arrivalLinkClass = cn(chipButtonClass, 'has-[>[data-equipment-selection-notice]]:w-auto has-[>[data-equipment-selection-notice]]:gap-1 has-[>[data-equipment-selection-notice]]:px-2 [&>[data-equipment-selection-notice]]:whitespace-nowrap');
 const chipLabelClass = 'inline-flex min-w-0 items-center gap-1 pl-2 pr-1';
 
 function chipClass({ wrap, muted }: { wrap?: boolean; muted: boolean }) {
@@ -201,7 +202,7 @@ function ArrivalLink({ href, chipKey, linkRef, menu }: { href: string; chipKey: 
   const m = useMessages(COMPONENTS_MESSAGES);
   const { onNavigate } = useReturnNavigation();
   const label = menu === undefined ? m('analysisSelectionArrivalBack') : m('analysisSelectionArrivalNamedBack', { menu });
-  return <PlatformLink ref={linkRef} data-analysis-chip-arrival={chipKey} via="return" className={chipButtonClass}
+  return <PlatformLink ref={linkRef} data-analysis-chip-arrival={chipKey} via="return" className={arrivalLinkClass}
     href={href} aria-label={label} onNavigate={onNavigate}>←</PlatformLink>;
 }
 
@@ -231,7 +232,7 @@ function useChipLabel(chip: AnalysisSelectionChip, { wrap, labelId }: { wrap?: b
 function ChipFootprint({ chip }: { chip: AnalysisSelectionChip }) {
   const { muted, description } = useChipLabel(chip);
   return <span className={chipClass({ muted })}>
-    {chip.arrival && <span className={chipButtonClass}>←</span>}
+    {chip.arrival && <PlatformLink href={chip.arrival.href} className={arrivalLinkClass} tabIndex={-1}>←</PlatformLink>}
     <span className={chipLabelClass}>{description}</span>
     <span className={chipButtonClass} />
     <span className={chipButtonClass} />

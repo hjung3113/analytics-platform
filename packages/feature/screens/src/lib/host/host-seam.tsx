@@ -31,7 +31,7 @@ export type HostNotice = {
   variant?: 'undo';
 };
 
-type PermissionRequestReturn = (intent: string | null) => (() => void) | null;
+type PermissionRequestReturn = (intent: string | null) => { navigate: () => void; selectionNotice?: string } | null;
 
 type HostPermissionLinks = {
   permissionRequestHref?: (prefill: { capability?: string; managedSystemId?: string }) => string | null;

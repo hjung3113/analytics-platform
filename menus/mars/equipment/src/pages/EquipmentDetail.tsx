@@ -59,7 +59,7 @@ export function EquipmentPanel({ id, kind }: { id: string; kind: 'attributes' | 
       {e.validTo && <p className="text-sm">{m('equipmentDetailThisIdIsRetiredTheRecordAnd')}</p>}
     </>}
     {kind === 'analysis' && <>
-      <p className="text-sm">{m('equipmentDetailTheCycleTimeLinkChangesTheEquipment')}</p>
+      <p className="text-sm">{m('equipmentDetailOpeningDetailsKeepsSelection')}</p>
       <div className="flex flex-wrap items-start gap-2">
         {cycle && <div className="grid justify-items-start gap-1">
           <Button asChild size="sm"><PlatformLink href={cycle.href} aria-describedby={cycleHint ? hintId : undefined}>{m('equipmentDetailCycleTimeForThisEquipment')}</PlatformLink></Button>

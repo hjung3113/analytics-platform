@@ -1,5 +1,6 @@
 import { useMemo, type ComponentType, type ReactNode } from 'react';
 import { ServerOff } from 'lucide-react';
+import { emptyGlobal, parseQuery, sameGlobal } from '@ap/contracts';
 import { UNDO_WINDOW_MS, useI18n, usePlatform, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
 import { StateMessage, useAccessRequestState } from '@ap/components';
 import { FeatureScreenRoot, type HostLinkProps, type HostNavigate, type HostNotice, type HostSearch, type HostSeam } from '@ap/feature-screens/global-screens/core';
@@ -57,7 +58,8 @@ const usePermissionLinks: NonNullable<HostSeam['usePermissionLinks']> = () => {
  * rebuilt with `linkTo` from the mapped target only (which carries the current page's context like any link), then checked by `safeReturnTo` like a stored platform address; an unmapped path, or one whose menu is not in this registry, offers no return.
  */
 const usePermissionRequestReturn: NonNullable<HostSeam['usePermissionRequestReturn']> = () => {
-  const { registry, canOpen, navigate, pathname, linkTo } = usePlatform();
+  const { registry, canOpen, navigate, pathname, linkTo, global } = usePlatform();
+  const { t } = useI18n();
   const platformHref = (intent: string | null): string | null => {
     const href = registry.safeReturnTo(intent);
     if (href !== null || intent === null) return href;
@@ -68,10 +70,17 @@ const usePermissionRequestReturn: NonNullable<HostSeam['usePermissionRequestRetu
   return intent => {
     const href = platformHref(intent);
     if (href === null) return null;
-    const [path = ''] = href.split('?');
+    const q = href.indexOf('?');
+    const path = q === -1 ? href : href.slice(0, q);
     const route = registry.matchRoute(path);
     if (route === null || !canOpen(route.menu.id)) return null;
-    return () => { navigate(href, { via: 'link', ...(path !== pathname ? { focus: 'page' } : {}) }); };
+    const { selection } = parseQuery(q === -1 ? '' : href.slice(q)).global;
+    const sameSelection = sameGlobal({ ...emptyGlobal, selection }, { ...emptyGlobal, selection: global.selection });
+    const noticeKey = global.selection?.length && !selection?.length ? 'linkEquipmentSelectionCleared' : 'linkEquipmentSelectionChanged';
+    return {
+      selectionNotice: sameSelection ? undefined : t(noticeKey),
+      navigate: () => { navigate(href, { via: 'link', ...(path !== pathname ? { focus: 'page' } : {}) }); },
+    };
   };
 };
 

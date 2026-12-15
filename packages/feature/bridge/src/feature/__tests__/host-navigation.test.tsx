@@ -259,6 +259,30 @@ describe('FeatureBridge useFollowHostHref', () => {
   });
 });
 
+describe('FeatureBridge permission request return', () => {
+  afterEach(() => setFeatureApi(null));
+
+  it.each([
+    ['/mars/triage?v=1&selectedEquipmentIds=EQ02', '설비 선택이 바뀝니다.', 'EQ02'],
+    ['/mars/triage?v=1', '설비 선택이 해제됩니다.', null],
+    ['/vocs?view=triage', undefined, 'EQ01'],
+  ])('describes the effective return to %s', async (intent, notice, equipment) => {
+    setFeatureApi({ basePath: '/fo', onSessionLost: () => undefined });
+    at('/base/mars/inbox?v=1&selectedEquipmentIds=EQ01');
+    const baseWrapper = ({ children }: { children: ReactNode }) =>
+      <I18nProvider><PlatformProvider adapter={adapter} registry={registry} location={createBasePathLocation('/base')}>{children}</PlatformProvider></I18nProvider>;
+    let resolve: ReturnType<NonNullable<HostSeam['usePermissionRequestReturn']>> | undefined;
+    function Probe() { resolve = useHostSeam().usePermissionRequestReturn?.(); return null; }
+    render(<FeatureBridge><Probe /></FeatureBridge>, { wrapper: baseWrapper });
+    await waitFor(() => expect(resolve).toBeDefined());
+    const action = resolve!(intent);
+    expect(action).toMatchObject({ selectionNotice: notice, navigate: expect.any(Function) });
+    act(() => action?.navigate());
+    expect(window.location.pathname).toBe('/base/mars/triage');
+    expect(new URLSearchParams(window.location.search).get('selectedEquipmentIds')).toBe(equipment);
+  });
+});
+
 describe('FeatureBridge seam notices', () => {
   afterEach(() => setFeatureApi(null));
 

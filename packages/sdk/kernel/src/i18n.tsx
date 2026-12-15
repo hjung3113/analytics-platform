@@ -115,6 +115,8 @@ const dict = {
   globalContext: { ko: '전역 Context', en: 'Global context' },
   home: { ko: '홈', en: 'Home' },
   goToHome: { ko: '홈으로', en: 'Go to Home' },
+  linkEquipmentSelectionChanged: { ko: '설비 선택이 바뀝니다.', en: 'Changes equipment selection.' },
+  linkEquipmentSelectionCleared: { ko: '설비 선택이 해제됩니다.', en: 'Clears equipment selection.' },
   shareArrivalNotice: { ko: '공유된 조건입니다 · {issuedAt} 기준 · 내 권한으로 다시 조회했습니다.', en: 'Shared conditions · As of {issuedAt} · Queried using your access.' },
   back: { ko: '뒤로', en: 'Back' },
   returnContextReverted: { ko: '출발 화면의 Context로 돌아왔습니다. 상세에서 바꾼 항목을 되돌렸습니다: {items}', en: 'Returned to the starting context. Reverted: {items}.' },
