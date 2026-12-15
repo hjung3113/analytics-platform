@@ -1,10 +1,12 @@
 // ProgressNotesComposer on a real TipTap editor (#1182 Do 7): a rejected submit keeps the note
 // text; a successful one clears it and puts DOM focus back in the editable.
 
+import { workspaceActorsQueryKey } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useEditorTimerCleanup, useJsdomRangeGeometry } from '../../../../test/realEditor';
 import type { TipTapEditor } from '../../../../ui/index';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('sonner', () => ({
@@ -42,10 +44,11 @@ describe('<ProgressNotesComposer> submit outcomes (real editor)', () => {
     vi.clearAllMocks();
   });
 
-  async function mountWithNote(): Promise<TipTapEditor> {
+  async function mountWithNote(actors?: { id: string; display_name: string }[]): Promise<TipTapEditor> {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
+    if (actors) client.setQueryData(workspaceActorsQueryKey, { actors });
     render(
       <QueryClientProvider client={client}>
         <ProgressNotesComposer resource={{ kind: 'finding', id: 'finding-1' }} />
@@ -96,5 +99,65 @@ describe('<ProgressNotesComposer> submit outcomes (real editor)', () => {
       await nextFrame();
     });
     await waitFor(() => expect(editor.view.dom).toHaveFocus());
+  });
+
+  const actor = { id: '00000000-0000-0000-0000-000000000042', display_name: '홍길동' };
+
+  it.each(['Enter', 'pointer'])('%s inserts the active actor at the caret and restores editor focus', async (action) => {
+    const user = userEvent.setup();
+    const editor = await mountWithNote([actor]);
+    act(() => {
+      editor.commands.setTextSelection(4);
+      editor.view.focus();
+    });
+    await user.click(screen.getByRole('button', { name: '@멘션' }));
+    if (action === 'Enter') await user.keyboard('{ArrowDown}{Enter}');
+    else await user.click(screen.getByRole('option', { name: '홍길동' }));
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    await waitFor(() => expect(editor.view.dom).toHaveFocus(), { timeout: 1000 });
+    expect(editor.getJSON().content?.[0]?.content).toEqual([
+      { type: 'text', text: '진행 ' },
+      { type: 'mention', attrs: { actor_id: actor.id } },
+      { type: 'text', text: '메모' },
+    ]);
+    expect(editor.state.selection.from).toBe(5);
+  });
+
+  it.each(['홍', 'missing'])('Escape cancels the popup and restores the editor caret (query %s)', async (query) => {
+    const user = userEvent.setup();
+    const editor = await mountWithNote([actor]);
+    act(() => {
+      editor.commands.setTextSelection(4);
+      editor.view.focus();
+    });
+    const trigger = screen.getByRole('button', { name: '@멘션' });
+    await user.click(trigger);
+    await user.keyboard(`${query}{Escape}`);
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    await waitFor(() => expect(editor.view.dom).toHaveFocus(), { timeout: 1000 });
+    expect(editor.state.selection.from).toBe(4);
+    expect(editor.getText()).toBe('진행 메모');
+    await user.click(trigger);
+    expect(screen.getByRole('textbox', { name: '멤버 검색' })).toHaveValue('');
+  });
+
+  it.each(['outside click', 'Tab'])('%s keeps the next control focused after the mention popup closes', async (action) => {
+    const user = userEvent.setup();
+    const editor = await mountWithNote([actor]);
+    act(() => {
+      editor.commands.setTextSelection(4);
+      editor.view.focus();
+    });
+    await user.click(screen.getByRole('button', { name: '@멘션' }));
+    render(<button type="button">Outside control</button>);
+    const destination = screen.getByRole('button', { name: action === 'Tab' ? '메모 추가' : 'Outside control' });
+    if (action === 'Tab') await user.tab();
+    else await user.click(destination);
+
+    await waitFor(() => expect(destination).toHaveFocus(), { timeout: 1000 });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(editor.state.selection.from).toBe(4);
   });
 });

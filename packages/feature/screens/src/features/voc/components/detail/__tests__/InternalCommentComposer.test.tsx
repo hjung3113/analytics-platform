@@ -8,8 +8,13 @@
 // Prototype ref: docs/design/history/feedbackops-prototype/screen-voc.jsx:415-468 (internal variant)
 
 import { ApiError } from '../../../../../lib/api';
+import { workspaceActorsQueryKey } from '../../../../../lib/cross-system/useWorkspaceActors';
+import { useEditorTimerCleanup, useJsdomRangeGeometry } from '../../../../../test/realEditor';
+import type { TipTapEditor } from '../../../../../ui/index';
+import type { RichEditorProps } from '@ap/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,6 +23,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mockMutate = vi.fn();
 const mockMutationOnError = vi.fn();
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
+const useRealRichEditor = vi.hoisted(() => vi.fn(() => false));
 vi.mock('../../../hooks/useVocInternalCommentMutation', () => ({
   useVocInternalCommentMutation: vi.fn(
     (options: {
@@ -44,12 +50,9 @@ vi.mock('@ap/ui', async (importActual) => {
   const actual = await importActual<typeof import('@ap/ui')>();
   return {
     ...actual,
-    RichEditor: ({
-      onChange,
-    }: {
-      onChange?: (doc: import('@ap/ui').TipTapDoc) => void;
-    }) => {
-      capturedOnChange = onChange;
+    RichEditor: (props: RichEditorProps) => {
+      if (useRealRichEditor()) return React.createElement(actual.RichEditor, props);
+      capturedOnChange = props.onChange;
       return React.createElement('div', {
         'data-testid': 'rich-editor',
         role: 'textbox',
@@ -245,5 +248,41 @@ describe('<InternalCommentComposer>', () => {
 
     expect(toast.error).toHaveBeenCalledWith('입력값이 올바르지 않습니다.');
     expect(toast.error).not.toHaveBeenCalledWith('validation.failed: raw server message');
+  });
+});
+
+describe('<InternalCommentComposer> mention caret (real editor)', () => {
+  useJsdomRangeGeometry();
+  useEditorTimerCleanup();
+
+  it('Escape cancels the popup and restores the editor caret', async () => {
+    await useRealRichEditor.withImplementation(() => true, async () => {
+      const user = userEvent.setup();
+      const client = new QueryClient();
+      client.setQueryData(workspaceActorsQueryKey, {
+        actors: [{ id: REPORTER_ID, display_name: '홍길동' }],
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />
+        </QueryClientProvider>,
+      );
+      const editable = (await screen.findByRole('textbox', { name: '내부 코멘트 내용' })) as HTMLElement & {
+        editor: TipTapEditor;
+      };
+      const { editor } = editable;
+      act(() => {
+        editor.commands.setContent('내부 코멘트');
+        editor.commands.setTextSelection(4);
+        editor.view.focus();
+      });
+      await user.click(screen.getByText('멘션', { selector: 'span' }));
+      await user.keyboard('{ArrowDown}{Escape}');
+
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      await waitFor(() => expect(editable).toHaveFocus(), { timeout: 1000 });
+      expect(editor.state.selection.from).toBe(4);
+      expect(editor.getText()).toBe('내부 코멘트');
+    });
   });
 });

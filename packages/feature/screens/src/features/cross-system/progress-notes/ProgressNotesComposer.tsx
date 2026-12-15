@@ -156,7 +156,11 @@ export function ProgressNotesComposer({
 
       {/* MentionPickerButton — below the editor, same placement as the VOC composer */}
       <div className="border-b border-border-subtle px-3 py-1.5">
-        <MentionPickerButton onSelect={handleInsertMention} disabled={mutation.isPending} />
+        <MentionPickerButton
+          onSelect={handleInsertMention}
+          onRestoreEditorFocus={() => editorRef.current?.commands.focus()}
+          disabled={mutation.isPending}
+        />
       </div>
 
       <div className="flex justify-end pt-2">

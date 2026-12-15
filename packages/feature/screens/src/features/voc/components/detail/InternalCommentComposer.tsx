@@ -188,7 +188,11 @@ export function InternalCommentComposer({
 
       {/* MentionPickerButton — positioned below editor, Combobox-backed (spec §3.5) */}
       <div className="px-3 py-1.5 border-b border-border-subtle">
-        <MentionPickerButton onSelect={handleInsertMention} disabled={mutation.isPending} />
+        <MentionPickerButton
+          onSelect={handleInsertMention}
+          onRestoreEditorFocus={() => editorRef.current?.commands.focus()}
+          disabled={mutation.isPending}
+        />
       </div>
 
       {/* PLAN-22 C7a: composer-level attachment dropzone (compact). */}
