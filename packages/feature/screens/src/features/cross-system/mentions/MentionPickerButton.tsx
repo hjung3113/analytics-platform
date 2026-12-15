@@ -24,7 +24,9 @@ function mentionLabel(actor: WorkspaceActor): string {
 }
 
 const EMPTY_ACTORS: WorkspaceActor[] = [];
+const MENTION_PICKER_MESSAGES = { waitingForConnection: '연결을 기다리는 중…' } as const;
 type CloseFocus = 'popover' | 'editor' | 'preserve';
+type PopupOpening = { closeFocus: CloseFocus };
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
@@ -51,13 +53,24 @@ export function MentionPickerButton({
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const [activeActorId, setActiveActorId] = React.useState<string | null>(null);
-  const closeFocus = React.useRef<CloseFocus>('popover');
+  const latestOpening = React.useRef<PopupOpening | null>(null);
+  const openings = React.useRef(new WeakMap<EventTarget, PopupOpening>());
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const registerContent = React.useCallback((content: HTMLDivElement | null) => {
+    contentRef.current = content;
+    if (!content) return;
+    // Radix dispatches close autofocus on this same element after unmount.
+    const opening: PopupOpening = { closeFocus: 'popover' };
+    openings.current.set(content, opening);
+    latestOpening.current = opening;
+  }, []);
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const listboxId = React.useId();
   const ime = useImeEnterGuard();
-  const { actors, isLoading, isFetching, isError } = useWorkspaceActors();
-  const loading = actors === undefined && isLoading;
-  const failed = actors === undefined && isError;
+  const { actors, fetchStatus, isLoading, isFetching, isError } = useWorkspaceActors();
+  const waitingForConnection = actors === undefined && fetchStatus === 'paused';
+  const loading = actors === undefined && (isLoading || waitingForConnection);
+  const failed = actors === undefined && isError && !loading;
 
   const filtered = React.useMemo(() => {
     if (!actors) return EMPTY_ACTORS;
@@ -81,7 +94,7 @@ export function MentionPickerButton({
   }
 
   function close(focus: CloseFocus) {
-    closeFocus.current = focus;
+    if (latestOpening.current) latestOpening.current.closeFocus = focus;
     setOpen(false);
     setSearch('');
     setActiveActorId(null);
@@ -163,20 +176,34 @@ export function MentionPickerButton({
         </button>
       </PopoverTrigger>
       <PopoverContent
+        ref={registerContent}
         padding="none"
         className="w-56"
-        onOpenAutoFocus={(e) => e.preventDefault()}
+        onOpenAutoFocus={(event) => event.preventDefault()}
         onEscapeKeyDown={(event) => {
           if (!onRestoreEditorFocus) return;
           event.preventDefault();
-          close('editor');
+          const content = contentRef.current;
+          const ownsFocus = content?.contains(content.ownerDocument.activeElement);
+          close(ownsFocus ? 'editor' : 'preserve');
         }}
         onCloseAutoFocus={(event) => {
-          const focus = closeFocus.current;
-          closeFocus.current = 'popover';
-          if (focus === 'popover') return;
+          const opening = event.target ? openings.current.get(event.target) : undefined;
+          if (event.target) openings.current.delete(event.target);
+          const trigger = triggerRef.current;
+          if (!opening || opening !== latestOpening.current || !trigger?.isConnected) {
+            event.preventDefault();
+            return;
+          }
+          latestOpening.current = null;
+          const { activeElement, body } = trigger.ownerDocument;
+          if (activeElement && activeElement !== body) {
+            event.preventDefault();
+            return;
+          }
+          if (opening.closeFocus === 'popover') return;
           event.preventDefault();
-          if (focus === 'editor') onRestoreEditorFocus?.();
+          if (opening.closeFocus === 'editor' && !trigger.disabled) onRestoreEditorFocus?.();
         }}
       >
         {/* Search input */}
@@ -243,7 +270,7 @@ export function MentionPickerButton({
         </ul>
         {loading && (
           <p role="status" className="popup-search-inset px-3 py-2 text-sm text-text-muted">
-            {SCOPE_SELECTOR_COPY.loading}
+            {waitingForConnection ? MENTION_PICKER_MESSAGES.waitingForConnection : SCOPE_SELECTOR_COPY.loading}
           </p>
         )}
         {failed && (

@@ -158,7 +158,10 @@ export function ProgressNotesComposer({
       <div className="border-b border-border-subtle px-3 py-1.5">
         <MentionPickerButton
           onSelect={handleInsertMention}
-          onRestoreEditorFocus={() => editorRef.current?.commands.focus()}
+          onRestoreEditorFocus={() => {
+            const editor = editorRef.current;
+            if (editor && !editor.isDestroyed) editor.view.focus();
+          }}
           disabled={mutation.isPending}
         />
       </div>

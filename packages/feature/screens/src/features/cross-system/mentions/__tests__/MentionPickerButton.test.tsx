@@ -1,3 +1,4 @@
+import { apiClient } from '../../../../lib/api/client';
 import { type WorkspaceActor, useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { testPersonId, unavailablePerson } from '../../../../test/person-states';
 // MentionPickerButton.test.tsx — TDD RED
@@ -8,8 +9,8 @@ import { testPersonId, unavailablePerson } from '../../../../test/person-states'
 // C5.4 of slice3 #21.
 // Spec: PLAN-21-SUBCHUNKS.md C5.4 — Combobox click only (NOT inline @-autocomplete)
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +27,8 @@ vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
     isError: false,
   })),
 }));
+
+vi.mock('../../../../lib/api/client', () => ({ apiClient: vi.fn() }));
 
 import { MentionPickerButton } from '../MentionPickerButton';
 
@@ -302,6 +305,71 @@ describe('mention popup keyboard and query states', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText('결과 없음')).not.toBeInTheDocument();
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('waits for connection, resumes loading, then shows the completed empty response', async () => {
+    const { useWorkspaceActors: useRealLookup } =
+      await vi.importActual<typeof import('../../../../lib/cross-system/useWorkspaceActors')>(
+        '../../../../lib/cross-system/useWorkspaceActors',
+      );
+    let completeResponse!: () => void;
+    const response = new Promise<Awaited<ReturnType<typeof apiClient>>>((resolve) => {
+      completeResponse = () => resolve({ status: 200, data: { actors: [] }, etag: undefined, requestId: undefined });
+    });
+    const read = vi.mocked(apiClient).mockReturnValueOnce(response);
+    const wasOnline = onlineManager.isOnline();
+    onlineManager.setOnline(false);
+    try {
+      readActors.mockImplementation(useRealLookup);
+      const { user, trigger, onSelect } = mount();
+      await user.click(trigger);
+      await user.keyboard('{ArrowDown}{Enter}');
+
+      expect(read).not.toHaveBeenCalled();
+      expect(screen.getByRole('status')).toHaveTextContent('연결을 기다리는 중…');
+      expect(list()).toHaveAttribute('aria-busy', 'true');
+      expect(screen.queryByText('결과 없음')).not.toBeInTheDocument();
+      expect(screen.queryByRole('option')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(onSelect).not.toHaveBeenCalled();
+
+      onlineManager.setOnline(true);
+      expect(await screen.findByText('불러오는 중…')).toBeVisible();
+      expect(list()).toHaveAttribute('aria-busy', 'true');
+      expect(read).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        completeResponse();
+      });
+      expect(await screen.findByText('결과 없음')).toBeVisible();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(list()).not.toHaveAttribute('aria-busy');
+    } finally {
+      onlineManager.setOnline(wasOnline);
+      read.mockReset();
+    }
+  });
+
+  it('keeps focus in a new opening while the previous Escape close is pending', async () => {
+    const restore = vi.fn();
+    const { user, trigger } = mount({ onRestoreEditorFocus: restore });
+    await user.click(trigger);
+
+    fireEvent.keyDown(search(), { key: 'Escape' });
+    fireEvent.click(trigger);
+    const reopenedSearch = search();
+    expect(reopenedSearch).toHaveFocus();
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(reopenedSearch).toHaveFocus();
+    expect(restore).not.toHaveBeenCalled();
+    fireEvent.keyDown(reopenedSearch, { key: 'Escape' });
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    expect(restore).toHaveBeenCalledTimes(1);
   });
 
   it('failed actor lookup is announced separately from no results', async () => {

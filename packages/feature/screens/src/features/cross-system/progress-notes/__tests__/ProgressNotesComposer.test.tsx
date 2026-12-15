@@ -143,6 +143,50 @@ describe('<ProgressNotesComposer> submit outcomes (real editor)', () => {
     expect(screen.getByRole('textbox', { name: '멤버 검색' })).toHaveValue('');
   });
 
+
+  it.each(['before Escape', 'before close autofocus', 'before the next animation frame'])(
+    'Escape leaves a newer focus destination alone (%s)',
+    async (phase) => {
+      const user = userEvent.setup();
+      const editor = await mountWithNote([actor]);
+      act(() => {
+        editor.commands.setTextSelection(4);
+        editor.view.focus();
+      });
+      await user.click(screen.getByRole('button', { name: '@멘션' }));
+      render(<button type="button">Outside control</button>);
+      const destination = screen.getByRole('button', { name: 'Outside control' });
+      const search = screen.getByRole('textbox', { name: '멤버 검색' });
+      const frames: FrameRequestCallback[] = [];
+      const animationFrame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+      try {
+        if (phase === 'before Escape') {
+          act(() => {
+            destination.focus();
+            fireEvent.keyDown(destination, { key: 'Escape' });
+          });
+        } else {
+          fireEvent.keyDown(search, { key: 'Escape' });
+        }
+        expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+        if (phase === 'before close autofocus') act(() => destination.focus());
+        // Radix dispatches close autofocus from a zero-delay timer after unmount.
+        await act(async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+        act(() => {
+          if (phase === 'before the next animation frame') destination.focus();
+          for (const callback of frames.splice(0)) callback(performance.now());
+        });
+        expect(destination).toHaveFocus();
+        expect(editor.state.selection.from).toBe(4);
+        expect(editor.getText()).toBe('진행 메모');
+      } finally {
+        animationFrame.mockRestore();
+      }
+    },
+  );
+
   it.each(['outside click', 'Tab'])('%s keeps the next control focused after the mention popup closes', async (action) => {
     const user = userEvent.setup();
     const editor = await mountWithNote([actor]);

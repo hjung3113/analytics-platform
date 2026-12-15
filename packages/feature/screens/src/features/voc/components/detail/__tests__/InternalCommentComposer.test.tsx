@@ -255,6 +255,85 @@ describe('<InternalCommentComposer> mention caret (real editor)', () => {
   useJsdomRangeGeometry();
   useEditorTimerCleanup();
 
+  async function openMentionAtCaret() {
+    const user = userEvent.setup();
+    const client = new QueryClient();
+    client.setQueryData(workspaceActorsQueryKey, {
+      actors: [{ id: REPORTER_ID, display_name: '홍길동' }],
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />
+        <button type="button">Outside control</button>
+      </QueryClientProvider>,
+    );
+    const editable = (await screen.findByRole('textbox', { name: '내부 코멘트 내용' })) as HTMLElement & {
+      editor: TipTapEditor;
+    };
+    const { editor } = editable;
+    act(() => {
+      editor.commands.setContent('내부 코멘트');
+      editor.commands.setTextSelection(4);
+      editor.view.focus();
+    });
+    await user.click(screen.getByText('멘션', { selector: 'span' }));
+    return { editor, user };
+  }
+
+  it('Enter inserts the cached actor at the retained caret and focuses the editor', async () => {
+    await useRealRichEditor.withImplementation(() => true, async () => {
+      const { editor, user } = await openMentionAtCaret();
+      await user.keyboard('{ArrowDown}{Enter}');
+
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      await waitFor(() => expect(editor.view.dom).toHaveFocus());
+      expect(editor.getJSON().content?.[0]?.content).toEqual([
+        { type: 'text', text: '내부 ' },
+        { type: 'mention', attrs: { actor_id: REPORTER_ID } },
+        { type: 'text', text: '코멘트' },
+      ]);
+      expect(editor.state.selection.from).toBe(5);
+    });
+  });
+
+  it.each(['before Escape', 'before close autofocus', 'before the next animation frame'])(
+    'Escape leaves a newer focus destination alone (%s)',
+    async (phase) => {
+      await useRealRichEditor.withImplementation(() => true, async () => {
+        const { editor } = await openMentionAtCaret();
+        const destination = screen.getByRole('button', { name: 'Outside control' });
+        const search = screen.getByRole('textbox', { name: '멤버 검색' });
+        const frames: FrameRequestCallback[] = [];
+        const animationFrame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+        try {
+          if (phase === 'before Escape') {
+            act(() => {
+              destination.focus();
+              fireEvent.keyDown(destination, { key: 'Escape' });
+            });
+          } else {
+            fireEvent.keyDown(search, { key: 'Escape' });
+          }
+          expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+          if (phase === 'before close autofocus') act(() => destination.focus());
+          // Radix dispatches close autofocus from a zero-delay timer after unmount.
+          await act(async () => {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          });
+          act(() => {
+            if (phase === 'before the next animation frame') destination.focus();
+            for (const callback of frames.splice(0)) callback(performance.now());
+          });
+          expect(destination).toHaveFocus();
+          expect(editor.state.selection.from).toBe(4);
+          expect(editor.getText()).toBe('내부 코멘트');
+        } finally {
+          animationFrame.mockRestore();
+        }
+      });
+    },
+  );
+
   it('Escape cancels the popup and restores the editor caret', async () => {
     await useRealRichEditor.withImplementation(() => true, async () => {
       const user = userEvent.setup();
