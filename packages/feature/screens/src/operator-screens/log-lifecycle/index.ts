@@ -1,9 +1,9 @@
 export { MissingModelRegistration } from '../../features/log-lifecycle/MissingModelRegistration';
-export { ModelsScreen, MODEL_SEARCH_MAX_LENGTH } from '../../features/log-lifecycle/ModelsScreen';
+export { ModelsScreen, ProtectedModelsScreen, MODEL_SEARCH_MAX_LENGTH } from '../../features/log-lifecycle/ModelsScreen';
 export { ProjectScreen, workspaceRoundPanelAddress } from '../../features/log-lifecycle/ProjectScreen';
 export { isWorkspaceStage } from '../../features/log-lifecycle/workspace-stages';
 export { RequestsScreen } from '../../features/log-lifecycle/RequestsScreen';
-export type { Project, Round, RoundDetail, ProjectSoftwarePickerProps, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueState, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent, LifecycleApi, Presentation, ScreenProps, Model, ProjectEvent, Column, TableParts, DrawerParts, Params, ReadState, Action, WriteResult, VfItemDetailParts } from '../../features/log-lifecycle/contracts';
+export type { Project, Round, RoundDetail, ProjectSoftwarePickerProps, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueState, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent, LifecycleApi, ProtectedLifecycleApi, SharedLifecycleRead, Presentation, ProtectedPresentation, ScreenProps, Model, ProjectEvent, Column, TableParts, DrawerParts, Params, ReadState, Action, WriteResult, VfItemDetailParts } from '../../features/log-lifecycle/contracts';
 export { MenuQueryHost } from '../../lib/host/MenuQueryHost';
 export { isRequestPeriodValue } from '../../features/log-lifecycle/requestPeriod';
 export { STAGE_LABEL, STAGE_TEXT, STATE_TEXT, GATE_LABEL, GATE_TEXT, ISSUE_STATE_TEXT, isClosedProjectStage } from '../../features/log-lifecycle/contracts';
@@ -14,7 +14,7 @@ export { postSaveItemId, useVfWriteController } from '../../features/log-lifecyc
 export type { VfWriteController, VfWriteControllerOptions } from '../../features/log-lifecycle/VfWriteController';
 export { useVfAccess, VfDecisionBadges, withdrawal } from '../../features/log-lifecycle/VfReviewPanel';
 // #3809: the VF item detail moved to the log-models menu (ADR-0133 move); it keeps the screen's copy, rules and write owner.
-export { formatModelLabel, ReadView, WriteError } from '../../features/log-lifecycle/presentation';
+export { formatModelLabel, HeldRegion, ReadView, WriteError } from '../../features/log-lifecycle/presentation';
 
 export { formText, projectText, sharedText, writeErrorText } from '../../features/log-lifecycle/messages';
 export { vfText } from '../../features/log-lifecycle/VfReview.messages';
@@ -24,3 +24,6 @@ export { EvidenceExcerptDrawer, EvidenceExcerptText } from '../../features/log-l
 export { ProjectRegistrationFields } from '../../features/log-lifecycle/ProjectRegistrationFields';
 export { combineAdmissions, nextStepDecision, readAdmission, type Admission, type NextStepDecision } from '../../features/log-lifecycle/readAdmission';
 export type { ProjectOwnerInput, ProjectRegistrationInput } from '../../features/log-lifecycle/contracts';
+
+export { assertSubject, evaluateSubject, proveRead, requireRight, type SubjectHandle } from '../../features/log-lifecycle/readAdmission';
+export { useSubject } from '../../features/log-lifecycle/protectedSubject';

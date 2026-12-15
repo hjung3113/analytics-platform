@@ -2,8 +2,8 @@ import { PeopleNamesScope, useI18n, usePlatform, useScopeValidationId, useTimeNo
 import { MenuQueryHost, sharedText, useVfAccess, useVfWriteController, vfText, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ISSUE_CONTRIBUTE, ISSUE_LINK, isUuid, isVfItemId } from '../../endpoints';
-import { adapterEpoch, lifecycleApi, lifecycleIds } from '../lifecycleApi';
-import { VfItemDetail } from './VfItemDetail';
+import { adapterEpoch, protectedLifecycleApi, lifecycleIds } from '../lifecycleApi';
+import { ProtectedVfItemDetail } from './VfItemDetail';
 import { VfIssueDraftScope } from './VfIssueLink';
 import type { VfItemSelection, VfItemViewProps } from './VfItemView';
 
@@ -66,7 +66,7 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
     }
   }, [withdraw, open, onPreviewWithdraw, target, toast, tx, onClose]);
   const writes = useVfWriteController({
-    api: lifecycleApi, target, sessionGeneration, workspaceId: WORKSPACE, epoch: access.epoch, onWithdraw, afterSave: 'settle',
+    api: protectedLifecycleApi, target, sessionGeneration, workspaceId: WORKSPACE, epoch: access.epoch, onWithdraw, afterSave: 'settle',
   });
   function roundLink(page: Record<string, string>, options?: { returnTo: true }) {
     const link = resolveLink('log-model-round', {
@@ -84,8 +84,8 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
   const itemPage = { vfItem: itemId };
   const itemAddress = roundLink(itemPage);
 
-  return <VfIssueDraftScope>{writes.slot}{open && !access.withdrawn ? <VfItemDetail
-    api={lifecycleApi} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}
+  return <VfIssueDraftScope>{writes.slot}{open && !access.withdrawn ? <ProtectedVfItemDetail
+    api={protectedLifecycleApi} projectId={projectId} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}
     target={{ roundId, requestId, attemptId }} itemId={itemId} writes={writes} onWithdraw={onWithdraw} onMissing={() => onWithdraw('hidden')}
     fromReviewPreview={fromReviewPreview}
     fullPageHref={fromReviewPreview ? roundLink(itemPage, { returnTo: true }) : itemAddress}

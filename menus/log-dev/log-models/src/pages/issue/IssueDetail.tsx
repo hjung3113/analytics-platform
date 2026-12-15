@@ -1,4 +1,5 @@
-import { DetailDrawer, FileAttachmentRegion, LoadingBlock, OutcomeView, StateMessage, useCursorWalk, useDetailPartLoading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
+import { LegacyLifecycleDrawer } from '../LifecycleDetailDrawer';
+import { FileAttachmentRegion, LoadingBlock, OutcomeView, StateMessage, useCursorWalk, useDetailPartLoading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatSummaryTime, useActorLabels, useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
 import { useState, type ReactNode } from 'react';
@@ -174,7 +175,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
       reading: detail.status === 'loading' };
   }
 
-  return <><DetailDrawer identity={issueId} title={readable ? <><span className="font-mono">VI-{readable.displayNo}</span> {readable.title}</> : tx(issueText.detail)}
+  return <><LegacyLifecycleDrawer identity={issueId} title={readable ? <><span className="font-mono">VI-{readable.displayNo}</span> {readable.title}</> : tx(issueText.detail)}
     titleLines={2} subtitle={tx(issueText.subtitle)} onClose={onClose} returnFocusRef={returnFocusRef}
     copyPage={route?.menu.id === 'log-model-round' ? {} : null} tabs={[{ id: 'detail', label: tx(issueText.detail), regions }]} />{readable ? preview.dialog : null}</>;
 }

@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { OutcomeView, PlatformDataTable, useInPlaceDetail, type InPlaceDetail, type PlatformColumn } from '@ap/components';
-import { formatNumber, isUuid, shortId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
-import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, sharedText, STAGE_TEXT, STATE_TEXT, vfText, type Model, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { PlatformLink, useEndpointRefreshEpoch, useI18n, useMenuFetch, usePlatform, usePlatformQuery, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
+import { formatNumber, isUuid, shortId, type ApiResponse } from '@ap/contracts';
+import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, evaluateSubject, proveRead, sharedText, STAGE_TEXT, STATE_TEXT, useSubject, vfText, type Model, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { PlatformLink, useI18n, useMenuFetch, usePlatform, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
 import { Button, Callout, EmptyState, Input, StatusBadge, useImeEnterGuard } from '@ap/ui';
-import { GATE_DECIDE, ITEM_DECIDE, PROJECT_ACTIVITY_INVALIDATED_BY, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
+import { GATE_DECIDE, ITEM_DECIDE, PROJECT_ACTIVITY_INVALIDATED_BY, ROUND_MANAGE, isVfItemId } from '../endpoints';
 import { startBoardText as text } from '../messages';
 import { startBoardReviewSource, type StartBoardReviewRow, type StartBoardReviewSource } from '../start-board-review-slot';
+import { protectedLifecycleApi } from './lifecycleApi';
 import type { VfItemSelection, VfItemViewProps } from './vf-item/VfItemView';
 
 type ModelPage = { rows: Model[]; total: number };
@@ -15,9 +16,8 @@ type ProjectModel = Model & { project: NonNullable<Model['project']> };
 type BoardRead<Row> =
   | { status: 'loading' }
   | { status: 'unavailable'; notice: ReactNode }
-  | { status: 'answered'; rows: readonly Row[]; total?: number; confirmedEmpty: boolean; refreshing?: boolean };
+  | { status: 'answered'; rows: readonly Row[]; total?: number; confirmedEmpty: boolean };
 
-export const models = endpointNamed('models') as EndpointSpec<ModelParams, ModelPage>;
 export const MODEL_PICKER_PAGE_SIZE = 10;
 const PREVIEW_LIMIT = 4;
 const MODEL_MENU = 'log-models';
@@ -80,13 +80,15 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
     <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
       <div className="flex items-baseline gap-3">
         <h2 className="t-body font-semibold">{title}</h2>
-        {count && <span role="status" className="t-caption text-text-secondary">{tx(count)}</span>}
+        {(count || read.status === 'loading') && <span role="status" className={count ? 't-caption text-text-secondary' : 'sr-only'}>
+          {tx(count ?? sharedText.loading)}
+        </span>}
       </div>
       {controls}
     </div>
     {read.status === 'unavailable' ? read.notice : read.status === 'answered' && !read.rows.length ? empty
       : <PlatformDataTable title={title} ariaLabel={title} preferenceKey={id} compact hideTitle pageOwnedToolbar={PAGE_OWNED_TOOLBAR}
-          rows={read.status === 'answered' ? read.rows : []} rowsLoading={read.status === 'loading' || !!read.refreshing}
+          rows={read.status === 'answered' ? read.rows : []} rowsLoading={read.status === 'loading'} withholdRowsWhileLoading
           filterKey={filterKey}
           columns={columns} getRowId={getRowId} pageSize={PREVIEW_LIMIT} activeRowId={activeRowId ?? null} />}
   </section>;
@@ -237,8 +239,9 @@ function ReviewRead({ source, children }: {
     params: () => ({ order: 'oldest', limit: PREVIEW_LIMIT }),
   });
   const { ItemView } = source;
+  const { ready } = useMenuFetch(source.endpoint);
   const [withdrawn, setWithdrawn] = useState<{ key: string; reason: VfBlock } | null>(null);
-  const answer = list.status === 'answered' && !hasReportedEmptyCause(list.response) ? list : null;
+  const answer = list.status === 'answered' && Array.isArray(list.data?.rows) && !hasReportedEmptyCause(list.response) ? list : null;
   const staleSubject = withdrawn && answer?.data.rows.some(row => reviewTargetId(row) === withdrawn.key);
   if (withdrawn && answer && !staleSubject) setWithdrawn(null);
   const data = staleSubject ? null : answer?.data;
@@ -250,7 +253,9 @@ function ReviewRead({ source, children }: {
   );
   const rows = useMemo(() => loading ? null : { [REVIEW_STACK]: shown?.map(reviewRowId) ?? [] }, [loading, shown]);
   let read: BoardRead<StartBoardReviewRow>;
-  if (loading) {
+  if (!ready) {
+    read = { status: 'unavailable', notice: <Empty title={sharedText.loading} /> };
+  } else if (loading) {
     read = { status: 'loading' };
   } else if (staleSubject && withdrawn) {
     // Denied or lost detail can race the queue read. Withhold the stale preview and its total until the queue catches up.
@@ -263,6 +268,23 @@ function ReviewRead({ source, children }: {
     read = { status: 'unavailable', notice: <ReadNotice response={list.response} retry={list.retry} /> };
   }
   const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: !!ItemView, refresh: list.retry });
+  const { control: detailControl } = detail;
+  const { send } = useSubject(evaluateSubject(REVIEW_STACK, ready && shown
+    ? { kind: 'held', value: shown, gateClosed: false }
+    : { kind: loading ? 'proving' : 'lost', gateClosed: !ready }));
+  const guardedControl = useCallback<InPlaceDetail<VfItemSelection>['control']>((stack, id, target) => {
+    const control = detailControl(stack, id, target);
+    const open = control.onClick;
+    if (!open) return control;
+    return { ...control, onClick(event) {
+      let authorized = false;
+      send(current => {
+        authorized = current.some(row => reviewTargetId(row) === reviewTargetId(target));
+        if (authorized) open(event);
+      });
+      if (!authorized) event.preventDefault();
+    } };
+  }, [detailControl, send]);
   const { selected, close, refresh } = detail;
   const onPreviewWithdraw = useCallback<NonNullable<VfItemViewProps['onPreviewWithdraw']>>((target, reason) => {
     setWithdrawn({ key: reviewTargetId(target), reason });
@@ -274,7 +296,7 @@ function ReviewRead({ source, children }: {
   useLayoutEffect(() => {
     if (replaced) close();
   }, [replaced, close]);
-  const columns = useReviewColumns(source, detail.control);
+  const columns = useReviewColumns(source, guardedControl);
   return <ReviewItemLabelsContext.Provider value={itemLabels}>
     {children(read, columns, detail.activeRowId(REVIEW_STACK))}
     {ItemView && !replaced && <ItemView selection={selected} onClose={close}
@@ -321,28 +343,29 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
     () => modelPickerParams({ q, index: 0 }, { projectsOnly: true, pageSize: PREVIEW_LIMIT }),
     [q],
   );
-  const modelsFetch = useMenuFetch(models);
-  const activityEpoch = useEndpointRefreshEpoch(PROJECT_ACTIVITY_INVALIDATED_BY);
-  const query = usePlatformQuery(
-    signal => modelsFetch.fetch(projectParams, signal),
-    { pageInputs: [models.id, projectParams], identity: 'session', enabled: modelsFetch.ready, refreshEpoch: activityEpoch },
-  );
+  const query = protectedLifecycleApi.useRead<ModelPage>('models', projectParams, true, 'start-board-projects', PROJECT_ACTIVITY_INVALIDATED_BY);
+  const subject = evaluateSubject(query.protection?.key ?? 'start-board-projects', proveRead(query, (data, empty) => {
+    if (empty) return { rows: [] as Model[], total: data?.total };
+    return Array.isArray(data?.rows) ? data : null;
+  }));
   const moreProjects = resolveLink(MODEL_MENU, { page: q ? { q } : undefined, returnTo: true });
   const viewAll = (target: typeof moreProjects, read: BoardRead<unknown>) => target.allowed && <Button asChild size="toolbar" variant="link">
     <PlatformLink href={target.href}>{tx(read.status === 'answered' && read.total === undefined ? text.viewMore : text.viewAll)}</PlatformLink>
   </Button>;
-  const refreshing = query.status === 'refreshing';
-  const response = query.status === 'done' || refreshing ? query.response : null;
-  let projects: BoardRead<ProjectModel> = { status: 'loading' };
-  if (response?.outcome === 'ok' && response.data) {
-    projects = { status: 'answered', rows: response.data.rows.filter(isActiveProject).slice(0, PREVIEW_LIMIT), total: response.data.total,
-      confirmedEmpty: confirmsEmpty(response, response.data.total), refreshing };
-  } else if (response?.outcome === 'empty' && !hasReportedEmptyCause(response)) {
-    projects = { status: 'answered', rows: [], total: response.data?.total, confirmedEmpty: confirmsEmpty(response, response.data?.total), refreshing };
-  } else if (response) {
-    projects = {
-      status: 'unavailable',
-      notice: <ReadNotice response={response} retry={query.refetch} />,
+  const response = query.response;
+  let projects: BoardRead<ProjectModel>;
+  if (subject.value && response && !hasReportedEmptyCause(response)) {
+    const { rows, total } = subject.value;
+    projects = { status: 'answered', rows: rows.filter(isActiveProject).slice(0, PREVIEW_LIMIT), total,
+      confirmedEmpty: confirmsEmpty(response, total) };
+  } else if (subject.keepsHeldOutput) {
+    projects = { status: 'loading' };
+  } else {
+    const fallback = subject.gateClosed
+      ? <Empty title={sharedText.loading} />
+      : <Empty title={text.statusError} action={query.status === 'error' ? <RetryRead retry={query.retry} /> : undefined} />;
+    projects = { status: 'unavailable',
+      notice: response ? <ReadNotice response={response} retry={query.retry} /> : fallback,
     };
   }
 
@@ -371,14 +394,14 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
     return <div className="grid min-w-0 gap-3">
       {permissionNotice && <Callout tone="blue" size="compact">{tx(permissionNotice)}</Callout>}
       {combined ? <div className="elevation-panel bg-surface-card"><Empty title={text.combinedEmpty} /></div> : <>
-        <PreviewTable id="log-start-board:projects" title={projectTitle} read={projects} columns={projectColumns} getRowId={projectRowId}
+        <PreviewTable id="log-start-board:projects" title={projectTitle} read={projects} columns={projectColumns} getRowId={projectRowId} filterKey={subject.key}
           controls={<div className="flex flex-wrap items-center gap-2">{search}{viewAll(moreProjects, projects)}</div>}
           empty={projects.status === 'answered' && projects.total !== undefined && projects.total > 0
-            ? <Empty title={text.statusError} action={<RetryRead retry={query.refetch} />} />
+            ? <Empty title={text.statusError} action={<RetryRead retry={query.retry} />} />
             : q ? <Empty title={text.noSearchMatch} body={canCreate ? text.noSearchNext : undefined} action={clearSearch} />
               : <Empty title={text.noProjects} body={registrationBody} />} />
         {reviews && <PreviewTable id="log-start-board:review" title={tx(text.reviews)} read={reviews} columns={reviewColumns}
-          getRowId={reviewRowId} activeRowId={activeRowId} filterKey={reviews.status === 'loading' ? 'loading' : undefined}
+          getRowId={reviewRowId} activeRowId={reviews.status === 'answered' ? activeRowId : null} filterKey={REVIEW_STACK}
           controls={viewAll(review, reviews)} empty={<Empty title={text.noReviews} />} />}
       </>}
     </div>;
