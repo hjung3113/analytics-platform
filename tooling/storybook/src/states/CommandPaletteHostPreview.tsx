@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { fireEvent, within } from '@testing-library/dom';
 import { House } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
@@ -11,7 +11,7 @@ import { COMMAND_PALETTE_WORLD, type CommandPaletteSample } from 'virtual:state-
 import { useSampleReach } from './StateCollection';
 import { PALETTE_PREVIEW_COPY } from './stateCollection.messages';
 
-function createHost() {
+function createHost(accountId: string) {
   const world = COMMAND_PALETTE_WORLD;
   const space = spaceId(world.spaceId);
   const registry = createRegistry({
@@ -23,7 +23,7 @@ function createHost() {
       testMenu({ id, path, label, group: groupId(group), component: implemented ? testScreen : undefined }),
     ),
   });
-  const session = testSession(['platform:view'], { user: { id: 'storybook-palette', name: '분석가' } });
+  const session = testSession(['platform:view'], { user: { id: accountId, name: '분석가' } });
   const memory = testAdapter({ session: () => session });
   const adapter = {
     ...memory,
@@ -88,12 +88,20 @@ function PreviewAddress() {
   return <p className="t-mono flex min-h-12 items-center px-3" data-preview-path={pathname}>{PALETTE_PREVIEW_COPY.address} {pathname}</p>;
 }
 
-export function CommandPaletteHostPreview({ sample, close }: { sample: CommandPaletteSample; close: () => void }) {
-  const [host] = useState(createHost);
+function PreviewHost({ accountId, children }: { accountId: string; children: ReactNode }) {
+  const [host] = useState(() => createHost(accountId));
   useLayoutEffect(() => {
     const title = document.title;
     return () => { document.title = title; };
   }, []);
+  return <I18nProvider><PlatformProvider {...host} serverPreferences>{children}</PlatformProvider></I18nProvider>;
+}
+
+export function AppShellHostPreview({ children }: { children: ReactNode }) {
+  return <PreviewHost accountId="storybook-shell-layout"><AppShell>{children}</AppShell></PreviewHost>;
+}
+
+export function CommandPaletteHostPreview({ sample, close }: { sample: CommandPaletteSample; close: () => void }) {
   useEffect(() => {
     // The shell chrome is visible behind the sample. Its sidebar shortcut also needs to stay inactive.
     const suppressSidebarShortcut = (event: KeyboardEvent) => {
@@ -105,15 +113,13 @@ export function CommandPaletteHostPreview({ sample, close }: { sample: CommandPa
   return (
     <>
       <div className="fixed inset-0 z-40 grid grid-rows-[auto_minmax(0,1fr)] bg-surface-canvas">
-        <I18nProvider>
-          <PlatformProvider {...host} serverPreferences>
-            <PreviewAddress />
-            <div className="relative border-t border-border-subtle">
-              <div inert className="h-full"><AppShell>{null}</AppShell></div>
-              <PaletteSample sample={sample} />
-            </div>
-          </PlatformProvider>
-        </I18nProvider>
+        <PreviewHost accountId="storybook-palette">
+          <PreviewAddress />
+          <div className="relative border-t border-border-subtle">
+            <div inert className="h-full"><AppShell>{null}</AppShell></div>
+            <PaletteSample sample={sample} />
+          </div>
+        </PreviewHost>
       </div>
       {/* Keep the preview control above the product dialogs and interactive during their body pointer lock. */}
       <Button className="pointer-events-auto fixed top-2 right-2 z-[80]" type="button" size="sm" variant="secondary" onClick={close}>
