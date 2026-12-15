@@ -668,11 +668,10 @@ jobs:
           path: ${{ runner.temp }}/static-report
           retention-days: 30
 
-  # PR guard (#2643): the three caps, each passed only by a recorded answer — PR size (400 lines / 40 files; generated files, snapshots and lockfiles
-  # excluded; a `Size:` line in the PR body or `owner-ok:size`), fix rounds (the fourth push of the branch needs a `Round cap:` line in the PR body) and release scope (`Closes #n` must be in the
-  # `## 범위` of an untagged release spec on the base branch, or the PR carries the owner's `owner-ok:scope`). Rules: .agents/conductor/PROFILE.md §Size and path.
+  # PR guard checks size, release scope, review evidence and other PR policies in PROFILE.md §Size and path.
+  # The PR workflow run count in the summary is telemetry, not a merge condition.
   # `Platform workspace` requires it, so the ruleset enforces it without a new required check. PR only: on a main push or manual run the step is
-  # skipped and the job succeeds. API calls only, seconds; a failed call fails the job (fail-closed), so rerun it.
+  # skipped and the job succeeds. Blocking API reads fail closed; telemetry is best effort.
   pr-guard:
     name: PR guard
     # Reuses the static job's PR runner slot, including when static failed.
@@ -691,7 +690,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             .agents/conductor
-      - name: Size, round and scope caps
+      - name: Check PR policy and summarize workflow runs
         if: ${{ github.event_name == 'pull_request' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}

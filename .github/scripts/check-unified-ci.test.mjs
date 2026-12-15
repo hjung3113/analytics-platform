@@ -98,7 +98,7 @@ test('only a PR with code=false or server=false may skip integration; server PRs
   }
 });
 
-// #2643: the PR guard (size, round and scope caps) is required through the workspace verdict, on every event; a skipped or failed guard fails it.
+// The PR guard is required through the workspace verdict on every event; a skipped or failed guard fails it.
 test('required workspace verdict fails unless the PR guard succeeded', () => {
   const guardJob = workflow.split('  pr-guard:\n')[1].split('\n  # The required check')[0];
   assert.match(guardJob, /if: \$\{\{ github\.event_name == 'pull_request' \}\}/);
