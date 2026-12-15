@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { RoundWorkspace } from '@ap/contracts';
-import { createBasePathLocation, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { defineAction, defineEndpoint, type RoundWorkspace } from '@ap/contracts';
+import { createBasePathLocation, I18nProvider, PlatformProvider, useMenuAction, usePlatform } from '@ap/kernel';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -77,12 +77,14 @@ function mockAdapter() {
   return createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
 }
 
-function mount(url: string, adapter = mockAdapter(), basePath?: string) {
+function mount(url: string, adapter = mockAdapter(), basePath?: string, controls?: ReactNode) {
   window.history.replaceState(null, '', basePath ? basePath.slice(0, -1) + url : url);
   const location = basePath ? createBasePathLocation(basePath) : undefined;
-  return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES} location={location}>
-    <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
-  </PlatformProvider></I18nProvider>);
+  const tree = (current: typeof adapter) => <I18nProvider><PlatformProvider adapter={current} registry={registry} equipmentAxes={EQUIPMENT_AXES} location={location}>
+    <DetailPanelSlotProvider>{controls}<RouteHost /><DetailHost /></DetailPanelSlotProvider>
+  </PlatformProvider></I18nProvider>;
+  const view = render(tree(adapter));
+  return { ...view, replaceAdapter: (current: typeof adapter) => view.rerender(tree(current)) };
 }
 
 async function open(item = 'VF-002') {
@@ -104,6 +106,102 @@ function writeDraft(drawer: HTMLElement) {
 function save(drawer: HTMLElement) {
   fireEvent.click(within(drawer).getByRole('button', { name: 'Record decision' }));
 }
+
+const refreshVf = defineAction({
+  id: 'fixture.refreshVf', menuId: 'log-model-round', permission: 'platform:view',
+  requiresScope: false, concurrency: 'none', inputKeys: {},
+  invalidates: [defineEndpoint({ id: REVIEW, menuId: 'log-model-round', permission: 'platform:view',
+    requiresScope: false, paramKeys: {}, context: {}, kinds: [], mergeTimeDomain: false })],
+});
+
+function RefreshVf() {
+  const { run } = useMenuAction(refreshVf);
+  return <button onClick={() => void run({})}>Refresh VF fixture</button>;
+}
+
+const standaloneOwners = [
+  { url: '/log/start-board?v=1', item: 'VF-002' },
+  { url: QUEUE_URL, item: 'VF-002' },
+  { url: '/log/defects?v=1', item: 'VF-001' },
+];
+
+const retirements = ['scope', 'adapter'] as const;
+it.each(standaloneOwners.flatMap(owner => retirements.map(retirement => ({ ...owner, retirement }))))(
+  'standalone vf host renews proof and retires the old selection ($url, $retirement)', async ({ url, item, retirement }) => {
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  let release!: () => void;
+  let held: Promise<void> | undefined;
+  const query = vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    const answer = await read(request, signal);
+    if (request.endpoint === REVIEW && itemParam(request.params) === item) await held;
+    return answer;
+  });
+  vi.spyOn(adapter, 'menuAction').mockResolvedValue({
+    outcome: 'ok', data: {}, version: null, fieldErrors: [], replayed: false, correlationId: 'fixture',
+  });
+  const view = mount(url, adapter, undefined, <RefreshVf />);
+  const { drawer } = await open(item);
+  const editable = !!within(drawer).queryByRole('radio', { name: 'Confirm' });
+  if (editable) writeDraft(drawer);
+  const refreshButton = screen.getByRole('button', { name: 'Refresh VF fixture' });
+  held = new Promise<void>(resolve => { release = resolve; });
+  fireEvent.click(refreshButton);
+  await waitFor(() => expect(query.mock.calls.filter(([request]) => request.endpoint === REVIEW && itemParam(request.params) === item)).toHaveLength(2));
+  expect(screen.queryByRole('dialog', { name: item })).toBeNull();
+  const heldDrawer = screen.getByRole('dialog');
+  expect(within(heldDrawer).queryByRole('button', { name: 'Record decision' })).toBeNull();
+  await act(async () => release());
+  const restored = await screen.findByRole('dialog', { name: item });
+  if (editable) expect(within(restored).getByLabelText(/Reason \(one line\)/)).toHaveValue(reason);
+
+  held = new Promise<void>(resolve => { release = resolve; });
+  fireEvent.click(refreshButton);
+  await waitFor(() => expect(query.mock.calls.filter(([request]) => request.endpoint === REVIEW && itemParam(request.params) === item)).toHaveLength(3));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: item })).toBeNull());
+  if (retirement === 'scope') {
+    act(() => {
+      window.history.replaceState(null, '', url + '&scopeId=MEM');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+  } else {
+    view.replaceAdapter(mockAdapter());
+  }
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await act(async () => release());
+  held = undefined;
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const current = within((await open(item)).drawer);
+  expect(current.getByRole('region', { name: 'Log validation evidence' })).toBeVisible();
+  if (editable) expect(current.getByLabelText(/Reason \(one line\)/)).toHaveValue('');
+}, 30_000);
+
+it.each(standaloneOwners)('protected A entry rejects mismatched VF proof without legacy fallback ($url)', async ({ url, item }) => {
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let mismatched = false;
+  vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    const answer = await read(request, signal);
+    if (request.endpoint !== REVIEW || itemParam(request.params) !== item) return answer;
+    const data = answer.data as { selected?: { itemId?: string; projectId?: string } } | null;
+    if (data?.selected?.itemId !== item) return answer;
+    await held;
+    mismatched = true;
+    return { ...answer, data: { ...data, selected: { ...data.selected, projectId: REQUEST } } };
+  });
+  mount(url, adapter);
+  fireEvent.click(await screen.findByRole('link', { name: new RegExp(item) }));
+  const drawer = await screen.findByRole('dialog');
+  expect(drawer).not.toHaveAccessibleName(item);
+  await act(async () => release());
+  await waitFor(() => {
+    expect(mismatched).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  expect(screen.queryByRole('region', { name: 'Log validation evidence' })).toBeNull();
+}, 30_000);
 
 it.each([
   { url: '/log/defects?v=1', item: 'VF-001' },
@@ -278,12 +376,13 @@ it('uses English for the full queue detail including frozen host badges', async 
 }, 30_000);
 
 it.each([
+  { actionName: 'itemDecide', list: QUEUE, url: '/log/start-board?v=1', first: 'VF-002', second: 'VF-005' },
   { actionName: 'itemDecide', list: QUEUE, url: QUEUE_URL, first: 'VF-002', second: 'VF-005' },
   { actionName: 'vfItemCreateIssue', list: QUEUE, url: QUEUE_URL, first: 'VF-002', second: 'VF-005' },
   { actionName: 'vfItemLinkIssue', list: QUEUE, url: QUEUE_URL, first: 'VF-002', second: 'VF-005' },
   { actionName: 'vfItemLinkIssue', list: DEFECTS, url: '/log/defects?v=1', first: 'VF-001', second: 'VF-007' },
 ])(
-  'refreshes $list when $actionName answers after another item opens',
+  'refreshes $list when $actionName answers after another item opens ($url)',
   async ({ actionName, list, url, first, second }) => {
     const adapter = mockAdapter();
     const query = vi.spyOn(adapter, 'menuQuery');

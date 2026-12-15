@@ -7,11 +7,12 @@ import { groupId, menuPermission, spaceId, type ActionResponse, type ApiResponse
 import { createRegistry, I18nProvider, PlatformProvider, useMenuAction } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { actionNamed, GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
+import { actionNamed, endpointNamed, GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
 import { manifests } from '../../index';
 import { setStartBoardReviewSource, type StartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
 import { VfItemView } from '../vf-item/VfItemView';
+import { protectedLifecycleApi } from '../lifecycleApi';
 
 const modelId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const projectId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -1119,7 +1120,7 @@ it('refreshes the in-progress projects preview when a VF decision succeeds in th
   expect(projectTable().queryByText('프로젝트 4')).toBeNull();
 });
 
-it('keeps the project count badge and visible busy rows without flashing on a held refetch after a save', async () => {
+it('withholds the project count and rows on a held refetch after a save', async () => {
   const projects = [1, 2, 3, 4, 5].map(index => ({
     ...model,
     id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${index}`,
@@ -1193,8 +1194,8 @@ it('keeps the project count badge and visible busy rows without flashing on a he
   fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
   await waitFor(() => expect(modelsReadCount).toBe(2));
 
-  expect(projectRegion.getByRole('status')).toHaveTextContent('4 of 5');
-  expect(projectRegion.getByText('프로젝트 1')).toBeVisible();
+  expect(projectRegion.queryByRole('status')).toBeNull();
+  expect(projectRegion.queryByText('프로젝트 1')).toBeNull();
   expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
 
   await act(async () => heldRefetch.resolve(answer({ rows: [fifth, projects[0]!, projects[1]!, projects[2]!], total: 5 })));
@@ -1203,7 +1204,7 @@ it('keeps the project count badge and visible busy rows without flashing on a he
   expect(projectRegion.getByRole('status')).toHaveTextContent('4 of 5');
 });
 
-it('keeps the empty project preview and count badge without flashing a skeleton on a held refetch after a save', async () => {
+it('withholds the empty project preview and count on a held refetch after a save', async () => {
   let saved = false;
   let modelsReadCount = 0;
   const heldRefetch = pendingRead();
@@ -1253,9 +1254,9 @@ it('keeps the empty project preview and count badge without flashing a skeleton 
   fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
   await waitFor(() => expect(modelsReadCount).toBe(2));
 
-  expect(projectRegion.getByText('There are no in-progress projects.')).toBeVisible();
-  expect(projectRegion.getByRole('status')).toHaveTextContent('Total: 0');
-  expect(projectRegion.queryByRole('table')).toBeNull();
+  expect(projectRegion.queryByText('There are no in-progress projects.')).toBeNull();
+  expect(projectRegion.queryByRole('status')).toBeNull();
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
 
   await act(async () => heldRefetch.resolve(answer({ rows: [], total: 0 })));
   expect(projectRegion.getByText('There are no in-progress projects.')).toBeVisible();
@@ -1395,7 +1396,75 @@ it('hides the old empty review preview and count badge while a re-read is held',
   expect(reviewRegion.queryByRole('table')).toBeNull();
 });
 
-it('keeps previous project rows visible and marks the table busy while a new project search is held', async () => {
+it('start board refresh masks tables and preserves independent VF preview', async () => {
+  const projects = pendingRead();
+  const reviews = pendingRead();
+  const models = endpointNamed('models');
+  const queue = { ...models, id: 'logLifecycle.vfMyQueue', menuId: 'log-my-queue' };
+  const refreshLists = { ...actionNamed('projectCreate'), invalidates: [models, queue] };
+  let refresh!: () => Promise<unknown>;
+  function Trigger() {
+    const { run } = useMenuAction(refreshLists);
+    refresh = () => run({ modelId });
+    return null;
+  }
+  let refreshed = false;
+  const query = mount({
+    lang: 'en',
+    extra: <Trigger />,
+    drawer: async () => ({ ...writeEnvelope, outcome: 'ok', version: null, fieldErrors: [], data: {} }),
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfReviewItems') return answer(boardReview(boardItem()));
+      if (request.endpoint === 'logLifecycle.vfMyQueue') return refreshed ? reviews.promise : answer({ rows: [queueRow], total: 1 });
+      return refreshed ? projects.promise : answer({ rows: [model], total: 1 });
+    },
+  });
+  const development = listRegion('Development projects in progress');
+  const review = listRegion('Review queue');
+  await development.findByText(model.code);
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  refreshed = true;
+  await act(async () => { await refresh(); });
+  await waitFor(() => {
+    expectLoading(development);
+    expectLoading(review);
+    expect(development.queryByRole('status')).toBeNull();
+    expect(review.queryByRole('status')).toBeNull();
+  });
+  expect(dialog.getByLabelText(reasonLabel)).toHaveValue(DRAFT_REASON);
+  expect(query.mock.calls.filter(([request]) => request.endpoint === 'logLifecycle.vfReviewItems')).toHaveLength(1);
+  await act(async () => projects.resolve(answer({ rows: [model], total: 1 })));
+  await development.findByText(model.code);
+  expectLoading(review);
+  await act(async () => reviews.resolve(answer({ rows: [queueRow], total: 1 })));
+  await queueLink(queueRow.itemId);
+  expect(dialog.getByLabelText(reasonLabel)).toHaveValue(DRAFT_REASON);
+});
+
+it.each([true, false])('protected A entry requires a valid subject without fallback (picker: %s)', async register => {
+  const read = protectedLifecycleApi.useRead;
+  const stripProof = vi.spyOn(protectedLifecycleApi, 'useRead').mockImplementation((...args) =>
+    ({ ...read(...args), protection: undefined }) as unknown as ReturnType<typeof read>);
+  const query = mount({ register, review: false, respond: () => answer({ rows: [model], total: 1 }) });
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(stripProof.mock.results.some(result =>
+    (result.value?.data as { rows?: Model[] } | null)?.rows?.length === 1)).toBe(true));
+  expect(screen.queryByText(/합성 모델 A/)).toBeNull();
+  expect(screen.queryByText('1개')).toBeNull();
+});
+
+it('protected A entry withholds the Board review list when the cursor answer is malformed', async () => {
+  mount({ respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows: { ...queueRow }, total: 17 }) : answer({ rows: [model], total: 1 }) });
+  const review = listRegion(reviewTitle);
+  expect(await review.findByRole('button', { name: '다시 시도' })).toBeVisible();
+  expect(review.queryByRole('table')).toBeNull();
+  expect(review.queryByRole('status')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('withholds previous project rows and marks the table busy while a new project search is held', async () => {
   const searchedModel = { ...model, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', code: 'SYN-2', name: '합성 모델 B' };
   const heldSearch = pendingRead();
   let modelsReadCount = 0;
@@ -1419,7 +1488,7 @@ it('keeps previous project rows visible and marks the table busy while a new pro
   expect(query.mock.calls.some(([request]) => (request.params as { q?: string | null }).q === 'SYN-2')).toBe(true);
 
   expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
-  expect(projectRegion.getByRole('link', { name: /합성 모델 A/ })).toBeVisible();
+  expect(projectRegion.queryByRole('link', { name: /합성 모델 A/ })).toBeNull();
 
   await act(async () => heldSearch.resolve(answer({ rows: [searchedModel], total: 1 })));
   expect(await projectRegion.findByRole('link', { name: /합성 모델 B/ })).toBeVisible();

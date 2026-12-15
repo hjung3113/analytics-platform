@@ -1,13 +1,14 @@
 import { useId, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { Panel, PlatformPage, QueryView } from '@ap/components';
+import { Panel, PlatformPage } from '@ap/components';
 import { formatNumber, isUuid, menuPermission } from '@ap/contracts';
-import { formatModelLabel, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, projectText, STAGE_TEXT } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { PlatformLink, useI18n, useMenuQuery, usePlatform, useScopeValidationId } from '@ap/kernel';
+import { formatModelLabel, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, ReadView, evaluateSubject, proveRead, projectText, STAGE_TEXT, type Model } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { PlatformLink, useI18n, usePlatform, useScopeValidationId } from '@ap/kernel';
 import { Button, EmptyState, FormField, Input, useImeEnterGuard } from '@ap/ui';
 import { PROJECT_MANAGE } from '../endpoints';
 import { lifecycleMessages, startBoardText as text } from '../messages';
-import { BoardLists, modelPickerParams, models, MODEL_PICKER_PAGE_SIZE, visibleRoundValidation } from './StartBoardStatus';
+import { BoardLists, modelPickerParams, MODEL_PICKER_PAGE_SIZE, visibleRoundValidation } from './StartBoardStatus';
+import { adapterEpoch, protectedLifecycleApi } from './lifecycleApi';
 import { registrationText } from './registration.messages';
 
 const CATALOG_MANAGE = menuPermission('knowledge:catalog-manage');
@@ -19,7 +20,8 @@ function ModelPicker() {
   const [draft, setDraft] = useState('');
   const [page, setPage] = useState({ q: '', index: 0 });
   const ime = useImeEnterGuard();
-  const result = useMenuQuery(models, modelPickerParams(page, { projectsOnly: false }));
+  const result = protectedLifecycleApi.useRead<{ rows: Model[]; total: number }>('models', modelPickerParams(page, { projectsOnly: false }), true, 'registration-picker');
+  const subject = evaluateSubject(result.protection?.key ?? 'registration-picker', proveRead(result, data => Array.isArray(data?.rows) ? data : null));
   const empty = tx(page.q ? text.noModelMatch : text.noModels);
   return <Panel title={tx(text.registerPicker)}>
     <form className="mb-4" role="search" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
@@ -28,7 +30,9 @@ function ModelPicker() {
         {control => <Input {...control} type="search" maxLength={MODEL_SEARCH_MAX_LENGTH} value={draft} onChange={event => setDraft(event.target.value)} />}
       </FormField>
     </form>
-    <QueryView query={result} emptyText={empty} compact>{data => {
+    <ReadView query={result} empty={empty}>{() => {
+      const data = subject.value;
+      if (!data) return <EmptyState title={empty} />;
       if (data.rows.length === 0) return <EmptyState title={empty} />;
       return <>
         <ul className="divide-y divide-border-subtle">
@@ -58,7 +62,7 @@ function ModelPicker() {
             onClick={() => setPage(current => ({ ...current, index: current.index + 1 }))}>{tx(registrationText.next)}</Button>
         </div>
       </>;
-    }}</QueryView>
+    }}</ReadView>
   </Panel>;
 }
 
@@ -83,9 +87,9 @@ export function RegistrationEntry() {
 }
 
 function usePickerKey() {
-  const { user, revision, global } = usePlatform();
+  const { adapter, user, revision, global } = usePlatform();
   const scopeValidation = useScopeValidationId();
-  return JSON.stringify([user.id, revision, global.scopeId, scopeValidation]);
+  return JSON.stringify([adapterEpoch(adapter), user.id, revision, global.scopeId, scopeValidation]);
 }
 
 export default function StartBoardPage() {

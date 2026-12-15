@@ -4,9 +4,11 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { usePageValue } from './usePageValue';
 import { useCallback, useId, type ReactNode } from 'react';
 import { Button, SearchInput, useImeEnterGuard } from '@ap/ui';
-import { STAGES, STAGE_TEXT, STATE_TEXT, isClosedProjectStage, type Model, type Page, type ScreenProps } from './contracts';
+import { STAGES, STAGE_TEXT, STATE_TEXT, isClosedProjectStage, type Model, type Page, type ScreenProps, type ProtectedLifecycleApi } from './contracts';
 import { useCommittedSearchDraft } from '../../lib/useCommittedSearchDraft';
 import { Choice, Disclosure, GateBadge, Pager, ReadEmpty, ReadView, StageBadge, StateBadge } from './presentation';
+import { evaluateSubject, proveRead } from './readAdmission';
+import { useSubject } from './protectedSubject';
 import { CatalogChoice } from './CatalogChoice';
 import { modelsText, sharedText } from './messages';
 import { useHostText } from '../../lib/host/host-text';
@@ -19,7 +21,14 @@ export const MODEL_SEARCH_MAX_LENGTH = 200;
 
 const validSearchDraft = (draft: string) => draft.trim().length <= MODEL_SEARCH_MAX_LENGTH;
 
-export function ModelsScreen({ title, emptySearchAction, ...props }: ScreenProps & { /** The screen's name from the host (the menu label); the package default when absent. */ title?: string; emptySearchAction?: ReactNode }) {
+type ModelScreenProps = ScreenProps & { title?: string; emptySearchAction?: ReactNode };
+
+export function ProtectedModelsScreen(props: Omit<ModelScreenProps, 'api'> & { api: ProtectedLifecycleApi }) {
+  if (!props.api?.useSharedRead) throw new Error('Models requires the protected lifecycle reader');
+  return <ModelsScreen {...props} protectedApi={props.api} />;
+}
+
+export function ModelsScreen({ title, emptySearchAction, protectedApi, ...props }: ModelScreenProps & { protectedApi?: ProtectedLifecycleApi }) {
   const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const ime = useImeEnterGuard();
@@ -53,10 +62,45 @@ export function ModelsScreen({ title, emptySearchAction, ...props }: ScreenProps
   const [active, setActive] = usePageValue(props, 'active', 'all');
   const [sort, setSort] = usePageValue(props, 'sort', 'code');
   const [page, setPage] = usePageValue(props, 'page', 0);
-  const query = api.useRead<Page<Model>>('models', { includeClosedProjects: true, q: q || null, page, pageSize: 25, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: [...(vendorId === 'all' ? [] : [{ id: 'vendorId', op: 'in', value: [vendorId] }]), ...(processId === 'all' ? [] : [{ id: 'processes', op: 'in', value: [processId] }]), ...(active === 'all' ? [] : [{ id: 'active', op: 'in', value: [active] }]), ...(stage === 'all' ? [] : [{ id: 'stage', op: stage === 'empty' ? 'isEmpty' : 'in', ...(stage === 'empty' ? {} : { value: [stage] }) }]), ...(validation === 'all' ? [] : [{ id: 'validation', op: 'in', value: [validation] }])] });
+  const useRead = protectedApi?.useRead ?? api.useRead;
+  const useLookup = protectedApi?.useSharedRead ?? api.useRead;
+  const query = useRead<Page<Model>>('models', { includeClosedProjects: true, q: q || null, page, pageSize: 25, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: [...(vendorId === 'all' ? [] : [{ id: 'vendorId', op: 'in', value: [vendorId] }]), ...(processId === 'all' ? [] : [{ id: 'processes', op: 'in', value: [processId] }]), ...(active === 'all' ? [] : [{ id: 'active', op: 'in', value: [active] }]), ...(stage === 'all' ? [] : [{ id: 'stage', op: stage === 'empty' ? 'isEmpty' : 'in', ...(stage === 'empty' ? {} : { value: [stage] }) }]), ...(validation === 'all' ? [] : [{ id: 'validation', op: 'in', value: [validation] }])] });
+  const subject = evaluateSubject(query.protection?.key ?? 'models', proveRead(query, (data, empty) => {
+    if (Array.isArray(data?.rows) && (!modelId || data.rows.every(row => row.id === modelId))) return data;
+    return empty ? { rows: [], total: 0 } : null;
+  }));
+  const { send } = useSubject(subject);
+  function withModel(row: Model, action: (current: Model) => void) {
+    if (!protectedApi) { action(row); return; }
+    send(data => {
+      const current = data.rows.find(model => model.id === row.id);
+      if (current) action(current);
+    });
+  }
+
   const empty = tx(modelId || q || stage !== 'all' || validation !== 'all' || vendorId !== 'all' || processId !== 'all' || active !== 'all' ? modelsText.emptyFiltered : modelsText.empty);
   const registration = q.trim() ? emptySearchAction : undefined;
-  return ui.page({ title: title ?? tx(modelsText.title), trust: { reasons: [], completedAt: query.completedAt }, children: <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="log-models">
+  const eligible = (model: Model) => (!model.project || isClosedProjectStage(model.project.stage)) && canProject && model.active !== false;
+  const protectedTable = protectedApi ? { withholdRows: true, loading: subject.keepsHeldOutput, filterKey: subject.key } : undefined;
+  const renderResults = (data: Page<Model> | null) => data && data.rows.length === 0
+    ? <ReadEmpty text={empty} action={data.total === 0 ? registration : undefined} />
+    : ui.table({ title: tx(modelsText.title), rows: data?.rows ?? [], preferenceKey: 'log-lifecycle-models', summary: data && tx(modelsText.summary(data.total)), pagination: data && <Pager page={page} total={data.total} onChange={setPage} />, ...protectedTable, columns: [
+      { id: 'model', size: 110, header: tx(modelsText.colModel), sortable: false, cell: m => <Button variant="link" size="toolbar" onClick={() => withModel(m, current => current.project ? navigate('project', current.project.projectId) : navigate('model-profile', current.id))}>{m.code}</Button> },
+      { id: 'vendorName', size: 130, header: tx(modelsText.colMaker), sortable: false, cell: m => m.vendorName },
+      { id: 'processes', size: 110, header: tx(modelsText.process), sortable: false, cell: m => m.processes.map(p => p.name).join(' · ') || tx(modelsText.unclassified) },
+      { id: 'stage', size: 110, header: tx(modelsText.stage), sortable: false, cell: m => m.project ? <StageBadge stage={m.project.stage} /> : <span className="text-xs text-text-muted">{tx(modelsText.noProject)}</span> },
+      { id: 'validation', size: MODEL_COL_SIZE[lang].validation, header: tx(modelsText.validation), sortable: false, cell: m => <StateBadge value={m.validation} /> },
+      { id: 'gate', size: MODEL_COL_SIZE[lang].gate, header: 'Gate', sortable: false, cell: m => <GateBadge decision={m.gateDecision} /> },
+      { id: 'pending', size: 80, header: tx(modelsText.colPending), sortable: false, cell: m => m.pendingRequests },
+      // Reserved column slot: roundState (차수 상태), log-lifecycle design §15.
+      { id: 'updatedAt', size: 130, header: tx(modelsText.colUpdated), sortable: false, cell: m => <FeatureTimestamp at={m.updatedAt} notation="list" /> },
+    ], rowAction: m => eligible(m) ? <Button variant="secondary" size="toolbar" onClick={() => withModel(m, current => { if (eligible(current)) props.setState?.({ register: current.id }, { focus: 'page' }); })}>{tx(modelsText.createProject)}</Button> : null });
+  let results: ReactNode;
+  if (protectedApi && (subject.isHeld || subject.keepsHeldOutput)) results = renderResults(subject.value);
+  else results = <ReadView query={query} empty={empty} emptyAction={registration}>{data => protectedApi
+    ? <ReadEmpty text={tx(sharedText.loadError)} /> : renderResults(data)}</ReadView>;
+  const completedAt = protectedApi && !subject.isHeld ? null : query.completedAt;
+  return ui.page({ title: title ?? tx(modelsText.title), trust: { reasons: [], completedAt }, children: <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="log-models">
     <div className="flex min-w-0 flex-wrap items-start gap-3">
       <form role="search" className="min-w-0 max-w-sm flex-1"
         onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
@@ -67,20 +111,10 @@ export function ModelsScreen({ title, emptySearchAction, ...props }: ScreenProps
       </form>
       <Disclosure label={tx(modelsText.filters)}>
         <Choice label={tx(modelsText.stage)} value={stage} onChange={setStage} options={[[ 'all', tx(modelsText.allStages) ], ...STAGES.map(s => [s, STAGE_TEXT[s] ? tx(STAGE_TEXT[s]) : s] as const), ['cancelled', STAGE_TEXT.cancelled ? tx(STAGE_TEXT.cancelled) : 'cancelled'], ['empty', tx(modelsText.noProject)]]} /><Choice label={tx(modelsText.validation)} value={validation} onChange={setValidation} options={['all', 'fail', 'incomplete', 'claimed', 'queued', 'pass', 'none'].map(v => [v, v === 'all' ? tx(modelsText.allStates) : (STATE_TEXT[v] ? tx(STATE_TEXT[v]) : v)])} />
-        <CatalogChoice api={api} name="vendors" label={tx(modelsText.maker)} value={vendorId} onChange={setVendorId} /><CatalogChoice api={api} name="processes" label={tx(modelsText.process)} value={processId} onChange={setProcessId} /><Choice label={tx(modelsText.active)} value={active} onChange={setActive} options={[[ 'all', tx(sharedText.all) ], ['true', tx(modelsText.activeTrue)], ['false', tx(modelsText.activeFalse)]]} /><Choice label={tx(modelsText.sort)} value={sort} onChange={setSort} options={[[ 'code', tx(modelsText.sortCode) ], ['vendorName', tx(modelsText.sortMaker) ], ['stage', tx(modelsText.sortStage)], ['updatedAt', tx(modelsText.sortUpdated)]]} />
+        <CatalogChoice useRead={useLookup} name="vendors" label={tx(modelsText.maker)} value={vendorId} onChange={setVendorId} /><CatalogChoice useRead={useLookup} name="processes" label={tx(modelsText.process)} value={processId} onChange={setProcessId} /><Choice label={tx(modelsText.active)} value={active} onChange={setActive} options={[[ 'all', tx(sharedText.all) ], ['true', tx(modelsText.activeTrue)], ['false', tx(modelsText.activeFalse)]]} /><Choice label={tx(modelsText.sort)} value={sort} onChange={setSort} options={[[ 'code', tx(modelsText.sortCode) ], ['vendorName', tx(modelsText.sortMaker) ], ['stage', tx(modelsText.sortStage)], ['updatedAt', tx(modelsText.sortUpdated)]]} />
       </Disclosure>
     </div>
     {modelId && <div className="flex flex-wrap items-center gap-2 text-sm"><span title={modelId}>{tx(modelsText.modelId(shortUuidsIn(modelId)))}</span><Button variant="secondary" size="toolbar" onClick={() => setModelId('')}>{tx(modelsText.clearModelId)}</Button></div>}
-    <ReadView query={query} empty={empty} emptyAction={registration}>{data => data.rows.length === 0 ? <ReadEmpty text={empty} action={data.total === 0 ? registration : undefined} /> : ui.table({ title: tx(modelsText.title), rows: data.rows, preferenceKey: 'log-lifecycle-models', summary: tx(modelsText.summary(data.total)), pagination: <Pager page={page} total={data.total} onChange={setPage} />, columns: [
-      { id: 'model', size: 110, header: tx(modelsText.colModel), sortable: false, cell: m => <Button variant="link" size="toolbar" onClick={() => m.project ? navigate('project', m.project.projectId) : navigate('model-profile', m.id)}>{m.code}</Button> },
-      { id: 'vendorName', size: 130, header: tx(modelsText.colMaker), sortable: false, cell: m => m.vendorName },
-      { id: 'processes', size: 110, header: tx(modelsText.process), sortable: false, cell: m => m.processes.map(p => p.name).join(' · ') || tx(modelsText.unclassified) },
-      { id: 'stage', size: 110, header: tx(modelsText.stage), sortable: false, cell: m => m.project ? <StageBadge stage={m.project.stage} /> : <span className="text-xs text-text-muted">{tx(modelsText.noProject)}</span> },
-      { id: 'validation', size: MODEL_COL_SIZE[lang].validation, header: tx(modelsText.validation), sortable: false, cell: m => <StateBadge value={m.validation} /> },
-      { id: 'gate', size: MODEL_COL_SIZE[lang].gate, header: 'Gate', sortable: false, cell: m => <GateBadge decision={m.gateDecision} /> },
-      { id: 'pending', size: 80, header: tx(modelsText.colPending), sortable: false, cell: m => m.pendingRequests },
-      // Reserved column slot: roundState (차수 상태), log-lifecycle design §15.
-      { id: 'updatedAt', size: 130, header: tx(modelsText.colUpdated), sortable: false, cell: m => <FeatureTimestamp at={m.updatedAt} notation="list" /> },
-    ], rowAction: m => (!m.project || isClosedProjectStage(m.project.stage)) && canProject && m.active !== false ? <Button variant="secondary" size="toolbar" onClick={() => props.setState?.({ register: m.id }, { focus: 'page' })}>{tx(modelsText.createProject)}</Button> : null })}</ReadView>
+    {results}
   </div> });
 }

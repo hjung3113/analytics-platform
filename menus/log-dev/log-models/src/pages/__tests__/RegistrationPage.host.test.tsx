@@ -4,11 +4,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { groupId, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type RoundWorkspace, type UploadFileResponse } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { defineAction, groupId, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type RoundWorkspace, type UploadFileResponse } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
+import { endpointNamed, GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
 import { manifests } from '../../index';
 import LifecyclePage from '../LifecyclePage';
 
@@ -44,10 +44,18 @@ function ScopeControls() {
     <button type="button" onClick={() => setGlobal({ scopeId: 'OTHER' })}>Change Scope</button>
   </>;
 }
+const refreshModels = defineAction({
+  id: 'fixture.refreshModels', menuId: 'log-models', permission: 'platform:view', requiresScope: false,
+  concurrency: 'none', inputKeys: {}, invalidates: [endpointNamed('models')],
+});
+function RefreshModels() {
+  const { run } = useMenuAction(refreshModels);
+  return <button onClick={() => void run({})}>Refresh Models fixture</button>;
+}
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, budgetInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen }: {
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, budgetInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen, proofFixture }: {
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
   beforeUpload?: Promise<void>;
@@ -55,6 +63,15 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   budgetInspection?: boolean;
   beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
   refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean; advanceBeforeOpen?: boolean;
+  proofFixture?: {
+    afterCreate?: Promise<void>;
+    holdRefresh?: () => Promise<void>;
+    hideProject?: boolean;
+    latestRoundId?: string;
+    rejectProject?: () => boolean;
+    project?: () => Promise<{ id: string; modelId: string; stage: string }>;
+    round?: () => Promise<{ id: string; projectId: string; status: string }>;
+  };
 } = {}) {
   const storage = memoryStorage();
   if (lang) storage.setItem('platform:lang', lang);
@@ -71,6 +88,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   let logInspectionBarrier: Promise<void> | undefined;
   let existing = existingProject;
   let workspaceStage = 'registered';
+  let roundOpened = false;
   const modelReads: boolean[] = [];
   let committedCreateKey: string | undefined;
   let expireLogs = false;
@@ -85,9 +103,16 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
     menuQuery: async req => {
       if (req.endpoint === 'logLifecycle.models') {
         if (modelReadBarrier) await modelReadBarrier;
+        if (proofFixture?.holdRefresh) await proofFixture.holdRefresh();
+        if (existing) await proofFixture?.afterCreate;
         modelReads.push(existing);
-        return ok({ rows: [{ ...model, project: existing ? { projectId, stage: workspaceStage, latestRound: null } : null }], total: 1 });
+        return ok({ rows: [{ ...model, project: existing && !proofFixture?.hideProject ? { projectId, stage: workspaceStage, latestRound: roundOpened ? { id: proofFixture?.latestRoundId ?? roundId, seq: 1, status: 'open' } : null } : null }], total: 1 });
       }
+      if (req.endpoint === 'logLifecycle.projectDetail' && proofFixture?.project) {
+        if (proofFixture.rejectProject?.()) return { ...ok(null), outcome: 'error', recovery: { retryable: true } };
+        return ok(await proofFixture.project());
+      }
+      if (req.endpoint === 'logLifecycle.roundDetail' && proofFixture?.round) return ok(await proofFixture.round());
       if (req.endpoint === 'logLifecycle.roundWorkspace') return ok({
         project: { id: projectId, modelId, model: { code: model.code, name: model.name, vendorName: model.vendorName },
           kind: 'new', stage: workspaceStage, softwareId: null, softwareLabel: null, owner: { id: ownerId, displayName: '한지우' },
@@ -127,6 +152,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       };
     },
     menuAction: async action => {
+      if (action.action === refreshModels.id) return saved(null);
       const step = steps.indexOf(action.action);
       const tried = actions.some(previous => previous.action === action.action);
       actions.push(action);
@@ -163,13 +189,16 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
         if ((action.input as Record<string, unknown>).expectedStage === 'kickoff') return invalid(['expectedStage'], 'project_stage_changed');
       }
       if (step === 2 && startLogRefusal) return invalid(['logUploads', 'attachmentIds', '0'], startLogRefusal);
-      if (step === 2) return saved({ roundId, seq: 1 });
+      if (step === 2) {
+        roundOpened = true;
+        return saved({ roundId, seq: 1 });
+      }
       return saved({ requestId: modelId, version: '1' });
     },
   });
   window.history.replaceState(null, '', workspace ? `/logDev/log-model-project/${projectId}?v=1` : `/logDev/log-models?v=1${key ? `&register=${key}` : ''}${scoped ? '&scopeId=MEM' : ''}`);
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={createFakeSavedViewStore()}>
-    {scoped && <ScopeControls />}<RoutedLifecycle />
+    {scoped && <ScopeControls />}{proofFixture?.holdRefresh && <RefreshModels />}<RoutedLifecycle />
   </PlatformProvider></I18nProvider>);
   return {
     actions, modelReads,
@@ -1257,4 +1286,127 @@ it('renders pending received-log rows in file-name order for unsorted picks', as
   const tenth = screen.getByText('log-10.gz');
   expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(second.compareDocumentPosition(tenth) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it.each([true, false])('registration resumes only after matching Project proof (matching Model: %s)', async matches => {
+  let releaseModel!: () => void;
+  const afterCreate = new Promise<void>(resolve => { releaseModel = resolve; });
+  let releaseProject!: () => void;
+  const projectHold = new Promise<void>(resolve => { releaseProject = resolve; });
+  const project = vi.fn(async () => {
+    await projectHold;
+    return { id: projectId, modelId: matches ? modelId : roundId, stage: 'kickoff' };
+  });
+  const { actions } = mount({ proofFixture: { afterCreate, hideProject: true, project } });
+  await review({ documents: true });
+  click('등록');
+  await waitFor(() => expect(actions.map(action => action.action)).toEqual([steps[0]]));
+  expect(screen.getByRole('button', { name: '등록' })).toBeDisabled();
+  await act(async () => releaseModel());
+  await waitFor(() => expect(project).toHaveBeenCalledTimes(1));
+  expect(actions.map(action => action.action)).toEqual([steps[0]]);
+  await act(async () => releaseProject());
+  if (!matches) {
+    await waitFor(() => expect(screen.getByRole('alert')).toBeVisible());
+    expect(button('등록')).toBeDisabled();
+    expect(actions.map(action => action.action)).toEqual([steps[0]]);
+    expect(project).toHaveBeenCalledTimes(1);
+    return;
+  }
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[1]]);
+  expect(project).toHaveBeenCalledTimes(2);
+});
+
+it.each(['match', 'wrong project', 'retired'] as const)('registration waits for reproof and retires old continuation (%s)', async disposition => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const round = vi.fn(async () => {
+    await held;
+    return { id: roundId, projectId: disposition === 'wrong project' ? modelId : projectId, status: 'open' };
+  });
+  const { actions, refresh } = mount({ proofFixture: { latestRoundId: modelId, round } });
+  await review({ logs: true });
+  click('등록하고 자동 검증 시작');
+  await waitFor(() => expect(round).toHaveBeenCalledTimes(1));
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[2]]);
+  expect(actions[1]?.input).toMatchObject({ logUploads: { attachmentIds: logIds } });
+  if (disposition === 'retired') refresh({ userId: 'another-actor' });
+  await act(async () => release());
+  if (disposition === 'match') {
+    await waitFor(() => expect(location.pathname).toContain(projectId));
+    expect(actions.map(action => action.action)).toEqual([steps[0], steps[2], steps[3]]);
+    expect(actions[2]?.input).toMatchObject({ roundId });
+  } else {
+    if (disposition === 'retired') {
+      await waitFor(() => expect(screen.queryByRole('button', { name: '등록하고 자동 검증 시작' })).toBeNull());
+    } else {
+      await waitFor(() => expect(screen.getByRole('alert')).toBeVisible());
+      expect(button('등록하고 자동 검증 시작')).toBeDisabled();
+    }
+    expect(actions.map(action => action.action)).toEqual([steps[0], steps[2]]);
+  }
+  expect(round).toHaveBeenCalledTimes(1);
+});
+
+it('registration keeps the wizard while model banner is concealed', async () => {
+  let release!: () => void;
+  const afterCreate = new Promise<void>(resolve => { release = resolve; });
+  const { actions } = mount({ proofFixture: { afterCreate } });
+  await review();
+  expect(screen.getByText(model.code, { exact: false })).toBeVisible();
+  const submit = button('등록');
+  fireEvent.click(submit);
+  await waitFor(() => expect(screen.getByText(model.code, { exact: false })).not.toBeVisible());
+  expect(button('등록')).toBe(submit);
+  expect(submit).toBeDisabled();
+  expect(actions.map(action => action.action)).toEqual([steps[0]]);
+  await act(async () => release());
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+});
+
+it('registration retries exact Project proof without sending create or changing the submitted attachments', async () => {
+  const rejectProject = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  const project = vi.fn(async () => ({ id: projectId, modelId, stage: 'kickoff' }));
+  const { actions } = mount({ proofFixture: { hideProject: true, rejectProject, project } });
+  await review({ documents: true });
+  click('등록');
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  expect(actions.map(action => action.action)).toEqual([steps[0]]);
+  expect(button('등록')).toBeDisabled();
+  fireEvent.click(retry);
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[1]]);
+  expect(actions[1]?.input).toMatchObject({ projectId, attachmentIds: [modelId] });
+  expect(rejectProject).toHaveBeenCalledTimes(3);
+  expect(project).toHaveBeenCalledTimes(2);
+});
+
+it.each([false, true])('registration waits to navigate after a receipt arrives under hold (retired: %s)', async retired => {
+  let releaseRequest!: () => void;
+  const request = new Promise<void>(resolve => { releaseRequest = resolve; });
+  let releaseModels!: () => void;
+  const heldModels = new Promise<void>(resolve => { releaseModels = resolve; });
+  let hold = false;
+  const { actions, refresh } = mount({
+    beforeWrite: step => step === 3 ? request : undefined,
+    proofFixture: { holdRefresh: async () => { if (hold) await heldModels; } },
+  });
+  await review({ logs: true });
+  click('등록하고 자동 검증 시작');
+  await waitFor(() => expect(actions.map(action => action.action)).toEqual([steps[0], steps[2], steps[3]]));
+  hold = true;
+  click('Refresh Models fixture');
+  await waitFor(() => expect(screen.getByText(model.code, { exact: false })).not.toBeVisible());
+  if (retired) refresh({ userId: 'another-actor' });
+  await act(async () => releaseRequest());
+  expect(location.pathname).toBe('/logDev/log-models');
+  await act(async () => releaseModels());
+  if (retired) {
+    expect(location.pathname).toBe('/logDev/log-models');
+    expect(screen.queryByRole('button', { name: '등록하고 자동 검증 시작' })).toBeNull();
+  } else {
+    await waitFor(() => expect(location.pathname).toContain(projectId));
+  }
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[2], steps[3]]);
 });

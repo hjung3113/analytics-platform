@@ -1,22 +1,24 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu, Inbox } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider, type MenuEntry } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import {
   NO_FEATURES, contextCapabilities, groupId, spaceId,
-  type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery,
+  type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type RoundWorkspace,
 } from '@ap/contracts';
 import {
-  FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE,
+  actionNamed, FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE,
   type Project, type RequestDetail, type RoundDetail, type VfBinding, type VfDetail, type VfReview, type VfRow,
 } from '../../endpoints';
 import { manifests } from '../../index';
 import LifecyclePage from '../LifecyclePage';
+import { lifecycleApi } from '../lifecycleApi';
+import { VfItemView } from '../vf-item/VfItemView';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -105,7 +107,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>) {
+function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, options?: {
+  extra: ReactNode;
+  workspaceRead: () => Promise<ApiResponse<never>>;
+}) {
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const actions: MenuAction[] = [];
   const listeners = new Set<() => void>();
@@ -117,6 +122,7 @@ function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unkno
     menuQuery: async q => {
       queries.push(q as MenuQuery<Record<string, unknown>>);
       if (q.endpoint === 'logLifecycle.vfReviewItems') return onVfRead(q as MenuQuery<Record<string, unknown>>);
+      if (q.endpoint === 'logLifecycle.roundWorkspace' && options) return options.workspaceRead();
       if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
       if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
       if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [request], total: 1 });
@@ -131,7 +137,7 @@ function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unkno
     },
   });
   window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /></DetailPanelSlotProvider>{options?.extra}</PlatformProvider></I18nProvider>));
   return {
     queries, actions,
     switchSession: () => act(() => { session = testSession(permissions, { user: { id: OTHER_USER } }); listeners.forEach(l => l()); }),
@@ -715,5 +721,74 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     await waitFor(() => expect(button('결정 바꾸기', drawerHost())).toBeTruthy());
     expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')?.getAttribute('data-vf-item')).toBe('VF-002');
     expect(drawerHost().textContent).toContain('저장한 사유');
+  });
+});
+
+it('A preserves legacy B requests and draft during the same invalidation', async () => {
+  let invalidate!: () => Promise<unknown>;
+  let holding = false;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const nested = 'VF-002';
+  const standalone = 'VF-005';
+  function Standalone() {
+    const { run } = useMenuAction(actionNamed('itemDecide'));
+    invalidate = () => run({ requestId: ID, itemId: 'VF-006', expectedVersion: 0, choice: 'confirm', reason: '합성 기록', ...binding });
+    return <section data-testid="standalone-owner"><DetailPanelSlotProvider>
+      <VfItemView selection={{ projectId: ID, roundId: ID, requestId: ID, attemptId: ID, itemId: standalone }}
+        onClose={() => {}} returnFocusRef={{ current: null }} /><DetailHost />
+    </DetailPanelSlotProvider></section>;
+  }
+  function LegacyProjectRead() {
+    // Use the Project Workspace's production reader on the same provider without sharing its route-owned tab state.
+    const read = lifecycleApi.useRead<RoundWorkspace>('roundWorkspace', { projectId: ID });
+    return <output data-testid="legacy-project-read">{read.data?.project.model?.code ?? read.status}</output>;
+  }
+  const search = '&' + new URLSearchParams({ request: ID, attempt: ID, vfItem: nested }).toString();
+  const host = mountRound(search, async q => {
+    if (holding) await held;
+    return ok(review({ selected: typeof q.params.itemId === 'string' ? detail(q.params.itemId) : null }));
+  }, () => ({ outcome: 'ok', data: {}, version: null, fieldErrors: [], replayed: false, correlationId: 'fixture' }), {
+    extra: <><Standalone /><LegacyProjectRead /></>,
+    workspaceRead: async () => {
+      if (holding) await held;
+      return ok({ project, materials: { rows: [] }, rounds: [] });
+    },
+  });
+  const own = () => container.querySelector('[data-testid="standalone-owner"]')!;
+  const projectRead = () => container.querySelector('[data-testid="legacy-project-read"]')?.textContent;
+  const legacy = () => [...container.querySelectorAll('aside')].find(node => !own().contains(node))!;
+  await waitFor(() => {
+    expect(button('결정 기록', legacy())).toBeTruthy();
+    expect(button('결정 기록', own())).toBeTruthy();
+    expect(projectRead()).toBe('SYN-300');
+  });
+  const legacyReason = '중첩 VF 검토 사유';
+  const standaloneReason = '별도 VF 검토 사유';
+  act(() => radio('확인', legacy()).click());
+  setInput(reasonInput(legacy()), legacyReason);
+  act(() => radio('확인', own()).click());
+  setInput(reasonInput(own()), standaloneReason);
+  const before = host.queries.length;
+
+  holding = true;
+  await act(async () => { await invalidate(); });
+  await waitFor(() => {
+    expect(host.queries.slice(before).some(q => q.params.itemId === standalone)).toBe(true);
+    expect(host.queries.slice(before).filter(q => q.endpoint === 'logLifecycle.roundWorkspace').map(q => q.params)).toEqual([{ projectId: ID }]);
+  });
+  expect(legacy().querySelector('[title="VF-002"]')).not.toBeNull();
+  expect(own().querySelector('[title="VF-005"]')).toBeNull();
+  expect(projectRead()).toBe('loading');
+  const reads = host.queries.slice(before).filter(q => q.endpoint === 'logLifecycle.vfReviewItems');
+  expect(reads.filter(q => q.params.itemId === standalone)).toHaveLength(1);
+  expect(reads.filter(q => q.params.itemId === nested)).toHaveLength(1);
+  expect(reads.filter(q => !q.params.itemId)).toHaveLength(1);
+
+  await act(async () => release());
+  await waitFor(() => {
+    expect(reasonInput(legacy()).value).toBe(legacyReason);
+    expect(reasonInput(own()).value).toBe(standaloneReason);
+    expect(projectRead()).toBe('SYN-300');
   });
 });

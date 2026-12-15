@@ -1,3 +1,4 @@
+import type { ProtectedRead } from './readAdmission';
 import type { ComponentType, ReactNode, RefObject } from 'react';
 import type { VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
 import type { VfBlock, VfReference, VfReview, VfTarget } from './VfReview.types';
@@ -136,6 +137,7 @@ export type DiagnosticItem = DiagnosticIdentity & { title: string | null; explan
 export type QueueStatus = { engineProfiles?: string[]; defaultEngineProfile?: string | null; unclaimedProfiles?: string[]; runWindow: { timezone: string; weekday: { fromHour: number; toHour: number }; weekendAllDay: boolean }; immediateLimit: number; serverAt: string; withinWindow: boolean };
 export type Params = Record<string, unknown>;
 export type ReadState<T> = {
+  protection?: ProtectedRead;
   completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean;
   /** An admitted project read is in flight. A closed read gate leaves this false. */
   refreshing?: boolean;
@@ -163,8 +165,13 @@ export type LifecycleApi = {
   /** Resolved names for fields whose fallback is the exact actor ID. */
   useActorNames?(ids: readonly string[]): ReadonlyMap<string, string>;
 };
+export type SharedLifecycleRead = 'vendors' | 'processes';
+export type ProtectedLifecycleApi = LifecycleApi & {
+  useRead<T>(name: string, params: Params, enabled?: boolean, readKey?: string, refreshIds?: readonly string[]): ReadState<T>;
+  useSharedRead<T>(name: SharedLifecycleRead, params: Params): ReadState<T>;
+};
 export type Column<T> = { id: string; header: string; size?: number; align?: 'right'; cell: (row: T) => ReactNode; sortable: false; exportValue?: (row: T) => string | number | boolean | null };
-export type TableParts<T extends { id: string }> = { title: string; hideTitle?: boolean; compact?: boolean; compactDescription?: ReactNode; embedded?: boolean; rows: T[]; columns: Column<T>[]; rowAction?: (row: T) => ReactNode; activeRowId?: string | undefined; pageControls?: ReactNode; emptyAction?: ReactNode; pagination?: ReactNode; summary?: ReactNode; preferenceKey: string; fill?: boolean; /** The read behind `rows` is in flight: the table shows its loading state instead of an empty result. */ loading?: boolean; /** Identity of the list read (filters, sort, page, subject): a change drops the previous read's rows. */ filterKey?: string };
+export type TableParts<T extends { id: string }> = { title: string; hideTitle?: boolean; compact?: boolean; compactDescription?: ReactNode; embedded?: boolean; rows: T[]; columns: Column<T>[]; rowAction?: (row: T) => ReactNode; activeRowId?: string | undefined; pageControls?: ReactNode; emptyAction?: ReactNode; pagination?: ReactNode; summary?: ReactNode; preferenceKey: string; fill?: boolean; withholdRows?: boolean; /** The read behind `rows` is in flight: the table shows its loading state instead of an empty result. */ loading?: boolean; /** Identity of the list read (filters, sort, page, subject): a change drops the previous read's rows. */ filterKey?: string };
 export type DrawerParts = { id?: string; title: ReactNode; subtitle?: ReactNode; body: ReactNode; dirty?: boolean; requestClose(): void; returnFocusRef?: RefObject<HTMLElement | null> };
 export type PageAction = { label: string; onSelect(): void; allowed?: boolean; reason?: string };
 export type PageParts = {
@@ -256,4 +263,13 @@ export type ProjectSoftwarePickerProps = {
   error: string | undefined;
 };
 export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string, rounds: readonly Pick<RoundWorkspace['rounds'][number], 'id' | 'seq'>[]): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
+export type ProtectedRegionParts = {
+  identity: string;
+  reading: boolean;
+  terminal: boolean;
+  announce?: boolean;
+  standIn?: ReactNode;
+  children: ReactNode;
+};
+export type ProtectedPresentation = Presentation & { region(parts: ProtectedRegionParts): ReactNode };
 export type ScreenProps = { RuleSetLink?(p: { ruleSetKey: string; children: ReactNode }): ReactNode; /** Approved resolver for VF apply report references (`VfReference.locator` is never a UI URL; draw no link when absent or returning null). */ resolveVfReport?(ref: VfReference): string | null; state?: Record<string, string>; /** One address write. A host calls `onWritten` once when that very write lands (also after the unsaved-edit guard's confirm), never for a write kept out («머무르기») or dropped (`@ap/kernel` `setPage` `onWritten`). */ setState?(patch: Record<string, string | undefined>, options?: { onWritten?(): void; focus?: 'page'; replace?: boolean }): void; api: LifecycleApi; ui: Presentation; canProject: boolean; canRound: boolean; canGate?: boolean; /** `lifecycle:issue-contribute`: register and comment (#1808). */ canContribute?: boolean; /** `lifecycle:issue-link`: link a rule result and its evidence to an issue. */ canLink?: boolean; actorId: string; /** Session generation for memory-only drafts (`adapter:revision:userId`, K6). */ sessionGeneration?: string; /** Workspace boundary for memory-only drafts (K6). */ workspaceId?: string; selection?: string; setSelection(id: string | undefined): void };

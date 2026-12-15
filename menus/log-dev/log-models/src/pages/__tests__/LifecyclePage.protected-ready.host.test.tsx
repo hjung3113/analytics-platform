@@ -4,13 +4,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { groupId, spaceId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, usePlatform } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../../index';
 import { GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../../endpoints';
 import LifecyclePage from '../LifecyclePage';
+import { protectedLifecycleApi } from '../lifecycleApi';
 // eslint-disable-next-line ap/no-menu-mock-import -- Test-only: reuses the menu fixture and handlers without altering product code.
 import { logLifecycleMock } from '../../mock/index';
 
@@ -158,4 +159,97 @@ describe('protected reads follow the screen read gate (#3565)', () => {
     release();
     await waitFor(() => expect(document.body.textContent).toContain(EXCERPT));
   });
+});
+
+it('models filters stay usable while results are withheld', async () => {
+  window.history.replaceState(null, '', '/logDev/log-models?v=1');
+  const session = testSession(['platform:view', PROJECT_MANAGE], { user: { id: 'admin' } });
+  const code = 'B4164M-PROTECTED';
+  const adapter = testAdapter({ session: () => session, menuQuery: async q => {
+    if (q.endpoint !== 'logLifecycle.models') return ok(null);
+    return ok({ rows: [{ id: PROJECT, code, name: code, vendorName: 'Synthetic maker', processes: [], updatedAt: '', validation: 'none', pendingRequests: 0, gateDecision: null, project: null }], total: 1 });
+  } });
+  const tree = () => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><LifecyclePage params={{}} /></PlatformProvider></I18nProvider>;
+  act(() => root.render(tree()));
+  await waitFor(() => expect(container.textContent).toContain(code));
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]');
+  expect(search).toBeTruthy();
+  search?.focus();
+
+  gate.closed = true;
+  await act(async () => { root.render(tree()); await settleQueries(); });
+  expect(container.textContent).not.toContain(code);
+  expect(document.activeElement).toBe(search);
+  expect(search?.disabled).toBe(false);
+
+  gate.closed = false;
+  await act(async () => { root.render(tree()); await settleQueries(); });
+  await waitFor(() => expect(container.textContent).toContain(code));
+  expect(document.activeElement).toBe(search);
+});
+
+it('protected lifecycle activation only exposes current answer', async () => {
+  window.history.replaceState(null, '', '/log/models?v=1&q=A');
+  const session = testSession(['platform:view', PROJECT_MANAGE], { user: { id: 'admin' } });
+  const calls: { q: unknown; resolve: (response: ApiResponse<never>) => void }[] = [];
+  const adapter = testAdapter({ session: () => session, menuQuery: async request => {
+    if (request.endpoint !== 'logLifecycle.models') return ok(null);
+    return new Promise(resolve => calls.push({ q: (request.params as { q?: string }).q, resolve }));
+  } });
+  function Page() {
+    const { setPage } = usePlatform();
+    return <><button onClick={() => setPage({ q: 'A' })}>Read A</button><button onClick={() => setPage({ q: 'B' })}>Read B</button>
+      <LifecyclePage params={{}} /></>;
+  }
+  const result = (code: string) => ok({ rows: [{ id: PROJECT, code, name: code, vendorName: 'Synthetic maker', processes: [],
+    updatedAt: '', validation: 'none', pendingRequests: 0, gateDecision: null, project: null }], total: 1 });
+  act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Page /></PlatformProvider></I18nProvider>));
+  await waitFor(() => expect(calls.map(call => call.q)).toEqual(['A']));
+  expect(container.textContent).not.toContain('CURRENT-ANSWER');
+  act(() => button('Read B').click());
+  await waitFor(() => expect(calls.map(call => call.q)).toEqual(['A', 'B']));
+  await act(async () => calls[1]!.resolve(result('B-ANSWER')));
+  await waitFor(() => expect(container.textContent).toContain('B-ANSWER'));
+  try {
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'));
+      button('Read A').click();
+      await settleQueries();
+    });
+    expect(calls.map(call => call.q)).toEqual(['A', 'B']);
+    expect(container.textContent).not.toContain('B-ANSWER');
+  } finally {
+    act(() => window.dispatchEvent(new Event('online')));
+  }
+  await waitFor(() => expect(calls.map(call => call.q)).toEqual(['A', 'B', 'A']));
+  await act(async () => calls[0]!.resolve(result('RETIRED-ANSWER')));
+  expect(container.textContent).not.toContain('RETIRED-ANSWER');
+  await act(async () => calls[2]!.resolve({ ...ok(null), outcome: 'error', recovery: { retryable: true } }));
+  await waitFor(() => expect(button('다시 시도')).toBeTruthy());
+  act(() => button('다시 시도').click());
+  await waitFor(() => expect(calls.map(call => call.q)).toEqual(['A', 'B', 'A', 'A']));
+  await act(async () => calls[3]!.resolve(result('CURRENT-ANSWER')));
+  await waitFor(() => expect(container.textContent).toContain('CURRENT-ANSWER'));
+});
+
+it.each([false, true])('protected A entry withholds Models data without read proof (registration: %s)', async registration => {
+  window.history.replaceState(null, '', `/logDev/log-models?v=1${registration ? `&register=${PROJECT}` : ''}`);
+  const code = 'B4164M-UNPROVEN';
+  const row = { id: PROJECT, code, name: code, vendorName: 'Synthetic maker', processes: [], updatedAt: '',
+    validation: 'none', pendingRequests: 0, gateDecision: null, project: null };
+  const session = testSession(['platform:view', PROJECT_MANAGE], { user: { id: 'admin' } });
+  const adapter = testAdapter({ session: () => session, menuQuery: async q =>
+    ok(q.endpoint === 'logLifecycle.models' ? { rows: [row], total: 1 } : null) });
+  const read = protectedLifecycleApi.useRead;
+  const stripProof = vi.spyOn(protectedLifecycleApi, 'useRead').mockImplementation((...args) =>
+    ({ ...read(...args), protection: undefined }) as unknown as ReturnType<typeof read>);
+  try {
+    act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><LifecyclePage params={{}} /></PlatformProvider></I18nProvider>));
+    await waitFor(() => expect(stripProof.mock.results.some(result =>
+      (result.value?.data as { rows?: typeof row[] } | null)?.rows?.[0]?.code === code)).toBe(true));
+    expect(container.textContent).not.toContain(code);
+    expect(container.querySelector('input[type="date"]')).toBeNull();
+  } finally {
+    stripProof.mockRestore();
+  }
 });
