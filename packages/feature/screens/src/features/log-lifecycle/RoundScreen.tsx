@@ -25,7 +25,7 @@ import type { VfOverview, VfReview, VfTarget } from './VfReview.types';
 import { useHostText } from '../../lib/host/host-text';
 import { WorkspaceValidation } from './WorkspaceValidation';
 import { useLifecycleNavigate } from './host';
-import { awaitsReadAnswer, evaluateSubject, hasReadAnswer, isReadPending, proveRead, requireRight } from './readAdmission';
+import { awaitsReadAnswer, evaluateSubject, hasReadAnswer, isReadBlocked, isReadPending, proveRead, requireRight } from './readAdmission';
 import { useSubject } from './protectedSubject';
 import { CurrentRoundContent, RoundHeldContent, RoundWriteHold, useRoundHold } from './roundHold';
 
@@ -307,24 +307,27 @@ export type HistoryForm = 'register' | 'close';
 type HistoryRound = Pick<RoundDetail, 'id' | 'seq' | 'version'>;
 
 export function useRoundHistorySubject(identity: string, projectId: string, roundId: string, round: ReadState<RoundDetail>, project: ReadState<RoundProject>, allowed: boolean) {
+  const projectProof = proveRead(project, value => value?.id === projectId ? value : null);
+  // The draft can retry its exact Round. Project recovery belongs to the workspace.
+  const projectRequirement = isReadBlocked(projectProof) ? { kind: projectProof.kind, gateClosed: projectProof.gateClosed } : projectProof;
   return useSubject(evaluateSubject(identity, proveRead(round, value =>
     value?.id === roundId && value.projectId === projectId && value.status === 'open' ? value : null),
-  proveRead(project, value => value?.id === projectId ? value : null), requireRight(allowed)));
+  projectRequirement, requireRight(allowed)));
 }
 
-export function RoundHistoryDraft({ form, round, owner, hidden, onClose, ...props }: ScreenProps & {
+export function RoundHistoryDraft({ form, round, owner, hidden, onClose, readNotice, ...props }: ScreenProps & {
   api: ProtectedLifecycleApi; form: HistoryForm; round: HistoryRound; owner: ReturnType<typeof useRoundHistorySubject>;
-  hidden: boolean; onClose(): void;
+  hidden: boolean; onClose(): void; readNotice?: ReactNode;
 }) {
   const { tx } = useHostText();
   const writes = useContext(RoundWriteHold);
   const suspended = !owner.subject.isHeld || writes.locked;
   if (form === 'register') return <RequestRegister {...props} fixedRound={round} hidden={hidden}
-    suspended={suspended} protectedApi={props.api} fixedRoundOwner={owner} onClose={onClose} />;
+    suspended={suspended} protectedApi={props.api} fixedRoundOwner={owner} readNotice={readNotice} onClose={onClose} />;
   if (hidden) return null;
   return <LifecycleForm {...props} name="roundClose" title={tx(roundText.roundClose)} initial={{ id: round.id }}
     version={round.version} suspended={suspended} canDispatch={() => writes.canDispatch() && owner.canSend()}
-    isCurrent={owner.isCurrent} onClose={onClose} />;
+    isCurrent={owner.isCurrent} readNotice={readNotice} onClose={onClose} />;
 }
 type RoundWorkbenchProps = ScreenProps & {
   round: RoundDetail; project: RoundProject; roundProof: ReadState<RoundDetail>; projectQuery: ReadState<RoundProject>; gateController: GateController;

@@ -91,16 +91,25 @@ function ProjectWorkspace(props: WorkspaceProps) {
   // Closing a Round refreshes the Project first. Keep History held until its exact readers settle too.
   const hold = useRoundHold(api, admitted && exactWorkspace.keepsHeldOutput, !!data, roundHistoryOpen);
   // The draft is a sibling of held Main, so its panel stays present while its exact reads recheck.
-  const [historyDraft, setHistoryDraft] = useState<WorkspaceHistoryDraft | null>(null);
+  const [{ draft: historyDraft, generation: draftGeneration }, setHistoryDraft] = useState<{
+    draft: WorkspaceHistoryDraft | null; generation: number;
+  }>({ draft: null, generation: 0 });
+  const closeHistoryDraft = () => setHistoryDraft(current =>
+    current.generation === draftGeneration ? { ...current, draft: null } : current);
   const draftRound = historyDraft?.round.id ?? '';
   const draftStage = address?.stage;
   const draftWorkbench = draftStage === 'validate' || draftStage === 'review' || (!draftStage && address?.view === 'history');
   const draftAddressMatches = !!draftRound && address?.round === draftRound
     && draftWorkbench && address.view !== 'gate';
-  const draftRead = hold.trackedApi.useRead<RoundDetail>('roundDetail', { roundId: draftRound }, draftAddressMatches);
-  const historyOwner = useRoundHistorySubject(JSON.stringify([identity, draftRound]), projectId, draftRound, draftRead, projectQuery,
+  const draftReadKey = `history-draft:${draftGeneration}`;
+  const draftRead = hold.trackedApi.useRead<RoundDetail>('roundDetail', { roundId: draftRound }, draftAddressMatches, draftReadKey);
+  const historyOwner = useRoundHistorySubject(JSON.stringify([identity, draftRound, draftReadKey]), projectId, draftRound, draftRead, projectQuery,
     props.canRound && draftAddressMatches && (!data || data.rounds.some(round => round.id === draftRound && round.status === 'open')));
-  if (historyDraft && historyOwner.subject.isLost) setHistoryDraft(null);
+  if (historyDraft && historyOwner.subject.isLost) closeHistoryDraft();
+  const retryDraftRead = historyOwner.retry;
+  const draftReadNotice = draftAddressMatches && (isReadPending(draftRead) || draftRead.protection?.outcome === 'blocked')
+    ? <ReadView query={{ ...draftRead, retry: retryDraftRead, notice: draftRead.renderNotice?.(retryDraftRead) }}>{() => null}</ReadView>
+    : null;
   const sourcePane = sourceOpen ? 'flex min-h-0 min-w-0 flex-1 flex-col' : '';
   const stillRegistered = data?.project.stage === 'registered' && data.project.version === completedKickoff?.fromVersion;
   if (completedKickoff && !completedKickoff.expired && data && !stillRegistered && data.project.stage !== 'kickoff') {
@@ -149,7 +158,7 @@ function ProjectWorkspace(props: WorkspaceProps) {
         <TabsContent value="rounds" forceMount hidden={history} className={sourcePane}>
           <WorkspaceBody {...props} data={data} workspaceOwner={workspaceOwner} projectSubject={exactProject} projectQuery={projectQuery}
             roundApi={hold.trackedApi} sourcePane={sourcePane} visible={!history} kickoffAction={kickoffAction} onKickoffStart={trackKickoffFocus}
-            historyDraft={historyDraft} onHistoryDraft={setHistoryDraft}
+            historyDraft={historyDraft} onHistoryDraft={draft => setHistoryDraft(current => ({ draft, generation: current.generation + 1 }))}
             onKickoffComplete={fromVersion => setCompletedKickoff({ fromVersion, expired: false })} onRefresh={query.retry} {...(files ? { files } : {})} />
         </TabsContent>
         <TabsContent value="history" forceMount hidden={!history}>
@@ -182,9 +191,9 @@ function ProjectWorkspace(props: WorkspaceProps) {
           children: <CurrentRoundContent />,
         })}
       </RoundHeldContent.Provider>
-      {historyDraft && !historyOwner.subject.isLost && <RoundHistoryDraft {...props} api={hold.trackedApi}
+      {historyDraft && !historyOwner.subject.isLost && <RoundHistoryDraft key={draftReadKey} {...props} api={hold.trackedApi}
         form={historyDraft.form} round={historyOwner.subject.value ?? historyDraft.round} owner={historyOwner}
-        hidden={history} onClose={() => setHistoryDraft(null)} />}
+        readNotice={draftReadNotice} hidden={history} onClose={closeHistoryDraft} />}
     </RoundWriteHold.Provider>,
   });
 }

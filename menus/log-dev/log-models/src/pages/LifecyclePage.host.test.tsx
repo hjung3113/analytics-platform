@@ -3576,6 +3576,186 @@ it('holds Project History through the Close Round workspace and exact Request re
   expect(within(container).queryByRole('button', { name: '차수 종료' })).toBeNull();
 });
 
+describe('C7 embedded History proof recovery', () => {
+  const detailEndpoint = 'logLifecycle.roundDetail';
+  const failure: ApiResponse<never> = { ...ok(null), outcome: 'error', recovery: { retryable: true } };
+  const close = '차수 종료';
+  const register = '요청 등록';
+  const retryLabel = '다시 시도';
+  const body = within(document.body);
+  const drawer = (name: string) => body.getByRole('dialog', { name });
+  const workbench = () => within(element('[data-testid="result-first-workbench"]'));
+  const closeDetails = (dialog: HTMLElement) => within(dialog).getByRole('button', { name: '상세 닫기' });
+
+  function historyHost(readRound: (index: number) => ReturnType<NonNullable<typeof extraRead>>) {
+    let roundReads = 0;
+    return mount(`&round=${ID}&stage=validate&view=history`, 1, 'project', q => {
+      if (q.endpoint === detailEndpoint) {
+        expect(q.params.roundId).toBe(ID);
+        return readRound(++roundReads);
+      }
+      if (q.endpoint === 'logLifecycle.queueStatus') return ok({
+        runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true },
+        serverAt: AT, immediateLimit: 2, withinWindow: true,
+      });
+      return twoRoundRead(q);
+    }, { probes: true });
+  }
+
+  function expectLocked(t: ReturnType<typeof historyHost>, submit: HTMLElement) {
+    click(submit);
+    act(() => fireEvent.submit(submit.closest('form')!));
+    expect(t.sent).toHaveLength(0);
+    expect(submit).toBeDisabled();
+  }
+
+  async function openDraft(name: string) {
+    const opener = () => workbench().getByRole('button', { name });
+    await waitFor(() => expect(opener()).toBeEnabled());
+    act(() => opener().focus());
+    click(opener());
+    return drawer(name);
+  }
+
+  function retryButton(dialog: HTMLElement) {
+    expect(within(dialog).getByText('데이터를 불러오지 못했습니다')).toBeVisible();
+    return within(dialog).getByRole('button', { name: retryLabel });
+  }
+
+  function expectPrivateRetry(t: ReturnType<typeof historyHost>, since: number) {
+    expect(t.queries.slice(since).map(q => ({ endpoint: q.endpoint, roundId: q.params.roundId })))
+      .toEqual([{ endpoint: detailEndpoint, roundId: ID }]);
+  }
+
+  it('retries only the failed Close proof and sends the fresh Round version', async () => {
+    const recovery = deferred<ApiResponse<never>>();
+    const t = historyHost(index => {
+      if (index === 2) return failure;
+      if (index === 3) return recovery.promise;
+      return ok(round);
+    });
+    const dialog = await openDraft(close);
+    const submit = within(dialog).getByRole('button', { name: close });
+    const dismiss = closeDetails(dialog);
+    act(() => dismiss.focus());
+
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === detailEndpoint)).toHaveLength(2));
+    expect(workbench().getByRole('button', { name: close, hidden: true })).toBeEnabled();
+    expectLocked(t, submit);
+    expect(dismiss).toHaveFocus();
+    const retry = retryButton(dialog);
+    expect(retry).toHaveAttribute('type', 'button');
+    const since = t.queries.length;
+    click(retry);
+    await waitFor(() => expectPrivateRetry(t, since));
+    expectLocked(t, submit);
+    expect(dismiss).toHaveFocus();
+
+    await act(async () => recovery.resolve(ok({ ...round, version: '2' })));
+    expect(drawer(close)).toBe(dialog);
+    expect(within(dialog).queryByRole('button', { name: retryLabel })).toBeNull();
+    expect(dismiss).toHaveFocus();
+    await waitFor(() => expect(submit).toBeEnabled());
+    click(submit);
+    await waitFor(() => expect(t.sent).toHaveLength(1));
+    expect(t.sent[0]?.request).toMatchObject({
+      action: 'logLifecycle.roundClose', input: { id: ID }, expectedVersion: '2',
+    });
+  });
+
+  it('retains Register inputs when only its rechecked proof fails and recovers that Round', async () => {
+    const recovery = deferred<ApiResponse<never>>();
+    const t = historyHost(index => {
+      if (index === 4) return failure;
+      if (index === 5) return recovery.promise;
+      return ok(round);
+    });
+    const dialog = await openDraft(register);
+    const form = within(dialog);
+    const submit = form.getByRole('button', { name: register });
+    const priority = form.getByRole('combobox', { name: '우선순위' });
+    const immediate = form.getByRole('checkbox', { name: '즉시 실행' });
+    const dismiss = closeDetails(dialog);
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(priority);
+    click(await body.findByRole('option', { name: '2 · 높음' }));
+    click(immediate);
+    act(() => dismiss.focus());
+
+    await t.refresh('roundDetail');
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === detailEndpoint)).toHaveLength(4));
+    expect(workbench().getByRole('button', { name: register, hidden: true })).toBeEnabled();
+    expect(drawer(register)).toBe(dialog);
+    expect(priority).toHaveTextContent('2 · 높음');
+    expect(immediate).toBeChecked();
+    expectLocked(t, submit);
+    expect(dismiss).toHaveFocus();
+    const since = t.queries.length;
+    click(retryButton(dialog));
+    await waitFor(() => expectPrivateRetry(t, since));
+    expectLocked(t, submit);
+
+    await act(async () => recovery.resolve(ok({ ...round, version: '2' })));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(drawer(register)).toBe(dialog);
+    expect(priority).toHaveTextContent('2 · 높음');
+    expect(immediate).toBeChecked();
+    expect(dismiss).toHaveFocus();
+    click(submit);
+    await waitFor(() => expect(t.sent).toHaveLength(1));
+    expect(t.sent[0]?.request).toMatchObject({
+      action: 'logLifecycle.requestCreate', input: { roundId: ID, priority: 2, immediate: true },
+    });
+  });
+
+  it.each(['loss before Retry', 'private refusal during Retry', 'late answer after reopen'] as const)(
+    'retires stale Close proof on %s',
+    async boundary => {
+      const recovery = deferred<ApiResponse<never>>();
+      const reopenedProof = deferred<ApiResponse<never>>();
+      const t = historyHost(index => {
+        if (index === 2) return failure;
+        if (index === 3 && boundary !== 'loss before Retry') return recovery.promise;
+        if (index === 4 && boundary === 'late answer after reopen') return reopenedProof.promise;
+        return ok(round);
+      });
+      const dialog = await openDraft(close);
+      await waitFor(() => expect(retryButton(dialog)).toBeEnabled());
+      const retry = retryButton(dialog);
+      const submit = within(dialog).getByRole('button', { name: close });
+      if (boundary === 'loss before Retry') {
+        t.switchSession();
+        await waitFor(() => expect(body.queryByRole('dialog', { name: close })).toBeNull());
+        const since = t.queries.length;
+        click(retry);
+        act(() => fireEvent.submit(submit.closest('form')!));
+        await act(async () => settleQueries());
+        expect(t.queries).toHaveLength(since);
+      } else {
+        const since = t.queries.length;
+        click(retry);
+        await waitFor(() => expectPrivateRetry(t, since));
+        if (boundary === 'private refusal during Retry') {
+          await act(async () => recovery.resolve({ ...ok(null), outcome: 'forbidden' }));
+          await waitFor(() => expect(body.queryByRole('dialog', { name: close })).toBeNull());
+        } else {
+          click(closeDetails(dialog));
+          await waitFor(() => expect(body.queryByRole('dialog', { name: close })).toBeNull());
+          const reopened = await openDraft(close);
+          expect(reopened).not.toBe(dialog);
+          const nextSubmit = within(reopened).getByRole('button', { name: close });
+          await act(async () => recovery.resolve(ok({ ...round, version: '2' })));
+          click(retry);
+          expectLocked(t, nextSubmit);
+          await act(async () => reopenedProof.resolve(ok({ ...round, version: '3' })));
+          await waitFor(() => expect(nextSubmit).toBeEnabled());
+        }
+      }
+      expect(t.sent).toHaveLength(0);
+    },
+  );
+});
+
 it.each([
   ['source', '자동 검증', '원본'], ['diagnostics', '자동 검증', '결과·결함'], ['results', '자동 검증', '결과·결함'],
   ['vf-review', '검수', '로그 검증 항목'], ['verify', '검수', '결과·결함'],
