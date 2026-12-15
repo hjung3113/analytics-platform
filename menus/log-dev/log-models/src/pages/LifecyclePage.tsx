@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
-import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailRegions, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
+import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailRegions, useDetailReading, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useActorLabels, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { formatNumber, isRecord, personFallbackLabel, type AuditEvent, type Text } from '@ap/contracts';
 import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ProtectedModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProtectedPresentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
@@ -11,7 +11,7 @@ import { timeInputIn } from './timeInput';
 import { Button } from '@ap/ui';
 import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
-import { VfItemDetail } from './vf-item/VfItemDetail';
+import { ProtectedVfItemDetail } from './vf-item/VfItemDetail';
 import { VfIssueDraftScope } from './vf-item/VfIssueLink';
 import { RegistrationPage } from './RegistrationPage';
 import { MissingModelRegistration } from './MissingModelRegistration';
@@ -20,9 +20,9 @@ import { registrationText } from './registration.messages';
 import { exportWorkspaceResults, WorkspaceSendForm } from './WorkspaceSend';
 import { workspaceEntryExcerpt, WorkspaceLogTable, WorkspaceLogUpload } from './WorkspaceLogs';
 import { WorkspaceMaterials, WorkspaceMaterialUpload } from './WorkspaceMaterials';
-import { adapterEpoch, lifecycleApi as api, lifecycleIds, protectedLifecycleApi } from './lifecycleApi';
+import { adapterEpoch, lifecycleIds, protectedLifecycleApi } from './lifecycleApi';
 
-import { LegacyLifecycleDrawer } from './LifecycleDetailDrawer';
+import { LifecycleDetailDrawer } from './LifecycleDetailDrawer';
 
 function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, compact, compactDescription, hideTitle = !compact, embedded = false, pageControls, emptyAction, filterKey, loading, withholdRows }: TableParts<T>) {
   const { lang } = useI18n();
@@ -256,7 +256,14 @@ function LifecycleFrame({ parts }: { parts: Parameters<Presentation['page']>[0] 
 function LifecycleDrawer({ parts }: { parts: Parameters<Presentation['drawer']>[0] }) {
   const { tx } = useI18n();
   useUnsavedGuard(parts.dirty ?? false);
-  return <LegacyLifecycleDrawer id={parts.id} title={parts.title} copyPage={null} subtitle={parts.subtitle} onClose={parts.requestClose} returnFocusRef={parts.returnFocusRef} tabs={[{ id: 'detail', label: tx(lifecycleMessages.detailTab), content: parts.body }]} />;
+  const { id, title, subtitle, requestClose, returnFocusRef, body } = parts;
+  const shell = { ...(id ? { id } : {}), title, subtitle, onClose: requestClose, returnFocusRef, copyPage: null };
+  const tab = { id: 'detail', label: tx(lifecycleMessages.detailTab) };
+  return parts.draft
+    ? <LifecycleDetailDrawer {...shell} draft tabs={[{ ...tab, content: body }]} />
+    : <LifecycleDetailDrawer {...shell} subject={parts.subject} fallbackTitle={parts.fallbackTitle}
+      tabs={[{ ...tab, content: <DetailRegions identity={parts.subject.key} reading={parts.subject.keepsHeldOutput}
+        terminal={!parts.subject.isHeld && !parts.subject.keepsHeldOutput}>{body}</DetailRegions> }]} />;
 }
 const IssueCommentHost = createContext<ReturnType<typeof useIssueComments> | null>(null);
 
@@ -265,24 +272,25 @@ function LifecycleIssueDetail({ parts }: { parts: Parameters<NonNullable<Present
   const comments = useContext(IssueCommentHost);
   const epoch = useEndpointRefreshEpoch(['logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity']);
   // One state-change owner per detail, given to its control only for a holder of lifecycle:issue-triage.
-  const changeState = api.useAction('validationIssueChangeState');
+  const changeState = protectedLifecycleApi.useAction('validationIssueChangeState');
   if (!comments) throw new Error('Missing issue comment host');
-  return <IssueDetail {...parts} api={api} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
+  return <IssueDetail {...parts} api={protectedLifecycleApi} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
     citations={comments.citationDraft(parts.issueId)}
     triage={can(ISSUE_TRIAGE) ? changeState : undefined} />;
 }
 
 function LifecycleVfItemDetail({ parts }: { parts: Parameters<NonNullable<Presentation['vfItemDetail']>>[0] }) {
   const { can } = usePlatform();
-  return <VfItemDetail {...parts} api={api} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }} />;
+  return <ProtectedVfItemDetail {...parts} nested api={protectedLifecycleApi} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }} />;
 }
 
 function IssueCommentScope({ children }: { children: React.ReactNode }) {
-  const comments = useIssueComments(api);
+  const comments = useIssueComments(protectedLifecycleApi);
   return <IssueCommentHost.Provider value={comments}>{children}</IssueCommentHost.Provider>;
 }
 
 const ui: Presentation = {
+  useReading: useDetailReading,
   issueDetail: parts => {
     const issueId = parts.issueId.toLowerCase();
     return <LifecycleIssueDetail key={issueId} parts={{ ...parts, issueId }} />;
@@ -327,7 +335,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const replaced = firstSession.current !== `${user.id}:${revision}`;
   const scopeValidation = useScopeValidationId();
   const sessionGeneration = `${adapterEpoch(adapter)}:${revision}:${user.id}`;
-  const props = useMemo<ScreenProps>(() => ({ api, ui, state: Object.fromEntries(page), setState: (patch, options) => setPage(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v ?? null])), options), actorId: user.id, sessionGeneration, workspaceId: 'default', canProject: can(PROJECT_MANAGE), canRound: can(ROUND_MANAGE), canGate: can(GATE_DECIDE), canContribute: can(ISSUE_CONTRIBUTE), canLink: can(ISSUE_LINK), selection: pageParam('request') ?? undefined, setSelection: id => setPage({ request: id ?? null }),
+  const props = useMemo<ScreenProps>(() => ({ api: protectedLifecycleApi, ui, state: Object.fromEntries(page), setState: (patch, options) => setPage(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v ?? null])), options), actorId: user.id, sessionGeneration, workspaceId: 'default', canProject: can(PROJECT_MANAGE), canRound: can(ROUND_MANAGE), canGate: can(GATE_DECIDE), canContribute: can(ISSUE_CONTRIBUTE), canLink: can(ISSUE_LINK), selection: pageParam('request') ?? undefined, setSelection: id => setPage({ request: id ?? null }),
     // The RuleSet history of the validation rules menu (#1496); a registry without that menu shows the name without a link.
     RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, can, pageParam, setPage, linkTo]);
   const projectId = params.projectId?.toLowerCase();
@@ -377,9 +385,9 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const ownerCandidates = ownerName ? [{ userId: user.id, displayName: ownerName, affiliation: '' }] : [];
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
   return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope><VfIssueDraftScope>
-    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(recoveringLogsAddress ? { recoverLogsAddress: clearLogsReset } : {})} {...(roundId ? { roundId } : { files: {
+    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(recoveringLogsAddress ? { recoverLogsAddress: clearLogsReset } : {})} api={protectedLifecycleApi} protectedRegion={protectedUi} {...(roundId ? { roundId } : { files: {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
-      materialUpload: (id, admission) => <WorkspaceMaterialUpload key={id} projectId={id} {...(admission ? { admission } : {})} />,
+      materialUpload: (id, subject) => <WorkspaceMaterialUpload key={id} projectId={id} subject={subject} />,
       logUpload: (id, project, recovery) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} {...recovery} />,
       formatCount: count => formatNumber(count, lang),
       resultSend: {
@@ -388,7 +396,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       },
       previewEvidence: (id, file, line, opener, onClose) => workspaceEntryExcerpt({ ui, roundId: id, file, line, opener, onClose }),
       logs: (round, { suspended }) => <WorkspaceLogTable key={round.id} ui={ui} round={round} suspended={suspended} />,
-    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} emptyModelSearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.requests)} /> : register === 'new' ? <RegistrationEntry /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={protectedUi} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
+    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} selection={selection?.toLowerCase()} api={protectedLifecycleApi} detailDrawer={ui.drawer} emptyModelSearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.requests)} /> : register === 'new' ? <RegistrationEntry /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={protectedUi} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
       Picker: PersonPicker,
       search: searchPeople,
       initialOptions: ownerCandidates,

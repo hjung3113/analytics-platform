@@ -21,7 +21,10 @@ export async function exportWorkspaceResults(seq: number, headers: string[], row
   finally { setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_RELEASE_MS); }
 }
 
-export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledReason, reasonId, active = true, suspended }: { roundId: string; sentLabel: string; submitLabel: string; active?: boolean; suspended?: boolean; disabledReason?: string; reasonId?: string }) {
+export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledReason, reasonId, active = true, suspended, owner }: {
+  roundId: string; sentLabel: string; submitLabel: string; active?: boolean; suspended?: boolean;
+  disabledReason?: string; reasonId?: string; owner?: { canSend(): boolean; isCurrent(): boolean };
+}) {
   const { t, tx } = useI18n();
   const action = useMenuAction(actionNamed('roundResultSend'));
   const outcome = useActionOutcome();
@@ -85,9 +88,11 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
   const blocked = disabled || !!failure?.retry;
 
   async function receive(run: () => Promise<ActionResult<Record<string, unknown>>>) {
+    if (disabled || owner?.canSend() === false) return;
     claimFocus();
     try {
       const result = await run();
+      if (owner?.isCurrent() === false) return;
       outcome.report(result.outcome === 'ok' ? { ok: true, value: result.data } : { ok: false, reason: 'unavailable' }, {
         success: sentLabel,
         onError: () => {
@@ -109,6 +114,7 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
         validation.clearErrors();
       } else releaseFocusClaim();
     } catch (cause) {
+      if (owner?.isCurrent() === false) return;
       releaseFocusClaim();
       if (!(cause instanceof Error && cause.name === 'AbortError')) setTransportError(true);
     }

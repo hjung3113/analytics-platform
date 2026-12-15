@@ -1,5 +1,6 @@
-import { createElement, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { createElement, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Action, LifecycleApi, WriteResult } from './contracts';
+import { RoundWriteHold } from './roundHold';
 import { writeFailure } from './presentation';
 import { vfConflictCode } from './VfReviewConflict';
 import type { VfBinding, VfChoice, VfDraft, VfFollowup, VfTarget } from './VfReview.types';
@@ -127,6 +128,7 @@ export type VfWriteControllerOptions = {
  * without the next-item scan.
  */
 export function useVfWriteController({ api, target, sessionGeneration, workspaceId, epoch, onWithdraw, afterSave = 'scan' }: VfWriteControllerOptions) {
+  const roundWrites = useContext(RoundWriteHold);
   const key = JSON.stringify([sessionGeneration, workspaceId, target.roundId, target.requestId, target.attemptId, epoch]);
   const [slot, setSlot] = useState<{ key: string; actions: VfActions } | null>(null);
   const reportActions = useCallback((reported: VfActions) => setSlot({ key, actions: reported }), [key]);
@@ -186,6 +188,7 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   }
 
   async function send(forKey: string, itemId: string, submitted: VfSubmitted, start: () => Promise<WriteResult>, recheckOf?: VfItemWrite) {
+    if (!roundWrites.canDispatch()) return;
     try {
       settle(forKey, itemId, submitted, await start(), recheckOf);
     } catch (cause) {
@@ -222,6 +225,7 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   }
 
   async function sendFollowup(forKey: string, operation: VfFollowupOperation, start: () => Promise<WriteResult>, recheckOf?: VfFollowupWrite) {
+    if (!roundWrites.canDispatch()) return;
     try {
       settleFollowup(forKey, operation, await start(), recheckOf);
     } catch (cause) {

@@ -51,14 +51,18 @@ export function ReadView<T>({ query, empty, emptyAction, children }: { query: Re
   if (!query.data) return <ReadEmpty text={empty ?? tx(sharedText.notFound)} action={emptyAction} />;
   return children(query.data);
 }
-export function HeldRegion<T>({ ui, subject, outcome, children }: {
+export function HeldRegion<T>({ ui, subject, outcome, children, ...region }: {
   ui: Pick<ProtectedPresentation, 'region'>;
   subject: SubjectHandle<T>;
   outcome: ReactNode;
+  announce?: boolean;
+  standIn?: ReactNode;
+  className?: string;
   children(value: T): ReactNode;
 }) {
   assertSubject(subject);
   return ui.region({
+    ...region,
     identity: subject.key,
     reading: subject.keepsHeldOutput,
     terminal: !subject.isHeld && !subject.keepsHeldOutput,

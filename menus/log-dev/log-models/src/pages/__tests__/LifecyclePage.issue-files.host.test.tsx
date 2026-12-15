@@ -6,10 +6,10 @@ import { StrictMode } from 'react';
 import { groupId, spaceId, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type ActionResponse, type ApiResponse, type RowReference } from '@ap/contracts';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { manifests } from '../../index';
-import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, usePlatform } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { Cpu } from 'lucide-react';
-import { ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST, type IssueActivityEntry, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
+import { ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST, actionNamed, endpointNamed, type IssueActivityEntry, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
 import LifecyclePage from '../LifecyclePage';
 
 const registry = createRegistry({
@@ -77,7 +77,7 @@ function mount(role: 'admin' | 'engineer' | 'viewer' | 'delete-and-triage', id =
     action: 'attached', reason: null, actorId: ACTOR, at: AT,
   }));
   const rights = {
-    admin: [ISSUE_CONTRIBUTE, 'console:access'],
+    admin: [ISSUE_CONTRIBUTE, ROUND_MANAGE, 'console:access'],
     engineer: [ISSUE_CONTRIBUTE],
     viewer: [],
     'delete-and-triage': ['console:access', ISSUE_TRIAGE],
@@ -159,10 +159,22 @@ function mount(role: 'admin' | 'engineer' | 'viewer' | 'delete-and-triage', id =
   const uploads = vi.spyOn(adapter, 'uploadFile');
   const path = initialScope ? `/log/models/${PROJECT_ID}/rounds/${ROUND_ID}` : `/logDev/log-model-round/${PROJECT_ID}/${ROUND_ID}`;
   window.history.replaceState(null, '', `${path}?v=1&issue=${id}${initialScope ? `&scopeId=${initialScope}` : ''}`);
+  const refreshRoundOnly = {
+    ...actionNamed('roundClose'),
+    id: 'test.refreshRoundOnly',
+    invalidates: [endpointNamed('roundDetail')],
+  };
+  let refreshRound = async () => {};
+  function RefreshRound() {
+    const action = useMenuAction(refreshRoundOnly);
+    refreshRound = async () => { await action.run({ id: ROUND_ID }, { expectedVersion: '1' }); };
+    return null;
+  }
   render(<StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider>
-    <LifecyclePage params={{ projectId: PROJECT_ID, roundId: ROUND_ID }} /><Slot />{initialScope && <ScopeProbe />}
+    <LifecyclePage params={{ projectId: PROJECT_ID, roundId: ROUND_ID }} />
+    <RefreshRound /><Slot />{initialScope && <ScopeProbe />}
   </DetailPanelSlotProvider></PlatformProvider></I18nProvider></StrictMode>);
-  return { actions, queries, uploads, execute, query, changeSession: () => {
+  return { actions, queries, uploads, execute, query, refreshRound: () => refreshRound(), changeSession: () => {
     act(() => {
       session = testSession(permissions, { user: { id: '0000000a-0000-4000-8000-000000000094' } });
       listeners.forEach(listener => listener());
@@ -464,6 +476,52 @@ describe('Validation issue attachment files in Strict Mode', () => {
       .map(([request]) => (request.input as { attachmentIds: string[] }).attachmentIds)).toEqual([[secondId], [FILE_ID]]), wait);
   });
 
+  it('blocks a fresh file deletion while a queued attachment links during the Round reread', async () => {
+    const { actions, uploads, execute, queries, query, refreshRound } = mount('admin');
+    const firstLink = deferred<void>();
+    const secondUpload = deferred<void>();
+    const roundProof = deferred<void>();
+    const secondId = '0000000a-0000-4000-8000-000000000094';
+    const linkedIds = () => actions.mock.calls
+      .filter(([request]) => request.action === 'logLifecycle.validationIssueAttachFiles')
+      .flatMap(([request]) => (request.input as { attachmentIds: string[] }).attachmentIds);
+    const deleteCalls = () => actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueDeleteFile');
+    uploads.mockImplementationOnce(async () => { await secondUpload.promise; return answer({ ...uploaded, id: secondId }); });
+    uploads.mockResolvedValueOnce(answer(uploaded));
+    actions.mockImplementationOnce(async request => { await firstLink.promise; return execute(request); });
+    const region = await attachmentRegion();
+    try {
+      upload(region);
+      upload(region);
+      await waitFor(() => expect(linkedIds()).toEqual([FILE_ID]), wait);
+      await act(async () => secondUpload.resolve());
+      await waitFor(() => expect(within(region).queryAllByRole('progressbar')).toHaveLength(0), wait);
+      fireEvent.click(await within(region).findByRole('button', { name: `${SEED_NAME} 삭제` }, wait));
+      const dialog = await screen.findByRole('dialog', { name: '파일 삭제' }, wait);
+      const reason = within(dialog).getByRole('textbox', { name: /사유/ });
+      const submit = within(dialog).getByRole('button', { name: '삭제' });
+      fireEvent.change(reason, { target: { value: 'Synthetic deletion reason' } });
+      queries.mockImplementation(async (request, signal) => {
+        if (request.endpoint === 'logLifecycle.roundDetail') await roundProof.promise;
+        return query(request, signal);
+      });
+      await act(refreshRound);
+      await waitFor(() => expect(document.querySelector('[data-detail-held-body][inert]')).toBeTruthy(), wait);
+      expect(within(dialog).getByText('차수 정보를 읽는 동안에는 첨부를 추가하거나 삭제할 수 없습니다.')).toBeVisible();
+      expect(submit).toBeDisabled();
+      fireEvent.click(submit);
+      fireEvent.submit(reason.closest('form')!);
+      expect(deleteCalls()).toHaveLength(0);
+      await act(async () => firstLink.resolve());
+      await waitFor(() => expect(linkedIds()).toEqual([FILE_ID, secondId]), wait);
+      expect(document.querySelector('[data-detail-held-body][inert]')).toBeTruthy();
+    } finally {
+      firstLink.resolve();
+      secondUpload.resolve();
+      roundProof.resolve();
+    }
+  });
+
   it('keeps the comment and citation when the server refuses the reference', async () => {
     const { actions } = mount('admin');
     upload(await attachmentRegion());
@@ -702,5 +760,105 @@ it('R3 retains the same-file delete reason without Issue contribution permission
     stateResponse.resolve(changeState);
     detailRead.resolve();
     fileRead.resolve();
+  }
+});
+
+it.each(['visible', 'held'] as const)('B Issue file delete checks validation on %s delivery', async mode => {
+  const { actions, execute, queries, query, refreshRound } = mount('admin');
+  const roundProof = deferred<void>();
+  const deleteCalls = () => actions.mock.calls.filter(([request]) => request.action === 'logLifecycle.validationIssueDeleteFile');
+  const region = within(await attachmentRegion());
+  const invalid = deferred<ActionResponse<unknown>>();
+  actions.mockImplementation((request, signal) => request.action === 'logLifecycle.validationIssueDeleteFile'
+    ? invalid.promise : execute(request, signal));
+  fireEvent.click(await region.findByRole('button', { name: `${SEED_NAME} 삭제` }, wait));
+  const modal = await screen.findByRole('dialog', { name: '파일 삭제' }, wait);
+  const dialog = within(modal);
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  const remove = dialog.getByRole('button', { name: '삭제' });
+  const close = dialog.getByRole('button', { name: '닫기' });
+  const draft = 'Synthetic Issue removal reason';
+  const error = '사유에서 이메일 주소를 빼 주세요.';
+  fireEvent.change(reason, { target: { value: draft } });
+
+  try {
+    fireEvent.click(remove);
+    await waitFor(() => expect(deleteCalls()).toHaveLength(1), wait);
+    if (mode === 'held') {
+      queries.mockImplementation(async (request, signal) => {
+        if (request.endpoint === 'logLifecycle.roundDetail') await roundProof.promise;
+        return query(request, signal);
+      });
+      await act(refreshRound);
+      await waitFor(() => expect(document.querySelector('[data-detail-held-body][inert]')).toBeTruthy(), wait);
+      expect(screen.getByRole('dialog', { name: '파일 삭제' })).toBe(modal);
+      expect(reason).toHaveValue(draft);
+      act(() => close.focus());
+      expect(close).toHaveFocus();
+    }
+    await act(async () => invalid.resolve({
+      ...answer(null), outcome: 'invalid', fieldErrors: [{ path: ['reason'], code: 'contains_email' }],
+    }));
+    if (mode === 'held') {
+      expect(close).toHaveFocus();
+      expect(deleteCalls()).toHaveLength(1);
+      expect(reason).toHaveValue(draft);
+      expect(reason).not.toHaveAccessibleDescription(error);
+      expect(reason).not.toHaveAttribute('aria-invalid');
+      expect(dialog.queryByText(error)).toBeNull();
+      expect(remove).toBeDisabled();
+      fireEvent.click(remove);
+      fireEvent.submit(reason.closest('form')!);
+      expect(deleteCalls()).toHaveLength(1);
+      await act(async () => roundProof.resolve());
+    }
+    expect(reason).toHaveValue(draft);
+    await waitFor(() => expect(reason).toHaveAccessibleDescription(error), wait);
+    expect(reason).toHaveFocus();
+    expect(remove).toBeEnabled();
+  } finally {
+    invalid.resolve(answer(null));
+    roundProof.resolve();
+  }
+});
+
+it('B Issue file preview retires its open intent when the Issue re-reads', async () => {
+  const { queries, query } = mount('admin');
+  const region = await attachmentRegion();
+  const previewRead = deferred<void>();
+  const detailRead = deferred<void>();
+  const previewSignals: AbortSignal[] = [];
+  queries.mockImplementation(async (request, signal) => {
+    if (request.endpoint === 'logLifecycle.issueAttachmentPreview') {
+      if (signal) previewSignals.push(signal);
+      await previewRead.promise;
+    }
+    if (request.endpoint === 'logLifecycle.validationIssueDetail') await detailRead.promise;
+    return query(request, signal);
+  });
+
+  try {
+    await pasteComment('Trigger an Issue proof refresh with a window in flight');
+    const send = within(activityRegion()).getByRole('button', { name: '댓글 남기기' });
+    fireEvent.click(within(region).getByRole('button', { name: `${SEED_NAME} 미리보기` }));
+    await screen.findByRole('dialog', { name: SEED_NAME }, wait);
+    const activeRequests = () => previewSignals.filter(signal => !signal.aborted);
+    await waitFor(() => expect(activeRequests()).toHaveLength(1), wait);
+    const openingReads = previewSignals.length;
+    fireEvent.click(send);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: SEED_NAME })).toBeNull(), wait);
+    expect(activeRequests()).toHaveLength(0);
+
+    await act(async () => { previewRead.resolve(); detailRead.resolve(); });
+    await waitFor(() => expect(activityRegion().closest('[hidden]')).toBeNull(), wait);
+    expect(screen.queryByRole('dialog', { name: SEED_NAME })).toBeNull();
+    const fresh = await within(await attachmentRegion()).findByRole('button', { name: `${SEED_NAME} 미리보기` }, wait);
+    expect(previewSignals).toHaveLength(openingReads);
+    fireEvent.click(fresh);
+    await screen.findByRole('dialog', { name: SEED_NAME }, wait);
+    await waitFor(() => expect(previewSignals.length).toBeGreaterThan(openingReads), wait);
+  } finally {
+    previewRead.resolve();
+    detailRead.resolve();
   }
 });

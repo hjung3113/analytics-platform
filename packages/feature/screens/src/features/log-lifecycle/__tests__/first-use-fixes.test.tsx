@@ -1,10 +1,9 @@
+import { ProjectScreen, RoundFrame } from './presentation';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { ModelsScreen } from '../ModelsScreen';
-import { ProjectScreen } from '../ProjectScreen';
 import { RequestRegister } from '../RequestsScreen';
-import { RoundFrame } from '../RoundScreen';
 import { WorkspaceAction } from '../WorkspaceStages';
 import { workspaceNext, workspaceStages } from '../workspace-stages';
 import type { Model, Presentation, RoundDetail, RoundWorkspace, ScreenProps } from '../contracts';

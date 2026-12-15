@@ -49,17 +49,17 @@ function mountIssueDetail({
   triage?: Action;
 }) {
   const useRead: IssueApi['useRead'] = <T,>(name: string, params: Record<string, unknown>, enabled = true) => {
-    if (!enabled) return { status: 'done', data: null, retry: vi.fn() };
-    if (name === 'validationIssueDetail') return { status: 'done', data: issue as T, retry: vi.fn() };
-    if (name === 'roundDetail') return { status: 'done', data: { id: ROUND, projectId: PROJECT, seq: 3 } as T, retry: vi.fn() };
+    if (!enabled) return { protection: { key: name, refreshEpoch: 0, gateClosed: false, outcome: 'answered' }, status: 'done', data: null, retry: vi.fn() };
+    if (name === 'validationIssueDetail') return { protection: { key: name, refreshEpoch: 0, gateClosed: false, outcome: 'answered' }, status: 'done', data: issue as T, retry: vi.fn() };
+    if (name === 'roundDetail') return { protection: { key: name, refreshEpoch: 0, gateClosed: false, outcome: 'answered' }, status: 'done', data: { id: ROUND, projectId: PROJECT, seq: 3 } as T, retry: vi.fn() };
     if (name === 'validationIssueActivity') {
       const categories = params.categories as readonly string[] | undefined;
       const rows = categories
         ? activity.filter(entry => categories.includes(String(entry.kind)))
         : activity;
-      return { status: 'done', data: { rows } as T, retry: vi.fn() };
+      return { protection: { key: name, refreshEpoch: 0, gateClosed: false, outcome: 'answered' }, status: 'done', data: { rows } as T, retry: vi.fn() };
     }
-    return { status: 'done', data: { rows: [] } as T, retry: vi.fn() };
+    return { protection: { key: name, refreshEpoch: 0, gateClosed: false, outcome: 'answered' }, status: 'done', data: { rows: [] } as T, retry: vi.fn() };
   };
 
   const comments = { busy: false, state: () => undefined, composer: vi.fn(), run: vi.fn() };

@@ -59,8 +59,8 @@ export function useIssueComments(api: LifecycleApi) {
 
 export type IssueComments = Pick<ReturnType<typeof useIssueComments>, 'busy' | 'state' | 'composer' | 'run'>;
 
-export function IssueComposer({ issueId, comments, references, referenceChips, submitBlockedReason }: {
-  issueId: string; comments: IssueComments;
+export function IssueComposer({ issueId, comments, references, referenceChips, submitBlockedReason, withheld, canDispatch }: {
+  issueId: string; comments: IssueComments; withheld?: boolean; canDispatch?(): boolean;
   references?: readonly RowReference[]; referenceChips?: ReactNode; submitBlockedReason?: string | undefined;
 }) {
   const { tx } = useI18n();
@@ -105,7 +105,11 @@ export function IssueComposer({ issueId, comments, references, referenceChips, s
   // before a send or a replay leaves: it turns the editor read-only first, so by the time the region hides, focus has left it.
   const { key, props } = comments.composer(issueId, doc => comments.run(issueId, doc, references), { beforeSend: () => rememberCommentFocus(root.current, refreshFocus) });
   return <div ref={root} className="grid gap-2">
-    <RichCommentComposer key={key} {...props} surface="comment" label={tx(issueText.commentEditor)}
+    <RichCommentComposer key={key} {...props} disabled={withheld || props.disabled}
+      onSubmit={doc => canDispatch?.() === false ? Promise.resolve({ error: tx(issueText.sendError) }) : props.onSubmit(doc)}
+      unconfirmed={props.unconfirmed && { ...props.unconfirmed, waiting: withheld || props.unconfirmed.waiting,
+        onRetry: () => { if (canDispatch?.() !== false) props.unconfirmed?.onRetry(); } }}
+      surface="comment" label={tx(issueText.commentEditor)}
       references={referenceChips} submitBlockedReason={submitBlockedReason} placeholder={tx(issueText.commentPlaceholder)}
       limit={COMMENT_BODY_MAX} submitLabel={tx(issueText.postComment)} />
   </div>;

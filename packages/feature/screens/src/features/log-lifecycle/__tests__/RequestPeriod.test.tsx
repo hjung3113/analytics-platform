@@ -7,7 +7,7 @@ import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { pageCopy } from '../Round.messages';
 import { RequestsScreen } from '../RequestsScreen';
 import { isRequestPeriodValue, requestPeriodInstant } from '../requestPeriod';
-import { fakeUi } from './presentation';
+import { fakeUi, protectedFixtures } from './presentation';
 
 type TimeInput = NonNullable<NonNullable<HostSeam['time']>['input']>;
 /**
@@ -38,7 +38,7 @@ function setup(initial: Record<string, string> = {}, input: TimeInput | null = b
       api, ui: fakeUi(), canProject: true, canRound: true, actorId: 'actor', setSelection: vi.fn(), state,
       setState: patch => { writes.push(patch); setState(previous => { const next = { ...previous }; for (const [key, value] of Object.entries(patch)) { if (value === undefined) delete next[key]; else next[key] = value; } return next; }); },
     };
-    return <MenuQueryHost navigate={vi.fn()} time={time(input ?? undefined)}><RequestsScreen {...props} /></MenuQueryHost>;
+    return <MenuQueryHost navigate={vi.fn()} time={time(input ?? undefined)}><RequestsScreen {...protectedFixtures(props)} /></MenuQueryHost>;
   }
   render(<Host />);
   // The period inputs live in the filter disclosure.

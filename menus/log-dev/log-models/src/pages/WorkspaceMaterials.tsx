@@ -1,5 +1,5 @@
 import { FileLink } from '@ap/components';
-import { combineAdmissions, nextStepDecision, WriteError, type Admission, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { assertSubject, useSubject, WriteError, type SubjectHandle, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { RoundWorkspace } from '@ap/contracts';
 import { formatFileSize, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface } from '@ap/ui';
@@ -38,7 +38,9 @@ function MaterialAttachSlot({ onAction }: { onAction(action: AttachAction): void
   return null;
 }
 
-export function WorkspaceMaterialUpload({ projectId, admission = 'held' }: { projectId: string; admission?: Admission }) {
+export function WorkspaceMaterialUpload({ projectId, subject }: { projectId: string; subject: SubjectHandle<RoundWorkspace['project']> }) {
+  assertSubject(subject);
+  const binding = useSubject(subject);
   const { tx } = useI18n();
   const { can } = usePlatform();
   const canManage = can(ROUND_MANAGE);
@@ -70,16 +72,16 @@ export function WorkspaceMaterialUpload({ projectId, admission = 'held' }: { pro
   }, [grantGeneration]);
   const activeAttach = canManage && attachSlot?.generation === grantGeneration ? attachSlot.action : null;
 
-  const writeAdmission = combineAdmissions(
-    canManage ? 'held' : 'lost',
-    admission,
-    activeAttach?.ready ? 'held' : 'proving',
-  );
-  const decision = nextStepDecision(writeAdmission);
-
-  const live = useRef({ generation: grantGeneration, writeAdmission, canManage, activeAttach, active: true });
+  const ownerLost = !canManage || subject.isLost || subject.gateClosed || (subject.value !== null && subject.value.id !== projectId);
+  const decision = ownerLost ? 'discard' : subject.isHeld && activeAttach?.ready ? 'send' : 'wait';
+  const check = () => {
+    if (ownerLost || !binding.isCurrent()) return 'discard';
+    if (!activeAttach?.ready) return 'wait';
+    return binding.send() === 'send' && subject.value?.id === projectId ? 'send' : 'wait';
+  };
+  const live = useRef({ generation: grantGeneration, check, canManage, activeAttach, active: true });
   useLayoutEffect(() => {
-    live.current = { generation: grantGeneration, writeAdmission, canManage, activeAttach, active: true };
+    live.current = { generation: grantGeneration, check, canManage, activeAttach, active: true };
     return () => { live.current.active = false; };
   });
 
@@ -87,14 +89,14 @@ export function WorkspaceMaterialUpload({ projectId, admission = 'held' }: { pro
   // Single dispatch point for immediate attach, automatic release and same-request retry.
   const dispatchAttach = (startedGeneration: number, start: () => Promise<WriteResult>) => {
     if (!live.current.active || live.current.generation !== startedGeneration) return false;
-    if (nextStepDecision(live.current.writeAdmission, live.current.active) !== 'send') return false;
+    if (live.current.check() !== 'send') return false;
     if (inFlight.current?.generation === startedGeneration) return false;
     const token = Symbol('materialAttachRun');
     inFlight.current = { generation: startedGeneration, token };
     const finish = () => { if (inFlight.current?.token === token) inFlight.current = null; };
     const report = (result: WriteResult) => {
       finish();
-      if (!live.current.active || live.current.generation !== startedGeneration) return;
+      if (!live.current.active || live.current.generation !== startedGeneration || live.current.check() === 'discard') return;
       if (result.outcome === 'ok') {
         setDiscardNotice(null);
         setSession(old => old.generation === startedGeneration ? { ...old, attachResult: null } : old);
@@ -107,7 +109,7 @@ export function WorkspaceMaterialUpload({ projectId, admission = 'held' }: { pro
     };
     void start().then(report, cause => {
       finish();
-      if (!live.current.active || live.current.generation !== startedGeneration || isAbortError(cause)) return;
+      if (!live.current.active || live.current.generation !== startedGeneration || live.current.check() === 'discard' || isAbortError(cause)) return;
       setSession(old => old.generation === startedGeneration ? { ...old, attachResult: missingReceipt } : old);
     });
     return true;
@@ -158,12 +160,12 @@ export function WorkspaceMaterialUpload({ projectId, admission = 'held' }: { pro
   return <>
     {canManage && <MaterialAttachSlot key={grantGeneration} onAction={onAttachAction} />}
     <WorkspaceUpload generation={grantGeneration} profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
-      hint={text.materialHint} reason={canManage ? undefined : tx(text.noPermission)} pending={busy}
+      hint={text.materialHint} reason={canManage ? undefined : tx(text.noPermission)} pending={busy || decision !== 'send'}
       notice={notice}
       onReset={reset} onBatchUploaded={files => {
         if (!live.current.active || live.current.generation !== grantGeneration) return;
         const attachmentIds = files.map(file => file.id);
-        const step = nextStepDecision(live.current.writeAdmission, live.current.active);
+        const step = live.current.check();
         if (step === 'send') {
           const attach = live.current.activeAttach;
           if (attach) dispatchRef.current(grantGeneration, () => attach.run({ projectId, attachmentIds }));

@@ -1,10 +1,9 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { RoundScreen } from '../RoundScreen';
 import { OpinionCell } from '../Opinions';
 import type { Attempt, LifecycleApi, Opinion, OpinionSummary, Project, ReadState, RequestDetail, RoundDetail, RuleResult } from '../contracts';
-import { fakeUi } from './presentation';
+import { fakeUi, RoundScreen } from './presentation';
 
 const summary = { grade: { key: 'g2', label: '등급 2' }, mark: { key: 'm1', label: '표식 1' }, hasNote: true, at: '2026-11-07T00:30:00Z', count: 2 };
 const evidence = [{ fileRef: 'sample.log', line: 12, fileSha256: 'abc', hasExcerpt: false }];
@@ -27,7 +26,7 @@ function setup(options: { opinionCount?: number; undeclared?: boolean; grades?: 
     if (!enabled) return null;
     if (name === 'roundDetail') return round;
     if (name === 'requests') return { rows: [{ id: 'request' }], total: 1 };
-    if (name === 'requestDetail') return { roundId: 'round', attempts: [{ ...attempt, opinionCount: options.opinionCount ?? 3 }] } as RequestDetail;
+    if (name === 'requestDetail') return { id: String(params.requestId), roundId: 'round', attempts: [{ ...attempt, opinionCount: options.opinionCount ?? 3 }] } as RequestDetail;
     if (name === 'opinionScale') return { grades: options.undeclared ? [] : options.grades ?? [{ key: 'g2', label: '등급 2' }, { key: 'g1', label: '등급 1' }], marks: [] };
     if (name === 'ruleResults') { const rows = (options.ruleRows ?? rules).filter(r => !params.opinionGrade || (params.opinionGrade === 'none' ? !r.opinion : r.opinion?.grade.key === params.opinionGrade)); return { rows, total: rows.length }; }
     if (name === 'opinions') return params.unlinked ? { rows: options.unlinkedRows ?? [{ itemKey: 'extra', ...summary }], total: 1 } : { rows: options.history ?? history, total: 2 };

@@ -208,6 +208,7 @@ export const vfItemText = {
 
 export const fileMessages = {
   removeHint: { ko: '삭제 사유는 항목을 볼 수 있는 사람에게 공개됩니다. 개인정보는 적지 마세요.', en: 'Anyone who can read this item can see the reason. Leave personal information out.' },
+  reading: { ko: '차수 정보를 읽는 동안에는 첨부를 추가하거나 삭제할 수 없습니다.', en: 'You can add or delete attachments once the Round finishes loading.' },
   linkFailed: { ko: '올린 파일을 항목에 첨부하지 못했습니다.', en: 'Could not attach the uploaded file.' },
   historyAttached: { ko: '첨부 추가', en: 'File attached' },
   historyDeleted: { ko: '첨부 삭제', en: 'File deleted' },

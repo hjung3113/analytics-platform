@@ -167,16 +167,42 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
   const [dialog, setDialog] = useState<DeleteDialog | null>(null);
   const active = dialog?.owner === owner && (!dialog.resumed || retainedDraft?.token === dialog.token) ? dialog : null;
   if (dialog && !active) setDialog(null);
-  const failure = active?.failure;
-  const error = failure?.kind === 'field' ? failure.message : undefined;
+  const failure = active?.failure ?? null;
+  const visibleFailure = reading ? null : failure;
+  const dialogContent = useRef<HTMLDivElement>(null);
   const reasonControl = useRef<HTMLTextAreaElement>(null);
+  const handledFailure = useRef<DeleteFailure | null>(null);
+  const deferredClose = useRef<HTMLButtonElement | null>(null);
+  const latestSubmission = useRef<symbol | null>(null);
   const committed = useRef({ owner, reading });
   useLayoutEffect(() => {
     committed.current = { owner, reading };
     if (reading && active) updateDraft(file.id, active.token, active.reason);
   }, [owner, reading, active, updateDraft, file.id]);
-  // A hold consumes the focus request. Revealing the owner must not replay it.
-  useLayoutEffect(() => { if (error && !committed.current.reading) reasonControl.current?.focus(); }, [error]);
+  useLayoutEffect(() => {
+    if (failure === handledFailure.current) {
+      if (!reading) {
+        const close = deferredClose.current;
+        deferredClose.current = null;
+        if (close && close === close.ownerDocument.activeElement) reasonControl.current?.focus();
+      }
+      return;
+    }
+    handledFailure.current = failure;
+    deferredClose.current = null;
+    if (failure?.kind !== 'field') return;
+    if (!reading) {
+      reasonControl.current?.focus();
+      return;
+    }
+    // DialogContent renders its Close button beside the header and form.
+    const close = dialogContent.current?.querySelector<HTMLButtonElement>(':scope > button');
+    if (!close || close !== close.ownerDocument.activeElement) return;
+    deferredClose.current = close;
+    const forget = () => { deferredClose.current = null; };
+    close.addEventListener('blur', forget);
+    return () => close.removeEventListener('blur', forget);
+  }, [failure, reading]);
 
   function discard() {
     if (active) updateDraft(file.id, active.token, null);
@@ -184,25 +210,36 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
   }
   function changeOpen(next: boolean) {
     // The drawer scope removes its portal before requesting close. A retained page portal can still close explicitly.
-    if (!next && reading && !reasonControl.current) {
-      setDialog(null);
-    } else if (!pending && !(next && reading)) {
-      if (next) {
-        const draft = retainedDraft ?? { token: Symbol('file delete draft'), reason: '' };
-        setDialog({ ...draft, owner, resumed: !!retainedDraft, failure: null });
-      } else {
-        discard();
+    if (reading) {
+      if (!next) {
+        if (reasonControl.current) discard();
+        else setDialog(null);
       }
+      return;
     }
+    if (pending) return;
+    if (!next) {
+      discard();
+      return;
+    }
+    const draft = retainedDraft ?? { token: Symbol('file delete draft'), reason: '' };
+    setDialog({ ...draft, owner, resumed: !!retainedDraft, failure: null });
   }
   function setFailure(failure: DeleteFailure | null) {
-    setDialog(current => current && current.token === active?.token ? { ...current, failure } : current);
+    if (!active) return;
+    setDialog(current => current && current.owner === owner && current.token === active.token
+      && (failure?.kind !== 'field' || current.reason === active.reason) ? { ...current, failure } : current);
   }
   function fieldError(message: Text) { setFailure({ kind: 'field', message: tx(message) }); }
   async function submit() {
     const control = reasonControl.current;
-    if (reading || pending || !control || !active) return;
+    if (committed.current.reading || pending || !control || !active) return;
     const { reason, token } = active;
+    const submission = Symbol('file delete submission');
+    latestSubmission.current = submission;
+    function stillCurrent() {
+      return latestSubmission.current === submission && reasonControl.current === control && committed.current.owner === owner;
+    }
     if (!reason.trim()) { fieldError(attachmentMessages.required); return; }
     setFailure(null);
     try {
@@ -210,10 +247,10 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
       if (result.outcome === 'ok') {
         // A hold can unmount the row. Only clear the retained copy of this submission's draft.
         updateDraft(file.id, token, null);
-        if (reasonControl.current === control) setDialog(null);
+        if (stillCurrent()) setDialog(current => current?.token === token ? null : current);
         return;
       }
-      if (reasonControl.current !== control) return;
+      if (!stillCurrent()) return;
       const field = result.fieldErrors.find(item => item.path[0] === 'reason');
       switch (field?.code) {
         case 'required': case 'contains_file_name': case 'contains_email': case 'too_long': case 'secret_detected':
@@ -222,14 +259,14 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
         default: fieldError(attachmentMessages.reasonInvalid);
       }
     } catch {
-      if (reasonControl.current === control) setFailure({ kind: 'request' });
+      if (stillCurrent()) setFailure({ kind: 'request' });
     }
   }
   return <Dialog open={!!active} onOpenChange={changeOpen}>
     <DialogTrigger asChild>
       <Button type="button" size="sm" variant="ghost" aria-label={tx(attachmentMessages.removeFile(file.fileName))}>{tx(attachmentMessages.remove)}</Button>
     </DialogTrigger>
-    {active && <DialogContent closeLabel={t('close')} onCloseAutoFocus={event => {
+    {active && <DialogContent ref={dialogContent} closeLabel={t('close')} onCloseAutoFocus={event => {
       if (committed.current.reading || committed.current.owner !== owner) event.preventDefault();
     }}>
       <DialogHeader>
@@ -237,16 +274,16 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
         <DialogDescription>{tx(hint)}</DialogDescription>
       </DialogHeader>
       <form className="grid gap-3" noValidate onSubmit={event => { event.preventDefault(); void submit(); }}>
-        <FormField label={tx(attachmentMessages.reason)} required error={error}>
+        <FormField label={tx(attachmentMessages.reason)} required error={visibleFailure?.kind === 'field' ? visibleFailure.message : undefined}>
           {control => <Textarea {...control} ref={reasonControl} required value={active.reason} disabled={pending}
             onChange={event => {
               setDialog({ ...active, reason: event.target.value, failure: failure?.kind === 'field' ? null : active.failure });
             }} />}
         </FormField>
-        {failure?.kind === 'request' && <p role="alert" className="t-caption text-text-danger-label">{tx(attachmentMessages.removeFailed)}</p>}
+        {visibleFailure?.kind === 'request' && <p role="alert" className="t-caption text-text-danger-label">{tx(attachmentMessages.removeFailed)}</p>}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={discard} disabled={pending}>{t('cancel')}</Button>
-          <Button type="submit" variant="destructive" loading={pending}>{tx(attachmentMessages.remove)}</Button>
+          <Button type="submit" variant="destructive" disabled={reading} loading={pending}>{tx(attachmentMessages.remove)}</Button>
         </DialogFooter>
       </form>
     </DialogContent>}

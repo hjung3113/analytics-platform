@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import type { LifecycleApi, ReadState, ScreenProps } from '../contracts';
 import { RequestDrawer, RequestRegister, RequestsScreen } from '../RequestsScreen';
-import { fakeUi } from './presentation';
+import { fakeUi, protectedFixtures } from './presentation';
 
 const profileLabel = '실행 프로파일';
 const defaultProfile = 'VF stable';
@@ -59,19 +59,19 @@ it.each([['"VF canary"', 'VF canary'], ['"none"', 'none'], ['프로파일 없음
 
 it('shows the stored profile on the request row', () => {
   const { props } = propsFor([], 'Historical VF');
-  render(<RequestsScreen {...props} />);
+  render(<RequestsScreen {...protectedFixtures(props)} />);
   expect(screen.getByText('"Historical VF"')).toBeInTheDocument();
 });
 
 it('shows the stored profile in the request drawer', () => {
   const { props } = propsFor([], 'Historical VF');
-  render(<RequestDrawer {...props} requestId="request-a" onClose={vi.fn()} />);
+  render(<RequestDrawer {...protectedFixtures(props)} requestId="request-a" onClose={vi.fn()} />);
   expect(screen.getByText(/Historical VF/)).toBeInTheDocument();
 });
 
 it('shows the queue note only for an exact non-null profile in the request drawer', () => {
   const note = '이 프로파일을 처리하는 작업자가 최근 요청을 가져가지 않았습니다. 프로파일 이름과 작업자 배포를 확인하세요.';
-  const drawer = (ref: string | null) => <RequestDrawer {...propsFor([], ref, [defaultProfile]).props} requestId="request-a" onClose={vi.fn()} />;
+  const drawer = (ref: string | null) => <RequestDrawer {...protectedFixtures(propsFor([], ref, [defaultProfile]).props)} requestId="request-a" onClose={vi.fn()} />;
   const view = render(drawer(defaultProfile));
   expect(screen.getByText(note)).toBeVisible();
   view.rerender(<MenuQueryHost lang="en">{drawer(defaultProfile)}</MenuQueryHost>);
@@ -85,7 +85,7 @@ it('shows the queue note only for an exact non-null profile in the request drawe
 it('says only the profile note, not the run-window hint, when both would apply to a request with no attempts', () => {
   const note = '이 프로파일을 처리하는 작업자가 최근 요청을 가져가지 않았습니다. 프로파일 이름과 작업자 배포를 확인하세요.';
   const windowHint = '작업자가 아직 가져가지 않았습니다. 실행 시간대를 확인해 주세요.';
-  const drawer = (unclaimed: string[]) => <RequestDrawer {...propsFor([], defaultProfile, unclaimed).props} requestId="request-a" onClose={vi.fn()} />;
+  const drawer = (unclaimed: string[]) => <RequestDrawer {...protectedFixtures(propsFor([], defaultProfile, unclaimed).props)} requestId="request-a" onClose={vi.fn()} />;
   const view = render(drawer([defaultProfile]));
   expect(screen.getByText(note)).toBeVisible();
   expect(screen.queryByText(windowHint)).not.toBeInTheDocument();
@@ -99,7 +99,7 @@ it('does not show the queue note once the request is no longer waiting', () => {
   const done = { id: 'request-a', roundId: 'round-a', state: 'succeeded', createdAt: '2026-12-10T00:00:00Z', requestedBy: {}, attempts: [], engineProfileRef: defaultProfile };
   const useRead = props.api.useRead;
   const api: LifecycleApi = { ...props.api, useRead: (<T,>(name: string, params: Record<string, unknown>, enabled?: boolean) => name === 'requestDetail' ? { status: 'done', data: done as T, retry: vi.fn() } : useRead<T>(name, params, enabled)) as LifecycleApi['useRead'] };
-  render(<RequestDrawer {...props} api={api} requestId="request-a" onClose={vi.fn()} />);
+  render(<RequestDrawer {...protectedFixtures({ ...props, api })} requestId="request-a" onClose={vi.fn()} />);
   expect(screen.getByText(/VF stable/)).toBeInTheDocument();
   expect(screen.queryByText(/작업자 배포를 확인하세요/)).not.toBeInTheDocument();
 });

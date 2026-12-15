@@ -17,7 +17,7 @@ import {
 } from '../../endpoints';
 import { manifests } from '../../index';
 import LifecyclePage from '../LifecyclePage';
-import { lifecycleApi } from '../lifecycleApi';
+import { protectedLifecycleApi } from '../lifecycleApi';
 import { VfItemView } from '../vf-item/VfItemView';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -709,14 +709,14 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     // `regions.reading`), so no item content shows.
     await waitFor(() => expect(held.length).toBeGreaterThan(0));
     await waitFor(() => expect(drawerHost().textContent).toContain('불러오는 중…'));
-    expect(detailTitle()).toBe('VF-002');
+    expect(detailTitle()).toBe('로그 검증 항목 상세');
     expect([...drawerHost().querySelectorAll('[data-testid="vf-review-drawer"]')].filter(node => !node.closest('[hidden]'))).toEqual([]);
 
     // Failed: the read error and its retry stay inside the same drawer.
     mode = 'answer';
     await act(async () => { held.splice(0).forEach(resolve => resolve(failed)); });
     await waitFor(() => expect(drawerHost().textContent).toContain('조회 시간이 초과되었습니다'));
-    expect(detailTitle()).toBe('VF-002');
+    expect(detailTitle()).toBe('로그 검증 항목 상세');
     act(() => button('다시 시도', drawerHost()).click());
     await waitFor(() => expect(button('결정 바꾸기', drawerHost())).toBeTruthy());
     expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')?.getAttribute('data-vf-item')).toBe('VF-002');
@@ -724,7 +724,7 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
   });
 });
 
-it('A preserves legacy B requests and draft during the same invalidation', async () => {
+it('standalone and nested protected VF retain their drafts and independent reads during invalidation', async () => {
   let invalidate!: () => Promise<unknown>;
   let holding = false;
   let release!: () => void;
@@ -741,7 +741,7 @@ it('A preserves legacy B requests and draft during the same invalidation', async
   }
   function LegacyProjectRead() {
     // Use the Project Workspace's production reader on the same provider without sharing its route-owned tab state.
-    const read = lifecycleApi.useRead<RoundWorkspace>('roundWorkspace', { projectId: ID });
+    const read = protectedLifecycleApi.useRead<RoundWorkspace>('roundWorkspace', { projectId: ID });
     return <output data-testid="legacy-project-read">{read.data?.project.model?.code ?? read.status}</output>;
   }
   const search = '&' + new URLSearchParams({ request: ID, attempt: ID, vfItem: nested }).toString();
@@ -777,7 +777,7 @@ it('A preserves legacy B requests and draft during the same invalidation', async
     expect(host.queries.slice(before).some(q => q.params.itemId === standalone)).toBe(true);
     expect(host.queries.slice(before).filter(q => q.endpoint === 'logLifecycle.roundWorkspace').map(q => q.params)).toEqual([{ projectId: ID }]);
   });
-  expect(legacy().querySelector('[title="VF-002"]')).not.toBeNull();
+  expect(legacy().querySelector('[title="VF-002"]')).toBeNull();
   expect(own().querySelector('[title="VF-005"]')).toBeNull();
   expect(projectRead()).toBe('loading');
   const reads = host.queries.slice(before).filter(q => q.endpoint === 'logLifecycle.vfReviewItems');

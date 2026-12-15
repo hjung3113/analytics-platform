@@ -9,13 +9,11 @@ import type { Attempt, DiagnosticItem, DiagnosticList, GateDecision, LifecycleAp
 import { LifecycleForm } from '../forms';
 import { GatePanel } from '../GatePanel';
 import { ModelsScreen } from '../ModelsScreen';
-import { ProjectScreen } from '../ProjectScreen';
 import { RequestDrawer, RequestRegister, RequestsScreen } from '../RequestsScreen';
-import { RoundFrame, RoundScreen } from '../RoundScreen';
 import type { VfFollowup, VfReview, VfRow } from '../VfReview.types';
 import { VfReviewPanel } from '../VfReviewPanel';
 import { useVfWriteController } from '../VfWriteController';
-import { fakeUi } from './presentation';
+import { fakeUi, protectedFixtures, ProjectScreen, RoundFrame, RoundScreen } from './presentation';
 
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ID_2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -103,7 +101,7 @@ describe('Scope A screens in English mode (#3722)', () => {
     ],
     [
       'RequestsScreen',
-      () => <RequestsScreen {...makeProps({ requests: { rows: [requestRow, unknownRequesterRow], total: 2 }, queueStatus })} />,
+      () => <RequestsScreen {...protectedFixtures(makeProps({ requests: { rows: [requestRow, unknownRequesterRow], total: 2 }, queueStatus }))} />,
       () => {
         expect(screen.getByRole('group', { name: 'Request state' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Run window details' })).toBeTruthy();
@@ -126,7 +124,7 @@ describe('Scope A screens in English mode (#3722)', () => {
     ],
     [
       'RequestDrawer',
-      () => <RequestDrawer {...makeProps({ requestDetail, roundDetail })} requestId={ID} onClose={vi.fn()} />,
+      () => <RequestDrawer {...protectedFixtures(makeProps({ requestDetail, roundDetail }))} requestId={ID} onClose={vi.fn()} />,
       () => {
         expect(screen.getByRole('dialog', { name: 'Request detail' })).toBeTruthy();
         expect(screen.getByRole('region', { name: 'Attempt history' })).toBeTruthy();
@@ -429,7 +427,7 @@ function VfPanelHost({ review, initialItem = 'VF-002' }: { review: VfReview; ini
   return <>
     {writes.slot}
     <VfReviewPanel
-      api={api} ui={ui} writes={writes} target={target}
+      api={api} ui={ui} writes={writes} projectId={target.roundId} target={target}
       itemId={itemId} roundSeq={3} attemptNo={1} roundOpen
       ruleLabels={{ 'rule-1': 'HEAD-005' }} drawerAvailable
       resolveVfReport={ref => `https://reports.internal.example/vf/${ref.artifactId}`}

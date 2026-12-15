@@ -4,6 +4,7 @@ import {
   Button, DecisionReasonField, FormSurfaceHost, FormSurfaceSubmit, useFormSurface, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
   requiredDecisionReasonError, type Tone,
 } from '@ap/ui';
+import { useDetailReading } from '../drawer/DetailRegions';
 import { COMPONENTS_MESSAGES } from '../messages';
 
 export interface StatusChangeFields {
@@ -86,6 +87,11 @@ type FocusIntent =
   | { kind: 'discarded' }
   | { kind: 'settle'; feedback: Feedback };
 
+interface ValidationFocusHold {
+  movedOutside: boolean;
+  intent?: FocusIntent;
+}
+
 interface State {
   panel: Panel | null;
   locked: boolean;
@@ -108,6 +114,11 @@ const NO_FEEDBACK: Feedback = { fields: {} };
 const CHOOSING: Panel = { selection: null, values: {}, feedback: NO_FEEDBACK };
 const CLOSED: State = { panel: null, locked: false, focus: null };
 const INVALID_CONTROL = '[aria-invalid="true"]:not(:disabled)';
+
+function isParkedFocus(control: HTMLElement): boolean {
+  const { activeElement, body } = control.ownerDocument;
+  return activeElement === body || activeElement === control.closest('[role="dialog"]');
+}
 
 /** Values belong to the selection (choosing another target clears them), so a chosen target is the panel's input. */
 function hasInput(panel: Panel): boolean {
@@ -203,6 +214,7 @@ export function StatusChangeControl(props: StatusChangeControlProps) {
 function StatusChangeForm({
   current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, defaultOpen = false, confirmDiscard = true,
 }: StatusChangeControlProps) {
+  const reading = useDetailReading();
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const id = useId();
@@ -217,6 +229,8 @@ function StatusChangeForm({
   const selectedTargetRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
+  const validationHold = useRef<ValidationFocusHold | null>(null);
+  const handledSettlement = useRef<FocusIntent | null>(null);
   const attachTrigger = useCallback((node: HTMLButtonElement | null) => {
     const previous = triggerRef.current;
     // A refresh can remove the trigger after a successful submission has already focused it.
@@ -257,26 +271,56 @@ function StatusChangeForm({
   }, [attachSurfaceForm]);
 
   useLayoutEffect(() => {
-    const control = controlRef.current;
-    if (!focus || !control) return;
-    const form = formRef.current;
-    const anchor = triggerRef.current ?? statusRef.current;
-    const invalid = form?.querySelector<HTMLElement>(INVALID_CONTROL);
-    if (focus.kind === 'enter') firstTargetRef.current?.focus();
-    else if (focus.kind === 'discarded') return;
-    else {
-      const { feedback } = focus;
-      const linked = feedback.target !== undefined || invalid != null;
-      if (form && !linked && Object.keys(feedback.fields).length > 0) dispatch({ type: 'unlinked', feedback });
-      const { activeElement, body } = control.ownerDocument;
-      const dropped = activeElement === body;
-      if (!dropped && !control.contains(activeElement)) return;
-      if (!form) anchor?.focus();
-      else if (feedback.target !== undefined) selectedTargetRef.current?.focus();
-      else if (invalid) invalid.focus();
-      else if (dropped) (submitRef.current ?? firstTargetRef.current)?.focus();
-    }
+    if (focus?.kind === 'enter') firstTargetRef.current?.focus();
   }, [focus]);
+
+  useLayoutEffect(() => {
+    const control = controlRef.current;
+    if (!reading || !control) return;
+    const hold: ValidationFocusHold = { movedOutside: false };
+    validationHold.current = hold;
+    const trackFocus = () => {
+      if (!isParkedFocus(control) && !control.contains(control.ownerDocument.activeElement)) hold.movedOutside = true;
+    };
+    trackFocus();
+    // Remember a move even if that control later loses focus.
+    control.ownerDocument.addEventListener('focusin', trackFocus, true);
+    return () => control.ownerDocument.removeEventListener('focusin', trackFocus, true);
+  }, [reading]);
+
+  useLayoutEffect(() => {
+    const hold = validationHold.current;
+    if (!reading) validationHold.current = null;
+    const control = controlRef.current;
+    if (focus?.kind !== 'settle' || !control) return;
+    const replay = !reading && hold?.intent === focus;
+    if (!replay && handledSettlement.current === focus) return;
+    handledSettlement.current = focus;
+
+    const form = formRef.current;
+    const invalid = form?.querySelector<HTMLElement>(INVALID_CONTROL);
+    const { feedback: settledFeedback } = focus;
+    const invalidTarget = settledFeedback.target !== undefined ? selectedTargetRef.current : invalid;
+    if (replay) {
+      if (feedback === settledFeedback && !hold.movedOutside && isParkedFocus(control)) invalidTarget?.focus();
+      return;
+    }
+    const linked = settledFeedback.target !== undefined || invalid != null;
+    if (form && !linked && Object.keys(settledFeedback.fields).length > 0) {
+      dispatch({ type: 'unlinked', feedback: settledFeedback });
+    }
+    if (reading) {
+      if (hold && invalidTarget && feedback === settledFeedback) hold.intent = focus;
+      return;
+    }
+
+    const { activeElement, body } = control.ownerDocument;
+    const dropped = activeElement === body;
+    if (!dropped && !control.contains(activeElement)) return;
+    if (!form) (triggerRef.current ?? statusRef.current)?.focus();
+    else if (settledFeedback.target !== undefined || invalid) invalidTarget?.focus();
+    else if (dropped) (submitRef.current ?? firstTargetRef.current)?.focus();
+  }, [focus, feedback, reading]);
 
   // The discard question traps focus until its passive effects drop the trap, so the trigger takes focus after them.
   useEffect(() => {

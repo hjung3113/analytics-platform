@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { evidence, forceEndpointOutcome, settledBox, signInAs } from './support';
 
@@ -8,7 +9,200 @@ const ATTEMPT = '14470000-0000-4000-8000-000000000401';
 const modelNode = 'v/14470000-0000-4000-8000-000000000011/p/14470000-0000-4000-8000-000000000021/m/14470000-0000-4000-8000-000000000001';
 const roundPath = `/log-dev/log-model-round/${PROJECT}/${ROUND}`;
 
+type RoundFixture = {
+  id: string;
+  projectId: string;
+  sampleSet: { files: { fileRef: string; order: number; sha256: string }[] };
+};
+type PendingRoundReads = {
+  arm(): void;
+  waiting(name: string): boolean;
+  release(name: string): void;
+};
+
+async function installRoundScrollFixture(page: Page) {
+  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    // Use the app's normal mock endpoints. Gate delivery independently of the real Close action.
+    await route.fulfill({ response, body: source + '\nwindow.installRoundScrollFixture(MOCK_ENDPOINTS, MOCK_ACTIONS);' });
+  });
+  await page.addInitScript(({ roundId, projectId, requestId }) => {
+    type Input = { params: Record<string, unknown>; signal?: AbortSignal };
+    type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
+    type Close = { spec: { id: string; invalidates: Endpoint['spec'][] } };
+    const browser = window as unknown as {
+      installRoundScrollFixture(endpoints: Endpoint[], actions: Close[]): void;
+      roundReads: PendingRoundReads;
+    };
+    browser.installRoundScrollFixture = (endpoints, actions) => {
+      const gates = new Map<string, Set<() => void>>();
+      let armed = false;
+      const refresh = [
+        ['roundDetail', 'roundId', roundId],
+        ['requests', 'roundId', roundId],
+        ['requestDetail', 'requestId', requestId],
+      ] as const;
+      const relatedSpecs = refresh.map(([name, key, target]) => {
+        const endpoint = endpoints.find(row => row.spec.id === `logLifecycle.${name}`)!;
+        const original = endpoint.handle;
+        endpoint.handle = async input => {
+          const data = await original(input);
+          if (input.params[key] !== target) return data;
+          const pending = gates.get(name);
+          if (armed && pending) {
+            await new Promise<void>((resolve, reject) => {
+              const signal = input.signal;
+              if (signal?.aborted) { reject(signal.reason); return; }
+              const release = () => { signal?.removeEventListener('abort', abort); resolve(); };
+              const abort = () => { pending.delete(release); reject(signal?.reason); };
+              pending.add(release);
+              signal?.addEventListener('abort', abort, { once: true });
+            });
+          }
+          if (name !== 'roundDetail') return data;
+          const round = data as RoundFixture;
+          if (round?.id !== roundId || round.projectId !== projectId) return data;
+          const files = [...round.sampleSet.files];
+          const template = files[0]!;
+          for (let index = 1; index <= 20; index++) {
+            files.push({ ...template, order: files.length + 1, fileRef: `synthetic-round-sample-${index}.log` });
+          }
+          return { ...round, sampleSet: { ...round.sampleSet, files } };
+        };
+        return endpoint.spec;
+      });
+      browser.roundReads = {
+        arm() {
+          // Include an independent Request refresh in the same cycle, once the app is mounted.
+          const close = actions.find(action => action.spec.id === 'logLifecycle.roundClose')!;
+          close.spec.invalidates = [...close.spec.invalidates, ...relatedSpecs.slice(1)];
+          for (const [name] of refresh) gates.set(name, new Set());
+          armed = true;
+        },
+        waiting: name => (gates.get(name)?.size ?? 0) > 0,
+        release(name) {
+          const pending = gates.get(name);
+          gates.delete(name);
+          pending?.forEach(release => release());
+        },
+      };
+    };
+  }, { roundId: ROUND, projectId: PROJECT, requestId: REQUEST });
+}
+
 test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
+  test('standalone Round keeps its Main scroll range during a protected re-read', async ({ page }, testInfo) => {
+    await installRoundScrollFixture(page);
+    await signInAs(page, 'admin');
+    await page.goto(`${roundPath}?request=${REQUEST}&attempt=${ATTEMPT}&view=history`);
+    const main = page.getByRole('main');
+    const workbench = main.getByTestId('result-first-workbench');
+    const history = main.getByRole('tab', { name: '설정·이력' });
+    const requestTable = main.getByRole('table', { name: '차수 검증 실행 요청' });
+    await expect(history).toHaveAttribute('aria-selected', 'true');
+    await expect(requestTable).toBeVisible();
+    await expect(main.getByText(/synthetic-round-sample-\d+\.log/)).toHaveCount(20);
+
+    await main.getByRole('button', { name: '차수 종료', exact: true }).click();
+    const close = page.getByRole('dialog', { name: '차수 종료' });
+    const submit = close.getByRole('button', { name: '차수 종료', exact: true });
+    await expect(submit).toBeEnabled();
+    const port = await main.elementHandle();
+    const answer = await workbench.elementHandle();
+    const metrics = () => port.evaluate(el => ({ top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight }));
+    await port.evaluate(el => { el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2); });
+    const before = await metrics();
+    expect(before.top).toBeGreaterThan(0);
+    expect(before.height - before.client).toBeGreaterThan(0);
+
+    const frames = await port.evaluateHandle((el, original) => {
+      let phase = 'outer pending';
+      const samples: { phase: string; top: number; range: number; client: number; samePort: boolean; sameAnswer: boolean; accessibleTabs: number }[] = [];
+      const sample = () => samples.push({
+        phase, top: el.scrollTop, range: el.scrollHeight - el.clientHeight, client: el.clientHeight,
+        samePort: el.isConnected && el.ownerDocument.querySelector('main') === el,
+        sameAnswer: original.isConnected && el.querySelector('[data-testid="result-first-workbench"]') === original,
+        accessibleTabs: [...original.querySelectorAll('[role="tab"]')].filter(tab =>
+          tab.getClientRects().length && !tab.closest('[hidden],[inert],[aria-hidden="true"]')).length,
+      });
+      const observer = new ResizeObserver(sample);
+      observer.observe(el);
+      let animation: number;
+      const frame = () => { sample(); animation = requestAnimationFrame(frame); };
+      animation = requestAnimationFrame(frame);
+      return {
+        mark(next: string) { phase = next; },
+        stop() { cancelAnimationFrame(animation); observer.disconnect(); return samples; },
+      };
+    }, answer);
+    const release = (name: string) => page.evaluate(id =>
+      (window as unknown as { roundReads: PendingRoundReads }).roundReads.release(id), name);
+    const waitForRead = (name: string) => page.waitForFunction(id =>
+      (window as unknown as { roundReads: PendingRoundReads }).roundReads.waiting(id), name, { timeout: 10_000 });
+    const observeFrames = () => page.evaluate(() =>
+      new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+    const accessible = [];
+    let held: Awaited<ReturnType<typeof metrics>>;
+    let heldAnswer: { mounted: boolean; hidden: boolean };
+    let sampled: Awaited<ReturnType<typeof stopSamples>>;
+    function stopSamples() { return frames.evaluate(recording => recording.stop()); }
+    try {
+      await page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.arm());
+      await submit.click();
+      await Promise.all(['roundDetail', 'requests', 'requestDetail'].map(waitForRead));
+      await frames.evaluate(recording => recording.mark('outer held'));
+      await observeFrames();
+      held = await metrics();
+      heldAnswer = await answer.evaluate(el => ({ mounted: el.isConnected, hidden: !!el.closest('[hidden][inert]') }));
+      accessible.push(await history.count());
+      await evidence(page, testInfo, 'round-main-held');
+
+      await frames.evaluate(recording => recording.mark('both children pending'));
+      await release('roundDetail');
+      await observeFrames();
+      await evidence(page, testInfo, 'round-main-children-held');
+      accessible.push(await history.count());
+
+      await frames.evaluate(recording => recording.mark('exact Request pending'));
+      await release('requests');
+      await observeFrames();
+      await evidence(page, testInfo, 'round-main-exact-request-held');
+      accessible.push(await history.count());
+
+      await frames.evaluate(recording => recording.mark('reveal'));
+      await release('requestDetail');
+      await expect(history).toBeVisible();
+      await expect(requestTable).toBeVisible();
+      await expect(main.getByRole('button', { name: '차수 종료', exact: true })).toHaveCount(0);
+      await evidence(page, testInfo, 'round-main-revealed');
+    } finally {
+      sampled = await stopSamples();
+      await testInfo.attach('round-main-frames', { body: JSON.stringify({ before, sampled }, null, 2), contentType: 'application/json' });
+    }
+    for (const phase of ['outer held', 'both children pending', 'exact Request pending', 'reveal']) {
+      expect(sampled.some(frame => frame.phase === phase), phase).toBe(true);
+    }
+    expect.soft(sampled.filter(frame => frame.range <= 0), 'collapsed frames').toEqual([]);
+    // After the fresh closed answer is visible it has fewer actions and can lay out at its own height.
+    // Until then, including any concealed frames after the last release, Main keeps its original range.
+    expect.soft(sampled.filter(frame => !(frame.phase === 'reveal' && frame.accessibleTabs > 0)
+      && Math.abs(frame.range - (before.height - before.client)) > 1), 'changed scroll range before reveal').toEqual([]);
+    expect.soft(sampled.filter(frame => Math.abs(frame.top - before.top) > 1 || frame.client !== before.client
+      || !frame.samePort || !frame.sameAnswer), 'changed scroll offset or identity').toEqual([]);
+    expect.soft(sampled.filter(frame => !['outer pending', 'reveal'].includes(frame.phase) && frame.accessibleTabs > 0),
+      'accessible old tabs during held reads').toEqual([]);
+    expect.soft(heldAnswer).toEqual({ mounted: true, hidden: true });
+    expect.soft(accessible).toEqual([0, 0, 0]);
+    expect(Math.abs(held.height - before.height)).toBeLessThanOrEqual(1);
+    expect(held.client).toBe(before.client);
+    expect(Math.abs(held.top - before.top)).toBeLessThanOrEqual(1);
+    await expect.poll(async () => Math.abs((await metrics()).top - before.top), { timeout: 3_000 }).toBeLessThanOrEqual(1);
+    expect(await main.evaluate((el, previous) => el === previous, port)).toBe(true);
+    expect(await workbench.evaluate((el, previous) => el === previous, answer)).toBe(true);
+  });
+
   test('sidebar hierarchy expands vendor, process and model and opens its registered project target', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
     await page.goto('/log-dev/log-models');

@@ -4,12 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { testTime } from '../../../test/test-support/time';
 import type { Attempt, GateDecision, LifecycleApi, Model, Project, QueueStatus, ReadState, RequestDetail, RequestRow, RoundDetail, ScreenProps } from '../contracts';
 import { GatePanel } from '../GatePanel';
-import { RoundScreen } from '../RoundScreen';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { pageCopy } from '../Round.messages';
 import { ModelsScreen } from '../ModelsScreen';
 import { QueueWindow, RequestDrawer, RequestsScreen } from '../RequestsScreen';
-import { fakeUi } from './presentation';
+import { fakeUi, protectedFixtures, RoundScreen } from './presentation';
 
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const AT = '2026-11-08T11:40:00Z';
@@ -38,7 +37,7 @@ describe('lifecycle instants use the host Kernel notation (#2587)', () => {
     expect(document.body.textContent).not.toMatch(/KST/);
   });
   it('renders the request lease in summary notation and attempt history in feed notation', () => {
-    wrap(<RequestDrawer {...props({ requestDetail: detail })} requestId={ID} onClose={vi.fn()} />);
+    wrap(<RequestDrawer {...protectedFixtures(props({ requestDetail: detail }))} requestId={ID} onClose={vi.fn()} />);
     const drawer = screen.getByRole('dialog', { name: '검증 실행 요청 상세' });
     expect(within(drawer).getByText(`summary:${AT}`).closest('p')).toHaveTextContent(`우선순위 1 · lease 만료 summary:${AT}`);
     const started = within(drawer).getByText(`feed:${AT}`);
@@ -50,7 +49,7 @@ describe('lifecycle instants use the host Kernel notation (#2587)', () => {
     ['a heartbeat', AT, `하트비트 list:${AT}`],
     ['no heartbeat yet', null, '하트비트 없음'],
   ] as const)('renders the request list progress with %s', (_, lastHeartbeatAt, text) => {
-    wrap(<RequestsScreen {...props({ requests: { rows: [{ ...row, lastHeartbeatAt }], total: 1 }, queueStatus: queue('Asia/Seoul') })} />);
+    wrap(<RequestsScreen {...protectedFixtures(props({ requests: { rows: [{ ...row, lastHeartbeatAt }], total: 1 }, queueStatus: queue('Asia/Seoul') }))} />);
     const table = screen.getByRole('table', { name: '검증 실행 요청' });
     expect(within(table).getByText(/^하트비트/).textContent).toBe(text);
     expect(within(table).getByRole('columnheader', { name: '진행' })).toBeVisible();

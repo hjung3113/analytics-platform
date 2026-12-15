@@ -1,4 +1,8 @@
-import type { Presentation, TableParts } from '../contracts';
+import { useState, type ComponentProps } from 'react';
+import { ProjectScreen as MountedProjectScreen } from '../ProjectScreen';
+import { RoundFrame as MountedRoundFrame } from '../RoundScreen';
+import type { Params, Presentation, Project, ProtectedDrawerParts, ProtectedLifecycleApi, ProtectedPresentation, ReadState, ScreenProps, TableParts } from '../contracts';
+import type { ProtectedRead } from '../readAdmission';
 
 /** The one fake `ui.table` for these tests: renders every `TableParts` slot, so a new slot is added here once (#2365). */
 export function Table<T extends { id: string }>(p: TableParts<T>) {
@@ -32,4 +36,54 @@ export function fakeUi(overrides: { [K in keyof Presentation]?: Presentation[K] 
   const ui: Record<string, unknown> = { ...defaults, ...overrides };
   for (const key of Object.keys(ui)) if (ui[key] === undefined) delete ui[key];
   return ui as Presentation;
+}
+
+export function fixtureRead<T>(read: Omit<ReadState<T>, 'retry'> & { retry?: () => void }, key: string, enabled = true): ReadState<T> {
+  const retry = read.retry ?? (() => undefined);
+  if (read.protection) return { ...read, retry };
+  const outcome: ProtectedRead['outcome'] = read.denied ? 'lost'
+    : read.status === 'loading' || read.refreshing ? 'pending'
+      : read.status === 'error' ? 'blocked'
+        : read.data === null ? 'empty' : 'answered';
+  return { ...read, retry, protection: { key, gateClosed: !enabled, refreshEpoch: 0, outcome } };
+}
+
+type RegionParts = Parameters<ProtectedPresentation['region']>[0];
+function FixtureRegion(parts: RegionParts) {
+  const [answer, setAnswer] = useState(parts.reading ? null : parts.children);
+  if (!parts.reading && answer !== parts.children) setAnswer(parts.children);
+  return <>
+    {parts.reading ? <p role="status">불러오는 중…</p> : null}
+    <div hidden={parts.reading}>{parts.reading ? answer : parts.children}</div>
+  </>;
+}
+const protectedRegion: Pick<ProtectedPresentation, 'region'> = {
+  region: parts => parts.terminal ? parts.children : <FixtureRegion key={parts.identity} {...parts} />,
+};
+
+export function protectedFixtures(props: ScreenProps) {
+  const api: ProtectedLifecycleApi = {
+    ...props.api,
+    useRead<T>(name: string, params: Params, enabled = true) {
+      const read = props.api.useRead<T>(name, params, enabled);
+      return fixtureRead(read, JSON.stringify([name, params]), enabled);
+    },
+    useSharedRead: props.api.useSharedRead ?? props.api.useRead,
+  };
+  const detailDrawer = ({ subject, fallbackTitle, ...parts }: ProtectedDrawerParts) =>
+    props.ui.drawer({ ...parts, subject, fallbackTitle, title: subject.isHeld ? parts.title : fallbackTitle });
+  return { ...props, api, detailDrawer, protectedRegion };
+}
+
+export function ProjectScreen(props: Omit<ComponentProps<typeof MountedProjectScreen>, 'api' | 'protectedRegion'> & ScreenProps) {
+  return <MountedProjectScreen {...props} {...protectedFixtures(props)} />;
+}
+
+type RoundFixtures = Omit<ComponentProps<typeof MountedRoundFrame>, 'api' | 'protectedRegion'> & ScreenProps;
+export function RoundFrame(props: RoundFixtures) {
+  return <MountedRoundFrame {...props} {...protectedFixtures(props)} projectQuery={fixtureRead(props.projectQuery, props.projectId)} />;
+}
+
+export function RoundScreen({ project, ...props }: ScreenProps & { roundId: string; project: Project }) {
+  return <RoundFrame {...props} projectId={project.id} projectQuery={{ status: 'done', data: project, retry: () => undefined }} />;
 }

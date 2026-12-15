@@ -3,6 +3,7 @@ export { ModelsScreen, ProtectedModelsScreen, MODEL_SEARCH_MAX_LENGTH } from '..
 export { ProjectScreen, workspaceRoundPanelAddress } from '../../features/log-lifecycle/ProjectScreen';
 export { isWorkspaceStage } from '../../features/log-lifecycle/workspace-stages';
 export { RequestsScreen } from '../../features/log-lifecycle/RequestsScreen';
+export type { ProtectedDrawerParts } from '../../features/log-lifecycle/contracts';
 export type { Project, Round, RoundDetail, ProjectSoftwarePickerProps, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueState, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent, LifecycleApi, ProtectedLifecycleApi, SharedLifecycleRead, Presentation, ProtectedPresentation, ScreenProps, Model, ProjectEvent, Column, TableParts, DrawerParts, Params, ReadState, Action, WriteResult, VfItemDetailParts } from '../../features/log-lifecycle/contracts';
 export { MenuQueryHost } from '../../lib/host/MenuQueryHost';
 export { isRequestPeriodValue } from '../../features/log-lifecycle/requestPeriod';
@@ -22,8 +23,7 @@ export { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError
 export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, parseResultRecipient, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-shared';
 export { EvidenceExcerptDrawer, EvidenceExcerptText } from '../../features/log-lifecycle/EvidenceExcerptDrawer';
 export { ProjectRegistrationFields } from '../../features/log-lifecycle/ProjectRegistrationFields';
-export { combineAdmissions, nextStepDecision, readAdmission, type Admission, type NextStepDecision } from '../../features/log-lifecycle/readAdmission';
 export type { ProjectOwnerInput, ProjectRegistrationInput } from '../../features/log-lifecycle/contracts';
 
-export { assertSubject, evaluateSubject, proveRead, requireRight, type SubjectHandle } from '../../features/log-lifecycle/readAdmission';
+export { assertSubject, evaluateSubject, hasReadAnswer, proveRead, requireRight, type SubjectHandle } from '../../features/log-lifecycle/readAdmission';
 export { useSubject } from '../../features/log-lifecycle/protectedSubject';

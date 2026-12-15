@@ -8,7 +8,7 @@ import { formText, projectText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
 import { useHostText } from '../../lib/host/host-text';
-import { combineAdmissions, readAdmission } from './readAdmission';
+import { evaluateSubject, proveRead, requireRight } from './readAdmission';
 import { useWriteAdmission } from './useWriteAdmission';
 import { useWriteAction, WriteActionSlot } from './WriteActionSlot';
 
@@ -74,19 +74,15 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
   projectProof: ReadState<Pick<Project, 'id'>>, canContribute: boolean | undefined, canLink: boolean | undefined, discussionVisited: boolean,
   roundClosed = round.status === 'closed' || roundProof.data?.status === 'closed') {
   const firstPage = useRoundDiscussionRead(api, round.id, discussionVisited);
-  const projectAdmission = readAdmission(projectProof, data => data.id === round.projectId);
-  const roundAdmission = readAdmission(roundProof, data => data.id === round.id && data.projectId === round.projectId);
-  const issueAdmission = combineAdmissions(projectAdmission, roundAdmission);
-  const commentAdmission = combineAdmissions(
-    canContribute === true ? 'held' : 'lost',
-    issueAdmission,
-    readAdmission(firstPage, () => true),
-  );
-  const registerAdmission = combineAdmissions(canContribute === true ? 'held' : 'lost', issueAdmission);
-  const linkAdmission = combineAdmissions(canLink === true ? 'held' : 'lost', issueAdmission);
-  const comment = useWriteAdmission(identity, commentAdmission, firstPage);
-  const register = useWriteAdmission(identity, registerAdmission, roundProof);
-  const linking = useWriteAdmission(identity, linkAdmission, roundProof);
+  const project = proveRead(projectProof, data => data?.id === round.projectId ? data : null);
+  const currentRound = proveRead(roundProof, data => data?.id === round.id && data.projectId === round.projectId ? data : null);
+  const issueSubject = evaluateSubject(identity, currentRound, project);
+  const issueLost = issueSubject.isLost;
+  const contribute = requireRight(canContribute === true);
+  const commentSubject = evaluateSubject(identity, currentRound, project, contribute, proveRead(firstPage, answer => answer));
+  const comment = useWriteAdmission(commentSubject, firstPage);
+  const register = useWriteAdmission(evaluateSubject(identity, currentRound, project, contribute), roundProof);
+  const linking = useWriteAdmission(evaluateSubject(identity, currentRound, project, requireRight(canLink === true)), roundProof);
   const commentSlots = useDiscussionSlots(comment);
   const registerSlots = useDiscussionSlots(register);
   const linkSlots = useDiscussionSlots(linking);
@@ -112,24 +108,24 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
   const [pendingEvidence, setPendingEvidence] = useState<PendingEvidence | null>(null);
   const [occurrenceDeliveries, setOccurrenceDeliveries] = useState<readonly OccurrenceDelivery[]>([]);
   const resetDeliveries = occurrenceDeliveries.some(entry => entry.identity !== identity)
-    || (issueAdmission === 'lost' && occurrenceDeliveries.length > 0);
+    || (issueLost && occurrenceDeliveries.length > 0);
   const currentDeliveries = resetDeliveries
-    ? (issueAdmission === 'lost' ? [] : occurrenceDeliveries.filter(entry => entry.identity === identity))
+    ? (issueLost ? [] : occurrenceDeliveries.filter(entry => entry.identity === identity))
     : occurrenceDeliveries;
   if (currentDeliveries !== occurrenceDeliveries) setOccurrenceDeliveries(currentDeliveries);
   const [discarded, setDiscarded] = useState<{ identity: string; byKey: Record<string, DiscardedLink> }>({ identity, byKey: {} });
   const resetDiscarded = discarded.identity !== identity
-    || (issueAdmission === 'lost' && Object.keys(discarded.byKey).length > 0);
+    || (issueLost && Object.keys(discarded.byKey).length > 0);
   const currentDiscarded = resetDiscarded ? { identity, byKey: {} } : discarded;
   if (currentDiscarded !== discarded) setDiscarded(currentDiscarded);
-  const readableRef = useRef({ mounted: true, identity, issueAdmission, roundClosed });
+  const readableRef = useRef({ mounted: true, identity, issueLost, roundClosed });
   useLayoutEffect(() => {
-    readableRef.current = { mounted: true, identity, issueAdmission, roundClosed };
+    readableRef.current = { mounted: true, identity, issueLost, roundClosed };
     return () => { readableRef.current.mounted = false; };
   });
   const recordDiscarded = (key: string, linked: LinkDone, reason: EvidenceDiscardReason | null) => {
     setDiscarded(previous => {
-      if (!readableRef.current.mounted || readableRef.current.identity !== identity || readableRef.current.issueAdmission === 'lost') {
+      if (!readableRef.current.mounted || readableRef.current.identity !== identity || readableRef.current.issueLost) {
         return previous;
       }
       const base = previous.identity === identity ? previous.byKey : {};
@@ -180,7 +176,7 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
           && chain
           && readableRef.current.mounted
           && readableRef.current.identity === startedIdentity
-          && readableRef.current.issueAdmission !== 'lost'
+          && !readableRef.current.issueLost
         ) {
           const linked: LinkDone = { issueId: chain.issueId, added: next.data?.added !== false, count: null };
           const reason: EvidenceDiscardReason | null = chain.refs
@@ -234,7 +230,7 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
   const dispatchedEvidence = useRef<symbol | null>(null);
   useEffect(() => {
     if (!pendingEvidence) return;
-    if (issueAdmission === 'lost' || pendingEvidence.identity !== identity) {
+    if (issueLost || pendingEvidence.identity !== identity) {
       setPendingEvidence(null);
       return;
     }
@@ -265,11 +261,11 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
         pendingEvidence.occurrence,
       );
     }
-  }, [pendingEvidence, issueAdmission, identity, linking.decision, linking.generation, evidenceAction.action]);
+  }, [pendingEvidence, issueLost, identity, linking.decision, linking.generation, evidenceAction.action]);
 
   const occurrenceGens = new Set<number>();
   if (linking.active) occurrenceGens.add(linking.generation);
-  if (issueAdmission !== 'lost') {
+  if (!issueLost) {
     for (const delivery of currentDeliveries) {
       if (delivery.identity === identity) occurrenceGens.add(delivery.generation);
     }
@@ -296,7 +292,7 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
       ))}
       {linking.active && <WriteActionSlot key={`evidence:${linking.generation}`} api={api} name="validationIssueLinkEvidence" onAction={evidenceAction.onAction} />}
     </>,
-    firstPage, commentAdmission, commentRefusal: comment.refusal, registerRefusal: register.refusal, linkRefusal: linking.refusal,
+    firstPage, commentSubject, commentRefusal: comment.refusal, registerRefusal: register.refusal, linkRefusal: linking.refusal,
     awaitingCommentProof: comment.awaitingProof, awaitingRegisterProof: register.awaitingProof, awaitingLinkProof: linking.awaitingProof,
     canRegister: register.canSubmit, canLink: linking.canSubmit,
     canRetry: (key: string) => ownerFor(key).canSubmit,
@@ -468,12 +464,12 @@ export function RoundDiscussion({ api, round, canContribute, controller }: {
   return <Section title={tx(discussionText.roundDiscussionTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.roundDiscussionDesc(round.seq))}</p>
     <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem api={api} comment={c} />} firstPage={controller.firstPage} />
     {controller.commentRefusal && <WriteError result={controller.commentRefusal} />}
-    {canContribute && !controller.awaitingCommentProof && controller.commentAdmission !== 'lost' ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} disabled={controller.commentAdmission === 'proving'} /> : null}
+    {canContribute && !controller.awaitingCommentProof && !controller.commentSubject.isLost ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} disabled={!controller.commentSubject.isHeld} /> : null}
   </Section>;
 }
 
 /** Registration without a rule: title and free description (optional expected/actual/repro). Saved → its thread opens. */
-export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, onSaved }: Pick<ScreenProps, 'ui'> & { round: RoundDetail; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onSaved(issueId: string): void }) {
+export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, onSaved, withholdRound }: Pick<ScreenProps, 'ui'> & { round: RoundDetail; controller: DiscussionController; returnFocusRef: RefObject<HTMLElement | null>; onClose(): void; onSaved(issueId: string): void; withholdRound?: boolean }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const key = `register:${round.id}`;
@@ -510,7 +506,7 @@ export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, 
     <WriteFeedback controller={controller} slotKey={key} onRetry={() => { requested.current = controller.retry(key); }} />
     <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked || !controller.canRegister}>{pending ? tx(formText.saving) : tx(roundText.registerItem)}</Button></div>
   </form>}</>;
-  return ui.drawer({ title: tx(roundText.registerItem), subtitle: tx(projectText.roundSeq(round.seq)), body, requestClose: onClose, returnFocusRef });
+  return ui.drawer({ draft: true, title: tx(roundText.registerItem), ...(withholdRound ? {} : { subtitle: tx(projectText.roundSeq(round.seq)) }), body, requestClose: onClose, returnFocusRef });
 }
 
 /** Read-only status shown when a saved occurrence's pending evidence step was discarded after link access ended. */

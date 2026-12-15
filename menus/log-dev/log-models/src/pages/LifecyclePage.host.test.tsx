@@ -61,8 +61,16 @@ const lifetimeReads = {
   roundDetail: lifetimeRefresh('roundDetail'),
   projectDetail: lifetimeRefresh('projectDetail'),
   roundDiscussion: lifetimeRefresh('roundDiscussion'),
+  models: lifetimeRefresh('models'),
+  rounds: lifetimeRefresh('rounds'),
+  roundResults: { ...lifetimeRefresh('roundDetail'), id: 'syntheticLifetime.roundResults',
+    invalidates: ['roundDetail', 'requestDetail', 'ruleResults'].map(endpointNamed) },
 };
 type LifetimeRead = keyof typeof lifetimeReads;
+function vfReadOwner(params: Record<string, unknown>) {
+  return { projectId: ID, roundId: params.roundId, requestId: params.requestId, attemptId: params.attemptId };
+}
+
 function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; roundPath?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean; omitGatePermission?: boolean; probes?: boolean; contribute?: boolean; link?: boolean } = {}) {
   const projectId = options.projectId ?? ID;
   const extraPermissions = Array.isArray(extra) ? extra : [];
@@ -117,8 +125,11 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     const round = useMenuAction(lifetimeReads.roundDetail);
     const projectDetail = useMenuAction(lifetimeReads.projectDetail);
     const discussion = useMenuAction(lifetimeReads.roundDiscussion);
+    const models = useMenuAction(lifetimeReads.models);
+    const rounds = useMenuAction(lifetimeReads.rounds);
+    const roundResults = useMenuAction(lifetimeReads.roundResults);
     refreshRead = async name => {
-      const write = { roundDetail: round, projectDetail, roundDiscussion: discussion }[name];
+      const write = { roundDetail: round, projectDetail, roundDiscussion: discussion, models, rounds, roundResults }[name];
       await write.run({ id: ID }, { expectedVersion: '7' });
     };
     updateProject = () => { void action.run({ id: ID, ownerActorId: ID }, { expectedVersion: '7' }); };
@@ -330,7 +341,8 @@ describe('lifecycle interactions with the real Kernel host', () => {
       const before = reads('evidenceStates');
       network(false);
       click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
-      await waitFor(() => expect(dialog()).toContain('R-002'));
+      await waitFor(() => expect(dialog()).toContain('규칙 상세'));
+      expect(dialog()).not.toContain('R-002');
       await act(async () => { await settleQueries(); });
       expect(dialog()).not.toContain('발췌 열람 전');
       expect([...document.querySelectorAll('button')].some(b => b.textContent === '발췌 보기')).toBe(false);
@@ -433,7 +445,12 @@ describe('lifecycle interactions with the real Kernel host', () => {
     });
   });
   it('uses 차수 in request registration errors returned by the server', async () => {
-    const t = mount('', 1, 'requests', q => q.endpoint === 'logLifecycle.queueStatus' ? ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: true }) : undefined);
+    const t = mount('', 1, 'requests', q => {
+      if (q.endpoint === 'logLifecycle.rounds') return ok({ rows: [{ ...round, projectId: B }] });
+      if (q.endpoint === 'logLifecycle.queueStatus') {
+        return ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: true });
+      }
+    });
     await waitFor(() => expect(button('요청 등록')).toBeTruthy());
     click(button('요청 등록'));
     await waitFor(() => expect(document.querySelector('[role="combobox"]#request-project')).not.toBeNull());
@@ -467,6 +484,141 @@ describe('lifecycle interactions with the real Kernel host', () => {
     click(element('[role="combobox"]#request-project'));
     await waitFor(() => expect(text('MODEL-B · 다른 모델')).toBe(true));
     expect(query().get('modelId')).toBe(ID);
+  });
+  it('keeps the original model search focused while free Request registration waits for the selected Round', async () => {
+    const choice = ok({ rows: [{ ...round, projectId: B }] });
+    let hold = false;
+    let reveal!: (reply: ApiResponse<never>) => void;
+    const pending = new Promise<ApiResponse<never>>(resolve => { reveal = resolve; });
+    const host = mount('', 1, 'requests', q => {
+      if (q.endpoint === 'logLifecycle.rounds') return hold ? pending : choice;
+      if (q.endpoint === 'logLifecycle.queueStatus') {
+        return ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: true });
+      }
+    }, { probes: true });
+    const user = userEvent.setup();
+    await waitFor(() => expect(button('요청 등록')).toBeEnabled());
+    click(button('요청 등록'));
+    const dialog = within(await within(document.body).findByRole('dialog', { name: '요청 등록' }));
+    const model = dialog.getByRole('textbox', { name: '모델 검색' });
+    const projectPicker = () => dialog.getByRole('combobox', { name: /개발 건 선택/ });
+    const roundPicker = () => dialog.getByRole('combobox', { name: /^차수/ });
+    const submit = dialog.getByRole('button', { name: '요청 등록' });
+    change('#request-model', 'MODEL-B');
+    await waitFor(() => expect(projectPicker()).toBeEnabled());
+    click(projectPicker());
+    click(await within(document.body).findByRole('option', { name: 'MODEL-B · 다른 모델' }));
+    await waitFor(() => expect(roundPicker()).toBeEnabled());
+    click(roundPicker());
+    click(await within(document.body).findByRole('option', { name: `${round.seq}차` }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    act(() => model.focus());
+
+    hold = true;
+    await host.refresh('rounds');
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(model).toHaveFocus();
+    expect(model).not.toBeDisabled();
+    expect(projectPicker()).toBeDisabled();
+    expect(dialog.queryByRole('combobox', { name: /^차수/ })).toBeNull();
+    await user.keyboard('X{Enter}');
+    click(projectPicker());
+    click(submit);
+    expect(within(document.body).queryByRole('listbox')).toBeNull();
+    await user.click(model);
+    await user.keyboard('Y');
+    expect(model).toHaveValue('MODEL-B');
+    expect(host.sent).toHaveLength(0);
+
+    await act(async () => reveal(choice));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(dialog.getByRole('textbox', { name: '모델 검색' })).toBe(model);
+    expect(model).toHaveFocus();
+    expect(roundPicker()).toHaveTextContent(`${round.seq}차`);
+    await user.keyboard('{End}Z');
+    expect(model).toHaveValue('MODEL-BZ');
+  });
+  it.each(['rounds', 'models'] as const)('retires the free Request attempt when its %s proof ends', async loss => {
+    const selected = { ...round, projectId: B };
+    const viable = { ...selected, id: B, seq: selected.seq + 1 };
+    let modelMissing = false;
+    let selectedClosed = false;
+    const host = mount('', 1, 'requests', q => {
+      if (q.endpoint === 'logLifecycle.models' && modelMissing) return ok({ rows: [], total: 0 });
+      if (q.endpoint === 'logLifecycle.rounds') {
+        expect(q.params.projectId).toBe(B);
+        return ok({ rows: [selectedClosed ? { ...selected, status: 'closed' } : selected, viable] });
+      }
+      if (q.endpoint === 'logLifecycle.queueStatus') return ok({
+        runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true },
+        serverAt: AT, immediateLimit: 2, withinWindow: true,
+      });
+    }, { probes: true });
+    await waitFor(() => expect(button('요청 등록')).toBeEnabled());
+    click(button('요청 등록'));
+    const view = await within(document.body).findByRole('dialog', { name: '요청 등록' });
+    const dialog = within(view);
+    const model = dialog.getByRole('textbox', { name: '모델 검색' });
+    const submit = dialog.getByRole('button', { name: '요청 등록' });
+    const roundPicker = () => dialog.getByRole('combobox', { name: /^차수/ });
+    const closedNotice = '고른 차수가 닫혀 선택을 지웠습니다.';
+    const retry = () => dialog.queryByRole('button', { name: '같은 요청 다시 확인' });
+    async function choose(picker: RegExp, option: string) {
+      await waitFor(() => expect(dialog.getByRole('combobox', { name: picker })).toBeEnabled());
+      click(dialog.getByRole('combobox', { name: picker }));
+      click(await within(document.body).findByRole('option', { name: option }));
+    }
+    await choose(/개발 건 선택/, 'MODEL-B · 다른 모델');
+    await choose(/^차수/, `${selected.seq}차`);
+    click(submit);
+    await waitFor(() => expect(host.sent[0]?.request).toMatchObject({
+      action: 'logLifecycle.requestCreate', input: { roundId: selected.id },
+    }));
+    const settle = (index: number, outcome: 'ok' | 'error' | 'unknown', data: unknown = null) => act(async () => host.sent[index]!.resolve({
+      outcome, data, version: null, replayed: false, correlationId: 'synthetic-register', fieldErrors: [],
+    }));
+    await settle(0, loss === 'rounds' ? 'unknown' : 'error');
+    await waitFor(() => expect(retry()).toBeEnabled());
+    expect(model).toBeDisabled();
+    click(retry()!);
+    await waitFor(() => expect(host.sent[1]?.request).toBe(host.sent[0]?.request));
+
+    selectedClosed = true;
+    if (loss === 'models') modelMissing = true;
+    await host.refresh(loss);
+    await waitFor(() => {
+      expect(retry()).toBeNull();
+      expect(dialog.getByRole('textbox', { name: '모델 검색' })).toBe(model);
+      expect(model).toBeEnabled();
+      expect(model).not.toHaveAttribute('readonly');
+    });
+    expect(host.sent).toHaveLength(2);
+    if (loss === 'rounds') {
+      expect(roundPicker()).toHaveTextContent('열린 차수 선택');
+      expect(roundPicker()).toHaveAccessibleDescription(closedNotice);
+    } else {
+      expect(dialog.queryByText(closedNotice)).toBeNull();
+    }
+    if (loss === 'models') {
+      modelMissing = false;
+      change('#request-model', 'MODEL-B');
+      await choose(/개발 건 선택/, 'MODEL-B · 다른 모델');
+    }
+    await choose(/^차수/, `${viable.seq}차`);
+    expect(dialog.queryByText(closedNotice)).toBeNull();
+    act(() => model.focus());
+    click(submit);
+    await waitFor(() => expect(host.sent[2]?.request).toMatchObject({
+      action: 'logLifecycle.requestCreate', input: { roundId: viable.id },
+    }));
+    expect(host.sent[2]!.request.idempotencyKey).not.toBe(host.sent[0]!.request.idempotencyKey);
+    await settle(1, 'ok', { requestId: ID });
+    expect(view).toBeInTheDocument();
+    expect(retry()).toBeNull();
+    expect(dialog.getByRole('combobox', { name: /^차수/ })).toHaveTextContent(`${viable.seq}차`);
+    expect(model).toHaveFocus();
+    await settle(2, 'ok', { requestId: B });
+    await waitFor(() => expect(view).not.toBeInTheDocument());
   });
   it('preserves the placement node when opening a Round within the same project', async () => {
     const node = `v/${ID}/p/none/m/${B}`;
@@ -622,6 +774,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     }
     await waitFor(() => expect(t.sent).toHaveLength(1));
     await act(async () => { t.sent[0]!.resolve({ outcome: 'unknown', data: null, fieldErrors: [], version: null, replayed: false, correlationId: 'retry-test' }); await settleQueries(); });
+    await waitFor(() => expect(button('같은 요청 다시 확인')).toBeEnabled());
     click(button('같은 요청 다시 확인'));
     await waitFor(() => expect(t.sent).toHaveLength(2));
     expect(t.sent[1]!.request).toBe(t.sent[0]!.request);
@@ -1833,7 +1986,7 @@ it('re-reads VF detail on reopen and removes decision reasons when access is den
     if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
     if (!q.params.itemId) return ok({ ...body, selected: null });
     if (revoked) return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never>;
-    return ok({ ...body, selected: { ...row, reason, evidenceRefs: [], ruleResultIds: [], decisions: [{ ...decision, reason }] } });
+    return ok({ ...body, selected: { ...row, ...vfReadOwner(q.params), reason, evidenceRefs: [], ruleResultIds: [], decisions: [{ ...decision, reason }] } });
   });
   await waitFor(() => expect(button('VF-001')).toBeTruthy());
   click(button('VF-001'));
@@ -2704,7 +2857,8 @@ describe('workspace project lifetime and evidence', () => {
 
   it('marks and scrolls to the exact failure line while keeping the surrounding excerpt', async () => {
     mount('', 0, 'project', q => projected(q) ?? (q.endpoint === 'logLifecycle.roundLogEntryPreview'
-      ? ok({ rows: [{ row: 1, cells: ['before'] }, { row: 2, cells: ['failed'] }, { row: 3, cells: ['after'] }],
+      ? ok({ fileRef: previewRef, sha256: 'a'.repeat(64), lineCount: 3, nextFrom: null,
+        rows: [{ row: 1, cells: ['before'] }, { row: 2, cells: ['failed'] }, { row: 3, cells: ['after'] }],
         truncated: { columns: false, cells: false }, encodingReplaced: false }) : undefined));
     await waitFor(() => expect(roundSelector()).toBeVisible());
     selectWorkspaceRound('3차 종료');
@@ -2873,6 +3027,77 @@ async function workspaceSend({ delayRefresh = false }: { delayRefresh?: boolean 
   }));
   return { ...t, admitReceipt, replaceRound: () => { openRoundId = B; }, record: () => { resultSent = { at: AT, recipient: '합성 검증팀', actorId: ID }; } };
 }
+
+it.each(['absent', 'forbidden'] as const)('retires Workspace Send on independent exact Round %s and starts clean after recovery', async loss => {
+  let detail: ApiResponse<never> | Promise<ApiResponse<never>> = ok(round);
+  const host = mount('&stage=send', 0, 'project', q => {
+    if (q.endpoint === 'logLifecycle.roundDetail') {
+      expect(q.params.roundId).toBe(ID);
+      return detail;
+    }
+  }, { probes: true });
+  const recipient = () => within(sendDialog()).getByRole('textbox');
+  const sendOpen = () => within(document.body).queryByRole('dialog', { name: sendLabel });
+  const settle = (index: number, outcome: 'ok' | 'error') => act(async () => host.sent[index]!.resolve({
+    outcome, data: null, version: null, replayed: false, correlationId: 'synthetic-send', fieldErrors: [],
+  }));
+  await openWorkspaceSend();
+  change('[role="dialog"] form input', 'Original synthetic recipient');
+
+  let reveal!: (reply: ApiResponse<never>) => void;
+  detail = new Promise(resolve => { reveal = resolve; });
+  const outerReads = host.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length;
+  const exactReads = host.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail').length;
+  await host.refresh('roundDetail');
+  await waitFor(() => expect(host.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail').length).toBeGreaterThan(exactReads));
+  expect(host.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace')).toHaveLength(outerReads);
+  detail = ok(round);
+  await act(async () => reveal(ok(round)));
+  if (!sendOpen()) await openWorkspaceSend();
+  expect(recipient()).toHaveValue('Original synthetic recipient');
+  click(sendSubmit());
+  await waitFor(() => expect(host.sent).toHaveLength(1));
+  if (loss === 'forbidden') {
+    await settle(0, 'error');
+    await waitFor(() => expect(retrySend()).toBeEnabled());
+    click(retrySend());
+    await waitFor(() => expect(host.sent[1]?.request).toBe(host.sent[0]?.request));
+  }
+
+  detail = loss === 'absent' ? ok(null) : { ...ok(null), outcome: 'forbidden' };
+  await host.refresh('roundDetail');
+  await waitFor(() => expect(sendOpen()).toBeNull());
+  expect(host.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace')).toHaveLength(outerReads);
+  detail = ok(round);
+  await host.refresh('roundDetail');
+  await openWorkspaceSend();
+  expect(recipient()).toHaveValue('');
+  expect(within(sendDialog()).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull();
+  expect(within(sendDialog()).queryByRole('alert')).toBeNull();
+  change('[role="dialog"] form input', 'Fresh synthetic recipient');
+  const focus = recipient();
+  act(() => focus.focus());
+  const retired = loss === 'absent' ? 0 : 1;
+  // A successful retired send still invalidates Workspace and suspends its current popover.
+  if (loss === 'forbidden') act(() => focus.blur());
+  await settle(retired, loss === 'absent' ? 'error' : 'ok');
+  if (loss === 'forbidden') {
+    expect(document.body).toHaveFocus();
+    await openWorkspaceSend();
+  } else {
+    expect(focus).toHaveFocus();
+  }
+  await waitFor(() => expect(recipient()).toHaveValue('Fresh synthetic recipient'));
+  expect(within(sendDialog()).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull();
+  expect(host.sent).toHaveLength(retired + 1);
+  click(sendSubmit());
+  await waitFor(() => expect(host.sent[retired + 1]?.request).toMatchObject({
+    action: 'logLifecycle.roundResultSend', input: { roundId: ID, recipient: 'Fresh synthetic recipient' },
+  }));
+  expect(host.sent[retired + 1]!.request.idempotencyKey).not.toBe(host.sent[0]!.request.idempotencyKey);
+  await settle(retired + 1, 'ok');
+  await waitFor(() => expect(sendOpen()).toBeNull());
+});
 
 it.each(['recipient', 'reopened from outside', 'outside', 'outside then blur', 'stage', 'owner'] as const)(
   'settles a reopened pending send after a deferred receipt with focus on %s',
@@ -3059,7 +3284,7 @@ it('restores the rule opened from VF under the review stage', async () => {
   const item = { itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold' };
   const read: NonNullable<typeof extraRead> = q => {
     if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
-    const selected = q.params.itemId ? { ...item, evidenceRefs: [], ruleResultIds: [ruleId], decisions: [] } : null;
+    const selected = q.params.itemId ? { ...item, ...vfReadOwner(q.params), evidenceRefs: [], ruleResultIds: [ruleId], decisions: [] } : null;
     return ok({ verdictRevision: 'synthetic', counts: { all: 1, pending: 0, stale: 0, hold: 1, missing: 0 },
       rows: [item], nextCursor: null, selected, followups: { updateNeeded: false } });
   };
@@ -3585,7 +3810,7 @@ describe('standalone Round Gate VF summary', () => {
       }
       const pending = target === earlier ? 9 : 1;
       return ok({ verdictRevision: 'synthetic', counts: { all: pending, pending, stale: 0, hold: 0, missing: 0 },
-        rows: [reviewItem], selected: q.params.itemId ? reviewItem : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
+        rows: [reviewItem], selected: q.params.itemId ? { ...reviewItem, ...vfReadOwner(q.params) } : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
     });
   }
 
@@ -3789,7 +4014,8 @@ describe('Round owner lifetime', () => {
     await sendGate(t);
     failed = true;
     await answer(t, 0, 'unknown');
-    await waitFor(() => expect(reason()).toBeNull());
+    await waitFor(() => expect(reason()).toBeDisabled());
+    expect(reason()).toHaveValue(gateDraftReason);
     failed = false;
     await retryRead();
     await retryWrite(t);
@@ -3844,7 +4070,8 @@ describe('Round owner lifetime', () => {
     failed = true;
     await answer(t, 0, 'unknown');
     await waitFor(() => expect(button(readRetry)).toBeEnabled());
-    expect(reason()).toBeNull();
+    expect(reason()).toBeDisabled();
+    expect(reason()).toHaveValue(gateDraftReason);
     expect(t.sent).toHaveLength(1);
     failed = false;
     await retryRead();
@@ -3862,7 +4089,8 @@ describe('Round owner lifetime', () => {
     expect(button('차수 종료', drawer)).toBeDisabled();
     expect(button(retryName, drawer)).toBeDisabled();
     failed = false;
-    await retryRead();
+    if (endpoint === 'roundDetail') click(button(readRetry, drawer));
+    else await retryRead();
     await retryWrite(t);
   });
 
@@ -3939,7 +4167,7 @@ describe('Round owner lifetime', () => {
       if (overridden) return overridden;
       if (q.endpoint === 'logLifecycle.vfReviewItems') return ok({
         verdictRevision: 'synthetic', counts: { all: 1, pending: 1, stale: 0, hold: 0, missing: 0 }, rows: [item],
-        selected: q.params.itemId ? item : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false },
+        selected: q.params.itemId ? { ...item, ...vfReadOwner(q.params) } : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false },
       });
       if (q.endpoint === 'logLifecycle.roundDiscussion') return ok({ rows: [] });
       return undefined;
@@ -4073,7 +4301,7 @@ describe('Round owner lifetime', () => {
       if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
       const pending = q.params.attemptId === B ? 1 : 9;
       return ok({ verdictRevision: 'synthetic', counts: { all: pending, pending, stale: 0, hold: 0, missing: 0 },
-        rows: [item], selected: q.params.itemId ? item : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
+        rows: [item], selected: q.params.itemId ? { ...item, ...vfReadOwner(q.params) } : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
     });
   }
 
@@ -4124,9 +4352,13 @@ describe('Round owner lifetime', () => {
     expect(await openVfItem()).toHaveValue('');
   });
 
-  function registrationHost() {
+  function registrationHost(holdRound?: () => Promise<void> | undefined) {
     let saved = false;
     const t = host('&stage=review&view=verify', q => {
+      if (q.endpoint === 'logLifecycle.roundDetail') {
+        const held = holdRound?.();
+        if (held) return held.then(() => twoRoundRead(q) ?? ok(round));
+      }
       if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: saved ? [issueRow(B, title)] : [] });
       if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(issueDetail(B, title, draft));
       if (q.endpoint.startsWith('logLifecycle.validationIssue')) return ok({ rows: [] });
@@ -4182,6 +4414,26 @@ describe('Round owner lifetime', () => {
     const t = registrationHost();
     await sendRegistration(t);
     await t.save(0);
+    await expectThread();
+  });
+
+  it('B keeps the saved Issue selection pending until its Round reveals', async () => {
+    let holdRound: Promise<void> | undefined;
+    let release!: () => void;
+    const t = registrationHost(() => holdRound);
+    await sendRegistration(t);
+    holdRound = new Promise<void>(resolve => { release = resolve; });
+    try {
+      const readsBefore = t.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail').length;
+      await t.refresh('roundDetail');
+      await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail').length).toBeGreaterThan(readsBefore));
+      await t.save(0);
+      expect(query().get('issue')).toBeNull();
+      expect(t.queries.some(q => q.endpoint === 'logLifecycle.validationIssueDetail')).toBe(false);
+    } finally {
+      holdRound = undefined;
+      await act(async () => release());
+    }
     await expectThread();
   });
 
@@ -4399,6 +4651,53 @@ describe('Page title across independent reads, retries and cached-negative refre
     holdRound = null;
     await act(async () => { release.resolve(ok(round)); await settleQueries(); });
     await waitFor(() => expect(heading()).toBe('ETCH-300 · 3차'));
+  });
+
+  it('keeps the standalone Round concealed and Gate locked until the exact Request and results settle', async () => {
+    const roundRead = deferred<ApiResponse<never>>();
+    const requestRead = deferred<ApiResponse<never>>();
+    const resultRead = deferred<ApiResponse<never>>();
+    let pending = false;
+    const t = mount(`&request=${ID}&attempt=${ID}`, 1, 'round', q => {
+      if (!pending) return undefined;
+      if (q.endpoint === 'logLifecycle.roundDetail') return roundRead.promise;
+      if (q.endpoint === 'logLifecycle.requestDetail') return requestRead.promise;
+      if (q.endpoint === 'logLifecycle.ruleResults') return resultRead.promise;
+      return undefined;
+    }, { probes: true });
+    await waitFor(() => expect(rulesRegion()).toBeVisible());
+    click(button('Gate 결정'));
+    await waitFor(() => expect(button('Gate 결정 기록')).toBeVisible());
+    click(element('[role="radio"][value="rejected"]'));
+    typeWorkspaceGateDraft();
+    await waitFor(() => expect(button('Gate 결정 기록')).toBeEnabled());
+    const answer = element('[data-testid="result-first-workbench"]');
+    const gateSubmit = button('Gate 결정 기록');
+    const queryStart = t.queries.length;
+    const held = () => {
+      expect(answer).toBeInTheDocument();
+      expect(answer.closest('[hidden][inert]')).toBeTruthy();
+      expect(gateSubmit).toBeDisabled();
+    };
+
+    pending = true;
+    await t.refresh('roundResults');
+    await waitFor(held);
+    await act(async () => { roundRead.resolve(ok(round)); await settleQueries(); });
+    await waitFor(() => expect(heading()).toBe('ETCH-300 · 3차'));
+    held();
+    await act(async () => { requestRead.resolve(ok(request(ID))); await settleQueries(); });
+    await waitFor(() => expect(t.queries.slice(queryStart).some(q => q.endpoint === 'logLifecycle.ruleResults')).toBe(true));
+    held();
+    click(gateSubmit);
+    expect(t.sent).toHaveLength(0);
+
+    await act(async () => { resultRead.resolve(ok({ rows: rules, total: rules.length })); await settleQueries(); });
+    await waitFor(() => expect(answer).toBeVisible());
+    expect(element('[data-testid="result-first-workbench"]')).toBe(answer);
+    expect(button('Gate 결정 기록')).toBeEnabled();
+    expect(t.queries.slice(queryStart).filter(q => q.endpoint === 'logLifecycle.requestDetail' && q.params.requestId === ID)).toHaveLength(1);
+    expect(window.location.search).toContain(`attempt=${ID}`);
   });
 
   it.each([

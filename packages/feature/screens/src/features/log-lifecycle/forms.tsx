@@ -30,11 +30,12 @@ function validateLifecycle(name: string, fields: LifecycleFields, sampleIds: rea
 }
 
 /** Form lifetime is keyed by subject/action by the caller; failed and conflicting writes retain the draft. */
-export function LifecycleForm({ api, ui, name, title, initial, version, model, returnFocusRef, onClose, onSuccess, suspended = false, readNotice }: Pick<ScreenProps, 'api' | 'ui'> & { name: string; title: string; initial: Params; version?: string; model?: Model; returnFocusRef?: RefObject<HTMLElement | null>; onClose(): void; onSuccess?(result: WriteResult): void; suspended?: boolean; readNotice?: ReactNode }) {
+export function LifecycleForm({ api, ui, name, title, initial, version, model, returnFocusRef, onClose, onSuccess, suspended = false, canDispatch, isCurrent, readNotice }: Pick<ScreenProps, 'api' | 'ui'> & { name: string; title: string; initial: Params; version?: string | undefined; model?: Model; returnFocusRef?: RefObject<HTMLElement | null>; onClose(): void; onSuccess?(result: WriteResult): void; suspended?: boolean; canDispatch?(): boolean; isCurrent?(): boolean; readNotice?: ReactNode }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const action = api.useAction(name);
   const [values, setValues] = useState(initial);
+  const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set());
   const [files, setFiles] = useState(() => [{ id: randomUuidV4(), fileRef: '', sha256: '' }]);
   const [result, setResult] = useState<WriteResult | null>(null);
   const inactive = suspended || action.pending;
@@ -51,22 +52,27 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
     if (code === 'ownerRequired' || code === 'ownerSelectionRequired' || code === 'reasonRequired' || code === 'sourceOwnerRequired' || code === 'sampleLocationRequired' || code === 'sampleShaMalformed') return tx(formText[code]);
     return code;
   };
-  const change = (key: string, value: string) => { setValues(v => ({ ...v, [key]: value })); clearError(key); };
+  const change = (key: string, value: string) => {
+    setEdited(old => old.has(key) ? old : new Set([...old, key]));
+    setValues(v => ({ ...v, [key]: value }));
+    clearError(key);
+  };
   const setSample = (i: number, part: 'fileRef' | 'sha256', value: string) => { setFiles(old => old.map((x, n) => n === i ? { ...x, [part]: value } : x)); const row = files[i]; if (row) clearError(sampleKey(part, row.id)); };
-  const input = (key: string, label: string, required = true, type = 'text') => <FormField key={key} id={`lifecycle-${key}`} label={label} required={required} requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={fieldError(errors[key])}>{control => <Input {...control} inputSize="toolbar" type={type} value={String(values[key] ?? '')} onChange={e => change(key, e.target.value)} disabled={locked} />}</FormField>;
+  const input = (key: string, label: string, required = true, type = 'text') => <FormField key={key} id={`lifecycle-${key}`} label={label} required={required} requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={fieldError(errors[key])}>{control => <Input {...control} inputSize="toolbar" type={type} value={suspended && name === 'projectUpdate' && !edited.has(key) ? '' : String(values[key] ?? '')} onChange={e => change(key, e.target.value)} disabled={locked} />}</FormField>;
   function applyResult(next: WriteResult) {
+    if (isCurrent?.() === false) return;
     setResult(next);
     if (next.outcome === 'ok') { onSuccess?.(next); onClose(); }
   }
   async function submit() {
-    if (locked) return;
+    if (locked || canDispatch?.() === false) return;
     let payload = values;
     if (name === 'projectUpdate') payload = { ...values, ...(values.softwareId ? {} : { softwareId: null }), targetDate: values.targetDate || null };
     if (name === 'roundOpen') payload = { projectId: values.projectId, sampleSet: { sourceOwner: values.sourceOwner, files: files.map((f, i) => ({ fileRef: f.fileRef, sha256: f.sha256, order: i + 1 })) }, ...(values.note ? { note: values.note } : {}) };
     try {
       const next = await action.run(payload, version ? { expectedVersion: version } : undefined);
       applyResult(next);
-    } catch (cause) { const failure = writeFailure(cause); if (failure) setResult(failure); }
+    } catch (cause) { const failure = writeFailure(cause); if (failure && isCurrent?.() !== false) setResult(failure); }
   }
   const body = <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4 break-keep" onSubmit={handleSubmit(fields)}>
     {name === 'projectUpdate' && <>
@@ -81,8 +87,8 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
     {REASON_FORMS.includes(name) ? <FormField id="lifecycle-reason" label={tx(formText.reason)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={fieldError(errors.reason)}>{control => <Textarea {...control} maxLength={2000} value={String(values.reason ?? '')} disabled={locked} onChange={e => change('reason', e.target.value)} />}</FormField> : null}
     {name === 'roundClose' ? <p className="text-sm">{tx(formText.roundCloseNote)}</p> : null}
     {readNotice}
-    <WriteError result={result} retryDisabled={inactive} onRetry={() => { if (!inactive) void result?.retry?.().then(applyResult).catch(cause => { const failure = writeFailure(cause); if (failure) setResult(failure); }); }} />
+    <WriteError result={result} retryDisabled={inactive} onRetry={() => { if (!inactive && canDispatch?.() !== false) void result?.retry?.().then(applyResult).catch(cause => { const failure = writeFailure(cause); if (failure && isCurrent?.() !== false) setResult(failure); }); }} />
     <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" disabled={action.pending} onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{action.pending ? tx(formText.saving) : title}</Button></div>
   </form>;
-  return ui.drawer({ title, body, ...(returnFocusRef ? { returnFocusRef } : {}), requestClose: () => { if (!action.pending) onClose(); } });
+  return ui.drawer({ draft: true, title, body, ...(returnFocusRef ? { returnFocusRef } : {}), requestClose: () => { if (!action.pending) onClose(); } });
 }

@@ -1,8 +1,8 @@
+import { ProjectScreen } from './presentation';
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
-import { ProjectScreen } from '../ProjectScreen';
 import { WorkspaceSendPanel } from '../WorkspaceSendPanel';
 import type { GateDecision, Presentation, RoundWorkspace, RuleResult, ScreenProps } from '../contracts';
 
@@ -285,7 +285,7 @@ it.each(['admitted', 'loading'] as const)('shows one Round permission paragraph 
     resultSend: { exportResults: vi.fn(), sendForm: (_id, disabledReason, reasonId, labels, { suspended }) => suspended ? null
       : <button type="button" disabled={!!disabledReason} aria-describedby={reasonId}>{labels.submit}</button> },
   }, rule, 'ko', { canRound: false, detailLoading: detailState === 'loading' });
-  const card = screen.getByRole('heading', { name: '1차 결과 정리' }).closest('section');
+  const card = screen.getByRole('heading', { name: detailState === 'loading' ? '결과 정리' : '1차 결과 정리' }).closest('section');
   if (!card) throw new Error('Expected the send card in a section');
   const permission = within(card).getByText(reason, { selector: 'p' });
   expect(permission).toBeVisible();

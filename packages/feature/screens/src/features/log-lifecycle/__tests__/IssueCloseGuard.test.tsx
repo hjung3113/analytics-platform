@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Presentation, Project, ReadState, RoundDetail, RuleResult, ScreenProps, ValidationIssueRow } from '../contracts';
-import { RoundFrame } from '../RoundScreen';
-import { fakeUi, Table } from './presentation';
+import { fakeUi, Table, RoundFrame } from './presentation';
 
 // #3763: leaving a 사람 등록 항목 with an unsaved state change asks first. Every action that moves off the issue is one address
 // write, and what it does on the screen (close the issue, open the Gate, the composer or a rule, set the focus return) happens only

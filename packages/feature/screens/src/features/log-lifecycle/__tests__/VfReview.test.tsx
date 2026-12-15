@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Project, ReadState, RoundDetail, ScreenProps } from '../contracts';
-import { RoundFrame } from '../RoundScreen';
-import { fakeUi } from './presentation';
+import { fakeUi, RoundFrame } from './presentation';
 
 const project = { id: 'project', model: { code: 'SYN-300' } } as Project;
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };

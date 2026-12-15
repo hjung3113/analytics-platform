@@ -3,8 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Attempt, DiagnosticItem, DiagnosticList, Project, RequestDetail, RoundDetail, RuleResult, ScreenProps } from '../contracts';
-import { RoundScreen } from '../RoundScreen';
-import { fakeUi } from './presentation';
+import { fakeUi, RoundScreen } from './presentation';
 const project = { id: 'project', model: { code: 'ETCH-300' }, softwareLabel: '3.2.1' } as Project;
 const attempt: Attempt = { id: 'attempt-1', attemptNo: 1, outcome: 'succeeded', verdict: 'incomplete', workerActorId: 'worker-1', manifestMatches: true, counts: { ERROR: 1, NOT_CHECKED: 1, PASS: 1 }, requiredUnchecked: 2, ruleCount: 3, startedAt: '', endedAt: '', ruleSetRevision: null, inputManifestDigest: '' };
 const request = { id: 'request-1', roundId: 'round-1', state: 'succeeded', attempts: [attempt] } as RequestDetail;

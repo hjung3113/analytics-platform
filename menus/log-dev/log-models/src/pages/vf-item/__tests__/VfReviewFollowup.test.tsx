@@ -6,10 +6,9 @@ import { useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  ProjectScreen,
   type Project, type ReadState, type RoundDetail, type ScreenProps, type VfBinding, type VfChoice, type VfDetail, type VfFollowup, type VfReference, type VfReview, type VfRow, type WriteResult,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { drawer, installVfDom, vfUi, VfProviders } from './test-support';
+import { drawer, installVfDom, vfUi, VfProviders, ProjectScreen } from './test-support';
 
 const project = { id: 'project', model: { code: 'SYN-300' } } as Project;
 const openRound = (status: 'open' | 'closed' = 'open') => ({
@@ -131,9 +130,9 @@ function setup(options: HarnessOptions) {
       canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
       setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
       api: {
-        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
+        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string): ReadState<T> => {
           const values: Record<string, unknown> = { projectDetail: project, roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] } };
-          const key = enabled && name === 'vfReviewItems' ? `${readGen}:${JSON.stringify(params)}` : null;
+          const key = enabled && name === 'vfReviewItems' ? `${readGen}:${JSON.stringify([params, readKey])}` : null;
           const cached = useRef<{ key: string | null; result: ReadAnswer } | null>(null);
           if (key === null) {
             cached.current = null;

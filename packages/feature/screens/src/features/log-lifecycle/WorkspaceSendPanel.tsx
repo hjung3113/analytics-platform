@@ -2,23 +2,28 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, FieldList, FieldRow } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { useHostText } from '../../lib/host/host-text';
-import { GATE_TEXT, STATE_TEXT, type RoundDetail, type RoundWorkspace, type ScreenProps } from './contracts';
+import { GATE_TEXT, STATE_TEXT, type ProtectedPresentation, type ReadState, type RoundDetail, type RoundWorkspace, type ScreenProps } from './contracts';
 import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { projectText, sharedText, workspaceText as text } from './messages';
 import { roundText } from './Round.messages';
-import { ReadView } from './presentation';
+import { HeldRegion, ReadView } from './presentation';
+import { evaluateSubject, hasReadAnswer, proveRead, requireRight } from './readAdmission';
+import { useSubject } from './protectedSubject';
 import { hasPendingWorkspaceReview, roundSendBlock } from './workspace-stages';
 
 const sendBlockedText = { projectClosed: text.sendProjectCancelled, roundPermission: projectText.roundPermission };
 
 export type WorkspaceSendSlots = {
-  sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, visibility: { active: boolean; suspended: boolean }): ReactNode;
+  sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, visibility: {
+    active: boolean; suspended: boolean; owner?: Pick<ReturnType<typeof useSubject<RoundDetail>>, 'canSend' | 'isCurrent'>;
+  }): ReactNode;
   exportResults(seq: number, headers: string[], rows: string[][], info: [string, string][], lang: 'ko' | 'en', signal: AbortSignal): Promise<void>;
 };
-export function WorkspaceSendPanel({ api, round, project, canRound, slots, formatCount, suspended, active = !suspended, intro, children }: Pick<ScreenProps, 'api' | 'canRound'> & {
+export function WorkspaceSendPanel({ api, round, project, canRound, slots, formatCount, suspended, active = !suspended, protectedSurface, intro, children }: Pick<ScreenProps, 'api' | 'canRound'> & {
   round: RoundWorkspace['rounds'][number]; project: RoundWorkspace['project']; slots?: WorkspaceSendSlots | undefined;
   formatCount(value: number): string; suspended: boolean; active?: boolean;
   intro?(options: { roundPermissionDescribed: boolean }): ReactNode;
+  protectedSurface?: { ui: Pick<ProtectedPresentation, 'region'>; project: ReadState<RoundWorkspace['project']>; round: ReadState<RoundDetail> };
   children?: ReactNode;
 }) {
   const { lang, tx } = useHostText();
@@ -28,13 +33,20 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
   useLayoutEffect(() => () => exportRequest.current?.abort(), []);
   const [exporting, setExporting] = useState(false);
   const [exportFailed, setExportFailed] = useState(false);
+  const localDetail = api.useRead<RoundDetail>('roundDetail', { roundId: round.id }, !protectedSurface && !suspended);
+  const detail = protectedSurface?.round ?? localDetail;
+  const projectProof = protectedSurface
+    ? proveRead(protectedSurface.project, value => value?.id === project.id ? true : null)
+    : requireRight(false);
+  const roundProof = proveRead(detail, value => value?.id === round.id && value.projectId === project.id ? value : null);
+  const binding = useSubject(evaluateSubject(JSON.stringify([project.id, round.id]), roundProof, projectProof));
+  const available = protectedSurface ? active && binding.subject.isHeld : !suspended;
   useLayoutEffect(() => {
-    if (!suspended || !exportRequest.current) return;
+    if (available || !exportRequest.current) return;
     exportRequest.current.abort();
     exportRequest.current = null;
     setExporting(false);
-  }, [suspended]);
-  const detail = api.useRead<RoundDetail>('roundDetail', { roundId: round.id }, !suspended);
+  }, [available]);
   const disabledReason = !canRound ? tx(projectText.roundPermission) : '';
   const sendBlock = roundSendBlock(project.stage, canRound);
   const sendReason = sendBlock ? tx(sendBlockedText[sendBlock]) : '';
@@ -47,8 +59,10 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
   const { vfSnapshot: snapshot, resultSent } = round;
   const data = detail.status === 'done' && !detail.notice ? detail.data : null;
   const matchesRound = data?.id === round.id && data.projectId === project.id;
-  const showSummary = !suspended && matchesRound;
-  const roundPermissionDescribed = showSummary && !!disabledReason;
+  const showSummary = available && matchesRound;
+  const projectHeld = hasReadAnswer(projectProof);
+  const hasProjectAnswer = protectedSurface ? active && projectHeld : !suspended;
+  const roundPermissionDescribed = hasProjectAnswer && !!disabledReason;
   const snapshotRows: [string, string][] = snapshot ? [
     [tx(text.items), formatCount(snapshot.itemCount)],
     [tx(text.pending), formatCount(snapshot.pendingCount)],
@@ -64,7 +78,7 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
   const mail = [[tx(projectText.model), project.model?.code ?? tx(projectText.unknownModel)],
     [tx(projectText.colRound), tx(projectText.roundSeq(round.seq))], ...info].map(([label, value]) => `${label}: ${value}`).join('\n');
   async function download() {
-    if (!slots || !showSummary || disabledReason || exporting) return;
+    if (!slots || !showSummary || disabledReason || exporting || protectedSurface && !binding.canSend()) return;
     const request = new AbortController();
     exportRequest.current = request;
     setExporting(true);
@@ -87,18 +101,19 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
         onClick={() => void download()}>{tx(text.xlsx)}</Button>}
       <CopyEvidenceButton text={mail} label={tx(text.copyMail)} disabled={!!disabledReason} {...(exportDescription ? { describedBy: exportDescription } : {})} />
     </>}
-    {slots?.sendForm(round.id, sendReason, sendDescription,
-      { sent: tx(text.sent), submit: tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) },
-      { active, suspended: !showSummary })}
+    {(!protectedSurface || !binding.subject.isLost) && slots?.sendForm(round.id, sendReason, sendDescription,
+      { sent: tx(text.sent), submit: showSummary ? tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) : tx(text.recordSend) },
+      { active, suspended: !showSummary, ...(protectedSurface ? { owner: binding } : {}) })}
   </>;
 
   return <>
     <header className="flex flex-wrap items-start justify-between gap-2">
-      <h2 className="flex min-h-8 items-center text-sm font-semibold">{tx(projectText.roundAction(round.seq, text.send))}</h2>
+      <h2 className="flex min-h-8 items-center text-sm font-semibold">{!protectedSurface || showSummary ? tx(projectText.roundAction(round.seq, text.send)) : tx(text.send)}</h2>
       <div className="ml-auto flex min-w-0 flex-wrap items-start justify-end gap-2">{actions}</div>
     </header>
     {intro?.({ roundPermissionDescribed })}
-    {!suspended && <ReadView query={detail}>{() => matchesRound
+    {(() => {
+      const summary = <ReadView query={detail}>{() => matchesRound
       ? <FieldList>
         {info.map(([label, value]) => <FieldRow key={label} inset="none" wide={label === opinionLabel} label={label}>
           <span className="whitespace-pre-wrap break-keep wrap-anywhere">{value}</span>
@@ -107,7 +122,12 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
           <span className="break-keep wrap-anywhere"><FeatureTimestamp at={resultSent.at} notation="summary" /> · {resultSent.recipient}</span>
         </FieldRow>}
       </FieldList>
-      : <p role="alert">{tx(text.noRound)}</p>}</ReadView>}
+      : <p role="alert">{tx(text.noRound)}</p>}</ReadView>;
+      if (!protectedSurface) return !suspended && summary;
+      if (!active) return null;
+      return <HeldRegion ui={protectedSurface.ui} subject={binding.subject} announce={projectHeld}
+        outcome={projectHeld ? summary : null}>{() => summary}</HeldRegion>;
+    })()}
     {roundPermissionDescribed &&
       <p id={permissionId} className="break-keep text-xs text-text-secondary">{disabledReason}</p>}
     {showSummary && sendBlock === 'projectClosed' && slots &&

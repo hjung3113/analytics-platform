@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { I18nProvider, useI18n } from '@ap/kernel';
 import { FormField, Input } from '@ap/ui';
-import { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeResult } from '../../index';
+import { DetailRegions } from '../../drawer/DetailRegions';
+import { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget } from '../../index';
 
 afterEach(cleanup);
 beforeAll(() => {
@@ -503,6 +504,104 @@ describe('StatusChangeControl', () => {
     expect(englishReason).toHaveAccessibleDescription('Explain the choice');
     await user.click(switchLanguage);
     expect(reasonField()).toHaveAccessibleDescription('Explain the choice');
+  });
+});
+
+async function holdStatusValidation(testTargets: StatusChangeControlProps['targets'] = targets) {
+  const response = pendingResponse();
+  const user = userEvent.setup();
+  const props: StatusChangeControlProps = {
+    current: { label: 'Pending review', tone: 'neutral' },
+    targets: testTargets,
+    onSubmit: () => response.promise,
+  };
+  const surface = (held: boolean) => (
+    <>
+      <div role="dialog" aria-label="Status drawer" tabIndex={-1}>
+        <DetailRegions reading={held}>
+          <StatusChangeControl {...props} />
+        </DetailRegions>
+      </div>
+      <button type="button">Outside action</button>
+    </>
+  );
+  const view = render(surface(false), { wrapper: I18nProvider });
+  const drawer = screen.getByRole('dialog', { name: 'Status drawer' });
+  await openTarget(user, 'Accept');
+  const reason = reasonField();
+  await user.type(reason, 'Retained reason');
+  await user.click(screen.getByRole('button', { name: 'Accept' }));
+  const setHeld = (held: boolean) => view.rerender(surface(held));
+  setHeld(true);
+  act(() => drawer.focus());
+  await act(async () => response.resolve({ fieldErrors: { reason: 'Review the reason' } }));
+  return { drawer, reason, setHeld };
+}
+
+describe('StatusChangeControl deferred validation focus', () => {
+  it('focuses a linked validation error immediately outside detail regions', async () => {
+    const response = pendingResponse();
+    const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>().mockReturnValue(response.promise);
+    const { user } = renderControl({ onSubmit });
+    await openTarget(user, 'Accept');
+    const reason = reasonField();
+    await user.type(reason, 'Visible reason');
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    await act(async () => response.resolve({ fieldErrors: { reason: 'Review the reason' } }));
+    expect(reason).toHaveValue('Visible reason');
+    expect(reason).toHaveAccessibleDescription('Review the reason');
+    expect(reason).toHaveFocus();
+  });
+
+  it('focuses the current invalid reason once when the held form is revealed', async () => {
+    const { drawer, reason, setHeld } = await holdStatusValidation();
+    expect(drawer).toHaveFocus();
+    expect(reason).toHaveAttribute('aria-invalid', 'true');
+    expect(reason).not.toBeVisible();
+
+    setHeld(false);
+    expect(reasonField()).toBe(reason);
+    expect(reason).toHaveValue('Retained reason');
+    expect(reason).toHaveAccessibleDescription('Review the reason');
+    expect(reason).toHaveFocus();
+
+    setHeld(true);
+    act(() => drawer.focus());
+    setHeld(false);
+    expect(drawer).toHaveFocus();
+  });
+
+  it.each(['stays outside', 'leaves the outside control'] as const)('does not reclaim focus on reveal when focus %s', async movement => {
+    const { reason, setHeld } = await holdStatusValidation();
+    const outside = screen.getByRole('button', { name: 'Outside action' });
+    act(() => outside.focus());
+    if (movement === 'leaves the outside control') act(() => outside.blur());
+    const destination = movement === 'stays outside' ? outside : document.body;
+    expect(destination).toHaveFocus();
+
+    setHeld(false);
+    expect(reason).toHaveAccessibleDescription('Review the reason');
+    expect(destination).toHaveFocus();
+  });
+
+  it('does not focus a field belonging to a new selection when revealed', async () => {
+    const returnTarget: StatusChangeTarget = {
+      ...targets[1],
+      renderFields: () => <FormField label="Return note" error="Return needs its own note">
+        {control => <Input {...control} />}
+      </FormField>,
+    };
+    const { drawer, reason, setHeld } = await holdStatusValidation([targets[0], returnTarget]);
+    // Model a retained selection callback reaching the hidden form before reveal.
+    const option = drawer.querySelectorAll<HTMLButtonElement>('button[role="radio"]')[1]!;
+    fireEvent.mouseDown(option, { button: 0 });
+    fireEvent.click(option);
+    expect(reason).not.toBeInTheDocument();
+    act(() => drawer.focus());
+
+    setHeld(false);
+    expect(screen.getByRole('textbox', { name: 'Return note' })).toHaveAccessibleDescription('Return needs its own note');
+    expect(drawer).toHaveFocus();
   });
 });
 
