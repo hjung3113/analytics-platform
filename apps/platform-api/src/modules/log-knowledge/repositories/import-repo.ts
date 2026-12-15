@@ -4,6 +4,7 @@ import { normalizeRow, lookupByKeyOrName } from '../domain/import-plan.js';
 // caller owns the transaction. Bulk statements run in chunks (a job holds up to 5,000 rows).
 
 import { and, asc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
+import type { IMPORT_JOB_STATUSES } from '@ap/feature-shared/enums';
 
 import {
   catalogImportJobs,
@@ -17,7 +18,8 @@ import {
 } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
 import { type Viewer, ref as accessRef, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
-import type { ParseError } from '../domain/import-file.js';
+import type { ImportFileType, ParseError } from '../domain/import-file.js';
+import type { ApplyStatus, StoredResolution } from '../domain/import-apply.js';
 import type { ImportEntity } from '../domain/import-mapping.js';
 import { toCodeKey } from '../domain/code-key.js';
 import type {
@@ -32,23 +34,14 @@ import type {
 
 const CHUNK = 500;
 
-export type ImportJobStatus =
-  | 'uploaded'
-  | 'mapped'
-  | 'validated'
-  | 'review_required'
-  | 'applying'
-  | 'completed'
-  | 'partial_failure'
-  | 'failed'
-  | 'cancelled';
+export type ImportJobStatus = (typeof IMPORT_JOB_STATUSES)[number];
 
 export interface ImportJob {
   id: string;
   entityType: ImportEntity;
   fileName: string;
   fileSize: number;
-  fileType: 'csv' | 'xlsx';
+  fileType: ImportFileType;
   fileSha256: string;
   headers: string[];
   mapping: Record<string, string> | null;
@@ -64,14 +57,14 @@ export interface ImportJob {
 
 const toJob = (row: typeof catalogImportJobs.$inferSelect): ImportJob => ({
   id: row.id,
-  entityType: row.entityType as ImportEntity,
+  entityType: row.entityType,
   fileName: row.fileName,
   fileSize: row.fileSize,
-  fileType: row.fileType as 'csv' | 'xlsx',
+  fileType: row.fileType,
   fileSha256: row.fileSha256,
   headers: row.headers as string[],
   mapping: (row.mappingJson as Record<string, string> | null) ?? null,
-  status: row.status as ImportJobStatus,
+  status: row.status,
   planVersion: row.planVersion,
   rowVersion: row.rowVersion,
   validationGeneration: row.validationGeneration,
@@ -89,7 +82,7 @@ export async function insertJob(
     entityType: ImportEntity;
     fileName: string;
     fileSize: number;
-    fileType: 'csv' | 'xlsx';
+    fileType: ImportFileType;
     fileSha256: string;
     headers: string[];
     /** The server's own recognition of the headers (model sheets): the job starts `mapped`, no `importMap` needed. */
@@ -290,7 +283,7 @@ export async function countByPlanState(
     .from(catalogImportRows)
     .where(and(eq(catalogImportRows.workspaceId, workspaceId), eq(catalogImportRows.jobId, jobId)))
     .groupBy(catalogImportRows.planState);
-  for (const r of rows) counts[r.state as PlanState] = r.n;
+  for (const r of rows) counts[r.state] = r.n;
   return counts;
 }
 
@@ -303,9 +296,9 @@ export interface ImportRowView {
   targetId: string | null;
   targetVersion: number | null;
   /** The resolution written for the job's current validation; null when none (or a stale one). */
-  resolution: string | null;
+  resolution: StoredResolution | null;
   mapTargetId: string | null;
-  applyStatus: string | null;
+  applyStatus: ApplyStatus | null;
   applyError: string | null;
   resultTargetId: string | null;
   /** Model rows: the parents the plan would create (`normalized.creates`); null when none. */
@@ -315,8 +308,8 @@ export interface ImportRowView {
 export interface ListRowsQuery {
   page: number;
   pageSize: number;
-  planStates: { op: 'in' | 'notIn'; values: string[] } | null;
-  applyStatuses: { op: 'in' | 'notIn'; values: string[] } | null;
+  planStates: { op: 'in' | 'notIn'; values: PlanState[] } | null;
+  applyStatuses: { op: 'in' | 'notIn'; values: ApplyStatus[] } | null;
   desc: boolean;
 }
 
@@ -368,7 +361,7 @@ export async function listRows(
       raw: r.rawJson as Record<string, string>,
       normalized: r.normalizedJson ?? null,
       errors: r.validationErrors as RowError[],
-      planState: r.planState as PlanState,
+      planState: r.planState,
       targetId: r.targetId,
       targetVersion: r.targetVersion,
       resolution,

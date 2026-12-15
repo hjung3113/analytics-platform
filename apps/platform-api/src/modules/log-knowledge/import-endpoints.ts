@@ -8,7 +8,7 @@ import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { importAuthorizer, UUID_PATTERN } from './import-actions.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { LOG_KNOWLEDGE_MENU_ID } from './catalog-menu.js';
-import type { CatalogFilterFieldSpec } from '../../lib/list-params/catalog-filters.js';
+import type { CatalogFilterFieldSpec, FilterCondition } from '../../lib/list-params/catalog-filters.js';
 import { parseListParams } from '../../lib/list-params/list-params.js';
 import { APPLY_STATUSES } from './domain/import-apply.js';
 import { IMPORT_PLAN_STATES } from './domain/import-plan.js';
@@ -36,12 +36,23 @@ function judge(params: Record<string, unknown>) {
 /** The job as the screen sees it: no seal hash, no internal generation. */
 const publicJob = ({ validationGeneration: _g, applyPass: _p, sealedPlanHash: _s, ...rest }: ImportJob) => rest;
 
-export function importEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+function asFilter<State extends string>(filter: FilterCondition | undefined, allowed: readonly State[]) {
+  if (!filter || (filter.op !== 'in' && filter.op !== 'notIn')) return null;
+  // The generic list parser has checked this vocabulary and returns string arrays.
+  const values = filter.values;
+  const vocabulary: readonly string[] = allowed;
+  if (!values.every((value): value is State => vocabulary.includes(value))) {
+    throw new Error('importDetail: validated filter contains an unsupported value');
+  }
+  return { op: filter.op, values };
+}
+
+export function importEndpoints(deps: LogKnowledgeDeps) {
   const authorizeImport = importAuthorizer(deps.checkService);
   return [
     {
       spec: {
-        id: 'logKnowledge.importDetail',
+        id: 'logKnowledge.importDetail' as const,
         menuId: LOG_KNOWLEDGE_MENU_ID,
         paramKeys: PARAM_KEYS,
         permission: 'platform:view',
@@ -57,25 +68,23 @@ export function importEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration
       },
       async handle({ actor, params }) {
         const judged = judge(params);
-        if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
+        if (!judged.ok) return { outcome: 'error' as const, data: null, message: judged.message };
         if (!(await authorizeImport(actor, deps.db))) {
-          return { outcome: 'forbidden', data: null, message: 'No permission knowledge.catalog.import' };
+          return { outcome: 'forbidden' as const, data: null, message: 'No permission knowledge.catalog.import' };
         }
         const ws = actor.workspace_id;
         const job = await getVisibleJob(deps.db, viewerOf(actor), judged.jobId);
-        if (!job) return { outcome: 'error', data: null, message: 'not_found' };
-        const asFilter = (f: (typeof judged.query.conditions)[string] | undefined) =>
-          f && (f.op === 'in' || f.op === 'notIn') ? { op: f.op, values: f.values } : null;
+        if (!job) return { outcome: 'error' as const, data: null, message: 'not_found' };
         const page = await listRows(deps.db, ws, job.id, job.validationGeneration, {
           page: judged.query.page,
           pageSize: judged.query.pageSize,
-          planStates: asFilter(judged.query.conditions.planState),
-          applyStatuses: asFilter(judged.query.conditions.applyStatus),
+          planStates: asFilter(judged.query.conditions.planState, IMPORT_ROW_FILTER_SPECS.planState.allowed),
+          applyStatuses: asFilter(judged.query.conditions.applyStatus, IMPORT_ROW_FILTER_SPECS.applyStatus.allowed),
           desc: judged.query.sorting[0]?.desc ?? false,
         });
         const counts = await applyCounts(deps.db, ws, job.id, job.applyPass);
-        return { outcome: 'ok', data: { job: publicJob(job), rows: page.rows, total: page.total, applyCounts: counts } };
+        return { outcome: 'ok' as const, data: { job: publicJob(job), rows: page.rows, total: page.total, applyCounts: counts } };
       },
-    },
+    } satisfies MenuEndpointDeclaration,
   ];
 }

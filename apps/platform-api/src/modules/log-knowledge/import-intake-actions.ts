@@ -61,7 +61,7 @@ const applyShapeErrors = (input: Record<string, unknown>): FieldError[] => {
   return errors;
 };
 
-export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclaration[] {
+export function importIntakeActions(deps: LogKnowledgeDeps) {
   const authorize = importAuthorizer(deps.checkService);
 
   const importPaste: MenuActionDeclaration = {
@@ -120,14 +120,14 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
     },
   };
 
-  const importApply: MenuActionDeclaration = {
+  const importApply = {
     receiptPaths: { targets: ['jobId'], fixed: ['outcome', 'reason', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
       ['knowledge.importJob', replayField(receipt, 'jobId')],
     ),
     spec: {
-      id: 'logKnowledge.importApply',
+      id: 'logKnowledge.importApply' as const,
       menuId: LOG_KNOWLEDGE_MENU_ID,
       inputKeys: ['jobId', 'expectedPlanVersion'],
       permission: CATALOG_MENU_PERMISSION,
@@ -137,11 +137,11 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
     },
     authorize,
     validate: applyShapeErrors,
-    async handle(_tx: Tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(_tx: Tx, actor, input) {
       if (!deps.runnerPool) throw new Error('action importApply: the log-knowledge deps carry no runner pool');
       if (!deps.tokenIsActive) throw new Error('action importApply: the log-knowledge deps carry no token active check');
       const release = applySlots.tryTake();
-      if (!release) return { data: { outcome: 'busy' }, version: null };
+      if (!release) return { data: { outcome: 'busy' as const }, version: null };
       try {
         let result: Awaited<ReturnType<typeof runApply>>;
         try {
@@ -165,15 +165,15 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
           throw error;
         }
         await deps.applyHooks?.afterApply?.();
-        if (result.kind === 'not_found') return { data: { outcome: 'not_found' }, version: null };
-        if (result.kind === 'busy') return { data: { outcome: 'busy' }, version: null };
-        if (result.kind === 'conflict') return { data: { outcome: 'conflict', reason: result.code }, version: null };
-        return { data: { outcome: 'progress', ...result.progress }, version: null };
+        if (result.kind === 'not_found') return { data: { outcome: 'not_found' as const }, version: null };
+        if (result.kind === 'busy') return { data: { outcome: 'busy' as const }, version: null };
+        if (result.kind === 'conflict') return { data: { outcome: 'conflict' as const, reason: result.code }, version: null };
+        return { data: { outcome: 'progress' as const, ...result.progress }, version: null };
       } finally {
         release();
       }
     },
-  };
+  } satisfies MenuActionDeclaration;
 
   return [importPaste, importApply];
 }

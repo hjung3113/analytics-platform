@@ -8,22 +8,19 @@
 
 import { createHash } from 'node:crypto';
 
+import {
+  IMPORT_APPLY_STATUSES as APPLY_STATUSES,
+  IMPORT_RESOLUTIONS as RESOLUTIONS,
+  type STORED_IMPORT_RESOLUTIONS,
+} from '@ap/feature-shared/enums';
 import type { ImportEntity } from './import-mapping.js';
 import type { PlanState } from './import-plan.js';
 
-export const RESOLUTIONS = ['skip', 'map', 'create'] as const;
+export { APPLY_STATUSES, RESOLUTIONS };
 export type Resolution = (typeof RESOLUTIONS)[number];
+export type StoredResolution = (typeof STORED_IMPORT_RESOLUTIONS)[number];
 
 /** Row outcomes. `failed` is retried by the next pass; every other value is final. */
-export const APPLY_STATUSES = [
-  'applied',
-  'unchanged',
-  'skipped',
-  'excluded',
-  'unresolved',
-  'conflict',
-  'failed',
-] as const;
 export type ApplyStatus = (typeof APPLY_STATUSES)[number];
 export const FINAL_APPLY_STATUSES: readonly ApplyStatus[] = [
   'applied',
@@ -37,7 +34,7 @@ export const isFinalApplyStatus = (status: string | null): boolean =>
   status !== null && (FINAL_APPLY_STATUSES as readonly string[]).includes(status);
 
 export interface ResolutionInput {
-  resolution: Resolution;
+  resolution: StoredResolution;
   mapTargetId: string | null;
   expectedTargetVersion: number | null;
 }

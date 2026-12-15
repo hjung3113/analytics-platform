@@ -1,4 +1,15 @@
-import { ACCESS_EFFECTS, ACCESS_MODES, ACCESS_TARGET_KINDS, CATALOG_TARGET_KINDS, EXTERNAL_IDENTITY_MAPPING_STATES } from '@ap/feature-shared/enums';
+import {
+  ACCESS_EFFECTS,
+  ACCESS_MODES,
+  ACCESS_TARGET_KINDS,
+  CATALOG_TARGET_KINDS,
+  EXTERNAL_IDENTITY_MAPPING_STATES,
+  IMPORT_APPLY_STATUSES,
+  IMPORT_FILE_TYPES,
+  IMPORT_JOB_STATUSES,
+  IMPORT_PLAN_STATES,
+  STORED_IMPORT_RESOLUTIONS,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -656,14 +667,6 @@ export const itemLinks = knowledgeSchema.table(
 // Catalog import staging (#1195 a, design v0.6 §6.2 steps ①–③): an uploaded file is parsed into rows, mapped and
 // validated here; nothing in these tables touches the catalog. The file bytes are not stored (name, size, type and
 // sha256 only). The runtime role has SELECT/INSERT/UPDATE, no DELETE (migration of #1195 a).
-const IMPORT_ENTITY_TYPES = "('vendor','process','model','software')";
-const IMPORT_JOB_STATUSES =
-  "('uploaded','mapped','validated','review_required','applying','completed','partial_failure','failed','cancelled')";
-const IMPORT_PLAN_STATES = "('pending','new','unchanged','update','conflict','error')";
-const IMPORT_APPLY_STATUSES =
-  "('applied','unchanged','skipped','excluded','unresolved','conflict','failed')";
-const IMPORT_RESOLUTIONS = "('skip','map','create','abort')";
-
 export const catalogImportJobs = knowledgeSchema.table(
   'catalog_import_job',
   {
@@ -671,14 +674,14 @@ export const catalogImportJobs = knowledgeSchema.table(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id),
-    entityType: text('entity_type').notNull(),
+    entityType: text('entity_type', { enum: CATALOG_TARGET_KINDS }).notNull(),
     fileName: text('file_name').notNull(),
     fileSize: integer('file_size').notNull(),
-    fileType: text('file_type').notNull(),
+    fileType: text('file_type', { enum: IMPORT_FILE_TYPES }).notNull(),
     fileSha256: text('file_sha256').notNull(),
     headers: jsonb('headers').notNull(),
     mappingJson: jsonb('mapping_json'),
-    status: text('status').notNull().default('uploaded'),
+    status: text('status', { enum: IMPORT_JOB_STATUSES }).notNull().default('uploaded'),
     planVersion: integer('plan_version').notNull().default(1),
     sealedPlanHash: text('sealed_plan_hash'),
     appliedAt: timestamp('applied_at', { withTimezone: true }),
@@ -700,12 +703,12 @@ export const catalogImportJobs = knowledgeSchema.table(
     workspaceIdUq: unique('catalog_import_job_workspace_id_id_uq').on(t.workspaceId, t.id),
     entityCheck: check(
       'catalog_import_job_entity_type_check',
-      sql`${t.entityType} in ${sql.raw(IMPORT_ENTITY_TYPES)}`,
+      sql`${t.entityType} in ${checkValues(CATALOG_TARGET_KINDS)}`,
     ),
-    fileTypeCheck: check('catalog_import_job_file_type_check', sql`${t.fileType} in ('csv','xlsx')`),
+    fileTypeCheck: check('catalog_import_job_file_type_check', sql`${t.fileType} in ${checkValues(IMPORT_FILE_TYPES)}`),
     statusCheck: check(
       'catalog_import_job_status_check',
-      sql`${t.status} in ${sql.raw(IMPORT_JOB_STATUSES)}`,
+      sql`${t.status} in ${checkValues(IMPORT_JOB_STATUSES)}`,
     ),
     planVersionCheck: check('catalog_import_job_plan_version_check', sql`${t.planVersion} >= 1`),
     versionCheck: check('catalog_import_job_row_version_check', sql`${t.rowVersion} >= 1`),
@@ -725,11 +728,11 @@ export const catalogImportRows = knowledgeSchema.table(
     parseErrors: jsonb('parse_errors').notNull().default(sql`'[]'::jsonb`),
     normalizedJson: jsonb('normalized_json'),
     validationErrors: jsonb('validation_errors').notNull().default(sql`'[]'::jsonb`),
-    planState: text('plan_state').notNull().default('pending'),
+    planState: text('plan_state', { enum: IMPORT_PLAN_STATES }).notNull().default('pending'),
     targetId: uuid('target_id'),
     targetVersion: integer('target_version'),
     planHash: text('plan_hash'),
-    applyStatus: text('apply_status'),
+    applyStatus: text('apply_status', { enum: IMPORT_APPLY_STATUSES }),
     applyError: text('apply_error'),
     // The pass of the job (`apply_pass`) in which the row was last attempted.
     applyPass: integer('apply_pass'),
@@ -746,12 +749,12 @@ export const catalogImportRows = knowledgeSchema.table(
     planStateIdx: index('catalog_import_row_plan_state_idx').on(t.workspaceId, t.jobId, t.planState),
     planStateCheck: check(
       'catalog_import_row_plan_state_check',
-      sql`${t.planState} in ${sql.raw(IMPORT_PLAN_STATES)}`,
+      sql`${t.planState} in ${checkValues(IMPORT_PLAN_STATES)}`,
     ),
     rowNoCheck: check('catalog_import_row_row_no_check', sql`${t.rowNo} >= 1`),
     applyStatusCheck: check(
       'catalog_import_row_apply_status_check',
-      sql`${t.applyStatus} is null or ${t.applyStatus} in ${sql.raw(IMPORT_APPLY_STATUSES)}`,
+      sql`${t.applyStatus} is null or ${t.applyStatus} in ${checkValues(IMPORT_APPLY_STATUSES)}`,
     ),
   }),
 );
@@ -764,7 +767,7 @@ export const catalogImportResolutions = knowledgeSchema.table(
       .references(() => workspaces.id),
     jobId: uuid('job_id').notNull(),
     rowNo: integer('row_no').notNull(),
-    resolution: text('resolution').notNull(),
+    resolution: text('resolution', { enum: STORED_IMPORT_RESOLUTIONS }).notNull(),
     mapTargetId: uuid('map_target_id'),
     expectedTargetVersion: integer('expected_target_version'),
     // The job's validation generation when written; stale once the job is mapped or validated again.
@@ -783,7 +786,7 @@ export const catalogImportResolutions = knowledgeSchema.table(
     }).onDelete('restrict'),
     resolutionCheck: check(
       'catalog_import_resolution_resolution_check',
-      sql`${t.resolution} in ${sql.raw(IMPORT_RESOLUTIONS)}`,
+      sql`${t.resolution} in ${checkValues(STORED_IMPORT_RESOLUTIONS)}`,
     ),
   }),
 );
