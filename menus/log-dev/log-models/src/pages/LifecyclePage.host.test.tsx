@@ -124,9 +124,33 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     updateProject = () => { void action.run({ id: ID, ownerActorId: ID }, { expectedVersion: '7' }); };
     return null;
   }
-  window.history.replaceState(null, '', options.roundPath ? `${options.roundPath}?v=1${search}` : route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${projectId}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
-  const params = options.roundPath ? registry.matchRoute(window.location.pathname)?.params : route === 'requests' || route === 'models' ? {} : { projectId, ...(route === 'round' ? { roundId: ID } : {}) };
-  if (!params) throw new Error(`Unmatched lifecycle route ${window.location.pathname}`);
+  let params: Record<string, string> = {};
+  if (options.roundPath) {
+    window.history.replaceState(null, '', `${options.roundPath}?v=1${search}`);
+    const match = registry.matchRoute(window.location.pathname);
+    if (match?.menu.id !== 'log-model-round') {
+      throw new Error(`Expected log-model-round to match ${window.location.pathname}`);
+    }
+    params = match.params;
+  } else {
+    let pathname: string;
+    switch (route) {
+      case 'models':
+        pathname = '/logDev/log-models';
+        break;
+      case 'requests':
+        pathname = '/logDev/log-validation-requests';
+        break;
+      case 'project':
+        pathname = `/logDev/log-model-project/${projectId}`;
+        params = { projectId };
+        break;
+      default:
+        pathname = `/logDev/log-model-round/${ID}/${ID}`;
+        params = route === 'round' ? { projectId, roundId: ID } : { projectId };
+    }
+    window.history.replaceState(null, '', `${pathname}?v=1${search}`);
+  }
   const history = vi.spyOn(window.history, 'pushState');
   const render = () => act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={params} /><DetailHost /><ToastProbe /><LanguageProbe />{options.probes && <LifetimeProbe />}</DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   render();
