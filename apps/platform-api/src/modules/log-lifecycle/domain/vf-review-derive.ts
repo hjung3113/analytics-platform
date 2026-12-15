@@ -97,11 +97,11 @@ export function deriveVfReview<D extends Decision & { reason: string }>(
       continue;
     }
     const { itemId, itemKind, reviewKind, applyDecision, applyExclusionReason } = row;
-    if (applyDecision) {
+    if (applyExclusionReason !== null) {
+      excluded.push({ itemId, itemKind, reviewKind, reason: applyExclusionReason });
+    } else if (applyDecision) {
       applicable.push(applyDecision);
       included.push({ itemId, itemKind, reviewKind, decision: row.currentDecision });
-    } else {
-      excluded.push({ itemId, itemKind, reviewKind, reason: applyExclusionReason });
     }
   }
 
