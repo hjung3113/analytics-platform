@@ -14,7 +14,9 @@ import { hasPendingWorkspaceReview, roundSendBlock } from './workspace-stages';
 const sendBlockedText = { projectClosed: text.sendProjectCancelled, roundPermission: projectText.roundPermission };
 
 export type WorkspaceSendSlots = {
-  sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, visibility: { active: boolean; suspended: boolean }): ReactNode;
+  sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, visibility: {
+    active: boolean; suspended: boolean; owner?: Pick<ReturnType<typeof useSubject<RoundDetail>>, 'canSend' | 'isCurrent'>;
+  }): ReactNode;
   exportResults(seq: number, headers: string[], rows: string[][], info: [string, string][], lang: 'ko' | 'en', signal: AbortSignal): Promise<void>;
 };
 export function WorkspaceSendPanel({ api, round, project, canRound, slots, formatCount, suspended, active = !suspended, protectedSurface, intro, children }: Pick<ScreenProps, 'api' | 'canRound'> & {
@@ -99,9 +101,9 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
         onClick={() => void download()}>{tx(text.xlsx)}</Button>}
       <CopyEvidenceButton text={mail} label={tx(text.copyMail)} disabled={!!disabledReason} {...(exportDescription ? { describedBy: exportDescription } : {})} />
     </>}
-    {slots?.sendForm(round.id, sendReason, sendDescription,
+    {(!protectedSurface || !binding.subject.isLost) && slots?.sendForm(round.id, sendReason, sendDescription,
       { sent: tx(text.sent), submit: showSummary ? tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) : tx(text.recordSend) },
-      { active, suspended: !showSummary })}
+      { active, suspended: !showSummary, ...(protectedSurface ? { owner: binding } : {}) })}
   </>;
 
   return <>

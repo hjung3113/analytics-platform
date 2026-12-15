@@ -61,6 +61,7 @@ const lifetimeReads = {
   roundDetail: lifetimeRefresh('roundDetail'),
   projectDetail: lifetimeRefresh('projectDetail'),
   roundDiscussion: lifetimeRefresh('roundDiscussion'),
+  models: lifetimeRefresh('models'),
   rounds: lifetimeRefresh('rounds'),
   roundResults: { ...lifetimeRefresh('roundDetail'), id: 'syntheticLifetime.roundResults',
     invalidates: ['roundDetail', 'requestDetail', 'ruleResults'].map(endpointNamed) },
@@ -124,10 +125,11 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     const round = useMenuAction(lifetimeReads.roundDetail);
     const projectDetail = useMenuAction(lifetimeReads.projectDetail);
     const discussion = useMenuAction(lifetimeReads.roundDiscussion);
+    const models = useMenuAction(lifetimeReads.models);
     const rounds = useMenuAction(lifetimeReads.rounds);
     const roundResults = useMenuAction(lifetimeReads.roundResults);
     refreshRead = async name => {
-      const write = { roundDetail: round, projectDetail, roundDiscussion: discussion, rounds, roundResults }[name];
+      const write = { roundDetail: round, projectDetail, roundDiscussion: discussion, models, rounds, roundResults }[name];
       await write.run({ id: ID }, { expectedVersion: '7' });
     };
     updateProject = () => { void action.run({ id: ID, ownerActorId: ID }, { expectedVersion: '7' }); };
@@ -535,6 +537,77 @@ describe('lifecycle interactions with the real Kernel host', () => {
     expect(roundPicker()).toHaveTextContent(`${round.seq}차`);
     await user.keyboard('{End}Z');
     expect(model).toHaveValue('MODEL-BZ');
+  });
+  it.each(['rounds', 'models'] as const)('retires the free Request attempt when its %s proof ends', async loss => {
+    const selected = { ...round, projectId: B };
+    const viable = { ...selected, id: B, seq: selected.seq + 1 };
+    let modelMissing = false;
+    let selectedClosed = false;
+    const host = mount('', 1, 'requests', q => {
+      if (q.endpoint === 'logLifecycle.models' && modelMissing) return ok({ rows: [], total: 0 });
+      if (q.endpoint === 'logLifecycle.rounds') {
+        expect(q.params.projectId).toBe(B);
+        return ok({ rows: [selectedClosed ? { ...selected, status: 'closed' } : selected, viable] });
+      }
+      if (q.endpoint === 'logLifecycle.queueStatus') return ok({
+        runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true },
+        serverAt: AT, immediateLimit: 2, withinWindow: true,
+      });
+    }, { probes: true });
+    await waitFor(() => expect(button('요청 등록')).toBeEnabled());
+    click(button('요청 등록'));
+    const view = await within(document.body).findByRole('dialog', { name: '요청 등록' });
+    const dialog = within(view);
+    const model = dialog.getByRole('textbox', { name: '모델 검색' });
+    const submit = dialog.getByRole('button', { name: '요청 등록' });
+    const retry = () => dialog.queryByRole('button', { name: '같은 요청 다시 확인' });
+    async function choose(picker: RegExp, option: string) {
+      await waitFor(() => expect(dialog.getByRole('combobox', { name: picker })).toBeEnabled());
+      click(dialog.getByRole('combobox', { name: picker }));
+      click(await within(document.body).findByRole('option', { name: option }));
+    }
+    await choose(/개발 건 선택/, 'MODEL-B · 다른 모델');
+    await choose(/^차수/, `${selected.seq}차`);
+    click(submit);
+    await waitFor(() => expect(host.sent[0]?.request).toMatchObject({
+      action: 'logLifecycle.requestCreate', input: { roundId: selected.id },
+    }));
+    const settle = (index: number, outcome: 'ok' | 'error' | 'unknown', data: unknown = null) => act(async () => host.sent[index]!.resolve({
+      outcome, data, version: null, replayed: false, correlationId: 'synthetic-register', fieldErrors: [],
+    }));
+    await settle(0, loss === 'rounds' ? 'unknown' : 'error');
+    await waitFor(() => expect(retry()).toBeEnabled());
+    expect(model).toBeDisabled();
+    click(retry()!);
+    await waitFor(() => expect(host.sent[1]?.request).toBe(host.sent[0]?.request));
+
+    selectedClosed = true;
+    if (loss === 'models') modelMissing = true;
+    await host.refresh(loss);
+    await waitFor(() => {
+      expect(retry()).toBeNull();
+      expect(dialog.getByRole('textbox', { name: '모델 검색' })).toBe(model);
+      expect(model).toBeEnabled();
+      expect(model).not.toHaveAttribute('readonly');
+    });
+    expect(host.sent).toHaveLength(2);
+    modelMissing = false;
+    change('#request-model', 'MODEL-B');
+    await choose(/개발 건 선택/, 'MODEL-B · 다른 모델');
+    await choose(/^차수/, `${viable.seq}차`);
+    act(() => model.focus());
+    click(submit);
+    await waitFor(() => expect(host.sent[2]?.request).toMatchObject({
+      action: 'logLifecycle.requestCreate', input: { roundId: viable.id },
+    }));
+    expect(host.sent[2]!.request.idempotencyKey).not.toBe(host.sent[0]!.request.idempotencyKey);
+    await settle(1, 'ok', { requestId: ID });
+    expect(view).toBeInTheDocument();
+    expect(retry()).toBeNull();
+    expect(dialog.getByRole('combobox', { name: /^차수/ })).toHaveTextContent(`${viable.seq}차`);
+    expect(model).toHaveFocus();
+    await settle(2, 'ok', { requestId: B });
+    await waitFor(() => expect(view).not.toBeInTheDocument());
   });
   it('preserves the placement node when opening a Round within the same project', async () => {
     const node = `v/${ID}/p/none/m/${B}`;
@@ -2943,6 +3016,77 @@ async function workspaceSend({ delayRefresh = false }: { delayRefresh?: boolean 
   }));
   return { ...t, admitReceipt, replaceRound: () => { openRoundId = B; }, record: () => { resultSent = { at: AT, recipient: '합성 검증팀', actorId: ID }; } };
 }
+
+it.each(['absent', 'forbidden'] as const)('retires Workspace Send on independent exact Round %s and starts clean after recovery', async loss => {
+  let detail: ApiResponse<never> | Promise<ApiResponse<never>> = ok(round);
+  const host = mount('&stage=send', 0, 'project', q => {
+    if (q.endpoint === 'logLifecycle.roundDetail') {
+      expect(q.params.roundId).toBe(ID);
+      return detail;
+    }
+  }, { probes: true });
+  const recipient = () => within(sendDialog()).getByRole('textbox');
+  const sendOpen = () => within(document.body).queryByRole('dialog', { name: sendLabel });
+  const settle = (index: number, outcome: 'ok' | 'error') => act(async () => host.sent[index]!.resolve({
+    outcome, data: null, version: null, replayed: false, correlationId: 'synthetic-send', fieldErrors: [],
+  }));
+  await openWorkspaceSend();
+  change('[role="dialog"] form input', 'Original synthetic recipient');
+
+  let reveal!: (reply: ApiResponse<never>) => void;
+  detail = new Promise(resolve => { reveal = resolve; });
+  const outerReads = host.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length;
+  const exactReads = host.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail').length;
+  await host.refresh('roundDetail');
+  await waitFor(() => expect(host.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail').length).toBeGreaterThan(exactReads));
+  expect(host.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace')).toHaveLength(outerReads);
+  detail = ok(round);
+  await act(async () => reveal(ok(round)));
+  if (!sendOpen()) await openWorkspaceSend();
+  expect(recipient()).toHaveValue('Original synthetic recipient');
+  click(sendSubmit());
+  await waitFor(() => expect(host.sent).toHaveLength(1));
+  if (loss === 'forbidden') {
+    await settle(0, 'error');
+    await waitFor(() => expect(retrySend()).toBeEnabled());
+    click(retrySend());
+    await waitFor(() => expect(host.sent[1]?.request).toBe(host.sent[0]?.request));
+  }
+
+  detail = loss === 'absent' ? ok(null) : { ...ok(null), outcome: 'forbidden' };
+  await host.refresh('roundDetail');
+  await waitFor(() => expect(sendOpen()).toBeNull());
+  expect(host.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace')).toHaveLength(outerReads);
+  detail = ok(round);
+  await host.refresh('roundDetail');
+  await openWorkspaceSend();
+  expect(recipient()).toHaveValue('');
+  expect(within(sendDialog()).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull();
+  expect(within(sendDialog()).queryByRole('alert')).toBeNull();
+  change('[role="dialog"] form input', 'Fresh synthetic recipient');
+  const focus = recipient();
+  act(() => focus.focus());
+  const retired = loss === 'absent' ? 0 : 1;
+  // A successful retired send still invalidates Workspace and suspends its current popover.
+  if (loss === 'forbidden') act(() => focus.blur());
+  await settle(retired, loss === 'absent' ? 'error' : 'ok');
+  if (loss === 'forbidden') {
+    expect(document.body).toHaveFocus();
+    await openWorkspaceSend();
+  } else {
+    expect(focus).toHaveFocus();
+  }
+  await waitFor(() => expect(recipient()).toHaveValue('Fresh synthetic recipient'));
+  expect(within(sendDialog()).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull();
+  expect(host.sent).toHaveLength(retired + 1);
+  click(sendSubmit());
+  await waitFor(() => expect(host.sent[retired + 1]?.request).toMatchObject({
+    action: 'logLifecycle.roundResultSend', input: { roundId: ID, recipient: 'Fresh synthetic recipient' },
+  }));
+  expect(host.sent[retired + 1]!.request.idempotencyKey).not.toBe(host.sent[0]!.request.idempotencyKey);
+  await settle(retired + 1, 'ok');
+  await waitFor(() => expect(sendOpen()).toBeNull());
+});
 
 it.each(['recipient', 'reopened from outside', 'outside', 'outside then blur', 'stage', 'owner'] as const)(
   'settles a reopened pending send after a deferred receipt with focus on %s',

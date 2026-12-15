@@ -13,6 +13,7 @@ import { requestPeriodFromInput, requestPeriodInputValue, requestPeriodInstant, 
 import { useHostText } from '../../lib/host/host-text';
 import { evaluateSubject, proveRead, requireRight } from './readAdmission';
 import { useSubject } from './protectedSubject';
+import { useWriteAction, WriteActionSlot } from './WriteActionSlot';
 
 export function QueueWindow({ api, compact = false }: Pick<ScreenProps, 'api'> & { compact?: boolean }) {
   const useQueue = api.useSharedRead ?? api.useRead;
@@ -133,7 +134,6 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   const ime = useImeEnterGuard();
   const navigate = useLifecycleNavigate();
   const { api, ui, fixedRound, onClose } = props;
-  const create = api.useAction('requestCreate');
   const useQueue = props.protectedApi?.useSharedRead ?? api.useRead;
   const queue = useQueue<QueueStatus>('queueStatus', {});
   const [modelQ, setModelQ] = useState('');
@@ -145,6 +145,8 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   const [priority, setPriority] = useState(DEFAULT_PRIORITY);
   const [immediate, setImmediate] = useState(false);
   const [result, setResult] = useState<WriteResult | null>(null);
+  const [generation, setGeneration] = useState(0);
+  const { action: create, onAction } = useWriteAction(generation, true);
   const [profile, setProfile] = useState<ProfileSelection>({ kind: 'unset' });
   const [profilePicker, setProfilePicker] = useState<{ control: ProfileControl; shown: boolean; initialRef: string | null } | null>(null);
   const modelSubject = evaluateSubject(models.protection?.key ?? 'request-models', proveRead(models, (data, empty) => {
@@ -157,13 +159,21 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   }));
   const checkedModels = props.protectedApi ? { ...models, data: modelSubject.value } : models;
   const checkedRounds = props.protectedApi ? { ...rounds, data: roundChoices.value } : rounds;
+  function selectRound(id: string) {
+    if (id === roundId) return;
+    setRoundId(id);
+    if (props.protectedApi && !fixedRound) {
+      setGeneration(generation + 1);
+      setResult(null);
+    }
+  }
   if (props.protectedApi && !fixedRound && projectId && (modelSubject.isLost
     || (modelSubject.value && !modelSubject.value.rows.some(model => model.project?.projectId === projectId)))) {
     setProjectId('');
-    setRoundId('none');
+    selectRound('none');
   } else if (props.protectedApi && !fixedRound && roundId !== 'none' && (roundChoices.isLost
     || (roundChoices.value && !roundChoices.value.rows.some(round => round.id === roundId && round.status === 'open')))) {
-    setRoundId('none');
+    selectRound('none');
   }
   const profiles = queue.data?.engineProfiles;
   const defaultProfile = queue.data?.defaultEngineProfile ?? null;
@@ -181,19 +191,24 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
     : undefined;
   const queueReason = queue.status !== 'done' ? tx(queue.status === 'loading' ? requestsText.profilesLoading : requestsText.profilesUnavailable) : undefined;
   const waitingForProof = !!props.protectedApi && !fixedRound && !!projectId && (!modelSubject.isHeld || !roundChoices.isHeld);
-  const inactive = props.suspended === true || props.hidden === true || create.pending || waitingForProof;
+  const inactive = props.suspended === true || props.hidden === true || !!create?.pending || waitingForProof;
   const locked = inactive || result?.outcome === 'unknown' || result?.outcome === 'error';
   const roundOwner = useSubject(roundChoices);
   const modelOwner = useSubject(modelSubject);
   const { fixedRoundOwner } = props;
   const fixedMetadataVisible = fixedRoundOwner?.subject.isHeld !== false && !props.suspended;
-  const live = useRef<{ roundId: string; canDispatch(): boolean; canRetry(): boolean } | null>(null);
+  const live = useRef<{ generation: number; roundId: string; canDispatch(): boolean; canRetry(): boolean } | null>(null);
   useLayoutEffect(() => {
     const exactRound = fixedRound || roundChoices.value?.rows.find(round => round.id === roundId && round.status === 'open');
     const canRetry = () => !inactive && (!props.protectedApi || !!exactRound && (fixedRound ? fixedRoundOwner?.canSend() === true : roundOwner.canSend() && modelOwner.canSend()));
-    live.current = { roundId, canDispatch: () => canRetry() && !queueReason && !profileBlocked, canRetry };
+    live.current = { generation, roundId, canDispatch: () => canRetry() && !queueReason && !profileBlocked, canRetry };
     return () => { live.current = null; };
-  }, [fixedRound, fixedRoundOwner, roundChoices.value, roundOwner, modelOwner, roundId, inactive, queueReason, profileBlocked, props.protectedApi]);
+  }, [generation, fixedRound, fixedRoundOwner, roundChoices.value, roundOwner, modelOwner, roundId, inactive, queueReason, profileBlocked, props.protectedApi]);
+
+  function ownsSelection() {
+    return live.current?.generation === generation && live.current.roundId === roundId
+      && (fixedRoundOwner ? fixedRoundOwner.isCurrent() : !props.protectedApi || (roundOwner.isCurrent() && modelOwner.isCurrent()));
+  }
 
   function chooseProfile(ref: string | null) {
     setProfile({ kind: 'selected', ref });
@@ -203,7 +218,7 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   async function deliver(run: () => Promise<WriteResult>, submittedProfile: string | null) {
     try {
       const next = await run();
-      if (live.current?.roundId !== roundId || (fixedRoundOwner ? !fixedRoundOwner.isCurrent() : props.protectedApi && (!roundOwner.isCurrent() || !modelOwner.isCurrent()))) return;
+      if (!ownsSelection()) return;
       if (next.outcome === 'ok') onClose();
       if (next.fieldErrors.some(isUnknownEngineProfile)) {
         setProfile({ kind: 'rejected', ref: submittedProfile });
@@ -216,14 +231,14 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
       }
     } catch (cause) {
       const failure = writeFailure(cause);
-      if (failure && live.current?.roundId === roundId) setResult(failure);
+      if (failure && ownsSelection()) setResult(failure);
     }
   }
 
   const { errors, handleSubmit, clearError, setServerErrors } = useValidatedSubmit<RegisterValidation>({
     validate: values => profileBlocked ? { engineProfileRef: 'unknown_engine_profile' } : validateRegister(values, !!fixedRound),
     onValid: ({ engineProfileRef: ref }) => {
-      if (locked || !live.current?.canDispatch() || live.current.roundId !== roundId) return;
+      if (!create || locked || !ownsSelection() || !live.current?.canDispatch()) return;
       return deliver(() => create.run({ roundId, priority: Number(priority), immediate, ...(profile.kind === 'unset' ? {} : { engineProfileRef: ref }) }), ref);
     },
   });
@@ -232,10 +247,10 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
   const noOpenProject = tx(requestsText.noOpenProject);
   const registration = !locked && modelQ.trim() ? props.emptyModelSearchAction : undefined;
   const errorText = (code: string | undefined) => (code === 'projectRequired' || code === 'roundRequired' ? tx(formText[code]) : code);
-  const chooseProject = (id: string) => { setProjectId(id); setRoundId('none'); clearError('projectId'); clearError('roundId'); };
-  if (props.hidden) return null;
+  const chooseProject = (id: string) => { setProjectId(id); selectRound('none'); clearError('projectId'); clearError('roundId'); };
+  const actionSlot = <WriteActionSlot key={generation} api={api} name="requestCreate" onAction={onAction} />;
   const submitRegister = handleSubmit({ projectId, roundId, engineProfileRef });
-  return ui.drawer({ draft: true, dirty, title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={e => { if (locked) e.preventDefault(); else submitRegister(e); }}>
+  return <>{actionSlot}{!props.hidden && ui.drawer({ draft: true, dirty, title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create?.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={e => { if (locked) e.preventDefault(); else submitRegister(e); }}>
     {fixedRound ? <FormField id="fixed-round" label={tx(requestsText.roundLabel)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={fixedMetadataVisible ? tx(requestsText.fixedRoundHint(fixedRound.seq)) : undefined}>{control => <Input {...control} inputSize="toolbar" disabled title={fixedMetadataVisible ? fixedRound.id : undefined} value={fixedMetadataVisible ? tx(projectText.roundSeq(fixedRound.seq)) : ''} />}</FormField> : <>
       {/* Read-only preserves search focus while the selected model or Round is proving. */}
       <div className="grid content-start gap-2">
@@ -261,7 +276,7 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
       {projectId ? <ReadView query={checkedRounds}>{data => {
         const openRounds = data.rows.filter(r => r.status === 'open');
         return <div className="grid gap-2">
-          <ChoiceField id="request-round" label={tx(requestsText.roundLabel)} value={roundId} onChange={id => { setRoundId(id); clearError('roundId'); }} disabled={locked} error={errorText(errors.roundId)} options={[[ 'none', tx(requestsText.selectOpenRound) ], ...openRounds.map(r => [r.id, tx(projectText.roundSeq(r.seq))] as const)]} />
+          <ChoiceField id="request-round" label={tx(requestsText.roundLabel)} value={roundId} onChange={id => { selectRound(id); clearError('roundId'); }} disabled={locked} error={errorText(errors.roundId)} options={[[ 'none', tx(requestsText.selectOpenRound) ], ...openRounds.map(r => [r.id, tx(projectText.roundSeq(r.seq))] as const)]} />
           {openRounds.length === 0 ? <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
             <span>{tx(requestsText.noOpenRound)}</span>
             <Button type="button" variant="link" size="toolbar" onClick={() => navigate('project', projectId)}>{tx(requestsText.openWorkspaceForLogs)}</Button>
@@ -276,10 +291,10 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
     <label htmlFor="request-immediate" className="flex items-center gap-2 text-sm"><Checkbox id="request-immediate" checked={immediate} disabled={locked} onCheckedChange={v => setImmediate(v === true)} />{tx(requestsText.immediate)}</label><p className="text-xs text-text-secondary">{tx(requestsText.immediateHelp)}</p>
     <Section title={tx(requestsText.currentWindow)}><QueueWindowView query={queue} /></Section>
     <WriteError result={result} labels={fixedRound ? undefined : requestsWriteErrorText} retryDisabled={inactive} onRetry={() => {
-      if (live.current?.canRetry() && live.current.roundId === roundId && result?.retry) void deliver(result.retry, engineProfileRef);
+      if (result?.retry && ownsSelection() && live.current?.canRetry()) void deliver(result.retry, engineProfileRef);
     }} />
-    <Button type="submit" variant="primary" size="toolbar" disabled={locked || (!!queueReason && !profileBlocked)} disabledReason={queueReason} aria-disabled={profileBlocked || undefined} aria-describedby={profileError ? PROFILE_ERROR_ID : undefined}>{create.pending ? tx(requestsText.registering) : tx(requestsText.register)}</Button>
-  </form> });
+    <Button type="submit" variant="primary" size="toolbar" disabled={locked || (!!queueReason && !profileBlocked)} disabledReason={queueReason} aria-disabled={profileBlocked || undefined} aria-describedby={profileError ? PROFILE_ERROR_ID : undefined}>{create?.pending ? tx(requestsText.registering) : tx(requestsText.register)}</Button>
+  </form> })}</>;
 }
 type RequestDetailPresentation = { detailDrawer(parts: ProtectedDrawerParts): ReactNode };
 
