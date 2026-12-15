@@ -101,61 +101,61 @@ export function requestEndpoints(deps: LogLifecycleDeps) {
     })),
     // The opinions of one attempt, newest first, with the note text (the only read that returns it). Same visibility as `ruleResults`.
     declare(deps, 'opinions', OPINION_PARAM_KEYS, parseOpinionListParams, async (actor, query) =>
-      deps.db.transaction(async (tx): Promise<EndpointResult> => {
+      deps.db.transaction(async (tx) => {
         const scale = (await getQueueSettings(tx, actor.workspace_id)).opinionScale;
-        return { outcome: 'ok', data: await listOpinions(tx, actor.workspace_id, query, scale, viewerOf(actor)) };
+        return { outcome: 'ok' as const, data: await listOpinions(tx, actor.workspace_id, query, scale, viewerOf(actor)) };
       }),
     ),
     declare(deps, 'diagnostics', DIAGNOSTIC_LIST_KEYS, parseDiagnosticListParams, async (actor, query) => {
       if (currentAuthContext().kind === 'token') return { outcome: 'forbidden', data: null, message: 'diagnostic reads need a login session' };
-      return deps.db.transaction(async (tx): Promise<EndpointResult> => {
+      return deps.db.transaction(async (tx) => {
         const target = await diagnosticTarget(tx, actor.workspace_id, query.attemptId, viewerOf(actor));
-        if (!target) return { outcome: 'ok', data: null };
+        if (!target) return { outcome: 'ok' as const, data: null };
         const allowed = await holdsExcerptRead(tx, actor.workspace_id, target.sourceOwner, actor.actor_id);
         const data = await listDiagnostics(tx, actor.workspace_id, query, allowed);
         if (allowed && data.rows.some((row) => row.title !== null)) await audit.record(tx, {
           workspace_id: actor.workspace_id, actor_id: actor.actor_id, event_type: 'lifecycle.diagnostic.read', subject_type: 'execution_request', subject_id: target.requestId,
           summary: 'validation diagnostic titles read', detail: { attemptId: query.attemptId, scope: 'list', count: data.rows.length },
         });
-        return { outcome: 'ok', data };
+        return { outcome: 'ok' as const, data };
       });
     }),
     declare(deps, 'diagnosticItem', DIAGNOSTIC_ITEM_KEYS, parseDiagnosticItemParams, async (actor, query) => {
       if (currentAuthContext().kind === 'token') return { outcome: 'forbidden', data: null, message: 'diagnostic reads need a login session' };
-      return deps.db.transaction(async (tx): Promise<EndpointResult> => {
+      return deps.db.transaction(async (tx) => {
         const target = await diagnosticTarget(tx, actor.workspace_id, query.attemptId, viewerOf(actor));
-        if (!target) return { outcome: 'ok', data: null };
-        if (!(await holdsExcerptRead(tx, actor.workspace_id, target.sourceOwner, actor.actor_id))) return { outcome: 'forbidden', data: null, message: 'no right lifecycle.excerpt.read for this source' };
+        if (!target) return { outcome: 'ok' as const, data: null };
+        if (!(await holdsExcerptRead(tx, actor.workspace_id, target.sourceOwner, actor.actor_id))) return { outcome: 'forbidden' as const, data: null, message: 'no right lifecycle.excerpt.read for this source' };
         const data = await readDiagnosticItem(tx, actor.workspace_id, query);
         if (data) await audit.record(tx, {
           workspace_id: actor.workspace_id, actor_id: actor.actor_id, event_type: 'lifecycle.diagnostic.read', subject_type: 'execution_request', subject_id: target.requestId,
           summary: 'validation diagnostic item read', detail: { attemptId: query.attemptId, scope: 'item', itemKey: query.itemKey },
         });
-        return { outcome: 'ok', data };
+        return { outcome: 'ok' as const, data };
       });
     }),
     declare(deps, 'evidenceStates', EVIDENCE_STATES_PARAM_KEYS, parseEvidenceStatesParams, async (actor, ruleResultId) => {
       if (currentAuthContext().kind === 'token') return { outcome: 'forbidden', data: null, message: 'evidence state reads need a login session' };
-      return deps.db.transaction(async (tx): Promise<EndpointResult> => {
+      return deps.db.transaction(async (tx) => {
         const viewer = viewerOf(actor);
         const target = await excerptTarget(tx, actor.workspace_id, ruleResultId, viewer);
-        if (!target) return { outcome: 'ok', data: null };
+        if (!target) return { outcome: 'ok' as const, data: null };
         const allowed = await holdsExcerptRead(tx, actor.workspace_id, target.sourceOwner, actor.actor_id);
-        return { outcome: 'ok', data: await readEvidenceStates(tx, actor.workspace_id, ruleResultId, viewer, allowed) };
+        return { outcome: 'ok' as const, data: await readEvidenceStates(tx, actor.workspace_id, ruleResultId, viewer, allowed) };
       });
     }),
     declare(deps, 'excerpt', EXCERPT_PARAM_KEYS, parseExcerptParams, async (actor, q) => {
       // Human sessions only: no token can hold the per-source right, and a token read would have no person to audit.
       if (currentAuthContext().kind === 'token') return { outcome: 'forbidden', data: null, message: 'excerpt reads need a login session' };
-      return deps.db.transaction(async (tx): Promise<EndpointResult> => {
+      return deps.db.transaction(async (tx) => {
         const target = await excerptTarget(tx, actor.workspace_id, q.ruleResultId, viewerOf(actor));
-        if (!target) return { outcome: 'ok', data: null };
+        if (!target) return { outcome: 'ok' as const, data: null };
         // The right is judged inside the transaction that writes the audit row: a revoked right refuses this very call.
         if (!(await holdsExcerptRead(tx, actor.workspace_id, target.sourceOwner, actor.actor_id))) {
-          return { outcome: 'forbidden', data: null, message: 'no right lifecycle.excerpt.read for this source' };
+          return { outcome: 'forbidden' as const, data: null, message: 'no right lifecycle.excerpt.read for this source' };
         }
         const read = await readExcerpt(tx, actor.workspace_id, q.ruleResultId, q.evidenceIndex);
-        if (!read) return { outcome: 'ok', data: null };
+        if (!read) return { outcome: 'ok' as const, data: null };
         await audit.record(tx, {
           workspace_id: actor.workspace_id,
           actor_id: actor.actor_id,
@@ -165,7 +165,7 @@ export function requestEndpoints(deps: LogLifecycleDeps) {
           summary: 'log excerpt read',
           detail: { attemptId: target.attemptId, ruleResultId: q.ruleResultId, evidenceIndex: q.evidenceIndex },
         });
-        return { outcome: 'ok', data: { ruleResultId: q.ruleResultId, evidenceIndex: q.evidenceIndex, deleted: read.deleted, excerpt: read.excerpt } };
+        return { outcome: 'ok' as const, data: { ruleResultId: q.ruleResultId, evidenceIndex: q.evidenceIndex, deleted: read.deleted, excerpt: read.excerpt } };
       });
     }),
   ];

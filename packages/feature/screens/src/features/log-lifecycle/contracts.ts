@@ -1,6 +1,6 @@
 import type { NextStepDecision, ProtectedRead, SubjectHandle, requireRight } from './readAdmission';
 import type { ComponentType, ReactNode, RefObject } from 'react';
-import type { VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
+import type { OpinionEvidence, VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
 import type { VfBlock, VfReference, VfReview, VfTarget } from './VfReview.types';
 import type { VfWriteController } from './VfWriteController';
 import type { HostText } from '../../lib/host/host-text';
@@ -8,6 +8,10 @@ import type { HostText } from '../../lib/host/host-text';
 const koOf = (map: Record<string, HostText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed'] as const;
 export { isClosedProjectStage } from '@ap/feature-shared';
+export type {
+  DiagnosticBodyState, DiagnosticIdentity, DiagnosticItem, DiagnosticList, DiagnosticListRow, DiagnosticTable,
+  EvidenceStateRow, ExcerptState, OpinionEvidence, OpinionScale, SourceState,
+} from '@ap/feature-shared';
 export const STAGE_TEXT: Record<string, HostText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
 export const STAGE_LABEL: Record<string, string> = koOf(STAGE_TEXT);
 const stateText = {
@@ -94,17 +98,11 @@ export type WorkerSummaryV1 = { fixture?: 'synthetic'; mode?: 'pass' | 'fail' | 
 export type Attempt = { workerSummaryProjection?: 1; workerSummaryState?: 'not_submitted' | 'no_allowed_fields' | 'available'; workerSummary?: WorkerSummaryV1 | null; opinionCount?: number; id: string; attemptNo: number; outcome: string; workerActorId: string; verdict: string | null; manifestMatches: boolean; counts: Record<string, number>; requiredUnchecked: number; ruleCount: number; startedAt: string; endedAt: string | null; ruleSetRevision: string | null; inputManifestDigest: string; ruleSet?: AttemptRuleSet };
 export type RequestDetail = RequestRow & { attempts: Attempt[]; cancelReason: string | null };
 export type RuleResult = { opinion?: OpinionSummary | null; id: string; ruleId: string; result: string; required: boolean; expected: string | null; observed: string | null; evidence: { fileRef: string; line: number; fileSha256: string; hasExcerpt: boolean }[]; hasExcerpt: boolean };
-/** `logLifecycle.evidenceStates`: the excerpt axis and the Source axis of one evidence row; never one merged status, never body text. */
-export type ExcerptState = 'not_submitted' | 'not_loaded' | 'no_permission' | 'unknown';
-export type SourceState = 'no_permission' | 'hash_mismatch' | 'not_checked';
-export type EvidenceStateRow = { ruleResultId: string; evidenceIndex: number; evidenceRef: { fileRef: string; line: number; fileSha256: string }; excerptState: ExcerptState; sourceState: SourceState };
 /** Labels are nullable when a historical key has left the workspace declaration. */
 export type OpinionValue = { key: string; label: string | null };
-export type OpinionScale = { grades: { key: string; label: string }[]; marks: { key: string; label: string }[] };
 export type OpinionSummary = { grade: OpinionValue; mark: OpinionValue | null; hasNote: boolean; at: string; count: number };
 /** `logLifecycle.opinions` without an item filter and with `unlinked: true`: one summary row per item, never the note body. */
 export type OpinionListRow = OpinionSummary & { itemKey: string };
-export type OpinionEvidence = { fileRef: string; line: number; fileSha256: string };
 /** `logLifecycle.opinions` with `itemKey` or `ruleResultId`: the item's history, the only read that carries the note body. */
 export type Opinion = { id: string; itemKey: string; grade: OpinionValue; mark: OpinionValue | null; at: string; ruleResultId: string | null; note: string | null; evidence: OpinionEvidence[]; inputRevision: string | null; producer: string | null; author: { id: string; displayName: string } };
 /** Human validation records (#1808 N2): cursor pages (default 50, max 100), no total; ids only, no display names; list rows carry the current state and assignee id (#1808 H3). */
@@ -130,12 +128,6 @@ export type IssueOccurrence = { id: string; roundId: string; attemptId: string |
 export type ValidationIssueDetail = { id: string; projectId: string; firstRoundId: string; title: string; body: string; expected: string | null; actual: string | null; repro: string | null; reporterActorId: string; createdAt: string; occurrences: CursorPage<IssueOccurrence> };
 export type DiscussionComment = { id: string; authorActorId: string; body: string; correctsCommentId: string | null; createdAt: string };
 export type IssueHistoryEvent = { id: string; kind: 'field_corrected'; field: string; body: string; correctsEventId: string | null; actorId: string; createdAt: string };
-export type DiagnosticBodyState = 'live' | 'erased_retention' | 'erased_admin';
-export type DiagnosticIdentity = { producer: string; itemKey: string; origin: 'rule' | 'analysis'; ruleResultId: string | null; bodyState: DiagnosticBodyState };
-export type DiagnosticListRow = DiagnosticIdentity & { title: string | null; evidenceCount: number; tableCount: number; rowCounts: number[] };
-export type DiagnosticList = { access: 'granted' | 'no_permission'; documents: { producer: string; producerVersion: string; schemaVersion: 1; itemCount: number; createdAt: string }[]; rows: DiagnosticListRow[]; total: number };
-export type DiagnosticTable = { tableKey: string; title: string | null; columns: { key: string; label: string | null; type: 'string' | 'number' | 'boolean' }[]; totalRows: number; rowOffset: number; rows: Record<string, string | number | boolean | null>[] };
-export type DiagnosticItem = DiagnosticIdentity & { title: string | null; explanation: string | null; evidenceRefs: OpinionEvidence[]; tables: DiagnosticTable[] };
 export type QueueStatus = { engineProfiles?: string[]; defaultEngineProfile?: string | null; unclaimedProfiles?: string[]; runWindow: { timezone: string; weekday: { fromHour: number; toHour: number }; weekendAllDay: boolean }; immediateLimit: number; serverAt: string; withinWindow: boolean };
 export type Params = Record<string, unknown>;
 export type ReadState<T> = {

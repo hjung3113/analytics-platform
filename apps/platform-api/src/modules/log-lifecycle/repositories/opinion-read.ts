@@ -15,21 +15,10 @@ import { attemptVisibleSql } from './access-visibility.js';
 const o = attemptOpinions;
 const iso = (d: Date | string) => new Date(d).toISOString();
 
-export interface ScaleRef {
-  key: string;
-  /** `null` once the key left the declared scale: the screen shows the key as text. */
-  label: string | null;
-}
-export const gradeRef = (scale: OpinionScale, key: string): ScaleRef => ({ key, label: scale.grades.find((g) => g.key === key)?.label ?? null });
-export const markRef = (scale: OpinionScale, key: string | null): ScaleRef | null => (key === null ? null : { key, label: scale.marks.find((m) => m.key === key)?.label ?? null });
-
-export interface OpinionSummary {
-  grade: ScaleRef;
-  mark: ScaleRef | null;
-  hasNote: boolean;
-  at: string;
-  count: number;
-}
+// A historical key may have left the declared scale. The screen uses the key when the label is null.
+export const gradeRef = (scale: OpinionScale, key: string) => ({ key, label: scale.grades.find((g) => g.key === key)?.label ?? null });
+export const markRef = (scale: OpinionScale, key: string | null) => (key === null ? null : { key, label: scale.marks.find((m) => m.key === key)?.label ?? null });
+export type OpinionSummary = ReturnType<typeof summaryOut>;
 
 /** The latest opinion and the count of the linked item, per rule result id: one batched lookup for a page of rule results. */
 export async function opinionSummaries(
@@ -59,7 +48,7 @@ export async function opinionSummaries(
   );
 }
 
-export function summaryOut(scale: OpinionScale, s: { grade: string; mark: string | null; hasNote: boolean; at: string; count: number }): OpinionSummary {
+export function summaryOut(scale: OpinionScale, s: { grade: string; mark: string | null; hasNote: boolean; at: string; count: number }) {
   return { grade: gradeRef(scale, s.grade), mark: markRef(scale, s.mark), hasNote: s.hasNote, at: s.at, count: s.count };
 }
 
@@ -74,26 +63,6 @@ export async function opinionCounts(tx: Tx, workspaceId: string, requestId: stri
   return new Map(rows.map((r) => [r.attemptId, Number(r.n)]));
 }
 
-export interface OpinionOut {
-  id: string;
-  itemKey: string;
-  ruleResultId: string | null;
-  grade: ScaleRef;
-  mark: ScaleRef | null;
-  /** Untrusted text of the in-house side: rendered as text only. */
-  note: string | null;
-  evidence: OpinionEvidence[];
-  inputRevision: string | null;
-  producer: string | null;
-  author: { id: string; displayName: string };
-  at: string;
-}
-
-/** One row per item of the general and the unlinked list: the latest opinion and the count. Never a note, evidence, revision or producer. */
-export interface OpinionItemSummary extends OpinionSummary {
-  itemKey: string;
-}
-
 /**
  * The opinions of one attempt; an unknown, foreign or hidden attempt answers an empty page. With `itemKey` or `ruleResultId` it is the
  * item's history (newest first, with note, evidence, revision, producer and author); without, one summary row per item, newest first.
@@ -104,7 +73,7 @@ export async function listOpinions(
   query: OpinionListQuery,
   scale: OpinionScale,
   viewer: Viewer,
-): Promise<{ total: number; rows: OpinionOut[] } | { total: number; rows: OpinionItemSummary[] }> {
+) {
   const a = executionAttempts;
   const [owner] = await tx
     .select({ id: a.id })
@@ -151,21 +120,36 @@ async function listItemSummaries(
   workspaceId: string,
   query: OpinionListQuery,
   scale: OpinionScale,
-): Promise<{ total: number; rows: OpinionItemSummary[] }> {
+) {
   const summaries = await listLatestOpinionSummaries(tx, workspaceId, [query.attemptId], scale, query.unlinked);
   const all = summaries.get(query.attemptId) ?? [];
   return { total: all.length, rows: all.slice(query.page * query.pageSize, (query.page + 1) * query.pageSize) };
 }
 
+type LatestOpinionRow = {
+  attempt_id: string;
+  item_key: string;
+  grade: string;
+  mark: string | null;
+  has_note: boolean;
+  created_at: Date;
+  cnt: string;
+};
+
+function itemSummary(scale: OpinionScale, row: LatestOpinionRow) {
+  return {
+    itemKey: row.item_key,
+    ...summaryOut(scale, { grade: row.grade, mark: row.mark, hasNote: row.has_note, at: iso(row.created_at), count: Number(row.cnt) }),
+  };
+}
+
 /** Callers establish visibility of the attempt IDs before using this body-free projection. */
 export async function listLatestOpinionSummaries(
   tx: Tx, workspaceId: string, attemptIds: string[], scale: OpinionScale, unlinked = false,
-): Promise<Map<string, OpinionItemSummary[]>> {
-  const summaries = new Map<string, OpinionItemSummary[]>();
+) {
+  const summaries = new Map<string, ReturnType<typeof itemSummary>[]>();
   if (!attemptIds.length) return summaries;
-  const { rows } = await tx.execute<{
-    attempt_id: string; item_key: string; grade: string; mark: string | null; has_note: boolean; created_at: Date; cnt: string;
-  }>(sql`
+  const { rows } = await tx.execute<LatestOpinionRow>(sql`
     select t.attempt_id, t.item_key, t.grade, t.mark, t.has_note, t.created_at, t.cnt
     from (
       select x.attempt_id, x.item_key, x.grade, x.mark, (x.note is not null) as has_note, x.created_at,
@@ -177,9 +161,8 @@ export async function listLatestOpinionSummaries(
     ) t
     where t.rn = 1`);
   for (const r of rows) {
-    const item = { itemKey: r.item_key, ...summaryOut(scale, { grade: r.grade, mark: r.mark, hasNote: r.has_note, at: iso(r.created_at), count: Number(r.cnt) }) };
     const items = summaries.get(r.attempt_id) ?? [];
-    items.push(item);
+    items.push(itemSummary(scale, r));
     summaries.set(r.attempt_id, items);
   }
   for (const items of summaries.values()) items.sort((x, y) => (x.at === y.at ? x.itemKey.localeCompare(y.itemKey) : x.at < y.at ? 1 : -1));

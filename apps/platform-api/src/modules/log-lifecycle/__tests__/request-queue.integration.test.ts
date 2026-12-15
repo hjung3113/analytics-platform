@@ -2069,6 +2069,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
           { ruleResultId: ruleId, evidenceIndex: 0, evidenceRef: { fileRef: FILES()[0]?.fileRef, line: 12, fileSha256: H('b') }, excerptState: 'not_loaded', sourceState: 'hash_mismatch' },
           { ruleResultId: ruleId, evidenceIndex: 1, evidenceRef: { fileRef: FILES()[1]?.fileRef, line: 2, fileSha256: H('c') }, excerptState: 'not_submitted', sourceState: 'hash_mismatch' },
         ]);
+        expect(Object.keys(got.data)).toEqual(['rows']);
         expect(JSON.stringify(got)).not.toContain(EXCERPT);
         expect(JSON.stringify(await audit(request.id))).not.toContain(EXCERPT);
       });

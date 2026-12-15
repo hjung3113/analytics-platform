@@ -405,7 +405,7 @@ export async function readExcerpt(
   workspaceId: string,
   ruleResultId: string,
   evidenceIndex: number,
-): Promise<{ excerpt: string | null; deleted: boolean } | null> {
+) {
   const [row] = await tx
     .select({ excerpt: ruleResultExcerpts.excerpt, deletedAt: ruleResultExcerpts.deletedAt })
     .from(ruleResultExcerpts)
