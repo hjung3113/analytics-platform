@@ -565,8 +565,9 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
         },
         {
           beforeReplay: async ({ body }) => {
-            const read = await checkSurveyRead(deps.checkService, a.actor, body.primary_managed_system_id, { tx });
-            if (!read.allow) throw new HttpError('not_found.record', 'survey not found');
+            const survey = await findSurvey(tx, a.actor.workspace_id, body.id);
+            if (!survey) throw new HttpError('not_found.record', 'survey not found');
+            await requireReadable(deps, tx, a.actor, survey);
           },
         },
       ),
