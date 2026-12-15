@@ -196,11 +196,11 @@ export function WorkspaceMaterials({ projectId, rows }: { projectId: string; row
   </>;
 }
 
-export function WorkspaceFileRow({ id, name, size, action }: {
-  id: string; name: string; size: number | undefined; action: ReactNode;
+export function WorkspaceFileRow({ id, name, displayName, size, action }: {
+  id: string; name: string; displayName?: string | undefined; size: number | undefined; action: ReactNode;
 }) {
   return <li className="flex min-w-0 items-center gap-2 text-sm">
-    <FileLink id={id} name={name} />
+    <FileLink id={id} name={name} displayName={displayName} />
     {size !== undefined && <span className="t-caption shrink-0 tabular-nums text-text-secondary">{formatFileSize(size)}</span>}
     {action && <div className="ml-auto shrink-0">{action}</div>}
   </li>;

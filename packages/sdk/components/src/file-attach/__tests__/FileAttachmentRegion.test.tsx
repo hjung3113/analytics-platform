@@ -3,7 +3,7 @@ import { createRegistry, I18nProvider, PlatformProvider, useI18n, useScopeValida
 import { testAdapter, testMenu, testSpace } from '@ap/kernel/testing';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { StrictMode, useState } from 'react';
+import { StrictMode, useLayoutEffect, useState } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RichCommentComposer } from '../../activity/RichCommentComposer';
@@ -51,6 +51,61 @@ function mount({ uploadFile, linkFile = async () => ok, deleteFile = async () =>
 }
 
 afterEach(cleanup);
+
+it('keeps the disabled independent picker in the attachment header and describes it below the heading', () => {
+  const uploadFile = vi.fn<NonNullable<Setup['uploadFile']>>().mockImplementation(() => new Promise(() => {}));
+  const adapter = testAdapter({ uploadFile });
+  const reason = '첨부 목록을 볼 수 없습니다.';
+  const legacyReason = '첨부 권한이 없습니다.';
+  const attachment = (disabledReason?: string, mode: 'independent' | 'legacy' = 'independent') =>
+    <FileAttachmentRegion generation={mode} files={[]} canAttach canDelete={false}
+      onPreview={vi.fn()} disabledReason={disabledReason}
+      {...(mode === 'independent' && { picker: { disabledReason, canPickFile: () => !disabledReason } })}
+      link={{ attach: vi.fn(), pending: false, failures: [] }} deleteFile={async () => ok} deletePending={false}
+      deleteHint={hint} linkFailed={linkFailed} />;
+  const view = (disabledReason?: string) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+    {attachment(disabledReason)}
+    {attachment(legacyReason, 'legacy')}
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(view());
+  const [region, legacyRegion] = screen.getAllByRole('region', { name: '첨부' });
+  const picker = within(region!);
+  const legacyPicker = within(legacyRegion!);
+  const heading = picker.getByRole('heading', { name: '첨부' });
+  const header = heading.parentElement!;
+  const button = picker.getByRole('button', { name: '파일 첨부' });
+  expect(button.parentElement).toBe(header);
+  expect(button).toBeEnabled();
+  const input = region!.querySelector('input[type="file"]')!;
+  fireEvent.change(input, { target: { files: [new File(['value\n1'], 'queued.csv')] } });
+  const cancel = picker.getByRole('button', { name: '올리기 취소' });
+  expect(cancel).toHaveAccessibleDescription('queued.csv');
+  act(() => cancel.focus());
+
+  rerender(view(reason));
+  const helper = screen.getByText(reason);
+  expect(picker.getByRole('button', { name: '파일 첨부' })).toBe(button);
+  expect(button.parentElement).toBe(header);
+  expect(button).toBeDisabled();
+  expect(helper).toBeVisible();
+  expect(button).toHaveAttribute('aria-describedby', helper.id);
+  expect(button).toHaveAccessibleDescription(reason);
+  expect(header.nextElementSibling).toBe(helper);
+  expect(picker.getByRole('button', { name: '올리기 취소' })).toBe(cancel);
+  expect(cancel).toHaveFocus();
+
+  const legacyButton = legacyPicker.getByRole('button', { name: '파일 첨부' });
+  const legacyHelper = legacyPicker.getByText(legacyReason);
+  expect(legacyButton.parentElement).toContainElement(legacyHelper);
+  expect(legacyButton).toHaveAccessibleDescription(legacyReason);
+  expect(legacyHelper.id).not.toBe(helper.id);
+
+  rerender(view());
+  expect(button).toBeEnabled();
+  expect(button).not.toHaveAttribute('aria-describedby');
+  expect(picker.queryByText(reason)).toBeNull();
+  expect(cancel).toHaveFocus();
+});
 
 const deleteDraft = 'Synthetic delete reason';
 const deleteTrigger = 'existing.csv 삭제';
@@ -419,6 +474,46 @@ it('R3 deleted file never restores a prior reason after late settlement and remo
   rerender(view());
   expect((await openDelete()).getByRole('textbox', { name: /사유/ })).toHaveValue(newDraft);
 });
+
+it.each(['wait', 'discard'] as const)('checks queued link and explicit replay against committed %s admission', async hold => {
+  const first = deferred<ActionResult<unknown>>();
+  const replay = vi.fn(async () => ok);
+  const linkFile = vi.fn<FileAttachmentsOptions['linkFile']>().mockReturnValueOnce(first.promise).mockResolvedValue(ok);
+  type Decision = 'send' | 'wait' | 'discard';
+  let attach!: (file: UploadedFile) => void;
+  let retry!: () => void;
+  const gate: { current: Decision } = { current: 'send' };
+  const admitLink = () => gate.current;
+  function Harness() {
+    const options = {
+      files: [], canCite: false, draft: null, updateDraft: vi.fn(),
+      fetchPreview: async () => ({ outcome: 'ok' as const, data: null, assessments: [], trust: null, correlationId: 'fixture' }),
+      linkFile, linkPending: false, admitLink,
+    };
+    const { link } = useFileAttachments(options);
+    return <button onClick={() => { attach = link.attach; retry = link.failures[0]?.kind === 'retryable' ? link.failures[0].retry : retry; }}>Capture</button>;
+  }
+  const view = (decision: Decision) => <I18nProvider><CommitAdmission decision={decision} onCommit={value => { gate.current = value; }} /><Harness /></I18nProvider>;
+  const { rerender } = render(view('send'));
+  fireEvent.click(screen.getByRole('button', { name: 'Capture' }));
+  await act(async () => { attach(file('one')); attach(file('two')); });
+  expect(linkFile.mock.calls).toEqual([['one']]);
+  rerender(view(hold));
+  await act(async () => first.resolve({ ...ok, outcome: 'unknown', retry: replay }));
+  expect(linkFile.mock.calls).toEqual([['one']]);
+  fireEvent.click(screen.getByRole('button', { name: 'Capture' }));
+  await act(async () => retry?.());
+  expect(replay).not.toHaveBeenCalled();
+  rerender(view(hold === 'discard' ? 'discard' : 'send'));
+  await act(async () => {});
+  expect(linkFile.mock.calls).toEqual(hold === 'wait' ? [['one'], ['two']] : [['one']]);
+  expect(replay).toHaveBeenCalledTimes(hold === 'wait' ? 1 : 0);
+});
+
+function CommitAdmission<T>({ decision, onCommit }: { decision: T; onCommit: (value: T) => void }) {
+  useLayoutEffect(() => onCommit(decision), [decision, onCommit]);
+  return null;
+}
 
 describe('FileAttachmentRegion in Strict Mode', () => {
   it('links each upload once, in completion order, waiting for the first link', async () => {

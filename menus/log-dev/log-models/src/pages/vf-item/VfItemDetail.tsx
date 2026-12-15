@@ -5,7 +5,7 @@ import { Button, Callout, copyText, DetailPanelHeaderActions, FieldList, FieldRo
 import { CircleAlert } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  VfDecisionBadges, WriteError, evaluateSubject, proveRead, useSubject, sameVfBinding, postSaveItemId, sharedText, vfText,
+  VfDecisionBadges, WriteError, evaluateSubject, proveRead, requireRight, useSubject, sameVfBinding, postSaveItemId, sharedText, vfText,
   type ProtectedLifecycleApi, type SubjectHandle, type ReadState, type VfBlock, type VfItemDetailParts,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { VfDetail, VfReview } from '../../endpoints';
@@ -112,19 +112,26 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
 export function ProtectedVfItemDetail(props: Props) {
   const { api, target, projectId, itemId, onMissing, onWithdraw, writes } = props;
   const query = api.useRead<VfReview>('vfReviewItems', { ...target, itemId, limit: 1 }, true, String(writes.reads));
-  const subject = evaluateSubject(JSON.stringify([projectId, target, itemId]), proveRead(query, value => {
+  const identity = JSON.stringify([projectId, target, itemId]);
+  const itemProof = proveRead(query, value => {
     const item = value?.selected;
     return value && item?.itemId === itemId && item.projectId === projectId && item.roundId === target.roundId
       && item.requestId === target.requestId && item.attemptId === target.attemptId && (props.nested || item.reviewState !== 'missing') ? value : null;
-  }));
-  const { send, canSend } = useSubject(subject);
+  });
+  const subject = evaluateSubject(identity, itemProof);
+  const { send } = useSubject(subject);
+  const decisionWrite = useSubject(evaluateSubject(identity, itemProof, requireRight(subject.value?.canDecide !== false)));
+  const createIssue = useSubject(evaluateSubject(identity, itemProof, requireRight(props.issueRights.create)));
+  const linkIssue = useSubject(evaluateSubject(identity, itemProof, requireRight(props.issueRights.link)));
   const reading = useDetailReading();
   const visible = useRef(!reading);
   useLayoutEffect(() => {
     visible.current = !reading;
     return () => { visible.current = false; };
   }, [reading]);
-  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged, () => visible.current && canSend());
+  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged, {
+    create: createIssue, link: linkIssue, isVisible: () => visible.current,
+  });
   // An answered review can omit the item after a decision conflict or receipt. Keep only the local receipt/draft UI.
   const absent = !query.protection?.gateClosed && query.protection?.outcome === 'answered' && query.data?.selected === null;
   const receiptOnly = absent && (writes.draft(itemId)?.conflict || writes.unconfirmed(itemId) || postSaveItemId(writes.postSave) === itemId);
@@ -145,15 +152,18 @@ export function ProtectedVfItemDetail(props: Props) {
   if (closeMissing) return null;
   return <VfItemContent {...props} query={{ ...query, data: subject.value }} blocked={blocked}
     issueOffer={issueOffer} drawer={{ subject, send, visible }}
-    receiptRetry={receiptWrite.subject.isHeld ? () => receiptWrite.send(() => { if (visible.current) writes.retry(itemId); }) : undefined} />;
+    decisionSend={decisionWrite.send}
+    receiptRetry={receiptWrite.subject.isHeld ? () => writes.retry(itemId, dispatch => {
+      receiptWrite.send(() => { if (visible.current) dispatch(); });
+    }) : undefined} />;
 }
 
 type DrawerBinding = { subject: SubjectHandle<VfReview>; visible: { current: boolean } } & Pick<ReturnType<typeof useSubject<VfReview>>, 'send'>;
 
 function VfItemContent({
   issueRights, itemId, roundSeq, attemptNo, writes, postSave, ruleLabels, issueLabels, onOpenRule,
-  onOpenIssue, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, query, blocked, drawer, issueOffer, receiptRetry,
-}: Props & { query: ReadState<VfReview>; blocked: VfBlock | null; drawer: DrawerBinding; issueOffer: ReturnType<typeof useVfIssueOffer>; receiptRetry?: (() => void) | undefined }) {
+  onOpenIssue, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, query, blocked, drawer, issueOffer, decisionSend, receiptRetry,
+}: Props & { query: ReadState<VfReview>; blocked: VfBlock | null; drawer: DrawerBinding; issueOffer: ReturnType<typeof useVfIssueOffer>; decisionSend: DrawerBinding['send']; receiptRetry?: (() => void) | undefined }) {
   const { tx } = useI18n();
   const { absoluteUrl, route, toast } = usePlatform();
   const { observeRead } = writes;
@@ -164,6 +174,16 @@ function VfItemContent({
       if (current.canDecide && current.selected && query.data?.selected
         && current.selected.decisionVersion === query.data.selected.decisionVersion
         && sameVfBinding(current.selected.binding, query.data.selected.binding)) run();
+    });
+  }
+  function retryDecision() {
+    writes.retry(itemId, dispatch => {
+      decisionSend(current => {
+        const previous = query.data?.selected;
+        const live = current.selected;
+        if (drawer.visible.current && previous && live && live.decisionVersion === previous.decisionVersion
+          && sameVfBinding(live.binding, previous.binding)) dispatch();
+      });
     });
   }
   const detailPending = !blocked && query.status === 'done' && query.data?.verdictRevision ? query.data.counts.pending : null;
@@ -194,7 +214,7 @@ function VfItemContent({
       <WriteError result={write.result} onRetry={() => {
         if (recheckBlocked) return;
         if (receiptRetry) receiptRetry();
-        else decideWhenHeld(() => writes.retry(itemId));
+        else retryDecision();
       }} retryDisabled={writes.pending || recheckBlocked} />
     </div>
     : null;
@@ -210,7 +230,7 @@ function VfItemContent({
           submittedReason={submittedReason}
           unconfirmed={unconfirmed} onChangeDraft={next => writes.setDraft(itemId, next)} onDismissDraft={() => writes.deleteDraft(itemId)}
           onSubmit={(choice, reason, options) => decideWhenHeld(() => writes.submit(itemId, choice, reason, options))}
-          onRetryWrite={() => decideWhenHeld(() => writes.retry(itemId))} />
+          onRetryWrite={retryDecision} />
       </div>,
       properties: <VfItemProperties item={selected} roundSeq={roundSeq ?? selected.roundSeq} attemptNo={attemptNo}
         issueLink={<VfIssueLink item={selected} rights={issueRights} offer={issueOffer} label={own(issueLabels, selected.validationIssueId ?? undefined)}

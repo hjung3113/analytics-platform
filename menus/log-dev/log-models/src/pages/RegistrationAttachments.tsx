@@ -3,7 +3,7 @@ import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type RoundLogInspectRow, typ
 import { useI18n, useMenuFetch } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
 import { inspectRoundUploads, roundLogRefusals } from './round-log-handoff';
 import { WorkspaceUpload } from './WorkspaceUpload';
@@ -19,18 +19,49 @@ type BatchState = EditableBatch
   | { status: 'handoff'; stagedRows: FileAttachBatchReceipt[] | undefined }
   | { status: 'failed' | 'uploading' | 'repairing' | 'held' };
 
-export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => void, kind: AttachmentKind) {
+export function useRegistrationBatch(
+  ids: string[], setIds: (ids: string[]) => void, kind: AttachmentKind,
+  admitModel: () => 'send' | 'wait' | 'discard', canInspect: boolean,
+) {
   const { lang, tx } = useI18n();
   const inspect = useMenuFetch(roundLogInspectEndpoint);
   const [state, setState] = useState<BatchState>({ status: 'unchecked' });
   const [files, setFiles] = useState<FileAttachBatchReceipt[]>([]);
   const [generation, setGeneration] = useState(0);
   const { status } = state;
+  const inspectAllowed = useRef(false);
+  const resume = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => { inspectAllowed.current = canInspect; }, [canInspect]);
+  useEffect(() => { resume.current?.(); });
+
+  function admission() {
+    const decision = admitModel();
+    return decision === 'send' && !inspectAllowed.current ? 'wait' : decision;
+  }
+  function waitForCommit(signal: AbortSignal) {
+    return new Promise<void>(resolve => {
+      const wake = () => {
+        resume.current = null;
+        signal.removeEventListener('abort', wake);
+        resolve();
+      };
+      resume.current = wake;
+      signal.addEventListener('abort', wake, { once: true });
+    });
+  }
 
   const lookup = (id: string) => files.find(file => file.id === id);
   const label = (index: number) => lookup(ids[index] ?? '')?.name ?? tx(text.filePosition(formatNumber(index + 1, lang)));
   const onCancel = () => { setIds([]); setFiles([]); setState({ status: 'ready', count: 0 }); };
   const reset = () => { onCancel(); setGeneration(value => value + 1); };
+  function retireHandoff(signal: AbortSignal) {
+    if (signal.aborted) return;
+    // Replacing the picker aborts its handoff. Keep it pending until then so void cannot acknowledge the receipts.
+    return new Promise<void>(resolve => {
+      signal.addEventListener('abort', () => resolve(), { once: true });
+      reset();
+    });
+  }
   function inspectStaged(attachmentIds: string[], onAccepted?: () => void) {
     if (state.status !== 'ready' && state.status !== 'unchecked') return;
     const requestId = {};
@@ -71,12 +102,20 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
     setState({ status: 'ready', count: next.length });
   };
   async function onHandoff(uploaded: FileAttachBatchReceipt[], signal: AbortSignal, requestId?: object): Promise<FileAttachBatchDecision | void> {
+    if (signal.aborted) return;
+    if (admitModel() === 'discard') return retireHandoff(signal);
     const staged = state.status === 'staged' && state.request.requestId === requestId ? state : undefined;
     const attachmentIds = uploaded.map(file => file.id);
     if (staged) setIds(attachmentIds);
     setState({ status: 'handoff', stagedRows: staged ? uploaded : undefined });
-    const rows = await inspectRoundUploads(inspect.fetch, attachmentIds, signal);
+    while (!signal.aborted && admission() === 'wait') await waitForCommit(signal);
     if (signal.aborted) return;
+    if (admission() === 'discard') return retireHandoff(signal);
+    const rows = await inspectRoundUploads(inspect.fetch, attachmentIds, signal);
+    // A hold that starts during inspection keeps the receipts and the answer until their owner can apply it.
+    while (!signal.aborted && admission() === 'wait') await waitForCommit(signal);
+    if (signal.aborted) return;
+    if (admission() === 'discard') return retireHandoff(signal);
     if (!rows) {
       setState({ status: 'held' });
       return { status: 'held', reason: filesText.inspectionFailed };
@@ -100,7 +139,7 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
   if (status === 'failed') inspectionReason = tx(filesText.batchFailed);
 
   return {
-    label, size: (index: number) => lookup(ids[index] ?? '')?.size, remove, reset, onCancel, onReady, onHandoff, generation, inspectionReason,
+    label, lookup, remove, reset, onCancel, onReady, onHandoff, generation, inspectionReason,
     uploading: status === 'uploading' || status === 'repairing',
     count: state.status === 'ready' ? state.count : 0, checking,
     stagedBatch: state.status === 'staged' ? state.request : undefined,
@@ -136,7 +175,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
   const upload = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef(false);
   const displayedRows = batch.stagedBatch?.receipts ?? batch.checkingRows ?? ids.map((id, index) => ({
-    id, name: batch.label(index), size: batch.size(index),
+    ...batch.lookup(id), id, name: batch.label(index),
   }));
   const stagedCount = batch.notice || batch.ownsStagedRows ? 0 : displayedRows.length;
   const { checking } = batch;
@@ -159,7 +198,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
         label={logs ? filesText.logDrop : filesText.materialDrop}
         limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
         {...(!logs ? { hint: filesText.materialHint } : {})} pending={false} disabled={locked} reason={reason}
-        {...(logs ? { onBatchHandoff: batch.onHandoff,
+        {...(logs ? { onBatchHandoff: batch.onHandoff, includeSelection: true,
           ...(batch.stagedBatch && { stagedBatch: batch.stagedBatch }), waitStatus: {
           pendingBatchHint: text.confirmAfterLogs, ...(onWaitingReasonChange ? { onWaitingReasonChange } : {}),
         } } : { onBatchUploaded: batch.onReady })}
@@ -171,9 +210,9 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
       <div className="grid gap-1">
         <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(stagedCount, lang)))}</p>
         <ul aria-labelledby={listLabelId} tabIndex={0} className="grid max-h-40 gap-1 overflow-y-auto text-sm">
-          {displayedRows.map(({ id, name, size }) =>
-            <WorkspaceFileRow key={id} id={id} name={name} size={size}
-              action={<Button type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(name))}
+          {displayedRows.map(({ id, name, size, selectedName }) =>
+            <WorkspaceFileRow key={id} id={id} name={name} displayName={selectedName} size={size}
+              action={<Button type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(selectedName ?? name))}
                 disabled={locked || batch.checking} onClick={event => {
                   const button = event.currentTarget;
                   if (button.ownerDocument.activeElement === button) {

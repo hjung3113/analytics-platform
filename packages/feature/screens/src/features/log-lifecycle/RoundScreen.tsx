@@ -619,6 +619,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
       setSavedIssue({ id, valid: props.protectedSurface.subject.isCurrent });
     }} /> : null;
   const showGate = (resultsVisible || (workspace && gateOpen)) && !overlay && gateOpen;
+  const selectedIssue = resultsVisible && !gateOpen && !overlay ? issue : '';
   const workbenchBody = <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
     {props.roundsNotice}
     {!workspace && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -683,22 +684,20 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
         <div className="flex flex-wrap items-center gap-3"><label htmlFor="rules-required" className="flex items-center gap-2 text-xs"><Checkbox id="rules-required" checked={required === 'true'} onCheckedChange={value => setRequired(String(value === true))} />{tx(roundText.requiredOnly)}</label><Choice label={tx(roundText.sortResults)} value={sort} onChange={setSort} options={[['ruleId', tx(roundText.sortRuleId)], ['result', tx(roundText.sortResult)], ['required', tx(roundText.sortRequired)]]} /></div>
       </div></View>
     </Tabs>
-    {(resultsVisible || (workspace && gateOpen)) && !overlay
-      ? !gateOpen && issue ? ui.issueDetail?.({
-        issueId: issue, expectedProjectId: r.projectId, hostRoundId: r.id, returnFocusRef: issueReturnFocusRef, onClose: () => setIssue(''),
-        ...(ui.sourceView ? { source: { roundId: r.id, files: r.sampleSet.files, open: openSource } } : {}),
-      }) : null : null}
+    {selectedIssue ? ui.issueDetail?.({
+      issueId: selectedIssue, expectedProjectId: r.projectId, hostRoundId: r.id, returnFocusRef: issueReturnFocusRef, onClose: () => setIssue(''),
+      ...(ui.sourceView ? { source: { roundId: r.id, files: r.sampleSet.files, open: openSource } } : {}),
+    }) : null}
   </div>;
   const surface = props.protectedSurface;
   // Measure the whole flowing answer and let the hold's scroll keeper own the reveal offset.
   const regionLayout = workspace || fill ? 'min-h-0' : 'min-h-min [overflow-anchor:none]';
   const className = `flex ${regionLayout} min-w-0 flex-1 flex-col [&>[data-detail-held-body]:not([hidden])]:flex [&>[data-detail-held-body]]:min-h-0 [&>[data-detail-held-body]]:min-w-0 [&>[data-detail-held-body]]:flex-1 [&>[data-detail-held-body]]:flex-col`;
   const subject = surface.subject.subject;
-  return <>
-    {workspace
-      ? <HeldRegion ui={surface.ui} subject={subject} outcome={surface.outcome} announce={surface.announce ?? true} className={className}>{() => workbenchBody}</HeldRegion>
-      // Update the live readers inside the SDK's retained element while its body is hidden.
-      : <StandaloneRoundContent.Provider value={workbenchBody}>
+  const protectedBody = workspace
+    ? <HeldRegion ui={surface.ui} subject={subject} outcome={surface.outcome} announce={surface.announce ?? true} className={className}>{() => workbenchBody}</HeldRegion>
+    // Update the live readers inside the SDK's retained element while its body is hidden.
+    : <StandaloneRoundContent.Provider value={workbenchBody}>
         {/* Let the measured region overflow Main without making a pending table enlarge the fill container. */}
         <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${roundWrites.locked && !fill ? '[contain:size]' : ''}`}>
           {surface.ui.region({
@@ -707,7 +706,14 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
             children: !subject.isHeld && !subject.keepsHeldOutput ? surface.outcome : <CurrentRoundContent />,
           })}
         </div>
-      </StandaloneRoundContent.Provider>}
+      </StandaloneRoundContent.Provider>;
+  const issueOwner = ui.issueAttachmentOwner?.({
+    issueId: subject.isLost || subject.gateClosed ? '' : selectedIssue,
+    admitRound: surface.subject.send,
+    children: protectedBody,
+  });
+  return <>
+    {issueOwner ?? protectedBody}
     {showGate && gateDrawer()}{issueForm}
   </>;
 

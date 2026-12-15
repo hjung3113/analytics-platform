@@ -69,7 +69,12 @@ interface Selection {
   readonly targetId: string;
 }
 
-type Outcome = StatusChangeResult | 'error';
+export type DeferredStatusChangeControlProps = Omit<StatusChangeControlProps, 'onSubmit'> & {
+  /** Return 'deferred' to unlock the form while keeping the current selection and draft. */
+  onSubmit(targetId: string, values: StatusChangeValues): Promise<StatusChangeResult | 'deferred'>;
+};
+
+type Outcome = StatusChangeResult | 'deferred' | 'error';
 
 interface Feedback {
   fields: Readonly<Record<string, string>>;
@@ -129,7 +134,7 @@ function hasMessage(message: unknown): message is string {
   return typeof message === 'string' && message.trim().length > 0;
 }
 
-function feedbackFor(outcome: Exclude<Outcome, 'ok'>): Feedback {
+function feedbackFor(outcome: Exclude<Outcome, 'ok' | 'deferred'>): Feedback {
   if (outcome === 'conflict' || outcome === 'error') return { fields: {}, notice: outcome };
   const target = hasMessage(outcome.targetError) ? outcome.targetError : undefined;
   const fields = Object.fromEntries(
@@ -149,6 +154,7 @@ function reduceStatusChange(state: State, action: Action): State {
       return { ...state, panel: null };
     // Every response unlocks the control. Failure feedback belongs to the selection that sent the request.
     case 'settle': {
+      if (action.outcome === 'deferred') return { ...state, locked: false };
       if (action.outcome === 'ok') {
         return { panel: null, locked: false, focus: { kind: 'settle', feedback: NO_FEEDBACK } };
       }
@@ -207,13 +213,23 @@ function openAtMount(open: boolean): State {
 
 /** An inline status change whose available actions and command come from the consumer. */
 export function StatusChangeControl(props: StatusChangeControlProps) {
+  return <StatusChangeSurface {...props} />;
+}
+
+/** An inline status change whose command can defer submission and keep the draft. */
+export function DeferredStatusChangeControl(props: DeferredStatusChangeControlProps) {
+  return <StatusChangeSurface {...props} allowDeferred />;
+}
+
+type StatusChangeSurfaceProps = DeferredStatusChangeControlProps & { allowDeferred?: boolean };
+
+function StatusChangeSurface(props: StatusChangeSurfaceProps) {
   const { lang } = useI18n();
   return <FormSurfaceHost lang={lang}><StatusChangeForm {...props} /></FormSurfaceHost>;
 }
 
-function StatusChangeForm({
-  current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, defaultOpen = false, confirmDiscard = true,
-}: StatusChangeControlProps) {
+function StatusChangeForm(props: StatusChangeSurfaceProps) {
+  const { current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, defaultOpen = false, confirmDiscard = true, allowDeferred } = props;
   const reading = useDetailReading();
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -332,6 +348,7 @@ function StatusChangeForm({
     let outcome: Outcome;
     try {
       outcome = await (async () => onSubmit(sent.targetId, payload))();
+      if (outcome === 'deferred' && !allowDeferred) outcome = 'error';
     } catch {
       outcome = 'error';
     }

@@ -25,6 +25,8 @@ export type FileAttachmentRegionProps<T extends AttachmentFileRow> = {
   deletePending: boolean;
   deleteHint: Text;
   disabledReason?: string | undefined;
+  /** Control fresh selection independently of uploaded receipts. The picker reason appears below the header. */
+  picker?: { disabledReason?: string | undefined; canPickFile(): boolean };
   /** Whether the attachment list is awaiting a result for the current owner. */
   attachmentQueryPending?: boolean;
   status?: ReactNode;
@@ -54,7 +56,7 @@ function emptyDrafts(ownerKey: string): Drafts {
 
 function AttachmentRegion<T extends AttachmentFileRow>({
   generation, files, canAttach, canDelete, onPreview, link, linkFailed, deleteFile, deletePending, deleteHint,
-  disabledReason, attachmentQueryPending, status, appearance = 'plain', renderMetadata, draftOwnerKey,
+  disabledReason, picker, attachmentQueryPending, status, appearance = 'plain', renderMetadata, draftOwnerKey,
 }: FileAttachmentRegionProps<T> & { draftOwnerKey: string }) {
   const { t, tx } = useI18n();
   const reading = useDetailReading();
@@ -90,6 +92,7 @@ function AttachmentRegion<T extends AttachmentFileRow>({
   }, [owner]);
   const card = appearance === 'card';
   const busy = !!disabledReason || link.pending;
+  const pickerReason = picker?.disabledReason ?? disabledReason;
   if (!canAttach && !files.length && !status && !link.failures.length) return null;
 
   function region(button?: ReactNode, uploadRows?: ReactNode) {
@@ -121,13 +124,15 @@ function AttachmentRegion<T extends AttachmentFileRow>({
           {renderMetadata && <span className="t-caption tabular-nums text-text-muted">{renderMetadata(file)}</span>}
         </li>)}
       </ul>}
-      {!files.length && canAttach && !status && <p className="t-caption text-text-secondary">{tx(attachmentMessages.empty)}</p>}
+      {!files.length && canAttach && !status && !picker?.disabledReason && <p className="t-caption text-text-secondary">{tx(attachmentMessages.empty)}</p>}
       {status}
     </section>;
   }
 
   return canAttach ? <FileAttachButton profile="data-file" accept={DATA_FILE_EXTENSIONS} generation={generation}
-    disabled={busy} {...(disabledReason ? { disabledReason } : {})} onUploaded={link.attach}>
+    disabled={busy || !!pickerReason} canPickFile={picker?.canPickFile}
+    disabledReasonPlacement={picker ? 'rows' : 'button'}
+    {...(pickerReason ? { disabledReason: pickerReason } : {})} onUploaded={link.attach}>
     {({ button, rows }) => region(button, rows)}
   </FileAttachButton> : region();
 }

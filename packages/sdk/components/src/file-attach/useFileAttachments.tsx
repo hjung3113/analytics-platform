@@ -5,7 +5,7 @@ import {
 import { useI18n } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FilePreview, type FilePreviewProps } from '../file-preview/FilePreview';
 import { RowReferenceChip } from '../file-preview/RowReferenceChip';
 import type { FilePreviewInitialRange } from '../file-preview/rowRange';
@@ -22,7 +22,7 @@ export type FileCitationDraft = {
   overLimit: boolean;
 };
 
-export type FileAttachmentsOptions = {
+type FileAttachmentPreviewOptions = {
   files: readonly AttachmentFileRow[];
   /** Confirmed tombstones from a protected read. An id missing from `files` is inconclusive. */
   archivedAttachmentIds?: ReadonlySet<string>;
@@ -32,10 +32,23 @@ export type FileAttachmentsOptions = {
   draft: FileCitationDraft | null;
   updateDraft: (update: (current: FileCitationDraft | null) => FileCitationDraft | null) => void;
   fetchPreview: (request: FilePreviewRequest, signal: AbortSignal) => Promise<ApiResponse<FilePreviewWindow | null>>;
+};
+
+type FileLinkOptions = {
   linkFile: (id: string) => Promise<ActionResult<unknown>>;
   linkPending: boolean;
-  onLinked?: () => void;
+  onLinked?: (() => void) | undefined;
 };
+
+type LinkAdmission = () => 'send' | 'wait' | 'discard';
+
+type LinkAdmissionOptions = {
+  /** Consult committed authority for every link or replay. A wait keeps its place in the queue. */
+  admitLink?: LinkAdmission | undefined;
+};
+
+export type FileLinkQueueOptions = FileLinkOptions & LinkAdmissionOptions;
+export type FileAttachmentsOptions = FileAttachmentPreviewOptions & FileLinkOptions;
 
 export function attachmentReferenceError(errors: readonly FieldError[]): Text | undefined {
   const error = errors.find(field => field.path[0] === 'references');
@@ -53,12 +66,17 @@ function archiveCitations(draft: FileCitationDraft | null, ids: ReadonlySet<stri
 }
 
 /** Keep this owner mounted through a list re-read, and key it by target, session and Scope. */
-export function useFileAttachments({
-  files, archivedAttachmentIds, citationCheckPending, canCite, draft, updateDraft, fetchPreview, linkFile, linkPending, onLinked,
-}: FileAttachmentsOptions) {
+export function useFileAttachments({ linkFile, linkPending, admitLink, onLinked, ...preview }: FileAttachmentsOptions & LinkAdmissionOptions) {
+  const link = useFileLinkQueue({ linkFile, linkPending, admitLink, onLinked });
+  return { ...useFileAttachmentPreview(preview), link };
+}
+
+/** Preview and citations belong to the rendered attachment region. */
+export function useFileAttachmentPreview({
+  files, archivedAttachmentIds, citationCheckPending, canCite, draft, updateDraft, fetchPreview,
+}: FileAttachmentPreviewOptions) {
   const { tx } = useI18n();
   const [open, setOpen] = useState<OpenFile | null>(null);
-  const link = useFileLinkQueue(linkFile, linkPending, onLinked);
   const checkedDraft = archiveCitations(draft, archivedAttachmentIds);
   const draftChanged = checkedDraft !== draft;
   useEffect(() => {
@@ -132,7 +150,7 @@ export function useFileAttachments({
     } } : {})}
   /> : null;
 
-  return { openFile, openReference, readChip, references, composer, submitBlockedReason, dialog, link };
+  return { openFile, openReference, readChip, references, composer, submitBlockedReason, dialog };
 }
 
 type DefiniteLinkRefusal = 'forbidden' | 'not_found' | 'invalid' | 'conflict';
@@ -179,25 +197,45 @@ type LinkFailure =
   | { kind: 'retryable'; file: UploadedFile; retry: () => void }
   | { kind: 'refused'; file: UploadedFile; reason: Text };
 type LinkReplay = NonNullable<ActionResult<unknown>['retry']>;
+type LinkFailureEntry = { row: LinkFailure; admit: LinkAdmission | undefined };
 
-function useFileLinkQueue(linkFile: FileAttachmentsOptions['linkFile'], pending: boolean, onLinked?: () => void) {
+type FileLinkQueue = {
+  attach: (file: UploadedFile) => void;
+  pending: boolean;
+  failures: LinkFailure[];
+};
+
+/** Keep the queue and its action slot under the same owner when the attachment region can unmount on its own. */
+export function useFileLinkQueue({ linkFile, linkPending: pending, admitLink, onLinked }: FileLinkQueueOptions): FileLinkQueue {
   const queue = useRef(Promise.resolve());
   const mounted = useRef(false);
-  const [failures, setFailures] = useState<LinkFailure[]>([]);
+  const resume = useRef<(() => void) | null>(null);
+  const [failures, setFailures] = useState<LinkFailureEntry[]>([]);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => { mounted.current = false; resume.current?.(); };
   }, []);
+  useEffect(() => { resume.current?.(); });
+  useEffect(() => {
+    const retired = failures.filter(failure => failure.admit?.() === 'discard');
+    if (retired.length) setFailures(current => current.filter(failure => !retired.includes(failure)));
+  }, [admitLink, failures]);
 
   // A second upload can finish while the first is linking. Kernel actions join concurrent calls to one slot.
-  function enqueue(file: UploadedFile, replay?: LinkReplay) {
-    setFailures(current => current.filter(failure => failure.file.id !== file.id));
+  const enqueue = useCallback((file: UploadedFile, replay?: LinkReplay) => {
+    if (!mounted.current || admitLink?.() === 'discard') return;
+    setFailures(current => current.filter(failure => failure.row.file.id !== file.id));
     queue.current = queue.current.then(async () => {
-      if (!mounted.current) return;
+      while (mounted.current && admitLink?.() === 'wait') {
+        await new Promise<void>(resolve => {
+          resume.current = () => { resume.current = null; resolve(); };
+        });
+      }
+      if (!mounted.current || admitLink?.() === 'discard') return;
       let retry = replay;
       try {
         const result = await (replay?.() ?? linkFile(file.id));
-        if (!mounted.current) return;
+        if (!mounted.current || admitLink?.() === 'discard') return;
         if (result.outcome === 'ok') {
           onLinked?.();
           return;
@@ -205,15 +243,17 @@ function useFileLinkQueue(linkFile: FileAttachmentsOptions['linkFile'], pending:
         const { outcome } = result;
         if (isDefiniteLinkRefusal(outcome)) {
           const reason = linkRefusalReason(outcome, result.fieldErrors);
-          setFailures(current => [...current, { kind: 'refused', file, reason }]);
+          setFailures(current => [...current, { row: { kind: 'refused', file, reason }, admit: admitLink }]);
           return;
         }
         retry = result.retry ?? replay;
       } catch {
         // A live caller gets a retry row when the transport rejects without an action result.
       }
-      if (mounted.current) setFailures(current => [...current, { kind: 'retryable', file, retry: () => enqueue(file, retry) }]);
+      if (mounted.current && admitLink?.() !== 'discard') {
+        setFailures(current => [...current, { row: { kind: 'retryable', file, retry: () => enqueue(file, retry) }, admit: admitLink }]);
+      }
     });
-  }
-  return { attach: (file: UploadedFile) => enqueue(file), failures, pending };
+  }, [admitLink, linkFile, onLinked]);
+  return useMemo(() => ({ attach: (file: UploadedFile) => enqueue(file), failures: failures.map(({ row }) => row), pending }), [enqueue, failures, pending]);
 }

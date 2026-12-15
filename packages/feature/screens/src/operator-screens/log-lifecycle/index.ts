@@ -25,5 +25,5 @@ export { EvidenceExcerptDrawer, EvidenceExcerptText } from '../../features/log-l
 export { ProjectRegistrationFields } from '../../features/log-lifecycle/ProjectRegistrationFields';
 export type { ProjectOwnerInput, ProjectRegistrationInput } from '../../features/log-lifecycle/contracts';
 
-export { assertSubject, evaluateSubject, hasReadAnswer, proveRead, requireRight, type SubjectHandle } from '../../features/log-lifecycle/readAdmission';
+export { assertSubject, evaluateSubject, hasReadAnswer, isReadBlocked, isReadLost, proveRead, requireRight, type SubjectHandle } from '../../features/log-lifecycle/readAdmission';
 export { useSubject } from '../../features/log-lifecycle/protectedSubject';

@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
-import { groupId, spaceId, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type ActionResponse, type ApiResponse, type RowReference } from '@ap/contracts';
+import { groupId, spaceId, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type ActionResponse, type ApiResponse, type RoundWorkspace, type RowReference } from '@ap/contracts';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { manifests } from '../../index';
 import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, usePlatform } from '@ap/kernel';
@@ -70,7 +70,7 @@ function ScopeProbe() {
   return <output aria-label="Scope">{global.scopeId}: {scope.status}</output>;
 }
 
-function mount(role: 'admin' | 'engineer' | 'viewer' | 'delete-and-triage', id = ITEM, initialScope?: string) {
+function mount(role: 'admin' | 'engineer' | 'viewer' | 'delete-and-triage', id = ITEM, initialScope?: string, surface: 'standalone' | 'workspace' = 'standalone') {
   const attached: FixtureFile[] = [fileRow(SEED_ID, SEED_NAME)];
   let activity: IssueActivityEntry[] = attached.map(file => ({
     kind: 'attachment', id: file.id, attachmentId: file.id, fileName: file.fileName, sizeBytes: file.sizeBytes,
@@ -109,6 +109,12 @@ function mount(role: 'admin' | 'engineer' | 'viewer' | 'delete-and-triage', id =
         return ok({ rows: Array.isArray(params.categories) ? activity.filter(entry => entry.kind === 'attachment') : activity });
       }
       if (request.endpoint === 'logLifecycle.projectDetail') return ok(project);
+      if (request.endpoint === 'logLifecycle.roundWorkspace') return ok({
+        project: { ...project, softwareLabel: null }, materials: { rows: [] },
+        rounds: [{ id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: 0,
+          validation: null, gateDecision: null, latestRequestCreatedAt: null, latestAttempt: null,
+          roundLogFiles: { roundId: round.id, seq: round.seq, rows: [] }, latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null }],
+      } satisfies RoundWorkspace);
       if (request.endpoint === 'logLifecycle.roundDetail') return ok(round);
       if (request.endpoint === 'logLifecycle.validationIssueDetail') return ok({
         id: params.issueId === OTHER_ITEM ? OTHER_ITEM : id, projectId: PROJECT_ID, firstRoundId: ROUND_ID,
@@ -157,29 +163,38 @@ function mount(role: 'admin' | 'engineer' | 'viewer' | 'delete-and-triage', id =
   const actions = vi.spyOn(adapter, 'menuAction');
   const queries = vi.spyOn(adapter, 'menuQuery');
   const uploads = vi.spyOn(adapter, 'uploadFile');
-  const path = initialScope ? `/log/models/${PROJECT_ID}/rounds/${ROUND_ID}` : `/logDev/log-model-round/${PROJECT_ID}/${ROUND_ID}`;
-  window.history.replaceState(null, '', `${path}?v=1&issue=${id}${initialScope ? `&scopeId=${initialScope}` : ''}`);
+  const workspace = surface === 'workspace';
+  const path = workspace ? `/logDev/log-model-project/${PROJECT_ID}` : initialScope ? `/log/models/${PROJECT_ID}/rounds/${ROUND_ID}` : `/logDev/log-model-round/${PROJECT_ID}/${ROUND_ID}`;
+  window.history.replaceState(null, '', `${path}?v=1&issue=${id}${initialScope ? `&scopeId=${initialScope}` : ''}${workspace ? `&stage=validate&view=verify&round=${ROUND_ID}` : ''}`);
   const refreshRoundOnly = {
     ...actionNamed('roundClose'),
     id: 'test.refreshRoundOnly',
     invalidates: [endpointNamed('roundDetail')],
   };
+  const refreshActivityOnly = { ...refreshRoundOnly, id: 'test.refreshActivityOnly', invalidates: [endpointNamed('validationIssueActivity')] };
   let refreshRound = async () => {};
+  let refreshActivity = async () => {};
   function RefreshRound() {
     const action = useMenuAction(refreshRoundOnly);
+    const activity = useMenuAction(refreshActivityOnly);
+    refreshActivity = async () => { await activity.run({ id: ROUND_ID }, { expectedVersion: '1' }); };
     refreshRound = async () => { await action.run({ id: ROUND_ID }, { expectedVersion: '1' }); };
     return null;
   }
   render(<StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider>
-    <LifecyclePage params={{ projectId: PROJECT_ID, roundId: ROUND_ID }} />
+    <LifecyclePage params={{ projectId: PROJECT_ID, ...(!workspace && { roundId: ROUND_ID }) }} />
     <RefreshRound /><Slot />{initialScope && <ScopeProbe />}
   </DetailPanelSlotProvider></PlatformProvider></I18nProvider></StrictMode>);
-  return { actions, queries, uploads, execute, query, refreshRound: () => refreshRound(), changeSession: () => {
+  function replaceSession(rights: readonly (typeof permissions)[number][], actor = ACTOR) {
     act(() => {
-      session = testSession(permissions, { user: { id: '0000000a-0000-4000-8000-000000000094' } });
+      session = testSession(rights, { user: { id: actor } });
       listeners.forEach(listener => listener());
     });
-  } };
+  }
+  return { actions, queries, uploads, execute, query, refreshRound: () => refreshRound(), refreshActivity: () => refreshActivity(),
+    changeSession: () => replaceSession(permissions, '0000000a-0000-4000-8000-000000000094'),
+    setContribution: (allowed: boolean) => replaceSession(allowed ? permissions : permissions.filter(permission => permission !== ISSUE_CONTRIBUTE)),
+  };
 }
 const attachmentRegion = () => screen.findByRole('region', { name: '첨부' }, wait);
 const activityRegion = () => document.querySelector<HTMLElement>('[data-detail-region="activity"]')!;
@@ -476,7 +491,7 @@ describe('Validation issue attachment files in Strict Mode', () => {
       .map(([request]) => (request.input as { attachmentIds: string[] }).attachmentIds)).toEqual([[secondId], [FILE_ID]]), wait);
   });
 
-  it('blocks a fresh file deletion while a queued attachment links during the Round reread', async () => {
+  it('blocks a fresh file deletion and defers a queued file link during the Round reread', async () => {
     const { actions, uploads, execute, queries, query, refreshRound } = mount('admin');
     const firstLink = deferred<void>();
     const secondUpload = deferred<void>();
@@ -513,8 +528,10 @@ describe('Validation issue attachment files in Strict Mode', () => {
       fireEvent.submit(reason.closest('form')!);
       expect(deleteCalls()).toHaveLength(0);
       await act(async () => firstLink.resolve());
-      await waitFor(() => expect(linkedIds()).toEqual([FILE_ID, secondId]), wait);
+      expect(linkedIds()).toEqual([FILE_ID]);
       expect(document.querySelector('[data-detail-held-body][inert]')).toBeTruthy();
+      await act(async () => roundProof.resolve());
+      await waitFor(() => expect(linkedIds()).toEqual([FILE_ID, secondId]), wait);
     } finally {
       firstLink.resolve();
       secondUpload.resolve();
@@ -861,4 +878,623 @@ it('B Issue file preview retires its open intent when the Issue re-reads', async
     previewRead.resolve();
     detailRead.resolve();
   }
+});
+
+it.each(['Issue', 'Round', 'retarget'] as const)('admits each queued Issue attachment against the committed %s owner', async hold => {
+  const { actions, execute, queries, query, uploads, refreshRound } = mount('admin');
+  const region = await attachmentRegion();
+  const firstLink = deferred<void>();
+  const secondUpload = deferred<void>();
+  const proof = deferred<void>();
+  const attachCalls = () => actions.mock.calls.map(([request]) => request).filter(request => request.action === 'logLifecycle.validationIssueAttachFiles');
+  const firstFile = { ...uploaded, id: FILE_ID, name: 'first.csv' };
+  const secondFile = { ...uploaded, id: '0000000a-0000-4000-8000-000000000095', name: 'second.csv' };
+  uploads.mockImplementation(async request => {
+    if (request.name === secondFile.name) await secondUpload.promise;
+    return answer(request.name === firstFile.name ? firstFile : secondFile);
+  });
+  actions.mockImplementation(async request => {
+    if (request.action === 'logLifecycle.validationIssueAttachFiles' && (request.input as { attachmentIds: string[] }).attachmentIds[0] === firstFile.id) await firstLink.promise;
+    return execute(request);
+  });
+  queries.mockImplementation(async (request, signal) => {
+    if (request.endpoint === (hold === 'Issue' ? 'logLifecycle.validationIssueDetail' : 'logLifecycle.roundDetail')) await proof.promise;
+    return query(request, signal);
+  });
+  try {
+    upload(region, new File([CSV], firstFile.name));
+    upload(region, new File([CSV], secondFile.name));
+    await waitFor(() => {
+      expect(uploads).toHaveBeenCalledTimes(2);
+      expect(attachCalls()).toHaveLength(1);
+    }, wait);
+    await act(async () => secondUpload.resolve());
+    await waitFor(() => expect(within(region).queryAllByRole('progressbar')).toHaveLength(0), wait);
+    expect(attachCalls()).toHaveLength(1);
+
+    if (hold === 'Issue') {
+      await pasteComment('Synthetic Issue proof refresh');
+      fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    } else {
+      await act(async () => refreshRound());
+    }
+    await waitFor(() => expect(region.closest('[hidden]')).not.toBeNull(), wait);
+    if (hold === 'retarget') changeIssueUrl({ issue: OTHER_ITEM });
+    await act(async () => firstLink.resolve());
+    expect(attachCalls()).toHaveLength(1);
+    await act(async () => proof.resolve());
+    if (hold === 'retarget') {
+      await screen.findByText('Other validation issue', {}, wait);
+      expect(attachCalls()).toHaveLength(1);
+    } else {
+      await waitFor(() => expect(attachCalls().map(request => request.input)).toEqual([
+        { issueId: ITEM, attachmentIds: [firstFile.id] },
+        { issueId: ITEM, attachmentIds: [secondFile.id] },
+      ]), wait);
+    }
+  } finally {
+    firstLink.resolve();
+    secondUpload.resolve();
+    proof.resolve();
+  }
+});
+
+it.each(['resume', 'retarget'] as const)('replays the original Issue file request only under its live proof (%s)', async disposition => {
+  const { actions, queries, query } = mount('admin');
+  const region = await attachmentRegion();
+  const proof = deferred<void>();
+  const attachCalls = () => actions.mock.calls.map(([request]) => request).filter(request => request.action === 'logLifecycle.validationIssueAttachFiles');
+  actions.mockImplementationOnce(async () => { throw new Error('Synthetic lost link response'); });
+  upload(region);
+  const retry = await within(region).findByRole('button', { name: '다시 시도' }, wait);
+  expect(attachCalls()).toHaveLength(1);
+  queries.mockImplementation(async (request, signal) => {
+    if (request.endpoint === 'logLifecycle.validationIssueDetail') await proof.promise;
+    return query(request, signal);
+  });
+  try {
+    await pasteComment('Synthetic Issue proof refresh');
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    await waitFor(() => expect(retry.closest('[hidden]')).not.toBeNull(), wait);
+    await act(async () => { fireEvent.click(retry); });
+    expect(attachCalls()).toHaveLength(1);
+    if (disposition === 'retarget') changeIssueUrl({ issue: OTHER_ITEM });
+    await act(async () => proof.resolve());
+    if (disposition === 'retarget') {
+      await screen.findByText('Other validation issue', {}, wait);
+      expect(attachCalls()).toHaveLength(1);
+    } else {
+      await waitFor(() => expect(attachCalls()).toHaveLength(2), wait);
+      const [original, replay] = attachCalls();
+      expect(replay).toMatchObject({ input: original!.input, idempotencyKey: original!.idempotencyKey });
+    }
+  } finally {
+    proof.resolve();
+  }
+});
+
+const QUEUED_FILE = { ...uploaded, id: '0000000a-0000-4000-8000-000000000095', name: 'queued.csv' };
+
+type FilesHost = ReturnType<typeof mount>;
+const issueLinkCalls = ({ actions }: FilesHost) => actions.mock.calls.map(([request]) => request)
+  .filter(request => request.action === 'logLifecycle.validationIssueAttachFiles');
+const firstAttachmentReads = ({ queries }: FilesHost) => queries.mock.calls.filter(([request]) => {
+  const { issueId, categories, cursor } = request.params as { issueId?: string; categories?: string[]; cursor?: string };
+  return request.endpoint === 'logLifecycle.validationIssueActivity' && issueId === ITEM
+    && categories?.length === 1 && categories[0] === 'attachment' && !cursor;
+});
+
+async function queueBehindLink(host: FilesHost, region: HTMLElement) {
+  const inFlight = deferred<ActionResponse<never>>();
+  const secondUpload = deferred<void>();
+  host.uploads.mockImplementation(async request => {
+    if (request.name === QUEUED_FILE.name) {
+      await secondUpload.promise;
+      return answer(QUEUED_FILE);
+    }
+    return answer(uploaded);
+  });
+  host.actions.mockImplementation(request => request.action === 'logLifecycle.validationIssueAttachFiles'
+    ? inFlight.promise : host.execute(request));
+  upload(region);
+  upload(region, new File([CSV], QUEUED_FILE.name));
+  await waitFor(() => {
+    expect(host.uploads).toHaveBeenCalledTimes(2);
+    expect(issueLinkCalls(host)).toHaveLength(1);
+  }, wait);
+  await act(async () => secondUpload.resolve());
+  await waitFor(() => expect(within(region).queryAllByRole('progressbar')).toHaveLength(0), wait);
+  expect(issueLinkCalls(host)).toHaveLength(1);
+  host.actions.mockImplementation(host.execute);
+  return inFlight;
+}
+
+it.each(['standalone', 'workspace'] as const)('keeps queued Issue links across a recoverable Round failure (%s)', async surface => {
+  const host = mount('admin', ITEM, undefined, surface);
+  const region = await attachmentRegion();
+  await within(region).findByRole('link', { name: SEED_NAME }, wait);
+  const inFlight = await queueBehindLink(host, region);
+  const proof = deferred<ApiResponse<never>>();
+  const roundReads = () => host.queries.mock.calls.filter(([request]) => request.endpoint === 'logLifecycle.roundDetail');
+  const reads = () => [roundReads().length, firstAttachmentReads(host).length] as const;
+  const before = reads();
+  const workbench = screen.getByTestId('result-first-workbench');
+  host.queries.mockImplementation((request, signal) => request.endpoint === 'logLifecycle.roundDetail'
+    ? proof.promise : host.query(request, signal));
+
+  await act(async () => host.refreshRound());
+  await waitFor(() => expect(region.closest('[hidden]')).not.toBeNull(), wait);
+  expect(workbench.closest('[hidden][inert]')).not.toBeNull();
+  await act(async () => proof.resolve({ ...ok(null), outcome: 'error', recovery: { retryable: true } }));
+  const retry = await screen.findByRole('button', { name: '다시 시도' }, wait);
+  expect(workbench).not.toBeInTheDocument();
+  expect(region).not.toBeInTheDocument();
+  retry.focus();
+  expect(retry).toHaveFocus();
+  expect(screen.queryByText('Details')).toBeNull();
+  await act(async () => inFlight.resolve(answer({ id: ITEM })));
+  expect(issueLinkCalls(host)).toHaveLength(1);
+  expect(reads()).toEqual([before[0] + 2, before[1]]);
+
+  const attachmentProof = deferred<void>();
+  host.queries.mockImplementation(async (request, signal) => {
+    const params = request.params as { categories?: string[] };
+    if (request.endpoint === 'logLifecycle.validationIssueActivity' && params.categories?.[0] === 'attachment') {
+      await attachmentProof.promise;
+    }
+    return host.query(request, signal);
+  });
+  fireEvent.click(retry);
+  await waitFor(() => expect(firstAttachmentReads(host)).toHaveLength(before[1] + 1), wait);
+  expect(reads()).toEqual([before[0] + 4, before[1] + 1]);
+  expect(issueLinkCalls(host)).toHaveLength(1);
+  await act(async () => attachmentProof.resolve());
+  await waitFor(() => expect(issueLinkCalls(host).map(request => request.input)).toEqual([
+    { issueId: ITEM, attachmentIds: [FILE_ID] }, { issueId: ITEM, attachmentIds: [QUEUED_FILE.id] },
+  ]), wait);
+  expect(host.uploads).toHaveBeenCalledTimes(2);
+  await within(await attachmentRegion()).findByRole('link', { name: FILE }, wait);
+  expect(reads()).toEqual([before[0] + 5, before[1] + 2]);
+});
+
+it.each(['standalone', 'workspace'] as const)('keeps the original Issue attachment retry through Round failure and reproof (%s)', async surface => {
+  const host = mount('admin', ITEM, undefined, surface);
+  const region = await attachmentRegion();
+  host.actions.mockRejectedValueOnce(new Error('Synthetic lost attachment response'));
+  host.uploads.mockResolvedValueOnce(answer(QUEUED_FILE));
+  upload(region, new File([CSV], QUEUED_FILE.name));
+  await within(region).findByRole('button', { name: '다시 시도' }, wait);
+  const proof = deferred<ApiResponse<never>>();
+  host.queries.mockImplementation((request, signal) => request.endpoint === 'logLifecycle.roundDetail'
+    ? proof.promise : host.query(request, signal));
+  await act(async () => host.refreshRound());
+  await waitFor(() => expect(region.closest('[hidden]')).not.toBeNull(), wait);
+  await act(async () => proof.resolve({ ...ok(null), outcome: 'error', recovery: { retryable: true } }));
+  const retryRead = await screen.findByRole('button', { name: '다시 시도' }, wait);
+  expect(region).not.toBeInTheDocument();
+  expect(issueLinkCalls(host)).toHaveLength(1);
+
+  host.queries.mockImplementation(host.query);
+  fireEvent.click(retryRead);
+  const restored = await attachmentRegion();
+  fireEvent.click(await within(restored).findByRole('button', { name: '다시 시도' }, wait));
+  await waitFor(() => expect(issueLinkCalls(host)).toHaveLength(2), wait);
+  const [original, replay] = issueLinkCalls(host);
+  expect(replay).toMatchObject({ input: original!.input, idempotencyKey: original!.idempotencyKey });
+  expect(host.uploads).toHaveBeenCalledOnce();
+});
+
+it.each(['Round denied', 'Round mismatch', 'Issue denied', 'Issue mismatch'] as const)(
+  'retires queued Issue links when their parent/read owner is lost (%s)', async loss => {
+    const host = mount('admin');
+    const region = await attachmentRegion();
+    const inFlight = await queueBehindLink(host, region);
+    const proof = deferred<void>();
+    const parent = loss.startsWith('Round');
+    host.queries.mockImplementation(async (request, signal) => {
+      if (request.endpoint === (parent ? 'logLifecycle.roundDetail' : 'logLifecycle.validationIssueDetail')) {
+        await proof.promise;
+        if (loss.endsWith('denied')) return { ...ok(null), outcome: 'forbidden' };
+        return ok(parent ? { ...round, projectId: OTHER_ITEM } : { id: OTHER_ITEM, projectId: PROJECT_ID });
+      }
+      return host.query(request, signal);
+    });
+    if (parent) await act(async () => host.refreshRound());
+    else {
+      await pasteComment('Independent Issue loss');
+      fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    }
+    await waitFor(() => expect(region.closest('[hidden]')).not.toBeNull(), wait);
+    await act(async () => proof.resolve());
+    expect(region).not.toBeInTheDocument();
+    await act(async () => inFlight.resolve(answer({ id: ITEM })));
+    host.queries.mockImplementation(host.query);
+    changeIssueUrl({ issue: OTHER_ITEM });
+    await act(async () => host.refreshRound());
+    await screen.findByText('Other validation issue', {}, wait);
+    changeIssueUrl({ issue: ITEM });
+    await screen.findByText('Synthetic validation issue', {}, wait);
+    expect(issueLinkCalls(host)).toHaveLength(1);
+    expect(within(await attachmentRegion()).queryByRole('link', { name: FILE })).toBeNull();
+  },
+);
+
+const firstPageLosses = ['forbidden', 'hidden', 'empty', 'not-found'] as const;
+it.each(firstPageLosses.flatMap(loss => (['upload', 'replay'] as const).map(queued => [loss, queued] as const)))(
+  'retires a queued link on first-page Issue activity refusal (%s, %s)', async (loss, queued) => {
+    const host = mount('admin');
+    const region = await attachmentRegion();
+    await within(region).findByRole('link', { name: SEED_NAME }, wait);
+    let retry: HTMLElement | undefined;
+    if (queued === 'replay') {
+      host.actions.mockResolvedValueOnce({ ...answer(null), outcome: 'error' });
+      host.uploads.mockResolvedValueOnce(answer(QUEUED_FILE));
+      upload(region, new File([CSV], QUEUED_FILE.name));
+      retry = await within(region).findByRole('button', { name: '다시 시도' }, wait);
+    }
+    const inFlight = queued === 'upload' ? await queueBehindLink(host, region) : undefined;
+    const firstPage = deferred<ApiResponse<never>>();
+    const readsBefore = firstAttachmentReads(host).length;
+    host.queries.mockImplementation((request, signal) => {
+      const params = request.params as { categories?: string[]; cursor?: string };
+      return request.endpoint === 'logLifecycle.validationIssueActivity' && params.categories?.[0] === 'attachment' && !params.cursor
+        ? firstPage.promise : host.query(request, signal);
+    });
+    await act(async () => host.refreshActivity());
+    await waitFor(() => expect(firstAttachmentReads(host)).toHaveLength(readsBefore + 1), wait);
+    if (retry) {
+      const retryLink = retry;
+      expect(retryLink).toBeEnabled();
+      await act(async () => { fireEvent.click(retryLink); });
+      expect(issueLinkCalls(host)).toHaveLength(1);
+    }
+    const refusal = {
+      forbidden: { ...ok(null), outcome: 'forbidden' },
+      hidden: ok(null),
+      empty: { ...ok(null), outcome: 'empty' },
+      'not-found': { ...ok(null), outcome: 'error', message: 'http_404' },
+    } as const;
+    await act(async () => firstPage.resolve(refusal[loss]));
+    expect(screen.getByText('Details')).toBeVisible();
+    const locked = await attachmentRegion();
+    expectPickerLocked(locked, unavailableFiles);
+    expect(within(locked).queryByRole('link', { name: SEED_NAME })).toBeNull();
+    if (loss !== 'hidden') {
+      await act(async () => inFlight?.resolve({ ...answer(null), outcome: 'error' }));
+    }
+    expect(issueLinkCalls(host)).toHaveLength(1);
+
+    host.queries.mockImplementation(host.query);
+    await act(async () => host.refreshActivity());
+    const restored = await attachmentRegion();
+    await within(restored).findByRole('link', { name: SEED_NAME }, wait);
+    if (loss === 'hidden') {
+      await act(async () => inFlight?.resolve({ ...answer(null), outcome: 'error' }));
+    }
+    expect(issueLinkCalls(host)).toHaveLength(1);
+    expect(firstAttachmentReads(host)).toHaveLength(readsBefore + 2);
+    expect(within(restored).queryByRole('button', { name: '다시 시도' })).toBeNull();
+  },
+);
+
+it('keeps a queued Issue link while its first attachment page can be retried', async () => {
+  const host = mount('admin');
+  const region = await attachmentRegion();
+  await within(region).findByRole('link', { name: SEED_NAME }, wait);
+  const inFlight = await queueBehindLink(host, region);
+  const readsBefore = firstAttachmentReads(host).length;
+  host.queries.mockImplementation((request, signal) => {
+    const params = request.params as { categories?: string[] };
+    return request.endpoint === 'logLifecycle.validationIssueActivity' && params.categories?.[0] === 'attachment'
+      ? Promise.resolve({ ...ok(null), outcome: 'error', recovery: { retryable: true } })
+      : host.query(request, signal);
+  });
+
+  await act(async () => host.refreshActivity());
+  const retryRead = await within(region).findByRole('button', { name: '다시 시도' }, wait);
+  expect(firstAttachmentReads(host)).toHaveLength(readsBefore + 1);
+  expect(screen.getByText('Details')).toBeVisible();
+  await act(async () => inFlight.resolve({ ...answer(null), outcome: 'error' }));
+  expect(issueLinkCalls(host)).toHaveLength(1);
+
+  host.queries.mockImplementation(host.query);
+  fireEvent.click(retryRead);
+  await waitFor(() => expect(issueLinkCalls(host).map(request => request.input)).toEqual([
+    { issueId: ITEM, attachmentIds: [FILE_ID] }, { issueId: ITEM, attachmentIds: [QUEUED_FILE.id] },
+  ]), wait);
+});
+
+const surfaces = ['standalone', 'workspace'] as const;
+const unavailableFiles = '첨부 목록을 볼 수 없습니다.';
+const loadingFileList = '첨부 목록을 읽는 중입니다.';
+const terminalFiles = {
+  forbidden: { ...ok(null), outcome: 'forbidden' },
+  hidden: ok(null),
+  empty: { ...ok(null), outcome: 'empty' },
+  'not-found': { ...ok(null), outcome: 'error', message: 'http_404' },
+} as const;
+const earlierCursor = 'earlier-attachments';
+
+function attachmentRoute(request: Parameters<FilesHost['query']>[0]) {
+  if (request.endpoint !== 'logLifecycle.validationIssueActivity') return null;
+  const { categories, cursor } = request.params as { categories?: string[]; cursor?: string };
+  return categories?.[0] === 'attachment' ? { cursor } : null;
+}
+
+// Capture the actual handlers installed on the mounted controls so a detached DOM node
+// or a disabled native button cannot hide an erroneously live callback.
+function captureHandler<T>(node: HTMLElement, name: string): (event: T) => void {
+  const propsKey = Object.keys(node).find(key => key.startsWith('__reactProps$'))!;
+  return (Object.getOwnPropertyDescriptor(node, propsKey)!.value as Record<string, (event: T) => void>)[name]!;
+}
+
+function pickerControls(region: HTMLElement) {
+  const button = within(region).getByRole('button', { name: '파일 첨부' });
+  const input = region.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const open = captureHandler<void>(button, 'onClick');
+  const change = captureHandler<{ currentTarget: HTMLInputElement }>(input, 'onChange');
+  return { button, input, open, change: () => {
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([CSV], FILE)] });
+    change({ currentTarget: input });
+  } };
+}
+
+function expectPickerLocked(region: HTMLElement, reason: string) {
+  const picker = within(region).getByRole('button', { name: '파일 첨부' });
+  expect(picker).toBeDisabled();
+  expect(picker).toHaveAccessibleDescription(reason);
+  expect(within(region).getByText(reason)).toBeVisible();
+}
+
+it.each(surfaces.flatMap(surface => firstPageLosses.map(loss => [surface, loss] as const)))(
+  'locks fresh intake on first attachment refusal with the same Issue held (%s, %s)', async (surface, loss) => {
+    const host = mount('admin', ITEM, undefined, surface);
+    const region = await attachmentRegion();
+    await within(region).findByRole('link', { name: SEED_NAME }, wait);
+    const old = pickerControls(region);
+    const nativeOpen = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(old.button);
+    expect(nativeOpen).toHaveBeenCalledOnce();
+    nativeOpen.mockClear();
+
+    const response = deferred<ApiResponse<never>>();
+    const firstReads = firstAttachmentReads(host).length;
+    host.queries.mockImplementation((request, signal) => attachmentRoute(request) ? response.promise : host.query(request, signal));
+    await act(async () => host.refreshActivity());
+    await act(async () => response.resolve(terminalFiles[loss]));
+    const locked = await attachmentRegion();
+    expectPickerLocked(locked, unavailableFiles);
+    expect(screen.getByText('Details')).toBeVisible();
+    expect(within(activityRegion()).getByRole('link', { name: SEED_NAME })).toBeVisible();
+    expect(within(locked).queryByRole('link', { name: SEED_NAME })).toBeNull();
+    expect(within(locked).queryByRole('button', { name: '다시 시도' })).toBeNull();
+    fireEvent.click(pickerControls(locked).button);
+    upload(locked);
+    fireEvent.drop(locked, { dataTransfer: { files: [new File([CSV], FILE)], types: ['Files'] } });
+    await act(async () => { old.open(); old.change(); });
+    expect(nativeOpen).not.toHaveBeenCalled();
+    expect(host.uploads).not.toHaveBeenCalled();
+    expect(issueLinkCalls(host)).toHaveLength(0);
+    expect(firstAttachmentReads(host)).toHaveLength(firstReads + 1);
+
+    host.queries.mockImplementation(host.query);
+    await act(async () => host.refreshActivity());
+    const restored = await attachmentRegion();
+    await within(restored).findByRole('link', { name: SEED_NAME }, wait);
+    expect(firstAttachmentReads(host)).toHaveLength(firstReads + 2);
+    await act(async () => { old.open(); old.change(); });
+    expect(nativeOpen).not.toHaveBeenCalled();
+    expect(host.uploads).not.toHaveBeenCalled();
+    fireEvent.click(pickerControls(restored).button);
+    expect(nativeOpen).toHaveBeenCalledOnce();
+    upload(restored);
+    await waitFor(() => expect(issueLinkCalls(host)).toHaveLength(1), wait);
+    expect(host.uploads).toHaveBeenCalledOnce();
+  },
+);
+
+const laterLossCases = surfaces.flatMap(surface => firstPageLosses.flatMap(loss =>
+  (loss === 'not-found' ? ['queued', 'saved retry'] as const : ['queued'] as const)
+    .map(work => [surface, loss, work] as const)));
+it.each(laterLossCases)(
+  'retires queued and captured attachment work on a later terminal page (%s, %s, %s)', async (surface, loss, work) => {
+    const host = mount('admin', ITEM, undefined, surface);
+    const later = deferred<ApiResponse<never>>();
+    const cursorReads = vi.fn(() => later.promise);
+    host.queries.mockImplementation(async (request, signal) => {
+      const route = attachmentRoute(request);
+      if (route?.cursor) return cursorReads();
+      const result = await host.query(request, signal);
+      return route ? ok({ ...(result.data as object), olderCursor: earlierCursor }) : result;
+    });
+    const more = await screen.findByRole('button', { name: '이전 첨부 보기' }, wait);
+    const region = await attachmentRegion();
+    const before = firstAttachmentReads(host).length;
+    let replay: (() => void) | undefined;
+    if (work === 'saved retry') {
+      host.actions.mockResolvedValueOnce({ ...answer(null), outcome: 'error' });
+      upload(region);
+      replay = captureHandler<void>(await within(region).findByRole('button', { name: '다시 시도' }, wait), 'onClick');
+    }
+    const inFlight = work === 'queued' ? await queueBehindLink(host, region) : undefined;
+    const old = pickerControls(region);
+    fireEvent.click(more);
+    await waitFor(() => expect(cursorReads).toHaveBeenCalledOnce(), wait);
+    await act(async () => later.resolve(terminalFiles[loss]));
+    await act(async () => { inFlight?.resolve({ ...answer(null), outcome: 'error' }); replay?.(); });
+    expect(issueLinkCalls(host)).toHaveLength(1);
+    expect(firstAttachmentReads(host)).toHaveLength(before);
+    const locked = await attachmentRegion();
+    expectPickerLocked(locked, unavailableFiles);
+    expect(screen.getByText('Details')).toBeVisible();
+    expect(within(locked).queryByRole('button', { name: '다시 시도' })).toBeNull();
+
+    host.queries.mockImplementation(host.query);
+    await act(async () => host.refreshActivity());
+    const restored = await attachmentRegion();
+    await within(restored).findByRole('link', { name: SEED_NAME }, wait);
+    await act(async () => { old.change(); replay?.(); });
+    expect(issueLinkCalls(host)).toHaveLength(1);
+    expect(host.uploads).toHaveBeenCalledTimes(work === 'queued' ? 2 : 1);
+    expect(firstAttachmentReads(host)).toHaveLength(before + 1);
+    expect(cursorReads).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(surfaces)('holds fresh file intake during first-page retry without abandoning accepted links (%s)', async surface => {
+  const host = mount('admin', ITEM, undefined, surface);
+  const region = await attachmentRegion();
+  await within(region).findByRole('link', { name: SEED_NAME }, wait);
+  const old = pickerControls(region);
+  const nativeOpen = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+  const inFlight = await queueBehindLink(host, region);
+  const response = deferred<ApiResponse<never>>();
+  const before = firstAttachmentReads(host).length;
+  host.queries.mockImplementation((request, signal) => attachmentRoute(request) ? response.promise : host.query(request, signal));
+  await act(async () => host.refreshActivity());
+  expectPickerLocked(await attachmentRegion(), loadingFileList);
+  await act(async () => { old.open(); old.change(); });
+  expect(nativeOpen).not.toHaveBeenCalled();
+  expect(host.uploads).toHaveBeenCalledTimes(2);
+
+  await act(async () => response.resolve({ ...ok(null), outcome: 'error', recovery: { retryable: true } }));
+  const locked = await attachmentRegion();
+  expectPickerLocked(locked, '첨부 목록을 불러오지 못했습니다.');
+  expect(screen.getByText('Details')).toBeVisible();
+  const retry = within(locked).getByRole('button', { name: '다시 시도' });
+  await act(async () => inFlight.resolve({ ...answer(null), outcome: 'error' }));
+  expect(issueLinkCalls(host)).toHaveLength(1);
+  expect(firstAttachmentReads(host)).toHaveLength(before + 1);
+
+  host.queries.mockImplementation(host.query);
+  host.actions.mockResolvedValueOnce({ ...answer(null), outcome: 'error' });
+  fireEvent.click(retry);
+  await waitFor(() => expect(issueLinkCalls(host).map(request => request.input)).toEqual([
+    { issueId: ITEM, attachmentIds: [FILE_ID] }, { issueId: ITEM, attachmentIds: [QUEUED_FILE.id] },
+  ]), wait);
+  expect(firstAttachmentReads(host)).toHaveLength(before + 2);
+  expect(host.uploads).toHaveBeenCalledTimes(2);
+});
+
+it.each(surfaces.flatMap(surface => (['cursor_invalid', 'network_error'] as const).map(code => [surface, code] as const)))(
+  'recovers the active attachment cursor through its existing read path (%s, %s)', async (surface, code) => {
+    const host = mount('admin', ITEM, undefined, surface);
+    const cursorReads = vi.fn(() => ok({ rows: [] }))
+      .mockReturnValueOnce({ ...ok(null), outcome: 'error', message: code, recovery: { retryable: true } });
+    host.queries.mockImplementation(async (request, signal) => {
+      const route = attachmentRoute(request);
+      if (route?.cursor) return cursorReads();
+      const result = await host.query(request, signal);
+      return route ? ok({ ...(result.data as object), olderCursor: earlierCursor }) : result;
+    });
+    const more = await screen.findByRole('button', { name: '이전 첨부 보기' }, wait);
+    const before = firstAttachmentReads(host).length;
+    fireEvent.click(more);
+    if (code === 'cursor_invalid') {
+      await waitFor(() => expect(firstAttachmentReads(host)).toHaveLength(before + 1), wait);
+      expect(cursorReads).toHaveBeenCalledOnce();
+    } else {
+      const region = await attachmentRegion();
+      fireEvent.click(await within(region).findByRole('button', { name: '다시 시도' }, wait));
+      await waitFor(() => expect(cursorReads).toHaveBeenCalledTimes(2), wait);
+      expect(firstAttachmentReads(host)).toHaveLength(before);
+    }
+    const region = await attachmentRegion();
+    await within(region).findByRole('link', { name: SEED_NAME }, wait);
+    expect(pickerControls(region).button).toBeEnabled();
+    expect(screen.getByText('Details')).toBeVisible();
+  },
+);
+
+it.each(surfaces)('rejects a late upload from the retired chooser after same-Issue reproof (%s)', async surface => {
+  const host = mount('admin', ITEM, undefined, surface);
+  const region = await attachmentRegion();
+  await within(region).findByRole('link', { name: SEED_NAME }, wait);
+  const late = deferred<ActionResponse<never>>();
+  host.uploads.mockImplementationOnce(() => late.promise);
+  upload(region);
+  await waitFor(() => expect(host.uploads).toHaveBeenCalledOnce(), wait);
+  host.queries.mockImplementation((request, signal) => attachmentRoute(request)
+    ? Promise.resolve(terminalFiles.hidden) : host.query(request, signal));
+  await act(async () => host.refreshActivity());
+  expect(screen.getByText('Details')).toBeVisible();
+  expect(within(await attachmentRegion()).queryByRole('link', { name: SEED_NAME })).toBeNull();
+
+  host.queries.mockImplementation(host.query);
+  await act(async () => host.refreshActivity());
+  const restored = await attachmentRegion();
+  await within(restored).findByRole('link', { name: SEED_NAME }, wait);
+  await act(async () => late.resolve(answer(uploaded)));
+  expect(issueLinkCalls(host)).toHaveLength(0);
+  expect(host.uploads).toHaveBeenCalledOnce();
+  upload(restored);
+  await waitFor(() => expect(issueLinkCalls(host)).toHaveLength(1), wait);
+  expect(host.uploads).toHaveBeenCalledTimes(2);
+});
+
+it.each(surfaces)('retires the held attachment owner when closing and reopening the same Issue (%s)', async surface => {
+  const host = mount('admin', ITEM, undefined, surface);
+  const region = await attachmentRegion();
+  await within(region).findByRole('link', { name: SEED_NAME }, wait);
+  const old = pickerControls(region);
+  const inFlight = await queueBehindLink(host, region);
+  await closeIssue();
+  changeIssueUrl({ issue: ITEM });
+  const restored = await attachmentRegion();
+  await within(restored).findByRole('link', { name: SEED_NAME }, wait);
+  await act(async () => { old.change(); inFlight.resolve({ ...answer(null), outcome: 'error' }); });
+  expect(issueLinkCalls(host)).toHaveLength(1);
+  expect(host.uploads).toHaveBeenCalledTimes(2);
+  expect(within(restored).queryByRole('button', { name: '다시 시도' })).toBeNull();
+});
+
+it.each(surfaces.flatMap(surface => (['contribution', 'session', 'scope'] as const).map(boundary => [surface, boundary] as const)))(
+  'retires upload and link callbacks on live owner change (%s, %s)', async (surface, boundary) => {
+    const host = mount('admin', ITEM, boundary === 'scope' ? 'S1' : undefined, surface);
+    if (boundary === 'scope') await waitFor(() => expect(screen.getByLabelText('Scope')).toHaveTextContent('S1: valid'), wait);
+    const region = await attachmentRegion();
+    await within(region).findByRole('link', { name: SEED_NAME }, wait);
+    const old = pickerControls(region);
+    const inFlight = await queueBehindLink(host, region);
+    if (boundary === 'contribution') {
+      host.setContribution(false);
+      await waitFor(() => expect(screen.queryByRole('button', { name: '파일 첨부' })).toBeNull(), wait);
+      expect(screen.getByText('Details')).toBeVisible();
+      host.setContribution(true);
+    } else if (boundary === 'scope') {
+      changeIssueUrl({ scopeId: 'S2' });
+      await waitFor(() => expect(screen.getByLabelText('Scope')).toHaveTextContent('S2: valid'), wait);
+    } else host.changeSession();
+    const restored = await attachmentRegion();
+    await within(restored).findByRole('link', { name: SEED_NAME }, wait);
+    await act(async () => { old.change(); inFlight.resolve({ ...answer(null), outcome: 'error' }); });
+    expect(host.uploads).toHaveBeenCalledTimes(2);
+    expect(issueLinkCalls(host)).toHaveLength(1);
+    expect(within(restored).queryByRole('button', { name: '다시 시도' })).toBeNull();
+  },
+);
+
+it.each(surfaces)('waits for first-page reproof before sending an explicitly saved replay (%s)', async surface => {
+  const host = mount('admin', ITEM, undefined, surface);
+  const region = await attachmentRegion();
+  await within(region).findByRole('link', { name: SEED_NAME }, wait);
+  host.actions.mockResolvedValueOnce({ ...answer(null), outcome: 'error' });
+  upload(region);
+  const retry = await within(region).findByRole('button', { name: '다시 시도' }, wait);
+  const proof = deferred<ApiResponse<never>>();
+  const before = firstAttachmentReads(host).length;
+  host.queries.mockImplementation((request, signal) => attachmentRoute(request) ? proof.promise : host.query(request, signal));
+  await act(async () => host.refreshActivity());
+  expect(firstAttachmentReads(host)).toHaveLength(before + 1);
+  expectPickerLocked(await attachmentRegion(), loadingFileList);
+  host.actions.mockResolvedValueOnce({ ...answer(null), outcome: 'error' });
+  await act(async () => { fireEvent.click(retry); });
+  expect(issueLinkCalls(host)).toHaveLength(1);
+
+  await act(async () => proof.resolve(ok({ rows: [] })));
+  await waitFor(() => expect(issueLinkCalls(host)).toHaveLength(2), wait);
+  const [original, replay] = issueLinkCalls(host);
+  expect(replay).toMatchObject({ input: original!.input, idempotencyKey: original!.idempotencyKey });
+  expect(firstAttachmentReads(host)).toHaveLength(before + 1);
+  expect(host.uploads).toHaveBeenCalledOnce();
 });

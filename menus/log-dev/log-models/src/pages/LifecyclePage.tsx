@@ -10,6 +10,7 @@ import { lifecycleMessages } from '../messages';
 import { timeInputIn } from './timeInput';
 import { Button } from '@ap/ui';
 import { IssueDetail } from './issue/IssueDetail';
+import { IssueAttachmentOwner } from './issue/IssueAttachmentOwner';
 import { useIssueComments } from './issue/IssueComposer';
 import { ProtectedVfItemDetail } from './vf-item/VfItemDetail';
 import { VfIssueDraftScope } from './vf-item/VfIssueLink';
@@ -295,6 +296,8 @@ const ui: Presentation = {
     const issueId = parts.issueId.toLowerCase();
     return <LifecycleIssueDetail key={issueId} parts={{ ...parts, issueId }} />;
   },
+  issueAttachmentOwner: ({ issueId, admitRound, children }) =>
+    <IssueAttachmentOwner issueId={issueId.toLowerCase()} admitRound={admitRound}>{children}</IssueAttachmentOwner>,
   vfItemDetail: parts => <LifecycleVfItemDetail key={parts.itemId} parts={parts} />,
   page: parts => <LifecycleFrame parts={parts} />,
   // The app injects the body (round-source-slot.ts); read at render so a late `setRoundSourceView` is seen. Fill layout gives the slot the Round pane's remaining height; the table keeps its own row scrolling on short viewports.

@@ -23,7 +23,7 @@ export { ActivityStream, type ActivityStreamEntry, type ActivityStreamProps } fr
 export { RichCommentComposer, useCommentFieldErrorText, type RichCommentComposerProps } from './activity/RichCommentComposer';
 export { FileAttachButton, type FileAttachBatchDecision, type FileAttachBatchReceipt, type FileAttachBatchDropZoneOptions, type FileAttachHandoffDropZoneOptions, type FileAttachStagedBatch, type FileAttachButtonProps, type FileAttachDropZoneOptions, type FileAttachRejection } from './file-attach/FileAttachButton';
 export { FileAttachmentRegion, FileAttachmentEntry, type FileAttachmentRegionProps } from './file-attach/FileAttachmentRegion';
-export { useFileAttachments, attachmentReferenceError, type AttachmentFileRow, type FileAttachmentsOptions, type FileCitationDraft } from './file-attach/useFileAttachments';
+export { useFileAttachments, useFileAttachmentPreview, useFileLinkQueue, attachmentReferenceError, type AttachmentFileRow, type FileAttachmentsOptions, type FileCitationDraft } from './file-attach/useFileAttachments';
 export { FileLink, type FileLinkProps } from './file-attach/FileLink';
 export { FilePreview, type FilePreviewProps } from './file-preview/FilePreview';
 export { RowReferenceChip, type RowReferenceChipProps } from './file-preview/RowReferenceChip';
@@ -78,7 +78,7 @@ export { useWorkbookExport, WorkbookRefusal, type WorkbookExport, type WorkbookE
 export * from './archetypes/PlatformPage';
 export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
-export { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
+export { DeferredStatusChangeControl, StatusChangeControl, type DeferredStatusChangeControlProps, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
 export { ACTION_OUTCOME_DURATION_MS, useActionOutcome, type ActionOutcome, type ActionOutcomeError, type ActionOutcomeOpen, type ActionOutcomeSpec, type ActionOutcomeUndo } from './action-outcome/useActionOutcome';
 export { useWriteAttempts, type WriteAttempt, type WriteAttemptSpec, type WriteAttempts } from './action-outcome/useWriteAttempts';
 export * from './state/StatCard';

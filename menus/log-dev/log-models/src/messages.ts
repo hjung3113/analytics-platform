@@ -213,6 +213,8 @@ export const fileMessages = {
   historyAttached: { ko: '첨부 추가', en: 'File attached' },
   historyDeleted: { ko: '첨부 삭제', en: 'File deleted' },
   more: { ko: '이전 첨부 보기', en: 'Show earlier attachments' },
+  listReading: { ko: '첨부 목록을 읽는 중입니다.', en: 'Loading the attachment list.' },
+  listUnavailable: { ko: '첨부 목록을 볼 수 없습니다.', en: 'The attachment list is unavailable.' },
   listFailed: { ko: '첨부 목록을 불러오지 못했습니다.', en: 'Could not load attachments.' },
 } as const;
 

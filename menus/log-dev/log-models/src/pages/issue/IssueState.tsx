@@ -1,4 +1,4 @@
-import { OutcomeView, StatusChangeControl, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
+import { DeferredStatusChangeControl, OutcomeView, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
 import { disambiguateLabels, isUuid, personChoice, personFallbackLabel, preferDistinctLabels, type AnyActionSpec, type PeopleSearch } from '@ap/contracts';
 import { useActorLabels, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
@@ -192,8 +192,8 @@ function TransitionFields({ fields, requirements, context }: { fields: StatusCha
  * re-reads after a write, the drawer keeps the control mounted behind the loading (`useDetailReading`), so the person's
  * choice, input and answer survive; it shows nothing of the previous answer meanwhile.
  */
-export function IssueStateControl({ api, issue, action, actorId, binding, occurrences }: Omit<FieldContext, 'issue'> & {
-  issue: IssueStateIssue; action: Action;
+export function IssueStateControl({ api, issue, action, actorId, binding, occurrences, admit }: Omit<FieldContext, 'issue'> & {
+  issue: IssueStateIssue; action: Action; admit(): 'send' | 'wait' | 'discard';
 }) {
   const { tx } = useI18n();
   const hidden = useDetailReading();
@@ -219,7 +219,8 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
     next?.focus();
   }, [hidden]);
 
-  async function submit(targetId: string, values: StatusChangeValues): Promise<StatusChangeResult> {
+  async function submit(targetId: string, values: StatusChangeValues): Promise<StatusChangeResult | 'deferred'> {
+    if (admit() !== 'send') return 'deferred';
     const move = issue.allowedTransitions.find(candidate => candidate.toState === targetId);
     if (!move) return { fieldErrors: {}, targetError: tx(stateChangeErrorText.toState.illegal_transition) };
     const input: Record<string, unknown> = { issueId: issue.id, toState: move.toState, ...(values.reason === undefined ? {} : { reason: values.reason }) };
@@ -236,24 +237,28 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
     const duplicate = input.duplicateOfIssueId;
     if (typeof duplicate === 'string' && !isUuid(duplicate)) {
       const found = await findIssueNo(issue.projectId, duplicate);
+      if (admit() !== 'send') return 'deferred';
       if (found.kind === 'error') return { fieldErrors: {} };
       if (found.kind !== 'found') return { fieldErrors: { duplicateOfIssueId: tx(stateChangeErrorText.duplicateOfIssueId[found.kind]) } };
       input.duplicateOfIssueId = found.id;
     }
+    if (admit() !== 'send') return 'deferred';
     restoreFocus.current = true;
     try {
       const result = await action.run(input, { expectedVersion: issue.stateVersion });
+      if (admit() === 'discard') return 'deferred';
       if (!invalidatesOnAnswer(result)) restoreFocus.current = false;
       return stateChangeAnswer(result, tx);
     } catch (error) {
       // A delivery the Kernel rejects (session or host replaced) causes no re-read; the control shows its generic error.
       restoreFocus.current = false;
+      if (admit() === 'discard') return 'deferred';
       throw error;
     }
   }
 
   return <div ref={root}>
-    <StatusChangeControl key={issue.id} current={{ label: hidden ? '' : tx(ISSUE_STATE_TEXT[issue.state]), tone: STATE_TONE }}
+    <DeferredStatusChangeControl key={issue.id} current={{ label: hidden ? '' : tx(ISSUE_STATE_TEXT[issue.state]), tone: STATE_TONE }}
       // A typed state change is not lost by accident: 취소, Escape or the trigger asks first, as on the knowledge Item (rq11b Q45).
       targets={targets} onSubmit={submit} messages={{ conflict: tx(issueText.stateConflict) }} confirmDiscard />
   </div>;

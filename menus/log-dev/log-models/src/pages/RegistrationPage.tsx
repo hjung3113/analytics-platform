@@ -77,9 +77,10 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
   const reasonId = useId();
   const ime = useImeEnterGuard();
   const outcome = useActionOutcome();
-  const documents = useRegistrationBatch(draft.documents, ids => setDraft(value => ({ ...value, documents: ids })), 'documents');
-  const logs = useRegistrationBatch(draft.logs, ids => setDraft(value => ({ ...value, logs: ids })), 'logs');
   const { send: withModel } = useSubject(subject);
+  const canManageRound = can(ROUND_MANAGE);
+  const documents = useRegistrationBatch(draft.documents, ids => setDraft(value => ({ ...value, documents: ids })), 'documents', withModel, canManageRound);
+  const logs = useRegistrationBatch(draft.logs, ids => setDraft(value => ({ ...value, logs: ids })), 'logs', withModel, canManageRound);
   const { state, start, proof, proofNotice } = useRegistrationStart(modelId, modelRead, subject);
   useLayoutEffect(() => { if (subject.isLost) discard(); }, [subject.isLost, discard]);
   const model = subject.value;
@@ -100,7 +101,7 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
   const writeIndex = registrationWrites.findIndex(({ id }) => id === cursor.next);
   const denied = activeWrites.find(write => !can(write.permission));
   const reason = denied && tx(denied.permission === PROJECT_MANAGE ? projectText.projectPermission : projectText.roundPermission);
-  const uploadReason = can(ROUND_MANAGE) ? undefined : tx(projectText.roundPermission);
+  const uploadReason = canManageRound ? undefined : tx(projectText.roundPermission);
   const workspace = (projectId: string) => linkTo('log-model-project', { params: { projectId } });
   const linkedProject = cursor.next === 'create' ? undefined : cursor.projectId;
   const readyLabel = draft.logs.length ? text.start : text.register;

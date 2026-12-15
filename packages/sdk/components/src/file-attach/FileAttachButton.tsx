@@ -32,7 +32,10 @@ type DropZoneIntake = {
 };
 
 /** Stored file reference. A recovered receipt may only have its ID and display name. */
-export type FileAttachBatchReceipt = Pick<UploadedFile, 'id' | 'name'> & Partial<Omit<UploadedFile, 'id' | 'name'>>;
+export type FileAttachBatchReceipt = Pick<UploadedFile, 'id' | 'name'> & Partial<Omit<UploadedFile, 'id' | 'name'>> & {
+  /** Filename from the local pick, for display. The stored name remains canonical. */
+  selectedName?: string;
+};
 
 /** The consumer decides whether the SDK can release the uploaded receipts. */
 export type FileAttachBatchDecision =
@@ -65,6 +68,8 @@ export type FileAttachStagedBatch = {
 export type FileAttachHandoffDropZoneOptions = BatchOptions & {
   /** Optional staged inspection request, consumed once by the current upload owner. */
   stagedBatch?: FileAttachStagedBatch;
+  /** Include the locally selected filename with newly uploaded handoff receipts. */
+  includeSelection?: boolean;
   onBatchUploaded?: never;
   /**
    * Receives stored files in selection order. Return void or accepted to release them, refused to
@@ -83,6 +88,10 @@ type FileAttachCommonProps = {
   multiple?: boolean;
   disabled?: boolean;
   disabledReason?: string;
+  /** For a plain picker, place the disabled reason at the start of the rows slot. */
+  disabledReasonPlacement?: 'button' | 'rows';
+  /** Recheck committed selection authority before opening, accepting or starting an upload. */
+  canPickFile?: (() => boolean) | undefined;
   label?: string;
   /** Change this when a mounted section switches to another target on the same screen. */
   generation?: string | number;
@@ -111,7 +120,7 @@ type UploadRow = PickedFile & (
 ) | { id: string; name: string; state: 'unreadable' }
   | { id: string; state: 'declined'; receipt: FileAttachBatchReceipt; reason: Text };
 
-type StoredReceipt = { state: 'stored'; receipt: UploadedFile } | { state: 'staged'; receipt: FileAttachBatchReceipt };
+type StoredReceipt = { state: 'stored'; receipt: UploadedFile & Pick<FileAttachBatchReceipt, 'selectedName'> } | { state: 'staged'; receipt: FileAttachBatchReceipt };
 type BatchFile = StoredReceipt | { state: 'rejected' | 'pending' | 'failed' } | { state: 'declined'; receipt: FileAttachBatchReceipt };
 const isStored = (file: BatchFile): file is StoredReceipt => file.state === 'stored' || file.state === 'staged';
 type StagedClaim = { owner: object; attempted: boolean };
@@ -194,17 +203,18 @@ export function FileAttachButton(props: FileAttachButtonProps) {
   const { adapter, isCurrentGeneration } = useHostPlatform();
   const screen = useScreenIdentity();
   const [stagedClaims] = useState(() => new WeakMap<object, StagedClaim>());
-  const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone, !!props.dropZone?.onBatchUploaded, !!props.dropZone?.onBatchHandoff, !!props.dropZone?.waitStatus, props.dropZone?.sortPending]);
+  const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone, !!props.dropZone?.onBatchUploaded, !!props.dropZone?.onBatchHandoff, !!props.dropZone?.waitStatus, props.dropZone?.sortPending, props.dropZone && 'includeSelection' in props.dropZone && props.dropZone.includeSelection === true]);
   return <FileUploadSession key={key} {...props} adapter={adapter} isCurrentGeneration={isCurrentGeneration} stagedClaims={stagedClaims} />;
 }
 
 function FileUploadSession({
-  profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, label, children, adapter, isCurrentGeneration, stagedClaims,
+  profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, disabledReasonPlacement, canPickFile, label, children, adapter, isCurrentGeneration, stagedClaims,
 }: FileAttachButtonProps & { adapter: PlatformAdapter; isCurrentGeneration: () => boolean; stagedClaims: WeakMap<object, StagedClaim> }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { t, tx, lang } = useI18n();
   const baseId = useId();
   const picker = useRef<HTMLInputElement>(null);
+  const activeSession = useRef(false);
   const opener = useRef<HTMLButtonElement>(null);
   const handoffPanel = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -262,7 +272,9 @@ function FileUploadSession({
   const pickerAccept = accept.join(',');
   const canPick = !disabled && !!adapter.uploadFile;
   const canDrop = canPick && !!dropZone;
-  const canAccept = () => canPick && isCurrentGeneration() && !receipts.current;
+  const canStartUpload = () => activeSession.current && isCurrentGeneration() && (canPickFile?.() ?? true);
+  const canPickNow = () => canPick && canStartUpload();
+  const canAccept = () => canPickNow() && !receipts.current;
   const reading = dropStatus === 'reading';
   const pending = rows.filter(row => row.state === 'queued' || row.state === 'uploading').length;
   const failed = rows.length - pending;
@@ -292,7 +304,9 @@ function FileUploadSession({
   }, [onUploaded, dropZone?.onFiles, dropZone?.onBatchUploaded, dropZone?.onBatchHandoff, dropZone?.onBatchCancelled]);
   useLayoutEffect(() => {
     const active = requests.current;
+    activeSession.current = true;
     return () => {
+      activeSession.current = false;
       handoff.current?.abort();
       queue.reset();
       for (const controller of active.values()) controller.abort();
@@ -479,7 +493,7 @@ function FileUploadSession({
     removeRow(row.id);
   }
 
-  function receiveFile(id: string, stored: UploadedFile) {
+  function receiveFile({ id, file }: PickedFile, stored: UploadedFile) {
     uncertain.current.delete(id);
     removeRow(id);
     if (atomic || waitStatus) setSuccessful(count => count + 1);
@@ -489,13 +503,17 @@ function FileUploadSession({
     }
     const current = receipts.current;
     if (!current?.has(id)) return;
-    current.set(id, { state: 'stored', receipt: copyReceipt(stored) });
+    const receipt = copyReceipt(stored);
+    const includeSelection = dropZone && 'includeSelection' in dropZone && dropZone.includeSelection;
+    current.set(id, { state: 'stored', receipt: includeSelection
+      ? { ...receipt, selectedName: file.name }
+      : receipt });
     finishBatch(current);
   }
 
   async function upload(picked: PickedFile, { queued }: { queued: boolean }): Promise<UploadSettled> {
     const { id, file, attemptId = id } = picked;
-    if (!adapter.uploadFile || !isCurrentGeneration() || requests.current.has(id)) return;
+    if (!adapter.uploadFile || !canStartUpload() || requests.current.has(id)) return;
     const controller = new AbortController();
     requests.current.set(id, controller);
     const isCurrent = () => requests.current.get(id) === controller && !controller.signal.aborted && isCurrentGeneration();
@@ -552,12 +570,12 @@ function FileUploadSession({
       putRow(refusal ? { ...picked, state: 'refused', refusal: { reason: refusal } } : { ...picked, state: 'failed', reason: failureReason, code });
       return;
     }
-    receiveFile(id, stored);
+    receiveFile(picked, stored);
     return 'uploaded';
   }
 
   function submit(picked: readonly PickedFile[]) {
-    if (!canPick || !isCurrentGeneration()) return;
+    if (!canPickNow()) return;
     if (!dropZone) {
       for (const file of picked) void upload(file, { queued: false });
       return;
@@ -590,7 +608,7 @@ function FileUploadSession({
   function replaceFile(id: string, file: File) {
     const current = receipts.current;
     const entry = current?.get(id);
-    if (!canPick || !isCurrentGeneration() || !current || (entry?.state !== 'rejected' && entry?.state !== 'failed' && entry?.state !== 'declined')) return;
+    if (!canPickNow() || !current || (entry?.state !== 'rejected' && entry?.state !== 'failed' && entry?.state !== 'declined')) return;
     const admitted = [...current].filter(([key, file]) => key !== id && file.state !== 'rejected').length;
     const refusal = localRefusal(file, admitted);
     excludeStored(entry);
@@ -669,12 +687,14 @@ function FileUploadSession({
     pickerReason = failed ? blocker : m('fileAttachWaitPicker');
   }
   const reasonId = pickerReason ? `${baseId}-disabled` : undefined;
+  const reason = reasonId ? <span id={reasonId} className="t-caption break-keep text-text-muted">{pickerReason}</span> : null;
+  const reasonInRows = !!adapter.uploadFile && !dropZone && disabledReasonPlacement === 'rows';
   const hintId = dropZone ? `${baseId}-hint` : undefined;
   const titleId = `${baseId}-drop-title`;
   const allowsMultiple = !!dropZone || multiple;
   const describedBy = [hintId, reasonId].filter(Boolean).join(' ') || undefined;
   const openPicker = (id?: string) => {
-    if (scan.current || !canPick || !isCurrentGeneration() || !picker.current) return;
+    if (scan.current || !canPickNow() || !picker.current) return;
     if (id === undefined && !canAccept()) return;
     replacement.current = id ?? null;
     picker.current.multiple = id === undefined && allowsMultiple === true;
@@ -693,11 +713,11 @@ function FileUploadSession({
         event.currentTarget.value = '';
         const id = replacement.current;
         replacement.current = null;
-        if (scan.current) return;
+        if (scan.current || !canPickNow()) return;
         if (id && files[0]) replaceFile(id, files[0]);
         else if (!id) pickFiles(allowsMultiple ? files : files.slice(0, 1));
       }} />
-    {reasonId && <span id={reasonId} className="t-caption break-keep text-text-muted">{pickerReason}</span>}
+    {!reasonInRows && reason}
   </>;
   let notice: string | undefined;
   if (selectionNotice?.kind === 'discarded') notice = m('fileAttachDiscardedWithStored', selectionNotice);
@@ -838,14 +858,15 @@ function FileUploadSession({
   const visibleNotice = notice && <p className="t-caption break-keep text-text-secondary">{notice}</p>;
   const warning = storageWarning && <p role={dropZone ? undefined : 'status'} className="t-caption break-keep text-text-secondary">{storageWarning}</p>;
   function renderSlots(announcement: ReactNode, waitSummary: ReactNode) {
+    const rows = (atomic && (visibleNotice || uploadRows || (noticeAfterRows && waitSummary))) || warning ? <div className="grid gap-1.5">
+      {!noticeAfterRows && visibleNotice}
+      {uploadRows}
+      {noticeAfterRows && <>{visibleNotice}{waitSummary}</>}
+      {warning}
+    </div> : uploadRows;
     return children({
       button: announcement ? <>{button}{announcement}{!noticeAfterRows && waitSummary}</> : button,
-      rows: (atomic && (visibleNotice || uploadRows || (noticeAfterRows && waitSummary))) || warning ? <div className="grid gap-1.5">
-        {!noticeAfterRows && visibleNotice}
-        {uploadRows}
-        {noticeAfterRows && <>{visibleNotice}{waitSummary}</>}
-        {warning}
-      </div> : uploadRows,
+      rows: reasonInRows && (reason || rows) ? <>{reason}{rows}</> : rows,
     });
   }
   if (!waitStatus) return renderSlots(null, null);

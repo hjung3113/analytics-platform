@@ -5,14 +5,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
 import { KernelFormSurfaceHost } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, FORM_SURFACE_MESSAGES, useDetailPanelSlotHost } from '@ap/ui';
-import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type PeopleSearch } from '@ap/contracts';
+import { defineAction, groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type PeopleSearch } from '@ap/contracts';
 import { manifests } from '../../index';
-import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, type IssueActivityEntry, type IssueState, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
+import { endpointNamed, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, type IssueActivityEntry, type IssueState, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
 import LifecyclePage from '../LifecyclePage';
 
 // The real Kernel host renders the Round workbench per test; its first lazy reads can outlast the 5 s default under CI load.
@@ -61,6 +61,15 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); restoreGeometry(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+const refreshRound = defineAction({
+  id: 'fixture.refreshRound', menuId: 'log-model-round', permission: 'platform:view', requiresScope: false,
+  concurrency: 'none', inputKeys: {}, invalidates: [endpointNamed('roundDetail')],
+});
+function RefreshRound() {
+  const { run } = useMenuAction(refreshRound);
+  return <button onClick={() => void run({})}>Refresh Round fixture</button>;
+}
+
 type Options = {
   permissions?: readonly string[];
   /** What the server sends as `allowedTransitions`; defaults to the fixture of the current state. */
@@ -68,6 +77,7 @@ type Options = {
   /** Answers the next change instead of the fake server's own judgement. */
   respond?: (request: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>> | undefined;
   rows?: () => unknown[];
+  lookupGate?: Promise<void>;
   readAnswer?: (query: MenuQuery) => ApiResponse<never> | undefined;
   nextOccurrenceCursor?: string;
   /** The item's assignee before any change. */
@@ -118,7 +128,10 @@ function mount(options: Options = {}) {
         return ok({ rows: [] });
       }
       if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
-      if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: options.rows?.() ?? [] });
+      if (q.endpoint === 'logLifecycle.validationIssues') {
+        if (options.lookupGate && p.projectId === ID && p.limit === 100) await options.lookupGate;
+        return ok({ rows: options.rows?.() ?? [] });
+      }
       if (q.endpoint === 'logLifecycle.validationIssueDetail') {
         if (server.detailGate) await server.detailGate;
         return ok(p.issueId === ISSUE ? detail() : null);
@@ -132,6 +145,7 @@ function mount(options: Options = {}) {
       return ok(null);
     },
     menuAction: async req => {
+      if (req.action === refreshRound.id) return answer('ok');
       server.actions.push(req);
       if (req.action === 'logLifecycle.validationIssueComment') {
         const id = `comment-${server.actions.length}`;
@@ -153,7 +167,7 @@ function mount(options: Options = {}) {
   window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1&issue=${ISSUE}`);
   const savedViews = options.searchPeople ? { ...createFakeSavedViewStore(), searchPeople: options.searchPeople } : undefined;
   act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(savedViews ? { savedViews } : {})}><DetailPanelSlotProvider>
-    <KernelFormSurfaceHost><LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion /></KernelFormSurfaceHost>
+    <KernelFormSurfaceHost>{options.lookupGate && <RefreshRound />}<LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion /></KernelFormSurfaceHost>
   </DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return server;
 }
@@ -749,6 +763,61 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       await waitFor(() => expect(properties().textContent).toContain(expected.message));
       expect(server.actions).toHaveLength(0);
     }
+  });
+
+  it.each(['Issue', 'Round', 'retarget'] as const)('keeps the duplicate draft without an error when lookup settles during a committed %s hold', async hold => {
+    let resolveLookup!: () => void;
+    const lookupGate = new Promise<void>(resolve => { resolveLookup = resolve; });
+    const server = mount({ lookupGate, rows: () => [{
+      id: OTHER, projectId: ID, firstRoundId: ID, title: '원래 항목', reporterActorId: OTHER, createdAt: AT,
+      lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0, displayNo: 8, state: 'reported', assigneeActorId: null,
+    }] });
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    await waitFor(() => expect(find('[role="textbox"][aria-label="댓글 작성"]')).toBeTruthy());
+    pasteComment('Synthetic recheck');
+    click(button('상태 변경', properties()));
+    choose(radio('기각', properties()));
+    type(field('결정 사유'), '합성 중복');
+    type(field('중복 항목'), 'VI-8');
+    click(stateChangeSubmit('기각'));
+    await waitFor(() => expect(server.queries.some(q => q.endpoint === 'logLifecycle.validationIssues' && q.params.projectId === ID && q.params.limit === 100)).toBe(true));
+
+    let reveal!: () => void;
+    const proof = new Promise<void>(resolve => { reveal = resolve; });
+    if (hold !== 'Round') {
+      server.detailGate = proof;
+      click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+    } else {
+      server.roundDetailGate = proof;
+      click(button('Refresh Round fixture'));
+    }
+    const previousActions = hold === 'Round' ? [] : ['logLifecycle.validationIssueComment'];
+    await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
+    if (hold === 'retarget') {
+      act(() => {
+        window.history.pushState(null, '', `?v=1&issue=${OTHER}`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await waitFor(() => expect(document.querySelector('[data-detail-region="properties"]')).toBeNull());
+    }
+    await act(async () => resolveLookup());
+    expect(server.actions.map(action => action.action)).toEqual(previousActions);
+    await act(async () => reveal());
+    if (hold === 'retarget') {
+      expect(document.querySelector('[data-detail-region="properties"]')).toBeNull();
+      expect(server.actions).toHaveLength(previousActions.length);
+      return;
+    }
+    await waitFor(() => expect(properties().closest('[hidden]')).toBeNull());
+    expect(field('결정 사유')).toHaveValue('합성 중복');
+    expect(field('중복 항목')).toHaveValue('VI-8');
+    expect(properties().querySelector('[role="alert"]')).toBeNull();
+    click(stateChangeSubmit('기각'));
+    await waitFor(() => expect(server.actions.at(-1)).toMatchObject({
+      action: 'logLifecycle.validationIssueChangeState', expectedVersion: '0',
+      input: { issueId: ISSUE, toState: 'dismissed', duplicateOfIssueId: OTHER, reason: '합성 중복' },
+    }));
+    expect(server.actions).toHaveLength(previousActions.length + 1);
   });
 
   it('UX-3 tells a viewer without lifecycle:issue-contribute why there is no comment composer', async () => {
