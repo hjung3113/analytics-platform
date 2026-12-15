@@ -2883,7 +2883,10 @@ describe('workspace project lifetime and evidence', () => {
       fireEvent.mouseDown(workspaceRoundTab('설정·이력'), { button: 0 });
       await waitFor(() => expect(button('차수 종료').closest('[hidden]')).toBeNull());
       click(button('차수 종료'));
-      click(button('차수 종료', element('[role="dialog"]')));
+      // The confirmation requires fresh proof of the open Round.
+      const confirm = button('차수 종료', element('[role="dialog"]'));
+      await waitFor(() => expect(confirm).toBeEnabled());
+      click(confirm);
       await waitFor(() => expect(t.sent[1]?.request).toMatchObject({ action: 'logLifecycle.roundClose', input: { id: ID } }));
       roundState = 'closed';
       await act(async () => respondOk(t.sent[1]!));
@@ -3539,7 +3542,9 @@ it('holds Project History through the Close Round workspace and exact Request re
   const answer = element('[data-testid="result-first-workbench"]');
   click(button('차수 종료'));
   const confirm = within(document.body).getByRole('dialog');
-  click(within(confirm).getByRole('button', { name: '차수 종료' }));
+  const confirmClose = within(confirm).getByRole('button', { name: '차수 종료' });
+  await waitFor(() => expect(confirmClose).toBeEnabled());
+  click(confirmClose);
   await waitFor(() => expect(t.sent[0]?.request).toMatchObject({ action: 'logLifecycle.roundClose', input: { id: ID }, expectedVersion: '1' }));
   const firstRead = t.queries.length;
   refreshing = true;
