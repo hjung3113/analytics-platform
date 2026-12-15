@@ -5,6 +5,7 @@ import { formatNumber, isRecord, personFallbackLabel, type AuditEvent, type Text
 import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ProtectedModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProtectedPresentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
+import { isLegacyRoundView } from '../round-address';
 import { isModelHierarchyNodeId } from '../hierarchy';
 import { lifecycleMessages } from '../messages';
 import { timeInputIn } from './timeInput';
@@ -294,7 +295,7 @@ const ui: Presentation = {
   useReading: useDetailReading,
   issueDetail: parts => {
     const issueId = parts.issueId.toLowerCase();
-    return <LifecycleIssueDetail key={issueId} parts={{ ...parts, issueId }} />;
+    return <LifecycleIssueDetail key={JSON.stringify([issueId, parts.linkedRequest?.key])} parts={{ ...parts, issueId }} />;
   },
   issueAttachmentOwner: ({ issueId, admitRound, children }) =>
     <IssueAttachmentOwner issueId={issueId.toLowerCase()} admitRound={admitRound}>{children}</IssueAttachmentOwner>,
@@ -366,7 +367,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     { key: 'vfItem', label: { ko: '로그 검증 항목', en: 'Log validation item' }, valid: isVfItemId },
     { key: 'diagnosticRule', label: lifecycleMessages.diagnosticRuleLabel, valid: isUuid },
     { key: 'diagnostic', label: lifecycleMessages.diagnosticLabel, valid: isDiagnosticSelection },
-    { key: 'view', label: { ko: '보기', en: 'View' }, valid: v => ['verify', 'diagnostics', 'source', 'discussion', 'history', 'vf-review', 'gate'].includes(v) || (isWorkspace && v === 'results') },
+    { key: 'view', label: { ko: '보기', en: 'View' }, valid: v => isLegacyRoundView(v) || (isWorkspace && v === 'results') },
     { key: 'sourceTab', label: { ko: '원본/시퀀스', en: 'Source tab' }, valid: v => v === 'raw' || v === 'sequence' },
     { key: 'sourceFocus', label: { ko: '근거 위치', en: 'Evidence location' }, valid: v => { const m = /^([1-9]\d{0,6}):([1-9]\d*)$/.exec(v); return !!m && Number.isSafeInteger(Number(m[2])); } },
     { key: 'sourceDrawer', label: { ko: '서랍', en: 'Drawer' }, valid: v => v === 'record' },

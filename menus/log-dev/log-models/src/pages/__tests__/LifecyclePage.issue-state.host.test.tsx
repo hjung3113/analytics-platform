@@ -12,6 +12,7 @@ import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, FORM_SURFACE_MESSAGES, useDetailPanelSlotHost } from '@ap/ui';
 import { defineAction, groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type PeopleSearch } from '@ap/contracts';
 import { manifests } from '../../index';
+import type { RoundWorkspace } from '@ap/contracts';
 import { endpointNamed, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, type IssueActivityEntry, type IssueState, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
 import LifecyclePage from '../LifecyclePage';
 
@@ -65,12 +66,22 @@ const refreshRound = defineAction({
   id: 'fixture.refreshRound', menuId: 'log-model-round', permission: 'platform:view', requiresScope: false,
   concurrency: 'none', inputKeys: {}, invalidates: [endpointNamed('roundDetail')],
 });
+const refreshRequest = defineAction({
+  id: 'fixture.refreshRequest', menuId: 'log-model-round', permission: 'platform:view', requiresScope: false,
+  concurrency: 'none', inputKeys: {}, invalidates: [endpointNamed('requestDetail')],
+});
 function RefreshRound() {
   const { run } = useMenuAction(refreshRound);
   return <button onClick={() => void run({})}>Refresh Round fixture</button>;
 }
+function RefreshRequest() {
+  const { run } = useMenuAction(refreshRequest);
+  return <button onClick={() => void run({})}>Refresh request fixture</button>;
+}
 
 type Options = {
+  surface?: 'project';
+  linkedRequest?: boolean;
   permissions?: readonly string[];
   /** What the server sends as `allowedTransitions`; defaults to the fixture of the current state. */
   moves?: ValidationIssueDetail['allowedTransitions'];
@@ -101,6 +112,8 @@ function mount(options: Options = {}) {
     roundsGate: null as Promise<void> | null,
     /** While set, round detail reads wait for it (the detail's first Round name). */
     roundDetailGate: null as Promise<void> | null,
+    requestGate: null as Promise<void> | null,
+    requestProject: ID,
     actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[],
   };
   const detail = (): ValidationIssueDetail => ({
@@ -119,6 +132,15 @@ function mount(options: Options = {}) {
       if (scripted) return scripted;
       const p = q.params as Record<string, unknown>;
       if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
+      if (q.endpoint === 'logLifecycle.roundWorkspace' && options.surface === 'project') return ok({
+        project: { ...project, softwareLabel: null },
+        materials: { rows: [] },
+        rounds: [{
+          id: ID, seq: round.seq, stage: round.stage, status: round.status, sampleCount: 0, validation: null,
+          gateDecision: null, latestRequestCreatedAt: null, latestAttempt: null, roundLogFiles: { roundId: ID, seq: round.seq, rows: [] },
+          latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null,
+        }],
+      } satisfies RoundWorkspace);
       if (q.endpoint === 'logLifecycle.roundDetail') {
         if (server.roundDetailGate) await server.roundDetailGate;
         return ok(round);
@@ -128,6 +150,10 @@ function mount(options: Options = {}) {
         return ok({ rows: [] });
       }
       if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
+      if (q.endpoint === 'logLifecycle.requestDetail' && options.linkedRequest) {
+        await server.requestGate;
+        return ok({ id: ID, projectId: server.requestProject, roundId: ID, attempts: [{ id: OTHER, outcome: 'running' }] });
+      }
       if (q.endpoint === 'logLifecycle.validationIssues') {
         if (options.lookupGate && p.projectId === ID && p.limit === 100) await options.lookupGate;
         return ok({ rows: options.rows?.() ?? [] });
@@ -145,7 +171,7 @@ function mount(options: Options = {}) {
       return ok(null);
     },
     menuAction: async req => {
-      if (req.action === refreshRound.id) return answer('ok');
+      if (req.action === refreshRound.id || req.action === refreshRequest.id) return answer('ok');
       server.actions.push(req);
       if (req.action === 'logLifecycle.validationIssueComment') {
         const id = `comment-${server.actions.length}`;
@@ -164,10 +190,14 @@ function mount(options: Options = {}) {
       return answer('ok', { data: { id: `transition-${server.version}`, issueId: ISSUE, seq: server.version, state: server.state }, version: String(server.version) });
     },
   });
-  window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1&issue=${ISSUE}`);
+  const address = options.surface === 'project'
+    ? `/logDev/log-model-project/${ID}?v=1&round=${ID}&stage=validate&view=verify&issue=${ISSUE}${options.linkedRequest ? `&request=${ID}&attempt=${OTHER}` : ''}`
+    : `/logDev/log-model-round/${ID}/${ID}?v=1&issue=${ISSUE}`;
+  const params: Record<string, string> = options.surface === 'project' ? { projectId: ID } : { projectId: ID, roundId: ID };
+  window.history.replaceState(null, '', address);
   const savedViews = options.searchPeople ? { ...createFakeSavedViewStore(), searchPeople: options.searchPeople } : undefined;
   act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(savedViews ? { savedViews } : {})}><DetailPanelSlotProvider>
-    <KernelFormSurfaceHost>{options.lookupGate && <RefreshRound />}<LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion /></KernelFormSurfaceHost>
+    <KernelFormSurfaceHost>{options.lookupGate && <RefreshRound />}{options.linkedRequest && <RefreshRequest />}<LifecyclePage params={params} /><DetailHost /><LeaveQuestion /></KernelFormSurfaceHost>
   </DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return server;
 }
@@ -459,8 +489,8 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     expect(server.actions.map(action => action.action)).toEqual(['logLifecycle.validationIssueComment']);
   });
 
-  it('R3 status change re-read parity', async () => {
-    const server = mount();
+  async function proveStatusReread(options?: Options) {
+    const server = mount(options);
     const editor = () => find('[role="textbox"][aria-label="댓글 작성"]');
     await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
     await waitFor(() => expect(editor()).toBeTruthy());
@@ -495,6 +525,40 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     } finally {
       release();
       fixup.disconnect();
+    }
+  }
+  it('R3 status change re-read parity', () => proveStatusReread());
+  it('R3 status change re-read parity on the canonical project destination', () => proveStatusReread({ surface: 'project' }));
+
+  it.each(['admitted', 'foreign'] as const)('holds the linked Issue draft until the request reread is %s', async answer => {
+    const server = mount({ surface: 'project', linkedRequest: true });
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    const reason = field('결정 사유');
+    const draft = 'Synthetic draft from a linked request';
+    type(reason, draft);
+    let release!: () => void;
+    server.requestGate = new Promise(done => { release = done; });
+    try {
+      click(button('Refresh request fixture'));
+      await waitFor(() => expect(reason).not.toBeVisible());
+      expect(reason).toBeInTheDocument();
+      expect(reason).toHaveValue(draft);
+      if (answer === 'foreign') server.requestProject = OTHER;
+      server.requestGate = null;
+      await act(async () => release());
+      if (answer === 'admitted') {
+        await waitFor(() => expect(reason).toBeVisible());
+        expect(field('결정 사유')).toBe(reason);
+        expect(reason).toHaveValue(draft);
+      } else {
+        await waitFor(() => expect(reason).not.toBeInTheDocument());
+        expect(document.body).not.toHaveTextContent('합성 설명');
+      }
+      expect(server.actions).toHaveLength(0);
+    } finally {
+      release();
     }
   });
 

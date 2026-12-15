@@ -40,17 +40,20 @@ function IssueDetailLoading({ loading }: { loading: boolean }) {
   return null;
 }
 
-function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, citations, epoch, triage, source, hostRoundId, returnFocusRef, onClose }: Props) {
+function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, citations, epoch, triage, source, hostRoundId, linkedRequest, returnFocusRef, onClose }: Props) {
   const { lang, t, tx } = useI18n();
   const { can, linkTo, route } = usePlatform();
   const params = { issueId };
   const outerReading = useDetailReading();
   const [filter, setFilter] = useState<IssueFilter>({ category: 'all', change: 0 });
-  const detail = api.useRead<ValidationIssueDetail>('validationIssueDetail', params);
+  const requestProof = linkedRequest?.proof ?? requireRight(true);
+  const [requestAdmitted, setRequestAdmitted] = useState(linkedRequest === undefined);
+  if (!requestAdmitted && hasReadAnswer(requestProof)) setRequestAdmitted(true);
+  const detail = api.useRead<ValidationIssueDetail>('validationIssueDetail', params, requestAdmitted);
   const loaded = detail.status === 'done' && !detail.denied && detail.data?.id === issueId ? detail.data : null;
   const mismatch = loaded !== null && expectedProjectId !== undefined && loaded.projectId !== expectedProjectId;
-  const exactIssue = proveRead(detail, data =>
-    data?.id === issueId && (!expectedProjectId || data.projectId === expectedProjectId) ? data : null);
+  const exactIssue = hasReadAnswer(requestProof) ? proveRead(detail, data =>
+    data?.id === issueId && (!expectedProjectId || data.projectId === expectedProjectId) ? data : null) : requestProof;
   const identity = JSON.stringify([expectedProjectId, issueId]);
   const issue = evaluateSubject(identity, exactIssue).value;
   const binding = String(epoch);

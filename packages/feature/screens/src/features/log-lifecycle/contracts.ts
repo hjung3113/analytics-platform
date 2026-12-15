@@ -1,4 +1,4 @@
-import type { NextStepDecision, ProtectedRead, SubjectHandle } from './readAdmission';
+import type { NextStepDecision, ProtectedRead, SubjectHandle, requireRight } from './readAdmission';
 import type { ComponentType, ReactNode, RefObject } from 'react';
 import type { VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
 import type { VfBlock, VfReference, VfReview, VfTarget } from './VfReview.types';
@@ -196,6 +196,7 @@ type IssueDetailParts = {
   issueId: string;
   expectedProjectId?: string;
   hostRoundId?: string;
+  linkedRequest?: { key: string; proof: ReturnType<typeof requireRight> };
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose(): void;
   source?: { roundId: string; files: readonly { order: number; fileRef: string; sha256: string }[]; open(order: number, line: number): void };
