@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Attempt, Presentation, Project, ReadState, RequestDetail, RoundDetail, RuleResult, ScreenProps } from '../contracts';
-import { RoundFrame } from '../RoundScreen';
-import { fakeUi } from './presentation';
+import { fakeUi, RoundFrame } from './presentation';
 
 const project = { id: 'project', model: { code: 'SYN-300' }, softwareLabel: '3.2.1' } as Project;
 const attempt: Attempt = { id: 'attempt', attemptNo: 2, outcome: 'succeeded', verdict: 'fail', workerActorId: 'actor', manifestMatches: true, counts: { ERROR: 1, FAIL: 4, PASS: 25 }, requiredUnchecked: 1, ruleCount: 30, startedAt: '', endedAt: '', ruleSetRevision: null, inputManifestDigest: '' };

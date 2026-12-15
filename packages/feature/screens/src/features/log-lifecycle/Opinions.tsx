@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, StatusBadge, personFallbackLabel } from '@ap/ui';
-import type { Opinion, OpinionEvidence, OpinionListRow, OpinionSummary, Page, ScreenProps } from './contracts';
+import type { Opinion, OpinionListRow, OpinionSummary, Page, ScreenProps } from './contracts';
 import { opinionText, sharedText } from './messages';
 import { useHostIds } from '../../lib/host/host-seam';
 import { roundText } from './Round.messages';
 import { hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView } from './presentation';
 import { useHostText } from '../../lib/host/host-text';
+import { useSubject } from './protectedSubject';
+import { evaluateSubject, proveRead } from './readAdmission';
 
 function OpinionChips({ opinion }: { opinion: Pick<OpinionSummary, 'grade' | 'mark'> }) {
   return <><StatusBadge tone="neutral" variant="outline">{opinion.grade.label ?? opinion.grade.key}</StatusBadge>{opinion.mark ? <StatusBadge tone="neutral" variant="outline">{opinion.mark.label ?? opinion.mark.key}</StatusBadge> : null}</>;
@@ -17,11 +19,26 @@ export function OpinionCell({ itemKey, opinion, onOpen }: { itemKey: string; opi
   if (!opinion) return <span className="text-xs text-text-muted">—</span>;
   return <Button variant="link" size="toolbar" className="h-auto min-w-0 max-w-full flex-wrap justify-start whitespace-normal break-keep" title={itemKey} aria-label={tx(opinionText.historyAria(shortUuidsIn(itemKey)))} onClick={onOpen}><OpinionChips opinion={opinion} />{opinion.hasNote ? <span className="text-xs">{tx(opinionText.makerQuery)}</span> : null}{opinion.count > 1 ? <span className="text-xs">{tx(sharedText.itemCount(opinion.count))}</span> : null}</Button>;
 }
-export function OpinionHistory({ api, ui, itemKey, attemptId, onEvidence, onClose }: Pick<ScreenProps, 'api' | 'ui'> & { itemKey: string; attemptId: string; onEvidence(evidence: OpinionEvidence[]): void; onClose(): void }) {
+export function OpinionHistory({ api, ui, itemKey, attemptId, workspace, onClose }: Pick<ScreenProps, 'api' | 'ui'> & { itemKey: string; attemptId: string; workspace?: boolean; onClose(): void }) {
   const { tx } = useHostText();
   const [page, setPage] = useState(0);
   const query = api.useRead<Page<Opinion>>('opinions', { attemptId, itemKey, page, pageSize: 25 });
-  return ui.drawer({ title: tx(opinionText.historyTitle), subtitle: <span className="block whitespace-normal break-all">{itemKey}</span>, requestClose: onClose, body: <div className="break-keep"><ReadView query={query} empty={tx(opinionText.historyEmpty)}>{data => data.rows.length === 0 ? <p className="text-xs text-text-secondary">{tx(opinionText.historyEmpty)}</p> : <div className="grid gap-5"><ol className="grid gap-5">{data.rows.map(opinion => <li key={opinion.id} className="grid gap-2 border-b border-border-subtle pb-4"><div className="flex flex-wrap items-center gap-2"><OpinionChips opinion={opinion} /></div><div className="flex flex-wrap gap-2 text-xs text-text-secondary"><span>{personFallbackLabel({ id: opinion.author.id, displayName: opinion.author.displayName, unavailableText: tx(sharedText.unknownName) })}</span><FeatureTimestamp at={opinion.at} notation="feed" /></div><p className="break-all text-xs text-text-secondary">{tx(opinionText.revisionProducer(opinion.inputRevision, opinion.producer))}</p><h3 className="text-xs font-semibold">{tx(opinionText.makerQuery)}</h3>{opinion.note ? <p className="whitespace-pre-wrap break-keep text-sm">{opinion.note}</p> : <p className="text-xs text-text-muted">{tx(opinionText.noQuery)}</p>}<div className="flex flex-wrap gap-2">{opinion.evidence.map((e, index) => <Button key={`${e.fileRef}:${e.line}:${e.fileSha256}`} variant="link" size="toolbar" className="break-keep" onClick={() => onEvidence([e])}>{tx(opinionText.evidenceRef(index + 1, e.fileRef, e.line))}</Button>)}</div></li>)}</ol><Pager page={page} total={data.total} onChange={setPage} /></div>}</ReadView></div> });
+  const [location, setLocation] = useState<{ opinionId: string; index: number } | null>(null);
+  const title = tx(location ? roundText.evidenceLocationTitle : opinionText.historyTitle);
+  const subject = evaluateSubject(JSON.stringify([attemptId, itemKey]), proveRead(query, data => data));
+  const owner = useSubject(subject);
+  if (location) {
+    return ui.drawer({ subject, fallbackTitle: title, title, requestClose: onClose, body: <ReadView query={{ ...query, data: subject.value }}>{data => {
+      const evidence = data.rows.find(row => row.id === location.opinionId)?.evidence[location.index];
+      if (!evidence) return <p role="status">{tx(roundText.unresolvedSource)}</p>;
+      return workspace ? <ul className="grid gap-2"><li className="break-all font-mono text-xs">{evidence.fileRef}:{evidence.line} · {evidence.fileSha256}</li></ul>
+        : <div className="grid gap-3 break-keep"><div className="grid gap-1 text-xs"><p className="break-all font-mono">{evidence.fileRef}:{evidence.line}</p><p className="break-all font-mono">{evidence.fileSha256}</p><p>{tx(roundText.unresolvedSource)}</p></div></div>;
+    }}</ReadView> });
+  }
+  return ui.drawer({ subject, fallbackTitle: title, title, subtitle: <span className="block whitespace-normal break-all">{itemKey}</span>, requestClose: onClose, body: <div className="break-keep"><ReadView query={{ ...query, data: subject.value }} empty={tx(opinionText.historyEmpty)}>{data => data.rows.length === 0 ? <p className="text-xs text-text-secondary">{tx(opinionText.historyEmpty)}</p> : <div className="grid gap-5"><ol className="grid gap-5">{data.rows.map(opinion => <li key={opinion.id} className="grid gap-2 border-b border-border-subtle pb-4"><div className="flex flex-wrap items-center gap-2"><OpinionChips opinion={opinion} /></div><div className="flex flex-wrap gap-2 text-xs text-text-secondary"><span>{personFallbackLabel({ id: opinion.author.id, displayName: opinion.author.displayName, unavailableText: tx(sharedText.unknownName) })}</span><FeatureTimestamp at={opinion.at} notation="feed" /></div><p className="break-all text-xs text-text-secondary">{tx(opinionText.revisionProducer(opinion.inputRevision, opinion.producer))}</p><h3 className="text-xs font-semibold">{tx(opinionText.makerQuery)}</h3>{opinion.note ? <p className="whitespace-pre-wrap break-keep text-sm">{opinion.note}</p> : <p className="text-xs text-text-muted">{tx(opinionText.noQuery)}</p>}<div className="flex flex-wrap gap-2">{opinion.evidence.map((e, index) => <Button key={`${e.fileRef}:${e.line}:${e.fileSha256}`} variant="link" size="toolbar" className="break-keep" onClick={() => owner.send(current => {
+    const actual = current.rows.find(row => row.id === opinion.id)?.evidence[index];
+    if (actual?.fileRef === e.fileRef && actual.line === e.line && actual.fileSha256 === e.fileSha256) setLocation({ opinionId: opinion.id, index });
+  })}>{tx(opinionText.evidenceRef(index + 1, e.fileRef, e.line))}</Button>)}</div></li>)}</ol><Pager page={page} total={data.total} onChange={setPage} /></div>}</ReadView></div> });
 }
 export function UnlinkedOpinions({ api, ui, attemptId, onOpen }: Pick<ScreenProps, 'api' | 'ui'> & { attemptId: string; onOpen(itemKey: string): void }) {
   const { shortUuidsIn } = useHostIds();

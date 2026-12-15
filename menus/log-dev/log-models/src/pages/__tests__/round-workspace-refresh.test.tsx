@@ -10,7 +10,7 @@ import {
   actions, FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE,
 } from '../../endpoints';
 import { manifests } from '../../index';
-import { lifecycleApi } from '../lifecycleApi';
+import { protectedLifecycleApi } from '../lifecycleApi';
 
 const permissions = [FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE];
 const space = spaceId('logDev');
@@ -46,8 +46,8 @@ it.each([
     return <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>{children}</PlatformProvider></I18nProvider>;
   }
   const { result } = renderHook(() => ({
-    read: lifecycleApi.useRead<{ project: { version: string } }>('roundWorkspace', { projectId }),
-    write: lifecycleApi.useAction(name),
+    read: protectedLifecycleApi.useRead<{ project: { version: string } }>('roundWorkspace', { projectId }),
+    write: protectedLifecycleApi.useAction(name),
   }), { wrapper: Wrapper });
   await waitFor(() => expect(result.current.read.data?.project.version).toBe('1'));
   const options = actions[name]?.concurrency === 'version' ? { expectedVersion: '1' } : undefined;

@@ -237,6 +237,65 @@ it.each([false, true])('protected lifecycle activation and Retry preserve focus 
   expect(document.activeElement).toBe(moveAway ? button('Read B') : results);
 });
 
+it('Requests withholds the current list and disables row selection when the read gate closes', async () => {
+  window.history.replaceState(null, '', '/log/validation-requests?v=1');
+  const code = 'B4164M-REQUEST-READ-GATE';
+  const calls: ((answer: ApiResponse<never>) => void)[] = [];
+  const request = {
+    id: REQUEST, projectId: PROJECT, roundId: ROUND, modelCode: code, softwareLabel: null,
+    roundSeq: 1, priority: 1, immediate: false, state: 'queued', createdAt: '2026-12-01T00:00:00Z',
+    attemptCount: 0, maxAttempts: 1, requestedBy: { id: 'admin', displayName: 'Admin' },
+  };
+  const session = testSession(['platform:view', ROUND_MANAGE], { user: { id: 'admin' } });
+  const adapter = testAdapter({ session: () => session, menuQuery: async query => {
+    if (query.endpoint !== 'logLifecycle.requests') return ok(null);
+    return new Promise(resolve => calls.push(resolve));
+  } });
+  const render = () => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><LifecyclePage params={{}} /></PlatformProvider></I18nProvider>);
+
+  act(render);
+  await waitFor(() => expect(calls).toHaveLength(1));
+  await act(async () => calls[0]!(ok({ rows: [request], total: 1 })));
+  await waitFor(() => expect(container.textContent).toContain(code));
+  const filter = button('전체');
+  filter.focus();
+
+  gate.closed = true;
+  await act(async () => { render(); await settleQueries(); });
+  expect(container.textContent).not.toContain(code);
+  expect(container.querySelector(`button[title="${REQUEST}"]`)).toBeNull();
+  expect(document.activeElement).toBe(filter);
+  expect(calls).toHaveLength(1);
+
+  gate.closed = false;
+  await act(async () => { render(); await settleQueries(); });
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(container.textContent).not.toContain(code);
+  await act(async () => calls[1]!(ok({ rows: [request], total: 1 })));
+  await waitFor(() => expect(container.textContent).toContain(code));
+});
+
+it('Requests detail rejects an answered row for a different request', async () => {
+  window.history.replaceState(null, '', `/log/validation-requests?v=1&request=${REQUEST}`);
+  const code = 'B4164M-WRONG-REQUEST';
+  const answer = {
+    id: PROJECT, roundId: ROUND, projectId: PROJECT, modelCode: code, roundSeq: 1, state: 'queued',
+    softwareLabel: null, priority: 1, immediate: false, attempts: [], version: '1',
+  };
+  const session = testSession(['platform:view', ROUND_MANAGE], { user: { id: 'admin' } });
+  const query = vi.fn(async (input: { endpoint: string }) => {
+    if (input.endpoint === 'logLifecycle.requestDetail') return ok(answer);
+    return ok(input.endpoint === 'logLifecycle.requests' ? { rows: [], total: 0 } : null);
+  });
+  const adapter = testAdapter({ session: () => session, menuQuery: query });
+  act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><LifecyclePage params={{}} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+
+  await waitFor(() => expect(query.mock.calls.some(([input]) => input.endpoint === 'logLifecycle.requestDetail')).toBe(true));
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(document.body.textContent).not.toContain(code);
+  expect(query.mock.calls.some(([input]) => input.endpoint === 'logLifecycle.roundDetail')).toBe(false);
+});
+
 it.each([false, true])('protected A entry withholds Models data without read proof (registration: %s)', async registration => {
   window.history.replaceState(null, '', `/logDev/log-models?v=1${registration ? `&register=${PROJECT}` : ''}`);
   const code = 'B4164M-UNPROVEN';

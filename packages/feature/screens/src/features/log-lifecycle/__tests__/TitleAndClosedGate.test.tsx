@@ -1,9 +1,8 @@
+import { ProjectScreen, RoundScreen } from './presentation';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import type { LifecycleApi, Presentation, Project, ReadState, RoundDetail, RoundWorkspace, ScreenProps } from '../contracts';
-import { ProjectScreen } from '../ProjectScreen';
-import { RoundScreen } from '../RoundScreen';
 import { WorkspaceStages } from '../WorkspaceStages';
 import { workspaceStages } from '../workspace-stages';
 

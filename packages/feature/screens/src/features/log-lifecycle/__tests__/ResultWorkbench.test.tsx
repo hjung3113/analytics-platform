@@ -3,8 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Attempt, Project, RequestDetail, RoundDetail, RuleResult, ScreenProps } from '../contracts';
-import { RoundScreen } from '../RoundScreen';
-import { fakeUi } from './presentation';
+import { fakeUi, RoundScreen } from './presentation';
 
 const project = { id: 'project', model: { code: 'SYN-300' }, softwareLabel: '3.2.1' } as Project;
 const attempt: Attempt = { id: 'attempt', attemptNo: 2, outcome: 'succeeded', verdict: 'fail', workerActorId: 'actor', manifestMatches: true, counts: { FAIL: 4, NOT_CHECKED: 5, PASS: 21 }, requiredUnchecked: 5, ruleCount: 30, startedAt: '', endedAt: '', ruleSetRevision: null, inputManifestDigest: '' };

@@ -1,6 +1,6 @@
 import { isUuid } from '@ap/contracts';
 import {
-  evaluateSubject, isClosedProjectStage, proveRead, requireRight, useSubject,
+  evaluateSubject, hasReadAnswer, isClosedProjectStage, proveRead, requireRight, useSubject,
   type Model, type Project, type ProjectRegistrationInput, type ReadState, type RoundDetail, type SubjectHandle, type WriteResult,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useI18n, useMenuAction, usePlatform } from '@ap/kernel';
@@ -73,7 +73,7 @@ function useRegistrationProof(modelId: string, modelRead: ReadState<{ rows: Mode
   const projectRead = protectedLifecycleApi.useRead<Project>('projectDetail', { projectId }, useExactProject, recheckProject ? 'registration-stage-change' : undefined);
   const projectProof = proveRead(projectRead, item =>
     item && item.id === projectId && item.modelId === modelId && typeof item.stage === 'string' ? item : null);
-  const project = matchingProject ?? (projectProof.kind === 'held' ? projectProof.value : null);
+  const project = matchingProject ?? (hasReadAnswer(projectProof) ? projectProof.value : null);
 
   const latest = matchingProject?.latestRound;
   const matchingRound = roundId !== undefined && latest?.id === roundId && typeof latest.status === 'string' ? latest : null;
@@ -81,7 +81,7 @@ function useRegistrationProof(modelId: string, modelRead: ReadState<{ rows: Mode
   const roundRead = protectedLifecycleApi.useRead<RoundDetail>('roundDetail', { roundId }, useExactRound);
   const roundProof = proveRead(roundRead, item =>
     item && item.id === roundId && item.projectId === projectId && typeof item.status === 'string' ? item : null);
-  const round = matchingRound ?? (roundProof.kind === 'held' ? roundProof.value : null);
+  const round = matchingRound ?? (hasReadAnswer(roundProof) ? roundProof.value : null);
 
   const replayCreate = state.status === 'running' ? !!state.submission.retry
     : state.status === 'failed' && state.result.outcome === 'unknown' && !!state.result.retry;

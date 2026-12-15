@@ -166,8 +166,8 @@ type MissingState = { rows: VfRow[]; cursor?: string; status: VfMissingStatus; r
  * answer the confirmation's own revision and decision set; another one makes the whole confirmation stale (review-final
  * F2). It reports its status so the confirmation can submit only once the same projection's full list is shown.
  */
-function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, decisionSetDigest, onStatus, onStale, onWithdraw }: {
-  api: LifecycleApi; target: VfTarget; missingCount: number; verdictRevision: string; decisionSetDigest: string;
+function VfMissingExcludedItems({ api, visible, target, missingCount, verdictRevision, decisionSetDigest, onStatus, onStale, onWithdraw }: {
+  api: LifecycleApi; visible: boolean; target: VfTarget; missingCount: number; verdictRevision: string; decisionSetDigest: string;
   onStatus(status: VfMissingStatus): void; onStale(): void; onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
   const { shortUuidsIn } = useHostIds();
@@ -205,6 +205,7 @@ function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, de
     {state.status === 'loading' && !stale ? <MissingPageRead key={state.step} api={api}
       params={{ ...target, exceptions: ['missing'], limit: MISSING_PAGE_LIMIT, ...(state.cursor ? { cursor: state.cursor } : {}) }}
       onWithdraw={onWithdraw} onPage={onPage} onError={onError} /> : null}
+    {visible ? <>
     {state.rows.map(row => <li key={`missing:${row.itemId}`}><span className="font-mono text-xs" title={row.itemId}>{shortUuidsIn(row.itemId)}</span> · {tx(vfText.kindLabel[row.reviewKind])} · {tx(vfText.filters.missing)}</li>)}
     {remaining > 0 ? <li className="text-text-secondary">{tx(vfText.missingExcludedCount(remaining))}</li> : null}
     {state.status === 'loading' ? <li role="status" className="text-text-secondary">{tx(vfText.missingLoading)}</li> : null}
@@ -212,6 +213,7 @@ function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, de
       {tx(vfText.missingFailed)}
       <Button type="button" size="toolbar" variant="secondary" onClick={retryPage}>{tx(vfText.retry)}</Button>
     </li> : null}
+    </> : null}
   </>;
 }
 
@@ -302,8 +304,9 @@ type CreateConfirm =
   | { kind: 'apply'; verdictRevision: string; decisionSetDigest: string; apply: VfReview['apply'] }
   | { kind: 'remerge'; verdictRevision: string };
 
-export function VfFollowupSection({ api, target, review, roundOpen, writes, resolveVfReport, applyShortcut, onWithdraw }: {
+export function VfFollowupSection({ api, useReading, target, review, roundOpen, writes, resolveVfReport, applyShortcut, onWithdraw }: {
   api: LifecycleApi;
+  useReading(): boolean;
   target: VfTarget;
   review: VfReview;
   roundOpen: boolean;
@@ -314,6 +317,12 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
 }) {
   const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
+  const reading = useReading();
+  const visible = useRef(!reading);
+  useLayoutEffect(() => {
+    visible.current = !reading;
+    return () => { visible.current = false; };
+  }, [reading]);
   const disabledReasonId = useId();
   const cancelReasonId = useId();
   const ime = useImeEnterGuard();
@@ -344,13 +353,13 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
   const opener = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
-    if (applyShortcut?.trigger) opener.current = applyShortcut.trigger;
-  }, [applyShortcut]);
+    if (!reading && applyShortcut?.trigger) opener.current = applyShortcut.trigger;
+  }, [applyShortcut, reading]);
 
   // Open the apply confirmation when invoked from the last-item completion banner in the detail drawer.
   if (applyShortcut && applyShortcut.seq !== seenShortcutSeq) {
     setSeenShortcutSeq(applyShortcut.seq);
-    if (canRequestFollowup && !applyReason && !writes.followupLocked && verdictRevision && decisionSetDigest) {
+    if (!reading && canRequestFollowup && !applyReason && !writes.followupLocked && verdictRevision && decisionSetDigest) {
       setProjectionNotice(null);
       setConfirm({ kind: 'apply', verdictRevision, decisionSetDigest, apply });
     }
@@ -373,7 +382,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
   }
 
   function openCreate(kind: VfFollowup['kind'], event: MouseEvent<HTMLButtonElement>) {
-    if (!verdictRevision || writes.followupLocked) return;
+    if (!visible.current || !canRequestFollowup || !verdictRevision || writes.followupLocked) return;
     if (kind === 'apply') {
       if (applyReason || !decisionSetDigest) return;
       opener.current = event.currentTarget;
@@ -397,7 +406,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
   }, [confirmChanged]);
 
   function handleConfirmCreate() {
-    if (!confirm || writes.followupLocked || missingBlocked) return;
+    if (!visible.current || !canRequestFollowup || !confirm || writes.followupLocked || missingBlocked) return;
     if (confirm.verdictRevision !== verdictRevision || (confirm.kind === 'apply' && confirm.decisionSetDigest !== decisionSetDigest)) {
       setProjectionNotice(confirm.kind);
       setConfirm(null);
@@ -416,7 +425,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
   }
 
   function openCancel(entry: VfFollowup, event: MouseEvent<HTMLButtonElement>) {
-    if (writes.followupLocked) return;
+    if (!visible.current || !canRequestFollowup || writes.followupLocked) return;
     opener.current = event.currentTarget;
     setProjectionNotice(null);
     writes.clearFollowup();
@@ -428,6 +437,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
   const cancelReasonError = vfReasonValidationError(cancelReason, lang, vfText.cancelReasonRequired, 'codePoint');
   function handleConfirmCancel(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!visible.current || !canRequestFollowup) return;
     setCancelChecked(true);
     if (!cancelTarget || cancelReasonError || writes.followupLocked) return;
     writes.cancelFollowup(cancelTarget.followupId, cancelReason);
@@ -447,7 +457,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
       <Button size="toolbar" variant="ghost" type="button" disabled={!!openReason || writes.followupLocked} aria-describedby={openReason ? disabledReasonId : undefined} onClick={event => openCreate('remerge', event)}>{tx(vfText.remerge)}</Button>
       {applyReason ? <span id={disabledReasonId} className="text-xs text-text-secondary">{applyReason}</span> : null}
     </div> : null}
-    <FollowupFeedback write={writes.followup} projectionNotice={projectionNotice ?? writes.followupNotice} canRequestFollowup={canRequestFollowup} pending={writes.followupPending} onRetry={() => { if (canRequestFollowup) writes.retryFollowup(); }} />
+    <FollowupFeedback write={writes.followup} projectionNotice={projectionNotice ?? writes.followupNotice} canRequestFollowup={canRequestFollowup} pending={writes.followupPending} onRetry={() => { if (visible.current && canRequestFollowup) writes.retryFollowup(); }} />
     <FieldList layout="inline">
       <FieldRow label={tx(vfText.history)}>
         {history.length ? <div className="grid gap-1">
@@ -469,36 +479,38 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
     <AlertDialog open={confirm !== null} onOpenChange={nextOpen => { if (!nextOpen) setConfirm(null); }}>
       <AlertDialogContent className="break-keep" onCloseAutoFocus={event => {
         event.preventDefault();
-        opener.current?.focus();
+        if (visible.current) opener.current?.focus();
       }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{confirm?.kind === 'remerge' ? tx(vfText.remerge) : tx(vfText.apply)}</AlertDialogTitle>
           <AlertDialogDescription>{confirm?.kind === 'remerge' ? tx(vfText.remergeWarning) : tx(vfText.applyConfirm)}</AlertDialogDescription>
         </AlertDialogHeader>
-        {confirm?.kind === 'apply' ? <div className="grid max-h-72 gap-3 overflow-y-auto text-sm">
-          <div>
+        {reading ? <div aria-hidden className="h-12 rounded bg-surface-sunken" /> : null}
+        {confirm?.kind === 'apply' ? <div hidden={reading} className={reading ? undefined : "grid max-h-72 gap-3 overflow-y-auto text-sm"}>
+          {!reading ? <div>
             <p className="font-semibold">{tx(vfText.included(confirm.apply.included.length))}</p>
             <ul className="mt-1 grid gap-1 text-xs">
               {confirm.apply.included.map(item => <li key={item.itemId}>
                 <span className="font-mono" title={item.itemId}>{shortUuidsIn(item.itemId)}</span> · {tx(vfText.kindLabel[item.reviewKind])} · {item.decision ? tx(vfText.choice[item.decision.choice]) : tx(vfText.none)}
               </li>)}
             </ul>
-          </div>
+          </div> : null}
           <div>
-            <p className="font-semibold">{tx(vfText.excluded(totalExcluded))}</p>
+            {!reading && <p className="font-semibold">{tx(vfText.excluded(totalExcluded))}</p>}
             {totalExcluded > 0 ? <ul className="mt-1 grid gap-1 text-xs">
-              {confirm.apply.excluded.map(item => <li key={item.itemId}>
+              {!reading && confirm.apply.excluded.map(item => <li key={item.itemId}>
                 <span className="font-mono" title={item.itemId}>{shortUuidsIn(item.itemId)}</span> · {tx(vfText.kindLabel[item.reviewKind])} · {tx(item.reason === 'reason_reentry_required' ? vfText.reasonReentryRequired : vfText.filters[item.reason])}
               </li>)}
-              {confirm.apply.missingCount > 0 ? <VfMissingExcludedItems api={api} target={target} missingCount={confirm.apply.missingCount}
+              {confirm.apply.missingCount > 0 && <VfMissingExcludedItems
+                api={api} visible={!reading} target={target} missingCount={confirm.apply.missingCount}
                 verdictRevision={confirm.verdictRevision} decisionSetDigest={confirm.decisionSetDigest}
-                onStatus={setMissingStatus} onStale={missingStale} onWithdraw={onWithdraw} /> : null}
-            </ul> : <p className="text-xs text-text-secondary">{tx(vfText.none)}</p>}
+                onStatus={setMissingStatus} onStale={missingStale} onWithdraw={onWithdraw} />}
+            </ul> : !reading && <p className="text-xs text-text-secondary">{tx(vfText.none)}</p>}
           </div>
         </div> : null}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={writes.followupPending}>{tx(vfText.dismiss)}</AlertDialogCancel>
-          <Button type="button" variant="primary" disabled={writes.followupLocked || missingBlocked} onClick={handleConfirmCreate}>
+          <Button type="button" variant="primary" disabled={reading || writes.followupLocked || missingBlocked} onClick={handleConfirmCreate}>
             {writes.followupPending ? tx(vfText.submittingRequest) : tx(vfText.submitRequest)}
           </Button>
         </AlertDialogFooter>
@@ -508,13 +520,13 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
     <AlertDialog open={cancelTarget !== null} onOpenChange={nextOpen => { if (!nextOpen && !writes.followupPending) setCancelTarget(null); }}>
       <AlertDialogContent className="break-keep" onCloseAutoFocus={event => {
         event.preventDefault();
-        opener.current?.focus();
+        if (visible.current) opener.current?.focus();
       }}>
         <form noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4" onSubmit={handleConfirmCancel}>
           <AlertDialogHeader>
             <AlertDialogTitle>{tx(vfText.cancelTitle)}</AlertDialogTitle>
             <AlertDialogDescription>
-              {cancelTarget ? tx(vfText.cancelDescription(tx(vfText.requestKind[cancelTarget.kind]), tx(vfText.requestState[cancelTarget.state]))) : ''}
+              {!reading && cancelTarget ? tx(vfText.cancelDescription(tx(vfText.requestKind[cancelTarget.kind]), tx(vfText.requestState[cancelTarget.state]))) : ''}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <DecisionReasonField
@@ -523,12 +535,12 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
             value={cancelReason}
             disabled={writes.followupLocked}
             onChange={setCancelReason}
-            error={cancelChecked || vfReasonTooLong(cancelReason, 'codePoint') ? cancelReasonError : undefined}
+            error={!reading && (cancelChecked || vfReasonTooLong(cancelReason, 'codePoint')) ? cancelReasonError : undefined}
             messages={{ reasonLabel: tx(vfText.cancelReasonOneLine), requiredMark: tx(sharedText.requiredMark) }}
           />
           <AlertDialogFooter>
             <AlertDialogCancel type="button" disabled={writes.followupPending}>{tx(vfText.dismiss)}</AlertDialogCancel>
-            <Button type="submit" variant="primary" disabled={writes.followupLocked}>
+            <Button type="submit" variant="primary" disabled={reading || writes.followupLocked}>
               {writes.followupPending ? tx(vfText.cancellingRequest) : tx(vfText.cancel)}
             </Button>
           </AlertDialogFooter>

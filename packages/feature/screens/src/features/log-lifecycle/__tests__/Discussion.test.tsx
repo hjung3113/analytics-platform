@@ -3,8 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Attempt, CursorPage, DiscussionComment, Project, ReadState, RequestDetail, RoundDetail, RuleResult, ScreenProps, Presentation, ValidationIssueRow, WriteResult } from '../contracts';
-import { RoundScreen } from '../RoundScreen';
-import { fakeUi } from './presentation';
+import { fakeUi, RoundScreen } from './presentation';
 
 const ROUND = '00000000-0000-4000-8000-000000000003';
 const ISSUE = '00000000-0000-4000-8000-000000000501';

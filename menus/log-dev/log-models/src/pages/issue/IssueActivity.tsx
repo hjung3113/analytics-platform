@@ -45,7 +45,7 @@ function ActivityContent({ entry, roundLabels, onPreview }: {
 }
 
 export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter, setFilter, preview }: {
-  preview?: ReturnType<typeof useFileAttachments>;
+  preview?: Pick<ReturnType<typeof useFileAttachments>, 'openFile' | 'readChip'>;
   api: IssueApi; issue: ValidationIssueDetail; roundLabels: ReadonlyMap<string, string>;
   epoch: number; composer: ReactNode; filter: IssueFilter; setFilter(filter: IssueFilter): void;
 }) {

@@ -1,11 +1,12 @@
 import type { ReactNode, RefObject } from 'react';
 import type { Presentation } from './contracts';
+import type { SubjectHandle } from './readAdmission';
 
-export function EvidenceExcerptDrawer({ ui, title, subtitle, returnFocusRef, onClose, children }: {
-  ui: Presentation; title: ReactNode; subtitle?: ReactNode; returnFocusRef?: RefObject<HTMLElement | null>;
+export function EvidenceExcerptDrawer({ ui, subject, title, subtitle, returnFocusRef, onClose, children }: {
+  ui: Presentation; subject: SubjectHandle<unknown>; title: ReactNode; subtitle?: ReactNode; returnFocusRef?: RefObject<HTMLElement | null>;
   onClose(): void; children: ReactNode;
 }) {
-  return ui.drawer({ title, subtitle, ...(returnFocusRef ? { returnFocusRef } : {}), requestClose: onClose, body: children });
+  return ui.drawer({ subject, fallbackTitle: title, title, subtitle, ...(returnFocusRef ? { returnFocusRef } : {}), requestClose: onClose, body: children });
 }
 
 export function EvidenceExcerptText({ children }: { children: ReactNode }) {

@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LifecycleApi, Presentation, Project, ReadState, ScreenProps } from '../contracts';
-import { ProjectScreen } from '../ProjectScreen';
 import { ModelsScreen } from '../ModelsScreen';
 import { RequestsScreen, QueueWindow } from '../RequestsScreen';
+import { protectedFixtures, ProjectScreen } from './presentation';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 
 const project: Project = { id: 'project', modelId: 'model', model: { code: 'SYNTHETIC', name: 'Fixture', vendorName: 'Fixture' }, softwareId: null, stage: 'alpha', kind: 'new', owner: { id: 'actor', displayName: 'Fixture' }, targetDate: null, nextStages: ['beta', 'cancelled'], reopenTo: null, openRound: null, gateTarget: 'beta', gate: { latest: null }, version: '1' };
@@ -70,7 +70,7 @@ describe('lifecycle page head', () => {
     expect(screen.getByRole('button', { name: '개발 건 재개' })).toBeVisible();
   });
   it.each([ModelsScreen, RequestsScreen])('declares exactly one page for a list', Component => {
-    render(<MenuQueryHost navigate={vi.fn()}><Component {...props()} /></MenuQueryHost>);
+    render(<MenuQueryHost navigate={vi.fn()}><Component {...protectedFixtures(props())} /></MenuQueryHost>);
     expect(screen.getAllByTestId('page')).toHaveLength(1);
   });
   it('keeps the outside-window warning visible in compact mode', () => {

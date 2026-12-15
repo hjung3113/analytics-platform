@@ -4,15 +4,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GateDecision, LifecycleApi, Model, RequestDetail, RuleResult, Presentation, Project, ReadState, RoundDetail, ScreenProps, WriteResult } from '../contracts';
 import { StageBadge, StageStepper } from '../presentation';
 import { ModelsScreen } from '../ModelsScreen';
-import { ProjectScreen } from '../ProjectScreen';
-import { RoundScreen } from '../RoundScreen';
-import { Attempts, RequestsScreen } from '../RequestsScreen';
+import { Attempts, RequestRegister, RequestsScreen } from '../RequestsScreen';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import type { ReactNode } from 'react';
 import { LifecycleForm } from '../forms';
 import { GatePanel } from '../GatePanel';
 import { ActorName } from '../Discussion';
-import { fakeUi } from './presentation';
+import { fakeUi, protectedFixtures, ProjectScreen, RoundScreen } from './presentation';
+import { evaluateSubject, proveRead } from '../readAdmission';
+import { useSubject } from '../protectedSubject';
 
 const render = (node: ReactNode) => renderBase(<MenuQueryHost navigate={vi.fn()}>{node}</MenuQueryHost>);
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -24,6 +24,15 @@ function props(data: Record<string, unknown> = {}, state: Partial<ReadState<unkn
 }
 const project = { id: ID, modelId: ID, model: { code: 'ETCH-300', name: '식각', vendorName: '설비사' }, stage: 'alpha', softwareId: null, owner: { id: ID, displayName: '김개발' }, targetDate: null, nextStages: ['beta', 'cancelled'], reopenTo: null, openRound: null, version: '7', gateTarget: 'beta', gate: { latest: null } } as Project;
 const gate = (reasons: string[] = []): RoundDetail => ({ id: ID, projectId: ID, seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: '', specPin: null, sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'team', files: [] }, gateDecisions: [], gateAvailability: { targetStage: 'beta', projectVersion: '7', reasons: [], decisions: { approved: { allowed: reasons.length === 0, reasons }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: {} } });
+function FixedRequestFixture() {
+  const round = gate();
+  const screen = protectedFixtures(props({ roundDetail: round }));
+  const proof = screen.api.useRead<RoundDetail>('roundDetail', { roundId: round.id });
+  const roundOwner = useSubject(evaluateSubject(round.id, proveRead(proof, value =>
+    value?.id === round.id && value.projectId === round.projectId ? value : null)));
+  return <RequestRegister {...screen} protectedApi={screen.api} fixedRound={round} fixedRoundOwner={roundOwner} onClose={vi.fn()} />;
+}
+
 const gateDecision = (entry: Pick<GateDecision, 'id' | 'decision' | 'reason' | 'selfApproved' | 'at'>): GateDecision => ({ ...entry, targetStage: 'beta', decidedBy: { id: ID, displayName: '김개발' }, exception: null, basis: {}, basisSummary: { attemptCount: 0, decisiveVerdict: null, evidenceLinkCount: 0 } });
 const sampleGateBasis = {
   version: 1,
@@ -64,7 +73,7 @@ describe('log lifecycle screens', () => {
     expect(screen.getAllByText(stage === 'cancelled' ? '취소' : { registered: '등록', kickoff: '착수', alpha: '알파', beta: '베타', completed: '완료' }[stage] as string).length).toBeGreaterThan(0);
   });
   it.each([['models', ModelsScreen], ['requests', RequestsScreen]] as const)('%s explains its empty state', (name, Component) => {
-    render(<Component {...props({ [name]: { rows: [], total: 0 } })} />);
+    render(<Component {...protectedFixtures(props({ [name]: { rows: [], total: 0 } }))} />);
     expect(screen.getByText(name === 'models' ? '등록된 모델이 없습니다.' : '검증 실행 요청이 없습니다. 차수를 열고 요청을 등록해 주세요.')).toBeVisible();
   });
   it('shows the same short request label when the current page changes', async () => {
@@ -74,7 +83,7 @@ describe('log lifecycle screens', () => {
     const unique = 'bbbbbbbb-b000-4000-8000-000000000004';
     const rows = [first, second, third, unique].map(id => ({ ...gateRequestDetail, id }));
     const p = props({ requests: { rows, total: 26 } });
-    const view = render(<RequestsScreen {...p} />);
+    const view = render(<RequestsScreen {...protectedFixtures(p)} />);
     const table = within(screen.getByRole('table', { name: '검증 실행 요청' }));
     expect(table.getAllByRole('button').map(button => button.textContent)).toEqual([
       'aaaaaaaa…', 'aaaaaaaa…', 'aaaaaaaa…', 'bbbbbbbb…',
@@ -83,13 +92,13 @@ describe('log lifecycle screens', () => {
     expect(p.setSelection).toHaveBeenCalledWith(second);
 
     const remaining = props({ requests: { rows: [{ ...gateRequestDetail, id: second }], total: 26 } });
-    view.rerender(<MenuQueryHost navigate={vi.fn()}><RequestsScreen {...remaining} /></MenuQueryHost>);
+    view.rerender(<MenuQueryHost navigate={vi.fn()}><RequestsScreen {...protectedFixtures(remaining)} /></MenuQueryHost>);
     expect(within(screen.getByRole('table', { name: '검증 실행 요청' })).getByTitle(second)).toHaveTextContent(/^aaaaaaaa…$/u);
   });
   it('keeps the full request ID in the title when UUIDs differ only in the last character', () => {
     const otherId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab';
     const rows = [ID, otherId].map(id => ({ ...gateRequestDetail, id }));
-    const { container } = render(<RequestsScreen {...props({ requests: { rows, total: 2 } })} />);
+    const { container } = render(<RequestsScreen {...protectedFixtures(props({ requests: { rows, total: 2 } }))} />);
     expect(container).not.toHaveTextContent(ID);
     expect(container).not.toHaveTextContent(otherId);
     const table = within(screen.getByRole('table'));
@@ -98,7 +107,7 @@ describe('log lifecycle screens', () => {
   });
   it('keeps the full worker ID in the request drawer attempt history title', () => {
     const p = props({ requestDetail: gateRequestDetail });
-    render(<RequestsScreen {...p} selection={gateRequestDetail.id} />);
+    render(<RequestsScreen {...protectedFixtures(p)} selection={gateRequestDetail.id} />);
     const drawer = within(screen.getByRole('dialog'));
     expect(drawer.getByText('aaaaaaaa…')).toHaveAttribute('title', ID);
   });
@@ -126,7 +135,7 @@ describe('log lifecycle screens', () => {
   });
   it.each([ModelsScreen, RequestsScreen, ProjectScreen])('shows read errors and permission denials', Component => {
     const p = props({}, { status: 'error', denied: true });
-    render(<Component {...p} projectId={ID} />);
+    render(<Component {...protectedFixtures(p)} projectId={ID} />);
     expect(screen.getAllByText(/읽기 권한이 없습니다/).at(-1)).toBeVisible();
   });
   it('only offers project creation when permitted', () => {
@@ -486,7 +495,7 @@ describe('log lifecycle screens', () => {
     expect(within(screen.getByRole('alertdialog')).getByText(new RegExp(`위험 수용자 ${name ?? '이름 확인 불가'}`))).toHaveAttribute('title', ID);
   });
   it('fixes the Round when request registration starts there', async () => {
-    render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} fixedRound={{ id: ID, seq: 3 }} register />);
+    render(<FixedRequestFixture />);
     const fixed = within(screen.getByRole('dialog')).getByRole('textbox', { name: '차수' });
     expect(fixed).toHaveValue('3차');
     expect(fixed).toHaveAttribute('title', ID);
@@ -507,7 +516,7 @@ describe('model ID filter and IME Enter', () => {
   ];
   it.each(composingEnters)('a composition Enter does not apply the model ID (%s)', (_label, composingEnter) => {
     const setState = vi.fn();
-    render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} state={{}} setState={setState} />);
+    render(<RequestsScreen {...protectedFixtures(props({ requests: { rows: [], total: 0 } }))} state={{}} setState={setState} />);
     fireEvent.click(screen.getByText('추가 필터 (0)'));
     const field = screen.getByLabelText('모델 ID');
     // Synthetic UUID: the field only applies a well-formed model ID (#2077 MEN).
@@ -534,7 +543,7 @@ describe('Round and request states', () => {
   });
   it('requires a reason before cancelling and sends the request version', async () => {
     const user = userEvent.setup();
-    render(<RequestsScreen {...props({ requests: { rows: [request], total: 1 }, requestDetail: request })} selection={ID} />);
+    render(<RequestsScreen {...protectedFixtures(props({ requests: { rows: [request], total: 1 }, requestDetail: request }))} selection={ID} />);
     await user.click(screen.getByRole('button', { name: '요청 취소' }));
     expect(run).not.toHaveBeenCalled();
     await user.type(screen.getByRole('textbox', { name: '사유' }), '입력 샘플 재확인');
@@ -594,12 +603,12 @@ describe('Round and request states', () => {
 
 describe('mutation and recovery boundaries', () => {
   it.each([ModelsScreen, RequestsScreen, ProjectScreen])('shows a retryable read error', Component => {
-    render(<Component {...props({}, { status: 'error', denied: false })} projectId={ID} />);
+    render(<Component {...protectedFixtures(props({}, { status: 'error', denied: false }))} projectId={ID} />);
     expect(screen.getAllByText('데이터를 불러오지 못했습니다.').at(-1)).toBeVisible();
     expect(screen.getAllByRole('button', { name: '다시 시도' }).length).toBeGreaterThan(0);
   });
   it('keeps the request filter controls through a failed read', () => {
-    render(<RequestsScreen {...props({}, { status: 'error', denied: false })} />);
+    render(<RequestsScreen {...protectedFixtures(props({}, { status: 'error', denied: false }))} />);
     expect(screen.getByRole('button', { name: /추가 필터/ })).toBeVisible();
     expect(screen.getAllByText('데이터를 불러오지 못했습니다.').length).toBeGreaterThan(0);
   });
@@ -619,13 +628,13 @@ describe('mutation and recovery boundaries', () => {
     expect(screen.queryByRole('list', { name: '개발 단계' })).toBeNull();
   });
   it('does not offer request registration without the round-manage right', () => {
-    render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} canRound={false} register />);
+    render(<RequestsScreen {...protectedFixtures(props({ requests: { rows: [], total: 0 } }))} canRound={false} register />);
     expect(screen.queryByRole('button', { name: '요청 등록' })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('registers an immediate request using only the fixed Round and selected queue properties', async () => {
     const user = userEvent.setup();
-    render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} fixedRound={{ id: ID, seq: 3 }} register />);
+    render(<FixedRequestFixture />);
     const form = within(screen.getByRole('dialog'));
     expect(form.getByRole('textbox', { name: '차수' })).toHaveValue('3차');
     await user.click(form.getByRole('checkbox', { name: '즉시 실행' }));

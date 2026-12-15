@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { RoundWorkspace } from '@ap/contracts';
-import type { Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import type { RoundLogEntryPreview, RoundWorkspace } from '@ap/contracts';
+import type { Presentation, ReadState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { I18nProvider } from '@ap/kernel';
 import { WorkspaceLogTable } from '../WorkspaceLogs';
 
-const { read } = vi.hoisted(() => ({ read: vi.fn(() => ({ status: 'loading', data: null })) }));
-vi.mock('../lifecycleApi', () => ({ lifecycleApi: { useRead: read } }));
+const { read } = vi.hoisted(() => ({ read: vi.fn<() => ReadState<RoundLogEntryPreview>>() }));
+vi.mock('../lifecycleApi', () => ({ protectedLifecycleApi: { useRead: read } }));
 
 type Round = RoundWorkspace['rounds'][number];
 const id = '14470000-0000-4000-8000-000000393313';
@@ -28,10 +28,20 @@ const ui = {
   drawer: ({ body }) => <section>{body}</section>,
 } satisfies Partial<Presentation>;
 
-function show(target: Round = round) {
-  render(<I18nProvider><WorkspaceLogTable ui={ui as Presentation} round={target} /></I18nProvider>);
+function table(target: Round) {
+  return <I18nProvider><WorkspaceLogTable ui={ui as Presentation} round={target} /></I18nProvider>;
 }
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+function show(target: Round = round) {
+  return render(table(target));
+}
+
+function pending(): ReadState<RoundLogEntryPreview> {
+  return { status: 'loading', data: null, retry: vi.fn() };
+}
+
+read.mockImplementation(pending);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); read.mockReset().mockImplementation(pending); });
 
 it('renders each file result and locale-formatted line count', () => {
   show();
@@ -94,4 +104,36 @@ it('opens an excerpt at the failing file and line', () => {
   show();
   fireEvent.click(screen.getByRole('button', { name }));
   expect(read).toHaveBeenCalledWith('roundLogEntryPreview', { roundId: id, fileRef, line: 2, limit: 5 });
+});
+
+it('reveals archive rows only for the selected file and digest', () => {
+  const { rerender } = show();
+  const answer: ReadState<RoundLogEntryPreview> = {
+    status: 'done',
+    data: {
+      fileRef: `${id}#other.gz`, sha256: hash, lineCount: 1000, nextFrom: null,
+      rows: [{ row: 2, cells: ['synthetic archive data'] }],
+      truncated: { cells: false, columns: false }, encodingReplaced: false,
+    },
+    protection: { key: 'archive-read', gateClosed: false, refreshEpoch: 0, outcome: 'answered' },
+    retry: vi.fn(),
+  };
+  read.mockReturnValue(answer);
+  fireEvent.click(screen.getByRole('button', { name }));
+  expect(screen.queryByText(/synthetic archive data/)).toBeNull();
+
+  read.mockReturnValue({ ...answer, data: { ...answer.data!, fileRef, sha256: 'c0'.repeat(32) } });
+  rerender(table(round));
+  expect(screen.queryByText(/synthetic archive data/)).toBeNull();
+
+  read.mockReturnValue({ ...answer, data: { ...answer.data!, fileRef } });
+  rerender(table(round));
+  expect(screen.getByText(/synthetic archive data/)).toBeTruthy();
+
+  const replaced = { ...round, roundLogFiles: { ...round.roundLogFiles,
+    rows: round.roundLogFiles.rows.map(row => row.fileRef === fileRef ? { ...row, contentSha256: 'c0'.repeat(32) } : row),
+  } };
+  rerender(table(replaced));
+  expect(screen.queryByText(/synthetic archive data/)).toBeNull();
+  expect(screen.getByRole('button', { name })).toBeTruthy();
 });

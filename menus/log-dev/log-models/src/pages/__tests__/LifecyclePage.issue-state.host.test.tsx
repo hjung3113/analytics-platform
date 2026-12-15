@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { within } from '@testing-library/react';
@@ -65,7 +66,7 @@ type Options = {
   /** What the server sends as `allowedTransitions`; defaults to the fixture of the current state. */
   moves?: ValidationIssueDetail['allowedTransitions'];
   /** Answers the next change instead of the fake server's own judgement. */
-  respond?: (request: MenuAction) => ActionResponse<unknown> | undefined;
+  respond?: (request: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>> | undefined;
   rows?: () => unknown[];
   readAnswer?: (query: MenuQuery) => ApiResponse<never> | undefined;
   nextOccurrenceCursor?: string;
@@ -483,6 +484,66 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     }
   });
 
+  it.each(['visible', 'held'] as const)('focuses a late Issue status validation error after %s delivery', async mode => {
+    let releaseStatus!: (result: ActionResponse<unknown>) => void;
+    const statusAnswer = new Promise<ActionResponse<unknown>>(resolve => { releaseStatus = resolve; });
+    const server = mount({ respond: () => statusAnswer });
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    if (mode === 'held') {
+      await waitFor(() => expect(find('[role="textbox"][aria-label="댓글 작성"]')).toBeTruthy());
+      pasteComment('Synthetic parallel re-read');
+    }
+    const trigger = button('상태 변경', properties());
+    click(trigger);
+    choose(radio('기각', properties()));
+    const reason = field('결정 사유');
+    const drawer = reason.closest('[role="dialog"]');
+    const draft = 'Synthetic draft for late validation';
+    type(reason, draft);
+    const submit = stateChangeSubmit('기각');
+    act(() => submit.focus());
+    const fixup = focusFixup();
+    let reveal!: () => void;
+    const hold = new Promise<void>(resolve => { reveal = resolve; });
+    try {
+      click(submit);
+      await waitFor(() => expect(server.actions.map(action => action.action)).toEqual(['logLifecycle.validationIssueChangeState']));
+      if (mode === 'held') {
+        server.detailGate = hold;
+        click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+        await waitFor(() => {
+          expect(properties().closest('[hidden]')).toHaveAttribute('inert');
+          expect(document.activeElement).toBe(drawer);
+        });
+      }
+      await act(async () => releaseStatus(answer('invalid', { fieldErrors: [{ path: ['reason'], code: 'secret_detected' }] })));
+      await waitFor(() => expect(reason.getAttribute('aria-invalid')).toBe('true'));
+      if (mode === 'held') {
+        expect(properties().closest('[hidden]')).not.toBeNull();
+        expect(document.activeElement).toBe(drawer);
+        expect(reason.value).toBe(draft);
+        server.detailGate = null;
+        await act(async () => reveal());
+        await waitFor(() => expect(properties().closest('[hidden]')).toBeNull());
+      }
+      expect(field('결정 사유')).toBe(reason);
+      expect(reason).toHaveValue(draft);
+      expect(reason).toHaveAttribute('aria-invalid', 'true');
+      expect(reason).toHaveAccessibleDescription('사유에서 비밀 정보로 보이는 내용을 지워 주세요.');
+      expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      expect(radio('기각', properties())).toHaveAttribute('aria-checked', 'true');
+      expect(stateChangeSubmit('기각')).toBe(submit);
+      expect(submit).toBeEnabled();
+      expect(reason).toHaveFocus();
+      expect(server.actions.map(action => action.action)).toEqual(mode === 'held'
+        ? ['logLifecycle.validationIssueChangeState', 'logLifecycle.validationIssueComment']
+        : ['logLifecycle.validationIssueChangeState']);
+    } finally {
+      reveal();
+      fixup.disconnect();
+    }
+  });
+
   it('gives the comment editor focus back once the activity shows again after the re-read its send causes', async () => {
     const server = mount({ permissions: [ISSUE_CONTRIBUTE] });
     const editor = () => find('[role="textbox"][aria-label="댓글 작성"]');
@@ -546,7 +607,12 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     const offsets = new Map<Element, number>();
     const mainScroll = () => find('[data-detail-main-scroll]');
     let server!: ReturnType<typeof mount>;
-    const roomOf = (element: Element) => (element.hasAttribute('data-detail-main-scroll') && visibleText(element).includes('합성 설명') ? (server.roundsGate || server.roundDetailGate ? 300 : 900) : 0);
+    let showedStandIn = false;
+    const roomOf = (element: Element) => {
+      if (!element.hasAttribute('data-detail-main-scroll')) return 0;
+      if (!visibleText(element).includes('합성 설명')) { showedStandIn = true; return 0; }
+      return showedStandIn && (server.roundsGate || server.roundDetailGate) ? 300 : 900;
+    };
     const read = (element: Element) => { const top = Math.min(offsets.get(element) ?? 0, roomOf(element)); offsets.set(element, top); return top; };
     Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true,
       get(this: HTMLElement) { return read(this); },
@@ -556,6 +622,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       await waitFor(() => expect(find('[role="textbox"][aria-label="댓글 작성"]')).toBeTruthy());
       await waitFor(() => expect(roomOf(mainScroll())).toBe(900));
       act(() => { mainScroll().scrollTop = 600; mainScroll().dispatchEvent(new Event('scroll')); });
+      showedStandIn = false;
       let releaseDetail!: () => void;
       let releaseRounds!: () => void;
       let releaseRoundDetail!: () => void;

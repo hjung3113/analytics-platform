@@ -3,9 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Project, ReadState, RoundDetail, ScreenProps, WriteResult } from '../contracts';
-import { RoundFrame } from '../RoundScreen';
 import type { VfChoice, VfFollowup, VfReference, VfReview, VfRow } from '../VfReview.types';
-import { fakeUi } from './presentation';
+import { fakeUi, RoundFrame } from './presentation';
 
 const project = { id: 'project', model: { code: 'SYN-300' } } as Project;
 const openRound = (status: 'open' | 'closed' = 'open') => ({

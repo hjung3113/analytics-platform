@@ -7,11 +7,10 @@ import type { GateDecision, LifecycleApi, Opinion, Project, ReadState, RequestRo
 import { ActorName } from '../Discussion';
 import { GatePanel } from '../GatePanel';
 import { OpinionHistory } from '../Opinions';
-import { ProjectScreen } from '../ProjectScreen';
 import { RequestsScreen } from '../RequestsScreen';
 import { VfReviewPanel } from '../VfReviewPanel';
 import type { VfReview, VfRow } from '../VfReview.types';
-import { fakeUi } from './presentation';
+import { fakeUi, protectedFixtures, ProjectScreen } from './presentation';
 
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
@@ -240,7 +239,7 @@ describe('log-lifecycle people labels (#4085 rows 27 & 28)', () => {
         version: '1',
       };
       const { container } = renderHost(
-        <RequestsScreen {...makeProps({ requests: { rows: [row], total: 1 } })} />,
+        <RequestsScreen {...protectedFixtures(makeProps({ requests: { rows: [row], total: 1 } }))} />,
       );
       expect(screen.getByText('이름 확인 불가')).toBeInTheDocument();
       expect(container.textContent).not.toContain(ACTOR_ID);
@@ -265,10 +264,9 @@ describe('log-lifecycle people labels (#4085 rows 27 & 28)', () => {
       };
       const { container } = renderHost(
         <OpinionHistory
-          {...makeProps({ opinions: { rows: [opinion], total: 1 } })}
+          {...protectedFixtures(makeProps({ opinions: { rows: [opinion], total: 1 } }))}
           itemKey="SYN-01"
           attemptId="att-1"
-          onEvidence={vi.fn()}
           onClose={vi.fn()}
         />,
       );
@@ -364,6 +362,7 @@ describe('log-lifecycle people labels (#4085 rows 27 & 28)', () => {
           api={makeProps({ vfReviewItems: list }).api}
           ui={ui}
           writes={writes}
+          projectId={ID}
           target={{ roundId: ID, requestId: ID, attemptId: ID }}
           itemId=""
           roundSeq={1}

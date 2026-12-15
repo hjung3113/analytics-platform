@@ -1,11 +1,11 @@
 import { useActionOutcome, type FileAttachBatchDecision, type FileAttachBatchReceipt } from '@ap/components';
 import { compareNaturalText, formatNumber, isUuid, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace, type Text } from '@ap/contracts';
-import { EvidenceExcerptDrawer, EvidenceExcerptText, isClosedProjectStage, ReadView, STATE_TEXT, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { EvidenceExcerptDrawer, EvidenceExcerptText, evaluateSubject, proveRead, isClosedProjectStage, ReadView, STATE_TEXT, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, ShortHash, StatusBadge } from '@ap/ui';
 import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { actionNamed, roundLogInspectEndpoint, ROUND_MANAGE } from '../endpoints';
-import { lifecycleApi } from './lifecycleApi';
+import { protectedLifecycleApi } from './lifecycleApi';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { inspectRoundUploads, roundLogRefusals } from './round-log-handoff';
 import { workspaceFilesText as text } from './workspace-files.messages';
@@ -18,14 +18,23 @@ const fileTone = { pending: 'neutral', pass: 'success', fail: 'danger', unconfir
 
 export function WorkspaceLogTable({ ui, round, suspended = false }: { ui: Presentation; round: Round; suspended?: boolean }) {
   const { lang, tx } = useI18n();
-  const [reference, setReference] = useState<string | null>(null);
-  const referenceRef = useRef<string | null>(null);
+  const [reference, setReference] = useState<{ fileRef: string; digest: string; line: number } | null>(null);
+  const referenceRef = useRef(reference);
   const opener = useRef<HTMLElement>(null);
-  useLayoutEffect(() => { referenceRef.current = reference; }, [reference]);
-  const openRow = useCallback((fileRef: string, button: HTMLElement) => {
+  const committed = useRef<Round | null>(null);
+  useLayoutEffect(() => {
+    referenceRef.current = reference;
+    committed.current = suspended ? null : round;
+    return () => { committed.current = null; };
+  }, [reference, round, suspended]);
+  const openRow = useCallback((file: FileRow, line: number, button: HTMLElement) => {
+    const visible = committed.current?.roundLogFiles.rows.some(row => !row.deleted && row.fileRef === file.fileRef
+      && row.contentSha256 === file.contentSha256 && row.firstFailure?.line === line);
+    if (!visible) return;
     opener.current = button;
-    referenceRef.current = fileRef;
-    setReference(fileRef);
+    const target = { fileRef: file.fileRef, digest: file.contentSha256, line };
+    referenceRef.current = target;
+    setReference(target);
   }, []);
   // Keep column cell identity stable across drawer open/close so PlatformDataTable does not detach the opener button.
   const columns = useMemo(() => [
@@ -33,8 +42,8 @@ export function WorkspaceLogTable({ ui, round, suspended = false }: { ui: Presen
       const line = row.firstFailure?.line;
       return line && validRoundLogPreviewParams({ roundId: round.id, fileRef: row.fileRef, line, limit: EVIDENCE_LINES })
         ? <Button variant="link" size="toolbar" className="h-auto whitespace-normal text-left"
-            ref={node => { if (node && referenceRef.current === row.fileRef) opener.current = node; }}
-            onClick={event => openRow(row.fileRef, event.currentTarget)}>{row.entryName}</Button>
+            ref={node => { if (node && referenceRef.current?.fileRef === row.fileRef) opener.current = node; }}
+            onClick={event => openRow(row, line, event.currentTarget)}>{row.entryName}</Button>
         : row.entryName;
     } },
     { id: 'hash', header: text.hash[lang], sortable: false as const, cell: (row: FileRow & { id: string }) => <ShortHash value={row.contentSha256} lang={lang} /> },
@@ -45,7 +54,8 @@ export function WorkspaceLogTable({ ui, round, suspended = false }: { ui: Presen
   const rows = round.roundLogFiles.rows.filter(row => !row.deleted)
     .sort((left, right) => compareNaturalText(left.entryName, right.entryName))
     .map(row => ({ ...row, id: row.fileRef }));
-  const selected = rows.find(row => row.fileRef === reference);
+  const selected = reference && rows.find(row => row.fileRef === reference.fileRef
+    && row.contentSha256 === reference.digest && row.firstFailure?.line === reference.line);
   if (reference && !selected?.firstFailure) setReference(null);
   return <>
     {ui.table({
@@ -71,9 +81,11 @@ function EntryExcerpt({ ui, roundId, file, line, opener, onClose }: {
   ui: Presentation; roundId: string; file: FileRow; line: number; opener: RefObject<HTMLElement | null>; onClose(): void;
 }) {
   const { lang, tx } = useI18n();
-  const query = lifecycleApi.useRead<RoundLogEntryPreview>('roundLogEntryPreview', { roundId, fileRef: file.fileRef, line, limit: EVIDENCE_LINES });
-  return <EvidenceExcerptDrawer ui={ui} title={tx(text.evidence)} subtitle={`${file.entryName} · ${tx(text.line(formatNumber(line, lang)))}`} returnFocusRef={opener} onClose={onClose}>
-    <ReadView query={query}>{data => <>
+  const query = protectedLifecycleApi.useRead<RoundLogEntryPreview>('roundLogEntryPreview', { roundId, fileRef: file.fileRef, line, limit: EVIDENCE_LINES });
+  const subject = evaluateSubject(JSON.stringify([roundId, file.fileRef, file.contentSha256, line]), proveRead(query,
+    data => data?.fileRef === file.fileRef && data.sha256 === file.contentSha256 ? data : null));
+  return <EvidenceExcerptDrawer ui={ui} subject={subject} title={tx(text.evidence)} subtitle={`${file.entryName} · ${tx(text.line(formatNumber(line, lang)))}`} returnFocusRef={opener} onClose={onClose}>
+    <ReadView query={{ ...query, data: subject.value }}>{data => <>
       <EvidenceExcerptText>{data.rows.map((row, index) => {
         const content = `${row.row}\t${row.cells.join('\t')}`;
         return <Fragment key={row.row}>{index > 0 && '\n'}{row.row === line

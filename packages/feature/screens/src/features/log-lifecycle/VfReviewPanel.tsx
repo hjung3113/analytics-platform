@@ -21,6 +21,7 @@ const VF_REVIEW_COL_SIZE = {
 /** The server's answer to a cursor of another snapshot revision or filter (API doc §Screen queries); the only code that restarts at page one. */
 const CURSOR_INVALID = 'cursor_invalid';
 const filters = ['all', 'pending'] as const;
+const useVisibleReading = () => false;
 
 
 /** The item's current (or kept previous) decision and its waiting state, shared by the table and the item detail. */
@@ -112,15 +113,22 @@ export function restartBrowse(old: Browse, generation: number): Browse {
  * The VF tab panel owns its list read: it mounts with the tab, so every entry reads afresh. Each browse step (filter, chip,
  * page) is a new read instance, so returning to an earlier page never replays its cached answer, also offline.
  */
-export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attemptNo, roundOpen, ruleLabels, issueLabels, drawerAvailable, resolveVfReport, onItem, onOpenRule, onOpenIssue, onIssueChanged, onAnswer, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
+export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roundSeq, attemptNo, roundOpen, ruleLabels, issueLabels, drawerAvailable, resolveVfReport, onItem, onOpenRule, onOpenIssue, onIssueChanged, onAnswer, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
   /** The Round-owned draft and write owner of this target's generation: drafts, writes and retries outlive this panel. */
   writes: VfWriteController;
-  target: VfTarget; itemId: string; roundSeq: number; attemptNo?: number | undefined; roundOpen: boolean;
+  projectId: string; target: VfTarget; itemId: string; roundSeq: number; attemptNo?: number | undefined; roundOpen: boolean;
   ruleLabels: Record<string, string>; issueLabels: Record<string, string>; drawerAvailable: boolean;
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
   onItem(id: string): void; onOpenRule(id: string): void; onOpenIssue(issueId: string): void; onIssueChanged(): void;
   onAnswer(overview: VfOverview | null): void; onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
+  const useReading = ui.useReading ?? useVisibleReading;
+  const reading = useReading();
+  const visible = useRef(!reading);
+  useLayoutEffect(() => {
+    visible.current = !reading;
+    return () => { visible.current = false; };
+  }, [reading]);
   const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const [browse, setBrowse] = useState<Browse>(() => ({ itemId, filter: itemId ? 'pending' : 'all', exceptions: [], cursors: [], read: 0 }));
@@ -142,6 +150,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
     if (overview) observeRead(overview.counts.pending, true);
   }, [onAnswer, observeRead]);
   const requestApplyFromDrawer = useCallback((trigger: HTMLElement) => {
+    if (!visible.current) return;
     // Like the section's own apply button, a fresh confirmation drops the earlier answered notice (recheck R5). The
     // write owner is cleared here, in the click, never while the section renders.
     clearFollowup();
@@ -163,6 +172,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
     closeItem();
   }, [onWithdraw, closeItem]);
   const openItem = (id: string, trigger: HTMLElement) => {
+    if (!visible.current) return;
     opener.current = trigger;
     setItemMissing(false);
     writes.dismiss(id);
@@ -198,7 +208,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
       fromItemId={scanning.fromItemId}
       onFound={nextId => {
         writes.scanFound(scanning.scanId, nextId);
-        if (nextId !== itemId) onItem(nextId);
+        if (visible.current && nextId !== itemId) onItem(nextId);
       }}
       onEmpty={pendingCount => writes.scanEmpty(scanning.scanId, pendingCount)}
       onError={() => writes.scanFailed(scanning.scanId)}
@@ -232,16 +242,16 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
           </div>,
           preferenceKey: 'log-lifecycle-vf-review', fill: true, filterKey: JSON.stringify([filter, exceptions, cursor]),
         })}
-        <VfFollowupSection api={api} target={target} review={data} roundOpen={roundOpen} writes={writes}
+        <VfFollowupSection useReading={useReading} api={api} target={target} review={data} roundOpen={roundOpen} writes={writes}
           resolveVfReport={resolveVfReport} applyShortcut={applyShortcut} onWithdraw={onWithdraw} />
       </>;
     }}</VfListRead>
     {!linked && itemMissing ? <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p> : null}
     {/* The menu draws the item and owns its protected detail read; the Round lends its write owner and after-save receipt. */}
     {linked ? ui.vfItemDetail?.({
-      target, itemId, roundSeq, attemptNo, writes, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged,
+      projectId, target, itemId, roundSeq, attemptNo, writes, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged,
       onWithdraw: withdrawItem, onMissing: closeMissingItem, returnFocusRef: opener, onClose: closeItem,
-      postSave: detail => <VfPostSaveBanner postSave={writes.postSave} itemId={itemId} listPending={listPending}
+      postSave: detail => <VfPostSaveBanner useReading={useReading} postSave={writes.postSave} itemId={itemId} listPending={listPending}
         detailQuery={detail} roundOpen={roundOpen} followupLocked={writes.followupLocked}
         onRetryScan={writes.retryScan} onRequestApply={requestApplyFromDrawer} />,
     }) : null}
@@ -361,7 +371,8 @@ export function VfWithdrawn({ reason, retry }: { reason: VfBlock; retry(): void 
   </div>;
 }
 
-function VfPostSaveBanner({ postSave, itemId, listPending, detailQuery, roundOpen, followupLocked, onRetryScan, onRequestApply }: {
+function VfPostSaveBanner({ useReading, postSave, itemId, listPending, detailQuery, roundOpen, followupLocked, onRetryScan, onRequestApply }: {
+  useReading(): boolean;
   postSave: VfPostSave | null;
   itemId: string;
   listPending: number | null;
@@ -372,6 +383,12 @@ function VfPostSaveBanner({ postSave, itemId, listPending, detailQuery, roundOpe
   onRequestApply(trigger: HTMLElement): void;
 }) {
   const { lang, tx } = useHostText();
+  const reading = useReading();
+  const visible = useRef(!reading);
+  useLayoutEffect(() => {
+    visible.current = !reading;
+    return () => { visible.current = false; };
+  }, [reading]);
   if (!postSave || postSaveItemId(postSave) !== itemId) return null;
   switch (postSave.kind) {
     case 'scanning':
@@ -380,7 +397,7 @@ function VfPostSaveBanner({ postSave, itemId, listPending, detailQuery, roundOpe
       return <div role="status"><Callout tone="emerald" size="compact" title={tx(vfText.nextItem)}>{null}</Callout></div>;
     case 'scan_failed':
       return <div role="status">
-        <Callout tone="amber" size="compact" title={tx(vfText.saved)} action={<Button type="button" size="toolbar" variant="secondary" onClick={onRetryScan}>{tx(vfText.scanRetry)}</Button>}>
+        <Callout tone="amber" size="compact" title={tx(vfText.saved)} action={<Button type="button" size="toolbar" variant="secondary" onClick={() => { if (visible.current) onRetryScan(); }}>{tx(vfText.scanRetry)}</Button>}>
           {tx(vfText.scanFailed)}
         </Callout>
       </div>;
@@ -400,8 +417,8 @@ function VfPostSaveBanner({ postSave, itemId, listPending, detailQuery, roundOpe
       return <div role="status">
         <Callout tone="emerald" size="compact" title={tx(vfText.resultSaved)}>
           {canRequestFollowup ? <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="toolbar" variant="secondary" disabled={!!applyReason || followupLocked}
-              onClick={event => onRequestApply(event.currentTarget)}>{tx(vfText.apply)}</Button>
+            <Button type="button" size="toolbar" variant="secondary" disabled={reading || !!applyReason || followupLocked}
+              onClick={event => { if (visible.current) onRequestApply(event.currentTarget); }}>{tx(vfText.apply)}</Button>
             {applyReason ? <span className="text-xs text-text-secondary">{applyReason}</span> : null}
           </div> : null}
         </Callout>

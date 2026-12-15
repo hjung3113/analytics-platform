@@ -5,8 +5,8 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ProjectScreen, type Project, type ReadState, type RoundDetail, type ScreenProps } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { installVfDom, vfDialog, vfUi, VfProviders } from './test-support';
+import { type Project, type ReadState, type RoundDetail, type ScreenProps } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { installVfDom, vfDialog, vfUi, VfProviders, ProjectScreen } from './test-support';
 
 const project = { id: 'project', model: { code: 'SYN-300' } } as Project;
 const round = {
@@ -19,7 +19,8 @@ const round = {
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
 const request = { id: 'request', roundId: round.id, attempts: [attempt] };
 const base = { verdictRevision: 'revision-1', counts: { all: 9, pending: 4, stale: 2, hold: 1, missing: 1 }, rows: [], selected: null, nextCursor: 'page-2', followups: { updateNeeded: true } };
-const held = { itemId: 'VF-003', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold', holdReasonCode: 'synthetic_hold', evidenceRefs: [], ruleResultIds: ['rule-result'], decisions: [] };
+const owner = { projectId: project.id, roundId: round.id, requestId: request.id, attemptId: attempt.id };
+const held = { ...owner, itemId: 'VF-003', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold', holdReasonCode: 'synthetic_hold', evidenceRefs: [], ruleResultIds: ['rule-result'], decisions: [] };
 const done = (data: unknown) => ({ status: 'done' as const, data });
 const initialLink = { request: request.id, attempt: attempt.id, vfItem: held.itemId };
 const title = /로그 검증 항목/;
@@ -111,7 +112,7 @@ it('keeps the list when only the linked item is missing from a readable snapshot
 
 it('marks a stale item\'s decision as previous in the table and the drawer', () => {
   const stale = { ...row, stale: true, pending: true, currentDecision: null, previousDecision: decided('confirm', '합성 검토자 B') };
-  setup({ view: 'vf-review' }, params => done({ ...base, rows: [stale], selected: params.itemId ? { ...stale, evidenceRefs: [], ruleResultIds: [], decisions: [], reason: null } : null }));
+  setup({ view: 'vf-review' }, params => done({ ...base, rows: [stale], selected: params.itemId ? { ...stale, ...owner, evidenceRefs: [], ruleResultIds: [], decisions: [], reason: null } : null }));
   expect(panel().getByText('확인(이전)')).toBeVisible();
   expect(panel().getByText('근거 변경 · 다시 결정')).toBeVisible();
   fireEvent.click(panel().getByRole('button', { name: 'VF-001' }));

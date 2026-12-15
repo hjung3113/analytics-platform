@@ -2,8 +2,7 @@ import { useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Project, ReadState, RoundDetail, ScreenProps, ValidationIssueRow } from '../contracts';
-import { RoundFrame } from '../RoundScreen';
-import { fakeUi } from './presentation';
+import { fakeUi, RoundFrame } from './presentation';
 
 // #3809 (lead triage Q36): a VF item's linked 사람 등록 항목 opens in one page-state change, and its detail hands focus back
 // to the issue's row in the Round's 사람 등록 항목 table, or to that table when the row is not on the page.

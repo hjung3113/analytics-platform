@@ -30,7 +30,7 @@ it('renders a numbered issue with its first Round and activity without a Round h
     allowedTransitions: [], occurrences: { rows: [] },
   };
   const useRead: IssueApi['useRead'] = <T,>(name: string, _params: Record<string, unknown>, enabled = true) => ({
-    status: 'done', data: (!enabled ? null : name === 'validationIssueDetail' ? issue
+    protection: { key: name, refreshEpoch: 0, gateClosed: false, outcome: 'answered' }, status: 'done', data: (!enabled ? null : name === 'validationIssueDetail' ? issue
       : name === 'roundDetail' ? { id: ROUND, projectId: PROJECT, seq: 3 }
       : { rows: [] }) as T | null, retry: vi.fn(),
   });
@@ -92,7 +92,7 @@ it('names every person in the drawer from one people lookup and falls back for a
     { kind: 'comment', id: 'comment-2', at: '2026-01-02T00:03:00Z', actorId: unnamed, body: 'Unnamed comment', bodyRichContent: null, correctsCommentId: null, references: [] },
   ];
   const useRead: IssueApi['useRead'] = <T,>(name: string, _params: Record<string, unknown>, enabled = true) => ({
-    status: 'done', data: (!enabled ? null : name === 'validationIssueDetail' ? issue
+    protection: { key: name, refreshEpoch: 0, gateClosed: false, outcome: 'answered' }, status: 'done', data: (!enabled ? null : name === 'validationIssueDetail' ? issue
       : name === 'roundDetail' ? { id: ROUND, projectId: PROJECT, seq: 3 }
       : name === 'validationIssueActivity' ? { rows: activity }
       : { rows: [] }) as T | null, retry: vi.fn(),

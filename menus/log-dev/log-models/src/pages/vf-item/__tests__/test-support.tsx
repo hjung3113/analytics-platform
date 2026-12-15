@@ -5,6 +5,7 @@ import { lifecycleIds } from '../../lifecycleApi';
  * moved assertions run against the detail as it ships.
  */
 import '@testing-library/jest-dom/vitest';
+import { DetailRegions } from '@ap/components';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
@@ -13,9 +14,9 @@ import { act, render, within } from '@testing-library/react';
 import { Cpu } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { vi } from 'vitest';
-import { MenuQueryHost, ProjectScreen, type Presentation, type Project, type ReadState, type RoundDetail, type ScreenProps, type TableParts, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { MenuQueryHost, ProjectScreen as MountedProjectScreen, type Presentation, type ProtectedLifecycleApi, type Project, type ReadState, type RoundDetail, type ScreenProps, type TableParts, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { manifests } from '../../../index';
-import { VfItemDetail } from '../VfItemDetail';
+import { ProtectedVfItemDetail } from '../VfItemDetail';
 import type { VfIssueRights } from '../VfIssueLink';
 
 const ACTOR = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
@@ -51,7 +52,19 @@ export function vfUi(api: () => ScreenProps['api'], issueRights: VfIssueRights =
     timeline: () => null,
     trust: () => null,
     sourceView: () => <p>합성 원본</p>,
-    vfItemDetail: parts => <VfItemDetail key={parts.itemId} {...parts} api={api()} issueRights={issueRights} />,
+    vfItemDetail: parts => {
+      const source = api();
+      return <ProtectedVfItemDetail key={parts.itemId} {...parts} nested issueRights={issueRights} api={{
+        ...source,
+        useSharedRead: source.useRead,
+        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string) => {
+          const value = source.useRead<T>(name, params, enabled, readKey);
+          const outcome = value.denied ? 'lost' : value.status === 'loading' ? 'pending'
+            : value.status === 'error' ? 'blocked' : value.data === null ? 'empty' : 'answered';
+          return { ...value, protection: { key: JSON.stringify(params), refreshEpoch: 0, gateClosed: !enabled, outcome } };
+        },
+      }} />;
+    },
     ...overrides,
   };
 }
@@ -125,6 +138,20 @@ export const drawer = () => {
 type Answer = { status: 'done' | 'error' | 'loading'; data: unknown; denied?: boolean; code?: string };
 type Run = (input: Record<string, unknown>, options?: { expectedVersion?: string }) => Promise<WriteResult>;
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+export function ProjectScreen(props: ScreenProps & { projectId: string; roundId: string }) {
+  const api: ProtectedLifecycleApi = {
+    ...props.api,
+    useRead<T>(name: string, params: Record<string, unknown>, enabled = true) {
+      const read = props.api.useRead<T>(name, params, enabled);
+      if (read.protection) return read;
+      return { ...read, protection: { key: JSON.stringify([name, params]), refreshEpoch: 0, gateClosed: !enabled,
+        outcome: read.denied ? 'lost' : read.status === 'loading' ? 'pending' : read.status === 'error' ? 'blocked' : read.data === null ? 'empty' : 'answered' } };
+    },
+    useSharedRead: props.api.useSharedRead ?? props.api.useRead,
+  };
+  return <MountedProjectScreen {...props} api={api} protectedRegion={{ region: parts => <DetailRegions {...parts} /> }} />;
+}
+
 const AT = '2026-12-01T00:20:00Z';
 /** One open Round of one project with one succeeded attempt: the fixture of the detail tests written for #3809. */
 export const vfFixture = {

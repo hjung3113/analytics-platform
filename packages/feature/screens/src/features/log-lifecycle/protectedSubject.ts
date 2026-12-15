@@ -4,8 +4,8 @@ import { assertSubject, type NextStepDecision, type SubjectHandle } from './read
 /** A captured callback consults the committed proof, and loses its authority when its owner retires. */
 export function useSubject<T>(subject: SubjectHandle<T>) {
   assertSubject(subject);
-  const { key, isLost } = subject;
-  const owner = useMemo(() => ({ key, isLost }), [key, isLost]);
+  const { key, isLost, gateClosed } = subject;
+  const owner = useMemo(() => ({ key, isLost, gateClosed }), [key, isLost, gateClosed]);
   const committed = useRef<{ owner: typeof owner; subject: SubjectHandle<T> } | null>(null);
   useLayoutEffect(() => {
     committed.current = { owner, subject };
@@ -23,5 +23,6 @@ export function useSubject<T>(subject: SubjectHandle<T>) {
     if (live?.owner === owner) live.subject.retry();
   }, [owner]);
   const canSend = useMemo(() => () => send() === 'send', [send]);
-  return { subject, send, retry, canSend };
+  const isCurrent = useMemo(() => () => committed.current?.owner === owner && !owner.isLost && !owner.gateClosed, [owner]);
+  return { subject, send, retry, canSend, isCurrent };
 }

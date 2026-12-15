@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { useHostIds } from '../../lib/host/host-seam';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { X } from 'lucide-react';
 import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem } from '@ap/ui';
-import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionEvidence, type OpinionScale, type Page, type Project, type ReadState, type RequestRow, type RoundDetail, type RoundWorkspace, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
+import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionScale, type Page, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type ReadState, type RequestRow, type RoundDetail, type RoundWorkspace, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
 import { ActorName, DiscardedIssueLink, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, type DiscussionController } from './Discussion';
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
-import { gateAdmission, GatePanel, RoundGateOwner, type GateController } from './GatePanel';
+import { gateSubject, GatePanel, RoundGateOwner, type GateController } from './GatePanel';
 import { LifecycleForm } from './forms';
 import { Attempts, QueueWindow, RequestRegister, engineProfileLabel } from './RequestsScreen';
-import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView, Section, StateBadge } from './presentation';
+import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, HeldRegion, ReadView, Section, StateBadge } from './presentation';
 import { pageMove, usePageValue } from './usePageValue';
 import { decisiveReference, useRoundExecution } from './RoundExecution';
 import { RuleEvidence } from './EvidenceRows';
@@ -25,7 +25,8 @@ import type { VfOverview, VfReview, VfTarget } from './VfReview.types';
 import { useHostText } from '../../lib/host/host-text';
 import { WorkspaceValidation } from './WorkspaceValidation';
 import { useLifecycleNavigate } from './host';
-import { combineAdmissions, isReadPending, nextStepDecision, readAdmission } from './readAdmission';
+import { awaitsReadAnswer, evaluateSubject, hasReadAnswer, isReadPending, proveRead, requireRight } from './readAdmission';
+import { useSubject } from './protectedSubject';
 
 type WorkspaceRoundOptions = {
   mode: 'validate' | 'review' | 'gate' | undefined;
@@ -57,31 +58,37 @@ function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenP
   // Only mounted after the person's explicit read; every mount starts a fresh read with no prior answer. A deleted excerpt has no
   // authoritative cause (admin deletion and retention purge answer alike, R3), so it reads as an unknown state, never as «expired».
   const q = api.useRead<{ deleted: boolean; excerpt: string | null }>('excerpt', { ruleResultId, evidenceIndex });
-  return <EvidenceExcerptDrawer ui={ui} title={tx(roundText.excerptTitle)} onClose={onClose}>{q.denied ? <p role="alert" className="text-sm">{tx(roundText.excerptDenied)}</p> : <ReadView query={q} empty={tx(roundText.excerptEmpty)}>{data => data.deleted ? <p className="text-sm">{tx(roundText.excerptDeleted)}</p> : <EvidenceExcerptText>{data.excerpt}</EvidenceExcerptText>}</ReadView>}</EvidenceExcerptDrawer>;
+  const subject = evaluateSubject(JSON.stringify([ruleResultId, evidenceIndex]), proveRead(q, data => data));
+  return <EvidenceExcerptDrawer ui={ui} subject={subject} title={tx(roundText.excerptTitle)} onClose={onClose}>{q.denied ? <p role="alert" className="text-sm">{tx(roundText.excerptDenied)}</p> : <ReadView query={{ ...q, data: subject.value }} empty={tx(roundText.excerptEmpty)}>{data => data.deleted ? <p className="text-sm">{tx(roundText.excerptDeleted)}</p> : <EvidenceExcerptText>{data.excerpt}</EvidenceExcerptText>}</ReadView>}</EvidenceExcerptDrawer>;
 }
 /** The compact table omits repeated sentences; the detail retains the complete server text. */
 function observationSummary(value: string | null, fallback: string) { return value ? [...new Set(value.split(/(?<=[.!?])\s+/u))].join(' ') : fallback; }
-function RuleTable(props: ScreenProps & { workspaceEmbedded?: boolean; round: RoundDetail; attempt: Attempt; requestId: string; result: string; onResultChange(value: string): void; required: boolean; sort: string; detailVisible: boolean; discussion: DiscussionController; onOpenIssue(issueId: string): void; onRulesLoaded(attemptId: string, rules: RuleResult[]): void; onOpenDiagnostic(ruleResultId: string): void; /** Opens a rule, opinion or excerpt as one move: `patch` plus closing the open issue, `apply` once it lands (`pageMove`). */ onOpenDetail(patch: Record<string, string | undefined>, apply: () => void, local?: () => void): void; onOpenSource?: (order: number, line: number) => void }) {
+type ExcerptLocator = { attemptId: string; id: string; index: number };
+
+function RuleTable(props: ScreenProps & { workspaceEmbedded?: boolean; round: RoundDetail; attempt: Attempt; requestId: string; result: string; onResultChange(value: string): void; required: boolean; sort: string; detailVisible: boolean; excerptLocator: ExcerptLocator | null; setExcerptLocator(locator: ExcerptLocator | null): void; discussion: DiscussionController; onOpenIssue(issueId: string): void; onRulesLoaded(attemptId: string, rules: RuleResult[]): void; onOpenDiagnostic(ruleResultId: string): void; /** Opens a rule, opinion or excerpt as one move: `patch` plus closing the open issue, `apply` once it lands (`pageMove`). */ onOpenDetail(patch: Record<string, string | undefined>, apply: () => void, local?: () => void): void; onOpenSource?: (order: number, line: number) => void }) {
   const { lang, tx } = useHostText();
   const { shortUuidsIn } = useHostIds();
   const { api, ui, round, attempt, result, required, sort, onRulesLoaded } = props;
   const [page, setPage] = usePageValue(props, 'rulesPage', 0);
   const [item, setItem] = usePageValue(props, 'rule', '', ['issue']);
   const hasOpinions = (attempt.opinionCount ?? 0) > 0;
-  const scale = api.useRead<OpinionScale>('opinionScale', {}, hasOpinions);
+  const useScale = api.useSharedRead ?? api.useRead;
+  const scale = useScale<OpinionScale>('opinionScale', {}, hasOpinions);
   const declared = hasOpinions && scale.status === 'done' && !!scale.data?.grades.length;
   const [opinionGrade, setOpinionGrade] = useState('all');
   const [opinion, setOpinion] = useState<string | null>(null);
-  const [excerpt, setExcerpt] = useState<{ id: string; index: number; evidence?: OpinionEvidence[] } | null>(null);
+  const { excerptLocator, setExcerptLocator } = props;
+  const excerpt = excerptLocator?.attemptId === attempt.id && excerptLocator.id === item ? excerptLocator : null;
+  const closeExcerpt = () => setExcerptLocator(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const appliedGrade = declared && opinionGrade !== 'all' ? opinionGrade : 'all';
   const query = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: attempt.id, page, pageSize: LIFECYCLE_PAGE_SIZE, sorting: [{ id: sort, desc: false }], ...(result === 'all' ? {} : { results: result === 'problems' ? RESULT_ORDER.filter(r => r !== 'PASS' && r !== 'NOT_APPLICABLE') : [result] }), ...(required ? { required: true } : {}), ...(declared && opinionGrade !== 'all' ? { opinionGrade: opinionGrade === 'none' ? 'none' : opinionGrade.slice('grade:'.length) } : {}) });
   useEffect(() => { if (query.status === 'done' && query.data) onRulesLoaded(attempt.id, query.data.rows); }, [attempt.id, query.status, query.data, onRulesLoaded]);
   // Each opener is one move (`onOpenDetail`): the open issue closes in the same write, and the detail opens once it lands.
-  const openOpinion = (key: string) => props.onOpenDetail({}, () => { setExcerpt(null); setOpinion(key); });
-  const openExcerpt = (id: string, index: number) => props.onOpenDetail({}, () => { setOpinion(null); setExcerpt({ id, index }); });
+  const openOpinion = (key: string) => props.onOpenDetail({}, () => { closeExcerpt(); setOpinion(key); });
+  const openExcerpt = (id: string, index: number) => props.onOpenDetail({}, () => { setOpinion(null); setExcerptLocator({ attemptId: attempt.id, id, index }); });
   const openRule = (rule: RuleResult, opener: HTMLElement) => props.onOpenDetail({ request: props.requestId, attempt: attempt.id, rule: rule.id },
-    () => { returnFocusRef.current = opener; setOpinion(null); setExcerpt(null); }, () => setItem(rule.id));
+    () => { returnFocusRef.current = opener; setOpinion(null); closeExcerpt(); }, () => setItem(rule.id));
   const handlers = useRef({ openRule, openOpinion });
   useLayoutEffect(() => { handlers.current = { openRule, openOpinion }; });
   // SDK cell renderers keep their component identity so URL selection does not detach the opener.
@@ -123,7 +130,7 @@ function RuleTable(props: ScreenProps & { workspaceEmbedded?: boolean; round: Ro
       columns,
     })}
     {hasOpinions ? <UnlinkedOpinions api={api} ui={ui} attemptId={attempt.id} onOpen={openOpinion} /> : null}
-    {props.detailVisible ? opinion !== null ? <OpinionHistory key={opinion} api={api} ui={ui} attemptId={attempt.id} itemKey={opinion} onClose={() => setOpinion(null)} onEvidence={evidence => { setOpinion(null); setExcerpt({ id: '', index: -1, evidence }); }} /> : excerpt ? excerpt.index >= 0 ? <Excerpt key={`${excerpt.id}:${excerpt.index}`} api={api} ui={ui} ruleResultId={excerpt.id} evidenceIndex={excerpt.index} onClose={() => setExcerpt(null)} /> : ui.drawer({ title: tx(roundText.evidenceLocationTitle), requestClose: () => setExcerpt(null), body: <div className="grid gap-3 break-keep">{excerpt.evidence?.map(e => <div key={`${e.fileRef}:${e.line}:${e.fileSha256}`} className="grid gap-1 text-xs"><p className="break-all font-mono">{e.fileRef}:{e.line}</p><p className="break-all font-mono">{e.fileSha256}</p><p>{tx(roundText.unresolvedSource)}</p></div>)}</div> }) : item ? <SelectedRuleDetail key={item} api={api} ui={ui} round={round} attempt={attempt} item={item} returnFocusRef={returnFocusRef} onClose={() => setItem('')} onExcerpt={openExcerpt} onOpinion={openOpinion} onOpenSource={props.onOpenSource} onOpenDiagnostic={props.onOpenDiagnostic} {...(props.canLink ? { link: { controller: props.discussion, onOpenIssue: props.onOpenIssue } } : { discardedLink: { controller: props.discussion, onOpenIssue: props.onOpenIssue } })} /> : null : null}
+    {props.detailVisible ? opinion !== null ? <OpinionHistory key={opinion} api={api} ui={ui} attemptId={attempt.id} itemKey={opinion} onClose={() => setOpinion(null)} /> : excerpt ? <Excerpt key={`${excerpt.id}:${excerpt.index}`} api={api} ui={ui} ruleResultId={excerpt.id} evidenceIndex={excerpt.index} onClose={closeExcerpt} /> : item ? <SelectedRuleDetail key={item} api={api} ui={ui} round={round} attempt={attempt} item={item} returnFocusRef={returnFocusRef} onClose={() => setItem('')} onExcerpt={openExcerpt} onOpinion={openOpinion} onOpenSource={props.onOpenSource} onOpenDiagnostic={props.onOpenDiagnostic} {...(props.canLink ? { link: { controller: props.discussion, onOpenIssue: props.onOpenIssue } } : { discardedLink: { controller: props.discussion, onOpenIssue: props.onOpenIssue } })} /> : null : null}
   </div>;
 }
 /** The existing contract has no UUID filter/detail read: scan unfiltered pages only for an explicit selection.
@@ -132,51 +139,40 @@ function SelectedRuleDetail({ api, ui, round, attempt, item, returnFocusRef, onC
   const { tx } = useHostText();
   const [page, setPage] = useState(0);
   const query = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: attempt.id, page, pageSize: 25, sorting: [{ id: 'ruleId', desc: false }] });
-  const selectedRule = query.data?.rows.find(row => row.id === item);
+  const ruleSubject = evaluateSubject(JSON.stringify([attempt.id, item]), proveRead(query,
+    answer => answer?.rows.find(row => row.id === item) ?? null));
+  const selectedRule = ruleSubject.value;
   const searching = query.status === 'done' && !!query.data && !selectedRule && (page + 1) * 25 < query.data.total;
   useEffect(() => { if (searching) setPage(previous => previous + 1); }, [searching, page]);
-  return ui.drawer({ ...(selectedRule ? { id: selectedRule.ruleId } : {}), title: tx(roundText.ruleDetailTitle), subtitle: tx(roundText.attemptSubtitle(round.seq, attempt.attemptNo)), returnFocusRef, requestClose: onClose, body: <ReadView query={query}>{() => selectedRule ? <div className="grid min-w-0 gap-4 break-keep"><div className="flex flex-wrap items-center gap-2"><StateBadge value={selectedRule.result} /><span className="text-xs">{selectedRule.required ? tx(sharedText.required) : tx(sharedText.optional)}</span></div><dl className="grid gap-2 text-sm"><dt className="font-semibold">{tx(sharedText.expected)}</dt><dd className="whitespace-pre-wrap">{selectedRule.expected ?? tx(sharedText.none)}</dd><dt className="font-semibold">{tx(sharedText.observed)}</dt><dd className="whitespace-pre-wrap">{selectedRule.observed ?? tx(sharedText.none)}</dd></dl><Button variant="link" size="toolbar" className="justify-self-start" onClick={() => onOpenDiagnostic(selectedRule.id)}>{tx(diagnosticMessages.openDiagnostics)}</Button><RuleEvidence api={api} rule={selectedRule} round={round} onOpenSource={onOpenSource} onExcerpt={index => onExcerpt(selectedRule.id, index)} /><Section title={tx(roundText.opinion)}>{selectedRule.opinion ? <OpinionCell itemKey={selectedRule.ruleId} opinion={selectedRule.opinion} onOpen={() => onOpinion(selectedRule.ruleId)} /> : <p className="text-xs text-text-secondary">{tx(roundText.noOpinion)}</p>}</Section>{link ? <IssueLink api={api} round={round} attemptId={attempt.id} rule={selectedRule} controller={link.controller} onOpenIssue={link.onOpenIssue} /> : discardedLink ? <DiscardedIssueLink ruleId={selectedRule.id} controller={discardedLink.controller} onOpenIssue={discardedLink.onOpenIssue} /> : null}</div> : searching ? <p role="status" className="text-sm">{tx(sharedText.loading)}</p> : <p role="alert" className="text-sm">{tx(roundText.ruleMissing)}</p>}</ReadView> });
-}
-export function RoundScreen(props: ScreenProps & { roundId: string; project: Project }) {
-  return <RoundFrame {...props} projectId={props.project.id} projectQuery={{ status: 'done', data: props.project, retry: () => undefined }} />;
+  const title = tx(roundText.ruleDetailTitle);
+  return ui.drawer({ subject: ruleSubject, fallbackTitle: title, ...(selectedRule ? { id: selectedRule.ruleId } : {}), title, subtitle: tx(roundText.attemptSubtitle(round.seq, attempt.attemptNo)), returnFocusRef, requestClose: onClose, body: <ReadView query={query}>{() => selectedRule ? <div className="grid min-w-0 gap-4 break-keep"><div className="flex flex-wrap items-center gap-2"><StateBadge value={selectedRule.result} /><span className="text-xs">{selectedRule.required ? tx(sharedText.required) : tx(sharedText.optional)}</span></div><dl className="grid gap-2 text-sm"><dt className="font-semibold">{tx(sharedText.expected)}</dt><dd className="whitespace-pre-wrap">{selectedRule.expected ?? tx(sharedText.none)}</dd><dt className="font-semibold">{tx(sharedText.observed)}</dt><dd className="whitespace-pre-wrap">{selectedRule.observed ?? tx(sharedText.none)}</dd></dl><Button variant="link" size="toolbar" className="justify-self-start" onClick={() => onOpenDiagnostic(selectedRule.id)}>{tx(diagnosticMessages.openDiagnostics)}</Button><RuleEvidence api={api} rule={selectedRule} round={round} onOpenSource={onOpenSource} onExcerpt={index => onExcerpt(selectedRule.id, index)} /><Section title={tx(roundText.opinion)}>{selectedRule.opinion ? <OpinionCell itemKey={selectedRule.ruleId} opinion={selectedRule.opinion} onOpen={() => onOpinion(selectedRule.ruleId)} /> : <p className="text-xs text-text-secondary">{tx(roundText.noOpinion)}</p>}</Section>{link ? <IssueLink api={api} round={round} attemptId={attempt.id} rule={selectedRule} controller={link.controller} onOpenIssue={link.onOpenIssue} /> : discardedLink ? <DiscardedIssueLink ruleId={selectedRule.id} controller={discardedLink.controller} onOpenIssue={discardedLink.onOpenIssue} /> : null}</div> : searching ? <p role="status" className="text-sm">{tx(sharedText.loading)}</p> : <p role="alert" className="text-sm">{tx(roundText.ruleMissing)}</p>}</ReadView> });
 }
 /** One page owner for the whole project read, so arrival focus survives loading and error states. */
-type RoundFrameProps = ScreenProps & { roundId: string; projectId: string; projectQuery: ReadState<RoundProject>; roundsNotice?: ReactNode; workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(target: VfTarget): void; onWorkspaceGateDetail?(patch: Record<string, string>): void };
+type RoundFrameProps = ScreenProps & { protectedRegion: Pick<ProtectedPresentation, 'region'>; api: ProtectedLifecycleApi; roundId: string; projectId: string; projectQuery: ReadState<RoundProject>; roundsNotice?: ReactNode; workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(target: VfTarget): void; onWorkspaceGateDetail?(patch: Record<string, string>): void };
 export function RoundFrame(props: RoundFrameProps) {
   const workspaceMode = props.workspaceRound?.mode;
   const [roundVisited, setRoundVisited] = useState(false);
   if (workspaceMode && !roundVisited) setRoundVisited(true);
   const readRound = !props.workspaceRound || !!workspaceMode || roundVisited;
-  const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId }, readRound);
+  const exactProject = proveRead(props.projectQuery, value => value?.id === props.projectId ? value : null);
+  const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId },
+    readRound && (hasReadAnswer(exactProject) || awaitsReadAnswer(exactProject)));
   const { canGate, projectId, projectQuery, roundId, actorId, sessionGeneration } = props;
-  const admission = gateAdmission({ canGate, roundId, projectId, round, project: projectQuery, requireOpenRound: !!props.workspaceRound });
+  const gateInputs = { canGate, roundId, projectId, round, project: projectQuery, requireOpenRound: !!props.workspaceRound };
   const identity = JSON.stringify([sessionGeneration ?? actorId, projectId, roundId]);
-  return <RoundGateOwner identity={identity} admission={admission} proof={round} api={props.api} actorId={actorId}>{gateController =>
-    <RoundFrameView key={identity} {...props} round={round} gateController={gateController} gateWritable={admission === 'held'} />
+  const gate = useSubject(gateSubject(identity, gateInputs));
+  return <RoundGateOwner proof={round} gate={gate} api={props.api} actorId={actorId}>{gateController =>
+    <RoundFrameView key={identity} {...props} round={round} gateController={gateController} />
   }</RoundGateOwner>;
 }
 
-type RoundFrameViewProps = RoundFrameProps & { round: ReadState<RoundDetail>; gateController: GateController; gateWritable: boolean };
+type RoundFrameViewProps = RoundFrameProps & { round: ReadState<RoundDetail>; gateController: GateController };
 function RoundFrameView(props: RoundFrameViewProps) {
   return props.workspaceRound ? <WorkspaceRoundFrame {...props} /> : <StandaloneRoundFrame {...props} />;
 }
 
-function useRoundSubject({ round, projectQuery, projectId, roundId }: RoundFrameViewProps) {
-  const matchesProject = (p: RoundProject) => p.id === projectId;
-  const matchesRound = (r: RoundDetail) => r.id === roundId && r.projectId === projectId;
-  const projectAdmission = readAdmission(projectQuery, matchesProject);
-  const roundAdmission = readAdmission(round, matchesRound);
-  const [heldSubject, setHeldSubject] = useState<{ project: RoundProject; round: RoundDetail } | null>(null);
-  const project = projectQuery.status === 'done' && projectAdmission !== 'lost' && !projectQuery.notice ? projectQuery.data : null;
-  const activeRound = project && round.status === 'done' && roundAdmission !== 'lost' && !round.notice ? round.data : null;
-  let subject = heldSubject;
-  if (projectAdmission === 'lost' || roundAdmission === 'lost') subject = null;
-  else if (activeRound && project && (heldSubject?.project !== project || heldSubject.round !== activeRound)) subject = { project, round: activeRound };
-  if (subject !== heldSubject) setHeldSubject(subject);
-  return { subject, project, activeRound, matchesRound, projectAdmission, roundAdmission };
-}
-
 function useRoundView(props: ScreenProps & { workspaceRound?: WorkspaceRoundOptions }) {
+  const [excerptLocator, setExcerptLocator] = useState<ExcerptLocator | null>(null);
   const [localGateOpen, setLocalGateOpen] = useState(!props.workspaceRound && props.state?.view === 'gate');
   const gateInAddress = !!props.workspaceRound && !!props.setState;
   const gateOpen = props.canGate === true && (gateInAddress ? props.state?.view === 'gate' : localGateOpen);
@@ -191,49 +187,81 @@ function useRoundView(props: ScreenProps & { workspaceRound?: WorkspaceRoundOpti
       props.setState({ view: next === defaultView ? undefined : next, vfItem: undefined });
     } else setPageView(next);
   };
-  return { view, setView, vfItem, setVfItem, gateOpen, setGateOpen: setLocalGateOpen, returnFocusRef, setPageView };
+  return { excerptLocator, setExcerptLocator, view, setView, vfItem, setVfItem, gateOpen, setGateOpen: setLocalGateOpen, returnFocusRef, setPageView };
+}
+
+function useRoundBoundary(frame: RoundFrameViewProps) {
+  const { round, projectQuery, projectId, roundId, sessionGeneration, actorId } = frame;
+  const { tx } = useHostText();
+  const identity = JSON.stringify([sessionGeneration ?? actorId, projectId, roundId]);
+  const project = proveRead(projectQuery, value => value?.id === projectId ? value : null);
+  const ownRound = proveRead(round, value => value?.id === roundId && value.projectId === projectId ? value : null);
+  const subject = useSubject(evaluateSubject(identity, ownRound, project));
+  const exactRound = subject.subject;
+  const active = exactRound.value && hasReadAnswer(project) ? { project: project.value, round: exactRound.value } : null;
+  const [last, setLast] = useState(active);
+  if (exactRound.isLost && last) setLast(null);
+  else if (active && (last?.project !== active.project || last.round !== active.round)) setLast(active);
+
+  const wrong = <p role="alert">{tx(roundText.wrongProjectRound)}</p>;
+  const outcome = hasReadAnswer(project) ? <ReadView query={round}>{() => wrong}</ReadView>
+    : <ReadView query={projectQuery}>{() => wrong}</ReadView>;
+  return { subject, project, active, retained: active ?? (exactRound.isLost ? null : last), outcome };
 }
 
 function WorkspaceRoundFrame(frame: RoundFrameViewProps) {
-  const { subject, activeRound, matchesRound } = useRoundSubject(frame);
-  const { round, gateController, gateWritable, ...props } = frame;
-  const { tx } = useHostText();
+  const { round, gateController, protectedRegion, ...props } = frame;
+  const { subject, project, retained, outcome } = useRoundBoundary(frame);
   const visible = !!props.workspaceRound?.mode && !props.workspaceRound.suspended;
-  return <>
-    {visible && <ReadView query={round}>{r => !matchesRound(r) ? <p role="alert">{tx(roundText.wrongProjectRound)}</p> : null}</ReadView>}
-    {subject && <RoundWorkbench {...props} gateController={gateController} gateWritable={gateWritable}
-      project={subject.project} round={subject.round} roundProof={round} show={visible && !!activeRound} />}
-  </>;
+  if (!retained) {
+    return visible && hasReadAnswer(project)
+      ? <HeldRegion ui={protectedRegion} subject={subject.subject} outcome={outcome}>{() => null}</HeldRegion>
+      : null;
+  }
+  return <RoundWorkbench {...props} gateController={gateController}
+    project={retained.project} round={retained.round} roundProof={round} show={visible && subject.subject.isHeld}
+    protectedSurface={{ ui: protectedRegion, subject, outcome, announce: hasReadAnswer(project) }} />;
 }
 
 function StandaloneRoundFrame(frame: RoundFrameViewProps) {
-  const { subject, project, activeRound, matchesRound, projectAdmission, roundAdmission } = useRoundSubject(frame);
-  const { round, gateController, gateWritable, ...props } = frame;
+  const { protectedRegion: region, round, gateController, ...props } = frame;
   const { tx } = useHostText();
+  const { subject, project, active, retained, outcome } = useRoundBoundary(frame);
+  const exactRound = subject.subject;
   const navigation = useRoundView(props);
   const { view, setGateOpen, setPageView, returnFocusRef } = navigation;
-  const openGate = () => pageMove(props, { view: undefined, vfItem: undefined, issue: undefined }, () => setGateOpen(true), () => setPageView('verify'));
-  const canDecide = props.canGate === true && !!activeRound;
-  const wrongRound = <p role="alert">{tx(roundText.wrongProjectRound)}</p>;
-  const children = <>
-    <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r =>
-      matchesRound(r) && p.id === props.projectId ? null : wrongRound
-    }</ReadView>}</ReadView>
-    {subject && <RoundWorkbench {...props} gateController={gateController} gateWritable={gateWritable}
-      navigation={navigation} project={subject.project} round={subject.round} roundProof={round} show={!!activeRound} />}
-  </>;
-  const confirmedProject = projectAdmission === 'held' ? project : null;
-  const confirmedRound = roundAdmission === 'held' ? activeRound : null;
-  const title = isReadPending(props.projectQuery) || isReadPending(round)
-    ? tx(requestsText.roundLabel)
-    : tx(roundText.roundTitle(confirmedProject?.model?.code ?? tx(projectText.unknownModel), confirmedRound?.seq));
-  return props.ui.page({ title, description: view === 'source' && activeRound ? tx(roundText.sourceInfo(activeRound.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children });
+  const openGate = () => subject.send(() => pageMove(props, { view: undefined, vfItem: undefined, issue: undefined },
+    () => subject.send(() => setGateOpen(true)), () => setPageView('verify')));
+  if (exactRound.isLost && navigation.excerptLocator) navigation.setExcerptLocator(null);
+  const pageBody = retained?.round &&
+    <RoundWorkbench {...props} gateController={gateController}
+      navigation={navigation} project={retained.project} round={retained.round} roundProof={round} show={!!active}
+      protectedSurface={{ ui: region, subject, outcome }} />;
+  const waiting = isReadPending(props.projectQuery) || hasReadAnswer(project) && isReadPending(round);
+  const title = waiting ? tx(requestsText.roundLabel) : tx(roundText.roundTitle(
+    hasReadAnswer(project) ? project.value.model?.code ?? tx(projectText.unknownModel) : tx(projectText.unknownModel),
+    exactRound.value?.seq));
+  return props.ui.page({
+    title, description: view === 'source' && active?.round ? tx(roundText.sourceInfo(active.round.sampleSet.files.length)) : undefined,
+    crumbs: [{ projectId: props.projectId }],
+    primaryAction: props.canGate === true && !!active ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined,
+    actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: active ? round.completedAt : null },
+    children: pageBody || <HeldRegion ui={region} subject={exactRound} outcome={outcome}>{() => null}</HeldRegion>,
+  });
 }
+
 type HistoryForm = 'register' | 'close';
 type RoundWorkbenchProps = ScreenProps & {
-  round: RoundDetail; project: RoundProject; roundProof: ReadState<RoundDetail>; projectQuery: ReadState<RoundProject>; gateController: GateController; gateWritable: boolean;
+  round: RoundDetail; project: RoundProject; roundProof: ReadState<RoundDetail>; projectQuery: ReadState<RoundProject>; gateController: GateController;
   workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(target: VfTarget): void; onWorkspaceGateDetail?(patch: Record<string, string>): void;
   roundsNotice?: ReactNode; navigation?: ReturnType<typeof useRoundView>;
+  protectedSurface: {
+    ui: Pick<ProtectedPresentation, 'region'>;
+    subject: ReturnType<typeof useSubject<RoundDetail>>;
+    outcome: ReactNode;
+    announce?: boolean;
+  };
+  api: ProtectedLifecycleApi;
 };
 
 const sameVfTarget = (a: VfTarget, b: VfTarget) => a.roundId === b.roundId && a.requestId === b.requestId && a.attemptId === b.attemptId;
@@ -273,22 +301,23 @@ function RoundWorkbench(props: RoundWorkbenchProps & { show: boolean }) {
   const [historyForm, setHistoryForm] = useState<HistoryForm | null>(null);
   const canManageOpenRound = props.canRound === true && r.status === 'open'
     && (!workspace || workspace.mode === 'validate' || workspace.mode === 'review');
-  const historyFormAdmission = combineAdmissions(
-    canManageOpenRound ? 'held' : 'lost',
-    readAdmission(props.projectQuery, project => project.id === r.projectId),
-    readAdmission(props.roundProof, round => round.id === r.id && round.projectId === r.projectId && round.status === 'open'),
-  );
-  const historyFormDecision = nextStepDecision(historyFormAdmission);
-  if (historyForm !== null && historyFormDecision === 'discard') setHistoryForm(null);
+  const liveHistory = useSubject(evaluateSubject(identity, proveRead(props.roundProof, round =>
+    round?.id === r.id && round.projectId === r.projectId && round.status === 'open' ? round : null),
+  proveRead(props.projectQuery, project => project?.id === r.projectId ? project : null), requireRight(canManageOpenRound)));
+  if (historyForm !== null && liveHistory.subject.isLost) setHistoryForm(null);
   const historyFormHidden = workspace?.hidden === true;
-  const historyFormLocked = historyFormDecision !== 'send';
-  return <>{vfWrites.slot}{discussion.actionSlot}{props.show && <RoundWorkbenchView key={workspace?.mode} {...props}
+  const historyFormLocked = !liveHistory.subject.isHeld;
+  const workbench = <RoundWorkbenchView key={workspace?.mode} {...props}
     vf={{ target: review.target, scope: vfScope, access: vfAccess, writes: vfWrites, proof: vfProof, proofOn,
       summaryState: vfAccess.withdrawn ? vfAccess.withdrawnLabel ?? tx(vfText.withdrawnShort[vfAccess.withdrawn]) : vfProof.noticeLabel }}
     reportReview={reportReview} visitDiscussion={visitDiscussion} discussion={discussion}
-    historyForm={historyForm} onOpenHistoryForm={setHistoryForm} />}
-    {historyForm === 'register' && <RequestRegister {...props} fixedRound={{ id: r.id, seq: r.seq }} hidden={historyFormHidden} suspended={historyFormLocked} onClose={() => setHistoryForm(null)} />}
-    {historyForm === 'close' && !historyFormHidden && <LifecycleForm {...props} name="roundClose" title={tx(roundText.roundClose)} initial={{ id: r.id }} version={r.version} suspended={historyFormLocked} onClose={() => setHistoryForm(null)} />}
+    historyForm={historyForm} onOpenHistoryForm={form => {
+      liveHistory.send(() => setHistoryForm(form));
+    }} />;
+  return <>{vfWrites.slot}{discussion.actionSlot}{workbench}
+    {historyForm === 'register' && <RequestRegister {...props} fixedRound={{ id: r.id, seq: r.seq }} hidden={historyFormHidden} suspended={historyFormLocked} protectedApi={props.api} fixedRoundOwner={liveHistory}
+      onClose={() => setHistoryForm(null)} />}
+    {historyForm === 'close' && !historyFormHidden && <LifecycleForm {...props} name="roundClose" title={tx(roundText.roundClose)} initial={{ id: r.id }} version={r.version} suspended={historyFormLocked} canDispatch={liveHistory.canSend} isCurrent={liveHistory.isCurrent} onClose={() => setHistoryForm(null)} />}
   </>;
 }
 
@@ -305,7 +334,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const { lang, tx } = useHostText();
   const { api, ui, round: r, canRound, project, discussion } = props;
   const localNavigation = useRoundView(props);
-  const { gateOpen, setGateOpen, returnFocusRef, view, setView, vfItem, setVfItem } = props.navigation ?? localNavigation;
+  const { gateOpen, setGateOpen, returnFocusRef, view, setView, vfItem, setVfItem, excerptLocator, setExcerptLocator } = props.navigation ?? localNavigation;
   const workspace = props.workspaceRound;
   const navigate = useLifecycleNavigate();
   const fill = !workspace && (view === 'diagnostics' || view === 'source' || view === 'vf-review');
@@ -314,7 +343,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const snapshot = workspace?.mode === 'review' ? workspace.round.vfSnapshot : null;
   const [selected, setSelected] = usePageValue(props, 'request', snapshot?.requestId ?? '');
   const [attemptId, setAttemptId] = usePageValue(props, 'attempt', snapshot?.attemptId ?? '');
-  const { latest, latestDetail, latestAttempt, request, requestId, attempt } =
+  const { latest, latestDetail, latestAttempt, request, requestId, attempt, sharedBasis } =
     useRoundExecution(api, r, selected, attemptId, { showLatest: !workspace });
   const vfTarget = { roundId: r.id, requestId, attemptId: attemptId || attempt?.id || '' };
   const { requestId: ownerRequest, attemptId: ownerAttempt } = vfTarget;
@@ -323,8 +352,11 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const vfTabOpen = view === 'vf-review' && hasVfTarget(vfTarget);
   useLayoutEffect(() => {
     // A new request without an attempt still ends the previous Review target.
-    if (isReview) reportReview({ roundId: r.id, requestId: ownerRequest, attemptId: ownerAttempt }, vfTabOpen);
-  }, [isReview, ownerRequest, ownerAttempt, r.id, reportReview, vfTabOpen]);
+    if (!isReview) return;
+    if (!ownerRequest && isReadPending(latest)) return;
+    if (!ownerAttempt && isReadPending(request) && ownerRequest === props.vf.target.requestId) return;
+    reportReview({ roundId: r.id, requestId: ownerRequest, attemptId: ownerAttempt }, vfTabOpen);
+  }, [isReview, ownerRequest, ownerAttempt, r.id, reportReview, vfTabOpen, latest, request, props.vf.target.requestId]);
   useLayoutEffect(() => {
     if (view === 'discussion') visitDiscussion();
   }, [view, visitDiscussion]);
@@ -387,8 +419,13 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   };
   const resultsAddress = workspace ? 'verify' : undefined;
   // Move off the Gate address with the new detail so Back restores the Gate and the edit guard can keep it open.
-  const replaceDetail = (patch: Parameters<typeof pageMove>[1], apply: () => void, local?: () => void) =>
-    pageMove(props, { view: resultsAddress, ...patch }, () => { setGateOpen(false); apply(); }, local);
+  const replaceDetail = (patch: Parameters<typeof pageMove>[1], apply: () => void, local?: () => void) => {
+    const perform = () => pageMove(props, { view: resultsAddress, ...patch }, () => {
+      const showDetail = () => { setGateOpen(false); apply(); };
+      props.protectedSurface.subject.send(showDetail);
+    }, local);
+    props.protectedSurface.subject.send(perform);
+  };
   const openVfRule = (ruleId: string) => props.setState?.({
     view: resultsAddress, vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: ruleId, issue: undefined,
   });
@@ -415,6 +452,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const [sort, setSort] = usePageValue(props, 'sort', 'ruleId', ['rulesPage', 'rule']);
   const [issue, setIssue] = usePageValue(props, 'issue', '', ['rule']);
   const [issueComposing, setIssueComposing] = useState(false);
+  const [savedIssue, setSavedIssue] = useState<{ id: string; valid(): boolean } | null>(null);
   const [issueCursors, setIssueCursors] = useState<string[]>([]);
   // Bumped when a VF item creates or links a 사람 등록 항목: the issue reads on this Round start a new read instance.
   const [issueRefresh, setIssueRefresh] = useState(0);
@@ -479,6 +517,14 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     setView('verify');
     setIssue(id);
   });
+  const revealSavedIssue = useEffectEvent(() => {
+    if (!savedIssue) return;
+    if (!savedIssue.valid()) { setSavedIssue(null); return; }
+    if (!props.protectedSurface.subject.subject.isHeld) return;
+    setSavedIssue(null);
+    openIssue(savedIssue.id);
+  });
+  useEffect(() => revealSavedIssue(), [savedIssue, props.protectedSurface.subject.subject.isHeld]);
   /**
    * The VF item's linked 사람 등록 항목 (#3809, lead triage Q36): one URL change, like `openVfRule`, from the VF tab to the
    * results view with that issue open. Closing it returns focus to the issue's row in the 사람 등록 항목 table when the row is
@@ -509,13 +555,14 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const overlay = props.historyForm !== null || issueComposing;
   const vfReview = vfAccess.withdrawn ? vfAccess.withdrawnNotice ?? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
     <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui} writes={vfWrites}
-      target={vfTarget} itemId={vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
+      projectId={r.projectId} target={vfTarget} itemId={vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
       ruleLabels={vfRuleLabels} issueLabels={issueLabels} drawerAvailable={!overlay && (!workspace || !gateOpen)}
       resolveVfReport={props.resolveVfReport}
       onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onIssueChanged={onIssueChanged} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
-  const gatePanel = () => <GatePanel key={`${issueRefresh}:${props.canGate}`} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.roundProof.completedAt ?? null}
+  const gatePanel = () => <GatePanel key={`${issueRefresh}:${props.canGate}`} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.roundProof.completedAt ?? null} sharedBasis={sharedBasis}
+    basisSurface={{ ui: props.protectedSurface.ui, subject: props.protectedSurface.subject.subject }}
     {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={props.gateController}
-    readOnly={workspace?.mode === 'gate' && !props.gateWritable}
+    readOnly={workspace?.mode === 'gate' && (!props.canGate || r.status === 'closed')}
     {...(workspace?.mode === 'gate' && props.onWorkspaceGateDetail ? {
       openRule: (requestId, attemptId, rule) => props.onWorkspaceGateDetail?.({ request: requestId, attempt: attemptId, rule }),
       openIssue: issue => props.onWorkspaceGateDetail?.({ issue }),
@@ -523,7 +570,13 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     } : {})}
     vfSummary={gateSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left"
       onClick={openGateVf}>{tx(vfText.gateSummary(gateSnapshot))}</Button> : null} />;
-  if (workspace?.mode === 'gate') return gatePanel();
+  if (workspace?.mode === 'gate') {
+    const surface = props.protectedSurface;
+    return <>
+      {surface.announce && <HeldRegion ui={surface.ui} subject={surface.subject.subject} outcome={surface.outcome}>{() => null}</HeldRegion>}
+      {gatePanel()}
+    </>;
+  }
   let vfBody: ReactNode;
   if (view === 'vf-review') {
     if (canReadVf && ownerMatches) vfBody = <>{workspace && <ReadView query={request} empty={tx(roundText.noRoundRequests)}>{() => null}</ReadView>}{vfReview}</>;
@@ -536,7 +589,21 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     ['source', roundText.tabSource], ['history', roundText.tabHistory],
   ] as const;
   const defaultWorkspaceView = workspace?.mode === 'validate' ? 'workspace-validation' : 'vf-review';
-  return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
+  const gateDrawer = () => ui.drawer({ draft: true, title: tx(roundText.gateDecision),
+    subtitle: props.protectedSurface.subject.subject.isHeld ? tx(roundText.gateSubtitle(r.seq)) : undefined,
+    returnFocusRef, requestClose: () => {
+      setGateOpen(false);
+      if (props.state?.view === 'gate') props.setState?.({ view: resultsAddress });
+    }, body: gatePanel() });
+  const issueForm = issueComposing && resultsVisible ? <IssueRegister ui={ui} round={r} controller={discussion}
+    withholdRound={!props.protectedSurface.subject.subject.isHeld}
+    returnFocusRef={issueRegisterRef} onClose={() => { setSavedIssue(null); setIssueComposing(false); }}
+    onSaved={id => {
+      setIssueCursors([]);
+      setSavedIssue({ id, valid: props.protectedSurface.subject.isCurrent });
+    }} /> : null;
+  const showGate = (resultsVisible || (workspace && gateOpen)) && !overlay && gateOpen;
+  const workbenchBody = <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
     {props.roundsNotice}
     {!workspace && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       <FieldList layout="inline"><FieldRow label={tx(projectText.software)}>{project.softwareLabel ?? tx(sharedText.unassigned)}</FieldRow><FieldRow label={tx(roundText.attempt)}><span aria-label={tx(roundText.selectedVerdictLabel)} className="inline-flex flex-wrap items-center gap-1">{attempt ? <><span>{tx(roundText.attemptHash(attempt.attemptNo))}<span className="font-mono text-xs" title={requestId}>{tx(roundText.requestShort(shortId(requestId, { style: 'prefix' })))}</span></span><StateBadge value={attempt.verdict ?? 'none'} /></> : tx(sharedText.noCompletedAttempt)}</span></FieldRow><FieldRow label={tx(roundText.latestExecution)}><ReadView query={latest}>{() => latest.data?.rows.length ? <ReadView query={latestDetail}>{() => { const latestState = STATE_TEXT[latest.data?.rows[0]?.state ?? '']; return <span aria-label={tx(roundText.latestRunLabel)} className="text-xs text-text-secondary">{latestAttempt ? tx(roundText.attemptPrefix(latestAttempt.attemptNo)) : ''}{latestState ? tx(latestState) : tx(roundText.unknownState)} · <FeatureTimestamp at={latestAttempt?.endedAt ?? latest.data?.rows[0]?.createdAt} notation="summary" />{attempt?.outcome === 'succeeded' && latestAttempt?.id !== attempt.id ? ` · ${tx(roundText.completedResult(attempt.attemptNo))}` : ''}</span>; }}</ReadView> : tx(roundText.noRequests)}</ReadView></FieldRow></FieldList>
@@ -561,7 +628,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
         excerpt={(id, index, onClose) => <Excerpt api={api} ui={ui} ruleResultId={id} evidenceIndex={index} onClose={onClose} />} /></TabsContent>}
       </> : <TabsList className={lang === 'en' ? 'shrink-0 self-start flex-wrap' : 'shrink-0 self-start'} aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger ref={vfTabTrigger} value="vf-review">{tx(vfText.title)}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>}
       <View embedded={!!workspace} active={view === "verify"} value="verify" forceMount hidden={!resultsVisible}><div className="grid min-w-0 gap-4">
-        {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => replaceDetail({ ...patch, issue: undefined }, apply, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
+        {requestId ? <ReadView query={request}>{detail => detail.id !== requestId || detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} excerptLocator={excerptLocator} setExcerptLocator={setExcerptLocator} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => replaceDetail({ ...patch, issue: undefined }, apply, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
         <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 focus-visible:rounded-md focus-visible:outline focus-visible:outline-focus-ring">
           <IssueTablePage key={`${issueRefresh}:${issueCursor ?? 'first'}`} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage} onRows={onIssueRows} pageControls={issueRegister} description={issueDescription}>{data => {
             const next = data.nextCursor;
@@ -582,7 +649,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
         {vfBody}
       </View>
       <View embedded={!!workspace} active={view === "diagnostics"} value="diagnostics" className="min-w-0 flex-1 flex-col data-[state=active]:flex">{view === 'diagnostics' && <>
-        {requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Diagnostics {...props} round={r} attempt={attempt} ruleLabels={ruleCodes} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}
+        {requestId ? <ReadView query={request}>{detail => detail.id === requestId && detail.roundId === r.id ? <Diagnostics {...props} round={r} attempt={attempt} ruleLabels={ruleCodes} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}
         {!requestId ? <Diagnostics {...props} round={r} attempt={undefined} ruleLabels={{}} /> : null}
       </>}</View>
       <View embedded={!!workspace} active={view === "discussion"} value="discussion"><RoundDiscussion api={api} round={r} canContribute={canContribute} controller={discussion} /></View>
@@ -596,14 +663,21 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
           { id: 'engineProfile', header: tx(requestsText.engineProfile), sortable: false, cell: q => <span className="whitespace-pre-wrap break-all">{engineProfileLabel(q.engineProfileRef, tx(requestsText.noEngineProfile))}</span> },
           { id: 'lease', header: tx(roundText.colLease), sortable: false, cell: q => <FeatureTimestamp at={q.leaseExpiresAt} notation="list" /> },
           { id: 'heartbeat', header: tx(roundText.colHeartbeat), sortable: false, cell: q => q.lastHeartbeatAt ? <FeatureTimestamp at={q.lastHeartbeatAt} notation="list" /> : tx(sharedText.none) },
-        ] })}</ReadView>{requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Attempts attempts={detail.attempts} selected={attempt?.id} onSelect={setAttemptId} ui={ui} RuleSetLink={props.RuleSetLink} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}</Section>
+        ] })}</ReadView>{requestId ? <ReadView query={request}>{detail => detail.id === requestId && detail.roundId === r.id ? <Attempts attempts={detail.attempts} selected={attempt?.id} onSelect={setAttemptId} ui={ui} RuleSetLink={props.RuleSetLink} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}</Section>
         <div className="flex flex-wrap items-center gap-3"><label htmlFor="rules-required" className="flex items-center gap-2 text-xs"><Checkbox id="rules-required" checked={required === 'true'} onCheckedChange={value => setRequired(String(value === true))} />{tx(roundText.requiredOnly)}</label><Choice label={tx(roundText.sortResults)} value={sort} onChange={setSort} options={[['ruleId', tx(roundText.sortRuleId)], ['result', tx(roundText.sortResult)], ['required', tx(roundText.sortRequired)]]} /></div>
       </div></View>
     </Tabs>
-    {(resultsVisible || (workspace && gateOpen)) && !overlay ? gateOpen ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => { setGateOpen(false); if (props.state?.view === 'gate') props.setState?.({ view: resultsAddress }); }, body: gatePanel() }) : issue ? ui.issueDetail?.({
-      issueId: issue, expectedProjectId: r.projectId, hostRoundId: r.id, returnFocusRef: issueReturnFocusRef, onClose: () => setIssue(''),
-      ...(ui.sourceView ? { source: { roundId: r.id, files: r.sampleSet.files, open: openSource } } : {}),
-    }) : null : null}
-    {issueComposing && resultsVisible ? <IssueRegister ui={ui} round={r} controller={discussion} returnFocusRef={issueRegisterRef} onClose={() => setIssueComposing(false)} onSaved={id => { setIssueCursors([]); openIssue(id); }} /> : null}
+    {(resultsVisible || (workspace && gateOpen)) && !overlay
+      ? !gateOpen && issue ? ui.issueDetail?.({
+        issueId: issue, expectedProjectId: r.projectId, hostRoundId: r.id, returnFocusRef: issueReturnFocusRef, onClose: () => setIssue(''),
+        ...(ui.sourceView ? { source: { roundId: r.id, files: r.sampleSet.files, open: openSource } } : {}),
+      }) : null : null}
   </div>;
+  const surface = props.protectedSurface;
+  return <>
+    <HeldRegion ui={surface.ui} subject={surface.subject.subject} outcome={surface.outcome} announce={surface.announce ?? true}
+      className="flex min-h-0 min-w-0 flex-1 flex-col [&>[data-detail-held-body]:not([hidden])]:flex [&>[data-detail-held-body]]:min-h-0 [&>[data-detail-held-body]]:min-w-0 [&>[data-detail-held-body]]:flex-1 [&>[data-detail-held-body]]:flex-col">{() => workbenchBody}</HeldRegion>
+    {showGate && gateDrawer()}{issueForm}
+  </>;
+
 }

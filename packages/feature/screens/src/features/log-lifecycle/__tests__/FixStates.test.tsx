@@ -6,6 +6,7 @@ import { GatePanel } from '../GatePanel';
 import { ModelsScreen } from '../ModelsScreen';
 import { RequestsScreen } from '../RequestsScreen';
 import { StageStepper } from '../presentation';
+import { protectedFixtures } from './presentation';
 
 const ui: Presentation = { page: p => p.children, table: p => <>{p.pageControls}{p.emptyAction}</>, drawer: () => null, timeline: () => null, trust: () => null };
 function props(state: Record<string, string> = {}): ScreenProps {
@@ -29,7 +30,7 @@ it('requires an explicit server-allowed Gate decision and a reason, and reconcil
 
 it.each([{ state: 'failed' }, { modelId: 'model' }, { priority: '1' }, { requestedFrom: '2026-11-01T12:00' }, { requestedTo: '2026-11-08T12:00' }])('explains filtered empty requests and clears every filter atomically: %o', async state => {
   // Queue settings are an independent read, so only the request empty state is asserted.
-  const p = props(state); render(<RequestsScreen {...p} />);
+  const p = props(state); render(<RequestsScreen {...protectedFixtures(p)} />);
   expect(screen.getByText('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toBeVisible();
   await userEvent.setup().click(screen.getByRole('button', { name: '필터 해제' }));
   expect(p.setState).toHaveBeenCalledTimes(1);
@@ -58,13 +59,13 @@ it('MEN-50 shows and clears the model ID condition even for empty results', asyn
   expect(p.setState).toHaveBeenCalledWith({ modelId: undefined, page: undefined });
 });
 it('marks the filter disclosure with the chevron icon, not a text glyph (#3728)', () => {
-  render(<RequestsScreen {...props()} state={{}} />);
+  render(<RequestsScreen {...protectedFixtures(props())} state={{}} />);
   const filters = screen.getByRole('button', { name: '추가 필터 (0)' });
   expect(filters.querySelector('svg')).not.toBeNull();
   expect(filters.textContent).toBe('추가 필터 (0)');
 });
 it('MEN-50 keeps invalid model input local instead of committing the URL', async () => {
-  const p = props(); render(<RequestsScreen {...p} />);
+  const p = props(); render(<RequestsScreen {...protectedFixtures(p)} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: '추가 필터 (0)' }));
   await user.type(screen.getByLabelText('모델 ID'), 'A-100');

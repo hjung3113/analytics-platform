@@ -63,6 +63,10 @@ const lifetimeReads = {
   roundDiscussion: lifetimeRefresh('roundDiscussion'),
 };
 type LifetimeRead = keyof typeof lifetimeReads;
+function vfReadOwner(params: Record<string, unknown>) {
+  return { projectId: ID, roundId: params.roundId, requestId: params.requestId, attemptId: params.attemptId };
+}
+
 function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; roundPath?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean; omitGatePermission?: boolean; probes?: boolean; contribute?: boolean; link?: boolean } = {}) {
   const projectId = options.projectId ?? ID;
   const extraPermissions = Array.isArray(extra) ? extra : [];
@@ -330,7 +334,8 @@ describe('lifecycle interactions with the real Kernel host', () => {
       const before = reads('evidenceStates');
       network(false);
       click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
-      await waitFor(() => expect(dialog()).toContain('R-002'));
+      await waitFor(() => expect(dialog()).toContain('규칙 상세'));
+      expect(dialog()).not.toContain('R-002');
       await act(async () => { await settleQueries(); });
       expect(dialog()).not.toContain('발췌 열람 전');
       expect([...document.querySelectorAll('button')].some(b => b.textContent === '발췌 보기')).toBe(false);
@@ -433,7 +438,12 @@ describe('lifecycle interactions with the real Kernel host', () => {
     });
   });
   it('uses 차수 in request registration errors returned by the server', async () => {
-    const t = mount('', 1, 'requests', q => q.endpoint === 'logLifecycle.queueStatus' ? ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: true }) : undefined);
+    const t = mount('', 1, 'requests', q => {
+      if (q.endpoint === 'logLifecycle.rounds') return ok({ rows: [{ ...round, projectId: B }] });
+      if (q.endpoint === 'logLifecycle.queueStatus') {
+        return ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: true });
+      }
+    });
     await waitFor(() => expect(button('요청 등록')).toBeTruthy());
     click(button('요청 등록'));
     await waitFor(() => expect(document.querySelector('[role="combobox"]#request-project')).not.toBeNull());
@@ -622,6 +632,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     }
     await waitFor(() => expect(t.sent).toHaveLength(1));
     await act(async () => { t.sent[0]!.resolve({ outcome: 'unknown', data: null, fieldErrors: [], version: null, replayed: false, correlationId: 'retry-test' }); await settleQueries(); });
+    await waitFor(() => expect(button('같은 요청 다시 확인')).toBeEnabled());
     click(button('같은 요청 다시 확인'));
     await waitFor(() => expect(t.sent).toHaveLength(2));
     expect(t.sent[1]!.request).toBe(t.sent[0]!.request);
@@ -1833,7 +1844,7 @@ it('re-reads VF detail on reopen and removes decision reasons when access is den
     if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
     if (!q.params.itemId) return ok({ ...body, selected: null });
     if (revoked) return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never>;
-    return ok({ ...body, selected: { ...row, reason, evidenceRefs: [], ruleResultIds: [], decisions: [{ ...decision, reason }] } });
+    return ok({ ...body, selected: { ...row, ...vfReadOwner(q.params), reason, evidenceRefs: [], ruleResultIds: [], decisions: [{ ...decision, reason }] } });
   });
   await waitFor(() => expect(button('VF-001')).toBeTruthy());
   click(button('VF-001'));
@@ -2704,7 +2715,8 @@ describe('workspace project lifetime and evidence', () => {
 
   it('marks and scrolls to the exact failure line while keeping the surrounding excerpt', async () => {
     mount('', 0, 'project', q => projected(q) ?? (q.endpoint === 'logLifecycle.roundLogEntryPreview'
-      ? ok({ rows: [{ row: 1, cells: ['before'] }, { row: 2, cells: ['failed'] }, { row: 3, cells: ['after'] }],
+      ? ok({ fileRef: previewRef, sha256: 'a'.repeat(64), lineCount: 3, nextFrom: null,
+        rows: [{ row: 1, cells: ['before'] }, { row: 2, cells: ['failed'] }, { row: 3, cells: ['after'] }],
         truncated: { columns: false, cells: false }, encodingReplaced: false }) : undefined));
     await waitFor(() => expect(roundSelector()).toBeVisible());
     selectWorkspaceRound('3차 종료');
@@ -3059,7 +3071,7 @@ it('restores the rule opened from VF under the review stage', async () => {
   const item = { itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold' };
   const read: NonNullable<typeof extraRead> = q => {
     if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
-    const selected = q.params.itemId ? { ...item, evidenceRefs: [], ruleResultIds: [ruleId], decisions: [] } : null;
+    const selected = q.params.itemId ? { ...item, ...vfReadOwner(q.params), evidenceRefs: [], ruleResultIds: [ruleId], decisions: [] } : null;
     return ok({ verdictRevision: 'synthetic', counts: { all: 1, pending: 0, stale: 0, hold: 1, missing: 0 },
       rows: [item], nextCursor: null, selected, followups: { updateNeeded: false } });
   };
@@ -3585,7 +3597,7 @@ describe('standalone Round Gate VF summary', () => {
       }
       const pending = target === earlier ? 9 : 1;
       return ok({ verdictRevision: 'synthetic', counts: { all: pending, pending, stale: 0, hold: 0, missing: 0 },
-        rows: [reviewItem], selected: q.params.itemId ? reviewItem : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
+        rows: [reviewItem], selected: q.params.itemId ? { ...reviewItem, ...vfReadOwner(q.params) } : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
     });
   }
 
@@ -3789,7 +3801,8 @@ describe('Round owner lifetime', () => {
     await sendGate(t);
     failed = true;
     await answer(t, 0, 'unknown');
-    await waitFor(() => expect(reason()).toBeNull());
+    await waitFor(() => expect(reason()).toBeDisabled());
+    expect(reason()).toHaveValue(gateDraftReason);
     failed = false;
     await retryRead();
     await retryWrite(t);
@@ -3844,7 +3857,8 @@ describe('Round owner lifetime', () => {
     failed = true;
     await answer(t, 0, 'unknown');
     await waitFor(() => expect(button(readRetry)).toBeEnabled());
-    expect(reason()).toBeNull();
+    expect(reason()).toBeDisabled();
+    expect(reason()).toHaveValue(gateDraftReason);
     expect(t.sent).toHaveLength(1);
     failed = false;
     await retryRead();
@@ -3862,7 +3876,8 @@ describe('Round owner lifetime', () => {
     expect(button('차수 종료', drawer)).toBeDisabled();
     expect(button(retryName, drawer)).toBeDisabled();
     failed = false;
-    await retryRead();
+    if (endpoint === 'roundDetail') click(button(readRetry, drawer));
+    else await retryRead();
     await retryWrite(t);
   });
 
@@ -3939,7 +3954,7 @@ describe('Round owner lifetime', () => {
       if (overridden) return overridden;
       if (q.endpoint === 'logLifecycle.vfReviewItems') return ok({
         verdictRevision: 'synthetic', counts: { all: 1, pending: 1, stale: 0, hold: 0, missing: 0 }, rows: [item],
-        selected: q.params.itemId ? item : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false },
+        selected: q.params.itemId ? { ...item, ...vfReadOwner(q.params) } : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false },
       });
       if (q.endpoint === 'logLifecycle.roundDiscussion') return ok({ rows: [] });
       return undefined;
@@ -4073,7 +4088,7 @@ describe('Round owner lifetime', () => {
       if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
       const pending = q.params.attemptId === B ? 1 : 9;
       return ok({ verdictRevision: 'synthetic', counts: { all: pending, pending, stale: 0, hold: 0, missing: 0 },
-        rows: [item], selected: q.params.itemId ? item : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
+        rows: [item], selected: q.params.itemId ? { ...item, ...vfReadOwner(q.params) } : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
     });
   }
 
@@ -4124,9 +4139,13 @@ describe('Round owner lifetime', () => {
     expect(await openVfItem()).toHaveValue('');
   });
 
-  function registrationHost() {
+  function registrationHost(holdRound?: () => Promise<void> | undefined) {
     let saved = false;
     const t = host('&stage=review&view=verify', q => {
+      if (q.endpoint === 'logLifecycle.roundDetail') {
+        const held = holdRound?.();
+        if (held) return held.then(() => twoRoundRead(q) ?? ok(round));
+      }
       if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: saved ? [issueRow(B, title)] : [] });
       if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(issueDetail(B, title, draft));
       if (q.endpoint.startsWith('logLifecycle.validationIssue')) return ok({ rows: [] });
@@ -4182,6 +4201,26 @@ describe('Round owner lifetime', () => {
     const t = registrationHost();
     await sendRegistration(t);
     await t.save(0);
+    await expectThread();
+  });
+
+  it('B keeps the saved Issue selection pending until its Round reveals', async () => {
+    let holdRound: Promise<void> | undefined;
+    let release!: () => void;
+    const t = registrationHost(() => holdRound);
+    await sendRegistration(t);
+    holdRound = new Promise<void>(resolve => { release = resolve; });
+    try {
+      const readsBefore = t.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail').length;
+      await t.refresh('roundDetail');
+      await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail').length).toBeGreaterThan(readsBefore));
+      await t.save(0);
+      expect(query().get('issue')).toBeNull();
+      expect(t.queries.some(q => q.endpoint === 'logLifecycle.validationIssueDetail')).toBe(false);
+    } finally {
+      holdRound = undefined;
+      await act(async () => release());
+    }
     await expectThread();
   });
 

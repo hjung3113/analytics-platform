@@ -7,10 +7,10 @@ import { useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  ProjectScreen, VF_CHOICES as VF_ITEM_DECISION_CHOICES,
+  VF_CHOICES as VF_ITEM_DECISION_CHOICES,
   type Project, type ReadState, type RoundDetail, type ScreenProps, type VfBinding, type VfChoice, type VfDetail, type VfReview, type VfRow, type WriteResult,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { drawer, installVfDom, vfDialog, vfStorage, vfUi, VfProviders } from './test-support';
+import { drawer, installVfDom, vfDialog, vfStorage, vfUi, VfProviders, ProjectScreen } from './test-support';
 
 const project = { id: 'project', model: { code: 'SYN-300' } } as Project;
 const round = {
@@ -102,10 +102,10 @@ function setup(options: HarnessOptions) {
       canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
       setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
       api: {
-        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
+        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string): ReadState<T> => {
           const values: Record<string, unknown> = { projectDetail: project, roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: options.requestDetail ? options.requestDetail(String(params.requestId)) : request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] } };
           // Per-instance memoization matching LifecyclePage's protected `usePlatformQuery`: a same-instance re-render does not re-fetch unless params change or the reader remounts.
-          const key = enabled && name === 'vfReviewItems' ? JSON.stringify(params) : null;
+          const key = enabled && name === 'vfReviewItems' ? JSON.stringify([params, readKey]) : null;
           const cached = useRef<{ key: string | null; result: ReadAnswer } | null>(null);
           if (name === 'roundDetail' && options.roundDetail) {
             const answer = options.roundDetail(String(params.roundId));
@@ -540,10 +540,12 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
     { label: 'attempt', away: { attempt: 'attempt-b' }, back: { attempt: attempt.id } },
     { label: 'request', away: { request: 'request-b' }, back: { request: request.id } },
   ])('F4: keeps a draft within one target and discards it when the $label changes (A → B → A)', async ({ label, away, back }) => {
-    const detail = makeDetail('VF-002');
     const { navigate } = setup({
       sessionGeneration: `gen-f4-${label}`,
-      read: params => done(makeReview({ rows: [detail], selected: params.itemId ? detail : null })),
+      read: params => {
+        const detail = makeDetail('VF-002', { requestId: String(params.requestId), attemptId: String(params.attemptId) });
+        return done(makeReview({ rows: [detail], selected: params.itemId ? detail : null }));
+      },
     });
     fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: 'A 초안' } });
     reopen('VF-002');
