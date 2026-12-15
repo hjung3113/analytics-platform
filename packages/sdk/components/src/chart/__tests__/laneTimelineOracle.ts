@@ -37,7 +37,9 @@ export function oldVisibleRects(model: OldModel, view: [number, number], width: 
       const inset = Math.min((segment.depth ?? 0) * 2, 11);
       const x = GUTTER + Math.max(0, (segment.start - view[0]) / (view[1] - view[0]) * plotWidth);
       const endX = GUTTER + Math.min(plotWidth, (segment.end - view[0]) / (view[1] - view[0]) * plotWidth);
-      rects.push({ ...model.byId.get(segment.id)!, x: Math.min(x, width - 1.5), y: laneIndex * ROW_HEIGHT - scroll + inset, width: Math.max(1.5, endX - x), height: ROW_HEIGHT - inset * 2 });
+      const item = model.byId.get(segment.id);
+      if (!item) throw new TypeError(`Missing oracle item for segment ${segment.id}`);
+      rects.push({ ...item, x: Math.min(x, width - 1.5), y: laneIndex * ROW_HEIGHT - scroll + inset, width: Math.max(1.5, endX - x), height: ROW_HEIGHT - inset * 2 });
     }
   }
   return rects.sort((a, b) => (a.segment.depth ?? 0) - (b.segment.depth ?? 0) || a.index - b.index);
