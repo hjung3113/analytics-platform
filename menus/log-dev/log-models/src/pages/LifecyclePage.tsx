@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
-import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
+import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailRegions, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useActorLabels, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { formatNumber, isRecord, personFallbackLabel, type AuditEvent, type Text } from '@ap/contracts';
-import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ProtectedModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProtectedPresentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
@@ -20,11 +20,13 @@ import { registrationText } from './registration.messages';
 import { exportWorkspaceResults, WorkspaceSendForm } from './WorkspaceSend';
 import { workspaceEntryExcerpt, WorkspaceLogTable, WorkspaceLogUpload } from './WorkspaceLogs';
 import { WorkspaceMaterials, WorkspaceMaterialUpload } from './WorkspaceMaterials';
-import { adapterEpoch, lifecycleApi as api, lifecycleIds } from './lifecycleApi';
+import { adapterEpoch, lifecycleApi as api, lifecycleIds, protectedLifecycleApi } from './lifecycleApi';
 
-function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, compact, compactDescription, hideTitle = !compact, embedded = false, pageControls, emptyAction, filterKey, loading }: TableParts<T>) {
+import { LegacyLifecycleDrawer } from './LifecycleDetailDrawer';
+
+function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, compact, compactDescription, hideTitle = !compact, embedded = false, pageControls, emptyAction, filterKey, loading, withholdRows }: TableParts<T>) {
   const { lang } = useI18n();
-  const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} compact={compact} compactDescription={compactDescription} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: summary ?? formatText(lifecycleMessages.rowCount(rows.length), lang), controls: pagination }} /></div>;
+  const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} compact={compact} compactDescription={compactDescription} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} withholdRowsWhileLoading={withholdRows} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={withholdRows && loading ? undefined : { summary: summary ?? formatText(lifecycleMessages.rowCount(rows.length), lang), controls: pagination }} /></div>;
   return embedded ? <EmbeddedPane>{table}</EmbeddedPane> : table;
 }
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
@@ -254,7 +256,7 @@ function LifecycleFrame({ parts }: { parts: Parameters<Presentation['page']>[0] 
 function LifecycleDrawer({ parts }: { parts: Parameters<Presentation['drawer']>[0] }) {
   const { tx } = useI18n();
   useUnsavedGuard(parts.dirty ?? false);
-  return <DetailDrawer id={parts.id} title={parts.title} copyPage={null} subtitle={parts.subtitle} onClose={parts.requestClose} returnFocusRef={parts.returnFocusRef} tabs={[{ id: 'detail', label: tx(lifecycleMessages.detailTab), content: parts.body }]} />;
+  return <LegacyLifecycleDrawer id={parts.id} title={parts.title} copyPage={null} subtitle={parts.subtitle} onClose={parts.requestClose} returnFocusRef={parts.returnFocusRef} tabs={[{ id: 'detail', label: tx(lifecycleMessages.detailTab), content: parts.body }]} />;
 }
 const IssueCommentHost = createContext<ReturnType<typeof useIssueComments> | null>(null);
 
@@ -298,6 +300,8 @@ const ui: Presentation = {
   trust: (reasons, completedAt) => completedAt ? <DataTrustIndicator summary wrap showWithoutTrust trust={null} assessments={reasons.length ? [{ kind: 'coverage', state: 'unknown', reason: 'check_failed', detail: reasons.join(', ') }] : []} /> : null,
 };
 
+const protectedUi: ProtectedPresentation = { ...ui, region: parts => <DetailRegions {...parts} /> };
+
 export default function LifecyclePage({ params = {} }: PageProps) {
   const platform = usePlatform();
   const { page, pageParam, setPage, navigate, linkTo, can, user, revision, adapter } = platform;
@@ -327,7 +331,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     // The RuleSet history of the validation rules menu (#1496); a registry without that menu shows the name without a link.
     RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, can, pageParam, setPage, linkTo]);
   const projectId = params.projectId?.toLowerCase();
-  const roundId = params.roundId;
+  const roundId = params.roundId?.toLowerCase();
   const [resetLogsFor, setResetLogsFor] = useState<string>();
   const clearLogsReset = useCallback(() => setResetLogsFor(undefined), []);
   const isWorkspace = !!projectId && !roundId;
@@ -384,11 +388,11 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       },
       previewEvidence: (id, file, line, opener, onClose) => workspaceEntryExcerpt({ ui, roundId: id, file, line, opener, onClose }),
       logs: (round, { suspended }) => <WorkspaceLogTable key={round.id} ui={ui} round={round} suspended={suspended} />,
-    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} emptyModelSearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.requests)} /> : register === 'new' ? <RegistrationEntry /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={ui} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
+    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} emptyModelSearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.requests)} /> : register === 'new' ? <RegistrationEntry /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={protectedUi} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
       Picker: PersonPicker,
       search: searchPeople,
       initialOptions: ownerCandidates,
       initialOptionsLabel: tx(lifecycleMessages.ownerCandidates),
-    } : undefined} /> : <ModelsScreen {...props} emptySearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.models)} />}
+    } : undefined} /> : <ProtectedModelsScreen {...props} api={protectedLifecycleApi} emptySearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.models)} />}
   </VfIssueDraftScope></PeopleNamesScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
 }

@@ -1,5 +1,5 @@
 // VOC list and navigation count read methods.
-import type { ListVocsQuery, VocListItem } from '@ap/feature-shared';
+import { type ListVocsQuery, type VocListItem, isInboxOnlyVocTab } from '@ap/feature-shared';
 import { HttpError } from '../../../lib/errors.js';
 import {
   type Scope,
@@ -33,6 +33,19 @@ function assertMySeverityQuery(query: CountVocsQuery & { sort?: string | undefin
   }
 }
 
+function assertTabForView(view: ListVocsQuery['view'], tab: ListVocsQuery['tab']): void {
+  if (tab === 'waiting' && view !== 'triage') {
+    throw new HttpError('validation.failed', 'tab=waiting is only valid for view=triage', {
+      fields: [{ path: ['tab'], code: 'invalid_for_view' }],
+    });
+  }
+  if (view !== 'inbox' && isInboxOnlyVocTab(tab)) {
+    throw new HttpError('validation.failed', `tab=${tab} is only valid for view=inbox`, {
+      fields: [{ path: ['tab'], code: 'invalid_for_view' }],
+    });
+  }
+}
+
 export function createVocListReaders(deps: VocReadServiceDeps) {
   async function countVocs(args: {
     actor: ReadActorContext;
@@ -47,11 +60,7 @@ export function createVocListReaders(deps: VocReadServiceDeps) {
     const areaFilter = query['filter.analytics_area'];
     const analyticsAreaId =
       areaFilter === 'unset' ? undefined : (areaFilter ?? query.analyticsAreaId);
-    if (tab === 'waiting' && view !== 'triage') {
-      throw new HttpError('validation.failed', 'tab=waiting is only valid for view=triage', {
-        fields: [{ path: ['tab'], code: 'invalid_for_view' }],
-      });
-    }
+    assertTabForView(view, tab);
     const [readScope, triageScope] = await Promise.all([
       scopes?.read() ?? actorReadScope(deps.db, actor),
       view === 'triage' ? (scopes?.triage() ?? actorTriageScope(deps.db, actor)) : undefined,
@@ -71,6 +80,7 @@ export function createVocListReaders(deps: VocReadServiceDeps) {
       view,
       ...(actorIdForMyFilter !== undefined ? { actorIdForMyFilter } : {}),
       ...(tab !== undefined ? { tab } : {}),
+      ...(tab === 'mine' ? { actorIdForOwnerFilter: actor.actor_id } : {}),
       ...(filterSeverity !== undefined ? { filterSeverity } : {}),
       ...(filterReporterFacingStatus !== undefined ? { filterReporterFacingStatus } : {}),
       ...(filterOwner !== undefined ? { filterOwner } : {}),
@@ -137,11 +147,7 @@ export function createVocListReaders(deps: VocReadServiceDeps) {
     }
 
     // ── 2. Tab filter cross-view validation ──────────────────────────────────
-    if (tab === 'waiting' && view !== 'triage') {
-      throw new HttpError('validation.failed', 'tab=waiting is only valid for view=triage', {
-        fields: [{ path: ['tab'], code: 'invalid_for_view' }],
-      });
-    }
+    assertTabForView(view, tab);
 
     // ── 2b. pin_voc_id cross-view validation (#383) ──────────────────────────
     const pinVocId = query.pin_voc_id;
@@ -223,6 +229,7 @@ export function createVocListReaders(deps: VocReadServiceDeps) {
     };
     if (actorIdForMyFilter !== undefined) repoArgs.actorIdForMyFilter = actorIdForMyFilter;
     if (tab !== undefined) repoArgs.tab = tab;
+    if (tab === 'mine') repoArgs.actorIdForOwnerFilter = actor.actor_id;
     if (filterSeverity !== undefined) repoArgs.filterSeverity = filterSeverity;
     if (filterReporterFacingStatus !== undefined)
       repoArgs.filterReporterFacingStatus = filterReporterFacingStatus;
@@ -307,7 +314,8 @@ export function createVocListReaders(deps: VocReadServiceDeps) {
     let out_of_scope_summary:
       | { count: number; severity_distribution: Record<string, number> }
       | undefined;
-    if (view === 'inbox' && readScope.kind === 'scoped') {
+    // Mine is a private assignment queue and has no workspace-wide summary.
+    if (view === 'inbox' && tab !== 'mine' && readScope.kind === 'scoped') {
       const summary = await repoRead.outOfScopeSummary(deps.db, {
         workspaceId: actor.workspace_id,
         effectiveScope,

@@ -34,6 +34,8 @@
     "src/modules/menu-query/__tests__/home-notices-read-menu-drift.test.ts",
     "src/modules/log-explorer/__tests__/menu-source-row-drift.test.ts",
     "src/modules/improvement-items/__tests__/item-menu-drift.test.ts",
+    "src/modules/log-lifecycle/__tests__/project-round-read-drift.test.ts",
+    "src/modules/log-lifecycle/__tests__/request-read-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/issue-state-menu-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/validation-issue-references-menu-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/validation-issue-file-menu-drift.test.ts",

@@ -1,4 +1,5 @@
-import { DetailDrawer, FileAttachmentRegion, LoadingBlock, OutcomeView, StateMessage, useCursorWalk, useDetailPartLoading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
+import { LegacyLifecycleDrawer } from '../LifecycleDetailDrawer';
+import { FileAttachmentRegion, LoadingBlock, OutcomeView, StateMessage, useCursorWalk, useDetailPartLoading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatSummaryTime, useActorLabels, useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge } from '@ap/ui';
 import { useState, type ReactNode } from 'react';
@@ -132,7 +133,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
         <IssueDetailLoading loading={loadingFiles || roundNamesLoading} />
         {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute} canDelete={canDelete}
-          onPreview={preview.openFile} link={preview.link} status={fileStatus}
+          onPreview={preview.openFile} link={preview.link} attachmentQueryPending={loadingFiles} status={fileStatus}
           linkFailed={fileMessages.linkFailed} deleteHint={fileMessages.removeHint} deletePending={remove.pending}
           deleteFile={(attachmentId, reason) => remove.run({ issueId, attachmentId, reason })}
           renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · {uploader(file.uploadedBy)}</>} />}
@@ -174,7 +175,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
       reading: detail.status === 'loading' };
   }
 
-  return <><DetailDrawer identity={issueId} title={readable ? <><span className="font-mono">VI-{readable.displayNo}</span> {readable.title}</> : tx(issueText.detail)}
+  return <><LegacyLifecycleDrawer identity={issueId} title={readable ? <><span className="font-mono">VI-{readable.displayNo}</span> {readable.title}</> : tx(issueText.detail)}
     titleLines={2} subtitle={tx(issueText.subtitle)} onClose={onClose} returnFocusRef={returnFocusRef}
     copyPage={route?.menu.id === 'log-model-round' ? {} : null} tabs={[{ id: 'detail', label: tx(issueText.detail), regions }]} />{readable ? preview.dialog : null}</>;
 }

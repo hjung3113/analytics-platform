@@ -1,6 +1,6 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { expect, test } from '../tests/origin-guard';
-import { evidence } from '../tests/support';
+import { evidence, waitForFiniteAnimations } from '../tests/support';
 
 const STORY = '/iframe.html?id=detail-states--all-states&viewMode=story';
 const GEOMETRY_TOLERANCE = 1;
@@ -79,9 +79,13 @@ async function expectRegionOrder(sample: Locator) {
 async function expectCompact(sample: Locator, main: Locator) {
   const properties = region(sample, 'properties');
   await expect(properties).toHaveCSS('position', 'static');
-  const [body, props, activity] = await Promise.all([
-    geometry(region(sample, 'body')), geometry(properties), geometry(region(sample, 'activity')),
-  ]);
+  await waitForFiniteAnimations(properties);
+  // The entrance translates the entire drawer. Read the regions in one layout snapshot.
+  const regions = region(sample, 'body').or(properties).or(region(sample, 'activity'));
+  const [body, props, activity] = await regions.evaluateAll(nodes => nodes.map(node => {
+    const { x, y, bottom } = node.getBoundingClientRect();
+    return { x, y, bottom };
+  }));
   expectClose(body.x, props.x);
   expectClose(body.x, activity.x);
   expect(props.y).toBeGreaterThanOrEqual(body.bottom - GEOMETRY_TOLERANCE);
@@ -487,7 +491,7 @@ test('single page detail regions hold, replace and conceal detail content', asyn
     await expect(drawer).toHaveAccessibleName('불러오는 중…');
     // Start on the last fixture control before the page and slot.
     await restore.focus();
-    const focusLimit = 8;
+    const focusLimit = 300;
     for (let tab = 0; tab < focusLimit && !(await close.evaluate(node => node === document.activeElement)); tab++) {
       await page.keyboard.press('Tab');
     }

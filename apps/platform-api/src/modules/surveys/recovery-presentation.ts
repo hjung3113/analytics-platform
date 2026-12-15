@@ -1,8 +1,19 @@
 import { createHash } from 'node:crypto';
-import type { RecoveryPresentationPatch } from '@ap/feature-shared';
+import type {
+  RecoveryPresentationPatch,
+  recoveryPresentationSchema,
+  recoveryResolutionSchema,
+} from '@ap/feature-shared';
+import type {
+  RecoveryEvidence,
+  RecoveryIdentityState,
+  RecoveryOutcome,
+  RecoveryPresentationState,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { lockRecoveryCommand, requireRecoveryCommandLock } from '../../db/recovery-command-lock.js';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { sqlUuidArray } from '../../db/sql-arrays.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
@@ -19,9 +30,47 @@ export type OutcomeRecoveryCapture = {
   workspaceId: string;
   responseId: string;
   surveyId: string;
-  state: 'active' | 'resolved' | 'withdrawn';
+  state: RecoveryIdentityState;
 };
-async function state(tx: Tx, workspaceId: string, responseId: string) {
+
+type ResponsePresentation = z.infer<typeof recoveryPresentationSchema>;
+type ResponseRecoveryItem = {
+  response_id: string;
+  occurrence: number | null;
+  presentation: ResponsePresentation;
+};
+type ResponseRecoveryDetails = ResponseRecoveryItem & { state: RecoveryIdentityState };
+// Preserve JSON omission if the presentation write returns no row.
+type ResponseRecoveryPatch =
+  | ResponseRecoveryItem
+  | { response_id: string; occurrence: number; presentation: undefined };
+type ResponseRecoveryHistoryItem = z.infer<typeof recoveryResolutionSchema> & {
+  id: string;
+  response_id: string;
+  occurrence: number;
+};
+type RecoveryPage = {
+  computed_at: string;
+  total: number;
+  page: { has_more: boolean; cursor?: string };
+};
+type ResponseRecoveryList = RecoveryPage & {
+  items: ResponseRecoveryItem[];
+  visible_total: number;
+  hidden_total: number;
+};
+type ResponseRecoveryHistory = RecoveryPage & {
+  items: ResponseRecoveryHistoryItem[];
+  window_start: string | undefined;
+};
+
+const activeStateSql = stateLiteral<RecoveryIdentityState>('active');
+
+async function state(
+  tx: Tx,
+  workspaceId: string,
+  responseId: string,
+): Promise<RecoveryIdentityState> {
   const current = await readOutcomeFollowUpState(tx, workspaceId, responseId);
   if (
     !current ||
@@ -30,8 +79,8 @@ async function state(tx: Tx, workspaceId: string, responseId: string) {
     !current.meets_threshold ||
     current.survey_status !== 'closed'
   )
-    return 'withdrawn' as const;
-  return current.resolution === 'open' ? ('active' as const) : ('resolved' as const);
+    return 'withdrawn';
+  return current.resolution === 'open' ? 'active' : 'resolved';
 }
 /** Private recorder seam. It discloses nothing; public callers must cross the personal gate. */
 export async function captureOutcomeRecovery(
@@ -53,25 +102,25 @@ export async function finishOutcomeRecovery(
   captured: OutcomeRecoveryCapture,
   actorId: string | null,
   action: string | null,
-  evidence: 'command' | 'observation' = 'command',
+  evidence: RecoveryEvidence = 'command',
 ) {
   const next = await state(tx, captured.workspaceId, captured.responseId);
   if (next === captured.state) return;
   if (next === 'active' || captured.state === 'active')
     await tx.execute(sql`INSERT INTO survey.outcome_recovery_identities
     (workspace_id,outcome_recovery_item_id,category,source_id,occurrence,state)
-    VALUES (${captured.workspaceId}::uuid,${captured.responseId},'bad-outcome-response-no-followup',${captured.responseId}::uuid,1,'active')
+    VALUES (${captured.workspaceId}::uuid,${captured.responseId},'bad-outcome-response-no-followup',${captured.responseId}::uuid,1,${activeStateSql})
     ON CONFLICT (workspace_id,outcome_recovery_item_id) DO NOTHING`);
   const stored = (
     await tx.execute<{
       occurrence: number;
-      state: string;
+      state: RecoveryIdentityState;
     }>(sql`SELECT occurrence,state FROM survey.outcome_recovery_identities
     WHERE workspace_id=${captured.workspaceId}::uuid AND outcome_recovery_item_id=${captured.responseId} FOR UPDATE`)
   ).rows[0];
   if (!stored) return;
   if (evidence === 'command' && captured.state === 'active' && stored.state !== 'active') {
-    await tx.execute(sql`UPDATE survey.outcome_recovery_identities SET occurrence=occurrence+1,state='active'
+    await tx.execute(sql`UPDATE survey.outcome_recovery_identities SET occurrence=occurrence+1,state=${activeStateSql}
       WHERE workspace_id=${captured.workspaceId}::uuid AND outcome_recovery_item_id=${captured.responseId}`);
     stored.occurrence += 1;
     stored.state = 'active';
@@ -80,9 +129,9 @@ export async function finishOutcomeRecovery(
   if (stored.state === 'active' && next !== 'active')
     await tx.execute(sql`INSERT INTO survey.outcome_recovery_history
     (workspace_id,outcome_recovery_item_id,occurrence,resolved_at,outcome,evidence,actor_id,action)
-    VALUES (${captured.workspaceId}::uuid,${captured.responseId},${stored.occurrence},clock_timestamp(),${next},${evidence},${actorId}::uuid,${action})
+    VALUES (${captured.workspaceId}::uuid,${captured.responseId},${stored.occurrence},clock_timestamp(),${next satisfies RecoveryOutcome},${evidence satisfies RecoveryEvidence},${actorId}::uuid,${action})
     ON CONFLICT (workspace_id,outcome_recovery_item_id,occurrence) DO NOTHING`);
-  await tx.execute(sql`UPDATE survey.outcome_recovery_identities SET state=${next},occurrence=occurrence+${next === 'active' ? 1 : 0},observed_at=clock_timestamp()
+  await tx.execute(sql`UPDATE survey.outcome_recovery_identities SET state=${next satisfies RecoveryIdentityState},occurrence=occurrence+${next === 'active' ? 1 : 0},observed_at=clock_timestamp()
     WHERE workspace_id=${captured.workspaceId}::uuid AND outcome_recovery_item_id=${captured.responseId}`);
 }
 export async function captureFindingOutcomeRecovery(
@@ -138,7 +187,7 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
     actor: SurveysActor,
     responseId: string,
     input: RecoveryPresentationPatch,
-  ) {
+  ): Promise<ResponseRecoveryPatch> {
     return deps.db.transaction(async (tx) => {
       await lockRecoveryCommand(tx, actor.workspace_id);
       const { subject } = await resolveSurveyResponseEvidenceAccess(
@@ -159,12 +208,12 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
       if (input.action !== 'restore')
         await tx.execute(sql`INSERT INTO survey.outcome_recovery_identities
         (workspace_id,outcome_recovery_item_id,category,source_id,managed_system_id,occurrence,state)
-        VALUES (${actor.workspace_id}::uuid,${responseId},'bad-outcome-response-no-followup',${responseId}::uuid,${subject.primary_managed_system_id}::uuid,1,'active')
+        VALUES (${actor.workspace_id}::uuid,${responseId},'bad-outcome-response-no-followup',${responseId}::uuid,${subject.primary_managed_system_id}::uuid,1,${activeStateSql})
         ON CONFLICT (workspace_id,outcome_recovery_item_id) DO NOTHING`);
       const identity = (
         await tx.execute<{
           occurrence: number;
-          state: string;
+          state: RecoveryIdentityState;
         }>(sql`SELECT occurrence,state FROM survey.outcome_recovery_identities
         WHERE workspace_id=${actor.workspace_id}::uuid AND outcome_recovery_item_id=${responseId} FOR UPDATE`)
       ).rows[0];
@@ -175,7 +224,7 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
           presentation: { state: 'visible', snoozed_until: null },
         };
       if (captured.state === 'active' && identity.state !== 'active') {
-        await tx.execute(sql`UPDATE survey.outcome_recovery_identities SET state='active',occurrence=occurrence+1,observed_at=clock_timestamp()
+        await tx.execute(sql`UPDATE survey.outcome_recovery_identities SET state=${activeStateSql},occurrence=occurrence+1,observed_at=clock_timestamp()
           WHERE workspace_id=${actor.workspace_id}::uuid AND outcome_recovery_item_id=${responseId}`);
         identity.occurrence += 1;
       }
@@ -186,19 +235,19 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
           ? sql`now()+${input.days}::int*interval '1 day'`
           : sql`NULL::timestamptz`;
       const row = (
-        await tx.execute<{
-          state: string;
-          snoozed_until: string | null;
-        }>(sql`INSERT INTO survey.outcome_recovery_presentations
+        await tx.execute<ResponsePresentation>(sql`INSERT INTO survey.outcome_recovery_presentations
         (workspace_id,outcome_recovery_item_id,actor_id,occurrence,state,snoozed_until)
-        VALUES (${actor.workspace_id}::uuid,${responseId},${actor.actor_id}::uuid,${identity.occurrence},${presentation},${until})
+        VALUES (${actor.workspace_id}::uuid,${responseId},${actor.actor_id}::uuid,${identity.occurrence},${presentation satisfies RecoveryPresentationState},${until})
         ON CONFLICT (workspace_id,outcome_recovery_item_id,actor_id,occurrence) DO UPDATE SET state=EXCLUDED.state,snoozed_until=EXCLUDED.snoozed_until
         RETURNING state,to_char(snoozed_until AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS snoozed_until`)
       ).rows[0];
       return { response_id: responseId, occurrence: identity.occurrence, presentation: row };
     });
   }
-  async function getOutcomeRecoveryPresentation(actor: SurveysActor, responseId: string) {
+  async function getOutcomeRecoveryPresentation(
+    actor: SurveysActor,
+    responseId: string,
+  ): Promise<ResponseRecoveryDetails> {
     return deps.db.transaction(async (tx) => {
       const { subject } = await resolveSurveyResponseEvidenceAccess(
         deps,
@@ -211,9 +260,9 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
       const stored = (
         await tx.execute<{
           occurrence: number;
-          state: string;
-          presentation_state: string;
-          snoozed_until: string | null;
+          state: RecoveryIdentityState;
+          presentation_state: ResponsePresentation['state'];
+          snoozed_until: ResponsePresentation['snoozed_until'];
         }>(sql`
         SELECT i.occurrence,i.state,
           CASE WHEN p.state='muted' THEN 'muted' WHEN p.state='snoozed' AND p.snoozed_until>now() THEN 'snoozed' ELSE 'visible' END AS presentation_state,
@@ -239,7 +288,7 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
     actor: SurveysActor,
     surveyId: string,
     query: { presentation: 'visible' | 'hidden'; limit: number; cursor?: string | undefined },
-  ) {
+  ): Promise<ResponseRecoveryList> {
     return deps.db.transaction(async (tx) => {
       const source = await findSurvey(tx, actor.workspace_id, surveyId);
       if (!source || source.type !== 'outcome')
@@ -291,11 +340,7 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
           total: number;
           visible_total: number;
           hidden_total: number;
-          items: Array<{
-            response_id: string;
-            occurrence: number | null;
-            presentation: { state: string; snoozed_until: string | null };
-          }>;
+          items: ResponseRecoveryItem[];
         }>(sql`
         WITH permitted AS MATERIALIZED (SELECT response_id FROM survey.read_outcome_recovery_sources(${actor.workspace_id}::uuid,${surveyId}::uuid)),
         matched AS MATERIALIZED (
@@ -346,7 +391,7 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
     actor: SurveysActor,
     surveyId: string,
     query: { limit: number; cursor?: string | undefined },
-  ) {
+  ): Promise<ResponseRecoveryHistory> {
     return deps.db.transaction(async (tx) => {
       const source = await findSurvey(tx, actor.workspace_id, surveyId);
       if (!source || source.type !== 'outcome')
@@ -393,15 +438,7 @@ export function createOutcomeRecoveryPresentation(deps: SurveysServiceDeps) {
         await tx.execute<{
           total: number;
           window_start: string;
-          items: Array<{
-            id: string;
-            response_id: string;
-            occurrence: number;
-            resolved_at: string;
-            outcome: string;
-            evidence: string;
-            action: string | null;
-          }>;
+          items: ResponseRecoveryHistoryItem[];
         }>(sql`
         WITH permitted AS MATERIALIZED (SELECT DISTINCT response_id FROM survey.read_outcome_follow_up_items_personal(${actor.workspace_id}::uuid,${surveyId}::uuid)),
         matched AS MATERIALIZED (SELECT h.* FROM survey.outcome_recovery_history h JOIN permitted p ON p.response_id=h.outcome_recovery_item_id::uuid
@@ -479,7 +516,7 @@ export async function observeOutcomeRecovery(
     if (!stored && captured.state === 'active')
       await tx.execute(sql`INSERT INTO survey.outcome_recovery_identities
       (workspace_id,outcome_recovery_item_id,category,source_id,occurrence,state)
-      VALUES (${workspaceId}::uuid,${row.response_id},'bad-outcome-response-no-followup',${row.response_id}::uuid,1,'active')
+      VALUES (${workspaceId}::uuid,${row.response_id},'bad-outcome-response-no-followup',${row.response_id}::uuid,1,${activeStateSql})
       ON CONFLICT (workspace_id,outcome_recovery_item_id) DO NOTHING`);
     if (stored)
       await finishOutcomeRecovery(

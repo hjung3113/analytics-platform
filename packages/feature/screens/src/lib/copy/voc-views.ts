@@ -17,6 +17,11 @@ export const VOC_TRIAGE_EMPTY_DESCRIPTION =
   '현재 범위에 분류할 VOC가 없습니다. 새 VOC가 들어오면 자동으로 추가됩니다.';
 export const VOC_TRIAGE_TAB_EMPTY_LABEL = '이 탭에 해당하는 VOC가 없습니다';
 
+export const VOC_INBOX_ASSIGNMENT_COPY = {
+  ko: { all: '전체', mine: '내 담당', mineEmpty: '직접 담당한 VOC가 없습니다' },
+  en: { all: 'All', mine: 'Assigned to me', mineEmpty: 'No feedback is assigned to you' },
+} as const;
+
 export const VOC_INBOX_NO_LINK_TAB_LABEL = GLOSSARY.noLink;
 export const VOC_INBOX_LABEL = 'VOC 처리함';
 

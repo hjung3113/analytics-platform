@@ -16,6 +16,32 @@ const { AllStates } = composeStories(stories, { decorators: [withPlatform] });
 
 afterEach(cleanup);
 
+it('defines the long person selection as a runnable form state', () => {
+  const id = 'person-picker-long-selection';
+  const { container } = render(<AllStates />);
+  const card = container.querySelector<HTMLElement>(`[data-state-card="${id}"]`);
+  if (!card) throw new Error(`${id}: missing form state card`);
+  const launch = within(card).queryByRole('button', { name: '예시 열기' });
+  if (!launch) throw new Error(`${id}: missing runnable form example`);
+  fireEvent.click(launch);
+  expect(card.querySelector('[data-form-example]'), `${id}: form example did not mount`).not.toBeNull();
+});
+
+it('restores the full initial person label when the active example is launched again', () => {
+  const { container } = render(<AllStates />);
+  const card = container.querySelector<HTMLElement>('[data-state-card="person-picker-long-selection"]')!;
+  const example = within(card);
+  const launch = example.getByRole('button', { name: '예시 열기' });
+  const picker = () => example.getByRole('combobox', { name: '점검 담당자' });
+  const initial = '김민준 · minjun.kim.production-inspection-shift-coordination';
+  fireEvent.click(launch);
+  expect(picker().textContent).toBe(initial);
+  fireEvent.click(example.getByRole('button', { name: `${initial} 선택 해제` }));
+  expect(picker().textContent).toBe('사람 선택');
+  fireEvent.click(launch);
+  expect(picker().textContent).toBe(initial);
+});
+
 it('mounts a named example for each form state', () => {
   const { container } = render(<AllStates />);
   for (const id of Object.keys(formStates)) {
@@ -69,6 +95,11 @@ const requiredBehavior = {
   'form-submit-blocked-reason': ['validates and focuses an invalid field when the described submit is pressed'],
   'form-submit-saving': ['replaces the shortcut chip visually with a spinner while pending without changing accessible name or aria state'],
   'person-picker-invalid': ['connects its label, required state and validation error'],
+  'person-picker-long-selection': [
+    'forwards the inset clear placement for a selected person',
+    'clears the selection by Backspace and with its clear button',
+    'searches and selects with arrows and Enter, and Escape dismisses the choices',
+  ],
   'entity-picker-invalid': ['associates the field error and required state with the named control'],
   'entity-picker-long-selection': ['searches by name and uses the same single line after keyboard selection'],
   'status-change-inline-error': ['refuses a whitespace-only required reason and focuses the linked field'],
@@ -113,7 +144,7 @@ it('resolves reused popup examples and explains unsupported and deferred states 
   }
   for (const id of [
     'select-compact-field', 'select-choice-readonly', 'choice-invalid-border',
-    'date-picker-readonly-compact', 'rich-editor-invalid', 'person-picker-long-selection',
+    'date-picker-readonly-compact', 'rich-editor-invalid',
   ] as const) {
     expect(formStateExceptions[id]?.trim(), `${id}: missing scope reason`).toBeTruthy();
   }

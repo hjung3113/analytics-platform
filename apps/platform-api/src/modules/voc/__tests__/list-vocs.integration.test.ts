@@ -18,9 +18,10 @@ import { type DbHandle, createDb } from '../../../db/client.js';
 import { buildServer } from '../../../server.js';
 import { insertDevActor } from '../../../test-support/actor-fixtures.js';
 import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
-import { createAa, insertMsDirectly } from '../../../test-support/core-fixtures.js';
+import { createAa, insertMsDirectly, insertTeamDirectly } from '../../../test-support/core-fixtures.js';
 import { randomUUID, uid } from '../../../test-support/ids.js';
 import { denyCapability, grantCapability } from '../../../test-support/permissions-fixtures.js';
+import { paragraphDoc } from '../../../test-support/rich-content-fixtures.js';
 import { cleanupReadTestTables, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 import type { CountVocsQuery } from '../index.js';
 import { createVocReadService } from '../read-service.js';
@@ -85,6 +86,192 @@ describe.skipIf(!runIntegration)('GET /vocs (#15 C4 — list)', () => {
     await app?.close();
     await dbHandle?.close();
     await migrateHandle?.close();
+  });
+
+  it('4037: selects direct assignments in the authenticated read scope before paging', async ({ onTestFinished }) => {
+    const allowed = await insertMsDirectly(dbHandle, WORKSPACE_ID, uid(SLUG_PREFIX), 'Mine allowed');
+    const restricted = await insertMsDirectly(dbHandle, WORKSPACE_ID, uid(SLUG_PREFIX), 'Mine restricted');
+    const actor = await insertDevActor(dbHandle, WORKSPACE_ID, uid('mine-developer'));
+    const cookie = await loginAs(app, actor.externalId);
+    const read = (search: string) => app.inject({
+      url: `/vocs?view=inbox&${search}`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` },
+    });
+    const make = (ms: string, title: string, ownerUserId?: string) =>
+      insertVocDirectly(dbHandle, WORKSPACE_ID, ms, reporterId, title, {
+        severity: 'high',
+        ...(ownerUserId !== undefined ? { ownerUserId } : {}),
+      });
+
+    const first = await make(allowed, 'Mine match', actor.id);
+    const second = await make(allowed, 'Mine match', actor.id);
+    const third = await make(allowed, 'Mine match', actor.id);
+    const areaMismatch = await make(allowed, 'Mine match', actor.id);
+    const archived = await make(allowed, 'Mine match', actor.id);
+    const inaccessible = await make(restricted, 'Mine match', actor.id);
+    const other = await make(allowed, 'Mine match', reporterId);
+    const teamOnly = await make(allowed, 'Mine match');
+    const team = await insertTeamDirectly(migrateHandle, WORKSPACE_ID, uid('mine-team'));
+    onTestFinished(async () => {
+      await dbHandle.pool.query(
+        'update voc.vocs set owner_team_id=null where workspace_id=$1 and id=$2 and owner_team_id=$3',
+        [WORKSPACE_ID, teamOnly.id, team],
+      );
+      await migrateHandle.pool.query('delete from core.teams where workspace_id=$1 and id=$2', [
+        WORKSPACE_ID,
+        team,
+      ]);
+    });
+    await dbHandle.pool.query('update voc.vocs set owner_team_id=$1 where id=$2', [team, teamOnly.id]);
+    const areaSlug = uid(SLUG_PREFIX);
+    onTestFinished(async () => {
+      await migrateHandle.pool.query(
+        `delete from core.audit_log
+         where workspace_id=$1 and actor_id=$2 and event_type='analytics_area_registered'
+           and subject_id in (
+             select id from core.analytics_areas
+             where workspace_id=$1 and managed_system_id=$3 and slug=$4
+           )`,
+        [WORKSPACE_ID, adminActorId, allowed, areaSlug],
+      );
+    });
+    const area = await createAa(app, adminCookie, { managed_system_id: allowed, slug: areaSlug, name: 'Mine Area' });
+    const sameTime = [first.id, second.id, third.id];
+    await dbHandle.pool.query(
+      "update voc.vocs set analytics_area_id=$1, created_at='2020-01-01' where id=any($2::uuid[])",
+      [area, [...sameTime, archived.id, other.id, teamOnly.id]],
+    );
+    await dbHandle.pool.query("update voc.vocs set created_at='2020-01-02' where id=any($1::uuid[])", [[other.id, teamOnly.id]]);
+    await dbHandle.pool.query("update voc.vocs set created_at='2019-12-31' where id=$1", [areaMismatch.id]);
+    await dbHandle.pool.query("update voc.vocs set archived_at=now() where id=$1", [archived.id]);
+    await dbHandle.pool.query("update voc.vocs set reporter_facing_status='closed' where id=$1", [second.id]);
+    await dbHandle.pool.query("update voc.vocs set reporter_facing_status='resolved' where id=$1", [third.id]);
+
+    const denied = await read('tab=mine');
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json()).not.toHaveProperty('out_of_scope_summary');
+    await grantCapability(dbHandle, WORKSPACE_ID, actor.id, 'voc.read', allowed, adminActorId);
+    await grantCapability(dbHandle, WORKSPACE_ID, actor.id, 'voc.triage', restricted, adminActorId);
+
+    const filters = `filter.analytics_area=${area}&filter.severity=high&q=Mine%20match&limit=2`;
+    const unfiltered = await read('limit=2');
+    expect(unfiltered.statusCode).toBe(200);
+    expect(unfiltered.json().out_of_scope_summary.count).toBe(1);
+    expect(unfiltered.json().items.map((item: { id: string }) => item.id).sort()).toEqual([other.id, teamOnly.id].sort());
+
+    const mine = `tab=mine&${filters}&actor_id=${reporterId}&owner_user_id=${reporterId}`;
+    const mineFirst = await read(mine);
+    expect(mineFirst.statusCode).toBe(200);
+    const pageOne = mineFirst.json();
+    expect(pageOne.page.has_more).toBe(true);
+    expect(pageOne.page.cursor).toEqual(expect.any(String));
+    expect(pageOne).not.toHaveProperty('out_of_scope_summary');
+
+    const mineNext = await read(`${mine}&cursor=${encodeURIComponent(pageOne.page.cursor)}`);
+    expect(mineNext.statusCode).toBe(200);
+    const pageTwo = mineNext.json();
+    expect(pageTwo.page).toEqual({ has_more: false });
+    expect(pageTwo).not.toHaveProperty('out_of_scope_summary');
+    const items = [...pageOne.items, ...pageTwo.items];
+    expect(items.map((item) => item.id)).toEqual(sameTime.toSorted().reverse());
+    expect(items.map((item) => item.reporter_facing_status).sort()).toEqual(['closed', 'received', 'resolved']);
+    expect(items.every((item) => item.owner_user_id === actor.id)).toBe(true);
+
+    const allMine = await read('tab=mine');
+    expect(allMine.statusCode).toBe(200);
+    expect(allMine.json().items.map((item: { id: string }) => item.id).sort()).toEqual([...sameTime, areaMismatch.id].sort());
+    expect(allMine.json()).not.toHaveProperty('out_of_scope_summary');
+    expect(allMine.body).not.toContain(inaccessible.id);
+    expect((await read(`tab=mine&managed_system_id=${restricted}`)).statusCode).toBe(403);
+    const service = createVocReadService({
+      db: dbHandle.db,
+      checkService: undefined as never,
+      entityLinksService: undefined as never,
+    });
+    expect(await service.countVocs({
+      actor: { actor_id: actor.id, workspace_id: WORKSPACE_ID, role_level: 'developer' },
+      query: { view: 'inbox', tab: 'mine', 'filter.analytics_area': area, 'filter.severity': ['high'] },
+    })).toBe(items.length);
+    const resolved = await read('tab=mine&filter.reporter_facing_status=resolved');
+    expect(resolved.statusCode).toBe(200);
+    expect(resolved.json().items.map((item: { id: string }) => item.id)).toEqual([third.id]);
+  });
+
+  it('4037: keeps a VOC in Mine after the operator resolves and closes it', async ({ onTestFinished }) => {
+    const ms = await insertMsDirectly(dbHandle, WORKSPACE_ID, uid(SLUG_PREFIX), 'Complete Mine');
+    const voc = await insertVocDirectly(dbHandle, WORKSPACE_ID, ms, reporterId, 'Worked VOC', {
+      triageState: 'triaged',
+      ownerUserId: adminActorId,
+    });
+    const idempotencyKeys: string[] = [];
+    onTestFinished(async () => {
+      // Shared read teardown scopes audit rows and receipts to synthetic actors.
+      await migrateHandle.pool.query(
+        `delete from core.audit_log
+         where workspace_id=$1 and actor_id=$2 and subject_type='voc' and subject_id=$3
+           and event_type in ('public_update_created', 'reporter_facing_status_changed')`,
+        [WORKSPACE_ID, adminActorId, voc.id],
+      );
+      await dbHandle.pool.query(
+        'delete from core.idempotency_keys where actor_id=$1 and key=any($2::uuid[])',
+        [adminActorId, idempotencyKeys],
+      );
+    });
+    await dbHandle.pool.query("update voc.vocs set reporter_facing_status='progress' where id=$1", [voc.id]);
+    const cookie = `${SESSION_COOKIE_NAME}=${adminCookie}`;
+    for (const status of ['resolved', 'closed']) {
+      const idempotencyKey = randomUUID();
+      idempotencyKeys.push(idempotencyKey);
+      const command = await app.inject({
+        method: 'POST',
+        url: `/vocs/${voc.id}/public-updates`,
+        headers: { cookie, 'idempotency-key': idempotencyKey },
+        payload: {
+          skip_public_update: false,
+          body_rich_content: paragraphDoc('Work complete'),
+          next_reporter_facing_status: status,
+        },
+      });
+      expect(command.statusCode, command.body).toBe(201);
+      const transition = await migrateHandle.pool.query<{ to_status: string }>(
+        `select detail->>'to' as to_status from core.audit_log
+         where subject_id=$1 and event_type='reporter_facing_status_changed' and detail->>'to'=$2`,
+        [voc.id, status],
+      );
+      expect(transition.rows).toEqual([{ to_status: status }]);
+      const reopenedQueue = await app.inject({
+        url: `/vocs?view=inbox&tab=mine&managed_system_id=${ms}`,
+        headers: { cookie },
+      });
+      expect(reopenedQueue.statusCode).toBe(200);
+      expect(reopenedQueue.json().items).toMatchObject([
+        { id: voc.id, reporter_facing_status: status, owner_user_id: adminActorId },
+      ]);
+    }
+  });
+
+  it.each([
+    ['my', 'mine'], ['my', 'all'], ['triage', 'mine'], ['triage', 'all'],
+  ])('4037: rejects Inbox-only tab %s/%s', async (view, tab) => {
+    const response = await app.inject({
+      url: `/vocs?view=${view}&tab=${tab}`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${adminCookie}` },
+    });
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toMatchObject({
+      code: 'validation.failed',
+      detail: { fields: [{ path: ['tab'], code: 'invalid_for_view' }] },
+    });
+  });
+
+  it('4037: explicit Inbox All has the same result as the tabless API', async () => {
+    const url = '/vocs?view=inbox&limit=2';
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${adminCookie}` };
+    const implicit = await app.inject({ url, headers });
+    const explicit = await app.inject({ url: `${url}&tab=all`, headers });
+    expect(implicit.statusCode).toBe(200);
+    expect(explicit.statusCode).toBe(200);
+    expect(explicit.json()).toEqual(implicit.json());
   });
 
   it('1077: exact Area intersects scope and recovery tabs, agrees with counts, and writes nothing', async () => {

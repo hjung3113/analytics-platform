@@ -43,7 +43,7 @@ test.describe('Mono table typography (#2726)', () => {
 
 test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-0105)', () => {
   for (const [lang, headers] of [
-    ['ko', [['action', '작업'], ['targetType', '대상 유형'], ['changes', '변경 필드'], ['original', '원본']]],
+    ['ko', [['action', '작업'], ['source', '출처'], ['targetType', '대상 유형'], ['changes', '변경 필드'], ['original', '원본']]],
     ['en', [['action', 'Action'], ['source', 'Source'], ['targetType', 'Target type'],
       ['changes', 'Changed fields'], ['original', 'Raw']]],
   ] as const) {
@@ -57,7 +57,7 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
       for (const [id, label] of headers) {
         const text = table.locator(`[role="columnheader"][data-column="${id}"]`).getByText(label, { exact: true });
         await expect(text).toBeVisible();
-        expect(await text.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+        expect(await text.evaluate(node => node.scrollWidth - node.clientWidth), label).toBeLessThanOrEqual(1);
       }
     });
   }
@@ -102,15 +102,24 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
         .toEqual(['at', 'actor', 'action', 'source', 'targetType', 'targetId', 'changes', 'original', 'reason', '_action']);
       expect(await table.evaluate(node => node.parentElement?.scrollLeft)).toBe(0);
       expect(await actions.evaluate(node => getComputedStyle(node).position)).toBe('sticky');
-      await expect(table.getByRole('button', { name: viewName, exact: true }).first()).toBeVisible();
-      // 1425 is what is left of 1440 beside a classic vertical scrollbar.
-      for (const width of [1440, 1425]) {
+      const viewRaw = table.getByRole('button', { name: viewName, exact: true }).first();
+      await expect(viewRaw).toBeVisible();
+      // A classic vertical scrollbar can leave as little as 1425px. Check each width
+      // because the action column can switch between compact and full in this range.
+      for (let width = 1425; width <= 1440; width += 1) {
         await page.setViewportSize({ width, height: 900 });
         await expect(async () => {
           const originalBox = (await original.boundingBox())!;
           const actionBox = (await actions.boundingBox())!;
           expect(originalBox.x + originalBox.width, `원본 column at ${width}`).toBeLessThanOrEqual(actionBox.x);
-        }).toPass();
+          const rawReceivesPointer = await viewRaw.evaluate(button => {
+            const { x, y, width, height } = button.getBoundingClientRect();
+            const hit = button.ownerDocument.elementFromPoint(x + width / 2, y + height / 2);
+            return button.contains(hit);
+          });
+          expect(rawReceivesPointer, `원본 button at ${width}`).toBe(true);
+          expect(await table.evaluate(node => node.parentElement?.scrollLeft), `scroll at ${width}`).toBe(0);
+        }).toPass({ timeout: 2000 });
       }
     });
   }

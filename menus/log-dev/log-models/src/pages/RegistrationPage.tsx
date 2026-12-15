@@ -1,51 +1,64 @@
 import { useActionOutcome } from '@ap/components';
 import { formatNumber, isUuid, personFallbackLabel, type Text } from '@ap/contracts';
 import {
-  formatModelLabel, formText, isClosedProjectStage, projectText, sharedText, writeErrorText, ProjectRegistrationFields, ReadView, WriteError,
-  type Model, type Presentation, type ProjectOwnerInput, type ProjectRegistrationInput, type WriteResult,
+  formatModelLabel, formText, isClosedProjectStage, projectText, sharedText, writeErrorText, ProjectRegistrationFields, ReadView, WriteError, HeldRegion, evaluateSubject, proveRead, useSubject,
+  type Model, type ProtectedPresentation, type ReadState, type SubjectHandle, type ProjectOwnerInput, type ProjectRegistrationInput, type WriteResult,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { PlatformLink, useI18n, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
-import { Button, FieldList, FieldRow, FormLayout, Stepper, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { Button, FieldList, FieldRow, FormLayout, Stepper, TransientOverlayScope, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
+import { useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
-import { lifecycleApi } from './lifecycleApi';
+import { protectedLifecycleApi } from './lifecycleApi';
 import { ProjectSoftwarePicker } from './ProjectSoftwarePicker';
 import { FileRefusals, RegistrationAttachments, useRegistrationBatch } from './RegistrationAttachments';
 import { registrationText as text } from './registration.messages';
-import { registrationWrites, useRegistrationStart } from './useRegistrationStart';
+import { registrationModel, registrationWrites, useRegistrationStart } from './useRegistrationStart';
 
 const stepLabels = { model: text.modelStep, logs: text.logStep, review: text.startStep } as const;
 type Stage = keyof typeof stepLabels;
 const steps = Object.keys(stepLabels) as Stage[];
 const ATTACH_STEP_INDEX = registrationWrites.findIndex(({ id }) => id === 'attach');
 type Draft = { form: ProjectRegistrationInput; documents: string[]; logs: string[] };
+const emptyDraft: Draft = { form: { kind: 'new', owner: null, software: null, targetDate: '' }, documents: [], logs: [] };
 const errorFields = { owner: 'ownerActorId', software: 'softwareId', targetDate: 'targetDate', kind: undefined } as const;
 const sameInput = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 
+type ModelRead = ReadState<{ rows: Model[] }>;
+
 export function RegistrationPage({ ui, modelId, draftScope, projectOwner }: {
-  ui: Presentation; modelId: string; draftScope: string | null; projectOwner: ProjectOwnerInput | undefined;
+  ui: ProtectedPresentation; modelId: string; draftScope: string | null; projectOwner: ProjectOwnerInput | undefined;
 }) {
   const { tx } = useI18n();
-  const query = lifecycleApi.useRead<{ rows: Model[] }>('models', {
+  const query = protectedLifecycleApi.useRead<{ rows: Model[] }>('models', {
     includeClosedProjects: true, pageSize: 1, filters: [{ id: 'id', op: 'in', value: [modelId] }],
+  }, true, 'registration-model');
+  const subject = evaluateSubject(modelId, proveRead(query, data => registrationModel(data, modelId)));
+  const [wizard, setWizard] = useState<{ generation: number; initial: Draft; lost: boolean } | null>(null);
+  if (subject.value && (!wizard || wizard.lost)) {
+    const form = { ...emptyDraft.form, kind: subject.value.project ? 'redevelopment' : 'new', owner: projectOwner?.initialOptions[0] ?? null };
+    setWizard({ generation: (wizard?.generation ?? -1) + 1, initial: { ...emptyDraft, form }, lost: false });
+  } else if (subject.isLost && wizard && !wizard.lost) {
+    setWizard({ ...wizard, lost: true });
+  }
+  const draftKey = JSON.stringify(['registration', draftScope, modelId]);
+  const [draft, setDraft, { discard }] = useSessionDraft(draftKey, wizard?.initial ?? emptyDraft, {
+    ready: wizard !== null, isEqual: sameInput,
   });
-  return ui.page({ title: tx(text.title), children: <ReadView query={query} empty={tx(text.modelMissing)}>{data => {
-    const model = data.rows.find(row => row.id === modelId);
-    return model ? <Wizard model={model} draftKey={JSON.stringify(['registration', draftScope, modelId])} projectOwner={projectOwner} refreshModel={query.retry} />
-      : <p role="status">{tx(text.modelMissing)}</p>;
-  }}</ReadView> });
+  const outcome = <ReadView query={query} empty={tx(text.modelMissing)}>{() =>
+    <p role="status">{tx(text.modelMissing)}</p>}</ReadView>;
+  return ui.page({ title: tx(text.title), children: <>
+    {(!wizard || subject.isLost) && outcome}
+    {wizard && <Wizard key={wizard.generation} ui={ui} modelId={modelId} initial={wizard.initial} draft={draft} setDraft={setDraft} discard={discard} subject={subject}
+      modelRead={query} modelOutcome={outcome} projectOwner={projectOwner} />}
+  </> });
 }
 
-function Wizard({ model, draftKey, projectOwner, refreshModel }: {
-  model: Model; draftKey: string; projectOwner: ProjectOwnerInput | undefined; refreshModel(): void;
+function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, modelRead, modelOutcome, projectOwner }: {
+  ui: ProtectedPresentation; modelId: string; initial: Draft; draft: Draft; setDraft: Dispatch<SetStateAction<Draft>>; discard(): void; subject: SubjectHandle<Model>; modelRead: ModelRead;
+  modelOutcome: React.ReactNode; projectOwner: ProjectOwnerInput | undefined;
 }) {
   const { lang, tx } = useI18n();
   const { can, setPage, linkTo, navigate } = usePlatform();
-  const [initial] = useState<Draft>(() => ({
-    form: { kind: model.project ? 'redevelopment' : 'new', owner: projectOwner?.initialOptions[0] ?? null, software: null, targetDate: '' },
-    documents: [], logs: [],
-  }));
-  const [draft, setDraft, { discard }] = useSessionDraft(draftKey, initial, { isEqual: sameInput });
   const releaseGuard = useUnsavedGuard(!sameInput(draft, initial), { leaves: 'address', onDiscard: discard });
   const [stage, setStage] = useState<Stage>('model');
   const [dateValid, setDateValid] = useState(true);
@@ -66,17 +79,23 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const outcome = useActionOutcome();
   const documents = useRegistrationBatch(draft.documents, ids => setDraft(value => ({ ...value, documents: ids })), 'documents');
   const logs = useRegistrationBatch(draft.logs, ids => setDraft(value => ({ ...value, logs: ids })), 'logs');
-  const { state, start } = useRegistrationStart();
+  const { send: withModel } = useSubject(subject);
+  const { state, start, proof, proofNotice } = useRegistrationStart(modelId, modelRead, subject);
+  useLayoutEffect(() => { if (subject.isLost) discard(); }, [subject.isLost, discard]);
+  const model = subject.value;
+  const suspended = !subject.isHeld;
   const { cursor } = state;
   const failure = state.status === 'failed' ? state.result : null;
-  const openProject = model.project && !isClosedProjectStage(model.project.stage) ? model.project : null;
-  const existing = cursor.next === 'create' && (
+  const openProject = model?.project && !isClosedProjectStage(model.project.stage) ? model.project : null;
+  const existing = !suspended && cursor.next === 'create' && (
     failure?.fieldErrors.some(field => field.code === 'open_project_exists') ||
     (state.status === 'idle' && openProject !== null)
   );
-  const stageChanged = cursor.next === 'open' && failure?.fieldErrors.some(field => field.code === 'project_stage_changed');
+  const stageChanged = !suspended && cursor.next === 'open' && failure?.fieldErrors.some(field => field.code === 'project_stage_changed');
   const running = state.status === 'running';
   const locked = running || failure?.outcome === 'unknown';
+  const fieldsLocked = suspended || locked || cursor.next !== 'create';
+  const retired = state.status === 'retired';
   const activeWrites = registrationWrites.filter(({ id }) => id === 'create' || (id === 'attach' ? draft.documents.length : draft.logs.length));
   const writeIndex = registrationWrites.findIndex(({ id }) => id === cursor.next);
   const denied = activeWrites.find(write => !can(write.permission));
@@ -89,7 +108,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const stageIndex = steps.indexOf(stage);
   const emptyLogReason = !draft.logs.length ? uploadReason ?? tx(text.chooseLogs) : undefined;
   const logNextReason = logs.inspectionReason ?? (logs.uploading ? logWaitingReason ?? tx(text.uploadingLogs) : emptyLogReason);
-  const startDisabled = !!reason || running || !!existing || stageChanged || (locked && !failure?.retry) || documents.blocked || logs.blocked;
+  const startDisabled = !proof.isHeld || retired || (cursor.next === 'create' && model?.active === false) || !!reason || running || !!existing || stageChanged || (locked && !failure?.retry) || documents.blocked || logs.blocked;
   const completedWrites = activeWrites.filter(write => registrationWrites.indexOf(write) < writeIndex).map(write => write.id);
 
   const validation = useValidatedSubmit<{ ownerActorId: string; softwareId: string; targetDate: string }>({
@@ -98,6 +117,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       ...(!dateValid ? { targetDate: tx(formText.targetDateInvalid) } : {}),
     }),
     onValid: () => {
+      if (suspended) return;
       if (stage === 'model' && !documents.blocked) setStage('logs');
       if (stage === 'logs' && !logs.blocked) logs.validate(() => setStage(current => current === 'logs' ? 'review' : current));
     },
@@ -105,7 +125,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
 
   function onFailure(step: typeof cursor.next, result: WriteResult) {
     if (step !== 'create') return;
-    if (result.fieldErrors.some(field => field.code === 'open_project_exists')) { refreshModel(); return; }
+    if (result.fieldErrors.some(field => field.code === 'open_project_exists')) { modelRead.retry(); return; }
     const errors = Object.fromEntries(result.fieldErrors.flatMap(({ path, code }) => {
       const [field] = path;
       if (!field || path.length !== 1 || !Object.values(errorFields).some(key => key === field)) return [];
@@ -119,7 +139,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
 
   function submit() {
     if (startDisabled) return;
-    void start({ modelId: model.id, fields: draft.form, documents: draft.documents, logs: draft.logs }, projectId => {
+    void start({ modelId, fields: draft.form, documents: draft.documents, logs: draft.logs }, projectId => {
       discard();
       releaseGuard();
       outcome.report({ ok: true, value: projectId }, { success: tx(draft.logs.length ? text.queued : text.saved), onError: () => {} });
@@ -147,6 +167,10 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
     }
   }
 
+  if (subject.isLost) return null;
+  const modelBanner = <HeldRegion ui={ui} subject={subject} outcome={modelOutcome}>
+    {value => <p className="t-body">{formatModelLabel(value.code, value.name)}</p>}
+  </HeldRegion>;
   return <form noValidate className="break-keep" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
     onSubmit={event => {
       if (stage === 'review') { event.preventDefault(); submit(); }
@@ -158,11 +182,11 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
         <Button type="button" variant="secondary" disabled={running} onClick={() => setPage({ register: null }, { focus: 'page' })}>{tx(text.cancel)}</Button>
         {stage !== 'model' && <Button type="button" variant="secondary" disabled={locked}
           onClick={() => setStage(stage === 'logs' ? 'model' : 'logs')}>{tx(text.back)}</Button>}
-        {stage === 'logs' && !draft.logs.length && <Button type="button" variant="secondary" disabled={logs.blocked}
+        {stage === 'logs' && !draft.logs.length && <Button type="button" variant="secondary" disabled={suspended || logs.blocked}
           onClick={() => setStage('review')}>{tx(text.skipLogs)}</Button>}
         <Button type="submit" variant="primary"
           aria-describedby={stage === 'review' || (stage === 'logs' && logNextReason) ? reasonId : undefined}
-          disabled={{ model: documents.blocked, logs: logs.blocked || !draft.logs.length, review: startDisabled }[stage]}>
+          disabled={suspended || { model: documents.blocked, logs: logs.blocked || !draft.logs.length, review: startDisabled }[stage]}>
           {tx(stage === 'review' ? startLabel : text.next)}
         </Button>
         {stage === 'logs' && <p id={reasonId} className="min-h-5 basis-full text-right t-caption text-text-secondary">
@@ -171,6 +195,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       </>}>
       <h2 ref={stepHeading} tabIndex={-1} className="t-section-title">{tx(stepLabels[stage])}</h2>
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{tx(stepLabels[stage])}</span>
+      {stage === 'logs' && suspended && modelBanner}
       {existing && <>
         <p role="alert">{tx(text.existing)}</p>
         {openProject && isUuid(openProject.projectId) && <p className="t-body">
@@ -178,23 +203,28 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
         </p>}
       </>}
       <div hidden={stage !== 'model'}><div className="grid gap-4">
-        <p className="t-body">{formatModelLabel(model.code, model.name)}</p>
-        <ProjectRegistrationFields modelId={model.id} value={draft.form} errors={validation.errors}
-          locked={locked || cursor.next !== 'create'} dateValid={dateValid} setDateValid={setDateValid}
-          projectOwner={projectOwner} ProjectSoftwarePicker={ProjectSoftwarePicker} onChange={(key, value) => {
-            setDraft(old => ({ ...old, form: { ...old.form, [key]: value } }));
-            const errorField = errorFields[key];
-            if (errorField) validation.clearError(errorField);
-          }} />
-        <RegistrationAttachments kind="documents" ids={draft.documents} batch={documents} locked={locked || writeIndex > ATTACH_STEP_INDEX} reason={uploadReason} stepHeading={stepHeading} />
+        {stage === 'model' && modelBanner}
+        <TransientOverlayScope active={!suspended}>
+          <ProjectRegistrationFields modelId={modelId} value={draft.form} errors={validation.errors}
+            locked={fieldsLocked} dateValid={dateValid} setDateValid={setDateValid}
+            projectOwner={projectOwner} ProjectSoftwarePicker={ProjectSoftwarePicker} onChange={(key, value) => {
+              if (fieldsLocked) return;
+              withModel(() => {
+                setDraft(old => ({ ...old, form: { ...old.form, [key]: value } }));
+                const errorField = errorFields[key];
+                if (errorField) validation.clearError(errorField);
+              });
+            }} />
+        </TransientOverlayScope>
+        <RegistrationAttachments kind="documents" ids={draft.documents} batch={documents} locked={suspended || locked || writeIndex > ATTACH_STEP_INDEX} reason={uploadReason} stepHeading={stepHeading} />
       </div></div>
 
       <div hidden={stage !== 'logs'}><div className="grid gap-4">
-        <RegistrationAttachments kind="logs" ids={draft.logs} batch={logs} onWaitingReasonChange={setLogWaitingReason} locked={locked || cursor.next === 'request'} reason={uploadReason} stepHeading={stepHeading} />
+        <RegistrationAttachments kind="logs" ids={draft.logs} batch={logs} onWaitingReasonChange={setLogWaitingReason} locked={suspended || locked || cursor.next === 'request'} reason={uploadReason} stepHeading={stepHeading} />
       </div></div>
       {stage === 'review' && <>
         <FieldList>
-          <FieldRow inset="none" label={tx(projectText.model)}>{formatModelLabel(model.code, model.name)}</FieldRow>
+          <FieldRow inset="none" label={tx(projectText.model)}>{modelBanner}</FieldRow>
 
           <FieldRow inset="none" label={tx(formText.projectKind)}>{tx(kind === 'new' ? formText.kindNew : formText.kindRedevelopment)}</FieldRow>
           <FieldRow inset="none" label={tx(projectText.owner)}>{owner ? personFallbackLabel({ id: owner.userId, displayName: owner.displayName, unavailableText: tx(sharedText.unknownName) }) : tx(sharedText.unassigned)}</FieldRow>
@@ -217,11 +247,14 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
               })} />
           </div>
         </section>
-        {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={attaching ? 'documents' : 'logs'} />}
+        {!!proofNotice && !suspended && <ReadView query={proofNotice as ReadState<unknown>}>{() =>
+          <p role="status">{tx(sharedText.notFound)}</p>}</ReadView>}
+        {retired && !proofNotice && !suspended && <p role="alert">{tx(sharedText.notFound)}</p>}
+        {!suspended && fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={attaching ? 'documents' : 'logs'} />}
         {stageChanged
           ? <p role="alert" className="text-sm text-text-danger-label">{tx(text.stageChanged)}</p>
-          : !existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
-        {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
+          : !suspended && !existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
+        {!suspended && proof.isHeld && failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
           <PlatformLink className="text-accent-primary underline" href={workspace(linkedProject)}>{tx(text.workspace)}</PlatformLink>
           {' · '}{tx(text.continueInWorkspace)}
         </p>}

@@ -88,7 +88,8 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     if (value.expectedStage !== undefined && project.stage !== value.expectedStage) {
       throw invalid({ path: ['expectedStage'], code: 'project_stage_changed' });
     }
-    if (!isOpenStage(project.stage)) throw invalid({ path: ['projectId'], code: 'project_not_open' });
+    const stage = project.stage;
+    if (!isOpenStage(stage)) throw invalid({ path: ['projectId'], code: 'project_not_open' });
     const seq = value.expectedRoundSeq === undefined ? undefined : await nextRoundSeq(tx, ws, project.id);
     if (seq !== value.expectedRoundSeq) throw invalid({ path: ['expectedRoundSeq'], code: 'round_seq_changed' });
     const attachmentIds = 'logUploads' in value ? value.logUploads.attachmentIds : [];
@@ -109,7 +110,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
           projectId: project.id,
           ownerModelId: project.modelId,
           ownerSoftwareId: project.softwareId,
-          stage: project.stage,
+          stage,
           sampleSet,
           sampleManifestDigest: sampleManifestDigest(sampleSet),
           specPin,

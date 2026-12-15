@@ -1,7 +1,8 @@
 import type { MouseEventHandler, ReactNode } from 'react';
 import { AlertTriangle, Check, ChevronDown, Clock3, Minus, UserRound, X } from 'lucide-react';
 import { Button, Callout, FormField, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Stepper, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
-import { GATE_TEXT, REASON_TEXT, STAGES, STAGE_TEXT, STATE_TEXT, type ReadState, type WriteResult } from './contracts';
+import { GATE_TEXT, REASON_TEXT, STAGES, STAGE_TEXT, STATE_TEXT, type ProtectedPresentation, type ReadState, type WriteResult } from './contracts';
+import { assertSubject, type SubjectHandle } from './readAdmission';
 import { sharedText, writeErrorText } from './messages';
 import { useHostText } from '../../lib/host/host-text';
 
@@ -50,6 +51,21 @@ export function ReadView<T>({ query, empty, emptyAction, children }: { query: Re
   if (!query.data) return <ReadEmpty text={empty ?? tx(sharedText.notFound)} action={emptyAction} />;
   return children(query.data);
 }
+export function HeldRegion<T>({ ui, subject, outcome, children }: {
+  ui: Pick<ProtectedPresentation, 'region'>;
+  subject: SubjectHandle<T>;
+  outcome: ReactNode;
+  children(value: T): ReactNode;
+}) {
+  assertSubject(subject);
+  return ui.region({
+    identity: subject.key,
+    reading: subject.keepsHeldOutput,
+    terminal: !subject.isHeld && !subject.keepsHeldOutput,
+    children: subject.value === null ? outcome : children(subject.value),
+  });
+}
+
 export function Choice({ label, value, onChange, options, disabled = false }: { label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; disabled?: boolean }) { return <div className="grid min-w-0 content-start gap-2"><span className="text-xs text-text-secondary">{label}</span><Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent>{options.map(([id, text]) => <SelectItem key={id} value={id}>{text}</SelectItem>)}</SelectContent></Select></div>; }
 /** A select validated on submit (#2574): `FormField` names it, marks it «· 필수» and ties its error to the trigger. */
 export function ChoiceField({ id, label, value, onChange, options, hint, error, errorRole, disabled = false, required = true }: {

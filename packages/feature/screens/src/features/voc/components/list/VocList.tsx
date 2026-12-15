@@ -89,6 +89,7 @@ export interface VocListProps {
    * the search empty state instead of the queue/my-VOC copy.
    */
   searching?: boolean;
+  emptyTitle?: string;
   areaFiltered?: boolean;
   areaLabel?: string;
   /** Retry handler for error variant. */
@@ -132,6 +133,7 @@ function VocListContent({
   onSelect,
   view,
   searching,
+  emptyTitle,
   areaFiltered,
   areaLabel,
   onRetry,
@@ -190,6 +192,9 @@ function VocListContent({
     // copy would wrongly imply there is nothing to find.
     if (searching) {
       return <ListStateMessage variant="empty" title={VOC_SEARCH_EMPTY_LABEL} />;
+    }
+    if (emptyTitle !== undefined) {
+      return <ListStateMessage variant="empty" title={emptyTitle} />;
     }
     if (view === 'my') {
       return (

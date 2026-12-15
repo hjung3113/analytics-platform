@@ -93,7 +93,7 @@ type Reread = Extract<Landing, { kind: 'reread' }>;
  * Own the write above the drawer's protected regions. The scoped host retains submitted text if a denied re-read closes
  * the drawer, and the success landing passes from the offer to the linked issue.
  */
-export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: string, onChanged?: () => void) {
+export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: string, onChanged?: () => void, canSend?: () => boolean) {
   const { user } = usePlatform();
   const actions = { create: api.useAction(ACTION.create), link: api.useAction(ACTION.link) };
   const findIssueNo = useIssueNoLookup();
@@ -113,12 +113,14 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
   const busy = sending !== null || actions.create.pending || actions.link.pending;
 
   async function send(which: Command, preparation: Prepared | (() => Promise<Prepared>)) {
+    if (canSend && !canSend()) return;
     setSending(which);
     update({ answer: null });
     let mark: Reread | undefined;
     try {
       // Dispatch ready fields in the submit turn, before opening another item can replace the drawer.
       const prepared = typeof preparation === 'function' ? await preparation() : preparation;
+      if (canSend && !canSend()) return;
       if ('failure' in prepared) {
         answer(answerOf(which, prepared.failure));
         return;

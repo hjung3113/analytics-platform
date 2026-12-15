@@ -8,7 +8,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 // The dispatch outcome set has no `not_found`, so an unknown or other-workspace id answers `ok` with `data: null`
 // (`rounds` and `projectEvents` of an unknown project: an empty page). The reads write nothing.
 
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointHandlerArgs, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { gateAvailability } from './gate-availability.js';
 import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
@@ -40,16 +40,16 @@ import { listRoundLogFiles } from './repositories/round-log-list.js';
 type Judge = (params: Record<string, unknown>) => ParamsJudgment;
 type Actor = PlatformActor;
 
-function declareRead(
+function declareRead<const Name extends string, Result extends EndpointResult>(
   deps: LogLifecycleDeps,
-  name: string,
+  name: Name,
   paramKeys: readonly string[],
   judge: Judge,
-  run: (actor: Actor, params: Record<string, unknown>) => Promise<EndpointResult>,
-): MenuEndpointDeclaration {
+  run: (actor: Actor, params: Record<string, unknown>) => Promise<Result>,
+) {
   return {
     spec: {
-      id: `logLifecycle.${name}`,
+      id: `logLifecycle.${name}` as const,
       menuId: LOG_MODELS_MENU_ID,
       paramKeys,
       permission: 'platform:view',
@@ -59,17 +59,17 @@ function declareRead(
     },
     authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
     validate: (params) => judge(params),
-    async handle(args) {
+    async handle(args: EndpointHandlerArgs) {
       const judged = judge(args.params);
-      if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
+      if (!judged.ok) return { outcome: 'error' as const, data: null, message: judged.message };
       return run(args.actor, args.params);
     },
-  };
+  } satisfies MenuEndpointDeclaration<Result['data'] | null>;
 }
 
 const judgeOf = (parse: (p: Record<string, unknown>) => ParamsJudgment): Judge => (p) => parse(p);
 
-export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclaration[] {
+export function lifecycleEndpoints(deps: LogLifecycleDeps) {
   const readHierarchy = hierarchyReader(deps);
   return [
     ...validationIssueEndpoints(deps),
@@ -82,7 +82,7 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       return { outcome: 'ok', data: await listModels(deps.db, { ...parsed.value, workspaceId: actor.workspace_id }, viewerOf(actor)) };
     }),
-    declareRead(deps, 'projectDetail', PROJECT_PARAM_KEYS, judgeOf(parseProjectParams), async (actor, params) => {
+    markTypedHandler(declareRead(deps, 'projectDetail', PROJECT_PARAM_KEYS, judgeOf(parseProjectParams), async (actor, params) => {
       const parsed = parseProjectParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       const detail = await getProjectDetail(deps.db, actor.workspace_id, parsed.value, viewerOf(actor));
@@ -90,7 +90,7 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
       // Current Gate state (#1446 e): the stage the Gate would take the project to, and the newest decision (basis summary only).
       const gate = await projectGateState(deps.db, actor.workspace_id, detail.id, viewerOf(actor));
       return { outcome: 'ok', data: { ...detail, gateTarget: gateTargetFor(detail.stage), gate } };
-    }),
+    })),
     declareRead(deps, 'projectMaterials', PROJECT_PARAM_KEYS, judgeOf(parseProjectParams), async (actor, params) => {
       const parsed = parseProjectParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
@@ -112,11 +112,11 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
       const data = await listProjectEvents(deps.db, actor.workspace_id, parsed.value, viewerOf(actor));
       return { outcome: 'ok', data };
     }),
-    declareRead(deps, 'rounds', ROUNDS_PARAM_KEYS, judgeOf(parseRoundsParams), async (actor, params) => {
+    markTypedHandler(declareRead(deps, 'rounds', ROUNDS_PARAM_KEYS, judgeOf(parseRoundsParams), async (actor, params) => {
       const parsed = parseRoundsParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       return { outcome: 'ok', data: await listRounds(deps.db, actor.workspace_id, parsed.value, viewerOf(actor)) };
-    }),
+    })),
     declareRead(deps, 'roundLogFiles', ROUND_PARAM_KEYS, parseRoundParams, async (actor, params) => {
       const parsed = parseRoundParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
@@ -125,14 +125,14 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
       });
       return { outcome: 'ok', data };
     }),
-    declareRead(deps, 'roundDetail', ROUND_PARAM_KEYS, judgeOf(parseRoundParams), async (actor, params) => {
+    markTypedHandler(declareRead(deps, 'roundDetail', ROUND_PARAM_KEYS, judgeOf(parseRoundParams), async (actor, params) => {
       const parsed = parseRoundParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       const detail = await getRoundDetail(deps.db, actor.workspace_id, parsed.value, viewerOf(actor));
       if (!detail) return { outcome: 'ok', data: null };
       // The Gate decision history of the Round, oldest first. Readers of the Round read every decider's reason text.
       return { outcome: 'ok', data: { ...detail, gateDecisions: await gateHistoryOfRound(deps.db, actor.workspace_id, detail.id, viewerOf(actor)), gateAvailability: await gateAvailability(deps, actor, detail) } };
-    }),
+    })),
     // Manual validation attachment of a round (#1451): the attachments linked to it. Same read right and visibility as the round
     // itself; an unknown or other-workspace round answers `ok` with `data: null`. The bytes go through
     // `GET /attachments/:id/download`, judged by the `validation_round` parent reader.

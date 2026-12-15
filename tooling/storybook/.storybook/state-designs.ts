@@ -15,6 +15,9 @@ export const STATE_DESIGN_SOURCES = {
   formDesign: 'packages/sdk/ui/src/forms/__fixtures__/formStates.design.ts',
   searchPopupDesign: 'packages/sdk/ui/src/components/shadcn/searchPopup.design.ts',
   commandPaletteDesign: 'packages/sdk/shell/src/routing/commandPalette.design.ts',
+  appShellDesign: 'packages/sdk/shell/src/frame/__fixtures__/shellStates.design.ts',
+  uiShellDesign: 'packages/sdk/ui/src/layout/__fixtures__/shellStates.design.ts',
+  analysisLayoutDesign: 'packages/sdk/components/src/archetypes/__fixtures__/layoutStates.design.ts',
 } as const;
 
 export function stateDesigns(): Plugin {
@@ -42,6 +45,9 @@ export function stateDesigns(): Plugin {
         `import { searchPopupSharedMeanings } from ${sources.searchPopupDesign};`,
         `import { commandPaletteMeaningDetails } from ${sources.commandPaletteDesign};`,
         `export { COMMAND_PALETTE_WORLD, commandPaletteStates } from ${sources.commandPaletteDesign};`,
+        `export { appShellStates } from ${sources.appShellDesign};`,
+        `export { uiShellStates } from ${sources.uiShellDesign};`,
+        `export { analysisLayoutStates } from ${sources.analysisLayoutDesign};`,
         `export const commandPaletteSharedMeanings = Object.fromEntries(
           Object.entries(searchPopupSharedMeanings).map(([id, meaning]) => [id, meaning + ' ' + commandPaletteMeaningDetails[id]])
         );`,

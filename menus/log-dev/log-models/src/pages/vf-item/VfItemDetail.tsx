@@ -1,15 +1,16 @@
 import { shortId } from '@ap/contracts';
-import { ActorName, DetailDrawer, LoadingBlock, StateMessage } from '@ap/components';
+import { ActorName, LoadingBlock, StateMessage } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { Button, Callout, copyText, DetailPanelHeaderActions, FieldList, FieldRow } from '@ap/ui';
 import { CircleAlert } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  VfDecisionBadges, WriteError, postSaveItemId, sharedText, vfText, withdrawal,
-  type LifecycleApi, type ReadState, type VfBlock, type VfItemDetailParts,
+  VfDecisionBadges, WriteError, evaluateSubject, proveRead, useSubject, sameVfBinding, postSaveItemId, sharedText, vfText, withdrawal,
+  type LifecycleApi, type ProtectedLifecycleApi, type SubjectHandle, type ReadState, type VfBlock, type VfItemDetailParts,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { VfDetail, VfReview } from '../../endpoints';
 import { issueText, vfItemText } from '../../messages';
+import { LegacyLifecycleDrawer, ProtectedLifecycleDrawer, type LifecycleDrawerProps } from '../LifecycleDetailDrawer';
 import { VfActivity } from './VfActivity';
 import { VfConflictOnly, VfDecide } from './VfDecide';
 import { VfIssueLink, showsIssueRow, useVfIssueOffer, type VfIssueRights } from './VfIssueLink';
@@ -146,19 +147,62 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
  * retry inside it. An unconfirmed write or after-save receipt keeps it open above the detail, also while the detail
  * loads, fails or lost its item. Decide, conflict, unconfirmed retry, hold and missing keep README §14 behaviour.
  */
-export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, onMissing, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, fromReviewPreview = false }: Props) {
+export function VfItemDetail(props: Props) {
+  const { api, writes: { reads }, target, itemId, onWithdraw, fromReviewPreview = false } = props;
+  const [read, setRead] = useState<DetailRead | null>(null);
+  // Redrawing the legacy Issue offer also redraws its reader, with the same per-write query identity.
+  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged);
+  const onRead = useCallback((query: ReadState<VfReview>, blocked: VfBlock | null) =>
+    setRead(old => old?.reads === reads && sameDetailRead(old, query, blocked) ? old : { reads, query, blocked }), [reads]);
+  const current = read?.reads === reads ? read : null;
+  const reader = <VfDetailRead key={reads} api={api} params={{ ...target, itemId, limit: 1 }} withdrawMissingItem={fromReviewPreview}
+    onWithdraw={onWithdraw} onRead={onRead} />;
+  return <>{reader}<VfItemContent {...props} query={current?.query ?? DETAIL_LOADING}
+    blocked={current?.blocked ?? null} issueOffer={issueOffer} drawer={{ kind: 'legacy' }} /></>;
+}
+
+export function ProtectedVfItemDetail({ projectId, ...props }: Omit<Props, 'api'> & { api: ProtectedLifecycleApi; projectId: string }) {
+  const { api, target, itemId, onWithdraw, writes } = props;
+  const query = api.useRead<VfReview>('vfReviewItems', { ...target, itemId, limit: 1 }, true, String(writes.reads));
+  const subject = evaluateSubject(JSON.stringify([projectId, target, itemId]), proveRead(query, value => {
+    const item = value?.selected;
+    return value && item?.itemId === itemId && item.projectId === projectId && item.roundId === target.roundId
+      && item.requestId === target.requestId && item.attemptId === target.attemptId && item.reviewState !== 'missing' ? value : null;
+  }));
+  const { send, canSend } = useSubject(subject);
+  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged, canSend);
+  // An answered review can omit the item after a decision conflict or receipt. Keep only the local receipt/draft UI.
+  const receiptOnly = !query.protection?.gateClosed && query.protection?.outcome === 'answered' && query.data?.selected === null
+    && (writes.draft(itemId)?.conflict || writes.unconfirmed(itemId) || postSaveItemId(writes.postSave) === itemId);
+  const loss = query.denied ? 'denied' : 'hidden';
+  const blocked = subject.isLost && !receiptOnly ? loss : null;
+  useLayoutEffect(() => {
+    if (blocked) onWithdraw(blocked, query.notice, query.noticeLabel);
+  }, [blocked, onWithdraw, query.notice, query.noticeLabel]);
+  return <VfItemContent {...props} query={{ ...query, data: subject.value }} blocked={blocked}
+    issueOffer={issueOffer} drawer={{ kind: 'protected', subject, send }} />;
+}
+
+type DrawerBinding =
+  | { kind: 'legacy' }
+  | ({ kind: 'protected'; subject: SubjectHandle<VfReview> } & Pick<ReturnType<typeof useSubject<VfReview>>, 'send'>);
+
+function VfItemContent({
+  issueRights, itemId, roundSeq, attemptNo, writes, postSave, onMissing, ruleLabels, issueLabels, onOpenRule,
+  onOpenIssue, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, query, blocked, drawer, issueOffer,
+}: Props & { query: ReadState<VfReview>; blocked: VfBlock | null; drawer: DrawerBinding; issueOffer: ReturnType<typeof useVfIssueOffer> }) {
   const { tx } = useI18n();
   const { absoluteUrl, route, toast } = usePlatform();
-  const { reads, deleteDraft, observeRead } = writes;
-  const [read, setRead] = useState<DetailRead | null>(null);
+  const { deleteDraft, observeRead } = writes;
   const [authorized, setAuthorized] = useState(false);
-  // The 사람 등록 항목 writes and their offer live here, above the protected regions, which a re-read that ends without the item replaces.
-  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), onIssueChanged);
-  // An equal answer (same state, structurally equal body) keeps the stored read, so a reader whose body is rebuilt per render settles.
-  const onRead = useCallback((query: ReadState<VfReview>, blocked: VfBlock | null) => setRead(old => old?.reads === reads && sameDetailRead(old, query, blocked) ? old : { reads, query, blocked }), [reads]);
-  const current = read?.reads === reads ? read : null;
-  const query = current?.query ?? DETAIL_LOADING;
-  const blocked = current?.blocked ?? null;
+  function decideWhenHeld(run: () => void) {
+    if (drawer.kind === 'legacy') { run(); return; }
+    drawer.send(current => {
+      if (current.canDecide && current.selected && query.data?.selected
+        && current.selected.decisionVersion === query.data.selected.decisionVersion
+        && sameVfBinding(current.selected.binding, query.data.selected.binding)) run();
+    });
+  }
   const detailPending = !blocked && query.status === 'done' && query.data?.verdictRevision ? query.data.counts.pending : null;
   useLayoutEffect(() => {
     if (detailPending !== null) observeRead(detailPending, true);
@@ -174,11 +218,9 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
     if (missingWithoutConflict) deleteDraft(itemId);
     if (closeMissing) onMissing();
   }, [missingWithoutConflict, closeMissing, deleteDraft, itemId, onMissing]);
-  const reader = <VfDetailRead key={reads} api={api} params={{ ...target, itemId, limit: 1 }} withdrawMissingItem={fromReviewPreview}
-    onWithdraw={onWithdraw} onRead={onRead} />;
   const selected = !blocked && query.status === 'done' && query.data?.selected?.itemId === itemId ? query.data.selected : null;
   if (selected && !authorized) setAuthorized(true);
-  if (blocked || closeMissing) return reader;
+  if (blocked || closeMissing) return null;
 
   // A refused recheck shows until a re-read answers with the write right again; only then may the same request be rechecked.
   // A latest answer without the write right blocks the recheck too, refused before or not (F4).
@@ -187,13 +229,13 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   const refused = write?.refused && !decidable ? write.refused : null;
   const submitted = write?.submitted;
   const submittedReason = submitted && tx(vfText.conflictDraft(tx(vfText.choice[submitted.choice]), submitted.reason));
-  const recheckBlocked = (!!write?.refused && !decidable) || rightDenied;
+  const recheckBlocked = (!!write?.refused && !decidable) || rightDenied || (drawer.kind === 'protected' && !decidable);
   const unconfirmedStatus = unconfirmed && write
     ? <div role="status" className="grid gap-2">
       {refused ? <WriteError result={refused} /> : null}
       {refused && submittedReason ? <p>{submittedReason}</p> : null}
       {recheckBlocked ? <p className="text-xs text-text-secondary">{tx(vfText.recheckRefused)}</p> : null}
-      <WriteError result={write.result} onRetry={() => { if (!recheckBlocked) writes.retry(itemId); }} retryDisabled={writes.pending || recheckBlocked} />
+      <WriteError result={write.result} onRetry={() => { if (!recheckBlocked) decideWhenHeld(() => writes.retry(itemId)); }} retryDisabled={writes.pending || recheckBlocked} />
     </div>
     : null;
   const above = <>{postSave?.(query)}{unconfirmedStatus}</>;
@@ -207,7 +249,8 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
         <VfDecide item={selected} canDecide={query.data?.canDecide === true} draft={draft} pending={writes.pending} writeResult={write?.result ?? null}
           submittedReason={submittedReason}
           unconfirmed={unconfirmed} onChangeDraft={next => writes.setDraft(itemId, next)} onDismissDraft={() => writes.deleteDraft(itemId)}
-          onSubmit={(choice, reason, options) => writes.submit(itemId, choice, reason, options)} onRetryWrite={() => writes.retry(itemId)} />
+          onSubmit={(choice, reason, options) => decideWhenHeld(() => writes.submit(itemId, choice, reason, options))}
+          onRetryWrite={() => decideWhenHeld(() => writes.retry(itemId))} />
       </div>,
       properties: <VfItemProperties item={selected} roundSeq={roundSeq ?? selected.roundSeq} attemptNo={attemptNo}
         issueLink={<VfIssueLink item={selected} rights={issueRights} offer={issueOffer} label={own(issueLabels, selected.validationIssueId ?? undefined)}
@@ -230,14 +273,21 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
     };
   }
 
-  return <>{reader}<DetailDrawer identity={itemId} title={authorized
-    ? <span className="break-all font-mono" title={itemId}>{shortId(itemId)}</span>
-    : tx(vfText.drawerTitle)} titleLines={2}
-    subtitle={authorized ? tx(vfText.item) : undefined} onClose={onClose} returnFocusRef={returnFocusRef}
-    copyPage={authorized && route?.menu.id === 'log-model-round' ? {} : null}
-    {...(authorized && fullPageHref ? { fullPageHref } : {})}
-    headerActions={authorized && copyHref ? <DetailPanelHeaderActions copyUrl={absoluteUrl(copyHref)}
+  const fallbackTitle = tx(vfText.drawerTitle);
+  const drawerProps: LifecycleDrawerProps = {
+    identity: itemId,
+    title: authorized ? <span className="break-all font-mono" title={itemId}>{shortId(itemId)}</span> : fallbackTitle,
+    titleLines: 2,
+    subtitle: authorized ? tx(vfText.item) : undefined,
+    onClose, returnFocusRef,
+    copyPage: authorized && route?.menu.id === 'log-model-round' ? {} : null,
+    ...(authorized && fullPageHref ? { fullPageHref } : {}),
+    headerActions: authorized && copyHref ? <DetailPanelHeaderActions copyUrl={absoluteUrl(copyHref)}
       messages={{ copy: tx(vfItemText.copyLink), success: tx(vfItemText.linkCopied), error: tx(vfItemText.copyFailed) }}
-      notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }} /> : null}
-    tabs={[{ id: 'detail', label: tx(vfText.drawerTitle), regions }]} /></>;
+      notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }} /> : null,
+    tabs: [{ id: 'detail', label: fallbackTitle, regions }],
+  };
+  return drawer.kind === 'protected'
+    ? <ProtectedLifecycleDrawer {...drawerProps} subject={drawer.subject} fallbackTitle={fallbackTitle} />
+    : <LegacyLifecycleDrawer {...drawerProps} />;
 }

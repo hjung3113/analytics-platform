@@ -14,7 +14,6 @@
         "$TURBO_ROOT$/packages/sdk/components/src/chart/**/*.{ts,tsx}",
         "$TURBO_ROOT$/packages/sdk/components/src/dock/**/*.{ts,tsx}",
         "$TURBO_ROOT$/packages/sdk/components/src/workspace/**/*.{ts,tsx}",
-        "$TURBO_ROOT$/packages/sdk/components/src/table/PlatformDataTable.tsx",
         "$TURBO_ROOT$/apps/platform-api/src/modules/log-lifecycle/domain/vf-review-snapshot.ts",
         "$TURBO_ROOT$/apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts",
         "$TURBO_ROOT$/apps/platform-api/src/modules/log-lifecycle/vf-followup-admission.ts",
