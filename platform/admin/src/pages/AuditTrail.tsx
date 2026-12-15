@@ -156,11 +156,11 @@ function AuditOriginal({ event }: { event: AuditEvent }) {
   </Popover></div>;
 }
 
-// At 1440, the columns through Raw fit beside pinned Actions. Keep room for
-// same-name actor labels and let the trailing Reason column scroll (#4039, #4242).
+// Keep Raw clear of pinned Actions and their scroll fade from 1425px to 1440px.
+// Leave room for time, actor labels and target IDs, and let Reason scroll (#4039, #4242).
 const AUDIT_WIDTHS = {
-  ko: { action: 100, targetType: 136, changes: 128, original: 68 },
-  en: { action: 116, targetType: 146, changes: 124, original: 60 },
+  ko: { action: 100, source: 108, targetType: 136, changes: 128, original: 68 },
+  en: { action: 115, source: 119, targetType: 145, changes: 123, original: 60 },
 };
 
 /** Read by the cells, so opening a record does not rebuild the columns and remount the button that opened it. */
@@ -350,8 +350,8 @@ function AuditTrailView() {
   const selectedType = conditions.find(condition => condition.id === 'targetType' && condition.op === 'equals');
   const targetType = selectedType?.op === 'equals' ? selectedType.value : undefined;
   const columns = useMemo<PlatformColumn<AuditRow>[]>(() => [
-    { ...filterColumnProps('at'), size: 152, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
-    { ...filterColumnProps('actor'), size: 170, isCellEmpty: row => !row.actorChoice.label,
+    { ...filterColumnProps('at'), size: 159, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
+    { ...filterColumnProps('actor'), size: 166, isCellEmpty: row => !row.actorChoice.label,
       filterChoices: rows => ({
         ...displayChoices(
           rows.map(row => ({ ...row.actorChoice, context: SOURCE_LABEL[row.source][lang] })),
@@ -361,11 +361,11 @@ function AuditTrailView() {
       }),
       cell: row => <span title={row.actor}>{actorLabel(row, m('auditTrailUnknownActor'))}</span> },
     { ...filterColumnProps('action'), size: AUDIT_WIDTHS[lang].action, cell: row => auditActionLabel(row)[lang] },
-    { ...filterColumnProps('source'), size: 128, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
+    { ...filterColumnProps('source'), size: AUDIT_WIDTHS[lang].source, cell: row => SOURCE_LABEL[row.source][lang] },
     { ...filterColumnProps('targetType'), value: row => row.target.type, size: AUDIT_WIDTHS[lang].targetType,
       filterChoices: () => ({ options: Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label: label[lang] })), fallbackLabel: m('auditTrailUnknownType') }),
       cell: row => auditTypeLabel(row.target.type)[lang] },
-    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 116,
+    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 120,
       filterChoices: rows => ({
         ...displayChoices(rows.filter(row => row.target.type === targetType).map(row => row.targetChoice), m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
         ...appliedLabels(verified?.targetType === targetType ? verified?.targets : undefined),
