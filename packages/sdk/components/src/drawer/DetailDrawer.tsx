@@ -304,7 +304,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     return () => { node.removeEventListener('blur', noteMove, true); observer.disconnect(); };
   }, []);
   const heading = fullPageHref && title != null
-    ? <PlatformLink href={fullPageHref} className={cn(titleLines === 1 && 'block truncate', 'rounded-sm hover:underline focus-visible:-outline-offset-2')}>{title}</PlatformLink>
+    ? <PlatformLink href={fullPageHref} className={cn(titleLines === 1 && 'block truncate', 'rounded-sm hover:underline focus-visible:-outline-offset-2 [&>[data-equipment-selection-notice]]:block')}>{title}</PlatformLink>
     : title;
   const shared = platform && !missing && copyPage !== null && (copyPage !== undefined || platform.pageParam('focus'))
     ? buildShareLink({ kind: 'conditions', route: platform.route, global: platform.global, page: platform.page, pageOverride: copyPage, absoluteUrl: platform.absoluteUrl })

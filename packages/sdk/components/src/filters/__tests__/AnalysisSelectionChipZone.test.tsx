@@ -384,6 +384,20 @@ it('keeps the writerless arrival first, preserves its clear action and links to 
   expect(window.location.search).toBe('?v=1&equip=E2');
 });
 
+it('includes the applied equipment change in the arrival link and its width probe', async () => {
+  const href = '/?v=1&equip=E2&selectedEquipmentIds=E2';
+  const arrival = { ...time, source: undefined, arrival: { href } };
+  const { container } = await mountSelections('&selectedEquipmentIds=E1', undefined, undefined, content => {
+    vi.mocked(useAnalysisSelectionChips).mockReturnValue({ chips: [equipment, arrival], clear, clearAll });
+    return content;
+  });
+  const back = zone().getByRole('link', { name: '이전 화면으로 돌아가기 (선택 유지)' });
+  expect(back).toHaveAttribute('href', href);
+  expect(back).toHaveAccessibleDescription('설비 선택이 바뀝니다.');
+  expect(within(back).getByText('설비 선택이 바뀝니다.')).toBeVisible();
+  expect(container.querySelector('[data-analysis-chip-probe] a')).toHaveTextContent('설비 선택이 바뀝니다.');
+});
+
 it('names the recorded source menu in the arrival chip and its return link', async () => {
   const arrival = { href: '/?v=1&equip=E2', origin: { menuLabel: { ko: 'HW Time', en: 'HW Time' } } };
   await mountSelections('', undefined, undefined, content => {

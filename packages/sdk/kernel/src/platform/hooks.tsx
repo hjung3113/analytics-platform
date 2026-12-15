@@ -1,4 +1,4 @@
-import { use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { use, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { PortCache } from '../scope/selection-port-cache';
 import type { QueryEngine } from '../query/query-engine';
 import type { MenuEntry } from '../registry/registry';
@@ -6,6 +6,8 @@ import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
 import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
 import { AppContext, LentPanelPlatformContext, MainBoundContext, OverlayContext, PaneScreenContext, RecentContext, ScreenContext, ToastsContext, type OverlayState } from './contexts';
+import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
+import { useI18n } from '../i18n';
 
 function useMerged(): HostPlatform | null {
   const app = useContext(AppContext);
@@ -112,14 +114,38 @@ export function useHostPlatformOptional(): HostPlatform | null {
 
 /** Anchor that navigates through the kernel (keeps modifier-click/open-in-new-tab behavior). */
 export function PlatformLink({ href, children, className, onNavigate, via, ...rest }: React.ComponentPropsWithRef<'a'> & { href: string; onNavigate?: () => void; /** How this link is reported in the usage entry it leads to (default `link`). */ via?: MainUsageVia }) {
-  const { navigate, location, pathname } = usePlatform();
-  return <a href={location.href(href)} className={className} {...rest} onClick={e => {
+  const platform = usePlatform();
+  const { navigate, location, pathname } = platform;
+  const compare = useLinkEquipmentSelectionChange(platform);
+  const noticeId = useId();
+  const enabled = rest['aria-disabled'] !== true && rest['aria-disabled'] !== 'true' && rest.download === undefined;
+  const change = useMemo(() => enabled ? compare(href) : null, [href, compare, enabled]);
+  const showNotice = change !== null;
+  const description = showNotice ? [rest['aria-describedby'], noticeId].filter(Boolean).join(' ') : rest['aria-describedby'];
+  return <a href={location.href(href)} className={className} {...rest} aria-describedby={description} onClick={e => {
     rest.onClick?.(e);
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     const focus = href.split('?')[0] !== pathname ? { focus: 'page' as const } : undefined;
     if (navigate(href, via ? { ...focus, via } : focus)) onNavigate?.();
-  }}>{children}</a>;
+  }}>{children}{showNotice && <>{' '}<EquipmentSelectionNotice id={noticeId} change={change} /></>}</a>;
+}
+
+function useLinkEquipmentSelectionChange({ global: { selection }, registry, canOpen, scope }: MenuPlatform) {
+  const app = useContext(AppContext);
+  const address = app?.internal.addressState ? app : null;
+  return useCallback((href: string) => equipmentSelectionChange(href, selection, { registry, canOpen, app: address, scope }),
+    [selection, registry, canOpen, address, scope]);
+}
+
+/** Host actions that navigate through the same Kernel address boundary as PlatformLink. */
+export function useLinkEquipmentSelectionNotice() {
+  const compare = useLinkEquipmentSelectionChange(usePlatform());
+  const { t } = useI18n();
+  return (href: string) => {
+    const change = compare(href);
+    return change ? t(equipmentSelectionNoticeKey(change)) : undefined;
+  };
 }
 
 /** App-supplied axes; an omitted prop deliberately supports no Condition axes. */

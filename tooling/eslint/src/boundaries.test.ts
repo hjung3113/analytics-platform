@@ -995,6 +995,11 @@ rows.push(
 );
 
 rows.push(
+  { file: `${FEATURE_PKG}/feature/FeatureBridge.tsx`, code: `import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';`, rule: '' },
+  { file: `${FEATURE_PKG}/feature/FeatureScreenPage.tsx`, code: `import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';`, rule: 'no-restricted-imports', token: 'ADR-0076' },
+);
+
+rows.push(
   { file: 'packages/sdk/ui/src/x.ts', code: `import { x } from '@ap/feature-shared';`, rule: 'no-restricted-imports', token: '@ap/ui' },
   { file: 'packages/sdk/ui/src/x.ts', code: `void import('@ap/feature-shared');`, rule: 'ap/restricted-import-source', token: '@ap/ui' },
 );

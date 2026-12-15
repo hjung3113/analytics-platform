@@ -140,6 +140,13 @@ test.describe('기능 진입 링크 회귀(#451, 06 §22)', () => {
       const destinations: string[] = [];
       for (const link of links) {
         const href = await linkUrl(link);
+        if (url !== PRODUCTIVITY) {
+          await expect(link).toHaveAccessibleDescription(/설비 선택이 해제됩니다/);
+          await expect(link.getByText('설비 선택이 해제됩니다.')).toBeVisible();
+          const returnTo = new URL(href.searchParams.get('returnTo')!, href.origin);
+          expect(returnTo.pathname).toBe('/mars/equipment-master');
+          expect(returnTo.searchParams.getAll('selectedEquipmentIds')).toEqual(['PHOTO0103']);
+        }
         if (href.pathname === '/flow/inbox') {
           expectExactQueryKeys(href, ['v', 'managedSystem', 'returnTo']);
           destinations.push('vocs:inbox');

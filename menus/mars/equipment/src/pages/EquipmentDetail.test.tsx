@@ -88,7 +88,8 @@ describe('EquipmentDetail related analysis tab: Top View link', () => {
     const cycle = await screen.findByRole('link', { name: '이 설비로 사이클타임 상세' });
     const description = cycle.getAttribute('aria-describedby');
     expect(description).toBeTruthy();
-    expect(document.getElementById(description!)?.textContent).toMatch(/사이클타임 상세.*공정/);
+    const descriptions = description!.split(/\s+/).map(id => document.getElementById(id)?.textContent);
+    expect(descriptions).toEqual(expect.arrayContaining([expect.stringMatching(/사이클타임 상세.*공정/)]));
     expect(cycle.getAttribute('href')).toContain('selectedEquipmentIds=EQ1');
     expect(screen.getByRole('link', { name: '이 설비 Top View' }).hasAttribute('aria-describedby')).toBe(false);
   });

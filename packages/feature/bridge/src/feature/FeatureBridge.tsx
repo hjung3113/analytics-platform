@@ -1,6 +1,7 @@
 import { useMemo, type ComponentType, type ReactNode } from 'react';
 import { ServerOff } from 'lucide-react';
 import { UNDO_WINDOW_MS, useI18n, usePlatform, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
+import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';
 import { StateMessage, useAccessRequestState } from '@ap/components';
 import { FeatureScreenRoot, type HostLinkProps, type HostNavigate, type HostNotice, type HostSearch, type HostSeam } from '@ap/feature-screens/global-screens/core';
 import { permissionRequestsHistoryPage, type TargetOf } from './links';
@@ -58,6 +59,7 @@ const usePermissionLinks: NonNullable<HostSeam['usePermissionLinks']> = () => {
  */
 const usePermissionRequestReturn: NonNullable<HostSeam['usePermissionRequestReturn']> = () => {
   const { registry, canOpen, navigate, pathname, linkTo } = usePlatform();
+  const selectionNotice = useLinkEquipmentSelectionNotice();
   const platformHref = (intent: string | null): string | null => {
     const href = registry.safeReturnTo(intent);
     if (href !== null || intent === null) return href;
@@ -68,10 +70,14 @@ const usePermissionRequestReturn: NonNullable<HostSeam['usePermissionRequestRetu
   return intent => {
     const href = platformHref(intent);
     if (href === null) return null;
-    const [path = ''] = href.split('?');
+    const q = href.indexOf('?');
+    const path = q === -1 ? href : href.slice(0, q);
     const route = registry.matchRoute(path);
     if (route === null || !canOpen(route.menu.id)) return null;
-    return () => { navigate(href, { via: 'link', ...(path !== pathname ? { focus: 'page' } : {}) }); };
+    return {
+      selectionNotice: selectionNotice(href),
+      navigate: () => { navigate(href, { via: 'link', ...(path !== pathname ? { focus: 'page' } : {}) }); },
+    };
   };
 };
 

@@ -426,14 +426,14 @@ export default function ProductivityOverview(_: PageProps) {
                         global: { selection: [r.equipmentId], roomNames: [r.room] },
                         page: { [CYCLE_CONDITION_PRESET.key]: CYCLE_CONDITION_PRESET.default },
                       })}
-                        title={m('productivityOverviewChangesTheEquipmentSelectionToThisEquipment')} />} />
+                        title={m('productivityOverviewCycleTimeDetailTitle')} />} />
                     <ObjectLinks kind="equipment" id={r.equipmentId} returnTo />
                   </span>}
                 </li>)}
               </ul>)}
             </div>
             <p className="t-caption mt-2 text-text-muted">
-              {m('productivityOverviewTheCycleTimeLinkChangesTheEquipment')}
+              {m('productivityOverviewObjectLinksKeepSelection')}
             </p>
           </>;
         }}

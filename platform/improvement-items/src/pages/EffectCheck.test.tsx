@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, type ApiResponse, type PlatformAdapter } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { manifests } from '../index';
 import { MANAGE_PERMISSION, type ItemRow } from '../endpoints';
@@ -10,17 +10,34 @@ const done: ItemRow = { id: '13280000-0000-4000-8000-000000000003', itemNo: 3, p
 const analysis = { ...manifests[0]!, id: 'analysis', path: '/test/analysis', group: groupId('test'), primary: true, context: contextCapabilities({ time: 'apply' }), features: { ...manifests[0]!.features, savedView: false, compare: true }, pageKeys: [], repeatedPageKeys: [], hiddenPageKeys: [], contextResetKeys: [], pageType: 'analysis' as const };
 const registry = createRegistry({ spaces: [testSpace({ homeMenuId: 'analysis' })], menus: [...manifests, analysis], groups: [{ id: groupId('test'), label: { ko: '분석', en: 'Analysis' }, icon: manifests[0]!.icon, space: testSpace().id }, { id: groupId('improvementItems'), label: { ko: '개선 아이템', en: 'Items' }, icon: manifests[0]!.icon, space: null }], permissions: [MANAGE_PERMISSION] });
 const ok = <T,>(data: T): ApiResponse<T> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'f' });
-function mount(item = done, overrides: Partial<PlatformAdapter> = {}, allowed = true) {
-  window.history.replaceState(null, '', `/improvement-items/${item.id}?v=1&scopeId=MEM`);
+function mount(item = done, overrides: Partial<PlatformAdapter> = {}, allowed = true, base = '') {
+  const path = `/improvement-items/${item.id}?v=1&scopeId=MEM`;
+  window.history.replaceState(null, '', base + path);
   const session = testSession(allowed ? ['platform:view', MANAGE_PERMISSION] : ['platform:view']);
   const api = testAdapter({ session: () => session, menuQuery: async r => ok(r.endpoint === 'improvement.itemDetail' ? item : { rows: [], total: 0 }), ...overrides });
-  render(<I18nProvider><PlatformProvider adapter={api} registry={registry}><ImprovementDetail /></PlatformProvider></I18nProvider>);
+  const deployment = base === '' ? {} : { location: createBasePathLocation(base) };
+  render(<I18nProvider><PlatformProvider adapter={api} registry={registry} {...deployment}><ImprovementDetail /></PlatformProvider></I18nProvider>);
   return api;
 }
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); Element.prototype.scrollIntoView = vi.fn(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const effectArea = () => screen.getByRole('heading', { name: '효과 확인' }).closest('section')!;
 describe('effect confirmation detail', () => {
+  it.each([
+    { name: '분석 화면에서 전후 비교 열기', path: '/mars/analysis', item: done },
+    { name: '저장한 비교 열기', path: '/test/analysis', item: { ...done, status: 'verified' as const, effectResult: 'effective' as const, effectCompareLink: '/test/analysis?v=1&scopeId=MEM&equipmentIds=EQ01' } },
+  ])('describes the equipment selection carried to $name', async ({ name, path, item }) => {
+    mount(item, {}, true, '/preview');
+    const link = await screen.findByRole('link', { name });
+    const href = link.getAttribute('href')!;
+    expect(new URL(href, window.location.origin).pathname).toBe('/preview' + path);
+    expect(href).toMatch(/equipmentIds=EQ01|selectedEquipmentIds=EQ01/);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.getAttribute('aria-describedby')).toBeTruthy();
+    expect(document.getElementById(link.getAttribute('aria-describedby')!)?.textContent).toBe('설비 선택이 바뀝니다.');
+  });
+
   it('shows exact before/after endpoints and changes both periods with the length control', async () => {
     mount();
     await screen.findByText('2026-10-28 00:00:00 – 2026-11-04 00:00:00 KST');

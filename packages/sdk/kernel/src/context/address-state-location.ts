@@ -137,6 +137,13 @@ export function createAddressStateLocation(options: Options) {
     if (matches(href)) return { id: ref.id, href };
   }
 
+  /** Look up an already known destination with the same admission checks as Back/Forward. */
+  function readReference(raw: string, policy: AddressStatePolicy): string | null {
+    // This can run during render, before this render's policy has been committed.
+    if (retired || policy.userId !== userId || !policy.isCurrent() || !policy.canStore(raw)) return null;
+    return resolved(raw, policy)?.href ?? null;
+  }
+
   function read(policy: AddressStatePolicy | undefined) {
     const raw = base.read();
     if (raw === null) return null;
@@ -361,7 +368,7 @@ export function createAddressStateLocation(options: Options) {
   }
 
   return {
-    location, store, observe, read, isCurrent, allowsWrite, readVisible: () => base.read(), clearCache: cache.clear,
+    location, store, observe, read, readReference, isCurrent, allowsWrite, readVisible: () => base.read(), clearCache: cache.clear,
     legacyHref(href: string) {
       const policy = livePolicy();
       if (!policy || base.read() !== href || !policy.canStore(href)) return;

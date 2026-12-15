@@ -207,7 +207,7 @@ function FeatureBlock() {
   const heading = `${featureName} · ${spaceName}`;
   return <nav aria-label={heading} className="shrink-0 border-t border-border-subtle px-2 py-2">
     <p className={cn(SIDEBAR_GROUP_TITLE)}>{heading}</p>
-    <ul className="space-y-0.5">{entries.map(entry => {
+    <ul className="space-y-0.5 [&_a:has(>[data-equipment-selection-notice])]:grid [&_a:has(>[data-equipment-selection-notice])]:grid-cols-[auto_minmax(0,1fr)] [&_a:has(>[data-equipment-selection-notice])]:gap-y-0 [&_a>[data-equipment-selection-notice]]:col-start-2">{entries.map(entry => {
       const Icon = entry.icon;
       const label = tx(entry.label);
       const inShellName = `${label} · ${spaceName}, ${featureName}`;

@@ -797,6 +797,8 @@ export const featureBridgePreset = [
   testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION),
   // The menu test harness is the one non-test file that mounts a platform with the kernel fixtures; it is exported only as the `feature-bridge/testing` subpath, never from the root.
   testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [TEST_ENTRY_SUBPATH], ['src/testing.tsx']),
+  // This host seam delegates navigation descriptions to Kernel, including its private address-state admission.
+  testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [HOST_ENTRY_SUBPATH], ['src/feature/FeatureBridge.tsx']),
   {
     files: ['src/pages/**/*.{ts,tsx}'],
     rules: {

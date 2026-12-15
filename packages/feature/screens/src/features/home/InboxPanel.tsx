@@ -32,6 +32,7 @@ import { IMPROVEMENT_ITEM_STATUS_LABELS, permissionRequestStatusLabel, TASK_REQU
 import { REPORTER_STATUS_LABELS } from '../../lib/copy/reporter-status-labels';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { HostLink, useHostPermissionRequestReturn, useHostSeam } from '../../lib/host/host-seam';
+import { PermissionReturnButton } from './PermissionReturnButton';
 import { useInboxReadState } from './inboxReadState';
 
 type InboxFilter = 'unread' | 'all';
@@ -406,19 +407,16 @@ function NotificationReturnAction({ notification, disabled, below, onMarkRead }:
   const returnAction = resolveReturn?.(intent ?? ownerIntent);
   if (!returnAction) return null;
   const button = (
-    <Button
-      type="button"
-      variant="secondary"
-      size="sm"
+    <PermissionReturnButton
+      label={HOME_PERMISSION_COPY.returnToScreen}
+      selectionNotice={returnAction.selectionNotice}
       disabled={disabled}
       onClick={() => {
         // Same as following the row's own link: opening the notification's subject reads it.
         if (notification.read_at === null) onMarkRead();
-        returnAction();
+        returnAction.navigate();
       }}
-    >
-      {HOME_PERMISSION_COPY.returnToScreen}
-    </Button>
+    />
   );
   // pl-9 = row padding (pl-4) + unread dot (w-2) + gap (gap-3): the button starts where the body text starts.
   return below ? <div className="basis-full pb-2 pl-9" data-testid="home-inbox-return-below">{button}</div> : button;

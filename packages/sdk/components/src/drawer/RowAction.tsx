@@ -1,6 +1,7 @@
 import { cloneElement, useState, type ReactElement, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, Popover, PopoverContent, PopoverTrigger, buttonVariants } from '@ap/ui';
+import { RowActionLinkNoticeLayout } from '@ap/kernel/host';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, Popover, PopoverContent, PopoverTrigger, buttonVariants, cn } from '@ap/ui';
 
 const TEXT_LINK = {
   primary: 'text-xs font-medium text-accent-primary hover:underline',
@@ -44,14 +45,19 @@ export function RowAction({ compact, icon: Icon, label, text, variant = 'ghost',
   };
   const className = !compact && textLink ? TEXT_LINK[textLink] : buttonVariants({ variant, size: 'toolbar' });
   const named = compact || label !== text ? label : undefined;
-  const content = compact ? <Icon className="size-4" aria-hidden /> : text;
+  const content = compact ? <Icon className="size-4 shrink-0" aria-hidden /> : text;
   const control = link
-    ? cloneElement(link, { className, 'aria-label': named }, content)
+    ? cloneElement(link, {
+      className: cn(className, compact
+        ? 'has-[>[data-equipment-selection-notice]]:gap-0.5 has-[>[data-equipment-selection-notice]]:px-0.5'
+        : 'has-[>[data-equipment-selection-notice]]:inline-flex has-[>[data-equipment-selection-notice]]:h-auto has-[>[data-equipment-selection-notice]]:max-w-full has-[>[data-equipment-selection-notice]]:flex-col has-[>[data-equipment-selection-notice]]:gap-0 has-[>[data-equipment-selection-notice]]:py-1'),
+      'aria-label': named,
+    }, content)
     : <button type={menu ? 'button' : undefined} title={menu && compact ? label : undefined} className={className} aria-label={named} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>{content}</button>;
-  const trigger = <TooltipProvider delayDuration={200}><Tooltip>
+  const trigger = <RowActionLinkNoticeLayout value={compact ? 'compact' : 'stacked'}><TooltipProvider delayDuration={200}><Tooltip>
     <TooltipTrigger asChild>{menu ? <PopoverTrigger asChild>{control}</PopoverTrigger> : control}</TooltipTrigger>
     {compact && <TooltipContent>{text}</TooltipContent>}
-  </Tooltip></TooltipProvider>;
+  </Tooltip></TooltipProvider></RowActionLinkNoticeLayout>;
   return menu ? <Popover open={shown} onOpenChange={setShown}>
     {trigger}
     <PopoverContent align="end" role="group" aria-label={label} className="min-w-56" padding="compact">

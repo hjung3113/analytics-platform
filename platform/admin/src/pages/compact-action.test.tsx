@@ -10,7 +10,7 @@ import { manifests } from '../index';
 import AccessDirectory from './AccessDirectory';
 import AuditTrail from './AuditTrail';
 import RegistryCatalog from './RegistryCatalog';
-import { groupId, spaceId, type AccessPrincipal, type ApiResponse, type AuditEvent } from '@ap/contracts';
+import { groupId, parseQuery, spaceId, type AccessPrincipal, type ApiResponse, type AuditEvent } from '@ap/contracts';
 
 // ADR-0037 compact action column: a scrollport between 192px and 248px keeps the action pinned as an icon with today's name.
 const none = { time: 'unsupported', roomNames: 'unsupported', line: 'unsupported', prcGroup: 'unsupported', condition: 'unsupported', selection: 'unsupported', lot: 'unsupported', ppid: 'unsupported', recipe: 'unsupported', metric: 'unsupported' } as const;
@@ -84,6 +84,23 @@ describe('admin compact row actions', () => {
     expect(none.classList.contains('text-text-muted')).toBe(true);
     expect(none.querySelector('svg')).not.toBeNull();
     expect(none.closest('button, a')).toBeNull();
+  });
+
+  it('AuditTrail: the compact equipment link describes the clear when entering the target scope', async () => {
+    mount('/admin/audit?v=1&selectedEquipmentIds=EQ-b', <AuditTrail />);
+    const link = await screen.findByRole('link', { name: 'EQ-a1 상세' });
+    const destination = new URL(link.getAttribute('href')!, window.location.origin);
+    expect(destination.pathname).toBe('/operations/equipment-detail/EQ-a1');
+    expect(parseQuery(destination.search).global).toMatchObject({ scopeId: 'MEM', selection: null });
+    const marker = link.querySelector(':scope > [data-equipment-selection-notice]');
+    expect(marker?.textContent).toBe('선택 해제');
+    const description = '설비 선택이 해제됩니다.';
+    const descriptionIds = link.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+    expect(descriptionIds.map(id => document.getElementById(id)?.textContent)).toContain(description);
+    expect(screen.getByRole('link', { name: 'EQ-a1 상세', description })).toBe(link);
+    expect(link.classList.contains('has-[>[data-equipment-selection-notice]]:gap-0.5')).toBe(true);
+    expect(link.classList.contains('has-[>[data-equipment-selection-notice]]:px-0.5')).toBe(true);
+    expect(link.classList.contains('has-[>[data-equipment-selection-notice]]:h-auto')).toBe(false);
   });
 });
 
