@@ -156,10 +156,11 @@ function AuditOriginal({ event }: { event: AuditEvent }) {
   </Popover></div>;
 }
 
-/** Every column before the reason stays clear of the pinned actions at 1440. English headers are longer, so its change summary is shorter (#4039). */
+// At 1440, the columns through Raw fit beside pinned Actions. Keep room for
+// same-name actor labels and let the trailing Reason column scroll (#4039, #4242).
 const AUDIT_WIDTHS = {
-  ko: { action: 100, targetType: 136, changes: 176, original: 76 },
-  en: { action: 116, targetType: 146, changes: 156, original: 70 },
+  ko: { action: 100, targetType: 136, changes: 128, original: 68 },
+  en: { action: 116, targetType: 146, changes: 124, original: 60 },
 };
 
 /** Read by the cells, so opening a record does not rebuild the columns and remount the button that opened it. */
@@ -349,7 +350,7 @@ function AuditTrailView() {
   const selectedType = conditions.find(condition => condition.id === 'targetType' && condition.op === 'equals');
   const targetType = selectedType?.op === 'equals' ? selectedType.value : undefined;
   const columns = useMemo<PlatformColumn<AuditRow>[]>(() => [
-    { ...filterColumnProps('at'), size: 160, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
+    { ...filterColumnProps('at'), size: 152, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
     { ...filterColumnProps('actor'), size: 170, isCellEmpty: row => !row.actorChoice.label,
       filterChoices: rows => ({
         ...displayChoices(
@@ -364,7 +365,7 @@ function AuditTrailView() {
     { ...filterColumnProps('targetType'), value: row => row.target.type, size: AUDIT_WIDTHS[lang].targetType,
       filterChoices: () => ({ options: Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label: label[lang] })), fallbackLabel: m('auditTrailUnknownType') }),
       cell: row => auditTypeLabel(row.target.type)[lang] },
-    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 120,
+    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 116,
       filterChoices: rows => ({
         ...displayChoices(rows.filter(row => row.target.type === targetType).map(row => row.targetChoice), m('auditTrailUnknownActor'), m('auditTrailExactIDHint')),
         ...appliedLabels(verified?.targetType === targetType ? verified?.targets : undefined),
