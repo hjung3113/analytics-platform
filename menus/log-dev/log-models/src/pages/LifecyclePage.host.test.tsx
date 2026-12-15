@@ -1712,6 +1712,32 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
   const row = { producer: 'synthetic-validator', itemKey: 'timing:segment:1', origin: 'rule', ruleResultId: rules[1]!.id, bodyState: 'live', title: '합성 진단', evidenceCount: 0, tableCount: 0, rowCounts: [] };
   const diagnostics = { access: 'granted', documents: [{ producer: row.producer, producerVersion: '1', schemaVersion: 1, itemCount: 1, createdAt: AT }], rows: [row], total: 1 };
   const diagnosticRead = (q: MenuQuery<Record<string, unknown>>) => q.endpoint === 'logLifecycle.diagnostics' ? ok(diagnostics) : q.endpoint === 'logLifecycle.diagnosticItem' ? ok({ item: { ...row, explanation: '합성 보호 진단 본문', evidenceRefs: [], tables: [] } }) : undefined;
+  it.each([false, true])('keeps rule and diagnosis selection on the same attempt in results (explicit missing: %s)', async missing => {
+    const selection = missing ? '&diagnostic=synthetic-validator:missing' : '';
+    const t = mount(`&round=${ID}&stage=validate&view=verify&request=${B}&attempt=${B}${selection}`, 2, 'project', diagnosticRead);
+    await waitFor(() => expect(text(missing ? '찾을 수 없음 · 진단 항목을 찾을 수 없습니다.' : '합성 보호 진단 본문')).toBe(true));
+    const table = within(container).getByRole('table', { name: '규칙 결과' });
+    const issues = within(container).getByRole('region', { name: '사람 등록 항목' });
+    const diagnosis = within(container).getByRole('region', { name: '진단' });
+    expect(table).toBeVisible();
+    expect(issues).toBeVisible();
+    expect(diagnosis).toBeVisible();
+    expect(table.compareDocumentPosition(issues) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(issues.compareDocumentPosition(diagnosis) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(container).queryByRole('tab', { name: '진단' })).toBeNull();
+    expect(t.queries.find(q => q.endpoint === 'logLifecycle.ruleResults')?.params.attemptId).toBe(B);
+    expect(t.queries.filter(q => q.endpoint === 'logLifecycle.diagnostics').map(q => q.params.attemptId)).toEqual([B]);
+    expect(t.queries.filter(q => q.endpoint === 'logLifecycle.diagnosticItem').map(q => q.params))
+      .toEqual([{ attemptId: B, producer: row.producer, itemKey: missing ? 'missing' : row.itemKey }]);
+    expect(query().get('diagnostic')).toBe(missing ? 'synthetic-validator:missing' : null);
+    if (missing) expect(text('합성 보호 진단 본문')).toBe(false);
+    click(button('합성 진단'));
+    await waitFor(() => expect(text('합성 보호 진단 본문')).toBe(true));
+    expect(query().get('diagnostic')).toBe(`${row.producer}:${row.itemKey}`);
+    click(element('button[aria-label="R-002 · 기대 상세 열기"]'));
+    await waitFor(() => expect(query().get('rule')).toBe(row.ruleResultId));
+    expect(query().get('diagnostic')).toBe(`${row.producer}:${row.itemKey}`);
+  });
   it('restores and writes the diagnostic selection on the project workspace', async () => {
     const selected = { ...row, itemKey: 'timing:segment:2', title: '두 번째 합성 진단' };
     const copiedSelection = `${selected.producer}:${selected.itemKey}`;
@@ -1723,7 +1749,7 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
       return diagnosticRead(q);
     });
     await waitFor(() => expect(text('복원된 진단 본문')).toBe(true));
-    expect(within(container).getByRole('tab', { name: '진단' }).getAttribute('aria-selected')).toBe('true');
+    expect(within(container).getByRole('tab', { name: '결과·결함' })).toHaveAttribute('aria-selected', 'true');
     expect(button('규칙 필터 해제')).toBeTruthy();
     click(button('합성 진단'));
     await waitFor(() => expect(text('합성 보호 진단 본문')).toBe(true));
@@ -1747,7 +1773,7 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
     expect(query().get('diagnostic')).toBe(selection);
     expect(query().get('diagnosticRule')).toBe(row.ruleResultId);
   });
-  it('opens Rule, diagnosis and Source in one project history sequence and one drawer', async () => {
+  it('drills a rule to its diagnosis and exact Source line without stacking drawers', async () => {
     const file = { order: 2, fileRef: 'synthetic.log', sha256: 'a'.repeat(64) };
     setRoundSourceView(function SourceProbe({ roundId }) {
       const { pageParam, setPage } = usePlatform();
@@ -1768,6 +1794,8 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
       expect(within(container).getAllByRole('dialog')).toHaveLength(1);
       click(button('이 규칙의 진단 보기'));
       await waitFor(() => expect(button('원본에서 보기')).toBeEnabled());
+      await waitFor(() => expect(within(container).getByRole('region', { name: '진단' })).toHaveFocus());
+      expect(query().has('rule')).toBe(false);
       expect(t.history).toHaveBeenCalledTimes(1);
       expect(within(container).queryByRole('dialog')).toBeNull();
       click(button('원본에서 보기'));
@@ -3308,6 +3336,63 @@ const twoRoundRead = (q: MenuQuery<Record<string, unknown>>) => {
   return undefined;
 };
 
+it.each([3, 0, null, undefined])('shows the deciding attempt required count on every stage (%s)', async count => {
+  const label = `필수 오류·미검증·건너뜀 ${count == null ? '· 확인 불가' : `${count}건`}`;
+  const decidingRound: RoundDetail = { ...round, gateAvailability: { ...round.gateAvailability, basis: {
+    decisiveAttemptId: B, attempts: [{ requestId: B, attemptId: B, verdict: 'fail' }],
+  } } };
+  const wire: RoundWorkspace = { ...twoRoundWorkspace, rounds: [{ ...historyRound, validation: 'claimed',
+    latestCompletedVerdict: 'fail', ...(count !== undefined ? { latestCompletedRequiredUnchecked: count } : {}),
+    latestAttempt: { ...attempt(ID), outcome: 'running', verdict: null, endedAt: null, workerKind: null, workerName: null, executorVersion: null },
+  }] };
+  const t = mount(`&round=${ID}&stage=validate&view=verify&request=${ID}&attempt=${ID}`, 1, 'project', q => {
+    if (q.endpoint === 'logLifecycle.roundWorkspace') return ok(wire);
+    if (q.endpoint === 'logLifecycle.roundDetail') return ok(decidingRound);
+    if (q.endpoint === 'logLifecycle.requestDetail' && q.params.requestId === ID) {
+      return ok({ ...request(ID), attempts: [{ ...attempt(ID), requiredUnchecked: 17 }] });
+    }
+    return undefined;
+  });
+  const step = () => within(button('자동 검증').closest('li')!);
+  await waitFor(() => expect(step().getByText(label)).toBeVisible());
+  const verdict = step().getByText('완료 시도 판정: 실패');
+  expect(verdict).toBeVisible();
+  expect(verdict.nextElementSibling).toBe(step().getByText(label));
+  expect(query().get('attempt')).toBe(ID);
+  if (count === 3) {
+    click(step().getByRole('button', { name: label }));
+    await waitFor(() => expect(within(container).getByRole('table', { name: '규칙 결과' })).toBeVisible());
+    await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.ruleResults' && q.params.attemptId === B && q.params.required === true)).toBe(true));
+    await waitFor(() => expect(document.activeElement?.contains(within(container).getByRole('table', { name: '규칙 결과' }))).toBe(true));
+    expect(query().has('attempt')).toBe(false);
+    expect(query().get('required')).toBe('true');
+  } else expect(step().queryByRole('button', { name: label })).toBeNull();
+  for (const stage of ['로그', '검수', 'Gate', '결과 정리', '자동 검증']) {
+    click(button(stage));
+    await waitFor(() => expect(button(stage)).toHaveAttribute('aria-pressed', 'true'));
+    expect(step().getByText(label)).toBeVisible();
+  }
+});
+
+it('withholds the held deciding attempt count during workspace recheck and refusal', async () => {
+  const label = '필수 오류·미검증·건너뜀 3건';
+  let finishRead!: (response: ApiResponse<never>) => void;
+  const held = new Promise<ApiResponse<never>>(resolve => { finishRead = resolve; });
+  let rechecking = false;
+  const t = mount(`&round=${ID}&stage=validate`, 1, 'project', q => {
+    if (q.endpoint !== 'logLifecycle.roundWorkspace') return undefined;
+    return rechecking ? held : ok({ ...twoRoundWorkspace, rounds: [{ ...historyRound,
+      latestCompletedVerdict: 'fail', latestCompletedRequiredUnchecked: 3,
+    }] });
+  }, { probes: true });
+  await waitFor(() => expect(within(container).getByText(label)).toBeVisible());
+  rechecking = true;
+  await t.refresh('projectDetail');
+  await waitFor(() => expect(within(container).queryByRole('button', { name: label })).toBeNull());
+  await act(async () => { finishRead({ ...ok(null), outcome: 'forbidden' }); await settleQueries(); });
+  expect(within(container).queryByText(label)).toBeNull();
+});
+
 it('restores the selected stage and source record through history and a freshly mounted copied URL', async () => {
   setRoundSourceView(function SourceProbe({ roundId }) {
     const { pageParam, setPage } = usePlatform();
@@ -3351,7 +3436,7 @@ it('restores the selected stage and source record through history and a freshly 
 });
 
 it.each([
-  ['source', '자동 검증', '원본'], ['diagnostics', '자동 검증', '진단'], ['results', '자동 검증', '결과·결함'],
+  ['source', '자동 검증', '원본'], ['diagnostics', '자동 검증', '결과·결함'], ['results', '자동 검증', '결과·결함'],
   ['vf-review', '검수', '로그 검증 항목'], ['verify', '검수', '결과·결함'],
   ['verify&stage=validate', '자동 검증', '결과·결함'],
 ])('restores the owning stage from a copied %s address', async (view, stage, tab) => {

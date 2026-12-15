@@ -21,6 +21,7 @@ export const diagnosticMessages = {
   unavailableSource: { ko: '원본 확인 불가 · 샘플 위치 또는 해시를 확인해 주세요.', en: 'Source unavailable · Check the sample location or hash.' },
   noEvidence: { ko: '근거 위치 없음', en: 'No evidence location' }, sourceUnavailable: { ko: '이 화면에서는 원본 보기를 사용할 수 없습니다.', en: 'Source view is unavailable on this screen.' },
   openDiagnostics: { ko: '이 규칙의 진단 보기', en: 'View diagnostics for this rule' }, openRule: { ko: '출처 규칙 열기', en: 'Open source rule' },
+  jumpToDiagnostics: { ko: '진단으로 이동', en: 'Jump to diagnostics' },
   filter: { ko: '출처 규칙', en: 'Source rule' }, clearFilter: { ko: '규칙 필터 해제', en: 'Clear rule filter' },
   emptyFilter: { ko: '이 규칙에 연결된 진단이 없습니다', en: 'No diagnostics linked to this rule' },
   yes: { ko: '예', en: 'Yes' }, no: { ko: '아니오', en: 'No' }, expand: { ko: '셀 전체 보기', en: 'Expand cell' }, collapse: { ko: '셀 접기', en: 'Collapse cell' },

@@ -23,6 +23,8 @@ const LOCATION = 's3://synthetic/sample-01.log:184';
 const wait = { timeout: 8000 };
 const previousRole = getRole();
 let restoreGeometry: () => void;
+const scrollIntoView = vi.fn();
+const originalScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
 
 vi.mock('@ap/app-host', async importOriginal => ({
   ...await importOriginal<typeof import('@ap/app-host')>(),
@@ -44,10 +46,14 @@ beforeEach(() => {
   setRole('admin');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   restoreGeometry = stubCompactTableGeometry(1200);
+  scrollIntoView.mockClear();
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
 });
 afterEach(() => {
   cleanup();
   restoreGeometry();
+  if (originalScrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScrollIntoView);
+  else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   setEndpointOutcome(WINDOW, null);
   setEndpointOutcome(PREVIEW, null);
   setRole(previousRole);
@@ -121,6 +127,11 @@ it.each(['standalone', 'project'] as const)('drills from the exact non-default d
     expect(await (await detail()).findByRole('heading', { name: '시도 전체 분석 · 긴 설명' }, wait)).toBeVisible();
     expect(query().get('diagnostic')).toBe(diagnostic);
     expect(query().get('attempt')).toBe(EARLIER.attempt);
+    if (surface === 'project') {
+      const diagnosis = screen.getByRole('region', { name: '진단' });
+      await waitFor(() => expect(diagnosis).toHaveFocus(), wait);
+      expect(scrollIntoView.mock.contexts).toContain(diagnosis);
+    }
   };
   await assertDiagnostic();
   expect(reads.mock.calls.find(([request]) => request.endpoint === 'logLifecycle.diagnosticItem')?.[0].params)

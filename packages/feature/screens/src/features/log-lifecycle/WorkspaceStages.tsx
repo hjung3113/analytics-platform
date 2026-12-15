@@ -5,6 +5,7 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type RoundWorkspace, type WriteResult } from './contracts';
 import { gateText } from './Gate.messages';
 import { projectText, sharedText, workspaceText as text } from './messages';
+import { roundText } from './Round.messages';
 import { StateBadge, WriteError } from './presentation';
 import { WORKSPACE_STAGES, type workspaceStages, type WorkspaceStage } from './workspace-stages';
 
@@ -19,13 +20,18 @@ function stateText(value: string) {
   return (Object.hasOwn(STATE_TEXT, value) ? STATE_TEXT[value] : undefined) ?? STATE_TEXT.none;
 }
 
-export function WorkspaceStages({ workspace, progress, selected, upload, onStage }: {
+export function WorkspaceStages({ workspace, progress, selected, upload, onStage, onRequiredResults }: {
   workspace: RoundWorkspace; progress: Progress; selected: WorkspaceStage; upload: boolean; onStage(stage: WorkspaceStage): void;
+  onRequiredResults?: () => void;
 }) {
   const { tx } = useHostText();
   const { selected: round, next, completed } = progress;
   const fileCount = round?.roundLogFiles.rows.filter(row => !row.deleted).length ?? 0;
-  const verdict = round?.latestCompletedVerdict ?? round?.latestAttempt?.verdict;
+  const verdict = round?.latestCompletedVerdict === undefined && round?.latestAttempt?.outcome === 'succeeded'
+    ? round.latestAttempt.verdict : round?.latestCompletedVerdict;
+  const count = round?.latestCompletedRequiredUnchecked;
+  const knownCount = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
+  const required = tx(knownCount ? roundText.requiredUnchecked(count) : roundText.requiredUncheckedUnavailable);
   const pending = round?.vfSnapshot?.pendingCount;
   const decision = round?.gateDecision;
   const decisionLabel = decision && Object.hasOwn(GATE_TEXT, decision) ? GATE_TEXT[decision] : undefined;
@@ -39,7 +45,9 @@ export function WorkspaceStages({ workspace, progress, selected, upload, onStage
   const current = round?.status === 'closed' ? null : next;
   const statuses = !upload && round ? {
     logs: tx(fileCount ? text.files(fileCount) : text.noFiles),
-    validate: <>{tx(stateText(executionState(round)))}{verdict && <span className="block">{tx(projectText.colVerdict)}: {tx(stateText(verdict))}</span>}</>,
+    validate: <>{tx(stateText(executionState(round)))}{verdict && <span className="block">{tx(projectText.colVerdict)}: {tx(stateText(verdict))}</span>}
+      {knownCount && count > 0 && verdict && onRequiredResults ? <button type="button" className="block text-left text-accent-primary underline" onClick={onRequiredResults}>{required}</button>
+        : <span className="block">{required}</span>}</>,
     review: tx(reviewStatus),
     gate: gateStatus && tx(gateStatus),
     send: tx(round.resultSent ? text.sent : text.notSent),

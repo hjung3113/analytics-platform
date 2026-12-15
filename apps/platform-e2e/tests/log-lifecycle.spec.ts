@@ -178,6 +178,48 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page.getByRole('dialog')).toHaveCount(1);
   });
 
+  test('drills a rule to its diagnosis and exact Source line without stacking drawers', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${projectResults}&request=${SOURCE_REQUEST}&attempt=${SOURCE_ATTEMPT}`);
+    const rule = await openRule(page, 'RULE-001');
+    const ruleId = new URL(page.url()).searchParams.get('rule');
+    expect(ruleId).toBeTruthy();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await rule.getByRole('button', { name: '이 규칙의 진단 보기', exact: true }).click();
+
+    const diagnosis = page.getByRole('region', { name: '진단', exact: true });
+    const detail = diagnosis.getByTestId('diagnostic-detail-frame');
+    const assertDiagnosis = async () => {
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
+        url.searchParams.get('request') === SOURCE_REQUEST && url.searchParams.get('attempt') === SOURCE_ATTEMPT &&
+        url.searchParams.get('view') === 'diagnostics' && url.searchParams.get('diagnosticRule') === ruleId && !url.searchParams.has('rule'));
+      await expect(detail.getByRole('heading', { name: '이벤트 간격 차이', exact: true })).toBeVisible();
+      await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
+      await expect(page.getByRole('region', { name: '사람 등록 항목', exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(diagnosis).toBeFocused();
+    };
+    await assertDiagnosis();
+    await evidence(page, testInfo, 'project-stacked-rule-diagnosis');
+    await detail.getByRole('button', { name: '원본에서 보기', exact: true }).click();
+    const assertSource = async () => {
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('attempt') === SOURCE_ATTEMPT &&
+        url.searchParams.get('view') === 'source' && url.searchParams.get('sourceFocus') === SOURCE_FOCUS &&
+        url.searchParams.get('sourceDrawer') === 'record');
+      await expect(originalLine(page)).toContainText(SOURCE_LINE);
+      await expect(page.getByRole('dialog')).toHaveCount(1);
+    };
+    await assertSource();
+    await page.reload();
+    await assertSource();
+    await page.goBack();
+    await assertDiagnosis();
+    await page.goBack();
+    await expect(rule.getByRole('button', { name: '이 규칙의 진단 보기' })).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+  });
+
   test('mismatched Source evidence stays on the earlier attempt on both Round addresses', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
     for (const path of [`${roundPath}?v=1&view=verify`, projectResults]) {

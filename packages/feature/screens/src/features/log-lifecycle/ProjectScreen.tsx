@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel } from '@ap/ui';
 import { ChevronDown } from 'lucide-react';
 import { useHostText, type HostText } from '../../lib/host/host-text';
@@ -189,6 +189,20 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
     ? Object.fromEntries(Object.entries(props.state).filter(([key]) => !Object.hasOwn(workspaceRoundPanelAddress, key)))
     : props.state;
   const { setState } = props;
+  const workspaceBody = useRef<HTMLDivElement>(null);
+  const stickySummary = useRef<HTMLElement>(null);
+  const [resultJump, setResultJump] = useState<string | null>(null);
+  const takeResultFocus = useCallback(() => setResultJump(null), []);
+  useLayoutEffect(() => {
+    const root = workspaceBody.current;
+    const sticky = stickySummary.current;
+    if (!root || !sticky) return;
+    const measure = () => root.style.setProperty('--round-sticky-offset', `calc(${sticky.offsetHeight}px + var(--spacing) * 2)`);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(sticky);
+    return () => observer?.disconnect();
+  }, []);
   useLayoutEffect(() => {
     if (!data) return;
     if (receiptRoundId !== null) {
@@ -258,6 +272,12 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
   function selectStage(stage: WorkspaceStage) {
     const enteringRoundFiles = stage === 'logs' && !showUpload && !open;
     move(stage, stage === 'gate' || enteringRoundFiles ? selected?.id : addressRound);
+  }
+  function openRequiredResults() {
+    if (!selected) return;
+    workspaceOwner.send(() => pageMove(props, {
+      ...workspaceRoundPanelAddress, round: selected.id, stage: 'validate', view: 'verify', required: 'true',
+    }, () => setResultJump(selected.id)));
   }
   function chooseRound(id: string) {
     if (id === 'upload') move('logs', undefined);
@@ -347,10 +367,10 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
   const hold = (content: ReactNode, announce = false, outcome: ReactNode = null) =>
     <HeldRegion ui={props.protectedRegion} subject={workspaceOwner.subject} announce={announce} outcome={outcome}>{() => content}</HeldRegion>;
   const keepRoundPanel = !keepUnavailable && !!roundMode && visible;
-  return <div className="grid min-w-0 gap-3">
+  return <div ref={workspaceBody} className="grid min-w-0 gap-3">
     {workspace && (keepUnavailable || (roundAddressWarning?.round === addressRound && roundAddressWarning?.stage === stageValue)) &&
       <p role="alert" className="text-xs text-text-secondary">{tx(workspaceText.roundAddressUnavailable)}</p>}
-    <section className={`sticky top-0 z-10 ${sectionClass}`}>
+    <section ref={stickySummary} className={`sticky top-0 z-10 ${sectionClass}`}>
       {hold(<div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         {project && <div data-testid="workspace-summary" className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
           <span className="font-semibold">
@@ -382,7 +402,7 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
         {visible && panelWorkspace && files?.materials(props.projectId, workspace?.materials.rows ?? null)}
         {files?.materialUpload(props.projectId, projectSubject)}
       </div>
-      {hold(!keepUnavailable && workspace && stages && <WorkspaceStages workspace={workspace} progress={stages} selected={selectedStage} upload={showUpload} onStage={selectStage} />)}
+      {hold(!keepUnavailable && workspace && stages && <WorkspaceStages workspace={workspace} progress={stages} selected={selectedStage} upload={showUpload} onStage={selectStage} onRequiredResults={openRequiredResults} />)}
     </section>
     {workspace && selected?.status === 'closed' && !showUpload && <p className="text-xs text-text-secondary">
       {tx(workspaceText.pastRound(selected.seq))}
@@ -401,7 +421,8 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
           canRound={rights.canRound && selected.status === 'open'} canGate={canWriteGate} canContribute={props.canContribute === true && selected.status === 'open'}
           canLink={props.canLink === true && selected.status === 'open'} roundId={selected.id}
           projectQuery={projectQuery}
-          workspaceRound={{ mode: roundMode, round: selected, formatCount, suspended: !visible, hidden: !visible, previewEvidence: files?.previewEvidence, linkedGate, canWriteLinkedGate }}
+          workspaceRound={{ mode: roundMode, round: selected, formatCount, suspended: !visible, hidden: !visible, previewEvidence: files?.previewEvidence, linkedGate, canWriteLinkedGate,
+            ...(resultJump === selected.id && view === 'verify' ? { takeResultFocus } : {}) }}
           {...(roundMode === 'gate' ? { onWorkspaceReview: ({ requestId, attemptId }: { requestId: string; attemptId: string }) =>
             pageMove(props, { ...workspaceRoundPanelAddress, round: selected.id, stage: 'review', view: 'vf-review', request: requestId, attempt: attemptId }, () => setRoundAddressWarning(null), () => setStageValue('review')), onWorkspaceGateDetail: (patch: Record<string, string>) =>
             props.setState?.({ ...workspaceRoundPanelAddress, ...patch, round: selected.id, stage: 'review', view: 'verify' }) } : {})} />}
