@@ -65,7 +65,9 @@ export function protectedFixtures(props: ScreenProps) {
   const api: ProtectedLifecycleApi = {
     ...props.api,
     useRead<T>(name: string, params: Params, enabled = true, readKey?: string) {
-      const read = props.api.useRead<T>(name, params, enabled, readKey);
+      const read = readKey === undefined
+        ? props.api.useRead<T>(name, params, enabled)
+        : props.api.useRead<T>(name, params, enabled, readKey);
       return fixtureRead(read, JSON.stringify([name, params, readKey]), enabled);
     },
     useSharedRead: props.api.useSharedRead ?? props.api.useRead,
