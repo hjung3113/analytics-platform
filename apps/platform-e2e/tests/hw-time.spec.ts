@@ -431,7 +431,6 @@ test.describe('HW Time cross-menu return (#4061)', () => {
   const returnRow = (page: Page) => page.getByRole('main').locator('[data-return-row]');
 
   test('HW Time returns to the explicit source with its original conditions', async ({ page }, testInfo) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
     await signInAs(page, 'engineer');
     const source = `/clas/operation-time?v=1&scopeId=MEM${TWO_DAYS}&roomNames=PHOTO&eqp=PHOTO0103&days=09-24/09-24`;
     await page.goto(source);
