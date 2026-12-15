@@ -7,7 +7,6 @@ import { and, eq, sql } from 'drizzle-orm';
 
 import { roundEvidenceRefs } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
-import type { EvidenceRefStatus } from '../domain/evidence-ref-intake.js';
 
 const e = roundEvidenceRefs;
 
@@ -23,19 +22,7 @@ export async function listStoredRefTriples(
     .where(and(eq(e.workspaceId, workspaceId), eq(e.roundId, roundId)));
 }
 
-export interface NewEvidenceRef {
-  workspaceId: string;
-  roundId: string;
-  seq: number;
-  fileRef: string;
-  line: number;
-  fileSha256: string;
-  note: string | null;
-  status: EvidenceRefStatus;
-  originKind: 'log_explorer';
-  originId: string;
-  handedOffBy: string;
-}
+type NewEvidenceRef = Omit<typeof e.$inferSelect, 'id' | 'at'>;
 
 /** `ON CONFLICT DO NOTHING` on the triple (a raw 23505 would abort the caller's transaction); true when the row was inserted. */
 export async function insertEvidenceRef(tx: Tx, v: NewEvidenceRef): Promise<boolean> {

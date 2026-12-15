@@ -6,6 +6,7 @@
 // Codes (paths under `refs.<i>` / `origin` / `target`): `required`, `malformed` (wrong type, unknown key, control char,
 // bad hash), `too_long`, `too_many`, `duplicate` (same fileRef/line/hash twice in one call).
 
+import { EVIDENCE_REF_ORIGIN_KINDS, type EVIDENCE_REF_STATUSES } from '@ap/feature-shared/enums';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { isUuid } from '../../../lib/input/fields.js';
 import { unsafeText } from '../../../lib/text-safety.js';
@@ -15,9 +16,7 @@ export const EVIDENCE_REFS_PER_CALL_MAX = 100;
 export const EVIDENCE_REF_NOTE_MAX = 500;
 /** Rows one round may hold (the `seq` CHECK in the table). */
 export const ROUND_EVIDENCE_REF_MAX = 1000;
-export const EVIDENCE_REF_STATUSES = ['match', 'hash_mismatch', 'unresolved'] as const;
 export type EvidenceRefStatus = (typeof EVIDENCE_REF_STATUSES)[number];
-export const EVIDENCE_REF_ORIGIN_KINDS = ['log_explorer'] as const;
 
 export interface RoundEvidenceRefInput {
   fileRef: string;

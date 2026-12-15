@@ -496,16 +496,8 @@ export interface RoundSummary {
   closedAt: string | null;
 }
 /** An evidence location handed to a round (#1474): a body-free pointer with the status the round gave it. */
-export interface RoundEvidenceRefRow {
-  seq: number;
-  fileRef: string;
-  line: number;
-  fileSha256: string;
-  note: string | null;
-  status: string;
-  originKind: string;
-  originId: string;
-  handedOffBy: string;
+export interface RoundEvidenceRefRow extends Pick<typeof roundEvidenceRefs.$inferSelect,
+  'seq' | 'fileRef' | 'line' | 'fileSha256' | 'note' | 'status' | 'originKind' | 'originId' | 'handedOffBy'> {
   at: string;
 }
 export interface RoundDetail extends Omit<RoundSummary, 'sampleCount'> {

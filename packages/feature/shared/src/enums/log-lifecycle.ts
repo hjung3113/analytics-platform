@@ -35,3 +35,11 @@ export const RULE_RESULTS = ['PASS', 'FAIL', 'WARN', 'NOT_CHECKED', 'SKIPPED', '
 export const REQUEST_CANCELLED_FROM_STATES = ['queued', 'claimed'] as const;
 
 export const DIAGNOSTIC_ITEM_ORIGINS = ['rule', 'analysis'] as const;
+
+export const GATE_DECISIONS = ['approved', 'rejected', 'exception'] as const;
+export type GateDecisionKind = (typeof GATE_DECISIONS)[number];
+
+export const GATE_TARGET_STAGES = ['kickoff', 'alpha', 'beta', 'completed'] as const satisfies readonly ProjectStage[];
+
+export const EVIDENCE_REF_STATUSES = ['match', 'hash_mismatch', 'unresolved'] as const;
+export const EVIDENCE_REF_ORIGIN_KINDS = ['log_explorer'] as const;

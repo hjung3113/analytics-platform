@@ -1,7 +1,7 @@
 import type { OpenProjectStage, ProjectKind, ProjectStage, RoundStatus } from '@ap/feature-shared/enums';
 import { expectTypeOf, it } from 'vitest';
 
-import type { Project, Round, RoundDetail } from '../../../../../../menus/log-dev/log-models/src/endpoints.js';
+import type { GateDecision, Project, Round, RoundDetail } from '../../../../../../menus/log-dev/log-models/src/endpoints.js';
 import type { lifecycleEndpoints } from '../lifecycle-endpoints.js';
 
 type Read = ReturnType<typeof lifecycleEndpoints>[number];
@@ -32,4 +32,45 @@ it('round detail produces the consumer fields including the ordered sample and p
   expectTypeOf<NonNullable<Success<'roundDetail'>>>().not.toBeNever();
   expectTypeOf<Success<'roundDetail'>>().toExtend<Consumer | null>();
   expectTypeOf<null>().toExtend<Success<'roundDetail'>>();
+});
+
+it('round detail produces Gate history and keeps absent exception details nullable', () => {
+  type History = NonNullable<Success<'roundDetail'>>['gateDecisions'][number];
+  expectTypeOf<History>().not.toBeAny();
+  expectTypeOf<History>().toExtend<GateDecision & { roundId: string }>();
+  expectTypeOf<History['decision']>().toEqualTypeOf<'approved' | 'rejected' | 'exception'>();
+  expectTypeOf<History['fromStage']>().toEqualTypeOf<OpenProjectStage>();
+  expectTypeOf<History['targetStage']>().toEqualTypeOf<'kickoff' | 'alpha' | 'beta' | 'completed'>();
+  expectTypeOf<null>().toExtend<History['exception']>();
+});
+
+it('project detail carries the nullable latest Gate decision without its frozen basis', () => {
+  type Latest = NonNullable<Success<'projectDetail'>>['gate']['latest'];
+  expectTypeOf<Latest>().not.toBeAny();
+  expectTypeOf<Latest>().toExtend<Omit<GateDecision, 'basis'> | null>();
+  expectTypeOf<null>().toExtend<Latest>();
+  expectTypeOf<NonNullable<Latest>>().not.toHaveProperty('basis');
+});
+
+it('round detail produces the body-free evidence locations', () => {
+  type EvidenceRef = {
+    seq: number;
+    fileRef: string;
+    line: number;
+    fileSha256: string;
+    note: string | null;
+    status: 'match' | 'hash_mismatch' | 'unresolved';
+    originKind: 'log_explorer';
+    originId: string;
+    handedOffBy: string;
+    at: string;
+  };
+  expectTypeOf<NonNullable<Success<'roundDetail'>>['evidenceRefs'][number]>().toEqualTypeOf<EvidenceRef>();
+});
+
+it('round evidence produces only the manual attachment fields or null', () => {
+  type Evidence = {
+    rows: { id: string; name: string; sizeBytes: number; mimeType: string; uploadedByActorId: string; linkedAt: string }[];
+  };
+  expectTypeOf<Success<'roundEvidence'>>().toEqualTypeOf<Evidence | null>();
 });

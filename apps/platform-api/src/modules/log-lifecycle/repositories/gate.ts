@@ -16,10 +16,11 @@ import {
   validationRounds,
 } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
-import type { GateAttempt } from '../domain/gate-rules.js';
+import type { GateAttempt, GateBasis } from '../domain/gate-rules.js';
 import type { Verdict } from '../domain/request-states.js';
 
 const g = gateDecisions;
+type GateDecisionRow = typeof g.$inferSelect;
 const iso = (d: Date | string): string => (d instanceof Date ? d : new Date(d)).toISOString();
 
 /** The newest Round (highest seq) of a project: the one a Gate decision may rest on. */
@@ -128,15 +129,15 @@ export async function actorIsHuman(tx: Tx, workspaceId: string, actorId: string)
   return row?.type === 'internal_member';
 }
 
-export interface NewGateDecision {
+interface NewGateDecision {
   workspaceId: string;
   roundId: string;
-  fromStage: string;
-  targetStage: string;
-  decision: string;
-  basis: unknown;
+  fromStage: GateDecisionRow['fromStage'];
+  targetStage: GateDecisionRow['targetStage'];
+  decision: GateDecisionRow['decision'];
+  basis: GateBasis;
   reason: string;
-  exception: unknown;
+  exception: GateDecisionRow['exception'];
   selfApproved: boolean;
   actorId: string;
 }
@@ -164,12 +165,12 @@ export async function insertGateDecision(tx: Tx, v: NewGateDecision): Promise<st
 export interface GateDecisionOut {
   id: string;
   roundId: string;
-  fromStage: string;
-  targetStage: string;
-  decision: string;
+  fromStage: GateDecisionRow['fromStage'];
+  targetStage: GateDecisionRow['targetStage'];
+  decision: GateDecisionRow['decision'];
   /** Anyone who can read the Round reads the reason text of every decider (same visibility as the Round). */
   reason: string;
-  exception: unknown;
+  exception: GateDecisionRow['exception'];
   selfApproved: boolean;
   decidedBy: { id: string; displayName: string };
   at: string;

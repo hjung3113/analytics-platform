@@ -1,5 +1,6 @@
 import {
-  ATTEMPT_OUTCOMES, DEVELOPMENT_EVENT_KINDS, DIAGNOSTIC_ITEM_ORIGINS, OPEN_PROJECT_STAGES, PROJECT_KINDS,
+  ATTEMPT_OUTCOMES, DEVELOPMENT_EVENT_KINDS, DIAGNOSTIC_ITEM_ORIGINS, EVIDENCE_REF_ORIGIN_KINDS,
+  EVIDENCE_REF_STATUSES, GATE_DECISIONS, GATE_TARGET_STAGES, OPEN_PROJECT_STAGES, PROJECT_KINDS,
   PROJECT_STAGES, REQUEST_CANCELLED_FROM_STATES, REQUEST_STATES, ROUND_STATUSES, RULE_RESULTS, VERDICTS,
 } from '@ap/feature-shared/enums';
 import type { VfDecisionClass } from '@ap/feature-shared';
@@ -22,6 +23,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { EvidenceRef } from '../../modules/log-lifecycle/domain/result-payload.js';
+import type { GateException } from '../../modules/log-lifecycle/domain/gate-input.js';
 import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupReceipt, VfFollowupState, VfFrozenDecision } from '../../modules/log-lifecycle/domain/vf-followup.js';
 import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfArtifactRef, VfReviewItem, VfStoredRecommendation } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
@@ -617,9 +619,6 @@ export const excerptReaders = logLifecycleSchema.table(
 // Gate decision (#1446 node e, design §3): the human business approval of a stage, append-only (a DB trigger refuses
 // UPDATE and DELETE for every role). `basis` freezes the evidence the decider saw; `self_approved` is stored, not derived
 // later (requester of the latest 검증 실행 요청 of the Round = decider; the Round's opener when it has no request).
-const GATE_DECISIONS = "('approved','rejected','exception')";
-const GATE_TARGET_STAGES = "('kickoff','alpha','beta','completed')";
-
 export const gateDecisions = logLifecycleSchema.table(
   'gate_decision',
   {
@@ -629,13 +628,13 @@ export const gateDecisions = logLifecycleSchema.table(
       .references(() => workspaces.id),
     roundId: uuid('round_id').notNull(),
     /** The project's stage when the decision was taken. */
-    fromStage: text('from_stage').notNull(),
-    targetStage: text('target_stage').notNull(),
-    decision: text('decision').notNull(),
+    fromStage: text('from_stage', { enum: OPEN_PROJECT_STAGES }).notNull(),
+    targetStage: text('target_stage', { enum: GATE_TARGET_STAGES }).notNull(),
+    decision: text('decision', { enum: GATE_DECISIONS }).notNull(),
     basis: jsonb('basis').notNull(),
     reason: text('reason').notNull(),
     /** `{ riskAcceptedBy, scope, until? }`, only when decision = 'exception'. */
-    exception: jsonb('exception'),
+    exception: jsonb('exception').$type<GateException>(),
     selfApproved: boolean('self_approved').notNull(),
     actorId: uuid('actor_id')
       .notNull()
@@ -649,10 +648,10 @@ export const gateDecisions = logLifecycleSchema.table(
       foreignColumns: [validationRounds.workspaceId, validationRounds.id],
     }).onDelete('restrict'),
     roundIdx: index('gate_decision_round_idx').on(t.workspaceId, t.roundId, t.at),
-    decisionCheck: check('gate_decision_decision_check', sql`${t.decision} in ${sql.raw(GATE_DECISIONS)}`),
+    decisionCheck: check('gate_decision_decision_check', sql`${t.decision} in ${checkValues(GATE_DECISIONS)}`),
     stageCheck: check(
       'gate_decision_stage_check',
-      sql`${t.targetStage} in ${sql.raw(GATE_TARGET_STAGES)} and ${t.fromStage} in ${checkValues(OPEN_PROJECT_STAGES)}`,
+      sql`${t.targetStage} in ${checkValues(GATE_TARGET_STAGES)} and ${t.fromStage} in ${checkValues(OPEN_PROJECT_STAGES)}`,
     ),
     basisCheck: check('gate_decision_basis_check', sql`jsonb_typeof(${t.basis}) = 'object'`),
     reasonCheck: check(
@@ -669,7 +668,6 @@ export const gateDecisions = logLifecycleSchema.table(
 // Evidence locations handed to a round (#1474 X-h, lead decision 2026-11-08): a body-free pointer `(file_ref, line,
 // file_sha256)` with the status the round judged on receipt. Append-only (trigger + no UPDATE/DELETE grant); `seq` is
 // 1..n per round without gaps, allocated under the round row lock. The same triple is stored once per round.
-const EVIDENCE_REF_STATUSES = "('match','hash_mismatch','unresolved')";
 export const roundEvidenceRefs = logLifecycleSchema.table(
   'round_evidence_ref',
   {
@@ -683,8 +681,8 @@ export const roundEvidenceRefs = logLifecycleSchema.table(
     line: bigint('line', { mode: 'number' }).notNull(),
     fileSha256: text('file_sha256').notNull(),
     note: text('note'),
-    status: text('status').notNull(),
-    originKind: text('origin_kind').notNull(),
+    status: text('status', { enum: EVIDENCE_REF_STATUSES }).notNull(),
+    originKind: text('origin_kind', { enum: EVIDENCE_REF_ORIGIN_KINDS }).notNull(),
     originId: uuid('origin_id').notNull(),
     handedOffBy: uuid('handed_off_by')
       .notNull()
@@ -704,8 +702,8 @@ export const roundEvidenceRefs = logLifecycleSchema.table(
     lineCheck: check('round_evidence_ref_line_check', sql`${t.line} >= 1`),
     shaCheck: check('round_evidence_ref_sha_check', sql`${t.fileSha256} ~ '^[0-9a-f]{64}$'`),
     noteCheck: check('round_evidence_ref_note_check', sql`coalesce(char_length(${t.note}), 0) <= 500`),
-    statusCheck: check('round_evidence_ref_status_check', sql`${t.status} in ${sql.raw(EVIDENCE_REF_STATUSES)}`),
-    originCheck: check('round_evidence_ref_origin_check', sql`${t.originKind} in ('log_explorer')`),
+    statusCheck: check('round_evidence_ref_status_check', sql`${t.status} in ${checkValues(EVIDENCE_REF_STATUSES)}`),
+    originCheck: check('round_evidence_ref_origin_check', sql`${t.originKind} in ${checkValues(EVIDENCE_REF_ORIGIN_KINDS)}`),
   }),
 );
 
