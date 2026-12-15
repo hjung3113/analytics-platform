@@ -749,6 +749,7 @@ diff --git a/lib/chart/scatter/ScatterView.js b/lib/chart/scatter/ScatterView.js
  export default ScatterView;
 \ No newline at end of file
 diff --git a/lib/core/echarts.js b/lib/core/echarts.js
+index e4d4c86..6fe3801 100644
 --- a/lib/core/echarts.js
 +++ b/lib/core/echarts.js
 @@ -1001,6 +1001,8 @@
@@ -760,19 +761,53 @@ diff --git a/lib/core/echarts.js b/lib/core/echarts.js
        });
      } catch (e) {
        this[IN_EC_CYCLE_KEY] = false;
-@@ -1792,7 +1794,10 @@
+@@ -1750,6 +1752,10 @@
+         updateStates(componentModel, componentView);
+       });
+     };
++    function isStockSelectionSeries(model) {
++      var type = model.subType;
++      return type === 'line' || type === 'bar' || type === 'scatter' || type === 'pie';
++    }
+     /**
+      * Render each chart and component
+      */
+@@ -1762,13 +1768,22 @@
+       // TODO progressive?
+       lifecycle.trigger('series:beforeupdate', ecModel, api, updateParams);
+       var unfinished = false;
++      var applyingOptions = updateParams.optionChanged || updateParams.selectionFromOption;
++      var retainedElements = applyingOptions ? null : new WeakSet();
++      var remaining = payload === 'remain';
+       ecModel.eachSeries(function (seriesModel) {
+         var chartView = ecIns._chartsMap[seriesModel.__viewId];
+         chartView.__alive = true;
+         var renderTask = chartView.renderTask;
+         scheduler.updatePayload(renderTask, payload);
+-        // TODO states on marker.
+-        clearStates(seriesModel, chartView);
++        var pipeline = seriesModel.pipelineContext;
++        // A normal scatter continuation only appends symbols. eachRendered still
++        // points to the preceding batch until the render task produces the next one.
++        var appendingScatter = remaining && seriesModel.subType === 'scatter'
++          && pipeline.progressiveRender && !pipeline.large;
++        if (!appendingScatter) {
++          clearStates(seriesModel, chartView, isStockSelectionSeries(seriesModel) && retainedElements);
++        }
+         if (dirtyMap && dirtyMap.get(seriesModel.uid)) {
+           renderTask.dirty();
+         }
+@@ -1792,7 +1807,8 @@
          updateZ(seriesModel, chartView);
          // NOTE: Update states after label is updated.
          // label should be in normal status when layouting.
 -        updateStates(seriesModel, chartView);
-+        var seriesType = seriesModel.subType;
-+        var optionSelection = (updateParams.optionChanged || updateParams.selectionFromOption)
-+          && (seriesType === 'line' || seriesType === 'bar' || seriesType === 'scatter' || seriesType === 'pie');
-+        updateStates(seriesModel, chartView, optionSelection);
++        var stock = isStockSelectionSeries(seriesModel);
++        updateStates(seriesModel, chartView, stock && applyingOptions, stock && retainedElements);
        });
        // If use hover layer
        updateHoverLayerStatus(ecIns, ecModel);
-@@ -1819,7 +1824,7 @@
+@@ -1819,7 +1835,7 @@
        });
        ecIns[STATUS_NEEDS_UPDATE_KEY] = false;
      };
@@ -781,7 +816,7 @@ diff --git a/lib/core/echarts.js b/lib/core/echarts.js
        var newStates = [];
        var oldStates = el.currentStates;
        // Keep other states.
-@@ -1838,7 +1843,14 @@
+@@ -1838,7 +1854,14 @@
        } else if (el.hoverState === HOVER_STATE_BLUR && el.states.blur) {
          newStates.push('blur');
        }
@@ -797,21 +832,41 @@ diff --git a/lib/core/echarts.js b/lib/core/echarts.js
      }
      function updateHoverLayerStatus(ecIns, ecModel) {
        var zr = ecIns._zr;
-@@ -1931,7 +1943,7 @@
+@@ -1905,11 +1928,14 @@
+     ;
+     // Clear states without animation.
+     // TODO States on component.
+-    function clearStates(model, view) {
++    function clearStates(model, view, retainedElements) {
+       view.eachRendered(function (el) {
+         // Not applied on removed elements, it may still in fading.
+         if (graphic.isElementRemoved(el)) {
+           return;
++        }
++        if (retainedElements) {
++          retainedElements.add(el);
+         }
+         var textContent = el.getTextContent();
+         var textGuide = el.getTextGuideLine();
+@@ -1931,7 +1957,7 @@
          }
        });
      }
 -    function updateStates(model, view) {
-+    function updateStates(model, view, optionSelection) {
++    function updateStates(model, view, optionSelection, retainedElements) {
        var stateAnimationModel = model.getModel('stateAnimation');
        var enableAnimation = model.isAnimationEnabled();
        var duration = stateAnimationModel.get('duration');
-@@ -1974,7 +1986,7 @@
+@@ -1974,7 +2000,11 @@
            }
            // Use highlighted and selected flag to toggle states.
            if (el.__dirty) {
 -            applyElementStates(el);
-+            applyElementStates(el, optionSelection);
++            // A stock datum entering the scene has no visible state to animate
++            // from. Use the model selection already synchronized by the render.
++            var enteringDatum = retainedElements && (el.selected || indexOf(el.currentStates, 'select') >= 0)
++              && !retainedElements.has(el) && getECData(el).dataIndex != null;
++            applyElementStates(el, optionSelection || enteringDatum);
            }
          }
        });
