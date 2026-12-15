@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parseGateInput, validateGateInput } from '../domain/gate-input.js';
 import { buildBasis, decisiveAttempt, isSelfApproved, judgeDecision, judgeTarget, movesStage } from '../domain/gate-rules.js';
-import { gateTargetFor } from '../domain/stage-transitions.js';
+import { gateTargetFor, type Stage } from '../domain/stage-transitions.js';
 
 const ID = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
 const ID2 = '1f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e11';
@@ -34,15 +34,16 @@ describe('gateTargetFor / judgeTarget', () => {
     ['kickoff', 'alpha'],
     ['alpha', 'beta'],
     ['beta', 'completed'],
-  ])('%s -> %s is the next stage', (from, to) => {
+  ] as const)('%s -> %s is the next stage', (from, to) => {
     expect(gateTargetFor(from)).toBe(to);
     expect(judgeTarget(from, to, ID)).toEqual({ ok: true });
   });
-  it.each([['registered', 'alpha'], ['alpha', 'alpha'], ['beta', 'cancelled'], ['kickoff', 'registered']])('%s -> %s is illegal', (from, to) => {
+  it.each([['registered', 'alpha'], ['alpha', 'alpha'], ['beta', 'cancelled'], ['kickoff', 'registered']] as const)('%s -> %s is illegal', (from, to) => {
     expect(judgeTarget(from, to, ID)).toEqual({ ok: false, error: { path: ['targetStage'], code: 'illegal_transition' } });
   });
   it.each(['completed', 'cancelled', 'unknown'])('no Gate target from %s', (from) => {
-    expect(gateTargetFor(from)).toBeNull();
+    // Deliberately bypass the trusted-call type for the unknown input row.
+    expect(gateTargetFor(from as Stage)).toBeNull();
   });
   it('beta -> completed needs the project software; the other steps do not', () => {
     expect(judgeTarget('beta', 'completed', null)).toEqual({ ok: false, error: { path: ['targetStage'], code: 'software_required' } });

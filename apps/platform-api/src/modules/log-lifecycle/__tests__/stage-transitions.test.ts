@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { LEGAL_STAGE_PAIRS, STAGES, canSetStage, reopenTarget } from '../domain/stage-transitions.js';
+import { LEGAL_STAGE_PAIRS, STAGES, canSetStage, reopenTarget, type Stage } from '../domain/stage-transitions.js';
 
 describe('canSetStage', () => {
   it.each([
@@ -13,11 +13,11 @@ describe('canSetStage', () => {
     ['kickoff', 'cancelled'],
     ['alpha', 'cancelled'],
     ['beta', 'cancelled'],
-  ])('%s -> %s is ok', (from, to) => {
+  ] as const)('%s -> %s is ok', (from, to) => {
     expect(canSetStage(from, to)).toBe('ok');
   });
 
-  it.each(['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled'])('%s -> completed needs the Gate', (from) => {
+  it.each(['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled'] as const)('%s -> completed needs the Gate', (from) => {
     expect(canSetStage(from, 'completed')).toBe('gate_required');
   });
 
@@ -34,13 +34,14 @@ describe('canSetStage', () => {
     ['completed', 'cancelled'],
     ['alpha', 'unknown'],
     ['unknown', 'kickoff'],
-  ])('%s -> %s is illegal', (from, to) => {
-    expect(canSetStage(from, to)).toBe('illegal_transition');
+  ] as const)('%s -> %s is illegal', (from, to) => {
+    // Deliberately bypass the trusted-call type for the malformed input rows.
+    expect(canSetStage(from as Stage, to as Stage)).toBe('illegal_transition');
   });
 });
 
 describe('reopenTarget', () => {
-  it.each(['registered', 'kickoff', 'alpha', 'beta'])('cancelled returns to the stage before the cancel (%s)', (before) => {
+  it.each(['registered', 'kickoff', 'alpha', 'beta'] as const)('cancelled returns to the stage before the cancel (%s)', (before) => {
     expect(reopenTarget('cancelled', before)).toBe(before);
   });
   it('completed returns to beta', () => {
@@ -52,7 +53,7 @@ describe('reopenTarget', () => {
     ['cancelled', 'cancelled'],
     ['registered', 'alpha'],
     ['beta', null],
-  ])('%s with %s before is not reopenable', (from, before) => {
+  ] as const)('%s with %s before is not reopenable', (from, before) => {
     expect(reopenTarget(from, before)).toBeNull();
   });
 });
@@ -89,7 +90,7 @@ describe('LEGAL_STAGE_PAIRS vs the guard trigger SQL (drift)', () => {
         if (canSetStage(from, to) === 'ok') expect(LEGAL_STAGE_PAIRS[from]).toContain(to);
       }
     }
-    for (const before of ['registered', 'kickoff', 'alpha', 'beta']) {
+    for (const before of ['registered', 'kickoff', 'alpha', 'beta'] as const) {
       expect(LEGAL_STAGE_PAIRS.cancelled).toContain(reopenTarget('cancelled', before));
     }
     expect(LEGAL_STAGE_PAIRS.completed).toContain(reopenTarget('completed', null));
