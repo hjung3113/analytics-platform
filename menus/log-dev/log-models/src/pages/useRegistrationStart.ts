@@ -201,7 +201,10 @@ export function useRegistrationStart(modelId: string, modelRead: ReadState<{ row
       submission: { input: unknown?.submission.input ?? structuredClone(input), onSuccess, onFailure, retry: unknown?.result.retry },
     } : current));
   }
-  return { state, start, proof: proof.subject, proofNotice: proof.notice };
+  const frozen = state.status === 'running'
+    || (state.status === 'failed' && (state.cursor.next !== 'create' || state.result.outcome === 'unknown'));
+  const frozenKind = frozen ? state.submission.input.fields.kind : undefined;
+  return { state, start, proof: proof.subject, proofNotice: proof.notice, frozenKind };
 }
 
 function rejectsField(result: WriteResult, field: string, ...codes: string[]): boolean {

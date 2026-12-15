@@ -67,7 +67,7 @@ export function ProjectRegistrationFields({
     </div>}
   </FormField>;
   return <>
-    <Choice label={tx(formText.projectKind)} value={kind} onChange={value => onChange('kind', value)}
+    <Choice label={tx(formText.projectKind)} value={kind} onChange={value => onChange('kind', value)} onReselect={value => onChange('kind', value)}
       options={[[ 'new', tx(formText.kindNew) ], ['redevelopment', tx(formText.kindRedevelopment)]]} disabled={locked} />
     {createOwnerField}
     {createSoftwareField}

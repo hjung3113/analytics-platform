@@ -6,20 +6,23 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu, Inbox } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider, type MenuEntry } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, usePlatform, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import {
-  NO_FEATURES, contextCapabilities, groupId, spaceId,
+  NO_FEATURES, defineAction, contextCapabilities, groupId, spaceId,
   type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery,
 } from '@ap/contracts';
 import {
-  FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE,
+  endpointNamed, FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE,
   type Project, type RequestDetail, type RoundDetail, type VfBinding, type VfDetail, type VfReview, type VfRow,
 } from '../../endpoints';
 import { manifests } from '../../index';
 import LifecyclePage from '../LifecyclePage';
+import { assertNoExposedSentinels, deferred, errorResponse } from './criteria-support';
+import { fireEvent, screen } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -108,7 +111,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, issues: () => unknown | Promise<unknown>, options: { createOnly?: boolean } = {}) {
+function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, issues: () => unknown | Promise<unknown>, options: {
+  createOnly?: boolean;
+  labelRead?: (query: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>> | undefined;
+} = {}) {
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const actions: MenuAction[] = [];
   const listeners = new Set<() => void>();
@@ -119,6 +125,8 @@ function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unkno
     subscribe: l => { listeners.add(l); return () => listeners.delete(l); },
     menuQuery: async q => {
       queries.push(q as MenuQuery<Record<string, unknown>>);
+      const labelAnswer = options.labelRead?.(q as MenuQuery<Record<string, unknown>>);
+      if (labelAnswer) return labelAnswer;
       if (q.endpoint === 'logLifecycle.vfReviewItems') return onVfRead(q as MenuQuery<Record<string, unknown>>);
       if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
       if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
@@ -136,10 +144,16 @@ function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unkno
       return onAction(req);
     },
   });
-  window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  function openRound(roundId: string, pageSearch = search) {
+    window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${roundId}?v=1${pageSearch}`);
+    act(() => {
+      if (roundId !== ID) window.dispatchEvent(new PopStateEvent('popstate'));
+      root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider>{options.labelRead && <LabelControls />}<LifecyclePage params={{ projectId: ID, roundId }} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+    });
+  }
+  openRound(ID);
   return {
-    queries, actions,
+    queries, actions, openRound,
     switchSession: () => act(() => { session = testSession(permissions, { user: { id: OTHER_USER } }); listeners.forEach(l => l()); }),
   };
 }
@@ -545,4 +559,159 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     await waitFor(() => expect(button('VI-4 합성 연결 후보 항목')).toBeTruthy());
     expect(document.activeElement).not.toBe(button('VI-4 합성 연결 후보 항목'));
   });
+});
+
+
+const RULE_RESULT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const RULE_CODE = 'SNTL-D-RULE';
+const RULE_TITLE = 'SNTL-D-EXPECTATION';
+const ISSUE_TITLE = 'SNTL-D-ISSUE';
+const DIAGNOSTIC_TITLE = 'Independent diagnostic body';
+const diagnostic = {
+  producer: 'fixture', itemKey: 'diagnostic', origin: 'rule', ruleResultId: RULE_RESULT, bodyState: 'live',
+  title: DIAGNOSTIC_TITLE, evidenceCount: 0, tableCount: 0, rowCounts: [],
+};
+const labelAction = (name: 'ruleResults' | 'validationIssues') => defineAction({
+  id: `fixture.refresh.${name}`, menuId: 'log-model-round', permission: 'platform:view',
+  requiresScope: false, concurrency: 'none', inputKeys: {}, invalidates: [endpointNamed(name)],
+});
+const refreshRules = labelAction('ruleResults');
+const refreshIssues = labelAction('validationIssues');
+function LabelControls() {
+  const rules = useMenuAction(refreshRules);
+  const issues = useMenuAction(refreshIssues);
+  const { setPage } = usePlatform();
+  return <>
+    <button type="button" onClick={() => void rules.run({})}>Refresh rules</button>
+    <button type="button" onClick={() => void issues.run({})}>Refresh issues</button>
+    <button type="button" onClick={() => setPage({ rulesPage: '2' })}>Next rules fixture</button>
+    <button type="button" onClick={() => setPage({ attempt: OTHER_USER })}>Next attempt fixture</button>
+    <button type="button" onClick={() => setPage({ view: 'vf-review', vfItem: 'VF-001' })}>Review fixture</button>
+    <button type="button" onClick={() => setPage({ view: 'verify', vfItem: null })}>Results fixture</button>
+    <button type="button" onClick={() => setPage({ view: 'diagnostics', vfItem: null, diagnosticRule: RULE_RESULT })}>Diagnostics fixture</button>
+  </>;
+}
+
+const ruleAnswer = (code = RULE_CODE) => ok({ rows: [{
+  id: RULE_RESULT, ruleId: code, result: 'FAIL', required: true, expected: RULE_TITLE, observed: null, evidence: [], hasExcerpt: false,
+}], total: 51 });
+const linkedItem = (q: MenuQuery<Record<string, unknown>>) =>
+  ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', {
+    ruleResultIds: [RULE_RESULT], issueLink: 'visible', validationIssueId: ISSUE,
+  }) : null }));
+
+it('derives Round rule names for VF and Diagnostics from the current results page', async () => {
+  let response: ApiResponse<never> | Promise<ApiResponse<never>> = ruleAnswer();
+  const { queries } = mountRound(`&request=${ID}&attempt=${ID}&view=vf-review&vfItem=VF-001`, linkedItem,
+    () => answer('ok'), () => ({ rows: [issueRow] }), {
+      labelRead: q => {
+        if (q.endpoint === 'logLifecycle.ruleResults') {
+          if (q.params.page === 1 || q.params.attemptId !== ID) return ok({ rows: [], total: 51 });
+          return response;
+        }
+        if (q.endpoint === 'logLifecycle.requestDetail') return ok({ ...request, attempts: [...request.attempts, { ...request.attempts[0], id: OTHER_USER, attemptNo: 2 }] });
+        if (q.endpoint === 'logLifecycle.diagnostics') return ok({ access: 'granted', rows: [diagnostic], documents: [], total: 1 });
+        if (q.endpoint === 'logLifecycle.diagnosticItem') return ok({ item: { ...diagnostic, explanation: DIAGNOSTIC_TITLE, evidenceRefs: [], tables: [] } });
+        return undefined;
+      },
+    });
+  const reads = () => queries.filter(q => q.endpoint === 'logLifecycle.ruleResults').length;
+  await waitFor(() => expect(screen.getByRole('button', { name: /SNTL-D-RULE.*SNTL-D-EXPECTATION/ })).toBeVisible());
+  expect(reads()).toBe(1);
+  const diagnostics = () => fireEvent.click(screen.getByRole('button', { name: 'Diagnostics fixture' }));
+  const vf = () => fireEvent.click(screen.getByRole('button', { name: 'Review fixture' }));
+  diagnostics();
+  await waitFor(() => expect(screen.getAllByTitle(RULE_CODE).some(node => !node.closest('[hidden]'))).toBe(true));
+  await waitFor(() => expect(screen.getByTestId('diagnostic-detail-frame')).toHaveTextContent(DIAGNOSTIC_TITLE));
+  expect(reads()).toBe(1);
+
+  const held = deferred<ApiResponse<never>>();
+  response = held.promise;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh rules' }));
+  await waitFor(() => expect(reads()).toBe(2));
+  expect(screen.getAllByTitle(RULE_RESULT).find(node => node.textContent?.includes('출처 규칙'))).toBeVisible();
+  assertNoExposedSentinels([RULE_CODE, RULE_TITLE]);
+  expect(screen.getByTestId('diagnostic-detail-frame')).toHaveTextContent(DIAGNOSTIC_TITLE);
+  vf();
+  await waitFor(() => expect(screen.getByRole('button', { name: '규칙 결과 열기' })).toBeEnabled());
+  expect(reads()).toBe(2);
+  held.resolve(errorResponse('error'));
+  await waitFor(() => expect(screen.getByRole('button', { name: '규칙 결과 열기' })).toBeVisible());
+  assertNoExposedSentinels([RULE_CODE, RULE_TITLE]);
+
+  for (const next of [errorResponse('forbidden'), ok({ rows: [], total: 0 })]) {
+    const count = reads();
+    response = next;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh rules' }));
+    await waitFor(() => expect(reads()).toBe(count + 1));
+    assertNoExposedSentinels([RULE_CODE, RULE_TITLE]);
+    expect(screen.getByRole('button', { name: '규칙 결과 열기' })).toBeEnabled();
+  }
+  response = ruleAnswer('SNTL-D-FRESH');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh rules' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: /SNTL-D-FRESH/ })).toBeVisible());
+  expect(reads()).toBe(5);
+  fireEvent.click(screen.getByRole('button', { name: 'Next rules fixture' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '규칙 결과 열기' })).toBeVisible());
+  expect(reads()).toBe(6);
+  fireEvent.click(screen.getByRole('button', { name: 'Next attempt fixture' }));
+  await waitFor(() => expect(reads()).toBe(7));
+  assertNoExposedSentinels(['SNTL-D-FRESH', RULE_TITLE]);
+});
+
+it('derives VF Issue names from the current Issue page', async () => {
+  let response: ApiResponse<never> | Promise<ApiResponse<never>> = ok({ rows: [{ ...issueRow, title: ISSUE_TITLE }], nextCursor: 'next-issue-page' });
+  const heldRound = deferred<ApiResponse<never>>();
+  const { queries, openRound } = mountRound(`&request=${ID}&attempt=${ID}&view=vf-review&vfItem=VF-001`, q =>
+    q.params.roundId === OTHER_USER
+      ? ok(review({ rows: [row('VF-001', { roundId: OTHER_USER, requestId: OTHER_USER })], selected: q.params.itemId ? detail('VF-001', { roundId: OTHER_USER, requestId: OTHER_USER, issueLink: 'visible', validationIssueId: ISSUE }) : null }))
+      : linkedItem(q),
+    () => answer('ok'), () => undefined, {
+      labelRead: q => {
+        const nextRound = q.params.roundId === OTHER_USER;
+        if (q.endpoint === 'logLifecycle.roundDetail' && nextRound) return ok({ ...round, id: OTHER_USER });
+        const nextRequest = { ...request, id: OTHER_USER, roundId: OTHER_USER };
+        if (q.endpoint === 'logLifecycle.requests' && nextRound) return ok({ rows: [nextRequest], total: 1 });
+        if (q.endpoint === 'logLifecycle.requestDetail' && q.params.requestId === OTHER_USER) return ok(nextRequest);
+        if (q.endpoint !== 'logLifecycle.validationIssues') return undefined;
+        if (nextRound) return heldRound.promise;
+        return q.params.cursor ? ok({ rows: [] }) : response;
+      },
+    });
+  await waitFor(() => expect(screen.getByRole('button', { name: `VI-4 ${ISSUE_TITLE}` })).toBeEnabled());
+  expect(tableReads(queries)).toBe(1);
+  const genericLink = () => screen.getByRole('button', { name: '연결된 항목 열기' });
+  const held = deferred<ApiResponse<never>>();
+  response = held.promise;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh issues' }));
+  await waitFor(() => expect(tableReads(queries)).toBe(2));
+  expect(genericLink()).toBeEnabled();
+  assertNoExposedSentinels(['VI-4', ISSUE_TITLE]);
+  held.resolve(errorResponse('forbidden'));
+  await waitFor(() => expect(genericLink()).toBeEnabled());
+  assertNoExposedSentinels(['VI-4', ISSUE_TITLE]);
+
+  response = ok({ rows: [] });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh issues' }));
+  await waitFor(() => expect(tableReads(queries)).toBe(3));
+  expect(genericLink()).toBeEnabled();
+  response = ok({ rows: [{ ...issueRow, displayNo: 5, title: 'SNTL-D-NEW-ISSUE' }], nextCursor: 'next-issue-page' });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh issues' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'VI-5 SNTL-D-NEW-ISSUE' })).toBeEnabled());
+  expect(tableReads(queries)).toBe(4);
+  fireEvent.click(screen.getByRole('button', { name: 'Results fixture' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '다음' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: '다음' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review fixture' }));
+  await waitFor(() => expect(genericLink()).toBeEnabled());
+  assertNoExposedSentinels(['VI-5', 'SNTL-D-NEW-ISSUE']);
+  expect(tableReads(queries)).toBe(5);
+  openRound(OTHER_USER, `&request=${OTHER_USER}&attempt=${ID}&view=vf-review&vfItem=VF-001`);
+  await waitFor(() => expect(queries.filter(q => q.endpoint === 'logLifecycle.validationIssues' && q.params.roundId === OTHER_USER)).toHaveLength(1));
+  assertNoExposedSentinels(['VI-5', 'SNTL-D-NEW-ISSUE']);
+  await waitFor(() => expect(genericLink()).toBeEnabled());
+  heldRound.resolve(ok({ rows: [{ ...issueRow, displayNo: 6, title: 'SNTL-D-NEXT-ROUND' }] }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'VI-6 SNTL-D-NEXT-ROUND' })).toBeEnabled());
+  expect(tableReads(queries)).toBe(5);
+  expect(queries.filter(q => q.endpoint === 'logLifecycle.validationIssues' && q.params.roundId === OTHER_USER)).toHaveLength(1);
 });

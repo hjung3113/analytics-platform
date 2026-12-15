@@ -4,7 +4,7 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { X } from 'lucide-react';
 import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem } from '@ap/ui';
 import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionScale, type Page, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type ReadState, type RequestRow, type RoundDetail, type RoundWorkspace, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
-import { ActorName, DiscardedIssueLink, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, type DiscussionController } from './Discussion';
+import { ActorName, DiscardedIssueLink, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, useIssueTableRead, type DiscussionController } from './Discussion';
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
 import { gateSubject, GatePanel, RoundGateOwner, type GateController } from './GatePanel';
 import { LifecycleForm } from './forms';
@@ -66,25 +66,44 @@ function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenP
 function observationSummary(value: string | null, fallback: string) { return value ? [...new Set(value.split(/(?<=[.!?])\s+/u))].join(' ') : fallback; }
 type ExcerptLocator = { attemptId: string; id: string; index: number };
 
-function RuleTable(props: ScreenProps & { workspaceEmbedded?: boolean; round: RoundDetail; attempt: Attempt; requestId: string; result: string; onResultChange(value: string): void; required: boolean; sort: string; detailVisible: boolean; excerptLocator: ExcerptLocator | null; setExcerptLocator(locator: ExcerptLocator | null): void; discussion: DiscussionController; onOpenIssue(issueId: string): void; onRulesLoaded(attemptId: string, rules: RuleResult[]): void; onOpenDiagnostic(ruleResultId: string): void; /** Opens a rule, opinion or excerpt as one move: `patch` plus closing the open issue, `apply` once it lands (`pageMove`). */ onOpenDetail(patch: Record<string, string | undefined>, apply: () => void, local?: () => void): void; onOpenSource?: (order: number, line: number) => void }) {
-  const { lang, tx } = useHostText();
-  const { shortUuidsIn } = useHostIds();
-  const { api, ui, round, attempt, result, required, sort, onRulesLoaded } = props;
+function useRuleTableRead(props: ScreenProps, attempt: Attempt | undefined, { result, required, sort }: {
+  result: string; required: boolean; sort: string;
+}) {
+  const { api } = props;
+  const attemptKey = attempt?.id;
   const [page, setPage] = usePageValue(props, 'rulesPage', 0);
-  const [item, setItem] = usePageValue(props, 'rule', '', ['issue']);
-  const hasOpinions = (attempt.opinionCount ?? 0) > 0;
+  const [grade, setGrade] = useState({ attemptKey, value: 'all' });
+  if (grade.attemptKey !== attemptKey) {
+    setGrade({ attemptKey, value: 'all' });
+    if (!props.state && page !== 0) setPage(0);
+  }
+  const opinionGrade = grade.attemptKey === attemptKey ? grade.value : 'all';
+  const setOpinionGrade = (value: string) => setGrade({ attemptKey, value });
+  const hasOpinions = (attempt?.opinionCount ?? 0) > 0;
   const useScale = api.useSharedRead ?? api.useRead;
   const scale = useScale<OpinionScale>('opinionScale', {}, hasOpinions);
   const declared = hasOpinions && scale.status === 'done' && !!scale.data?.grades.length;
-  const [opinionGrade, setOpinionGrade] = useState('all');
+  const appliedGrade = declared ? opinionGrade : 'all';
+  const query = api.useRead<Page<RuleResult>>('ruleResults', {
+    attemptId: attemptKey, page, pageSize: LIFECYCLE_PAGE_SIZE, sorting: [{ id: sort, desc: false }],
+    ...(result === 'all' ? {} : { results: result === 'problems' ? RESULT_ORDER.filter(r => r !== 'PASS' && r !== 'NOT_APPLICABLE') : [result] }),
+    ...(required ? { required: true } : {}),
+    ...(appliedGrade === 'all' ? {} : { opinionGrade: appliedGrade === 'none' ? 'none' : appliedGrade.slice('grade:'.length) }),
+  }, !!attempt);
+  return { query, page, setPage, hasOpinions, scale, declared, appliedGrade, opinionGrade, setOpinionGrade };
+}
+
+function RuleTable(props: ScreenProps & { workspaceEmbedded?: boolean; round: RoundDetail; attempt: Attempt; requestId: string; result: string; onResultChange(value: string): void; required: boolean; sort: string; detailVisible: boolean; excerptLocator: ExcerptLocator | null; setExcerptLocator(locator: ExcerptLocator | null): void; discussion: DiscussionController; onOpenIssue(issueId: string): void; read: ReturnType<typeof useRuleTableRead>; onOpenDiagnostic(ruleResultId: string): void; /** Opens a rule, opinion or excerpt as one move: `patch` plus closing the open issue, `apply` once it lands (`pageMove`). */ onOpenDetail(patch: Record<string, string | undefined>, apply: () => void, local?: () => void): void; onOpenSource?: (order: number, line: number) => void }) {
+  const { lang, tx } = useHostText();
+  const { shortUuidsIn } = useHostIds();
+  const { api, ui, round, attempt, result, required, sort, read } = props;
+  const { query, page, setPage, hasOpinions, scale, declared, appliedGrade, opinionGrade, setOpinionGrade } = read;
+  const [item, setItem] = usePageValue(props, 'rule', '', ['issue']);
   const [opinion, setOpinion] = useState<string | null>(null);
   const { excerptLocator, setExcerptLocator } = props;
   const excerpt = excerptLocator?.attemptId === attempt.id && excerptLocator.id === item ? excerptLocator : null;
   const closeExcerpt = () => setExcerptLocator(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const appliedGrade = declared && opinionGrade !== 'all' ? opinionGrade : 'all';
-  const query = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: attempt.id, page, pageSize: LIFECYCLE_PAGE_SIZE, sorting: [{ id: sort, desc: false }], ...(result === 'all' ? {} : { results: result === 'problems' ? RESULT_ORDER.filter(r => r !== 'PASS' && r !== 'NOT_APPLICABLE') : [result] }), ...(required ? { required: true } : {}), ...(declared && opinionGrade !== 'all' ? { opinionGrade: opinionGrade === 'none' ? 'none' : opinionGrade.slice('grade:'.length) } : {}) });
-  useEffect(() => { if (query.status === 'done' && query.data) onRulesLoaded(attempt.id, query.data.rows); }, [attempt.id, query.status, query.data, onRulesLoaded]);
   // Each opener is one move (`onOpenDetail`): the open issue closes in the same write, and the detail opens once it lands.
   const openOpinion = (key: string) => props.onOpenDetail({}, () => { closeExcerpt(); setOpinion(key); });
   const openExcerpt = (id: string, index: number) => props.onOpenDetail({}, () => { setOpinion(null); setExcerptLocator({ attemptId: attempt.id, id, index }); });
@@ -445,27 +464,31 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const openVfRule = (ruleId: string) => props.setState?.({
     view: resultsAddress, vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: ruleId, issue: undefined,
   });
-  const [loadedRules, setLoadedRules] = useState<{ attemptId: string; labels: Record<string, { code: string; description: string | null }> }>({ attemptId: '', labels: {} });
-  const onRulesLoaded = useCallback((attemptId: string, rules: RuleResult[]) => {
-    const labels = Object.fromEntries(rules.map(rule => [rule.id, { code: rule.ruleId, description: rule.expected }]));
-    setLoadedRules(old => old.attemptId === attemptId && JSON.stringify(old.labels) === JSON.stringify(labels) ? old : { attemptId, labels });
-  }, []);
+  const [result, setResult] = usePageValue(props, 'result', 'problems', ['rulesPage', 'rule']);
+  const [required, setRequired] = usePageValue(props, 'required', 'false', ['rulesPage', 'rule']);
+  const [sort, setSort] = usePageValue(props, 'sort', 'ruleId', ['rulesPage', 'rule']);
+  // Embedded views originally start their table reads on the first visit to Results. Once started,
+  // the same owners keep proving labels for VF and Diagnostics while their tables are concealed.
+  const [resultsVisited, setResultsVisited] = useState(view === 'verify');
+  if (view === 'verify' && !resultsVisited) setResultsVisited(true);
+  const readsActive = !workspace || resultsVisited || view === 'verify';
+  const resultsAttempt = readsActive && request.data?.id === requestId && request.data.roundId === r.id
+    && attempt?.outcome === 'succeeded' ? attempt : undefined;
+  const ruleRead = useRuleTableRead(props, resultsAttempt, { result, required: required === 'true', sort });
+  const ruleProof = proveRead(ruleRead.query, data => data?.rows ?? null);
+  const ruleRows = hasReadAnswer(ruleProof) ? ruleProof.value : undefined;
   const { ruleCodes, vfRuleLabels } = useMemo(() => {
-    const rules = loadedRules.attemptId === attempt?.id ? Object.entries(loadedRules.labels) : [];
+    const rows = ruleRows ?? [];
     return {
-      ruleCodes: Object.fromEntries(rules.map(([id, { code }]) => [id, code])),
-      vfRuleLabels: Object.fromEntries(rules.map(([id, { code, description }]) => {
-        // Reuse the result table's description from the protected rule-results page.
-        const name = description?.trim();
+      ruleCodes: Object.fromEntries(rows.map(rule => [rule.id, rule.ruleId])),
+      vfRuleLabels: Object.fromEntries(rows.map(({ id, ruleId: code, expected }) => {
+        const name = expected?.trim();
         if (code && name) return [id, `${shortUuidsIn(code)} · ${name}`];
         if (code) return [id, vfText.openRule(shortUuidsIn(code))[lang]];
         return [id, name ?? ''];
       })),
     };
-  }, [loadedRules, attempt?.id, lang, shortUuidsIn]);
-  const [result, setResult] = usePageValue(props, 'result', 'problems', ['rulesPage', 'rule']);
-  const [required, setRequired] = usePageValue(props, 'required', 'false', ['rulesPage', 'rule']);
-  const [sort, setSort] = usePageValue(props, 'sort', 'ruleId', ['rulesPage', 'rule']);
+  }, [ruleRows, lang, shortUuidsIn]);
   const [issue, setIssue] = usePageValue(props, 'issue', '', ['rule']);
   const [issueComposing, setIssueComposing] = useState(false);
   const [savedIssue, setSavedIssue] = useState<{ id: string; valid(): boolean } | null>(null);
@@ -473,14 +496,13 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   // Bumped when a VF item creates or links a 사람 등록 항목: the issue reads on this Round start a new read instance.
   const [issueRefresh, setIssueRefresh] = useState(0);
   const onIssueChanged = useCallback(() => { setIssueCursors(old => old.length ? [] : old); setIssueRefresh(value => value + 1); }, []);
-  // `VI-n 제목` of the loaded 사람 등록 항목 page, for the VF item's linked row (no read of its own, like `ruleLabels`).
-  const [issueLabels, setIssueLabels] = useState<Record<string, string>>({});
-  const onIssueRows = useCallback((rows: readonly ValidationIssueRow[]) => {
-    const labels = Object.fromEntries(rows.flatMap(row => issueNo(row.displayNo) ? [[row.id, `${issueNo(row.displayNo)} ${row.title}`]] : []));
-    setIssueLabels(old => JSON.stringify(old) === JSON.stringify(labels) ? old : labels);
-  }, []);
   const issueCursor = issueCursors.at(-1);
   const firstIssuePage = useCallback(() => setIssueCursors(old => old.length ? [] : old), []);
+  const issueRead = useIssueTableRead(api, r.id, issueCursor, issueRefresh, firstIssuePage, readsActive);
+  const issueProof = proveRead(issueRead, data => data?.rows ?? null);
+  const currentIssueRows = hasReadAnswer(issueProof) ? issueProof.value : undefined;
+  const issueLabels = useMemo(() => Object.fromEntries((currentIssueRows ?? []).flatMap(row =>
+    issueNo(row.displayNo) ? [[row.id, `${issueNo(row.displayNo)} ${row.title}`]] : [])), [currentIssueRows]);
   const canContribute = props.canContribute === true;
   const issueRegisterRef = useRef<HTMLButtonElement>(null);
   const bindIssueRegister = useCallback((button: HTMLButtonElement | null) => {
@@ -645,9 +667,9 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
         excerpt={(id, index, onClose) => <Excerpt api={api} ui={ui} ruleResultId={id} evidenceIndex={index} onClose={onClose} />} /></TabsContent>}
       </> : <TabsList className={lang === 'en' ? 'shrink-0 self-start flex-wrap' : 'shrink-0 self-start'} aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger ref={vfTabTrigger} value="vf-review">{tx(vfText.title)}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>}
       <View embedded={!!workspace} active={view === "verify"} value="verify" forceMount hidden={!resultsVisible}><div className="grid min-w-0 gap-4">
-        {requestId ? <ReadView query={request}>{detail => detail.id !== requestId || detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} excerptLocator={excerptLocator} setExcerptLocator={setExcerptLocator} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => replaceDetail({ ...patch, issue: undefined }, apply, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
+        {requestId ? <ReadView query={request}>{detail => detail.id !== requestId || detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} excerptLocator={excerptLocator} setExcerptLocator={setExcerptLocator} discussion={discussion} read={ruleRead} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => replaceDetail({ ...patch, issue: undefined }, apply, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
         <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 focus-visible:rounded-md focus-visible:outline focus-visible:outline-focus-ring">
-          <IssueTablePage key={`${issueRefresh}:${issueCursor ?? 'first'}`} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage} onRows={onIssueRows} pageControls={issueRegister} description={issueDescription}>{data => {
+          <IssueTablePage query={issueRead} cursor={issueCursor} onRefresh={firstIssuePage} pageControls={issueRegister} description={issueDescription}>{data => {
             const next = data.nextCursor;
             const pagination = issueCursor || next ? <div className="flex items-center justify-end gap-2 text-xs">
               <span>{tx(roundText.pageNum(issueCursors.length + 1))}</span>

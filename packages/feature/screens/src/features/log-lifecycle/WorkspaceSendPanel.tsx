@@ -101,7 +101,7 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
         onClick={() => void download()}>{tx(text.xlsx)}</Button>}
       <CopyEvidenceButton text={mail} label={tx(text.copyMail)} disabled={!!disabledReason} {...(exportDescription ? { describedBy: exportDescription } : {})} />
     </>}
-    {(!protectedSurface || !binding.subject.isLost) && slots?.sendForm(round.id, sendReason, sendDescription,
+    {(!protectedSurface || !binding.subject.isLost) && slots?.sendForm(round.id, showSummary ? sendReason : '', sendDescription,
       { sent: tx(text.sent), submit: showSummary ? tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) : tx(text.recordSend) },
       { active, suspended: !showSummary, ...(protectedSurface ? { owner: binding } : {}) })}
   </>;
