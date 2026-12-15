@@ -1,7 +1,10 @@
 import { DATA_FILE_EXTENSIONS, type ActionResult, type Text } from '@ap/contracts';
-import { formatFileSize, useI18n } from '@ap/kernel';
+import { formatFileSize, useI18n, useScopeValidationId } from '@ap/kernel';
+import { useHostPlatformOptional, useScreenIdentity } from '@ap/kernel/host';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, FormField, Textarea, cn } from '@ap/ui';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { isValidElement, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { LoadingBlock } from '../StateView';
+import { useDetailReading } from '../drawer/DetailRegions';
 import { FileAttachButton } from './FileAttachButton';
 import { FileLink } from './FileLink';
 import { attachmentMessages } from './messages';
@@ -22,16 +25,69 @@ export type FileAttachmentRegionProps<T extends AttachmentFileRow> = {
   deletePending: boolean;
   deleteHint: Text;
   disabledReason?: string | undefined;
+  /** Whether the attachment list is awaiting a result for the current owner. */
+  attachmentQueryPending?: boolean;
   status?: ReactNode;
   appearance?: 'plain' | 'card';
   renderMetadata?: (file: T) => ReactNode;
 };
 
-export function FileAttachmentRegion<T extends AttachmentFileRow>({
+export function FileAttachmentRegion<T extends AttachmentFileRow>(props: FileAttachmentRegionProps<T>) {
+  return useHostPlatformOptional()
+    ? <HostedAttachmentRegion {...props} />
+    : <AttachmentRegion {...props} draftOwnerKey={JSON.stringify(props.generation)} />;
+}
+
+function HostedAttachmentRegion<T extends AttachmentFileRow>(props: FileAttachmentRegionProps<T>) {
+  const screen = useScreenIdentity();
+  const scopeValidation = useScopeValidationId();
+  return <AttachmentRegion {...props} draftOwnerKey={JSON.stringify([screen, scopeValidation, props.generation])} />;
+}
+
+type DeleteDraft = { token: symbol; reason: string };
+type UpdateDraft = (id: string, token: symbol, reason: string | null) => void;
+type Drafts = { ownerKey: string; owner: symbol; held: boolean; reasons: ReadonlyMap<string, DeleteDraft> };
+
+function emptyDrafts(ownerKey: string): Drafts {
+  return { ownerKey, owner: Symbol('attachment draft owner'), held: false, reasons: new Map() };
+}
+
+function AttachmentRegion<T extends AttachmentFileRow>({
   generation, files, canAttach, canDelete, onPreview, link, linkFailed, deleteFile, deletePending, deleteHint,
-  disabledReason, status, appearance = 'plain', renderMetadata,
-}: FileAttachmentRegionProps<T>) {
+  disabledReason, attachmentQueryPending, status, appearance = 'plain', renderMetadata, draftOwnerKey,
+}: FileAttachmentRegionProps<T> & { draftOwnerKey: string }) {
   const { t, tx } = useI18n();
+  const reading = useDetailReading();
+  const [drafts, setDrafts] = useState(() => emptyDrafts(draftOwnerKey));
+  // The attachment read can still be pending after its containing detail is revealed.
+  const waitingForFiles = attachmentQueryPending
+    ?? (files.length === 0 && isValidElement(status) && status.type === LoadingBlock);
+  const held = drafts.reasons.size > 0 && (reading || (drafts.held && waitingForFiles));
+  if (drafts.ownerKey !== draftOwnerKey) {
+    // A Scope check can change after reveal. Reset just the drafts, keeping the upload and file controls mounted.
+    setDrafts(emptyDrafts(draftOwnerKey));
+  } else {
+    const retired = [...drafts.reasons.keys()].filter(id => !canDelete || (!held && !files.some(file => file.id === id)));
+    if (held !== drafts.held || retired.length) {
+      const reasons = new Map(drafts.reasons);
+      for (const id of retired) reasons.delete(id);
+      setDrafts({ ...drafts, held, reasons });
+    }
+  }
+  const { owner } = drafts;
+  const updateDraft: UpdateDraft = useCallback((id, token, reason) => {
+    setDrafts(current => {
+      if (current.owner !== owner) return current;
+      const previous = current.reasons.get(id);
+      if (reason === null ? previous?.token !== token : previous?.token === token && previous.reason === reason) {
+        return current;
+      }
+      const reasons = new Map(current.reasons);
+      if (reason === null) reasons.delete(id);
+      else reasons.set(id, { token, reason });
+      return { ...current, reasons };
+    });
+  }, [owner]);
   const card = appearance === 'card';
   const busy = !!disabledReason || link.pending;
   if (!canAttach && !files.length && !status && !link.failures.length) return null;
@@ -59,7 +115,8 @@ export function FileAttachmentRegion<T extends AttachmentFileRow>({
         {files.map(file => <li key={file.id} className="grid min-w-0 gap-0.5 text-sm">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2">
             <ActiveFile file={{ id: file.id, name: file.fileName, sizeBytes: file.sizeBytes }} onPreview={onPreview} />
-            {canDelete && <DeleteFile file={file} run={deleteFile} pending={deletePending} hint={deleteHint} />}
+            {canDelete && <DeleteFile file={file} run={deleteFile} pending={deletePending} hint={deleteHint}
+              owner={owner} retainedDraft={drafts.reasons.get(file.id)} updateDraft={updateDraft} />}
           </div>
           {renderMetadata && <span className="t-caption tabular-nums text-text-muted">{renderMetadata(file)}</span>}
         </li>)}
@@ -99,31 +156,64 @@ export function FileAttachmentEntry({ entry, onPreview }: {
 }
 
 type DeleteFailure = { kind: 'field'; message: string } | { kind: 'request' };
+type DeleteDialog = DeleteDraft & { owner: symbol; resumed: boolean; failure: DeleteFailure | null };
 
-function DeleteFile({ file, run, pending, hint }: { file: AttachmentFileRow; run: DeleteAttachment; pending: boolean; hint: Text }) {
+function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraft }: {
+  file: AttachmentFileRow; run: DeleteAttachment; pending: boolean; hint: Text;
+  owner: symbol; retainedDraft: DeleteDraft | undefined; updateDraft: UpdateDraft;
+}) {
   const { t, tx } = useI18n();
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState('');
-  const [failure, setFailure] = useState<DeleteFailure | null>(null);
+  const reading = useDetailReading();
+  const [dialog, setDialog] = useState<DeleteDialog | null>(null);
+  const active = dialog?.owner === owner && (!dialog.resumed || retainedDraft?.token === dialog.token) ? dialog : null;
+  if (dialog && !active) setDialog(null);
+  const failure = active?.failure;
   const error = failure?.kind === 'field' ? failure.message : undefined;
   const reasonControl = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => { if (error) reasonControl.current?.focus(); }, [error]);
+  const committed = useRef({ owner, reading });
+  useLayoutEffect(() => {
+    committed.current = { owner, reading };
+    if (reading && active) updateDraft(file.id, active.token, active.reason);
+  }, [owner, reading, active, updateDraft, file.id]);
+  // A hold consumes the focus request. Revealing the owner must not replay it.
+  useLayoutEffect(() => { if (error && !committed.current.reading) reasonControl.current?.focus(); }, [error]);
 
-  function setDialog(next: boolean) {
-    setOpen(next);
-    if (!next) { setReason(''); setFailure(null); }
+  function discard() {
+    if (active) updateDraft(file.id, active.token, null);
+    setDialog(null);
+  }
+  function changeOpen(next: boolean) {
+    // The drawer scope removes its portal before requesting close. A retained page portal can still close explicitly.
+    if (!next && reading && !reasonControl.current) {
+      setDialog(null);
+    } else if (!pending && !(next && reading)) {
+      if (next) {
+        const draft = retainedDraft ?? { token: Symbol('file delete draft'), reason: '' };
+        setDialog({ ...draft, owner, resumed: !!retainedDraft, failure: null });
+      } else {
+        discard();
+      }
+    }
+  }
+  function setFailure(failure: DeleteFailure | null) {
+    setDialog(current => current && current.token === active?.token ? { ...current, failure } : current);
   }
   function fieldError(message: Text) { setFailure({ kind: 'field', message: tx(message) }); }
   async function submit() {
-    if (pending) return;
+    const control = reasonControl.current;
+    if (reading || pending || !control || !active) return;
+    const { reason, token } = active;
     if (!reason.trim()) { fieldError(attachmentMessages.required); return; }
     setFailure(null);
     try {
       const result = await run(file.id, reason);
       if (result.outcome === 'ok') {
-        setDialog(false);
+        // A hold can unmount the row. Only clear the retained copy of this submission's draft.
+        updateDraft(file.id, token, null);
+        if (reasonControl.current === control) setDialog(null);
         return;
       }
+      if (reasonControl.current !== control) return;
       const field = result.fieldErrors.find(item => item.path[0] === 'reason');
       switch (field?.code) {
         case 'required': case 'contains_file_name': case 'contains_email': case 'too_long': case 'secret_detected':
@@ -132,26 +222,30 @@ function DeleteFile({ file, run, pending, hint }: { file: AttachmentFileRow; run
         default: fieldError(attachmentMessages.reasonInvalid);
       }
     } catch {
-      setFailure({ kind: 'request' });
+      if (reasonControl.current === control) setFailure({ kind: 'request' });
     }
   }
-  return <Dialog open={open} onOpenChange={next => { if (!pending) setDialog(next); }}>
+  return <Dialog open={!!active} onOpenChange={changeOpen}>
     <DialogTrigger asChild>
       <Button type="button" size="sm" variant="ghost" aria-label={tx(attachmentMessages.removeFile(file.fileName))}>{tx(attachmentMessages.remove)}</Button>
     </DialogTrigger>
-    {open && <DialogContent closeLabel={t('close')}>
+    {active && <DialogContent closeLabel={t('close')} onCloseAutoFocus={event => {
+      if (committed.current.reading || committed.current.owner !== owner) event.preventDefault();
+    }}>
       <DialogHeader>
         <DialogTitle>{tx(attachmentMessages.removeTitle)}</DialogTitle>
         <DialogDescription>{tx(hint)}</DialogDescription>
       </DialogHeader>
       <form className="grid gap-3" noValidate onSubmit={event => { event.preventDefault(); void submit(); }}>
         <FormField label={tx(attachmentMessages.reason)} required error={error}>
-          {control => <Textarea {...control} ref={reasonControl} required value={reason} disabled={pending}
-            onChange={event => { setReason(event.target.value); setFailure(current => current?.kind === 'field' ? null : current); }} />}
+          {control => <Textarea {...control} ref={reasonControl} required value={active.reason} disabled={pending}
+            onChange={event => {
+              setDialog({ ...active, reason: event.target.value, failure: failure?.kind === 'field' ? null : active.failure });
+            }} />}
         </FormField>
         {failure?.kind === 'request' && <p role="alert" className="t-caption text-text-danger-label">{tx(attachmentMessages.removeFailed)}</p>}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => setDialog(false)} disabled={pending}>{t('cancel')}</Button>
+          <Button type="button" variant="outline" onClick={discard} disabled={pending}>{t('cancel')}</Button>
           <Button type="submit" variant="destructive" loading={pending}>{tx(attachmentMessages.remove)}</Button>
         </DialogFooter>
       </form>

@@ -444,6 +444,45 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     expect(server.actions.map(action => action.action)).toEqual(['logLifecycle.validationIssueComment']);
   });
 
+  it('R3 status change re-read parity', async () => {
+    const server = mount();
+    const editor = () => find('[role="textbox"][aria-label="댓글 작성"]');
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    await waitFor(() => expect(editor()).toBeTruthy());
+    pasteComment('Synthetic Issue revalidation trigger');
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    const reason = field('결정 사유');
+    const drawer = reason.closest('[role="dialog"]');
+    const draft = 'Synthetic status draft retained under own Issue hold';
+    type(reason, draft);
+    act(() => reason.focus());
+    expect(document.activeElement).toBe(reason);
+
+    let release!: () => void;
+    server.detailGate = new Promise(done => { release = done; });
+    const fixup = focusFixup();
+    try {
+      click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+      await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
+      expect(properties().contains(document.activeElement)).toBe(false);
+      expect(reason.value).toBe(draft);
+      server.detailGate = null;
+      await act(async () => release());
+      await waitFor(() => {
+        expect(properties().closest('[hidden]')).toBeNull();
+        expect(document.activeElement === drawer).toBe(true);
+      });
+      expect(field('결정 사유')).toBe(reason);
+      expect(reason.value).toBe(draft);
+      expect(radio('조사 중', properties()).getAttribute('aria-checked')).toBe('true');
+      expect(server.actions.map(action => action.action)).toEqual(['logLifecycle.validationIssueComment']);
+    } finally {
+      release();
+      fixup.disconnect();
+    }
+  });
+
   it('gives the comment editor focus back once the activity shows again after the re-read its send causes', async () => {
     const server = mount({ permissions: [ISSUE_CONTRIBUTE] });
     const editor = () => find('[role="textbox"][aria-label="댓글 작성"]');

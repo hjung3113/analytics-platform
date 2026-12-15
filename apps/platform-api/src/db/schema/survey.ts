@@ -1,3 +1,4 @@
+import { SURVEY_QUESTION_KINDS, SURVEY_STATUSES, SURVEY_TYPES } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -15,10 +16,13 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { checkValues } from './check-values.js';
 import { actors, analyticsAreas, managedSystems, workspaces } from './core.js';
 import { evidenceHighlights, findings } from './finding.js';
 
 export const surveySchema = pgSchema('survey');
+
+const branchDepths = [0, 1] as const;
 
 export const surveys = surveySchema.table(
   'surveys',
@@ -28,8 +32,8 @@ export const surveys = surveySchema.table(
       .notNull()
       .references(() => workspaces.id),
     displayId: text('display_id').notNull(),
-    type: text('type').notNull(),
-    status: text('status').notNull().default('draft'),
+    type: text('type', { enum: SURVEY_TYPES }).notNull(),
+    status: text('status', { enum: SURVEY_STATUSES }).notNull().default('draft'),
     title: text('title').notNull(),
     description: text('description'),
     primaryManagedSystemId: uuid('primary_managed_system_id')
@@ -64,8 +68,8 @@ export const surveys = surveySchema.table(
       t.operatorActorId,
       t.status,
     ),
-    typeCheck: check('surveys_type_check', sql`${t.type} in ('discovery','validation','outcome')`),
-    statusCheck: check('surveys_status_check', sql`${t.status} in ('draft','open','closed')`),
+    typeCheck: check('surveys_type_check', sql`${t.type} in ${checkValues(SURVEY_TYPES)}`),
+    statusCheck: check('surveys_status_check', sql`${t.status} in ${checkValues(SURVEY_STATUSES)}`),
     lifecycleCheck: check(
       'surveys_lifecycle_check',
       sql`(${t.status} = 'draft' and ${t.openedAt} is null and ${t.closedAt} is null) or (${t.status} = 'open' and ${t.openedAt} is not null and ${t.closedAt} is null) or (${t.status} = 'closed' and ${t.openedAt} is not null and ${t.closedAt} is not null)`,
@@ -83,7 +87,7 @@ export const surveyQuestions = surveySchema.table(
     surveyId: uuid('survey_id')
       .notNull()
       .references(() => surveys.id),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: SURVEY_QUESTION_KINDS }).notNull(),
     prompt: text('prompt').notNull(),
     isRequired: boolean('is_required').notNull().default(false),
     options: jsonb('options'),
@@ -92,9 +96,9 @@ export const surveyQuestions = surveySchema.table(
     ratingLowLabel: text('rating_low_label'),
     ratingHighLabel: text('rating_high_label'),
     sortOrder: integer('sort_order').notNull(),
-    branchDepth: smallint('branch_depth').notNull().default(0),
+    branchDepth: smallint('branch_depth').$type<(typeof branchDepths)[number]>().notNull().default(0),
     branchParentQuestionId: uuid('branch_parent_question_id'),
-    branchParentDepth: smallint('branch_parent_depth'),
+    branchParentDepth: smallint('branch_parent_depth').$type<0>(),
     branchTriggerOptionKey: text('branch_trigger_option_key'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -113,10 +117,13 @@ export const surveyQuestions = surveySchema.table(
     ),
     kindCheck: check(
       'survey_questions_kind_check',
-      sql`${t.kind} in ('single_choice','multiple_choice','rating','text')`,
+      sql`${t.kind} in ${checkValues(SURVEY_QUESTION_KINDS)}`,
     ),
     sortOrderCheck: check('survey_questions_sort_order_check', sql`${t.sortOrder} >= 0`),
-    branchDepthCheck: check('survey_questions_branch_depth_check', sql`${t.branchDepth} in (0,1)`),
+    branchDepthCheck: check(
+      'survey_questions_branch_depth_check',
+      sql`${t.branchDepth} in (${sql.raw(branchDepths.join(','))})`,
+    ),
     branchStructureCheck: check(
       'survey_questions_branch_structure_check',
       sql`(${t.branchDepth} = 0 and ${t.branchParentQuestionId} is null and ${t.branchParentDepth} is null and ${t.branchTriggerOptionKey} is null) or (${t.branchDepth} = 1 and ${t.branchParentQuestionId} is not null and ${t.branchParentDepth} = 0 and ${t.branchTriggerOptionKey} is not null)`,
@@ -166,7 +173,7 @@ export const surveyResponseAnswers = surveySchema.table(
     surveyId: uuid('survey_id').notNull(),
     responseId: uuid('response_id').notNull(),
     questionId: uuid('question_id').notNull(),
-    answerKind: text('answer_kind').notNull(),
+    answerKind: text('answer_kind', { enum: SURVEY_QUESTION_KINDS }).notNull(),
     answerValue: jsonb('answer_value').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -177,7 +184,7 @@ export const surveyResponseAnswers = surveySchema.table(
     ),
     answerKindCheck: check(
       'survey_response_answers_answer_kind_check',
-      sql`${t.answerKind} in ('single_choice','multiple_choice','rating','text')`,
+      sql`${t.answerKind} in ${checkValues(SURVEY_QUESTION_KINDS)}`,
     ),
     responseSurveyFk: foreignKey({
       name: 'survey_response_answers_response_survey_fk',

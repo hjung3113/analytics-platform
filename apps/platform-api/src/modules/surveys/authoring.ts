@@ -1,11 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { RoleLevel } from '@ap/feature-shared';
 import {
   type ListSurveysQuery,
+  type ListSurveysResponse,
+  type RoleLevel,
+  type SurveyDetailDto,
+  type SurveyDto,
+  type SurveyQuestionDto,
+  type SurveyQuestionKind,
+  type SurveyRespondentFormDto,
+  type SurveyResponseSubmittedDto,
   type SurveyStartingPoint,
   type SurveyType,
   surveyCopySourceQuestionSchema,
 } from '@ap/feature-shared';
+import { SURVEY_STATUSES } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
 import type { Tx } from '../../db/tx.js';
@@ -24,7 +32,6 @@ import {
   listCopySources,
 } from './repo-copy-sources.js';
 import {
-  type QuestionKind,
   type QuestionRow,
   type SurveyRow,
   actorCanAnswerSurvey,
@@ -35,6 +42,7 @@ import {
 } from './repo-read.js';
 import { readSurveyResultResponseCount } from './repo-results.js';
 import {
+  type QuestionFields,
   deleteQuestion,
   insertQuestion,
   insertResponse,
@@ -63,7 +71,7 @@ export type CreateSurveyInput = {
   outcome_task_id?: string;
 };
 export type QuestionInput = {
-  kind: QuestionKind;
+  kind: SurveyQuestionKind;
   prompt: string;
   is_required?: boolean;
   options?: Array<{ key: string; label: string }>;
@@ -88,7 +96,7 @@ export type UpdateSurveyInput = Partial<{
 export type ResponseSubmissionInput = {
   answers: Array<{ question_id: string; value: string | string[] | number }>;
 };
-const dto = (s: SurveyRow, questions?: QuestionRow[]) => ({
+const dto = (s: SurveyRow) => ({
   id: s.id,
   workspace_id: s.workspace_id,
   display_id: s.display_id,
@@ -105,8 +113,7 @@ const dto = (s: SurveyRow, questions?: QuestionRow[]) => ({
   closed_at: s.closed_at?.toISOString() ?? null,
   created_at: s.created_at.toISOString(),
   updated_at: s.updated_at.toISOString(),
-  ...(questions ? { questions: questions.map((q) => questionDto(q)) } : {}),
-});
+} satisfies SurveyDto);
 const questionDto = (q: QuestionRow) => ({
   id: q.id,
   survey_id: q.survey_id,
@@ -122,7 +129,12 @@ const questionDto = (q: QuestionRow) => ({
   branch_depth: q.branch_depth,
   branch_parent_question_id: q.branch_parent_question_id,
   branch_trigger_option_key: q.branch_trigger_option_key,
-});
+} satisfies SurveyQuestionDto);
+
+const dtoWithQuestions = (s: SurveyRow, questions: QuestionRow[]) => ({
+  ...dto(s),
+  questions: questions.map(questionDto),
+} satisfies SurveyDetailDto);
 const fields = [
   'prompt',
   'is_required',
@@ -242,7 +254,7 @@ function draft(s: SurveyRow) {
       fields: [{ path: ['status'], code: 'not_draft' }],
     });
 }
-function normalized(input: QuestionInput, existing?: QuestionRow) {
+function normalized(input: QuestionInput, existing?: QuestionRow): QuestionFields {
   const kind = input.kind;
   const choice = kind === 'single_choice' || kind === 'multiple_choice';
   const branchParent =
@@ -357,7 +369,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     requestHash: string;
   }) {
     return deps.db.transaction((tx) =>
-      deps.idempotencyService.runIdempotent(
+      deps.idempotencyService.runIdempotent<SurveyDto>(
         tx,
         a.actor.actor_id,
         a.idempotencyKey,
@@ -444,7 +456,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
             await requireManage(deps, tx, a.actor, source);
             if (source.primary_managed_system_id !== m.id || source.type !== a.input.type)
               validation('source system and type must match target', ['starting_point']);
-            if (!['draft', 'open', 'closed'].includes(source.status))
+            if (!SURVEY_STATUSES.includes(source.status))
               validation('source status is not eligible', ['starting_point']);
             sourceQuestions = await lockQuestions(tx, a.actor.workspace_id, source.id);
             const token = definitionToken(source, sourceQuestions);
@@ -565,8 +577,9 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
         },
         {
           beforeReplay: async ({ body }) => {
-            const read = await checkSurveyRead(deps.checkService, a.actor, body.primary_managed_system_id, { tx });
-            if (!read.allow) throw new HttpError('not_found.record', 'survey not found');
+            const survey = await findSurvey(tx, a.actor.workspace_id, body.id);
+            if (!survey) throw new HttpError('not_found.record', 'survey not found');
+            await requireReadable(deps, tx, a.actor, survey);
           },
         },
       ),
@@ -639,7 +652,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     },
   ) {
     return deps.db.transaction((tx) =>
-      deps.idempotencyService.runIdempotent<unknown>(
+      deps.idempotencyService.runIdempotent<SurveyQuestionDto | { deleted: true; id: string }>(
         tx,
         a.actor.actor_id,
         a.idempotencyKey,
@@ -704,9 +717,9 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
             rating_low_label: n.ratingLowLabel,
             rating_high_label: n.ratingHighLabel,
             sort_order: n.sortOrder,
-            branch_depth: n.branchDepth as 0 | 1,
+            branch_depth: n.branchDepth,
             branch_parent_question_id: n.branchParentQuestionId,
-            branch_parent_depth: n.branchParentDepth as 0 | null,
+            branch_parent_depth: n.branchParentDepth,
             branch_trigger_option_key: n.branchTriggerOptionKey,
             created_at: new Date(),
             updated_at: new Date(),
@@ -817,7 +830,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     requestHash: string;
   }) {
     return deps.db.transaction((tx) =>
-      deps.idempotencyService.runIdempotent(
+      deps.idempotencyService.runIdempotent<SurveyDto>(
         tx,
         a.actor.actor_id,
         a.idempotencyKey,
@@ -957,7 +970,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     requestHash: string;
   }) {
     return deps.db.transaction((tx) =>
-      deps.idempotencyService.runIdempotent(
+      deps.idempotencyService.runIdempotent<SurveyDetailDto>(
         tx,
         a.actor.actor_id,
         a.idempotencyKey,
@@ -995,7 +1008,10 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
             summary: 'Survey questions reordered',
             detail: { survey_id: s.id },
           });
-          return { status: 200, body: dto(s, await listQuestions(tx, a.actor.workspace_id, s.id)) };
+          return {
+            status: 200,
+            body: dtoWithQuestions(s, await listQuestions(tx, a.actor.workspace_id, s.id)),
+          };
         },
         {
           beforeReplay: async () => {
@@ -1007,16 +1023,18 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
       ),
     );
   }
-  async function transition(a: {
-    actor: SurveysActor;
-    surveyId: string;
-    target: 'open' | 'closed';
-    idempotencyKey: string;
-    requestHash: string;
-  }) {
+  async function transition(
+    target: 'open' | 'closed',
+    a: {
+      actor: SurveysActor;
+      surveyId: string;
+      idempotencyKey: string;
+      requestHash: string;
+    },
+  ) {
     return deps.db.transaction(async (tx) => {
       await lockRecoveryCommand(tx, a.actor.workspace_id);
-      return deps.idempotencyService.runIdempotent(
+      return deps.idempotencyService.runIdempotent<SurveyDto>(
         tx,
         a.actor.actor_id,
         a.idempotencyKey,
@@ -1028,32 +1046,32 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
           const s = await lockSurvey(tx, a.actor.workspace_id, a.surveyId);
           if (!s) throw new HttpError('not_found.record', 'survey not found');
           await requireManage(deps, tx, a.actor, s);
-          if (a.target === 'open' && s.status === 'open') return { status: 200, body: dto(s) };
+          if (target === 'open' && s.status === 'open') return { status: 200, body: dto(s) };
           if (
-            (a.target === 'open' && s.status !== 'draft') ||
-            (a.target === 'closed' && s.status !== 'open')
+            (target === 'open' && s.status !== 'draft') ||
+            (target === 'closed' && s.status !== 'open')
           )
             throw new HttpError('validation.failed', 'invalid survey transition', {
               fields: [{ path: ['status'], code: 'invalid_transition' }],
             });
           const qs = await lockQuestions(tx, a.actor.workspace_id, s.id);
-          if (a.target === 'open') {
+          if (target === 'open') {
             if (!qs.length)
               throw new HttpError('validation.failed', 'survey requires a question', {
                 fields: [{ path: ['questions'], code: 'required' }],
               });
             validateQuestions(qs);
           }
-          const updated = await setSurveyStatus(tx, a.actor.workspace_id, s.id, a.target);
+          const updated = await setSurveyStatus(tx, a.actor.workspace_id, s.id, target);
           await deps.auditService.record(tx, {
             workspace_id: a.actor.workspace_id,
             actor_id: a.actor.actor_id,
-            event_type: a.target === 'open' ? 'survey_opened' : 'survey_closed',
+            event_type: target === 'open' ? 'survey_opened' : 'survey_closed',
             subject_type: 'survey',
             subject_id: s.id,
-            summary: a.target === 'open' ? 'Survey opened' : 'Survey closed',
+            summary: target === 'open' ? 'Survey opened' : 'Survey closed',
             detail:
-              a.target === 'open'
+              target === 'open'
                 ? { survey_id: s.id, display_id: s.display_id, question_count: qs.length }
                 : { survey_id: s.id, display_id: s.display_id },
           });
@@ -1071,13 +1089,13 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
       );
     });
   }
-  async function getSurvey(actor: SurveysActor, id: string) {
+  async function getSurvey(actor: SurveysActor, id: string): Promise<SurveyDetailDto> {
     const s = await findSurvey(deps.db, actor.workspace_id, id);
     if (!s) throw new HttpError('not_found.record', 'survey not found');
     const r = await checkSurveyRead(deps.checkService, actor, s.primary_managed_system_id);
     if (!r.allow) throw new HttpError('not_found.record', 'survey not found');
     const questions = listQuestions(deps.db, actor.workspace_id, id);
-    if (s.status === 'draft') return dto(s, await questions);
+    if (s.status === 'draft') return dtoWithQuestions(s, await questions);
 
     const [rows, settings, count, personal] = await Promise.all([
       questions,
@@ -1091,9 +1109,9 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
       identityProtected: s.responses_identity_protected,
       holder: personal.allow,
     });
-    return { ...dto(s, rows), result_availability: responseState };
+    return { ...dtoWithQuestions(s, rows), result_availability: responseState };
   }
-  async function getRespondentForm(actor: SurveysActor, id: string) {
+  async function getRespondentForm(actor: SurveysActor, id: string): Promise<SurveyRespondentFormDto> {
     const survey = await findSurvey(deps.db, actor.workspace_id, id);
     if (!survey) throw new HttpError('not_found.record', 'survey not found');
     if (survey.status !== 'open')
@@ -1142,7 +1160,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     requestHash: string;
   }) {
     return deps.db.transaction((tx) =>
-      deps.idempotencyService.runIdempotent(
+      deps.idempotencyService.runIdempotent<SurveyResponseSubmittedDto>(
         tx,
         a.actor.actor_id,
         a.idempotencyKey,
@@ -1207,7 +1225,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     actor: SurveysActor,
     managedSystemId?: string,
     filters: ListSurveysQuery = {},
-  ) {
+  ): Promise<ListSurveysResponse> {
     const scope = await actorSurveyReadScope(deps.db, deps.checkService, actor);
     return (await listSurveys(deps.db, actor.workspace_id, scope, managedSystemId, filters)).map(
       (s) => dto(s),
@@ -1224,8 +1242,8 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     createQuestion: (a: Parameters<typeof mutateQuestion>[1]) => mutateQuestion('create', a),
     updateQuestion: (a: Parameters<typeof mutateQuestion>[1]) => mutateQuestion('update', a),
     deleteQuestion: (a: Parameters<typeof mutateQuestion>[1]) => mutateQuestion('delete', a),
-    openSurvey: (a: Parameters<typeof transition>[0]) => transition({ ...a, target: 'open' }),
-    closeSurvey: (a: Parameters<typeof transition>[0]) => transition({ ...a, target: 'closed' }),
+    openSurvey: (a: Parameters<typeof transition>[1]) => transition('open', a),
+    closeSurvey: (a: Parameters<typeof transition>[1]) => transition('closed', a),
     getSurvey,
     getRespondentForm,
     listSurvey,

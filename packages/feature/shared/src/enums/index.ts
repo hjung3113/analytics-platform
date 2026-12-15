@@ -27,6 +27,7 @@ export * from './permissions.js';
 export * from './voc.js';
 export * from './findings.js';
 export * from './tasks.js';
+export * from './surveys.js';
 export * from './improvement-items.js';
 export * from './dashboard.js';
 export * from './platform.js';
