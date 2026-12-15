@@ -72,6 +72,7 @@ async function installRoundScrollFixture(page: Page) {
         });
       }
       const refresh = [
+        ['roundWorkspace', 'projectId', projectId],
         ['roundDetail', 'roundId', roundId],
         ['requests', 'roundId', roundId],
         ['requestDetail', 'requestId', requestId],
@@ -99,7 +100,8 @@ async function installRoundScrollFixture(page: Page) {
         arm() {
           // Include an independent Request refresh in the same cycle, once the app is mounted.
           const close = actions.find(action => action.spec.id === 'logLifecycle.roundClose')!;
-          close.spec.invalidates = [...close.spec.invalidates, ...relatedSpecs.slice(1)];
+          close.spec.invalidates = [...close.spec.invalidates, ...relatedSpecs.filter(spec =>
+            spec.id === 'logLifecycle.requests' || spec.id === 'logLifecycle.requestDetail')];
           for (const [name] of refresh) gates.set(name, new Set());
         },
         armGate() {
@@ -417,13 +419,18 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     try {
       await page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.arm());
       await submit.click();
-      await Promise.all(['roundDetail', 'requests', 'requestDetail'].map(waitForRead));
+      await Promise.all(['roundWorkspace', 'roundDetail', 'requests', 'requestDetail'].map(waitForRead));
       await frames.evaluate(recording => recording.mark('outer held'));
       await observeFrames();
       held = await metrics();
       heldAnswer = await answer.evaluate(el => ({ mounted: el.isConnected, hidden: !!el.closest('[hidden][inert]') }));
       accessible.push(await history.count());
       await evidence(page, testInfo, 'round-main-held');
+
+      await frames.evaluate(recording => recording.mark('Round and Request pending'));
+      await release('roundWorkspace');
+      await observeFrames();
+      accessible.push(await history.count());
 
       await frames.evaluate(recording => recording.mark('both children pending'));
       await release('roundDetail');
@@ -441,13 +448,16 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
       await release('requestDetail');
       await expect(history).toBeVisible();
       await expect(requestTable).toBeVisible();
+      await expect(main.getByRole('combobox', { name: '차수 목록', exact: true })).toContainText('3차 종료');
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND
+        && url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT);
       await expect(main.getByRole('button', { name: '차수 종료', exact: true })).toHaveCount(0);
       await evidence(page, testInfo, 'round-main-revealed');
     } finally {
       sampled = await stopSamples();
       await testInfo.attach('round-main-frames', { body: JSON.stringify({ before, sampled }, null, 2), contentType: 'application/json' });
     }
-    for (const phase of ['outer held', 'both children pending', 'exact Request pending', 'reveal']) {
+    for (const phase of ['outer held', 'Round and Request pending', 'both children pending', 'exact Request pending', 'reveal']) {
       expect(sampled.some(frame => frame.phase === phase), phase).toBe(true);
     }
     expect.soft(sampled.filter(frame => frame.range <= 0), 'collapsed frames').toEqual([]);
@@ -460,7 +470,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     expect.soft(sampled.filter(frame => !['outer pending', 'reveal'].includes(frame.phase) && frame.accessibleTabs > 0),
       'accessible old tabs during held reads').toEqual([]);
     expect.soft(heldAnswer).toEqual({ mounted: true, hidden: true });
-    expect.soft(accessible).toEqual([0, 0, 0]);
+    expect.soft(accessible).toEqual([0, 0, 0, 0]);
     expect(Math.abs(held.height - before.height)).toBeLessThanOrEqual(1);
     expect(held.client).toBe(before.client);
     expect(Math.abs(held.top - before.top)).toBeLessThanOrEqual(1);

@@ -219,7 +219,7 @@ const roundSourceMessages = { roundSourceReadonly: lifecycleMessages.roundSource
 
 function RoundSourceSlot({ View, parts }: { View: NonNullable<ReturnType<typeof roundSourceView>>; parts: Parameters<NonNullable<Presentation['sourceView']>>[0] }) {
   const t = useMessages(roundSourceMessages);
-  return <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="round-source-slot"><p className="shrink-0 break-keep text-xs text-text-secondary">{t('roundSourceReadonly')}</p><div className="min-h-0 flex-1"><View {...parts} /></div></div>;
+  return <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="round-source-slot"><p className="shrink-0 break-keep text-xs text-text-secondary">{t('roundSourceReadonly')}</p><View {...parts} /></div>;
 }
 /** The screen declares its head; the native host owns SDK composition and links. */
 const ReplacedScreen = createContext(false);

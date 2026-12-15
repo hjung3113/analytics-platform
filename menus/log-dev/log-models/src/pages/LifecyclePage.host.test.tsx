@@ -70,6 +70,8 @@ const lifetimeReads = {
   rounds: lifetimeRefresh('rounds'),
   roundResults: { ...lifetimeRefresh('roundDetail'), id: 'syntheticLifetime.roundResults',
     invalidates: ['roundDetail', 'requestDetail', 'ruleResults'].map(endpointNamed) },
+  closeRequests: { ...lifetimeRefresh('requests'), id: 'syntheticLifetime.closeRequests',
+    invalidates: ['requests', 'requestDetail'].map(endpointNamed) },
 };
 type LifetimeRead = keyof typeof lifetimeReads;
 function vfReadOwner(params: Record<string, unknown>) {
@@ -133,8 +135,9 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     const models = useMenuAction(lifetimeReads.models);
     const rounds = useMenuAction(lifetimeReads.rounds);
     const roundResults = useMenuAction(lifetimeReads.roundResults);
+    const closeRequests = useMenuAction(lifetimeReads.closeRequests);
     refreshRead = async name => {
-      const write = { roundDetail: round, projectDetail, roundDiscussion: discussion, models, rounds, roundResults }[name];
+      const write = { roundDetail: round, projectDetail, roundDiscussion: discussion, models, rounds, roundResults, closeRequests }[name];
       await write.run({ id: ID }, { expectedVersion: '7' });
     };
     updateProject = () => { void action.run({ id: ID, ownerActorId: ID }, { expectedVersion: '7' }); };
@@ -3406,6 +3409,9 @@ it('restores the selected stage and source record through history and a freshly 
     expect(button('자동 검증').getAttribute('aria-pressed')).toBe('true');
     expect(workspaceRoundTab('원본').getAttribute('aria-selected')).toBe('true');
     expect(document.querySelector('[role="dialog"]')?.textContent).toBe(`${B} · 2:7`);
+    const slot = element('[data-testid="round-source-slot"]');
+    expect(slot.closest('[data-platform-page]')).toHaveAttribute('data-page-layout', 'fill');
+    expect(slot.closest('[role="tabpanel"]')).toHaveClass('min-h-0', 'flex-1', 'data-[state=active]:flex');
   }
   try {
     mount('', 1, 'project', twoRoundRead);
@@ -3432,9 +3438,64 @@ it('restores the selected stage and source record through history and a freshly 
     root = createRoot(container);
     mount('&' + copied.toString(), 1, 'project', twoRoundRead);
     await waitFor(expectRecord);
+    const workspace = element('[data-testid="log-model-project"]');
+    expect(workspace).toHaveClass('min-h-0', 'flex-1');
+    act(() => fireEvent.mouseDown(workspaceRoundTab('결과·결함'), { button: 0 }));
+    await waitFor(() => expect(workspaceRoundTab('결과·결함')).toHaveAttribute('aria-selected', 'true'));
+    expect(element('[data-testid="log-model-project"]')).toBe(workspace);
+    expect(workspace).toHaveClass('grid');
+    expect(workspace).not.toHaveClass('min-h-0');
   } finally {
     setRoundSourceView(null);
   }
+});
+
+it('holds Project History through the Close Round workspace and exact Request rereads', async () => {
+  const reads = {
+    'logLifecycle.roundWorkspace': deferred<ApiResponse<never>>(),
+    'logLifecycle.roundDetail': deferred<ApiResponse<never>>(),
+    'logLifecycle.requests': deferred<ApiResponse<never>>(),
+    'logLifecycle.requestDetail': deferred<ApiResponse<never>>(),
+  };
+  let refreshing = false;
+  const t = mount(`&round=${ID}&stage=validate&view=history&request=${ID}&attempt=${ID}`, 1, 'project', q => {
+    const read = reads[q.endpoint as keyof typeof reads];
+    return refreshing && read ? read.promise : twoRoundRead(q);
+  }, { probes: true });
+  await waitFor(() => expect(button('차수 종료')).toBeEnabled());
+  const answer = element('[data-testid="result-first-workbench"]');
+  click(button('차수 종료'));
+  const confirm = within(document.body).getByRole('dialog');
+  click(within(confirm).getByRole('button', { name: '차수 종료' }));
+  await waitFor(() => expect(t.sent[0]?.request).toMatchObject({ action: 'logLifecycle.roundClose', input: { id: ID }, expectedVersion: '1' }));
+  const firstRead = t.queries.length;
+  refreshing = true;
+  await act(async () => {
+    t.sent[0]!.resolve({ outcome: 'ok', data: { version: '2' }, fieldErrors: [], version: '2', replayed: false, correlationId: 'close-history' });
+    await t.refresh('closeRequests');
+  });
+  await waitFor(() => expect(t.queries.slice(firstRead).map(query => query.endpoint)).toEqual(expect.arrayContaining(Object.keys(reads))));
+  const expectHeld = () => {
+    expect(container.querySelector('[data-testid="result-first-workbench"]')).toBe(answer);
+    expect(answer.closest('[hidden][inert]')).not.toBeNull();
+    expect(within(container).queryByRole('tab', { name: '설정·이력' })).toBeNull();
+  };
+  expectHeld();
+  await act(async () => reads['logLifecycle.roundWorkspace'].resolve(ok({
+    ...twoRoundWorkspace, project: { ...twoRoundWorkspace.project, openRound: null },
+    rounds: [{ ...historyRound, status: 'closed' }],
+  })));
+  expectHeld();
+  await act(async () => reads['logLifecycle.roundDetail'].resolve(ok({ ...round, status: 'closed', version: '2' })));
+  expectHeld();
+  await act(async () => reads['logLifecycle.requests'].resolve(ok({ rows: [request(ID)], total: 1 })));
+  expectHeld();
+  await act(async () => reads['logLifecycle.requestDetail'].resolve(ok(request(ID))));
+  await waitFor(() => expect(workspaceRoundTab('설정·이력')).toBeVisible());
+  expect(answer.closest('[hidden][inert]')).toBeNull();
+  expect(container.querySelector('[data-testid="result-first-workbench"]')).toBe(answer);
+  expect(roundSelector()).toHaveTextContent('3차 종료');
+  expect(within(container).queryByRole('button', { name: '차수 종료' })).toBeNull();
 });
 
 it.each([

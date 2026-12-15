@@ -11,6 +11,7 @@ import { gatePermissionWithdrawn } from './GatePanel';
 import { evaluateSubject, isReadPending, proveRead, requireRight, type SubjectHandle } from './readAdmission';
 import { useSubject } from './protectedSubject';
 import { RoundFrame } from './RoundScreen';
+import { CurrentRoundContent, RoundHeldContent, RoundWriteHold, useRoundHold } from './roundHold';
 import { RequestRegister } from './RequestsScreen';
 import { projectText, sharedText, workspaceText } from './messages';
 import { WorkspaceAction, WorkspaceKickoff, WorkspaceStages } from './WorkspaceStages';
@@ -81,6 +82,14 @@ function ProjectWorkspace(props: WorkspaceProps) {
   const keepManagement = manage && keepWorkspace && !managementRead.isLost;
   if (manage && !keepManagement) setManage(false);
   const history = tab === 'history';
+  const address = props.state;
+  const showingRoundTabs = !history && address?.stage !== 'gate' && address?.stage !== 'logs' && address?.stage !== 'send'
+    && !(address?.vfItem && address.request && address.attempt);
+  const roundHistoryOpen = showingRoundTabs && address?.view === 'history';
+  const sourceOpen = showingRoundTabs && address?.view === 'source';
+  // Closing a Round refreshes the Project first. Keep History held until its exact readers settle too.
+  const hold = useRoundHold(api, admitted && exactWorkspace.keepsHeldOutput, !!data, roundHistoryOpen);
+  const sourcePane = sourceOpen ? 'flex min-h-0 min-w-0 flex-1 flex-col' : '';
   const stillRegistered = data?.project.stage === 'registered' && data.project.version === completedKickoff?.fromVersion;
   if (completedKickoff && !completedKickoff.expired && data && !stillRegistered && data.project.stage !== 'kickoff') {
     setCompletedKickoff({ ...completedKickoff, expired: true });
@@ -116,23 +125,18 @@ function ProjectWorkspace(props: WorkspaceProps) {
   const title = isReadPending(query)
     ? tx(projectText.project)
     : tx(projectText.projectTitle(data?.project.model?.code ?? tx(projectText.unknownModel)));
-  return ui.page({
-    title,
-    trust: { reasons: [], completedAt: data ? query.completedAt : null },
-    secondaryActions: data ? [
-      { label: tx(projectText.profile), onSelect: () => workspaceOwner.send(current => navigate('model-profile', current.project.modelId, current.project.softwareId ?? undefined)) },
-    ] : [],
-    children: <div ref={workspaceRoot} tabIndex={-1} className="grid min-w-0 gap-3 break-keep" data-testid="log-model-project">
+  const body = <div ref={workspaceRoot} tabIndex={-1} className={`${sourcePane || 'grid min-w-0'} gap-3 break-keep`} data-testid="log-model-project">
       <p role="status" className="text-sm text-text-secondary empty:absolute">{kickoffStatus}</p>
       {(!keepWorkspace || history) && <HeldRegion ui={props.protectedRegion} subject={exactWorkspace}
         outcome={<ReadView query={{ ...query, data }}>{() => null}</ReadView>}>{() => null}</HeldRegion>}
-      {keepWorkspace && <Tabs value={history ? 'history' : 'rounds'} onValueChange={setTab}>
-        <div className="flex items-center gap-2">
+      {keepWorkspace && <Tabs value={history ? 'history' : 'rounds'} onValueChange={setTab} className={sourcePane}>
+        <div className="flex shrink-0 items-center gap-2">
           <TabsList className="min-w-0 flex-1" aria-label={tx(projectText.tabsLabel)}><TabsTrigger value="rounds">{tx(projectText.workspace)}</TabsTrigger><TabsTrigger value="history">{tx(projectText.tabHistory)}</TabsTrigger></TabsList>
           {data && <Button ref={returnFocus} variant="outline" size="toolbar" onClick={() => workspaceOwner.send(() => setManage(true))}>{tx(projectText.manage)}</Button>}
         </div>
-        <TabsContent value="rounds" forceMount hidden={history}>
-          <WorkspaceBody {...props} data={data} workspaceOwner={workspaceOwner} projectSubject={exactProject} projectQuery={projectQuery} visible={!history} kickoffAction={kickoffAction} onKickoffStart={trackKickoffFocus}
+        <TabsContent value="rounds" forceMount hidden={history} className={sourcePane}>
+          <WorkspaceBody {...props} data={data} workspaceOwner={workspaceOwner} projectSubject={exactProject} projectQuery={projectQuery}
+            roundApi={hold.trackedApi} sourcePane={sourcePane} visible={!history} kickoffAction={kickoffAction} onKickoffStart={trackKickoffFocus}
             onKickoffComplete={fromVersion => setCompletedKickoff({ fromVersion, expired: false })} onRefresh={query.retry} {...(files ? { files } : {})} />
         </TabsContent>
         <TabsContent value="history" forceMount hidden={!history}>
@@ -144,12 +148,35 @@ function ProjectWorkspace(props: WorkspaceProps) {
       </Tabs>}
       {keepManagement && <ProjectManagement {...props} query={{ ...projectDetail, data: managementRead.value }}
         workspaceRead={{ ...query, data }} management={management} returnFocus={returnFocus} onClose={() => setManage(false)} />}
-    </div>,
+    </div>;
+  return ui.page({
+    title,
+    // Keep the SDK body mounted across tabs. Only Source's flex chain shrinks to the remaining height.
+    layout: 'fill',
+    trust: { reasons: [], completedAt: data ? query.completedAt : null },
+    secondaryActions: data && !hold.holding ? [
+      { label: tx(projectText.profile), onSelect: () => workspaceOwner.send(current => navigate('model-profile', current.project.modelId, current.project.softwareId ?? undefined)) },
+    ] : [],
+    children: <RoundWriteHold.Provider value={hold.writes}>
+      <RoundHeldContent.Provider value={body}>
+        {props.protectedRegion.region({
+          identity,
+          reading: hold.holding,
+          terminal: false,
+          className: sourcePane
+            ? `${sourcePane} [&>[data-detail-held-body]:not([hidden])]:flex [&>[data-detail-held-body]]:min-h-0 [&>[data-detail-held-body]]:flex-1 [&>[data-detail-held-body]]:flex-col`
+            : `min-w-0 shrink-0${roundHistoryOpen ? ' [overflow-anchor:none]' : ''}`,
+          children: <CurrentRoundContent />,
+        })}
+      </RoundHeldContent.Provider>
+    </RoundWriteHold.Provider>,
   });
 }
 
-function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, visible, files, recoverLogsAddress, kickoffAction, onKickoffStart, onKickoffComplete, onRefresh, ...props }: WorkspaceProps & {
+function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, roundApi, sourcePane, visible, files, recoverLogsAddress, kickoffAction, onKickoffStart, onKickoffComplete, onRefresh, ...props }: WorkspaceProps & {
   data: RoundWorkspace | null;
+  roundApi: ProtectedLifecycleApi;
+  sourcePane: string;
   workspaceOwner: ReturnType<typeof useSubject<RoundWorkspace>>; projectSubject: SubjectHandle<RoundWorkspace['project']>; projectQuery: ReadState<RoundWorkspace['project']>; visible: boolean;
   kickoffAction: ReturnType<ProjectProps['api']['useAction']>;
   onKickoffStart(button: HTMLButtonElement): () => void;
@@ -354,7 +381,8 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
       workspaceOwner.send(openRegister);
     }} />
     : null;
-  const sectionClass = 'grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4';
+  const sectionSurface = 'gap-3 rounded-md border border-border-subtle bg-surface-card p-4';
+  const sectionClass = `grid min-w-0 ${sectionSurface}`;
   const recoveryRound = recoveringLogs && open ? open : undefined;
   const uploadLink = recoveryRound
     ? <Button variant="link" size="toolbar" onClick={() => openRoundDetails(recoveryRound.id)}>{tx(projectText.roundResults)}</Button>
@@ -364,10 +392,10 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
   const hold = (content: ReactNode, announce = false, outcome: ReactNode = null) =>
     <HeldRegion ui={props.protectedRegion} subject={workspaceOwner.subject} announce={announce} outcome={outcome}>{() => content}</HeldRegion>;
   const keepRoundPanel = !keepUnavailable && !!roundMode && visible;
-  return <div ref={workspaceBody} className="grid min-w-0 gap-3">
+  return <div ref={workspaceBody} className={`${sourcePane || 'grid min-w-0'} gap-3`}>
     {workspace && (keepUnavailable || (roundAddressWarning?.round === addressRound && roundAddressWarning?.stage === stageValue)) &&
       <p role="alert" className="text-xs text-text-secondary">{tx(workspaceText.roundAddressUnavailable)}</p>}
-    <section ref={stickySummary} className={`sticky top-0 z-10 ${sectionClass}`}>
+    <section ref={stickySummary} className={`sticky top-0 z-10 shrink-0 ${sectionClass}`}>
       {hold(<div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         {project && <div data-testid="workspace-summary" className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
           <span className="font-semibold">
@@ -406,14 +434,16 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
       {open && <Button type="button" variant="link" size="toolbar" onClick={() => chooseRound(open.id)}>{tx(workspaceText.returnToRound(open.seq))}</Button>}
     </p>}
     {panelWorkspace && (selected || roundMode) &&
-      <section hidden={!keepRoundPanel} className={sectionClass}>
+      <section hidden={!keepRoundPanel} className={sourcePane && keepRoundPanel
+        ? `${sourcePane} ${sectionSurface}`
+        : sectionClass}>
         {hold(roundMode && <>
           <h2 className="text-sm font-semibold">{roundLabel(workspaceText[roundMode])}</h2>
           {project?.openRound && kickoff}
           {actionHere}
           {!selected && <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>}
         </>)}
-        {selected && <RoundFrame key={selected.id} {...props}
+        {selected && <RoundFrame key={selected.id} {...props} api={roundApi}
           {...(roundState && view ? { state: { ...roundState, view: roundMode === 'review' && view === 'gate' && !rights.canGate ? 'verify' : view } } : {})} {...(setRoundState ? { setState: setRoundState } : {})}
           canRound={rights.canRound && selected.status === 'open'} canGate={canWriteGate} canContribute={props.canContribute === true && selected.status === 'open'}
           canLink={props.canLink === true && selected.status === 'open'} roundId={selected.id}

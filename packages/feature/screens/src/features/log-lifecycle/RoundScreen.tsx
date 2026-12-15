@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { useHostIds } from '../../lib/host/host-seam';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { X } from 'lucide-react';
@@ -27,7 +27,7 @@ import { WorkspaceValidation } from './WorkspaceValidation';
 import { useLifecycleNavigate } from './host';
 import { awaitsReadAnswer, evaluateSubject, hasReadAnswer, isReadPending, proveRead, requireRight } from './readAdmission';
 import { useSubject } from './protectedSubject';
-import { RoundWriteHold, useRoundHold } from './roundHold';
+import { CurrentRoundContent, RoundHeldContent, RoundWriteHold, useRoundHold } from './roundHold';
 
 type WorkspaceRoundOptions = {
   linkedGate: boolean;
@@ -42,9 +42,9 @@ type WorkspaceRoundOptions = {
 };
 type RoundProject = Pick<Project, 'id' | 'model' | 'softwareLabel'>;
 
-function View({ active, embedded, ...parts }: ComponentProps<typeof TabsContent> & { active: boolean; embedded: boolean }) {
-  if (!embedded) return <TabsContent {...parts} />;
-  return active ? <TabsContent {...parts} className="grid min-w-0 gap-2" /> : null;
+function View({ active, embedded, className, ...parts }: ComponentProps<typeof TabsContent> & { active: boolean; embedded: boolean }) {
+  if (!embedded) return <TabsContent {...parts} className={className} />;
+  return active ? <TabsContent {...parts} className={className ?? 'grid min-w-0 gap-2'} /> : null;
 }
 
 const roundSectionFocus = 'scroll-mt-(--round-sticky-offset) focus-visible:rounded-md focus-visible:outline focus-visible:outline-focus-ring';
@@ -318,11 +318,6 @@ type RoundWorkbenchProps = ScreenProps & {
 
 const sameVfTarget = (a: VfTarget, b: VfTarget) => a.roundId === b.roundId && a.requestId === b.requestId && a.attemptId === b.attemptId;
 const hasVfTarget = (target: VfTarget) => !!(target.requestId && target.attemptId);
-
-const StandaloneRoundContent = createContext<ReactNode>(null);
-function CurrentRoundContent() {
-  return useContext(StandaloneRoundContent);
-}
 
 function RoundWorkbench(props: RoundWorkbenchProps & { show: boolean }) {
   const { api, round: r, workspaceRound: workspace } = props;
@@ -738,7 +733,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     </div>}
       <Tabs value={combinedResults ? 'verify' : view} onValueChange={setView} activationMode={workspace ? "manual" : "automatic"} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}>
       {workspace ? <>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <TabsList className="w-auto max-w-full flex-wrap" aria-label={tx(roundText.viewsLabel)}>
           <TabsTrigger ref={vfTabTrigger} value={defaultWorkspaceView}>{tx(workspace.mode === 'validate' ? workspaceText.details : vfText.title)}</TabsTrigger>
           {navigation.map(([id, label]) => <TabsTrigger key={id} value={id}>{tx(label)}</TabsTrigger>)}
@@ -791,7 +786,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
             : <Diagnostics {...props} inResults round={r} attempt={undefined} ruleLabels={{}} />}
         </section>}
       </div></View>
-      <View embedded={!!workspace} active={view === "vf-review"} value="vf-review" className="min-w-0">
+      <View embedded={!!workspace} active={view === "vf-review"} value="vf-review" className={workspace ? undefined : 'min-w-0'}>
         {vfBody}
       </View>
       {!workspace && <View embedded={false} active={view === "diagnostics"} value="diagnostics" className="min-w-0 flex-1 flex-col data-[state=active]:flex">{view === 'diagnostics' && <>
@@ -827,7 +822,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const protectedBody = workspace
     ? <HeldRegion ui={surface.ui} subject={subject} outcome={surface.outcome} announce={surface.announce ?? true} className={className}>{() => workbenchBody}</HeldRegion>
     // Update the live readers inside the SDK's retained element while its body is hidden.
-    : <StandaloneRoundContent.Provider value={workbenchBody}>
+    : <RoundHeldContent.Provider value={workbenchBody}>
         {/* Let the measured region overflow Main without making a pending table enlarge the fill container. */}
         <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${roundWrites.locked && !fill ? '[contain:size]' : ''}`}>
           {surface.ui.region({
@@ -836,7 +831,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
             children: !subject.isHeld && !subject.keepsHeldOutput ? surface.outcome : <CurrentRoundContent />,
           })}
         </div>
-      </StandaloneRoundContent.Provider>;
+      </RoundHeldContent.Provider>;
   const issueOwner = ui.issueAttachmentOwner?.({
     issueId: subject.isLost || subject.gateClosed ? '' : selectedIssue,
     admitRound: hasLinkedRequest ? admitIssueAttachment : sendRound,
