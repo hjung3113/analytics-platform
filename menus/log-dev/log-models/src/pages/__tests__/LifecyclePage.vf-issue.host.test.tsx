@@ -108,7 +108,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, issues: () => unknown, options: { createOnly?: boolean } = {}) {
+function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>>, onAction: (req: MenuAction) => ActionResponse<unknown> | Promise<ActionResponse<unknown>>, issues: () => unknown | Promise<unknown>, options: { createOnly?: boolean } = {}) {
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const actions: MenuAction[] = [];
   const listeners = new Set<() => void>();
@@ -125,7 +125,10 @@ function mountRound(search: string, onVfRead: (q: MenuQuery<Record<string, unkno
       if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [request], total: 1 });
       if (q.endpoint === 'logLifecycle.requestDetail') return ok(request);
       if (q.endpoint === 'logLifecycle.ruleResults') return ok({ rows: [], total: 0 });
-      if (q.endpoint === 'logLifecycle.validationIssues') return ok(issues());
+      if (q.endpoint === 'logLifecycle.validationIssues') {
+        const value = issues();
+        return ok(value instanceof Promise ? await value : value);
+      }
       return ok(null);
     },
     menuAction: async req => {
@@ -325,6 +328,62 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     });
     expect(() => field('기존 항목 번호')).toThrow();
     expect(actions.filter(action => action.action === 'logLifecycle.vfItemLinkIssue')).toHaveLength(1);
+  });
+
+  it.each(['reproof', 'retired', 'retarget'] as const)('preserves typed VF link fields while an awaited lookup loses its send window (%s)', async disposition => {
+    let finishLookup!: () => void;
+    let revealItem!: () => void;
+    const lookup = new Promise<void>(resolve => { finishLookup = resolve; });
+    const itemHold = new Promise<void>(resolve => { revealItem = resolve; });
+    let holding = false;
+    const { queries, actions, switchSession } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      async q => {
+        if (q.params.itemId && holding) await itemHold;
+        if (disposition !== 'retarget') return readItem(q);
+        const selected = q.params.itemId === 'VF-002' ? detail('VF-002') : detail('VF-001');
+        return ok(review({ rows: [row('VF-001'), row('VF-002')], selected: q.params.itemId ? selected : null }));
+      },
+      req => req.action === 'logLifecycle.itemDecide'
+        ? { ...answer('ok'), data: { decisionVersion: 1 } }
+        : answer('ok'),
+      async () => { await lookup; return { rows: [issueRow] }; });
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('새 항목 제목'), 'Synthetic draft title');
+    setInput(field('기존 항목 번호'), 'VI-4');
+    act(() => button('연결').click());
+    await waitFor(() => expect(queries.some(q => q.endpoint === 'logLifecycle.validationIssues' && q.params.projectId === ID && q.params.limit === 100)).toBe(true));
+    if (disposition === 'retired') {
+      switchSession();
+    } else if (disposition === 'retarget') {
+      act(() => {
+        window.history.pushState(null, '', `?v=1&request=${ID}&attempt=${ID}&vfItem=VF-002`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await waitFor(() => expect(document.querySelector('[data-vf-item="VF-002"]')).not.toBeNull());
+    } else {
+      holding = true;
+      act(() => radio('확인').click());
+      setInput(field('사유 (한 줄)'), 'Synthetic reproof trigger');
+      act(() => button('결정 기록').click());
+      await waitFor(() => expect(field('기존 항목 번호').closest('[hidden]')).not.toBeNull());
+    }
+    await act(async () => finishLookup());
+    expect(actions.filter(action => action.action === 'logLifecycle.vfItemLinkIssue')).toEqual([]);
+    await act(async () => revealItem());
+    if (disposition === 'retarget') {
+      act(() => button('사람 등록 항목으로 토론').click());
+      expect(field('기존 항목 번호').value).toBe('');
+      expect(field('새 항목 제목').value).toBe('');
+    } else if (disposition === 'reproof') {
+      await waitFor(() => expect(field('기존 항목 번호').closest('[hidden]')).toBeNull());
+      expect(field('새 항목 제목').value).toBe('Synthetic draft title');
+      expect(field('기존 항목 번호').value).toBe('VI-4');
+      act(() => button('연결').click());
+      await waitFor(() => expect(actions.at(-1)).toMatchObject({
+        action: 'logLifecycle.vfItemLinkIssue', expectedVersion: 'unlinked', input: { requestId: ID, itemId: 'VF-001', issueId: ISSUE },
+      }));
+    }
   });
 
   it('missing local VI lookup does not refresh a submitted action', async () => {

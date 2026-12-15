@@ -3,7 +3,7 @@ import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type RoundLogInspectRow, typ
 import { useI18n, useMenuFetch } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
 import { inspectRoundUploads, roundLogRefusals } from './round-log-handoff';
 import { WorkspaceUpload } from './WorkspaceUpload';
@@ -19,18 +19,49 @@ type BatchState = EditableBatch
   | { status: 'handoff'; stagedRows: FileAttachBatchReceipt[] | undefined }
   | { status: 'failed' | 'uploading' | 'repairing' | 'held' };
 
-export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => void, kind: AttachmentKind) {
+export function useRegistrationBatch(
+  ids: string[], setIds: (ids: string[]) => void, kind: AttachmentKind,
+  admitModel: () => 'send' | 'wait' | 'discard', canInspect: boolean,
+) {
   const { lang, tx } = useI18n();
   const inspect = useMenuFetch(roundLogInspectEndpoint);
   const [state, setState] = useState<BatchState>({ status: 'unchecked' });
   const [files, setFiles] = useState<FileAttachBatchReceipt[]>([]);
   const [generation, setGeneration] = useState(0);
   const { status } = state;
+  const inspectAllowed = useRef(false);
+  const resume = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => { inspectAllowed.current = canInspect; }, [canInspect]);
+  useEffect(() => { resume.current?.(); });
+
+  function admission() {
+    const decision = admitModel();
+    return decision === 'send' && !inspectAllowed.current ? 'wait' : decision;
+  }
+  function waitForCommit(signal: AbortSignal) {
+    return new Promise<void>(resolve => {
+      const wake = () => {
+        resume.current = null;
+        signal.removeEventListener('abort', wake);
+        resolve();
+      };
+      resume.current = wake;
+      signal.addEventListener('abort', wake, { once: true });
+    });
+  }
 
   const lookup = (id: string) => files.find(file => file.id === id);
   const label = (index: number) => lookup(ids[index] ?? '')?.name ?? tx(text.filePosition(formatNumber(index + 1, lang)));
   const onCancel = () => { setIds([]); setFiles([]); setState({ status: 'ready', count: 0 }); };
   const reset = () => { onCancel(); setGeneration(value => value + 1); };
+  function retireHandoff(signal: AbortSignal) {
+    if (signal.aborted) return;
+    // Replacing the picker aborts its handoff. Keep it pending until then so void cannot acknowledge the receipts.
+    return new Promise<void>(resolve => {
+      signal.addEventListener('abort', () => resolve(), { once: true });
+      reset();
+    });
+  }
   function inspectStaged(attachmentIds: string[], onAccepted?: () => void) {
     if (state.status !== 'ready' && state.status !== 'unchecked') return;
     const requestId = {};
@@ -71,12 +102,20 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
     setState({ status: 'ready', count: next.length });
   };
   async function onHandoff(uploaded: FileAttachBatchReceipt[], signal: AbortSignal, requestId?: object): Promise<FileAttachBatchDecision | void> {
+    if (signal.aborted) return;
+    if (admitModel() === 'discard') return retireHandoff(signal);
     const staged = state.status === 'staged' && state.request.requestId === requestId ? state : undefined;
     const attachmentIds = uploaded.map(file => file.id);
     if (staged) setIds(attachmentIds);
     setState({ status: 'handoff', stagedRows: staged ? uploaded : undefined });
-    const rows = await inspectRoundUploads(inspect.fetch, attachmentIds, signal);
+    while (!signal.aborted && admission() === 'wait') await waitForCommit(signal);
     if (signal.aborted) return;
+    if (admission() === 'discard') return retireHandoff(signal);
+    const rows = await inspectRoundUploads(inspect.fetch, attachmentIds, signal);
+    // A hold that starts during inspection keeps the receipts and the answer until their owner can apply it.
+    while (!signal.aborted && admission() === 'wait') await waitForCommit(signal);
+    if (signal.aborted) return;
+    if (admission() === 'discard') return retireHandoff(signal);
     if (!rows) {
       setState({ status: 'held' });
       return { status: 'held', reason: filesText.inspectionFailed };

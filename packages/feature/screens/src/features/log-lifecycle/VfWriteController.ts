@@ -138,8 +138,8 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   const [stored, setState] = useState<State>(() => fresh(key));
   if (stored.key !== key) setState(fresh(key));
   const state = stored.key === key ? stored : fresh(key);
-  const live = useRef({ key, onWithdraw });
-  useLayoutEffect(() => { live.current = { key, onWithdraw }; });
+  const live = useRef({ key, onWithdraw, state, pending });
+  useLayoutEffect(() => { live.current = { key, onWithdraw, state, pending }; });
   /** Applies a change only while `forKey` is still the live generation. */
   const update = useCallback((forKey: string, change: (old: State) => State) => setState(old => old.key === forKey ? change(old) : old), []);
 
@@ -188,7 +188,7 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   }
 
   async function send(forKey: string, itemId: string, submitted: VfSubmitted, start: () => Promise<WriteResult>, recheckOf?: VfItemWrite) {
-    if (!roundWrites.canDispatch()) return;
+    if (live.current.key !== forKey || !roundWrites.canDispatch()) return;
     try {
       settle(forKey, itemId, submitted, await start(), recheckOf);
     } catch (cause) {
@@ -336,11 +336,13 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
       void send(key, itemId, submitted, () => run(payload));
     },
     /** Re-sends the item's failed or unconfirmed request: same idempotency key, same body. */
-    retry(itemId: string) {
+    retry(itemId: string, withProof: (dispatch: () => void) => void) {
       const write = state.writes.get(itemId);
       const resend = write?.result.retry;
-      if (!write || !resend) return;
-      void send(key, itemId, write.submitted, resend, write.result.outcome === 'unknown' ? write : undefined);
+      if (!write || !resend || live.current.pending || live.current.state.writes.get(itemId) !== write) return;
+      withProof(() => {
+        void send(key, itemId, write.submitted, resend, write.result.outcome === 'unknown' ? write : undefined);
+      });
     },
     /** Creates a follow-up request (`apply` with `decisionSetDigest`, or `remerge` without it). */
     createFollowup(input: VfFollowupCreateInput) {

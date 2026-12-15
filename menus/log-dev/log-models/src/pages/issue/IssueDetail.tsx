@@ -2,9 +2,9 @@ import { LifecycleDetailDrawer } from '../LifecycleDetailDrawer';
 import { FileAttachmentRegion, LoadingBlock, OutcomeView, RowReferenceChip, StateMessage, useCursorWalk, useDetailPartLoading, useDetailReading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatSummaryTime, useActorLabels, useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge, TransientOverlayScope } from '@ap/ui';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleAlert } from 'lucide-react';
-import { ISSUE_STATE_TEXT, evaluateSubject, proveRead, requireRight, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { ISSUE_STATE_TEXT, evaluateSubject, proveRead, requireRight, useSubject, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { isUuid, issueAttachmentPreviewEndpoint, validationIssueAttachFiles, validationIssueDeleteFile, type IssueActivityPage, type Round, type ValidationIssueDetail } from '../../endpoints';
 import { fileMessages, issueText } from '../../messages';
 import { IssueActivity, type IssueFilter } from './IssueActivity';
@@ -59,6 +59,13 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   });
   const subject = evaluateSubject(identity, exactIssue, requireRight(!pages.blocked));
   const readable = subject.value;
+  const { send: sendState } = useSubject(evaluateSubject(identity, exactIssue, requireRight(!pages.blocked && !!triage)));
+  const parentReading = useRef(true);
+  useLayoutEffect(() => { parentReading.current = outerReading; }, [outerReading]);
+  const admitState = useCallback(() => {
+    const decision = sendState();
+    return decision === 'send' && parentReading.current ? 'wait' : decision;
+  }, [sendState]);
   const previewVisible = readable !== null && !outerReading;
   const livePreview = useRef(false);
   useLayoutEffect(() => {
@@ -79,6 +86,11 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     useNext: cursor => api.useRead<IssueActivityPage>('validationIssueActivity', { ...filesParams, cursor }, cursor !== undefined && !!readable, binding),
     select: page => ({ rows: page.rows, cursor: page.olderCursor }),
   });
+  const { send: sendLink } = useSubject(evaluateSubject(identity, exactIssue, requireRight(!pages.blocked && !filePages.blocked && canContribute)));
+  const admitLink = useCallback(() => {
+    const decision = sendLink();
+    return decision === 'send' && parentReading.current ? 'wait' : decision;
+  }, [sendLink]);
   const files = filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.action === 'attached' && entry.fileName !== null
     ? [{ id: entry.attachmentId, fileName: entry.fileName, sizeBytes: entry.sizeBytes, uploadedBy: entry.actorId, uploadedAt: entry.at }] : []);
   const archivedAttachmentIds = new Set(filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.fileName === null
@@ -92,7 +104,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     files: filePages.blocked ? [] : files, canCite: !!citations && canContribute && !commentLocked,
     archivedAttachmentIds, citationCheckPending: loadingFiles,
     draft: citations?.draft ?? null, updateDraft: update => citations?.updateDraft(update),
-    linkFile: id => attach.run({ issueId, attachmentIds: [id] }), linkPending: attach.pending,
+    linkFile: id => attach.run({ issueId, attachmentIds: [id] }), linkPending: attach.pending, admitLink,
     fetchPreview: (request, signal) => {
       if (!livePreview.current) return Promise.reject(new DOMException('Issue preview retired', 'AbortError'));
       return fetch({ ...request, issueId }, signal);
@@ -139,7 +151,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     const count = new Set(pages.rows.filter(row => row.roundId !== readable.firstRoundId).map(row => row.roundId)).size;
     // Without the triage right or a move the server allows, the state is read-only text.
     const stateCell = triage && readable.allowedTransitions.length > 0
-      ? <IssueStateControl api={api} issue={readable} action={{ ...triage, run: (...args) => dispatch(() => triage.run(...args)) }} actorId={actorId} binding={String(epoch)} occurrences={occurrenceChoices} />
+      ? <IssueStateControl api={api} issue={readable} action={triage} admit={admitState} actorId={actorId} binding={String(epoch)} occurrences={occurrenceChoices} />
       : <StatusBadge tone="neutral" dot>{tx(ISSUE_STATE_TEXT[readable.state])}</StatusBadge>;
     regions = {
       body: <div className="grid min-w-0 gap-4">

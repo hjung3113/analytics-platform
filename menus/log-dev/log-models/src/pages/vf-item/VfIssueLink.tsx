@@ -3,8 +3,8 @@ import { useDetailReading } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { Button, FormField, Input, useImeEnterGuard } from '@ap/ui';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { vfText, type LifecycleApi, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { actionNamed, VF_ITEM_UNLINKED, type VfDetail } from '../../endpoints';
+import { vfText, type LifecycleApi, type useSubject, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { actionNamed, VF_ITEM_UNLINKED, type VfDetail, type VfReview } from '../../endpoints';
 import { stateChangeErrorText, vfItemText } from '../../messages';
 import { useIssueNoLookup } from '../issue/issueNoLookup';
 
@@ -89,11 +89,13 @@ export function VfIssueDraftScope({ children }: { children: ReactNode }) {
 type Landing = { kind: 'field'; field: Field } | { kind: 'reread'; focusLink: boolean };
 type Reread = Extract<Landing, { kind: 'reread' }>;
 
+type IssueGate = Record<Command, Pick<ReturnType<typeof useSubject<VfReview>>, 'send' | 'isCurrent'>> & { isVisible(): boolean };
+
 /**
  * Own the write above the drawer's protected regions. The scoped host retains submitted text if a denied re-read closes
  * the drawer, and the success landing passes from the offer to the linked issue.
  */
-export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: string, onChanged?: () => void, canSend?: () => boolean) {
+export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: string, onChanged: (() => void) | undefined, gate: IssueGate) {
   const { user } = usePlatform();
   const actions = { create: api.useAction(ACTION.create), link: api.useAction(ACTION.link) };
   const findIssueNo = useIssueNoLookup();
@@ -103,7 +105,8 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
   const [held, setHeld] = useState(() => ({ owner, draft: initial }));
   if (held.owner !== owner) setHeld({ owner, draft: initial });
   const draft = held.owner === owner ? held.draft : initial;
-  const [sending, setSending] = useState<Command | null>(null);
+  const [inFlight, setInFlight] = useState<{ owner: string; command: Command } | null>(null);
+  const sending = inFlight?.owner === owner ? inFlight.command : null;
   const landing = useRef<Landing | null>(null);
   const update = (change: Partial<Draft>) => setHeld(old => old.owner === owner ? { owner, draft: { ...old.draft, ...change } } : old);
   const answer = (next: Answer) => {
@@ -112,15 +115,26 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
   };
   const busy = sending !== null || actions.create.pending || actions.link.pending;
 
-  async function send(which: Command, preparation: Prepared | (() => Promise<Prepared>)) {
-    if (canSend && !canSend()) return;
-    setSending(which);
+  function canSend(which: Command, item: VfDetail) {
+    if (!gate.isVisible()) return false;
+    let unlinked = false;
+    gate[which].send(current => {
+      const live = current.selected;
+      unlinked = live?.issueLink === 'none' && live.itemId === item.itemId && live.requestId === item.requestId;
+    });
+    return unlinked;
+  }
+
+  async function send(which: Command, item: VfDetail, preparation: Prepared | (() => Promise<Prepared>)) {
+    if (!canSend(which, item)) return;
+    const attempt = { owner, command: which };
+    setInFlight(attempt);
     update({ answer: null });
     let mark: Reread | undefined;
     try {
       // Dispatch ready fields in the submit turn, before opening another item can replace the drawer.
       const prepared = typeof preparation === 'function' ? await preparation() : preparation;
-      if (canSend && !canSend()) return;
+      if (!canSend(which, item)) return;
       if ('failure' in prepared) {
         answer(answerOf(which, prepared.failure));
         return;
@@ -130,6 +144,7 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
       mark = { kind: 'reread', focusLink: true };
       landing.current = mark;
       const result = await actions[which].run(prepared.fields, { expectedVersion: VF_ITEM_UNLINKED });
+      if (!gate[which].isCurrent()) return;
       const refresh = rereads(which, result);
       if (landing.current === mark && result.outcome !== 'ok') landing.current = refresh ? { ...mark, focusLink: false } : null;
       if (refresh) onChanged?.();
@@ -144,17 +159,17 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
     } catch {
       // A rejected delivery clears the landing. An already-sent write may still finish and invalidate reads.
       if (landing.current === mark) landing.current = null;
-      answer({ message: vfItemText.linkError });
+      if (gate[which].isCurrent()) answer({ message: vfItemText.linkError });
     } finally {
-      setSending(null);
+      setInFlight(current => current === attempt ? null : current);
     }
   }
 
   function create(item: VfDetail) {
-    if (busy) return;
+    if (busy || !canSend('create', item)) return;
     const title = draft.title.trim();
     if (!title) { answer({ message: vfItemText.titleErrors.required, field: 'title' }); return; }
-    void send('create', { fields: { requestId: item.requestId, itemId: item.itemId, title } });
+    void send('create', item, { fields: { requestId: item.requestId, itemId: item.itemId, title } });
   }
 
   function link(item: VfDetail) {
@@ -162,10 +177,10 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, binding: s
     const text = draft.issueNo.trim();
     const target = { requestId: item.requestId, itemId: item.itemId };
     if (isUuid(text)) {
-      void send('link', { fields: { ...target, issueId: text } });
+      void send('link', item, { fields: { ...target, issueId: text } });
       return;
     }
-    void send('link', async () => {
+    void send('link', item, async () => {
       const found = await findIssueNo(item.projectId, text);
       if (found.kind !== 'found') return { failure: LOOKUP_FAILURE[found.kind] };
       return { fields: { ...target, issueId: found.id } };

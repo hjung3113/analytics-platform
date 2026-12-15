@@ -59,7 +59,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
   beforeUpload?: Promise<void>;
-  uploadOverride?: (name: string, key: string) => UploadFileResponse | Promise<void> | undefined;
+  uploadOverride?: (name: string, key: string) => UploadFileResponse | void | Promise<UploadFileResponse | void>;
   budgetInspection?: boolean;
   beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
   refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean; advanceBeforeOpen?: boolean;
@@ -68,6 +68,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
     afterCreate?: Promise<void>;
     holdRefresh?: () => Promise<void>;
     hideProject?: boolean;
+    modelOutcome?: () => 'error' | 'forbidden' | undefined;
     latestRoundId?: string;
     rejectProject?: () => boolean;
     project?: () => Promise<{ id: string; modelId: string; stage: string } | null>;
@@ -106,6 +107,8 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
         if (modelReadBarrier) await modelReadBarrier;
         if (proofFixture?.holdRefresh) await proofFixture.holdRefresh();
         if (existing) await proofFixture?.afterCreate;
+        const outcome = proofFixture?.modelOutcome?.();
+        if (outcome) return { ...ok(null), outcome, recovery: { retryable: outcome === 'error' } };
         modelReads.push(existing);
         return ok({ rows: [{ ...model, project: existing && !proofFixture?.hideProject ? { projectId, stage: workspaceStage, latestRound: roundOpened ? { id: proofFixture?.latestRoundId ?? roundId, seq: 1, status: 'open' } : null } : null }], total: 1 });
       }
@@ -222,9 +225,10 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
 const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
 const ready = () => screen.findByLabelText('목표일');
+const syntheticFileContents = 'synthetic';
 function pick(accept: string, names: string[]) {
   const input = document.querySelector(`input[type="file"][accept${accept === '.gz,.zip' ? '=' : '*='}"${accept}"]`)!;
-  fireEvent.change(input, { target: { files: names.map(name => new File(['synthetic'], name)) } });
+  fireEvent.change(input, { target: { files: names.map(name => new File([syntheticFileContents], name)) } });
 }
 async function review({ documents = false, logs = false } = {}) {
   await ready();
@@ -260,6 +264,103 @@ it('describes the disabled Next button while received logs are uploading', async
   await act(async () => finish());
   expect(button('다음')).toBeEnabled();
   expect(button('다음')).not.toHaveAccessibleDescription();
+});
+
+it.each(['resume', 'blocked', 'lost', 'retired', 'retarget'] as const)('holds a completed log upload during Model reproof (%s)', async disposition => {
+  let finishUpload!: () => void;
+  let revealModel!: () => void;
+  const beforeUpload = new Promise<void>(resolve => { finishUpload = resolve; });
+  const modelHold = new Promise<void>(resolve => { revealModel = resolve; });
+  let holding = false;
+  let modelOutcome: 'error' | 'forbidden' | undefined;
+  const beforeInspection = vi.fn();
+  const size = new Blob([syntheticFileContents]).size;
+  const uploadOverride = vi.fn(async (name: string): Promise<UploadFileResponse> => {
+    await beforeUpload;
+    return { ...saved(null), data: { id: logIds[0]!, name, size, mimeType: 'application/gzip' } };
+  });
+  const holdRefresh = vi.fn(async () => { if (holding) await modelHold; });
+  const { refresh } = mount({ beforeInspection, uploadOverride, proofFixture: { holdRefresh, modelOutcome: () => modelOutcome } });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 1));
+  await waitFor(() => expect(uploadOverride).toHaveBeenCalledOnce());
+  const previousReads = holdRefresh.mock.calls.length;
+  holding = true;
+  click('Refresh Models fixture');
+  await waitFor(() => expect(holdRefresh).toHaveBeenCalledTimes(previousReads + 1));
+  expect(screen.queryByText(model.code, { exact: false })).toBeNull();
+  await act(async () => finishUpload());
+  expect(beforeInspection).not.toHaveBeenCalled();
+  if (disposition === 'retired') refresh({ userId: 'other-actor' });
+  if (disposition === 'retarget') {
+    act(() => {
+      window.history.pushState(null, '', `?v=1&register=${projectId}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: '다음' })).toBeNull());
+  }
+  if (disposition === 'blocked') modelOutcome = 'error';
+  if (disposition === 'lost') modelOutcome = 'forbidden';
+  await act(async () => revealModel());
+  if (disposition === 'blocked') {
+    expect(beforeInspection).not.toHaveBeenCalled();
+    modelOutcome = undefined;
+    click('Refresh Models fixture');
+  }
+  if (disposition === 'resume' || disposition === 'blocked') {
+    const list = await screen.findByRole('list', { name: '선택한 파일 1개' });
+    const row = within(within(list).getByRole('listitem'));
+    expect(row.getByText(logNames[0]!)).toBeVisible();
+    expect(row.getByText(`${size} B`)).toBeVisible();
+    expect(row.getByRole('button', { name: `${logNames[0]} 선택에서 제거` })).toBeEnabled();
+    expect(beforeInspection).toHaveBeenCalledExactlyOnceWith(logIds.slice(0, 1));
+  } else {
+    expect(beforeInspection).not.toHaveBeenCalled();
+  }
+  expect(uploadOverride).toHaveBeenCalledOnce();
+});
+
+it('applies an inspection already in flight only after the same Model proves again', async () => {
+  let finishInspection!: () => void;
+  let revealModel!: () => void;
+  const inspected = new Promise<void>(resolve => { finishInspection = resolve; });
+  const modelHold = new Promise<void>(resolve => { revealModel = resolve; });
+  let holding = false;
+  const holdRefresh = vi.fn(async () => { if (holding) await modelHold; });
+  const beforeInspection = vi.fn(() => inspected);
+  mount({ beforeInspection, proofFixture: { holdRefresh } });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 1));
+  await waitFor(() => expect(beforeInspection).toHaveBeenCalledOnce());
+  holding = true;
+  const previousReads = holdRefresh.mock.calls.length;
+  click('Refresh Models fixture');
+  await waitFor(() => expect(holdRefresh).toHaveBeenCalledTimes(previousReads + 1));
+  await act(async () => finishInspection());
+  expect(screen.queryByRole('button', { name: `${logNames[0]} 선택에서 제거` })).toBeNull();
+  await act(async () => revealModel());
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  expect(screen.getByText(logNames[0]!)).toBeVisible();
+  expect(beforeInspection).toHaveBeenCalledOnce();
+});
+
+it('ignores delayed Registration inspection after the log batch owner leaves', async () => {
+  let finishInspection!: () => void;
+  const inspection = new Promise<void>(resolve => { finishInspection = resolve; });
+  const beforeInspection = vi.fn(() => inspection);
+  const { actions } = mount({ beforeInspection });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 1));
+  await waitFor(() => expect(beforeInspection).toHaveBeenCalledExactlyOnceWith(logIds.slice(0, 1)));
+  click('취소');
+  await waitFor(() => expect(new URLSearchParams(location.search).get('register')).toBeNull());
+  await act(async () => finishInspection());
+  expect(screen.queryByText(logNames[0]!)).toBeNull();
+  expect(beforeInspection).toHaveBeenCalledOnce();
+  expect(actions).toEqual([]);
 });
 
 it('describes both counts until the failed received log is retried in registration', async () => {

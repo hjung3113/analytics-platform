@@ -27,6 +27,8 @@ export type StatusChangeValues = Record<string, string> & { reason?: string };
 export type StatusChangeResult =
   | 'ok'
   | 'conflict'
+  /** Admission changed before dispatch. Keep the selection and unlock the draft. */
+  | 'deferred'
   /** A rejection. Blank messages count as absent; with none left the control shows its generic error. */
   | {
       fieldErrors: Record<string, string>;
@@ -129,7 +131,7 @@ function hasMessage(message: unknown): message is string {
   return typeof message === 'string' && message.trim().length > 0;
 }
 
-function feedbackFor(outcome: Exclude<Outcome, 'ok'>): Feedback {
+function feedbackFor(outcome: Exclude<Outcome, 'ok' | 'deferred'>): Feedback {
   if (outcome === 'conflict' || outcome === 'error') return { fields: {}, notice: outcome };
   const target = hasMessage(outcome.targetError) ? outcome.targetError : undefined;
   const fields = Object.fromEntries(
@@ -149,6 +151,7 @@ function reduceStatusChange(state: State, action: Action): State {
       return { ...state, panel: null };
     // Every response unlocks the control. Failure feedback belongs to the selection that sent the request.
     case 'settle': {
+      if (action.outcome === 'deferred') return { ...state, locked: false };
       if (action.outcome === 'ok') {
         return { panel: null, locked: false, focus: { kind: 'settle', feedback: NO_FEEDBACK } };
       }

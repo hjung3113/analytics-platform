@@ -476,7 +476,7 @@ describe('Validation issue attachment files in Strict Mode', () => {
       .map(([request]) => (request.input as { attachmentIds: string[] }).attachmentIds)).toEqual([[secondId], [FILE_ID]]), wait);
   });
 
-  it('blocks a fresh file deletion while a queued attachment links during the Round reread', async () => {
+  it('blocks a fresh file deletion and defers a queued file link during the Round reread', async () => {
     const { actions, uploads, execute, queries, query, refreshRound } = mount('admin');
     const firstLink = deferred<void>();
     const secondUpload = deferred<void>();
@@ -513,8 +513,10 @@ describe('Validation issue attachment files in Strict Mode', () => {
       fireEvent.submit(reason.closest('form')!);
       expect(deleteCalls()).toHaveLength(0);
       await act(async () => firstLink.resolve());
-      await waitFor(() => expect(linkedIds()).toEqual([FILE_ID, secondId]), wait);
+      expect(linkedIds()).toEqual([FILE_ID]);
       expect(document.querySelector('[data-detail-held-body][inert]')).toBeTruthy();
+      await act(async () => roundProof.resolve());
+      await waitFor(() => expect(linkedIds()).toEqual([FILE_ID, secondId]), wait);
     } finally {
       firstLink.resolve();
       secondUpload.resolve();
@@ -860,5 +862,98 @@ it('B Issue file preview retires its open intent when the Issue re-reads', async
   } finally {
     previewRead.resolve();
     detailRead.resolve();
+  }
+});
+
+it.each(['Issue', 'Round', 'retarget'] as const)('admits each queued Issue attachment against the committed %s owner', async hold => {
+  const { actions, execute, queries, query, uploads, refreshRound } = mount('admin');
+  const region = await attachmentRegion();
+  const firstLink = deferred<void>();
+  const secondUpload = deferred<void>();
+  const proof = deferred<void>();
+  const attachCalls = () => actions.mock.calls.map(([request]) => request).filter(request => request.action === 'logLifecycle.validationIssueAttachFiles');
+  const firstFile = { ...uploaded, id: FILE_ID, name: 'first.csv' };
+  const secondFile = { ...uploaded, id: '0000000a-0000-4000-8000-000000000095', name: 'second.csv' };
+  uploads.mockImplementation(async request => {
+    if (request.name === secondFile.name) await secondUpload.promise;
+    return answer(request.name === firstFile.name ? firstFile : secondFile);
+  });
+  actions.mockImplementation(async request => {
+    if (request.action === 'logLifecycle.validationIssueAttachFiles' && (request.input as { attachmentIds: string[] }).attachmentIds[0] === firstFile.id) await firstLink.promise;
+    return execute(request);
+  });
+  queries.mockImplementation(async (request, signal) => {
+    if (request.endpoint === (hold === 'Issue' ? 'logLifecycle.validationIssueDetail' : 'logLifecycle.roundDetail')) await proof.promise;
+    return query(request, signal);
+  });
+  try {
+    upload(region, new File([CSV], firstFile.name));
+    upload(region, new File([CSV], secondFile.name));
+    await waitFor(() => {
+      expect(uploads).toHaveBeenCalledTimes(2);
+      expect(attachCalls()).toHaveLength(1);
+    }, wait);
+    await act(async () => secondUpload.resolve());
+    await waitFor(() => expect(within(region).queryAllByRole('progressbar')).toHaveLength(0), wait);
+    expect(attachCalls()).toHaveLength(1);
+
+    if (hold === 'Issue') {
+      await pasteComment('Synthetic Issue proof refresh');
+      fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    } else {
+      await act(async () => refreshRound());
+    }
+    await waitFor(() => expect(region.closest('[hidden]')).not.toBeNull(), wait);
+    if (hold === 'retarget') changeIssueUrl({ issue: OTHER_ITEM });
+    await act(async () => firstLink.resolve());
+    expect(attachCalls()).toHaveLength(1);
+    await act(async () => proof.resolve());
+    if (hold === 'retarget') {
+      await screen.findByText('Other validation issue', {}, wait);
+      expect(attachCalls()).toHaveLength(1);
+    } else {
+      await waitFor(() => expect(attachCalls().map(request => request.input)).toEqual([
+        { issueId: ITEM, attachmentIds: [firstFile.id] },
+        { issueId: ITEM, attachmentIds: [secondFile.id] },
+      ]), wait);
+    }
+  } finally {
+    firstLink.resolve();
+    secondUpload.resolve();
+    proof.resolve();
+  }
+});
+
+it.each(['resume', 'retarget'] as const)('replays the original Issue file request only under its live proof (%s)', async disposition => {
+  const { actions, queries, query } = mount('admin');
+  const region = await attachmentRegion();
+  const proof = deferred<void>();
+  const attachCalls = () => actions.mock.calls.map(([request]) => request).filter(request => request.action === 'logLifecycle.validationIssueAttachFiles');
+  actions.mockImplementationOnce(async () => { throw new Error('Synthetic lost link response'); });
+  upload(region);
+  const retry = await within(region).findByRole('button', { name: '다시 시도' }, wait);
+  expect(attachCalls()).toHaveLength(1);
+  queries.mockImplementation(async (request, signal) => {
+    if (request.endpoint === 'logLifecycle.validationIssueDetail') await proof.promise;
+    return query(request, signal);
+  });
+  try {
+    await pasteComment('Synthetic Issue proof refresh');
+    fireEvent.click(within(activityRegion()).getByRole('button', { name: '댓글 남기기' }));
+    await waitFor(() => expect(retry.closest('[hidden]')).not.toBeNull(), wait);
+    await act(async () => { fireEvent.click(retry); });
+    expect(attachCalls()).toHaveLength(1);
+    if (disposition === 'retarget') changeIssueUrl({ issue: OTHER_ITEM });
+    await act(async () => proof.resolve());
+    if (disposition === 'retarget') {
+      await screen.findByText('Other validation issue', {}, wait);
+      expect(attachCalls()).toHaveLength(1);
+    } else {
+      await waitFor(() => expect(attachCalls()).toHaveLength(2), wait);
+      const [original, replay] = attachCalls();
+      expect(replay).toMatchObject({ input: original!.input, idempotencyKey: original!.idempotencyKey });
+    }
+  } finally {
+    proof.resolve();
   }
 });

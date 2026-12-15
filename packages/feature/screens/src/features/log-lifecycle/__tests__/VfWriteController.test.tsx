@@ -1,7 +1,10 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LifecycleApi, WriteResult } from '../contracts';
 import { postSaveItemId, useVfWriteController, type VfWriteController, type VfWriteControllerOptions } from '../VfWriteController';
+import { useSubject } from '../protectedSubject';
+import { evaluateSubject, proveRead } from '../readAdmission';
+import { RoundWriteHold } from '../roundHold';
 import type { VfBinding } from '../VfReview.types';
 
 afterEach(cleanup);
@@ -13,8 +16,8 @@ const binding: VfBinding = {
 const saved: WriteResult = { outcome: 'ok', data: {}, version: '1', fieldErrors: [] };
 
 /** The controller in a bare host: only the action slot is rendered, so no panel, scanner or list read exists. */
-function mountController(afterSave?: VfWriteControllerOptions['afterSave']) {
-  const decide = vi.fn(async () => saved);
+function mountController(afterSave?: VfWriteControllerOptions['afterSave'], response: WriteResult = saved, canDispatch?: () => boolean) {
+  const decide = vi.fn(async () => response);
   const api: LifecycleApi = {
     // The controller reads nothing itself; the list read a scan starts lives in the Round panel's scanner.
     useRead: vi.fn() as unknown as LifecycleApi['useRead'],
@@ -30,7 +33,9 @@ function mountController(afterSave?: VfWriteControllerOptions['afterSave']) {
     current.value = writes;
     return writes.slot;
   }
-  render(<Host />);
+  render(canDispatch
+    ? <RoundWriteHold.Provider value={{ locked: false, canDispatch }}><Host /></RoundWriteHold.Provider>
+    : <Host />);
   const writes = () => {
     if (!current.value) throw new Error('controller not mounted');
     return current.value;
@@ -74,4 +79,50 @@ describe('useVfWriteController afterSave (#3809 P4)', () => {
 
     expect(writes().postSave).toMatchObject({ kind: 'scanning', fromItemId: 'VF-002', rescanTried: false });
   });
+});
+
+it('admits a captured VF retry only for its live item proof and original stored request', async () => {
+  const resend = vi.fn(async () => saved);
+  const otherResend = vi.fn(async () => saved);
+  const proof = (id: string, outcome: 'answered' | 'pending' | 'lost' = 'answered') => evaluateSubject(id,
+    proveRead({
+      status: outcome === 'pending' ? 'loading' : 'done', data: id, retry: vi.fn(),
+      protection: { key: id, refreshEpoch: 0, gateClosed: false, outcome },
+    }, value => value));
+  const parent = renderHook(useSubject<string>, { initialProps: proof('round') });
+  const { writes, decide } = mountController('settle', { ...saved, outcome: 'unknown', retry: resend }, parent.result.current.canSend);
+  await save(writes);
+  decide.mockResolvedValueOnce({ ...saved, outcome: 'unknown', retry: otherResend });
+  await act(async () => writes().submit('VF-003', 'confirm', 'Synthetic alternate item', { expectedVersion: 0, binding }));
+  const item = renderHook(useSubject<string>, { initialProps: proof('VF-002') });
+  const acquired = writes();
+  const retry = (itemId: string, send = item.result.current.send) => acquired.retry(itemId, dispatch => {
+    send(live => { if (live === itemId) dispatch(); });
+  });
+  const captured = item.result.current.send;
+  item.rerender(proof('VF-002', 'pending'));
+  await act(async () => retry('VF-002', captured));
+  expect(resend).not.toHaveBeenCalled();
+  expect(writes().unconfirmed('VF-002')).toBe(true);
+
+  item.rerender(proof('VF-002'));
+  parent.rerender(proof('round', 'pending'));
+  await act(async () => retry('VF-002', captured));
+  expect(resend).not.toHaveBeenCalled();
+  parent.rerender(proof('round'));
+
+  item.rerender(proof('VF-002', 'lost'));
+  await act(async () => retry('VF-002', captured));
+  item.rerender(proof('VF-003'));
+  await act(async () => retry('VF-002', captured));
+  expect(resend).not.toHaveBeenCalled();
+
+  item.rerender(proof('VF-002'));
+  await act(async () => retry('VF-003'));
+  expect(otherResend).not.toHaveBeenCalled();
+  await act(async () => retry('VF-002'));
+  expect(resend).toHaveBeenCalledOnce();
+  await act(async () => retry('VF-002'));
+  expect(resend).toHaveBeenCalledOnce();
+  expect(writes().unconfirmed('VF-003')).toBe(true);
 });
