@@ -9,7 +9,7 @@ import {
   createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject,
 } from 'react';
 import {
-  DockviewReact, getPanelData, type DockviewApi, type DockviewReadyEvent, type DockviewWillDropEvent, type DockviewWillShowOverlayLocationEvent, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IDockviewPanelProps,
+  DockviewReact, getPanelData, type DockviewApi, type DockviewReadyEvent, type DockviewWillDropEvent, type DockviewWillShowOverlayLocationEvent, type GroupDragEvent, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IDockviewPanelProps, type PanelTransfer,
 } from 'dockview-react';
 import { useMessages } from '@ap/kernel';
 import { TransientOverlayScope } from '@ap/ui';
@@ -399,14 +399,19 @@ export default function DockEngine({
   // The latest `canDropAt`, read by the preview subscription and the drop handler (one function, so both judge alike) without resubscribing.
   const canDrop = useRef(canDropAt);
   useLayoutEffect(() => { canDrop.current = canDropAt; });
-  const refused = useCallback((event: DockviewWillDropEvent | DockviewWillShowOverlayLocationEvent): boolean => {
+  const groupDrags = useRef<WeakMap<PanelTransfer, { group: GroupDragEvent['group']; origin: Node }> | null>(null);
+  const refused = useCallback((event: DockviewWillDropEvent | DockviewWillShowOverlayLocationEvent, data = event.getData()): boolean => {
     const judge = canDrop.current;
-    const data = event.getData();
+    const wholeGroup = data?.panelId === null && !data.tabGroupId;
+    const drag = wholeGroup ? groupDrags.current?.get(data) : undefined;
+    // Reconciliation replaces group objects and can give the old ID to a different group.
+    if (wholeGroup && (!drag || !live.current.interactive || data.viewId !== event.api.id
+      || !drag.origin.isConnected || !drag.group.element.isConnected || event.api.getGroup(data.groupId) !== drag.group)) return true;
     // Each floating window belongs to one panel. In particular, a primary or opted-out tab cannot enter a floating group by a drop.
     if (event.kind !== 'edge' && event.group?.panels.some(panel => live.current.floating?.panels.some(item => item.panelId === panel.id))) return true;
     // A temporary peek stays hidden until its explicit pin action restores its place.
     if (data?.panelId && data.panelId === live.current.floating?.peekId) return true;
-    const source = data?.groupId ? apiRef.current?.getGroup(data.groupId) : undefined;
+    const source = drag?.group ?? (data?.groupId ? apiRef.current?.getGroup(data.groupId) : undefined);
     if (source?.panels.some(panel => panel.id === live.current.floating?.peekId)) return true;
     // A dragged whole group has no panel id: it keeps the engine's behaviour.
     if (!judge || !data?.panelId) return false;
@@ -424,6 +429,19 @@ export default function DockEngine({
       if (width > 0 && height > 0) setDimensions(previous => previous ?? { width, height });
     }
     setApi(event.api);
+    event.api.onWillDragGroup(({ group, nativeEvent }) => {
+      const origin = nativeEvent.target;
+      if (!(origin instanceof Node)) return;
+      const previous = getPanelData();
+      // Both native backends announce the source before publishing the transfer, in the same event handler.
+      queueMicrotask(() => {
+        const data = getPanelData();
+        if (data?.panelId === null && !data.tabGroupId && data !== previous
+          && data.viewId === event.api.id && data.groupId === group.id) {
+          (groupDrags.current ??= new WeakMap()).set(data, { group, origin });
+        }
+      });
+    });
     // A refused place draws no preview; the drag effect stays `none` there because nothing accepts it.
     event.api.onWillShowOverlay(overlay => { if (refused(overlay)) overlay.preventDefault(); });
   }, [containerRef, refused]);
@@ -843,19 +861,19 @@ export default function DockEngine({
   // main.esm.mjs:11510/11538; this makes the refusal explicit). `onUnhandledDragOver` is never accepted.
   const onWillDrop = useCallback((event: DockviewWillDropEvent) => {
     const data = event.getData();
-    if (event.defaultPrevented || !live.current.interactive || !data || data.viewId !== event.api.id || refused(event)) {
+    if (event.defaultPrevented || !live.current.interactive || !data || data.viewId !== event.api.id || refused(event, data)) {
       event.preventDefault();
       return;
     }
-    const source = apiRef.current?.getGroup(data.groupId);
+    if (data.tabGroupId) return;
+    const source = groupDrags.current?.get(data)?.group;
     const panels = data.panelId ? [data.panelId] : source?.panels.map(panel => panel.id);
     const group = event.group;
     const anchor = group?.panels.find(panel => !panels?.includes(panel.id))?.id;
     const position = event.position === 'left' || event.position === 'right' || event.position === 'top' || event.position === 'bottom'
       ? event.position : 'center';
-    if (!panels?.length || data.tabGroupId) return;
-    if (event.kind !== 'edge' && !group) return;
     event.preventDefault();
+    if (!panels?.length || (event.kind !== 'edge' && !group)) return;
     const commitDrop = (edit: Extract<DockEdit, { kind: 'drop' }>) => {
       // The structural render can replace Dockview's snapshot before its geometry notification arrives.
       if (live.current.floating?.panels.length) reportChangedFloats(event.api, event.api.toJSON() as unknown as EngineLayout);

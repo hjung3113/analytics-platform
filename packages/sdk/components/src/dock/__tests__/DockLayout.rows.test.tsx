@@ -450,7 +450,7 @@ describe('DockLayout rows (workspace stack mode)', () => {
     view.rerender(draw(panels.map(panel => panel.id === 'a' ? { ...panel, title: '패널 a (새 제목)' } : panel)));
     await waitFor(() => { expect(dropStrip()).not.toBeInTheDocument(); });
   });
-  it('intercepts a tab and a whole-group drop, and emits nothing for a refused drag', async () => {
+  it('intercepts a tab drop, and emits nothing for untracked whole-group or refused drags', async () => {
     const onEdit = vi.fn<(edit: DockEdit) => void>();
     mountRows(column([40, 60], group(['a']), group(['c'])), {}, onEdit);
     await ready();
@@ -468,8 +468,8 @@ describe('DockLayout rows (workspace stack mode)', () => {
     const groupId = engineApi.current!.getPanel('a')!.group.id;
     expect(drop({ viewId: engineId.current, groupId, panelId: 'a' }).preventDefault).toHaveBeenCalled();
     expect(onEdit).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'drop', panels: ['a'], whole: false }));
-    drop({ viewId: engineId.current, groupId, panelId: null });
-    expect(onEdit).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'drop', panels: ['a'], whole: true }));
+    expect(drop({ viewId: engineId.current, groupId, panelId: null }).preventDefault).toHaveBeenCalled();
+    expect(onEdit).toHaveBeenCalledTimes(1);
     onEdit.mockClear();
     expect(drop({ viewId: 'another-layout', groupId, panelId: 'a' }).preventDefault).toHaveBeenCalled();
     drop(null);
