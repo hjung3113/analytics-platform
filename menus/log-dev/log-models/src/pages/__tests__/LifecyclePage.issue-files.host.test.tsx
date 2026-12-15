@@ -258,8 +258,8 @@ describe('Validation issue attachment files in Strict Mode', () => {
     expect(within(region).queryByRole('button', { name: /삭제$/ })).toBeNull();
   });
 
-  it('restores the issue drawer scroll when attachments answer after the follow window', async () => {
-    const { queries, query } = mount('admin');
+  async function proveAttachmentScroll(surface: 'standalone' | 'workspace') {
+    const { queries, query } = mount('admin', ITEM, undefined, surface);
     const comment = 'Activity before the attachments return';
     await within(await attachmentRegion()).findByRole('link', { name: SEED_NAME }, wait);
     await within(activityRegion()).findByRole('link', { name: SEED_NAME }, wait);
@@ -315,7 +315,9 @@ describe('Validation issue attachment files in Strict Mode', () => {
       releaseFiles();
       vi.useRealTimers();
     }
-  });
+  }
+  it('restores the issue drawer scroll when attachments answer after the follow window', () => proveAttachmentScroll('standalone'));
+  it('restores the project issue drawer scroll when attachments answer after the follow window', () => proveAttachmentScroll('workspace'));
 
   it('uploads, cites 3–7, sends the reference and reopens its window', async () => {
     const { actions, queries } = mount('admin');

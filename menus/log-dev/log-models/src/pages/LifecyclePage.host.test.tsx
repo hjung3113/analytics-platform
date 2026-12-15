@@ -30,6 +30,11 @@ const attempt = (id: string): RequestDetail['attempts'][number] => ({ id, attemp
 const request = (id: string): RequestDetail => ({ id, roundId: ID, roundSeq: 3, projectId: ID, modelId: ID, modelCode: 'ETCH-300', softwareLabel: null, priority: 1, immediate: false, state: 'succeeded', attemptCount: 1, maxAttempts: 3, leaseExpiresAt: null, lastHeartbeatAt: null, requestedBy: { id: ID, displayName: '김개발' }, createdAt: AT, endedAt: AT, latestVerdict: 'fail', version: '9', cancelReason: null, attempts: [attempt(id)] });
 const rules: RuleResult[] = Array.from({ length: 26 }, (_, i) => ({ id: `dddddddd-dddd-4ddd-8ddd-${String(i).padStart(12, '0')}`, ruleId: `R-${String(i + 1).padStart(3, '0')}`, result: i % 2 ? 'FAIL' : 'PASS', required: i % 2 === 1, expected: '기대', observed: '관측', evidence: [], hasExcerpt: false }));
 const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 const registry = createRegistry({ permissions: [PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK], spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '개발 모델 관리', en: 'Model development' }, homeMenuId: 'log-models' }], groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }], menus: manifests });
 function DetailHost() { const slot = useDetailPanelSlotHost(); return <aside ref={slot.ref} />; }
 let restoreGeometry: () => void;
@@ -1724,6 +1729,66 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
     await waitFor(() => expect(text('합성 보호 진단 본문')).toBe(true));
     expect(query().get('diagnostic')).toBe(`${row.producer}:${row.itemKey}`);
   });
+  it('restores the selected diagnostic for the linked attempt', async () => {
+    const selected = { ...row, itemKey: 'timing:second', title: 'Second synthetic diagnostic' };
+    const selection = `${selected.producer}:${selected.itemKey}`;
+    const t = mount(`&round=${ID}&stage=validate&view=diagnostics&request=${ID}&attempt=${ID}&diagnosticRule=${row.ruleResultId}&diagnostic=${selection}`, 1, 'project', q => {
+      if (q.endpoint === 'logLifecycle.diagnostics') return ok({ ...diagnostics, rows: [row, selected], total: 2 });
+      if (q.endpoint === 'logLifecycle.diagnosticItem') return ok({ item: q.params.itemKey === selected.itemKey
+        ? { ...selected, explanation: 'Exact diagnostic body', evidenceRefs: [], tables: [] }
+        : { ...row, explanation: 'Default diagnostic body', evidenceRefs: [], tables: [] } });
+      return undefined;
+    });
+    await waitFor(() => expect(text('Exact diagnostic body')).toBe(true));
+    expect(text('Default diagnostic body')).toBe(false);
+    expect(t.queries.filter(q => q.endpoint === 'logLifecycle.diagnosticItem').map(q => q.params))
+      .toEqual([expect.objectContaining({ attemptId: ID, producer: selected.producer, itemKey: selected.itemKey })]);
+    expect(t.queries.find(q => q.endpoint === 'logLifecycle.diagnostics')?.params).toMatchObject({ attemptId: ID, ruleResultId: row.ruleResultId });
+    expect(query().get('diagnostic')).toBe(selection);
+    expect(query().get('diagnosticRule')).toBe(row.ruleResultId);
+  });
+  it('opens Rule, diagnosis and Source in one project history sequence and one drawer', async () => {
+    const file = { order: 2, fileRef: 'synthetic.log', sha256: 'a'.repeat(64) };
+    setRoundSourceView(function SourceProbe({ roundId }) {
+      const { pageParam, setPage } = usePlatform();
+      return <div role="dialog" aria-label="Synthetic Source">
+        {roundId} · {pageParam('sourceFocus')}
+        <button type="button" onClick={() => setPage({ sourceFocus: null, sourceDrawer: null })}>Close synthetic record</button>
+      </div>;
+    });
+    try {
+      const t = mount(`&round=${ID}&stage=validate&view=verify&request=${ID}&attempt=${ID}&rule=${row.ruleResultId}`, 1, 'project', q => {
+        if (q.endpoint === 'logLifecycle.roundDetail') return ok({ ...round, sampleSet: { ...round.sampleSet, files: [file] } });
+        if (q.endpoint === 'logLifecycle.diagnosticItem') return ok({
+          item: { ...row, explanation: 'Synthetic source witness', evidenceRefs: [{ fileRef: file.fileRef, line: 7, fileSha256: file.sha256 }], tables: [] },
+        });
+        return diagnosticRead(q);
+      });
+      await waitFor(() => expect(button('이 규칙의 진단 보기')).toBeVisible());
+      expect(within(container).getAllByRole('dialog')).toHaveLength(1);
+      click(button('이 규칙의 진단 보기'));
+      await waitFor(() => expect(button('원본에서 보기')).toBeEnabled());
+      expect(t.history).toHaveBeenCalledTimes(1);
+      expect(within(container).queryByRole('dialog')).toBeNull();
+      click(button('원본에서 보기'));
+      await waitFor(() => expect(within(container).getByRole('dialog', { name: 'Synthetic Source' })).toHaveTextContent(`${ID} · 2:7`));
+      expect(within(container).getAllByRole('dialog')).toHaveLength(1);
+      expect(t.history).toHaveBeenCalledTimes(2);
+      expect(Object.fromEntries(query())).toMatchObject({ round: ID, attempt: ID, view: 'source', sourceFocus: '2:7', sourceDrawer: 'record' });
+      click(button('Close synthetic record'));
+      expect(t.history).toHaveBeenCalledTimes(3);
+      expect(query().has('sourceFocus') || query().has('sourceDrawer')).toBe(false);
+      await traverse('back');
+      await waitFor(() => expect(query().get('sourceFocus')).toBe('2:7'));
+      await traverse('back');
+      await waitFor(() => expect(text('Synthetic source witness')).toBe(true));
+      expect(query().get('diagnosticRule')).toBe(row.ruleResultId);
+      await traverse('back');
+      await waitFor(() => expect(button('이 규칙의 진단 보기')).toBeVisible());
+    } finally {
+      setRoundSourceView(null);
+    }
+  });
   it('reads only on the diagnostic tab, selects with one history push and round-trips from a rule in one patch', async () => {
     const t = mount('', 1, 'round', diagnosticRead); await ready();
     expect(t.queries.filter(q => q.endpoint.includes('diagnostic'))).toHaveLength(0);
@@ -1766,13 +1831,16 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
     for (const frame of [list, detail]) for (const token of ['rounded-lg', 'border', 'border-border-subtle', 'bg-surface-card', 'self-stretch']) expect(frame.classList.contains(token)).toBe(true);
     expect(list.querySelector('section[aria-label="진단 목록"]')?.classList.contains('border-0')).toBe(true);
   });
-  it('keeps an explicit unknown diagnostic missing without substituting the first row', async () => {
-    const t = mount('&view=diagnostics&diagnostic=synthetic-validator:unknown', 1, 'round', diagnosticRead);
+  async function proveUnknownDiagnostic(surface: 'round' | 'project') {
+    const owner = surface === 'project' ? `&round=${ID}&stage=validate&request=${ID}&attempt=${ID}` : '';
+    const t = mount(`${owner}&view=diagnostics&diagnostic=synthetic-validator:unknown`, 1, surface, diagnosticRead);
     await waitFor(() => expect(text('찾을 수 없음 · 진단 항목을 찾을 수 없습니다.')).toBe(true));
     expect(text('합성 보호 진단 본문')).toBe(false);
     expect(query().get('diagnostic')).toBe('synthetic-validator:unknown');
     expect(t.queries.filter(q => q.endpoint === 'logLifecycle.diagnosticItem').map(q => q.params.itemKey)).toEqual(['unknown']);
-  });
+  }
+  it('keeps an explicit unknown diagnostic missing without substituting the first row', () => proveUnknownDiagnostic('round'));
+  it('keeps an explicit unknown diagnostic missing on the project address', () => proveUnknownDiagnostic('project'));
   it('reads no detail or selection state for a denied diagnostic list', async () => {
     const t = mount('&view=diagnostics', 1, 'round', q => q.endpoint === 'logLifecycle.diagnostics' ? ok({ ...diagnostics, access: 'no_permission', rows: [{ ...row, title: null }] }) : diagnosticRead(q));
     await waitFor(() => expect(text('본문 열람 권한 없음')).toBe(true));
@@ -1789,9 +1857,11 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
     await waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
     expect(t.queries).toHaveLength(0);
   });
-  it.each(['request', 'attempt', 'requestsPage'])('clears diagnostic selection and filter when %s changes', async key => {
-    mount(`&request=${ID}&attempt=${ID}&diagnostic=synthetic-validator:timing:segment:1&diagnosticRule=${rules[1]!.id}`, 26, 'round', diagnosticRead);
-    await ready();
+  async function proveDiagnosticReset(key: string, surface: 'round' | 'project') {
+    const owner = surface === 'project' ? `&round=${ID}&stage=validate&view=verify` : '';
+    mount(`${owner}&request=${ID}&attempt=${ID}&diagnostic=synthetic-validator:timing:segment:1&diagnosticRule=${rules[1]!.id}`, 26, surface, diagnosticRead);
+    if (surface === 'round') await ready();
+    else await waitFor(() => expect(workspaceRoundTab('설정·이력')).toBeVisible());
     activateRoundTab('설정·이력');
     await waitFor(() => expect(document.querySelector('section[aria-label="차수 검증 실행 요청"]')).not.toBeNull());
     if (key === 'request') click(button(B.slice(0, 8), requestsRegion()));
@@ -1802,6 +1872,17 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
     }
     await waitFor(() => expect(query().get('diagnostic')).toBeNull());
     expect(query().get('diagnosticRule')).toBeNull();
+  }
+  it.each(['request', 'attempt', 'requestsPage'])('clears diagnostic selection and filter when %s changes', key => proveDiagnosticReset(key, 'round'));
+  it.each(['request', 'attempt', 'requestsPage'])('clears project diagnostic selection and filter when %s changes', key => proveDiagnosticReset(key, 'project'));
+  it('clears project diagnostic selection and filter when the Round changes', async () => {
+    mount(`&round=${ID}&stage=validate&view=diagnostics&request=${ID}&attempt=${ID}&diagnostic=synthetic-validator:timing:segment:1&diagnosticRule=${rules[1]!.id}`, 1, 'project',
+      q => closedRoundsRead({ ...historyRound, status: 'closed' }, historicalRound)(q) ?? diagnosticRead(q));
+    await waitFor(() => expect(text('합성 보호 진단 본문')).toBe(true));
+    selectWorkspaceRound('2차 종료');
+    await waitFor(() => expect(query().get('round')).toBe(B));
+    expect(query().has('diagnostic') || query().has('diagnosticRule')).toBe(false);
+    expect(text('합성 보호 진단 본문')).toBe(false);
   });
   it('never re-shows protected titles or bodies after a same-session offline tab reopen', async () => {
     let revoked = false;
@@ -3448,11 +3529,12 @@ it('discards a typed workspace Gate when its pinned Round disappears', async () 
   const t = await refreshWithGateDraft([replacement, historicalRound]);
 
   await waitFor(() => {
-    expect(within(container).getByRole('heading', { name: '4차 자동 검증' })).toBeVisible();
+    expect(within(container).getByRole('alert')).toHaveTextContent('주소의 차수를 찾을 수 없습니다.');
     expect(workspaceGateReason()).toBeNull();
-    expect(query().has('round')).toBe(false);
-    expect(query().has('view')).toBe(false);
+    expect(query().get('round')).toBe(ID);
+    expect(query().get('view')).toBe('gate');
   });
+  selectWorkspaceRound('4차 열림');
   click(button('Gate'));
   await waitFor(() => expect(workspaceGateReason()).toHaveValue(''));
   expect(query().get('round')).toBe(replacementId);
@@ -3466,14 +3548,157 @@ it('replaces a legacy Round address with the visible default Round', async () =>
   expect(t.history).not.toHaveBeenCalled();
 });
 
-it('discards Round-local address keys for a well-formed unavailable Round', async () => {
+it('keeps the address of a well-formed unavailable Round', async () => {
   const t = mount(`&round=${B}&stage=review&view=gate&issue=${B}&requestsPage=2`, 0, 'project');
-  await waitFor(() => expect(button('검수').getAttribute('aria-pressed')).toBe('true'));
-  for (const key of ['round', 'view', 'issue', 'requestsPage']) expect(query().has(key)).toBe(false);
-  expect(within(container).getByRole('alert')).toHaveTextContent('주소의 차수를 찾을 수 없습니다.');
+  await waitFor(() => expect(within(container).getByRole('alert')).toHaveTextContent('주소의 차수를 찾을 수 없습니다.'));
+  expect(Object.fromEntries(query())).toMatchObject({ round: B, view: 'gate', issue: B, requestsPage: '2' });
   expect(workspaceGateReason()).toBeNull();
   expect(t.history).not.toHaveBeenCalled();
+  selectWorkspaceRound('3차 열림');
+  expect(query().get('round')).toBe(ID);
+  for (const key of ['view', 'issue', 'requestsPage']) expect(query().has(key)).toBe(false);
 });
+
+it.each(['absent', 'forbidden', 'foreign detail', 'foreign project', 'malformed'] as const)(
+  'keeps the requested subject unavailable through project/round loss (%s)', async loss => {
+    const target = loss === 'malformed' ? 'invalid' : B;
+    const t = mount(`&round=${target}&stage=validate&view=verify&request=${ID}&attempt=${ID}&rule=${rules[0]!.id}`,
+      1, 'project', q => {
+        if (q.endpoint === 'logLifecycle.roundWorkspace') {
+          if (loss === 'absent') return ok({ ...twoRoundWorkspace, rounds: [historyRound] });
+          if (loss === 'foreign project') return ok({ ...twoRoundWorkspace, project: { ...twoRoundWorkspace.project, id: B } });
+          return ok(twoRoundWorkspace);
+        }
+        if (q.endpoint === 'logLifecycle.roundDetail' && loss === 'forbidden') return {
+          ...ok(null), outcome: 'forbidden', recovery: { retryable: false },
+        };
+        if (q.endpoint === 'logLifecycle.roundDetail' && loss === 'foreign detail') return ok({ ...round, id: B, projectId: B });
+        return undefined;
+      });
+    await waitFor(() => {
+      if (loss === 'foreign project') expect(within(container).getByText('항목을 찾을 수 없거나 읽을 수 없습니다.')).toBeVisible();
+      else if (loss === 'forbidden') expect(within(container).getByText('이 Scope에 접근 권한이 없습니다')).toBeVisible();
+      else expect(within(container).getByRole('alert')).toBeVisible();
+    });
+    expect(query().get('round')).toBe(target);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail').map(q => q.params.roundId))
+      .toEqual(loss === 'foreign detail' || loss === 'forbidden' ? [B] : []);
+    expect(t.queries.some(q => q.endpoint === 'logLifecycle.requestDetail')).toBe(false);
+  },
+);
+
+it('keeps the requested subject unavailable through project/round loss when the old reply is late', async () => {
+  let deny = false;
+  let deliver!: (result: ApiResponse<never>) => void;
+  const delayed = new Promise<ApiResponse<never>>(resolve => { deliver = resolve; });
+  const t = mount(`&round=${B}&stage=validate&view=verify&request=${ID}&attempt=${ID}&rule=${rules[0]!.id}`, 1, 'project', q => {
+    if (q.endpoint === 'logLifecycle.roundWorkspace') return ok(twoRoundWorkspace);
+    if (q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B) return deny
+      ? { ...ok(null), outcome: 'forbidden', recovery: { retryable: false } }
+      : delayed;
+    return undefined;
+  });
+  await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B)).toBe(true));
+  deny = true;
+  t.switchSession();
+  await waitFor(() => expect(within(container).getByText('이 Scope에 접근 권한이 없습니다')).toBeVisible());
+  await act(async () => { deliver(ok({ ...round, id: B })); await settleQueries(); });
+  expect(within(container).getByText('이 Scope에 접근 권한이 없습니다')).toBeVisible();
+  expect(query().get('round')).toBe(B);
+  expect(within(container).queryByRole('dialog')).toBeNull();
+  expect(t.queries.some(q => q.endpoint === 'logLifecycle.requestDetail')).toBe(false);
+});
+
+it.each(['Rule', 'issue', 'VF', 'Gate'] as const)('restores only the linked %s drawer', async linked => {
+  const item = { itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold' };
+  const title = { Rule: '규칙 상세', issue: 'Synthetic linked issue', VF: 'VF-001', Gate: 'Gate 결정' }[linked];
+  const address = {
+    Rule: `&rule=${rules.at(-1)!.id}&rulesPage=1`,
+    issue: `&issue=${B}`,
+    VF: '&vfItem=VF-001',
+    Gate: '&stage=review&view=gate',
+  }[linked];
+  mount(`&round=${ID}&request=${ID}&attempt=${ID}${address}`, 1, 'project', q => {
+    if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(issueDetail(B, title, 'Synthetic issue body'));
+    if (q.endpoint === 'logLifecycle.vfReviewItems') return ok({
+      verdictRevision: 'synthetic', counts: { all: 1, pending: 0, stale: 0, hold: 1, missing: 0 }, rows: [item],
+      nextCursor: null, selected: q.params.itemId ? { ...item, ...vfReadOwner(q.params), evidenceRefs: [], ruleResultIds: [], decisions: [] } : null,
+      followups: { updateNeeded: false },
+    });
+    return undefined;
+  });
+  const assertDrawer = () => {
+    const dialogs = within(container).getAllByRole('dialog');
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0]).toHaveAccessibleName(new RegExp(title));
+  };
+  await waitFor(assertDrawer);
+  click(within(within(container).getByRole('dialog')).getByRole('button', { name: '상세 닫기' }));
+  await waitFor(() => expect(within(container).queryByRole('dialog')).toBeNull());
+  await traverse('back');
+  await waitFor(assertDrawer);
+});
+
+it.each(['foreign round', 'foreign project', 'other attempt'] as const)(
+  'withholds linked VF reads until the request proves the attempt owner (%s)', async mismatch => {
+    const selected = mismatch === 'other attempt' ? B : ID;
+    const t = mount(`&round=${ID}&stage=review&view=vf-review&request=${ID}&attempt=${selected}&vfItem=VF-001`, 1, 'project', q => {
+      if (q.endpoint === 'logLifecycle.requestDetail') return ok({
+        ...request(ID), roundId: mismatch === 'foreign round' ? B : ID, projectId: mismatch === 'foreign project' ? B : ID,
+      });
+      return undefined;
+    });
+    await waitFor(() => expect(text('로그 검증 항목을 찾을 수 없거나 읽을 수 없습니다.')).toBe(true));
+    expect(t.queries.some(q => q.endpoint === 'logLifecycle.vfReviewItems')).toBe(false);
+    expect(within(container).queryByRole('dialog')).toBeNull();
+  },
+);
+
+it.each(['round', 'project'] as const)(
+  'restores the earlier successful VF owner from a request-only Review address on %s', async route => {
+    const address = `&request=${ID}&view=vf-review${route === 'project' ? `&round=${ID}&stage=review` : ''}`;
+    const t = mount(address, 2, route, q => {
+      if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
+        ...twoRoundWorkspace, rounds: [{ ...historyRound, vfSnapshot: {
+          requestId: B, attemptId: B, verdictRevision: 'later', itemCount: 1, pendingCount: 1, recordedAt: AT,
+        } }],
+      });
+      if (q.endpoint === 'logLifecycle.roundDetail') return ok({
+        ...round, gateAvailability: { ...round.gateAvailability, basis: {
+          decisiveAttemptId: B, attempts: [{ requestId: B, attemptId: B, verdict: 'fail' }],
+        } },
+      });
+      if (q.endpoint === 'logLifecycle.requestDetail' && q.params.requestId === B) {
+        return ok({ ...request(B), createdAt: '2026-11-08T00:00:00Z' });
+      }
+      if (q.endpoint === 'logLifecycle.vfReviewItems') return ok({
+        verdictRevision: 'earlier', counts: { all: 1, pending: 0, stale: 0, hold: 1, missing: 0 },
+        rows: [{ itemId: 'VF-EARLIER', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold' }],
+        nextCursor: null, followups: { updateNeeded: false },
+      });
+      return undefined;
+    });
+    await waitFor(() => expect(button('VF-EARLIER')).toBeVisible());
+    expect(window.location.search).toBe(`?v=1${address}`);
+    expect(t.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems').map(q => vfReadOwner(q.params)))
+      .toEqual([expect.objectContaining({ roundId: ID, requestId: ID, attemptId: ID })]);
+  },
+);
+
+it.each(['foreign round', 'foreign project', 'other attempt'] as const)(
+  'withholds the linked Issue read until the request proves the attempt owner (%s)', async mismatch => {
+    const t = mount(`&round=${ID}&stage=review&view=verify&request=${ID}&attempt=${mismatch === 'other attempt' ? B : ID}&issue=${B}`, 1, 'project', q => {
+      if (q.endpoint === 'logLifecycle.requestDetail') return ok({
+        ...request(ID), roundId: mismatch === 'foreign round' ? B : ID, projectId: mismatch === 'foreign project' ? B : ID,
+      });
+      return undefined;
+    });
+    await waitFor(() => expect(text(mismatch === 'other attempt' ? '규칙 결과 없음 · 선택한 시도는 완료된 결과가 없습니다.' : '이 차수에 속한 요청이 아닙니다.')).toBe(true));
+    expect(t.queries.some(q => q.endpoint === 'logLifecycle.validationIssueDetail')).toBe(false);
+    expect(within(container).queryByRole('dialog')).toBeNull();
+  },
+);
 
 it('warns for malformed Round syntax and clears dependent keys in the same recovery', async () => {
   const t = mount(`&round=malformed&stage=review&view=gate&issue=${B}&requestsPage=2`, 0, 'project');
@@ -4031,6 +4256,193 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
     await retryWrite(t);
   });
+
+  it('keeps a linked project Gate on the closed current round with the original retry key', async () => {
+    const t = host('project', `&round=${ID}&stage=review&view=gate`, q => {
+      if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
+        ...twoRoundWorkspace, project: { ...twoRoundWorkspace.project, openRound: null },
+        rounds: [{ ...historyRound, status: 'closed' }],
+      });
+      if (q.endpoint === 'logLifecycle.roundDetail') return ok({ ...round, status: 'closed' });
+      return undefined;
+    });
+    await waitFor(() => expect(reason()).not.toBeNull());
+    await sendGate(t);
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
+    await retryWrite(t);
+  });
+
+  const linkedAddress = `&round=${ID}&stage=review&view=gate&request=${ID}&attempt=${ID}`;
+  const gateDialog = () => within(container).getByRole('dialog', { name: 'Gate 결정' });
+  const linkedRequest = { ...request(ID), attempts: [attempt(ID), { ...attempt(B), attemptNo: 2 }] };
+  const closeLinkedGate = () => click(within(gateDialog()).getByRole('button', { name: '상세 닫기' }));
+
+  it('restores the exact linked Gate draft and retry on Back after closing', async () => {
+    const t = host('project', linkedAddress, q =>
+      q.endpoint === 'logLifecycle.requestDetail' ? ok(linkedRequest) : undefined);
+    await waitFor(() => expect(reason()).toBeEnabled());
+    await sendGate(t);
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    const originalReceipt = within(gateDialog()).getByRole('alert').textContent;
+    const originalAddress = window.location.href;
+    const closedQuery = query();
+    closedQuery.set('view', 'verify');
+    closedQuery.sort();
+    const originalKey = t.sent[0]!.request.idempotencyKey;
+
+    closeLinkedGate();
+    await waitFor(() => expect(reason()).toBeNull());
+    expect(within(container).queryByRole('dialog', { name: 'Gate 결정' })).toBeNull();
+    const actualClosedQuery = query();
+    actualClosedQuery.sort();
+    expect(actualClosedQuery.toString()).toBe(closedQuery.toString());
+    expect(window.location.pathname).toBe(new URL(originalAddress).pathname);
+
+    await traverse('back');
+    expect(window.location.href).toBe(originalAddress);
+    await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
+    expect(within(gateDialog()).getByRole('alert').textContent).toBe(originalReceipt);
+    await retryWrite(t);
+    expect(t.sent[1]!.request.idempotencyKey).toBe(originalKey);
+  });
+
+  it('keeps a linked Gate action answered while closed through pending exact reproof', async () => {
+    const pending = deferred<ApiResponse<never>>();
+    let reprove = false;
+    const t = host('project', linkedAddress, q => {
+      if (q.endpoint === 'logLifecycle.requestDetail') return reprove ? pending.promise : ok(linkedRequest);
+      return undefined;
+    });
+    await waitFor(() => expect(reason()).toBeEnabled());
+    await sendGate(t);
+    closeLinkedGate();
+    await waitFor(() => expect(reason()).toBeNull());
+
+    reprove = true;
+    await t.refresh('roundResults');
+    await answer(t, 0, 'unknown');
+    await traverse('back');
+    await waitFor(() => expect(gateDialog()).toBeVisible());
+    expect(reason()).toBeNull();
+    expect(text(retryName)).toBe(false);
+    expect(t.sent).toHaveLength(1);
+
+    await act(async () => pending.resolve(ok(linkedRequest)));
+    await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
+    await retryWrite(t);
+  });
+
+  it('retires a closed linked Gate on exact request denial before access returns', async () => {
+    let denied = false;
+    const t = host('project', linkedAddress, q => {
+      if (q.endpoint === 'logLifecycle.requestDetail') return denied ? rejectedRead('forbidden') : ok(linkedRequest);
+      return undefined;
+    });
+    await waitFor(() => expect(reason()).toBeEnabled());
+    await sendGate(t);
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    closeLinkedGate();
+    await waitFor(() => expect(reason()).toBeNull());
+
+    denied = true;
+    await t.refresh('roundResults');
+    await waitFor(() => expect(container).toHaveTextContent('이 Scope에 접근 권한이 없습니다'));
+    denied = false;
+    await t.refresh('roundResults');
+    await waitFor(() => expect(container).not.toHaveTextContent('이 Scope에 접근 권한이 없습니다'));
+    await traverse('back');
+    await waitFor(emptyGate);
+    await sendGate(t);
+    await waitFor(() => expect(t.sent).toHaveLength(2));
+    expect(t.sent[1]?.request.idempotencyKey).not.toBe(t.sent[0]?.request.idempotencyKey);
+  });
+
+  it('admits linked Gate editing and dispatch after the exact request and attempt arrive', async () => {
+    const admission = deferred<ApiResponse<never>>();
+    const t = host('project', linkedAddress, q =>
+      q.endpoint === 'logLifecycle.requestDetail' ? admission.promise : undefined);
+    await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.requestDetail' && q.params.requestId === ID)).toBe(true));
+    expect(reason()).toBeNull();
+    expect(t.sent).toHaveLength(0);
+    await act(async () => admission.resolve(ok(linkedRequest)));
+    await waitFor(() => expect(reason()).toBeEnabled());
+    await sendGate(t);
+    expect(t.sent[0]?.request.input).toMatchObject({ roundId: ID, reason: gateDraftReason });
+    expect(window.location.search).toBe(`?v=1${linkedAddress}`);
+  });
+
+  it('keeps the linked Gate DOM and focus during reproof and resumes only its original retry', async () => {
+    let pending: ReturnType<typeof deferred<ApiResponse<never>>> | undefined;
+    const t = host('project', linkedAddress, q =>
+      q.endpoint === 'logLifecycle.requestDetail' ? pending?.promise ?? ok(linkedRequest) : undefined);
+    await waitFor(() => expect(reason()).toBeEnabled());
+    typeWorkspaceGateDraft();
+    const drawer = gateDialog();
+    const close = within(drawer).getByRole('button', { name: '상세 닫기' });
+    const field = reason()!;
+    act(() => close.focus());
+    pending = deferred();
+    await t.refresh('roundResults');
+    await waitFor(() => expect(field.closest('[inert]')).toBeInTheDocument());
+    expect(gateDialog()).toBe(drawer);
+    expect(close).toHaveFocus();
+    expect(reason()).toBe(field);
+    expect(field).not.toBeVisible();
+    change('input[id^="gate-reason"]', 'unproved edit');
+    await act(async () => pending!.resolve(ok(linkedRequest)));
+    await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
+    expect(reason()).toBe(field);
+    expect(close).toHaveFocus();
+    await sendGate(t);
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    const retry = button(retryName);
+    pending = deferred();
+    await t.refresh('roundResults');
+    await waitFor(() => expect(retry.closest('[inert]')).toBeInTheDocument());
+    click(retry);
+    expect(t.sent).toHaveLength(1);
+    await act(async () => pending!.resolve(ok(linkedRequest)));
+    await retryWrite(t);
+  });
+
+  it.each(['denial', 'foreign answer', 'same-Round attempt retarget'] as const)(
+    'retires the linked Gate draft and receipt after %s', async loss => {
+      let rejected: ApiResponse<never> | undefined;
+      const t = host('project', linkedAddress, q =>
+        q.endpoint === 'logLifecycle.requestDetail' ? rejected ?? ok(linkedRequest) : undefined);
+      await waitFor(() => expect(reason()).toBeEnabled());
+      await sendGate(t);
+      await answer(t, 0, 'unknown');
+      await waitFor(() => expect(button(retryName)).toBeEnabled());
+      const staleRetry = button(retryName);
+      if (loss === 'same-Round attempt retarget') {
+        act(() => {
+          window.history.pushState(null, '', `?v=1${linkedAddress.replace(`attempt=${ID}`, `attempt=${B}`)}`);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+        await waitFor(emptyGate);
+        expect(query().get('request')).toBe(ID);
+        expect(query().get('attempt')).toBe(B);
+        await traverse('back');
+      } else {
+        rejected = loss === 'denial' ? rejectedRead('forbidden') : ok({ ...linkedRequest, projectId: B });
+        await t.refresh('roundResults');
+        await waitFor(() => expect(reason()).toBeNull());
+        rejected = undefined;
+        await t.refresh('roundResults');
+      }
+      await waitFor(emptyGate);
+      click(staleRetry);
+      expect(t.sent).toHaveLength(1);
+      await sendGate(t);
+      await waitFor(() => expect(t.sent).toHaveLength(2));
+      expect(t.sent[1]?.request.idempotencyKey).not.toBe(t.sent[0]?.request.idempotencyKey);
+    },
+  );
 
   it('S8 drops an in-flight Gate answer from a denied generation', async () => {
     let denied = false;
@@ -4634,11 +5046,6 @@ describe('Page title across independent reads, retries and cached-negative refre
   const failedRead = (outcome: 'forbidden' | 'error'): ApiResponse<never> => ({
     ...ok(null), outcome, recovery: { retryable: true },
   });
-  function deferred<T>() {
-    let resolve!: (value: T) => void;
-    const promise = new Promise<T>(done => { resolve = done; });
-    return { promise, resolve };
-  }
 
   it.each(['project-first', 'round-first'] as const)('keeps standalone Round title neutral until both reads settle (%s)', async order => {
     const projectGate = deferred<ApiResponse<never>>();

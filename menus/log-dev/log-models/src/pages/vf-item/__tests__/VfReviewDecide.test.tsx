@@ -21,7 +21,7 @@ const round = {
   },
 } as unknown as RoundDetail;
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-const request = { id: 'request', roundId: round.id, attempts: [attempt] };
+const request = { id: 'request', roundId: round.id, projectId: project.id, attempts: [attempt] };
 const bindingV1: VfBinding = {
   verdictRevision: 'revision-1', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
   membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
@@ -537,11 +537,15 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
   });
 
   it.each([
-    { label: 'attempt', away: { attempt: 'attempt-b' }, back: { attempt: attempt.id } },
-    { label: 'request', away: { request: 'request-b' }, back: { request: request.id } },
-  ])('F4: keeps a draft within one target and discards it when the $label changes (A → B → A)', async ({ label, away, back }) => {
+    { label: 'attempt', nextRequestId: request.id },
+    { label: 'request', nextRequestId: 'request-b' },
+  ])('F4: keeps a draft within one target and discards it when the $label changes (A → B → A)', async ({ label, nextRequestId }) => {
+    const nextAttempt = { ...attempt, id: 'attempt-b', attemptNo: 2 };
     const { navigate } = setup({
       sessionGeneration: `gen-f4-${label}`,
+      requestDetail: id => id === request.id
+        ? { ...request, attempts: nextRequestId === request.id ? [attempt, nextAttempt] : [attempt] }
+        : { ...request, id: nextRequestId, attempts: [nextAttempt] },
       read: params => {
         const detail = makeDetail('VF-002', { requestId: String(params.requestId), attemptId: String(params.attemptId) });
         return done(makeReview({ rows: [detail], selected: params.itemId ? detail : null }));
@@ -551,9 +555,9 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
     reopen('VF-002');
     expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue('A 초안');
 
-    navigate(away);
+    navigate({ request: nextRequestId, attempt: nextAttempt.id });
     await waitFor(() => expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue(''));
-    navigate(back);
+    navigate({ request: request.id, attempt: attempt.id });
     await waitFor(() => expect(drawer().getByText('VF-002')).toBeVisible());
     expect(drawer().getByLabelText(/사유 \(한 줄\)/)).toHaveValue('');
   });
@@ -604,7 +608,7 @@ describe('VF item decisions — review 2 fixes (#3426 part b)', () => {
     const detail = makeDetail('VF-002');
     const { navigate } = setup({
       sessionGeneration: 'gen-r2-f4',
-      requestDetail: requestId => requestId === 'request-b' ? { id: 'request-b', roundId: round.id, attempts: [] } : request,
+      requestDetail: requestId => requestId === 'request-b' ? { id: 'request-b', roundId: round.id, projectId: project.id, attempts: [] } : request,
       read: params => done(makeReview({ rows: [detail], selected: params.itemId ? detail : null })),
     });
     fireEvent.change(drawer().getByLabelText(/사유 \(한 줄\)/), { target: { value: 'A 초안' } });

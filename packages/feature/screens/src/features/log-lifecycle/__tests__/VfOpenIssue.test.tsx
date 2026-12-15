@@ -15,7 +15,7 @@ const round = {
   },
 } as unknown as RoundDetail;
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-const request = { id: 'request', roundId: round.id, attempts: [attempt] };
+const request = { id: 'request', roundId: round.id, projectId: project.id, attempts: [attempt] };
 const review = { verdictRevision: 'revision-1', counts: { all: 1, pending: 1, stale: 0, hold: 0, missing: 0 }, rows: [], selected: null, nextCursor: null, followups: { updateNeeded: false } };
 const issueRow = (id: string, title: string): ValidationIssueRow => ({
   id, displayNo: 7, projectId: project.id, firstRoundId: round.id, title, reporterActorId: 'actor', createdAt: '2026-12-01T00:20:00Z',

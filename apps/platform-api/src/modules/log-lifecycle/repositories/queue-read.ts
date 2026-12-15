@@ -31,6 +31,7 @@ import { isWithinRunWindow } from '../domain/run-window.js';
 const q = executionRequests;
 const a = executionAttempts;
 const rr = ruleResults;
+const requiredUnchecked = sql<number>`count(*) filter (where ${rr.required} and ${rr.result} in ('ERROR', 'NOT_CHECKED', 'SKIPPED'))::int`;
 const iso = (d: Date) => d.toISOString();
 
 // The lookback behind the «no worker claims this profile» signal, in lease periods (`leaseSeconds`, the one configured worker cadence;
@@ -209,6 +210,24 @@ export interface RequestDetail extends RequestRowOut {
   attempts: AttemptOut[];
 }
 
+/** Project counts for selected successful attempts under the same request visibility as detail. */
+export async function readRequiredUncheckedCounts(tx: Tx, viewer: Viewer, attemptIds: string[]): Promise<Map<string, number>> {
+  if (attemptIds.length === 0) return new Map();
+  // Start from admitted attempts so a successful attempt with no rule rows still proves a zero.
+  const rows = await tx
+    .select({ attemptId: a.id, count: requiredUnchecked })
+    .from(a)
+    .leftJoin(rr, and(eq(rr.workspaceId, a.workspaceId), eq(rr.attemptId, a.id)))
+    .where(and(
+      eq(a.workspaceId, viewer.workspaceId),
+      inArray(a.id, attemptIds),
+      eq(a.outcome, 'succeeded'),
+      requestVisibleSql(viewer, ref(a.requestId)),
+    ))
+    .groupBy(a.id);
+  return new Map(rows.map(row => [row.attemptId, row.count]));
+}
+
 export async function getRequestDetail(tx: Tx, workspaceId: string, requestId: string, viewer: Viewer): Promise<RequestDetail | null> {
   const list = await listRequestsById(tx, workspaceId, requestId, viewer);
   if (!list) return null;
@@ -223,7 +242,7 @@ export async function getRequestDetail(tx: Tx, workspaceId: string, requestId: s
     .where(and(eq(a.workspaceId, workspaceId), eq(a.requestId, requestId)))
     .orderBy(a.attemptNo);
   const tallies = await tx
-    .select({ attemptId: rr.attemptId, result: rr.result, n: count(), unchecked: sql<number>`count(*) filter (where ${rr.required} and ${rr.result} in ('ERROR', 'NOT_CHECKED', 'SKIPPED'))::int` })
+    .select({ attemptId: rr.attemptId, result: rr.result, n: count(), unchecked: requiredUnchecked })
     .from(rr)
     .innerJoin(a, and(eq(a.workspaceId, rr.workspaceId), eq(a.id, rr.attemptId)))
     .where(and(eq(rr.workspaceId, workspaceId), eq(a.requestId, requestId)))

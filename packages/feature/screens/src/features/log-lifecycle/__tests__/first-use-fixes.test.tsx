@@ -100,7 +100,7 @@ describe('W-4030 first-use fixes in log-lifecycle', () => {
     const requestId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const attemptId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     const attempt = { id: attemptId, attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-    const request = { id: requestId, roundId: id, state: 'succeeded', attempts: [attempt] };
+    const request = { id: requestId, roundId: id, projectId: id, state: 'succeeded', attempts: [attempt] };
     const ruleRow = {
       id: ruleId, ruleId: 'SYN-01', expected: 'SYN-01', observed: null, result: 'FAIL', required: true,
       hasExcerpt: false, evidence: [],

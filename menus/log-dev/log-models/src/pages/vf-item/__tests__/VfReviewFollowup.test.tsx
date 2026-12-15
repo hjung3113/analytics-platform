@@ -19,7 +19,7 @@ const openRound = (status: 'open' | 'closed' = 'open') => ({
   },
 }) as unknown as RoundDetail;
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-const request = { id: 'request', roundId: 'round', attempts: [attempt] };
+const request = { id: 'request', roundId: 'round', projectId: project.id, attempts: [attempt] };
 const bindingV1: VfBinding = {
   verdictRevision: 'revision-1', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
   membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),

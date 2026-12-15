@@ -6,7 +6,7 @@ import type { Attempt, DiagnosticItem, DiagnosticList, Project, RequestDetail, R
 import { fakeUi, RoundScreen } from './presentation';
 const project = { id: 'project', model: { code: 'ETCH-300' }, softwareLabel: '3.2.1' } as Project;
 const attempt: Attempt = { id: 'attempt-1', attemptNo: 1, outcome: 'succeeded', verdict: 'incomplete', workerActorId: 'worker-1', manifestMatches: true, counts: { ERROR: 1, NOT_CHECKED: 1, PASS: 1 }, requiredUnchecked: 2, ruleCount: 3, startedAt: '', endedAt: '', ruleSetRevision: null, inputManifestDigest: '' };
-const request = { id: 'request-1', roundId: 'round-1', state: 'succeeded', attempts: [attempt] } as RequestDetail;
+const request = { id: 'request-1', roundId: 'round-1', projectId: project.id, state: 'succeeded', attempts: [attempt] } as RequestDetail;
 const rule: RuleResult = { id: 'rule-1', ruleId: 'TIME-001', result: 'ERROR', required: true, expected: '기대', observed: '관측', evidence: [], hasExcerpt: false };
 const round: RoundDetail = { id: 'round-1', projectId: 'project', seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: '', specPin: null, sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'synthetic-team', files: [{ fileRef: 'synthetic.log', order: 1, sha256: 'a'.repeat(64) }] }, gateDecisions: [], gateAvailability: { targetStage: 'beta', projectVersion: '1', reasons: [], decisions: { approved: { allowed: false, reasons: ['verdict_not_pass'] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: { decisiveAttemptId: 'attempt-1', decisiveVerdict: 'incomplete', attempts: [{ attemptId: 'attempt-1', requestId: 'request-1', attemptNo: 1, verdict: 'incomplete' }] } } };
 

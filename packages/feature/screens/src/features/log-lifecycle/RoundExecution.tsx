@@ -9,6 +9,10 @@ export function decisiveReference(round: RoundDetail): { requestId: string; atte
 }
 export type OwnedRequestRead = { requestId: string; read: ReadState<RequestDetail> };
 
+export function matchesRoundRequest(detail: RequestDetail | null, round: RoundDetail, requestId: string): detail is RequestDetail {
+  return detail?.id === requestId && detail.roundId === round.id && detail.projectId === round.projectId;
+}
+
 export function useRoundExecution(api: LifecycleApi, round: RoundDetail, selectedRequest = '', selectedAttempt = '', { showLatest = true } = {}) {
   const reference = decisiveReference(round);
   const knownRequest = selectedRequest || reference?.requestId;
@@ -22,8 +26,8 @@ export function useRoundExecution(api: LifecycleApi, round: RoundDetail, selecte
   const sharedBasis: OwnedRequestRead | undefined = reference?.requestId === requestId
     ? { requestId, read: request }
     : separateLatest && reference?.requestId === latestId ? { requestId: latestId, read: latestFallback } : undefined;
-  const attempts = request.data?.id === requestId && request.data.roundId === round.id ? request.data.attempts : [];
+  const attempts = matchesRoundRequest(request.data, round, requestId) ? request.data.attempts : [];
   const attempt = selectedAttempt ? attempts.find(a => a.id === selectedAttempt) : attempts.find(a => a.id === reference?.attemptId) ?? [...attempts].reverse().find(a => a.outcome === 'succeeded');
-  const latestAttempt = latestDetail.data?.id === latestId && latestDetail.data.roundId === round.id ? latestDetail.data.attempts.at(-1) : undefined;
+  const latestAttempt = matchesRoundRequest(latestDetail.data, round, latestId) ? latestDetail.data.attempts.at(-1) : undefined;
   return { latest, latestDetail, latestAttempt, request, requestId, attempt, sharedBasis };
 }
