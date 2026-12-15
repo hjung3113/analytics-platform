@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { ChevronDown } from 'lucide-react';
-import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@ap/ui';
+import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@ap/ui';
 import { guidedPage } from '../guidance';
 
 /** 메뉴 버튼이 여는 동작 목록. 항목을 실행하거나 켜고 끈다. */
@@ -43,6 +43,20 @@ export const Checkbox: Story = {
     <DropdownMenuContent align="start">
       {([['가동률(%)', true], ['사이클타임(초)', true], ['알람(건)', false]] as const).map(([label, on]) =>
         <DropdownMenuCheckboxItem key={label} checked={on}>{label}</DropdownMenuCheckboxItem>)}
+    </DropdownMenuContent>
+  </DropdownMenu></div>,
+};
+
+/** 비활성 선택 항목의 사유 표시. */
+export const DisabledChoices: Story = {
+  render: args => <div className="p-6"><DropdownMenu {...args}>
+    <DropdownMenuTrigger asChild><Button size="toolbar" variant="secondary">보기 설정 <ChevronDown className="size-4" aria-hidden /></Button></DropdownMenuTrigger>
+    <DropdownMenuContent align="start">
+      <DropdownMenuCheckboxItem disabled checked>알람(권한 없음)</DropdownMenuCheckboxItem>
+      <DropdownMenuRadioGroup value="daily">
+        <DropdownMenuRadioItem value="daily">일별</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="weekly" disabled>주별(데이터 없음)</DropdownMenuRadioItem>
+      </DropdownMenuRadioGroup>
     </DropdownMenuContent>
   </DropdownMenu></div>,
 };
