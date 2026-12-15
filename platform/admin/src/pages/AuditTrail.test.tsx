@@ -822,7 +822,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
       await within(table).findByText('ETCH0101');
       expect(within(table).getByText('ETCH0101')).toBeTruthy();
-      // Source badge and target-type cell render the label, not the wire value.
+      // Source and target-type cells render the labels, not the wire values.
       expect(within(table).getByText('사용자')).toBeTruthy();
       expect(within(table).getByText('설비')).toBeTruthy();
       // The column header joins the page language.
