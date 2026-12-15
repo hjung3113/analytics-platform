@@ -98,7 +98,17 @@ test('only a PR with code=false or server=false may skip integration; server PRs
   }
 });
 
-// #2643: the PR guard (size, round and scope caps) is required through the workspace verdict, on every event; a skipped or failed guard fails it.
+test('pull requests run CI on open, synchronize and reopen', () => {
+  assert.deepEqual(parse(workflow).on.pull_request.types, ['opened', 'synchronize', 'reopened']);
+});
+
+test('required checks publish fixed job names', () => {
+  const { jobs } = parse(workflow);
+  assert.equal(jobs['platform-workspace'].name, 'Platform workspace (pnpm monorepo)');
+  assert.equal(jobs['platform-contracts-e2e'].name, 'Platform contracts (E2E)');
+});
+
+// #2643: the PR guard (size, scope and PR intent) is required through the workspace verdict, on every event; a skipped or failed guard fails it.
 test('required workspace verdict fails unless the PR guard succeeded', () => {
   const guardJob = workflow.split('  pr-guard:\n')[1].split('\n  # The required check')[0];
   assert.match(guardJob, /if: \$\{\{ github\.event_name == 'pull_request' \}\}/);

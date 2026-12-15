@@ -5,7 +5,7 @@
 # only rows with no such escape (menu changelog, release notes, a deleted or invalid CI budget) fail. The PR body rows are CI's: the
 # open PR's body can be older than the one about to be sent (ship-pr.sh pushes, then sets the body) and older than the rule itself.
 # PR_BODY_FILE=<path> also checks the body you are about to send, as `pnpm pr:check --body-file` does (for HEAD).
-# Escape: `git push --no-verify`. CI's `PR guard` job decides; this hook only saves a red run. Rules: PROFILE.md §Verify 8.
+# Escape: `git push --no-verify`. CI's `PR guard` job decides; this hook only saves a red run. Rules: PROFILE.md §Verify.
 set -u
 [ -n "${CI:-}" ] && exit 0
 cd "$(git rev-parse --show-toplevel)" || exit 1
