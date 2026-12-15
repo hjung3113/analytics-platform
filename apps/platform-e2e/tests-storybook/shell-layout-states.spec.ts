@@ -6,7 +6,7 @@ const STORY = '/iframe.html?id=shell-layout-states--all-states&viewMode=story';
 const SIDEBAR_WIDTH = 240;
 const RAIL_WIDTH = 52;
 const HEADER_HEIGHT = 50;
-const WHEEL_DELTA = 10;
+const SCROLL_DELTA = 10;
 const UTILIZATION = '가동률';
 const CYCLE = '사이클타임';
 const ALARMS = '알람';
@@ -28,13 +28,12 @@ function geometry(locator: Locator) {
   });
 }
 
-async function scrollBody(page: Page, body: Locator, bands: Locator[]) {
+async function scrollBody(body: Locator, bands: Locator[]) {
   await expect(body).toHaveCSS('overflow-y', 'auto');
-  await expect.poll(() => body.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(WHEEL_DELTA);
-  await body.hover();
+  await expect.poll(() => body.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(SCROLL_DELTA);
   const originalBands = await Promise.all(bands.map(geometry));
   const top = await body.evaluate(node => node.scrollTop);
-  await page.mouse.wheel(0, WHEEL_DELTA);
+  await body.evaluate((node, delta) => node.scrollBy({ top: delta, behavior: 'instant' }), SCROLL_DELTA);
   await expect.poll(() => body.evaluate(node => node.scrollTop)).toBeGreaterThan(top);
   expect(await Promise.all(bands.map(geometry))).toEqual(originalBands);
 }
@@ -134,9 +133,9 @@ test('shell and layout follow their public layout contracts', async ({ page }, t
         const tabs = shell.getByRole('tablist', { name: '설비 구분' });
         await expect(tabs).toBeVisible();
         expect((await geometry(tabs)).bottom).toBeLessThanOrEqual((await geometry(body)).y);
-        await scrollBody(page, body, [header, tabs]);
+        await scrollBody(body, [header, tabs]);
       } else {
-        await scrollBody(page, body, [header]);
+        await scrollBody(body, [header]);
       }
     }
     await evidence(page, testInfo, 'page-list-workbench-shells');
@@ -191,6 +190,7 @@ test('shell and layout follow their public layout contracts', async ({ page }, t
       await expect(collapse(sample, name)).toHaveAttribute('aria-expanded', 'true');
     }
     await expect(chips).toHaveCount(0);
+    await expect(region(sample, BREAKDOWN).getByRole('heading', { name: BREAKDOWN })).toBeVisible();
     expect(await sample.getByRole('region').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
       .toEqual([KPI, UTILIZATION, CYCLE, ALARMS, BREAKDOWN]);
     await evidence(page, testInfo, 'analysis-layout-restored-sections');

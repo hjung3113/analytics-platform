@@ -37,6 +37,7 @@ const charts = [
   chart('shell-layout-cycle', '사이클타임', `${equipment.cycle}초`),
   chart('shell-layout-alarms', '알람', `${equipment.alarms}건`),
 ];
+const breakdownTitle = '설비별 분해';
 const comparison = { ...chart('shell-layout-comparison', '공정 비교', PROCESSES.join(' · ')), span: 'full' } as const;
 
 export function AnalysisLayoutSample({ label, density, widths, close }: AnalysisSample & { close: () => void }) {
@@ -52,7 +53,12 @@ export function AnalysisLayoutSample({ label, density, widths, close }: Analysis
       <div className="w-(--sample-width)" style={{ '--sample-width': `${width}px` } as CSSProperties}>
         <AnalysisLayout density={density} charts={density === 'compact' ? [...charts, comparison] : charts}
           kpi={{ id: 'shell-layout-kpi', title: '가동 요약', node: <section aria-label="가동 요약" className="rounded-md bg-surface-card p-3">공정 {PROCESSES.length}개 · 설비 {EQUIPMENT.length}대</section> }}
-          breakdown={{ id: 'shell-layout-breakdown', title: '설비별 분해', node: <section aria-label="설비별 분해" className="rounded-md bg-surface-card p-3 pr-12">{EQUIPMENT.map(row => row.id).join(' · ')}</section> }} />
+          breakdown={{ id: 'shell-layout-breakdown', title: breakdownTitle, node: (
+            <section aria-label={breakdownTitle} className="rounded-md bg-surface-card p-3 pr-12">
+              <h3 className="t-card-title">{breakdownTitle}</h3>
+              <p className="mt-2 text-sm text-text-secondary">{EQUIPMENT.map(row => row.id).join(' · ')}</p>
+            </section>
+          ) }} />
       </div>
     </DialogContent>
   </Dialog>;
