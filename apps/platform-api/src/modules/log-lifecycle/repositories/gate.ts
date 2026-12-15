@@ -188,7 +188,7 @@ function summaryOf(basis: unknown): GateDecisionOut['basisSummary'] {
   };
 }
 
-async function readDecisions(tx: Tx, workspaceId: string, roundIds: readonly string[], viewer: Viewer): Promise<GateDecisionOut[]> {
+async function readDecisions(tx: Tx, workspaceId: string, roundIds: readonly string[], viewer: Viewer) {
   if (roundIds.length === 0) return [];
   const decider = alias(actors, 'gate_decider');
   const rows = await tx
@@ -210,7 +210,7 @@ async function readDecisions(tx: Tx, workspaceId: string, roundIds: readonly str
     at: iso(row.at),
     basis: row.basis,
     basisSummary: summaryOf(row.basis),
-  }));
+  } satisfies GateDecisionOut));
 }
 
 /** The Gate decision history of one Round, oldest first. */
@@ -225,20 +225,20 @@ export interface ProjectGateState {
 }
 
 /** The current Gate state of a project: the newest decision (with its basis summary, not the basis) and the count. */
-export async function projectGateState(tx: Tx, workspaceId: string, projectId: string, viewer: Viewer): Promise<ProjectGateState> {
+export async function projectGateState(tx: Tx, workspaceId: string, projectId: string, viewer: Viewer) {
   const rounds = await tx
     .select({ id: validationRounds.id })
     .from(validationRounds)
     .where(and(eq(validationRounds.workspaceId, workspaceId), eq(validationRounds.projectId, projectId), roundVisibleSql(viewer, ref(validationRounds.id))))
     .orderBy(desc(validationRounds.seq));
   const all = await readDecisions(tx, workspaceId, rounds.map((r) => r.id), viewer);
-  const last = all.length === 0 ? null : (all[all.length - 1] as GateDecisionOut);
+  const last = all.length === 0 ? null : (all[all.length - 1] as (typeof all)[number]);
   const newest = rounds[0]?.id ?? null;
   const latest = last === null ? null : brief(last);
-  return { latest, decidedOnLatestRound: newest !== null && all.some((d) => d.roundId === newest), decisionCount: all.length };
+  return { latest, decidedOnLatestRound: newest !== null && all.some((d) => d.roundId === newest), decisionCount: all.length } satisfies ProjectGateState;
 }
 
-function brief(d: GateDecisionOut): Omit<GateDecisionOut, 'basis'> {
+function brief(d: Awaited<ReturnType<typeof readDecisions>>[number]) {
   return {
     id: d.id,
     roundId: d.roundId,
