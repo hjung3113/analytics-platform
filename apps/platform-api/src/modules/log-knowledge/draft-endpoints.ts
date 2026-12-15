@@ -4,9 +4,10 @@
 // nobody else sees any). The dispatch outcome set has no `not_found`, so an unknown, other-workspace or hidden draft
 // answers `ok` with `data: null` for the detail and simply is not in the list. The reads write nothing.
 
+import { transactionOnPool } from '../../db/client.js';
 import { parseListParams } from '../../lib/list-params/list-params.js';
 import type { MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
-import { holdsMenuPermission, holdsPlatformPermission } from '../platform-port/permissions.js';
+import { currentPlatformActor, holdsMenuPermission, holdsPlatformPermission } from '../platform-port/permissions.js';
 import { ITEM_PERMISSION } from './item-actions.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
@@ -69,12 +70,17 @@ export function draftEndpoints(deps: LogKnowledgeDeps) {
       async handle(args) {
         const draftId = draftIdOf(args.params);
         if (draftId === null) return { outcome: 'error', data: null, message: 'draftId must be a uuid string' };
-        const holdsPublish = await holdsMenuPermission(deps.checkService, args.actor, ITEM_PERMISSION);
-        const detail = await getDraftDetail(deps.db, args.actor.workspace_id, draftId, {
-          workspaceId: args.actor.workspace_id,
-          actorId: args.actor.actor_id,
-          holdsPublish,
-        });
+        const { actor } = args;
+        const detail = await transactionOnPool(deps.db, async tx => {
+          const currentActor = await currentPlatformActor(tx, actor);
+          if (!currentActor) return null;
+          const holdsPublish = await holdsMenuPermission(deps.checkService, currentActor, ITEM_PERMISSION, { tx });
+          return getDraftDetail(tx, actor.workspace_id, draftId, {
+            workspaceId: actor.workspace_id,
+            actorId: actor.actor_id,
+            holdsPublish,
+          });
+        }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
         return { outcome: 'ok', data: detail };
       },
     } satisfies MenuEndpointDeclaration<DraftDetail | null>,

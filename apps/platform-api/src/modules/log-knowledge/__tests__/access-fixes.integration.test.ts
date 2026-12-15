@@ -1,16 +1,21 @@
 // Review regressions for #1504. Real Fastify + platform_app/Postgres; lane-only execution after migrations.
 import { randomUUID } from 'node:crypto';
+import { getTableColumns } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
+import { knowledgeDrafts } from '../../../db/schema/knowledge.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { defined } from '../../../test-support/defined.js';
 import { createRuleCoveragePort } from '../../log-rules/index.js';
+import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
 import { draftEvidenceIntake } from '../draft-evidence-intake.js';
 import { createCheckService } from '../../permissions/check-service.js';
+import { logKnowledgeContribution } from '../index.js';
 import { knowledgeLookup } from '../knowledge-lookup.js';
 import { hashToken } from '../../api-tokens/token-format.js';
 import { insertJob, insertRows } from '../repositories/import-repo.js';
@@ -29,6 +34,163 @@ interface Answer {
   replayed: boolean;
 }
 const clean = (a: Answer) => ({ ...a, correlationId: undefined });
+
+it.each(['ready', 'empty', 'failed'] as const)('uses and releases one read transaction for a %s detail query', async scenario => {
+  const actor = { workspace_id: randomUUID(), actor_id: randomUUID(), role_level: 'admin' } as const;
+  const draftId = randomUUID();
+  const at = '2030-01-01T00:00:00.000Z';
+  const fixture: Partial<typeof knowledgeDrafts.$inferSelect> = {
+    id: draftId,
+    workspaceId: actor.workspace_id,
+    submitterActorId: randomUUID(),
+    proposalType: 'revise',
+    status: 'submitted',
+    targetItemId: randomUUID(),
+    rowVersion: 3,
+  };
+  const draftRow = Object.keys(getTableColumns(knowledgeDrafts)).map(key => {
+    if (key === 'createdAt' || key === 'updatedAt') return at;
+    return fixture[key as keyof typeof fixture] ?? null;
+  });
+  const failure = new Error('fixture read failed');
+  const read = ({ text }: { text: string }) => {
+    if (text.includes('from "core"."actors"')) return { rows: [[actor.role_level]] };
+    if (text.includes('from "knowledge"."draft" ')) {
+      return { rows: scenario === 'empty' ? [] : [[...draftRow, {}, 'Example', null]] };
+    }
+    if (text.includes('from "knowledge"."draft_revision"')) {
+      if (scenario === 'failed') throw failure;
+      return { rows: [[1, 'a'.repeat(64), actor.actor_id, at]] };
+    }
+    if (text.includes('from "knowledge"."knowledge_item"')) return { rows: [[5, 2]] };
+    return { rows: [] };
+  };
+  const trace: string[] = [];
+  const release = vi.fn(() => trace.push('release'));
+  const query = vi.fn(async (statement: { text: string }) => {
+    trace.push(statement.text);
+    return read(statement);
+  });
+  const { db, pool, close } = createDb('postgres://fixture@localhost/fixture');
+  const poolQuery = vi.fn(async (statement: { text: string }) => read(statement));
+  const connect = vi.fn(async () => ({ query, release }));
+  Object.assign(pool, { connect, query: poolQuery });
+  try {
+    const registry = createMenuDispatchRegistry([logKnowledgeContribution({ db, checkService: createCheckService({ db }) })]);
+    const endpoint = defined(registry.endpoint('logKnowledge.draftDetail'));
+    const result = endpoint.handle({
+      actor, params: { draftId }, context: {}, scopes: [], sessionVersion: async () => '', correlationId: 'detail-query',
+    });
+    if (scenario === 'failed') {
+      await expect(result).rejects.toBe(failure);
+    } else {
+      expect(await result).toMatchObject({ outcome: 'ok', data: scenario === 'empty' ? null : {
+        draft: { id: draftId, version: '3', createdAt: at },
+        revisions: [{ revNo: 1, createdAt: at }],
+        targetItemVersion: 5,
+        targetLatestRevisionNo: 2,
+      } });
+    }
+    expect(poolQuery.mock.calls.length, 'detail statements must use the checked-out connection').toBe(0);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(trace[0]).toBe('begin isolation level repeatable read read only');
+    expect(trace).toEqual(expect.arrayContaining([
+      expect.stringContaining('from "permission"."permission_denies"'),
+      expect.stringContaining('from "permission"."permission_grants"'),
+      expect.stringContaining('from "knowledge"."draft" '),
+    ]));
+    const projections = trace.filter(statement => /from "knowledge"\."(draft_revision|draft_review|knowledge_item)"/.test(statement)
+      && !statement.includes('from "knowledge"."draft" '));
+    expect(projections).toEqual(scenario === 'ready' ? [
+      expect.stringContaining('from "knowledge"."draft_revision"'),
+      expect.stringContaining('from "knowledge"."draft_review"'),
+      expect.stringContaining('from "knowledge"."knowledge_item"'),
+    ] : scenario === 'failed' ? [expect.stringContaining('from "knowledge"."draft_revision"')] : []);
+    expect(trace.slice(-2)).toEqual([scenario === 'failed' ? 'rollback' : 'commit', 'release']);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith();
+  } finally {
+    await close();
+  }
+});
+
+it.each(['user', 'missing'] as const)('uses the current actor record for draft detail (%s)', async roleLevel => {
+  const actor = { workspace_id: randomUUID(), actor_id: randomUUID(), role_level: 'admin' } as const;
+  const draftId = randomUUID();
+  const at = '2030-01-01T00:00:00.000Z';
+  const fixture: Partial<typeof knowledgeDrafts.$inferSelect> = {
+    id: draftId, workspaceId: actor.workspace_id, submitterActorId: actor.actor_id,
+    status: 'submitted', proposalType: 'revise', targetItemId: randomUUID(), createdAt: new Date(at), updatedAt: new Date(at),
+  };
+  const draftRow = Object.keys(getTableColumns(knowledgeDrafts)).map(key => fixture[key as keyof typeof fixture] ?? null);
+  const query = vi.fn(async ({ text }: { text: string }, _params: unknown[]) => {
+    if (text.includes('from "core"."actors"')) return { rows: roleLevel === 'missing' ? [] : [[roleLevel]] };
+    if (text.includes('from "knowledge"."draft" ')) return { rows: [[...draftRow, {}, 'Example', null]] };
+    if (text.includes('from "knowledge"."knowledge_item"')) return { rows: [[5, 2]] };
+    return { rows: [] };
+  });
+  const { db, pool, close } = createDb('postgres://fixture@localhost/fixture');
+  const poolQuery = vi.fn(() => { throw new Error('fixture requires a checked-out connection'); });
+  Object.assign(pool, { connect: async () => ({ query, release: vi.fn() }), query: poolQuery });
+  try {
+    const registry = createMenuDispatchRegistry([logKnowledgeContribution({ db, checkService: createCheckService({ db }) })]);
+    const endpoint = defined(registry.endpoint('logKnowledge.draftDetail'));
+    const result = await endpoint.handle({
+      actor, params: { draftId }, context: {}, scopes: [], sessionVersion: async () => '', correlationId: 'detail-query',
+    });
+    expect(result).toMatchObject({ outcome: 'ok', data: roleLevel === 'missing' ? null : {
+      draft: { id: draftId, submitterActorId: actor.actor_id }, targetItemVersion: null, targetLatestRevisionNo: null,
+    } });
+    expect(query.mock.calls).toContainEqual([
+      expect.objectContaining({ text: expect.stringContaining('from "core"."actors"') }), [actor.actor_id, actor.workspace_id],
+    ]);
+    if (roleLevel === 'missing') {
+      expect(query.mock.calls.map(([statement]) => statement.text)).toEqual([
+        'begin isolation level repeatable read read only', expect.stringContaining('from "core"."actors"'), 'commit',
+      ]);
+    }
+    expect(poolQuery).not.toHaveBeenCalled();
+  } finally {
+    await close();
+  }
+});
+
+it.each(['begin', 'commit', 'rollback'] as const)('releases the detail connection when %s fails', async phase => {
+  const failure = new Error('fixture transaction statement failed');
+  const trace: string[] = [];
+  const query = vi.fn(async ({ text }: { text: string }) => {
+    trace.push(text);
+    if (text.split(' ')[0] === phase) throw failure;
+    if (phase === 'rollback' && text.includes('from "knowledge"."draft" ')) throw new Error('fixture read failed');
+    if (text.includes('from "core"."actors"')) return { rows: [['admin']] };
+    return { rows: [] };
+  });
+  const release = vi.fn(() => trace.push('release'));
+  const connect = vi.fn(async () => ({ query, release }));
+  const { db, pool, close } = createDb('postgres://fixture@localhost/fixture');
+  Object.assign(pool, { connect });
+  try {
+    const checkService = createCheckService({ db });
+    const checkCapability = vi.spyOn(checkService, 'checkCapability');
+    const registry = createMenuDispatchRegistry([logKnowledgeContribution({ db, checkService })]);
+    const endpoint = defined(registry.endpoint('logKnowledge.draftDetail'));
+    await expect(endpoint.handle({
+      actor: { workspace_id: randomUUID(), actor_id: randomUUID(), role_level: 'admin' },
+      params: { draftId: randomUUID() }, context: {}, scopes: [], sessionVersion: async () => '', correlationId: 'detail-query',
+    })).rejects.toBe(failure);
+    expect(connect).toHaveBeenCalledTimes(1);
+    if (phase === 'begin') {
+      expect(trace.slice(0, -1)).toEqual(['begin isolation level repeatable read read only']);
+      expect(checkCapability).not.toHaveBeenCalled();
+    }
+    expect(release.mock.calls).toEqual([[true]]);
+    expect(trace.slice(-2)).toEqual([
+      phase === 'begin' ? 'begin isolation level repeatable read read only' : 'rollback', 'release',
+    ]);
+  } finally {
+    await close();
+  }
+});
 
 describe.skipIf(!(APP_URL && MIGRATE_URL && WS))('access review regressions (#1504)', () => {
   let app: FastifyInstance;
@@ -191,6 +353,27 @@ describe.skipIf(!(APP_URL && MIGRATE_URL && WS))('access review regressions (#15
     expect((await read('logExplorer.handoffDrafts', {})).data.rows.map((r: { draftId: string }) => r.draftId)).not.toContain(d.data.id);
     expect((await draftEvidenceIntake({ checkService: createCheckService({ db: db.db }) }).listOwnOpen(db.db, { workspace_id: WS, actor_id: viewer.id, role_level: 'admin' }, { limit: 50 })).map(r => r.draftId)).not.toContain(d.data.id);
     expect((await read('logKnowledge.draftDetail', { draftId: d.data.id })).data).toBeNull();
+  });
+
+  it('keeps detail and handoff eligibility on their declared access rules', async () => {
+    const detail = 'logKnowledge.draftDetail';
+    const { id: draftId } = ok(await act('draftCreate', { proposalType: 'create', proposal: proposal() })).data as { id: string };
+    const current = ok(await read(detail, { draftId }));
+    expect(await read(detail, { draftId }, manager)).toMatchObject({ outcome: 'ok', data: null });
+    ok(await act('draftSubmit', { id: draftId }, { version: current.data.draft.version as string }));
+    expect(await read(detail, { draftId }, manager)).toMatchObject({
+      outcome: 'ok', data: { draft: { id: draftId, status: 'submitted' } },
+    });
+    const missing = randomUUID();
+    expect(await read(detail, { draftId: missing }, manager)).toMatchObject({ outcome: 'ok', data: null });
+
+    const intake = draftEvidenceIntake({ checkService: createCheckService({ db: db.db }) });
+    const actorOf = ({ id }: Person) => ({ workspace_id: WS, actor_id: id, role_level: 'admin' as const });
+    await db.db.transaction(async tx => {
+      expect(await intake.canRead(tx, actorOf(viewer), draftId)).toBe(true);
+      expect(await intake.canRead(tx, actorOf(manager), draftId)).toBe(false);
+      expect(await intake.canRead(tx, actorOf(viewer), missing)).toBe(false);
+    });
   });
 
   it.each(['model', 'software'])('C14: persisted baseline and suite pins mask hidden %s without modifying storage', async kind => {
