@@ -96,6 +96,7 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId, { canOp
         roundLogFiles: { roundId: round.id, seq: round.seq, rows },
         resultSent: latestMockRoundSend(projectId, round.id),
         latestCompletedVerdict: success?.verdict ?? null,
+        latestCompletedRequiredUnchecked: success?.requiredUnchecked ?? null,
         latestRequestCreatedAt: latestRequest?.createdAt ?? null,
         latestAttempt: latest ? {
           id: latest.id, outcome: latest.outcome, verdict: latest.verdict,

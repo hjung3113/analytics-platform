@@ -13,6 +13,7 @@ import { getProjectDetail, listRounds } from './repositories/lifecycle-read.js';
 import { nextRoundSeq as readNextRoundSeq } from './repositories/lifecycle-write.js';
 import { LIFECYCLE_ROUND_PERMISSION } from './round-actions.js';
 import { listLatestOpinionSummaries } from './repositories/opinion-read.js';
+import { readRequiredUncheckedCounts } from './repositories/queue-read.js';
 import { latestAttemptOrder, readLatestRoundSends } from './repositories/round-results.js';
 import { getQueueSettings } from './repositories/queue-write.js';
 import { readVfPendingCounts, readWorkspaceVfTips, workspaceVfTipOrder } from './repositories/vf-review-read.js';
@@ -69,6 +70,7 @@ export async function readRoundWorkspace(deps: LogLifecycleDeps, tx: DrizzleTx, 
   const pinned = await tx.select().from(files)
     .where(and(eq(files.workspaceId, workspaceId), inArray(files.roundId, ids))).orderBy(asc(files.order));
   const evidenceAttemptIds = [...succeeded.values()].map(attempt => attempt.id);
+  const requiredUncheckedCounts = await readRequiredUncheckedCounts(tx, viewer, evidenceAttemptIds);
   const failures = evidenceAttemptIds.length ? await tx.select({
     attemptId: rules.attemptId, ruleId: rules.ruleId, fileRef: evidence.fileRef, fileSha256: evidence.fileSha256,
     count: sql<number>`count(*)::int`, line: sql`min(${evidence.line})`.mapWith(evidence.line),
@@ -143,6 +145,7 @@ export async function readRoundWorkspace(deps: LogLifecycleDeps, tx: DrizzleTx, 
       roundLogFiles: { roundId: round.id, seq: round.seq, rows }, latestAttempt,
       resultSent: sends.get(round.id) ?? null,
       latestCompletedVerdict: success?.verdict ?? null,
+      latestCompletedRequiredUnchecked: success ? requiredUncheckedCounts.get(success.id) ?? null : null,
       latestRequestCreatedAt: requestedAt.get(round.id) ?? null,
       latestOpinions: latestOpinions.get(latestAttempt?.id ?? '') ?? [],
       vfSnapshot: tip ? {

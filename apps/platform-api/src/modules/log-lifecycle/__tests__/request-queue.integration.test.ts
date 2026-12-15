@@ -436,6 +436,102 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
   });
 
   it.each([
+    { name: 'mixed rule buckets', results: [
+      rule('required-error', 'ERROR'), rule('required-not-checked', 'NOT_CHECKED'), rule('required-skipped', 'SKIPPED'),
+      rule('optional-error', 'ERROR', false), rule('optional-not-checked', 'NOT_CHECKED', false),
+      rule('optional-skipped', 'SKIPPED', false), rule('required-fail', 'FAIL'), rule('required-pass', 'PASS'),
+    ], count: 3 },
+    { name: 'no outstanding rules', results: [rule('required-pass', 'PASS')], count: 0 },
+    { name: 'an empty accepted submission', results: [], count: 0 },
+  ])('matches request detail required unchecked counts for $name', async ({ results, count }) => {
+    const { projectId, roundId } = await makeRound();
+    const { id: requestId } = await makeRequest(roundId);
+    const claimed = (await claim()).json();
+    const saved = await post(workerA, `/requests/${requestId}/result`, resultBody(claimed, results));
+    expect(saved.statusCode, saved.body).toBe(200);
+
+    const detail = await read('requestDetail', { requestId }, user);
+    expect(detail).toMatchObject({ outcome: 'ok', data: { attempts: [{
+      id: claimed.attempt.id, outcome: 'succeeded', requiredUnchecked: count,
+    }] } });
+    expect(await read('roundWorkspace', { projectId }, user)).toMatchObject({ outcome: 'ok', data: { rounds: [{
+      id: roundId, latestCompletedVerdict: detail.data.attempts[0].verdict,
+      latestCompletedRequiredUnchecked: detail.data.attempts[0].requiredUnchecked,
+    }] } });
+  });
+
+  it('keeps the count and verdict on the same successful attempt through a newer queued, running and failed request', async () => {
+    const { projectId, roundId } = await makeRound();
+    const first = await makeRequest(roundId);
+    const completed = (await claim()).json();
+    const saved = await post(workerA, `/requests/${first.id}/result`, resultBody(completed, [rule('R1', 'SKIPPED')]));
+    expect(saved.statusCode, saved.body).toBe(200);
+    const newer = await makeRequest(roundId);
+    const queued = await read('roundWorkspace', { projectId });
+    const running = await claim();
+    expect(running.statusCode, running.body).toBe(200);
+    const { request, attempt } = running.json();
+    expect(request.id).toBe(newer.id);
+    const claimed = await read('roundWorkspace', { projectId });
+    const failed = await post(workerA, `/requests/${newer.id}/fail`, { attemptNo: attempt.attemptNo });
+    expect(failed.statusCode, failed.body).toBe(200);
+    const ended = await read('roundWorkspace', { projectId });
+
+    expect(queued.data.rounds[0].latestAttempt).toMatchObject({ id: completed.attempt.id, outcome: 'succeeded' });
+    expect(claimed.data.rounds[0].latestAttempt).toMatchObject({ id: attempt.id, outcome: 'running' });
+    expect(ended.data.rounds[0].latestAttempt).toMatchObject({ id: attempt.id, outcome: 'failed' });
+    for (const [state, response] of Object.entries({ queued, running: claimed, failed: ended })) {
+      expect(response, state).toMatchObject({ outcome: 'ok', data: { rounds: [{
+        id: roundId, latestCompletedVerdict: 'incomplete', latestCompletedRequiredUnchecked: 1,
+      }] } });
+    }
+  });
+
+  it('returns a null required unchecked count without a successful attempt', async () => {
+    const { projectId, roundId } = await makeRound();
+    await makeRequest(roundId);
+    const running = await claim();
+    expect(running.statusCode, running.body).toBe(200);
+    expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: { rounds: [{
+      id: roundId, latestAttempt: { id: running.json().attempt.id, outcome: 'running' },
+      latestCompletedVerdict: null, latestCompletedRequiredUnchecked: null,
+    }] } });
+  });
+
+  it('conceals a completed count when the Round pinned software is restricted but the project stays visible', async () => {
+    const modelId = await catalog('equipment_model', `${TAG}-m${n++}`, { vendor_id: vendorId });
+    const { rows: [software] } = await sql(
+      `insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by)
+       values ($1, $2, '1.0', '1.0', '1.0', $3, $3) returning id`,
+      [WORKSPACE_ID, modelId, admin.id],
+    );
+    const created = await act('projectCreate', { modelId, softwareId: software.id, kind: 'new', ownerActorId: owner.id });
+    expect(created.outcome, JSON.stringify(created)).toBe('ok');
+    const projectId = created.data.projectId as string;
+    const opened = await act('roundOpen', { projectId, sampleSet: SAMPLE() });
+    expect(opened.outcome, JSON.stringify(opened)).toBe('ok');
+    const roundId = opened.data.roundId as string;
+    const { id: requestId } = await makeRequest(roundId);
+    const claimed = (await claim()).json();
+    const saved = await post(workerA, `/requests/${requestId}/result`, resultBody(claimed, [rule('R1', 'ERROR')]));
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await act('roundClose', { id: roundId }, { expectedVersion: '1' })).outcome).toBe('ok');
+    expect((await act('projectUpdate', { id: projectId, softwareId: null }, { expectedVersion: '1' })).outcome).toBe('ok');
+
+    const visible = await read('roundWorkspace', { projectId }, user);
+    await sql("update knowledge.software_version set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [software.id]);
+    expect(await read('roundWorkspace', { projectId }, user)).toMatchObject({
+      outcome: 'ok', data: { project: { id: projectId }, rounds: [] },
+    });
+    expect(await read('roundDetail', { roundId }, user)).toMatchObject({ outcome: 'ok', data: null });
+    expect(await read('requestDetail', { requestId }, user)).toMatchObject({ outcome: 'ok', data: null });
+    expect(await read('ruleResults', { attemptId: claimed.attempt.id }, user)).toMatchObject({
+      outcome: 'ok', data: { total: 0, rows: [] },
+    });
+    expect(visible).toMatchObject({ outcome: 'ok', data: { rounds: [{ id: roundId, latestCompletedRequiredUnchecked: 1 }] } });
+  });
+
+  it.each([
     { name: 'pass', result: 'PASS', moveStage: false, allowed: true },
     { name: 'fail', result: 'FAIL', moveStage: false, allowed: true },
     { name: 'stage mismatch', result: 'PASS', moveStage: true, allowed: false },
