@@ -1,4 +1,4 @@
-import { OutcomeView, StatusChangeControl, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
+import { DeferredStatusChangeControl, OutcomeView, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
 import { disambiguateLabels, isUuid, personChoice, personFallbackLabel, preferDistinctLabels, type AnyActionSpec, type PeopleSearch } from '@ap/contracts';
 import { useActorLabels, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
@@ -258,7 +258,7 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
   }
 
   return <div ref={root}>
-    <StatusChangeControl allowDeferred key={issue.id} current={{ label: hidden ? '' : tx(ISSUE_STATE_TEXT[issue.state]), tone: STATE_TONE }}
+    <DeferredStatusChangeControl key={issue.id} current={{ label: hidden ? '' : tx(ISSUE_STATE_TEXT[issue.state]), tone: STATE_TONE }}
       // A typed state change is not lost by accident: 취소, Escape or the trigger asks first, as on the knowledge Item (rq11b Q45).
       targets={targets} onSubmit={submit} messages={{ conflict: tx(issueText.stateConflict) }} confirmDiscard />
   </div>;
