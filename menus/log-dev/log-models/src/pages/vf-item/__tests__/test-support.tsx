@@ -161,7 +161,7 @@ export const vfFixture = {
     id: ID, projectId: ID, seq: 3, status: 'open', gateDecisions: [], sampleSet: { files: [] },
     gateAvailability: { projectVersion: '1', targetStage: null, reasons: [], basis: null, decisions: { approved: { allowed: false, reasons: [] }, rejected: { allowed: false, reasons: [] }, exception: { allowed: false, reasons: [] } } },
   } as unknown as RoundDetail,
-  request: { id: ID, roundId: ID, attempts: [{ id: ID, attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true }] },
+  request: { id: ID, roundId: ID, projectId: ID, attempts: [{ id: ID, attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true }] },
 };
 export const ok = (data: Record<string, unknown> | null = {}): WriteResult => ({ outcome: 'ok', data, version: null, fieldErrors: [] });
 

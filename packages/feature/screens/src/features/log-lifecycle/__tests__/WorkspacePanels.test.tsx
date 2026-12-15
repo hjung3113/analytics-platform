@@ -45,12 +45,15 @@ function open(selected: typeof round, files?: NonNullable<Parameters<typeof Proj
     { attemptId: id, rule: { ...rule, id: newerId, ruleId: 'SYN-PASS', result: 'PASS' } },
     { attemptId: olderId, rule: { ...rule, id: olderId, ruleId: 'SYN-STALE' } },
   ];
+  const snapshot = selected.vfSnapshot;
   const values: Record<string, unknown> = {
     roundWorkspace: { project, rounds: [selected], materials: { rows: [material] } },
     roundDetail: { ...detail, gateAvailability: { basis, reasons: [], decisions: {
       approved: { allowed: false, reasons: [] }, rejected: { allowed: false, reasons: [] }, exception: { allowed: false, reasons: [] },
     } }, gateDecisions: selected.gateDecision ? [decision] : [] },
     requests: { rows: [], total: 0 },
+    requestDetail: snapshot && { id: snapshot.requestId, roundId: selected.id, projectId: project.id,
+      attempts: [{ ...latestAttempt, id: snapshot.attemptId, attemptNo: 1 }] },
     vfReviewItems: { verdictRevision: null },
     evidenceStates: { rows: [{ evidenceIndex: 0, evidenceRef: failure.evidence[0], sourceState: 'not_checked', excerptState: 'not_submitted' }] },
   };
@@ -407,11 +410,18 @@ it('drops the draft and receipt when a selected round disappears and does not re
   selectRound('2차 종료');
   fireEvent.change(screen.getByRole('textbox', { name: '받는 사람' }), { target: { value: '합성 초안' } });
   page.rerender(view([current]));
+  expect(screen.getByText('주소의 차수를 찾을 수 없습니다.', { selector: '[role="alert"]' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: '3차 결과 정리' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: '받는 사람' })).toBeNull();
+  expect(screen.queryByText(/합성 기록/)).toBeNull();
+  selectRound('3차 열림');
   expect(screen.getByRole('heading', { name: '3차 결과 정리' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: '받는 사람' })).toHaveValue('');
   expect(screen.queryByText(/합성 기록/)).toBeNull();
   page.rerender(view());
-  expect(stage('로그')).toBeVisible();
+  expect(screen.getByRole('heading', { name: '3차 결과 정리' })).toBeVisible();
+  expect(screen.getByRole('textbox', { name: '받는 사람' })).toHaveValue('');
+  expect(screen.queryByText(/합성 기록/)).toBeNull();
 });
 
 it('clears the send recipient when the unpinned default moves to a new open Round', () => {

@@ -17,7 +17,7 @@ const round = {
   },
 } as unknown as RoundDetail;
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-const request = { id: 'request', roundId: round.id, attempts: [attempt] };
+const request = { id: 'request', roundId: round.id, projectId: project.id, attempts: [attempt] };
 const base = { verdictRevision: 'revision-1', counts: { all: 9, pending: 4, stale: 2, hold: 1, missing: 1 }, rows: [], selected: null, nextCursor: 'page-2', followups: { updateNeeded: true } };
 const owner = { projectId: project.id, roundId: round.id, requestId: request.id, attemptId: attempt.id };
 const held = { ...owner, itemId: 'VF-003', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold', holdReasonCode: 'synthetic_hold', evidenceRefs: [], ruleResultIds: ['rule-result'], decisions: [] };

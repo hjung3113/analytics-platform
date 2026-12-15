@@ -7,7 +7,7 @@ import { fakeUi, RoundScreen } from './presentation';
 
 const project = { id: 'project', model: { code: 'SYN-300' }, softwareLabel: '3.2.1' } as Project;
 const attempt: Attempt = { id: 'attempt', attemptNo: 2, outcome: 'succeeded', verdict: 'fail', workerActorId: 'actor', manifestMatches: true, counts: { FAIL: 4, NOT_CHECKED: 5, PASS: 21 }, requiredUnchecked: 5, ruleCount: 30, startedAt: '', endedAt: '', ruleSetRevision: null, inputManifestDigest: '' };
-const request = { id: 'request', roundId: 'round', state: 'failed', attempts: [attempt, { ...attempt, id: 'latest', attemptNo: 3, outcome: 'failed', verdict: null }] } as RequestDetail;
+const request = { id: 'request', roundId: 'round', projectId: project.id, state: 'failed', attempts: [attempt, { ...attempt, id: 'latest', attemptNo: 3, outcome: 'failed', verdict: null }] } as RequestDetail;
 const rule: RuleResult = { id: 'rule-result', ruleId: 'SYN-R001', result: 'FAIL', required: true, expected: '종료 이벤트', observed: '종료 이벤트 없음', evidence: [], hasExcerpt: false };
 const round: RoundDetail = { id: 'round', projectId: 'project', seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: '', specPin: null, sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'synthetic', files: [] }, gateDecisions: [], gateAvailability: { targetStage: 'beta', projectVersion: '1', reasons: [], decisions: { approved: { allowed: false, reasons: ['verdict_not_pass'] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: { decisiveAttemptId: 'attempt', decisiveVerdict: 'fail', attempts: [{ attemptId: 'attempt', requestId: 'request', attemptNo: 2, verdict: 'fail' }] } } };
 const ui = fakeUi();

@@ -15,7 +15,7 @@ const openRound = (status: 'open' | 'closed' = 'open') => ({
   },
 }) as unknown as RoundDetail;
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-const request = { id: 'request', roundId: 'round', attempts: [attempt] };
+const request = { id: 'request', roundId: 'round', projectId: project.id, attempts: [attempt] };
 const DIGEST_1 = '1'.repeat(64);
 const DIGEST_2 = '2'.repeat(64);
 const AT = '2026-12-01T00:20:00Z';

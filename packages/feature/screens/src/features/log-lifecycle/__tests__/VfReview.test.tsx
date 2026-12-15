@@ -15,7 +15,7 @@ const round = {
     decisions: { approved: { allowed: false, reasons: [] }, rejected: { allowed: false, reasons: [] }, exception: { allowed: false, reasons: [] } },
   },
 } as unknown as RoundDetail;
-const request = { id: requestId, roundId: round.id, attempts: [attempt] };
+const request = { id: requestId, roundId: round.id, projectId: project.id, attempts: [attempt] };
 const base = { verdictRevision: 'revision-1', counts: { all: 9, pending: 4, stale: 2, hold: 1, missing: 1 }, rows: [], selected: null, nextCursor: 'page-2', followups: { updateNeeded: true } };
 const done = (data: unknown) => ({ status: 'done' as const, data });
 const title = /로그 검증 항목/;

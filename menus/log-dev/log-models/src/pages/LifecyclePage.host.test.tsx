@@ -30,6 +30,11 @@ const attempt = (id: string): RequestDetail['attempts'][number] => ({ id, attemp
 const request = (id: string): RequestDetail => ({ id, roundId: ID, roundSeq: 3, projectId: ID, modelId: ID, modelCode: 'ETCH-300', softwareLabel: null, priority: 1, immediate: false, state: 'succeeded', attemptCount: 1, maxAttempts: 3, leaseExpiresAt: null, lastHeartbeatAt: null, requestedBy: { id: ID, displayName: '김개발' }, createdAt: AT, endedAt: AT, latestVerdict: 'fail', version: '9', cancelReason: null, attempts: [attempt(id)] });
 const rules: RuleResult[] = Array.from({ length: 26 }, (_, i) => ({ id: `dddddddd-dddd-4ddd-8ddd-${String(i).padStart(12, '0')}`, ruleId: `R-${String(i + 1).padStart(3, '0')}`, result: i % 2 ? 'FAIL' : 'PASS', required: i % 2 === 1, expected: '기대', observed: '관측', evidence: [], hasExcerpt: false }));
 const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 const registry = createRegistry({ permissions: [PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK], spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '개발 모델 관리', en: 'Model development' }, homeMenuId: 'log-models' }], groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }], menus: manifests });
 function DetailHost() { const slot = useDetailPanelSlotHost(); return <aside ref={slot.ref} />; }
 let restoreGeometry: () => void;
@@ -3650,6 +3655,37 @@ it.each(['foreign round', 'foreign project', 'other attempt'] as const)(
   },
 );
 
+it.each(['round', 'project'] as const)(
+  'restores the earlier successful VF owner from a request-only Review address on %s', async route => {
+    const address = `&request=${ID}&view=vf-review${route === 'project' ? `&round=${ID}&stage=review` : ''}`;
+    const t = mount(address, 2, route, q => {
+      if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
+        ...twoRoundWorkspace, rounds: [{ ...historyRound, vfSnapshot: {
+          requestId: B, attemptId: B, verdictRevision: 'later', itemCount: 1, pendingCount: 1, recordedAt: AT,
+        } }],
+      });
+      if (q.endpoint === 'logLifecycle.roundDetail') return ok({
+        ...round, gateAvailability: { ...round.gateAvailability, basis: {
+          decisiveAttemptId: B, attempts: [{ requestId: B, attemptId: B, verdict: 'fail' }],
+        } },
+      });
+      if (q.endpoint === 'logLifecycle.requestDetail' && q.params.requestId === B) {
+        return ok({ ...request(B), createdAt: '2026-11-08T00:00:00Z' });
+      }
+      if (q.endpoint === 'logLifecycle.vfReviewItems') return ok({
+        verdictRevision: 'earlier', counts: { all: 1, pending: 0, stale: 0, hold: 1, missing: 0 },
+        rows: [{ itemId: 'VF-EARLIER', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold' }],
+        nextCursor: null, followups: { updateNeeded: false },
+      });
+      return undefined;
+    });
+    await waitFor(() => expect(button('VF-EARLIER')).toBeVisible());
+    expect(window.location.search).toBe(`?v=1${address}`);
+    expect(t.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems').map(q => vfReadOwner(q.params)))
+      .toEqual([expect.objectContaining({ roundId: ID, requestId: ID, attemptId: ID })]);
+  },
+);
+
 it.each(['foreign round', 'foreign project', 'other attempt'] as const)(
   'withholds the linked Issue read until the request proves the attempt owner (%s)', async mismatch => {
     const t = mount(`&round=${ID}&stage=review&view=verify&request=${ID}&attempt=${mismatch === 'other attempt' ? B : ID}&issue=${B}`, 1, 'project', q => {
@@ -4236,6 +4272,94 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
     await retryWrite(t);
   });
+
+  const linkedAddress = `&round=${ID}&stage=review&view=gate&request=${ID}&attempt=${ID}`;
+  const gateDialog = () => within(container).getByRole('dialog', { name: 'Gate 결정' });
+  const linkedRequest = { ...request(ID), attempts: [attempt(ID), { ...attempt(B), attemptNo: 2 }] };
+
+  it('admits linked Gate editing and dispatch after the exact request and attempt arrive', async () => {
+    const admission = deferred<ApiResponse<never>>();
+    const t = host('project', linkedAddress, q =>
+      q.endpoint === 'logLifecycle.requestDetail' ? admission.promise : undefined);
+    await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.requestDetail' && q.params.requestId === ID)).toBe(true));
+    expect(reason()).toBeNull();
+    expect(t.sent).toHaveLength(0);
+    await act(async () => admission.resolve(ok(linkedRequest)));
+    await waitFor(() => expect(reason()).toBeEnabled());
+    await sendGate(t);
+    expect(t.sent[0]?.request.input).toMatchObject({ roundId: ID, reason: gateDraftReason });
+    expect(window.location.search).toBe(`?v=1${linkedAddress}`);
+  });
+
+  it('keeps the linked Gate DOM and focus during reproof and resumes only its original retry', async () => {
+    let pending: ReturnType<typeof deferred<ApiResponse<never>>> | undefined;
+    const t = host('project', linkedAddress, q =>
+      q.endpoint === 'logLifecycle.requestDetail' ? pending?.promise ?? ok(linkedRequest) : undefined);
+    await waitFor(() => expect(reason()).toBeEnabled());
+    typeWorkspaceGateDraft();
+    const drawer = gateDialog();
+    const close = within(drawer).getByRole('button', { name: '상세 닫기' });
+    const field = reason()!;
+    act(() => close.focus());
+    pending = deferred();
+    await t.refresh('roundResults');
+    await waitFor(() => expect(field.closest('[inert]')).toBeInTheDocument());
+    expect(gateDialog()).toBe(drawer);
+    expect(close).toHaveFocus();
+    expect(reason()).toBe(field);
+    expect(field).not.toBeVisible();
+    change('input[id^="gate-reason"]', 'unproved edit');
+    await act(async () => pending!.resolve(ok(linkedRequest)));
+    await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
+    expect(reason()).toBe(field);
+    expect(close).toHaveFocus();
+    await sendGate(t);
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    const retry = button(retryName);
+    pending = deferred();
+    await t.refresh('roundResults');
+    await waitFor(() => expect(retry.closest('[inert]')).toBeInTheDocument());
+    click(retry);
+    expect(t.sent).toHaveLength(1);
+    await act(async () => pending!.resolve(ok(linkedRequest)));
+    await retryWrite(t);
+  });
+
+  it.each(['denial', 'foreign answer', 'same-Round attempt retarget'] as const)(
+    'retires the linked Gate draft and receipt after %s', async loss => {
+      let rejected: ApiResponse<never> | undefined;
+      const t = host('project', linkedAddress, q =>
+        q.endpoint === 'logLifecycle.requestDetail' ? rejected ?? ok(linkedRequest) : undefined);
+      await waitFor(() => expect(reason()).toBeEnabled());
+      await sendGate(t);
+      await answer(t, 0, 'unknown');
+      await waitFor(() => expect(button(retryName)).toBeEnabled());
+      const staleRetry = button(retryName);
+      if (loss === 'same-Round attempt retarget') {
+        act(() => {
+          window.history.pushState(null, '', `?v=1${linkedAddress.replace(`attempt=${ID}`, `attempt=${B}`)}`);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+        await waitFor(emptyGate);
+        expect(query().get('request')).toBe(ID);
+        expect(query().get('attempt')).toBe(B);
+        await traverse('back');
+      } else {
+        rejected = loss === 'denial' ? rejectedRead('forbidden') : ok({ ...linkedRequest, projectId: B });
+        await t.refresh('roundResults');
+        await waitFor(() => expect(reason()).toBeNull());
+        rejected = undefined;
+        await t.refresh('roundResults');
+      }
+      await waitFor(emptyGate);
+      click(staleRetry);
+      expect(t.sent).toHaveLength(1);
+      await sendGate(t);
+      await waitFor(() => expect(t.sent).toHaveLength(2));
+      expect(t.sent[1]?.request.idempotencyKey).not.toBe(t.sent[0]?.request.idempotencyKey);
+    },
+  );
 
   it('S8 drops an in-flight Gate answer from a denied generation', async () => {
     let denied = false;
@@ -4839,11 +4963,6 @@ describe('Page title across independent reads, retries and cached-negative refre
   const failedRead = (outcome: 'forbidden' | 'error'): ApiResponse<never> => ({
     ...ok(null), outcome, recovery: { retryable: true },
   });
-  function deferred<T>() {
-    let resolve!: (value: T) => void;
-    const promise = new Promise<T>(done => { resolve = done; });
-    return { promise, resolve };
-  }
 
   it.each(['project-first', 'round-first'] as const)('keeps standalone Round title neutral until both reads settle (%s)', async order => {
     const projectGate = deferred<ApiResponse<never>>();

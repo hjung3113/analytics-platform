@@ -34,6 +34,7 @@ type RoundFixture = {
 };
 type PendingRoundReads = {
   arm(): void;
+  armGate(): void;
   waiting(name: string): boolean;
   release(name: string): void;
 };
@@ -48,14 +49,28 @@ async function installRoundScrollFixture(page: Page) {
   await page.addInitScript(({ roundId, projectId, requestId }) => {
     type Input = { params: Record<string, unknown>; signal?: AbortSignal };
     type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
-    type Close = { spec: { id: string; invalidates: Endpoint['spec'][] } };
+    type Action = {
+      spec: { id: string; invalidates: Endpoint['spec'][] };
+      handle(input: unknown): unknown;
+      handleAsync?: (input: unknown) => Promise<unknown>;
+    };
     const browser = window as unknown as {
-      installRoundScrollFixture(endpoints: Endpoint[], actions: Close[]): void;
+      installRoundScrollFixture(endpoints: Endpoint[], actions: Action[]): void;
       roundReads: PendingRoundReads;
     };
     browser.installRoundScrollFixture = (endpoints, actions) => {
       const gates = new Map<string, Set<() => void>>();
-      let armed = false;
+      async function wait(name: string, signal?: AbortSignal) {
+        const pending = gates.get(name);
+        if (!pending) return;
+        await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) { reject(signal.reason); return; }
+          const release = () => { signal?.removeEventListener('abort', abort); resolve(); };
+          const abort = () => { pending.delete(release); reject(signal?.reason); };
+          pending.add(release);
+          signal?.addEventListener('abort', abort, { once: true });
+        });
+      }
       const refresh = [
         ['roundDetail', 'roundId', roundId],
         ['requests', 'roundId', roundId],
@@ -67,17 +82,7 @@ async function installRoundScrollFixture(page: Page) {
         endpoint.handle = async input => {
           const data = await original(input);
           if (input.params[key] !== target) return data;
-          const pending = gates.get(name);
-          if (armed && pending) {
-            await new Promise<void>((resolve, reject) => {
-              const signal = input.signal;
-              if (signal?.aborted) { reject(signal.reason); return; }
-              const release = () => { signal?.removeEventListener('abort', abort); resolve(); };
-              const abort = () => { pending.delete(release); reject(signal?.reason); };
-              pending.add(release);
-              signal?.addEventListener('abort', abort, { once: true });
-            });
-          }
+          await wait(name, input.signal);
           if (name !== 'roundDetail') return data;
           const round = data as RoundFixture;
           if (round?.id !== roundId || round.projectId !== projectId) return data;
@@ -96,7 +101,19 @@ async function installRoundScrollFixture(page: Page) {
           const close = actions.find(action => action.spec.id === 'logLifecycle.roundClose')!;
           close.spec.invalidates = [...close.spec.invalidates, ...relatedSpecs.slice(1)];
           for (const [name] of refresh) gates.set(name, new Set());
-          armed = true;
+        },
+        armGate() {
+          const gate = actions.find(action => action.spec.id === 'logLifecycle.gateDecide')!;
+          // Simulate the linked request refreshing during the same cycle as the Round.
+          const exactRequest = relatedSpecs.find(spec => spec.id === 'logLifecycle.requestDetail')!;
+          gate.spec.invalidates = [...gate.spec.invalidates, exactRequest];
+          const original = gate.handleAsync ?? gate.handle;
+          gate.handleAsync = async input => {
+            await wait('gateDecide');
+            return original(input);
+          };
+          gates.set('gateDecide', new Set());
+          gates.set('requestDetail', new Set());
         },
         waiting: name => (gates.get(name)?.size ?? 0) > 0,
         release(name) {
@@ -518,6 +535,49 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
       expect(gateBox!.x).toBeGreaterThan(rulesBox!.x);
       expect(gateBox!.x + gateBox!.width).toBeLessThanOrEqual(width);
       await evidence(page, testInfo, `round-gate-${width}`);
+    }
+  });
+
+  test('linked Project Gate keeps its drawer and keyboard focus during exact request reproof', async ({ page }) => {
+    await installRoundScrollFixture(page);
+    await signInAs(page, 'admin');
+    const address = `${projectPath}?v=1&round=${ROUND}&stage=review&view=gate&request=${REQUEST}&attempt=${ATTEMPT}`;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(address);
+    const gate = page.getByRole('dialog', { name: 'Gate 결정', exact: true });
+    const close = gate.getByRole('button', { name: '상세 닫기' });
+    const reason = gate.getByRole('textbox', { name: /사유/ });
+    await gate.locator('[role="radio"][value="rejected"]').click();
+    await reason.fill('Synthetic Gate reproof');
+    const admittedUrl = page.url();
+    const drawerNode = await gate.elementHandle();
+    const reasonNode = await reason.elementHandle();
+    const waitForRead = (name: string) => expect.poll(() => page.evaluate(id =>
+      (window as unknown as { roundReads: PendingRoundReads }).roundReads.waiting(id), name), { timeout: 10_000 }).toBe(true);
+    const release = (name: string) => page.evaluate(id =>
+      (window as unknown as { roundReads: PendingRoundReads }).roundReads.release(id), name);
+    try {
+      await page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.armGate());
+      await gate.getByRole('button', { name: 'Gate 결정 기록', exact: true }).click();
+      const confirmation = page.getByRole('alertdialog', { name: 'Gate 결정 기록' });
+      await confirmation.getByRole('button', { name: '기록', exact: true }).click();
+      await waitForRead('gateDecide');
+      await close.focus();
+      await expect(close).toBeFocused();
+      await release('gateDecide');
+      await waitForRead('requestDetail');
+      await expect.poll(() => reasonNode.evaluate(el => el.isConnected && !!el.closest('[hidden][inert]'))).toBe(true);
+      await expect(close).toBeFocused();
+      expect(await gate.evaluate((el, previous) => el === previous, drawerNode)).toBe(true);
+      await release('requestDetail');
+      await expect(reason).toBeVisible();
+      await expect(gate.getByText('Gate 결정을 기록했습니다.', { exact: true })).toBeVisible();
+      await expect(close).toBeFocused();
+      expect(await reason.evaluate((el, previous) => el === previous, reasonNode)).toBe(true);
+      await expect(page).toHaveURL(admittedUrl);
+    } finally {
+      await release('gateDecide');
+      await release('requestDetail');
     }
   });
 
