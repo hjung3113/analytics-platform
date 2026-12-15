@@ -95,23 +95,38 @@ it('registered catalog reads produce the menu pages', () => {
   expectTypeOf<Success<'processes'>>().branded.toEqualTypeOf<{ rows: ProcessRow[]; total: number }>();
   expectTypeOf<Success<'models'>>().not.toBeNever();
   expectTypeOf<Success<'models'>>().not.toBeAny();
-  expectTypeOf<Success<'models'>>().toExtend<{ rows: ModelRow[]; total: number }>();
+  // The shared model reader supplies modelItemCount only for Explore.
+  expectTypeOf<Success<'models'>>().branded.toEqualTypeOf<{
+    rows: (ModelRow & { modelItemCount?: number })[];
+    total: number;
+  }>();
   expectTypeOf<Success<'models'>['rows'][number]['processes']>().toEqualTypeOf<ModelRow['processes']>();
-  expectTypeOf<Success<'models'>['rows'][number]['softwareCount']>().toEqualTypeOf<number>();
-  expectTypeOf<Success<'models'>['rows'][number]['version']>().toEqualTypeOf<string>();
-  expectTypeOf<Success<'models'>['total']>().toEqualTypeOf<number>();
   expectTypeOf<Success<'softwareVersions'>>().not.toBeAny();
   expectTypeOf<Success<'softwareVersions'>>().branded.toEqualTypeOf<{ rows: SoftwareRow[]; total: number }>();
 });
 
-it('the registered access read preserves target and rule state and nullable replies', () => {
+it('the registered access read produces the documented rule page and nullable replies', () => {
+  // This server-only endpoint has no menu DTO.
+  type AccessRuleRow = {
+    ruleId: string;
+    granteeKind: 'actor';
+    granteeId: string;
+    effect: AccessEffect;
+    validUntil: string | null;
+    state: 'active' | 'expired' | 'revoked';
+    createdBy: string;
+    createdAt: string;
+    revokedAt: string | null;
+    revokedBy: string | null;
+  };
   type Data = NonNullable<Success<'accessRules'>>;
   expectTypeOf<Data>().not.toBeNever();
   expectTypeOf<Data>().not.toBeAny();
-  expectTypeOf<Data['target']>().toEqualTypeOf<{ kind: AccessTargetKind; id: string; accessMode: AccessMode; version: string }>();
-  expectTypeOf<Data['rows'][number]['effect']>().toEqualTypeOf<AccessEffect>();
-  expectTypeOf<Data['rows'][number]['state']>().toEqualTypeOf<'active' | 'expired' | 'revoked'>();
-  expectTypeOf<Data['total']>().toEqualTypeOf<number>();
+  expectTypeOf<Data>().branded.toEqualTypeOf<{
+    target: { kind: AccessTargetKind; id: string; accessMode: AccessMode; version: string };
+    rows: AccessRuleRow[];
+    total: number;
+  }>();
   expectTypeOf<null>().toExtend<Success<'accessRules'>>();
   expectTypeOf<Extract<Reply<'accessRules'>, { outcome: 'error' }>['data']>().toEqualTypeOf<null>();
 });
