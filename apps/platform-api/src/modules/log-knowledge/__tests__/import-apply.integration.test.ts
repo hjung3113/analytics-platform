@@ -16,6 +16,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { pauseAutovacuum } from '../../../test-support/pause-autovacuum.js';
 import { toCodeKey } from '../domain/code-key.js';
+import { applySlots } from '../import-admission.js';
 import type { ImportApplyHooks } from '../import-apply-service.js';
 import { SEARCH_ANALYZED_TABLES } from '../repositories/search-analyze.js';
 
@@ -403,6 +404,23 @@ describe.skipIf(!runIntegration)('catalog import resolve and apply (#1195 b)', (
   });
 
   describe('seal and apply', () => {
+    it('answers 503 with Retry-After when both apply slots are taken and applies on retry', async () => {
+      const owner = await person('admin');
+      const jobId = await stage('vendor', `code,name\n${code('BUSY')},Busy`, vendorMapping, owner);
+      const held = [applySlots.tryTake(), applySlots.tryTake()];
+      try {
+        expect(held.every(Boolean)).toBe(true);
+        const busy = await apply(jobId, owner);
+        expect(busy.res.statusCode).toBe(503);
+        expect(busy.res.headers['retry-after']).toBe('5');
+        expect(busy.body).toEqual({ code: 'busy', message: 'too many imports in progress; retry shortly' });
+        expect((await jobRow(jobId)).status).toBe('validated');
+      } finally {
+        for (const release of held) release?.();
+      }
+      expect((await apply(jobId, owner)).body).toMatchObject({ status: 'completed', counts: { applied: 1 } });
+    });
+
     it('creates, updates and leaves the rest exactly once, with one audit row each carrying the source', async () => {
       await seedVendor('A-UPD', 'Upd');
       await seedVendor('A-SAME', 'Same');

@@ -34,6 +34,7 @@ import {
   type importCancel,
   type importDetailEndpoint,
   type importMap,
+  type importPaste,
   type importResolve,
   type importValidate,
   importActionSpecs,
@@ -56,6 +57,7 @@ import {
   vendorFilterSpecs,
   type ImportApplyResult,
   type ImportDetail,
+  type ImportPasteResult,
   type ImportResolveInput,
   type ImportRowView,
   type ImportStepResult,
@@ -139,6 +141,14 @@ it('the registered staging actions return the declared step fields and versions'
   expectTypeOf<MenuData<typeof importResolve>>().branded.toEqualTypeOf<ImportStepResult & { resolved: number }>();
   expectTypeOf<WireDrift<StepReplies, RegisteredSteps>>().toBeNever();
   expectTypeOf<WireDrift<RegisteredSteps, StepReplies>>().toBeNever();
+});
+
+it('the registered paste action returns the complete menu receipt with a null version', () => {
+  type Paste = ImportActionReply<'importPaste'>;
+  type Expected = { data: MenuData<typeof importPaste>; version: null };
+  expectTypeOf<MenuData<typeof importPaste>>().toEqualTypeOf<ImportPasteResult>();
+  expectTypeOf<WireDrift<Expected, Paste>>().toBeNever();
+  expectTypeOf<WireDrift<Paste, Expected>>().toBeNever();
 });
 
 it('the registered apply action returns progress and every refusal with a null version', () => {

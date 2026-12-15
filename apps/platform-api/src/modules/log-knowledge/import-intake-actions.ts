@@ -26,7 +26,6 @@ import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   MenuActionForbiddenError,
@@ -64,11 +63,11 @@ const applyShapeErrors = (input: Record<string, unknown>): FieldError[] => {
 export function importIntakeActions(deps: LogKnowledgeDeps) {
   const authorize = importAuthorizer(deps.checkService);
 
-  const importPaste: MenuActionDeclaration = {
+  const importPaste = {
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (_input, receipt) => replayTargetsOf(['knowledge.importJob', replayField(receipt, 'jobId')]),
     spec: {
-      id: 'logKnowledge.importPaste',
+      id: 'logKnowledge.importPaste' as const,
       menuId: LOG_KNOWLEDGE_MENU_ID,
       inputKeys: ['text', 'sourceName'],
       permission: CATALOG_MENU_PERMISSION,
@@ -78,7 +77,7 @@ export function importIntakeActions(deps: LogKnowledgeDeps) {
     },
     authorize,
     validate: pasteShapeErrors,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const text = input.text as string;
       const release = parseSlots.tryTake();
       // Not recorded for replay (an `invalid` answer), so retrying with the same key works.
@@ -116,9 +115,10 @@ export function importIntakeActions(deps: LogKnowledgeDeps) {
         jobId,
         parsed.rows.map((row, i) => ({ rowNo: i + 1, raw: row.cells, parseErrors: row.parseErrors })),
       );
-      return { data: { jobId, rowCount: parsed.rows.length, status: mapping ? 'mapped' : 'uploaded' }, version: null };
+      const status = mapping ? 'mapped' as const : 'uploaded' as const;
+      return { data: { jobId, rowCount: parsed.rows.length, status }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration;
 
   const importApply = {
     receiptPaths: { targets: ['jobId'], fixed: ['outcome', 'reason', 'status'] },
