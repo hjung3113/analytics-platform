@@ -29,9 +29,12 @@ function leave(state: WorkspaceState, id: string, intent: PanelIntent): Workspac
 function matchedShow(state: WorkspaceState, id: string, ctx: Ctx): Layout {
   const { spec } = ctx;
   const preset = presetRoot(presetOf(spec, state.preset), spec.panelIds, spec.primaryId);
-  const sibling = locate(preset, id)?.group.panels.find((other) => other !== id && Boolean(locatePanel(state.layout, other)));
-  if (sibling) {
-    const group = locatePanel(state.layout, sibling)!.group;
+  for (const sibling of locate(preset, id)?.group.panels ?? []) {
+    if (sibling === id) continue;
+    const match = locatePanel(state.layout, sibling);
+    if (!match) continue;
+    if (!sibling) break;
+    const { group } = match;
     const keepPrimary = group.panels.includes(spec.primaryId);
     return insert(state.layout, singleGroup(id), { panelId: sibling, position: 'center' }, half,
       keepPrimary ? { tabIndex: group.panels.length } : undefined).layout;
@@ -48,32 +51,39 @@ function pinLayout(state: WorkspaceState, id: string, ctx: Ctx): Layout {
   const preset = presetRoot(presetOf(spec, state.preset), spec.panelIds, spec.primaryId);
   const found = locate(preset, id);
   if (!found || found.group.panels.length !== 1) return matchedShow(state, id, ctx);
-  if (spec.below?.includes(id) && isColumn(preset) && found.path.length === 1) {
-    const targetIndex = found.path[0]!;
+  const targetIndex = found.path[0];
+  if (spec.below?.includes(id) && isColumn(preset) && found.path.length === 1 && targetIndex !== undefined) {
+    const weight = preset.sizes[targetIndex];
+    if (weight === undefined) return matchedShow(state, id, ctx);
     const rows = layoutRows(state.layout);
     const prior = new Set(preset.children.slice(0, targetIndex).flatMap(panelOrder));
     const present = new Set(layoutPanelOrder(state.layout));
     const base = rows.reduce((last, { node }, index) => panelOrder(node).some((peer) => prior.has(peer)) ? index : last, -1);
-    const total = sumWeights(preset.sizes.map((size, index) =>
-      index === targetIndex || panelOrder(preset.children[index]!).some((peer) => present.has(peer)) ? size : 0));
-    const weight = preset.sizes[targetIndex]!;
+    let total = 0;
+    for (const [index, size] of preset.sizes.entries()) {
+      const child = preset.children[index];
+      if (!child) return matchedShow(state, id, ctx);
+      if (index === targetIndex || panelOrder(child).some(peer => present.has(peer))) total += size;
+    }
     const share: Share = total > weight ? { exact: { w: weight, of: total } } : half;
     return insert(state.layout, singleGroup(id), { rowAt: base + 1 }, share).layout;
   }
   const removed = removePanels({ mode: 'fit', root: preset }, new Set([id]));
   const slot = removed.slots.find((candidate) => candidate.panels.includes(id));
   const parent = found.path.length ? nodeAt(preset, found.path.slice(0, -1)) : undefined;
-  if (flattenOf(slot) && parent?.type === 'branch') {
+  const sourceIndex = found.path.at(-1);
+  if (flattenOf(slot) && parent?.type === 'branch' && sourceIndex !== undefined) {
     // A flattened slot comes from collapsing a two-child preset branch.
-    const sourceIndex = found.path.at(-1)!;
     const before = parent.dir === 'row' ? 'left' : 'top';
     const after = parent.dir === 'row' ? 'right' : 'bottom';
     const siblingIndex = 1 - sourceIndex;
-    const anchor = panelOrder(parent.children[siblingIndex]!).find(panel => locatePanel(state.layout, panel));
-    if (anchor !== undefined) {
-      const w = parent.sizes[sourceIndex]!;
+    const sibling = parent.children[siblingIndex];
+    const anchor = sibling && panelOrder(sibling).find(panel => locatePanel(state.layout, panel));
+    const w = parent.sizes[sourceIndex];
+    const siblingWeight = parent.sizes[siblingIndex];
+    if (anchor !== undefined && w !== undefined && siblingWeight !== undefined) {
       return insert(state.layout, singleGroup(id), { panelId: anchor, position: siblingIndex < sourceIndex ? after : before },
-        { exact: { w, of: w + parent.sizes[siblingIndex]! } }).layout;
+        { exact: { w, of: w + siblingWeight } }).layout;
     }
   }
   if (slot) {
@@ -201,8 +211,9 @@ function changeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): Work
 
 function resizeRow(state: WorkspaceState, index: number, px: number, ctx: Ctx): WorkspaceState {
   const layout = layoutWithRowPx(state, ctx);
-  if (layout.mode !== 'stack' || !layout.rows[index] || !Number.isInteger(px)) return state;
-  const original = layout.rows[index]!;
+  if (layout.mode !== 'stack' || !Number.isInteger(px)) return state;
+  const original = layout.rows[index];
+  if (!original) return state;
   const height = clampRow(px, original.node, { ...ctx, viewport: ctx.viewport && { ...ctx.viewport, visible: Math.max(ctx.viewport.visible, original.px ?? 0) } });
   if (height === original.px) return state;
   const rows = layout.rows.map((row, at) => at === index ? { ...row, px: height } : row);
@@ -232,14 +243,21 @@ function rememberSharedDimensions(before: WorkspaceState, after: WorkspaceState,
     const previousOf = prevFit && sumWeights(prevFit.sizes);
     const share = w && of && previousW && previousOf && BigInt(w) * BigInt(previousOf) !== BigInt(previousW) * BigInt(of) ? { w, of } : undefined;
     const widths = node.type === 'branch' && previous.type === 'branch' &&
-      node.sizes.some((weight, at) => BigInt(weight) * BigInt(sumWeights(previous.sizes)) !== BigInt(previous.sizes[at]!) * BigInt(sumWeights(node.sizes)));
+      node.sizes.some((weight, at) => {
+        const oldWeight = previous.sizes[at];
+        return oldWeight !== undefined && BigInt(weight) * BigInt(sumWeights(previous.sizes)) !== BigInt(oldWeight) * BigInt(sumWeights(node.sizes));
+      });
     if (!share && !widths) continue;
     let nextWidths = saved?.widths;
     if (widths && node.type === 'branch') {
       const members = rowMemberIds(node);
       const pool = members.reduce((total, id) => total + (saved?.widths?.[id] ?? Math.floor(FULL / members.length)), 0);
       const weights = allot(pool, node.sizes);
-      nextWidths = { ...nextWidths, ...Object.fromEntries(members.map((id, at) => [id, Math.max(1, weights[at]!)])) };
+      const entries = members.flatMap((id, at): [string, number][] => {
+        const weight = weights[at];
+        return weight === undefined ? [] : [[id, Math.max(1, weight)]];
+      });
+      if (entries.length === members.length) nextWidths = { ...nextWidths, ...Object.fromEntries(entries) };
     }
     sharedRows = { ...sharedRows, [shared.id]: { ...saved, ...(share ? { share } : {}), ...(nextWidths ? { widths: nextWidths } : {}) } };
   }
@@ -448,7 +466,11 @@ function reduceCommand(state: WorkspaceState, command: Exclude<Command, { type: 
           next = panelId === ctx.spec.primaryId || !ctx.spec.panelIds.includes(panelId) ? state : float(state, panelId, box);
           break;
         }
-        case 'resizeRow': next = resizeRow(state, edit.index, edit.heights[edit.index]!, ctx); break;
+        case 'resizeRow': {
+          const height = edit.heights[edit.index];
+          next = height === undefined ? state : resizeRow(state, edit.index, height, ctx);
+          break;
+        }
         case 'resizeBoundary': {
           const layout = resizeBranchBoundary(state.layout, edit.path, edit.index, edit.delta, edit.minimums);
           next = layout === state.layout ? state : { ...state, layout };

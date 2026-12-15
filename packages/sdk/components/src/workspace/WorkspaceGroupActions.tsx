@@ -165,17 +165,15 @@ function SelectionHoldItems({ drop }: { drop: PanelWorkspaceSelectionDrop }) {
   if (!chips.length) {
     return <SelectionHoldItem label={m('workspaceHoldSelection')} reason={COMPONENTS_MESSAGES.workspaceNoSelectionToHold} />;
   }
-  const summaries = chips.map(chip => analysisSelectionChipLabel(chip, lang));
-  const names = chips.map((chip, index) => {
-    const { text, source } = summaries[index]!;
-    if (!summaries.some((other, i) => i !== index && other.text === text)) return text;
+  const summaries = chips.map(chip => ({ chip, ...analysisSelectionChipLabel(chip, lang) }));
+  const named = summaries.map(({ chip, text, source }, index) => {
+    if (!summaries.some((other, i) => i !== index && other.text === text)) return { chip, name: text };
     const arrival = chip.arrival?.origin?.menuLabel;
     const origin = arrival && tx(arrival);
-    return m('workspaceSelectionWithSource', { chip: text, source: source ?? chip.source?.panelId ?? origin ?? chip.key });
+    return { chip, name: m('workspaceSelectionWithSource', { chip: text, source: source ?? chip.source?.panelId ?? origin ?? chip.key }) };
   });
-  return chips.map((chip, index) => {
-    const name = names[index]!;
-    const distinct = names.some((other, i) => i !== index && other === name)
+  return named.map(({ chip, name }, index) => {
+    const distinct = named.some((other, i) => i !== index && other.name === name)
       ? m('workspaceSelectionWithSource', { chip: name, source: chip.key })
       : name;
     return <SelectionHoldItem key={chip.key} label={m('workspaceHoldNamedSelection', { chip: distinct })}

@@ -58,8 +58,9 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
     return () => { observer.disconnect(); };
   }, [hasTop]);
 
-  if (items.length === 0) return null;
-  const selected = items.some(item => item.id === focused) ? focused : items[0]!.id;
+  const [first] = items;
+  if (!first) return null;
+  const selected = items.some(item => item.id === focused) ? focused : first.id;
   const vertical = edge === 'left';
   const iconOnly = vertical || compact;
   const entries = items.map(item => ({ ...item, text: item.summary ? `${item.title} · ${item.summary}` : item.title }));
@@ -72,7 +73,9 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
     let index = (Math.max(0, at) + (event.key === previous ? -1 : 1) + items.length) % items.length;
     if (event.key === 'Home') index = 0;
     if (event.key === 'End') index = items.length - 1;
-    const id = items[index]!.id;
+    const item = items[index];
+    if (!item) return;
+    const { id } = item;
     setFocused(id);
     edgeButton(event.currentTarget, id)?.focus();
     event.preventDefault(); event.stopPropagation();

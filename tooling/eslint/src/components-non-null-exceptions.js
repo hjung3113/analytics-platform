@@ -7,7 +7,6 @@ const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const componentsNonNullExceptions = {
   'packages/sdk/components/src/chart/': 'The motion lane owns the chart tree.',
   'packages/sdk/components/src/dock/': 'L1b part 2 owns the dock cleanup after the motion lane.',
-  'packages/sdk/components/src/workspace/': 'L1b part 2 owns the workspace cleanup after the motion lane.',
 };
 
 /** @param {string} file */

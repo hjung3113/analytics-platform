@@ -75,7 +75,8 @@ export function PanelList({ rows, label, headingId, tabStop = true, singleLine =
         const text = (now - typed.current.at < TYPEAHEAD_MS ? typed.current.text : '') + event.key.toLocaleLowerCase();
         typed.current = { text, at: now };
         // As in the menu it replaces: one key repeated means that key, cycling through its rows from the next one.
-        const prefix = Array.from(text).every(char => char === text[0]) ? text[0]! : text;
+        const first = text.charAt(0);
+        const prefix = Array.from(text).every(char => char === first) ? first : text;
         const from = prefix.length === 1 ? index + 1 : index;
         const order = [...buttons.slice(from), ...buttons.slice(0, from)];
         const match = order.find(button => (button.getAttribute('aria-label') ?? '').toLocaleLowerCase().startsWith(prefix));

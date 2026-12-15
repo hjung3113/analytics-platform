@@ -36,8 +36,8 @@ function panelAt(dock: HTMLElement, point: { clientX: number; clientY: number })
 function sameZones(current: Zone[] | undefined, next: Zone[] | undefined) {
   if (!current || !next || current.length !== next.length) return false;
   return current.every((zone, index) => {
-    const other = next[index]!;
-    return zone.id === other.id && zone.left === other.left && zone.top === other.top && zone.width === other.width && zone.height === other.height;
+    const other = next[index];
+    return other !== undefined && zone.id === other.id && zone.left === other.left && zone.top === other.top && zone.width === other.width && zone.height === other.height;
   });
 }
 

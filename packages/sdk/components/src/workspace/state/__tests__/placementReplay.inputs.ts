@@ -1,7 +1,7 @@
 import type { FreeNode, Layout } from '../../../dock/engine/tree';
 import type { WorkspaceState } from '../types';
 
-const group = (panels: string[], active = panels[0]!) => ({ type: 'group' as const, panels, active });
+const group = (panels: [string, ...string[]], active = panels[0]) => ({ type: 'group' as const, panels, active });
 const branch = (dir: 'row' | 'column', sizes: number[], children: FreeNode[]) =>
   ({ type: 'branch' as const, dir, sizes, children });
 

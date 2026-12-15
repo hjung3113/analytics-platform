@@ -294,7 +294,9 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
   useDevChecks(props);
   const persistenceScope = platform ? props.persistenceScope : undefined;
   const scopedStorage = useMemo(() => persistenceScope === undefined ? undefined : scopedWorkspaceStorage(persistenceScope), [persistenceScope]);
-  if (props.panels.length === 0) return null;
+  const [firstPanel] = props.panels;
+  if (!firstPanel) return null;
+  const primaryId = (props.panels.find(panel => panel.primary) ?? firstPanel).id;
   let keys: ReturnType<typeof workspaceStorageKeys> | null;
   let storage: WorkspaceStorageTarget;
   if (platform) {
@@ -310,7 +312,7 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
   // A layout scope change (a saved view) keeps the body and its panels mounted; the body reads that scope's layout in place (#3128).
   const canHoldSelection = platform !== null && props.panels.some(panel => panel.analysisSelectionDrop);
   const bodyKey = keys?.current ?? `memory:${props.persistKey}`;
-  return <WorkspaceBody key={bodyKey} {...props} persistenceScope={persistenceScope} keys={keys} storage={storage} dragScope={dragScope} canHoldSelection={canHoldSelection} />;
+  return <WorkspaceBody key={bodyKey} {...props} primaryId={primaryId} persistenceScope={persistenceScope} keys={keys} storage={storage} dragScope={dragScope} canHoldSelection={canHoldSelection} />;
 }
 
 type WorkspacePersistence = {
@@ -318,14 +320,15 @@ type WorkspacePersistence = {
   storage: WorkspaceStorageTarget;
 };
 
-function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const depth = useWorkspaceDepth() + 1;
-  const primaryId = (panels.find(panel => panel.primary) ?? panels[0]!).id;
-  const presets: readonly PanelWorkspacePreset[] = given.length > 0 ? given : [{ id: initialPreset, label: COMPONENTS_MESSAGES.workspaceLayout, layout: { type: 'group', panels: panels.map(panel => panel.id) } }];
+  const [firstGiven] = given;
+  const firstPreset: PanelWorkspacePreset = firstGiven ?? { id: initialPreset, label: COMPONENTS_MESSAGES.workspaceLayout, layout: { type: 'group', panels: panels.map(panel => panel.id) } };
+  const presets = firstGiven ? given : [firstPreset];
   const panelMinimums = new Map(panels.map(panel => [panel.id, { minWidth: panel.minWidth, minHeight: panel.minHeight }]));
   const rowMinimum = rowMinimumOf(panelMinimums);
   const declaredHeights = new Map(panels.flatMap(panel => (validPreferred(panel.preferredHeight) ? [[panel.id, panel.preferredHeight] as const] : [])));
@@ -390,7 +393,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   }, [compactBelow]);
   const useCompactLayout = compactLayout !== undefined && compactPreset === undefined;
   const compactSpec = useCompactLayout
-    ? { ...presets.find(preset => preset.id === initialPreset) ?? presets[0]!, layout: compactLayout }
+    ? { ...presets.find(preset => preset.id === initialPreset) ?? firstPreset, layout: compactLayout }
     : compactLayout === undefined ? presets.find(preset => preset.id === compactPreset) : undefined;
   const compactKey = narrow && compactSpec ? JSON.stringify([compactSpec.id, compactSpec.layout]) : null;
   const compact = compactKey !== null;
@@ -425,8 +428,9 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
       : [];
     if (maximized !== null && deleteIds.includes(maximized)) setMaximized(null);
     if (peek !== null && !spec.panelIds.includes(peek.panelId)) setPeek(null);
-    const deleteCommand: Command | null = deleteIds.length > 0
-      ? { type: 'delete', panelId: deleteIds[0]!, panelIds: deleteIds.slice(1) }
+    const [firstDeleted, ...remainingDeleted] = deleteIds;
+    const deleteCommand: Command | null = firstDeleted !== undefined
+      ? { type: 'delete', panelId: firstDeleted, panelIds: remainingDeleted }
       : null;
     const afterDeletes = deleteCommand
       ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
@@ -840,14 +844,23 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     }
   };
 
-  const stackRows = stackActive && stored.layout.mode === 'stack' ? stored.layout.rows : undefined;
-  const rowMinimums = stackRows?.map(({ node }) => rowMinimum(node)) ?? [];
-  const heights = stackRows ? layoutForDisplay(stored, ctx, caps) : undefined;
-  const rows: DockRows | undefined = heights?.mode === 'stack' && heights.rows.every(row => row.px !== undefined) ? {
-    heights: heights.rows.map((row, index) => Math.max(row.px!, rowMinimums[index]!)), minimums: rowMinimums, maximum: maxRow,
-    dropBelowLabel: m('workspaceDropBelow'),
-    maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, maxRow - maximizeChrome) : undefined,
-  } : undefined;
+  const display = stackActive ? layoutForDisplay(stored, ctx, caps) : undefined;
+  let rows: DockRows | undefined;
+  if (display?.mode === 'stack') {
+    const heights: number[] = [];
+    const minimums: number[] = [];
+    for (const { node, px } of display.rows) {
+      if (px === undefined) break;
+      const minimum = rowMinimum(node);
+      heights.push(Math.max(px, minimum));
+      minimums.push(minimum);
+    }
+    if (heights.length === display.rows.length) rows = {
+      heights, minimums, maximum: maxRow,
+      dropBelowLabel: m('workspaceDropBelow'),
+      maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, maxRow - maximizeChrome) : undefined,
+    };
+  }
 
   // Page scroll padding (D8): the browser's own scrolling to a focused element stops under the sticky chrome. The CSS variable is defined below the scroll container, so px it is.
   useLayoutEffect(() => {
@@ -1048,7 +1061,11 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
               }}
               maximizedPanelId={maximizedId} onMaximizedChange={requestMaximized}
               renderGroupActions={groupActions} mergeChartHead
-              separatorLabel={info => info.after.length === 0 ? m('workspaceSeparatorRowBottom', { before: titleOf(info.before[0]!) }) : m(info.dir === 'row' ? 'workspaceSeparatorColumns' : 'workspaceSeparatorRows', { before: titleOf(info.before[0]!), after: titleOf(info.after[0]!) })}
+              separatorLabel={({ dir, before: [before], after: [after] }) => {
+                if (before === undefined) return m('workspaceLayout');
+                if (after === undefined) return m('workspaceSeparatorRowBottom', { before: titleOf(before) });
+                return m(dir === 'row' ? 'workspaceSeparatorColumns' : 'workspaceSeparatorRows', { before: titleOf(before), after: titleOf(after) });
+              }}
               narrow={compactSpec ? false : narrow} /></WorkspaceQueryHeads>
             {canHoldSelection && <WorkspaceSelectionDrag root={fitSlot} panels={panels} onPress={rememberSelectionDragPress} />}
             {panelAddDrag && <>{addDrag.overlays}<p role="status" data-panel-add-status className={addDrag.status ? 'pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-md border border-border-subtle bg-surface-canvas px-2 py-1 text-sm text-text-primary' : 'sr-only'}>{addDrag.status}</p></>}

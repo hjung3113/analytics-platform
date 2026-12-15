@@ -173,7 +173,10 @@ export function writeWorkspacePreference(
       if (entry && next !== index) {
         entry.scopes.delete(scope);
         entry.scopes.set(scope, serialized);
-        if (entry.scopes.size > recentScopeLimit) entry.scopes.delete(entry.scopes.keys().next().value!);
+        if (entry.scopes.size > recentScopeLimit) {
+          const oldest = entry.scopes.keys().next();
+          if (!oldest.done) entry.scopes.delete(oldest.value);
+        }
       }
     }
   } else {
