@@ -1,12 +1,15 @@
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
-import type { ECharts } from 'echarts/core';
+import type { ECharts, SeriesModel } from 'echarts/core';
+import type { LineSeriesOption } from 'echarts/charts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyMotionPreference } from '@ap/ui';
 import { I18nProvider } from '@ap/kernel';
 import { baseTextStyle, EChart } from '../EChart';
 import EChartImpl from '../EChartImpl';
+import { AnalysisChart } from '../AnalysisChart';
+import { AnalysisChartFrame } from '../AnalysisChartFrame';
 
 echarts.use([SVGRenderer]);
 
@@ -23,14 +26,7 @@ vi.mock('echarts/core', async importOriginal => {
   };
 });
 
-/**
- * The effects ECharts 6.1 fixes in code, with no option that removes them and keeps hover state transitions (Chart §16 «그리기 모션»).
- * They are the only motion a drawing without a declared duration may show under motion On. A name is `<scope> <ms>`.
- */
-const SYMBOL_ENTRY = 'unscoped 200'; // LineView: a shown line symbol scales in whenever its line is built
-const SYMBOL_LABEL = 'unscoped 300'; // LineView: that symbol's value label fades in with it
-const MARK_EXIT = 'leave 200'; // removeElement: a mark dropped from a series view the engine reuses fades out
-const SELECT_STATE = 'state:select 300'; // a mark the option declares selected takes its select style through the state transition
+const MARK_EXIT = 'leave 200'; // Outgoing line symbols still use the shared SymbolDraw fade.
 
 /** Registered component models that draw nothing of their own, so no shape can show them. */
 const UNDRAWN_COMPONENTS: string[] = [];
@@ -111,45 +107,45 @@ function rectangle(_params: unknown, api: { value(dimension: number): number; co
 
 /** `leftovers` lists the engine-fixed effects this shape may show on any draw; an empty list means the scene never moves. */
 type Shape = { name: string; option: (d: Data) => Option; leftovers: string[] };
-const lineLeftovers = [SYMBOL_ENTRY, MARK_EXIT];
+const lineLeftovers = [MARK_EXIT];
 const SHAPES: Shape[] = [
   { name: 'line', leftovers: lineLeftovers, option: d => category(d, withMore(d, line(d), line(flipped(d), {}, 't'))) },
-  { name: 'line with value labels', leftovers: [...lineLeftovers, SYMBOL_LABEL], option: d => category(d, withMore(d, line(d, { label: { show: true } }), line(flipped(d), { label: { show: true } }, 't'))) },
+  { name: 'line with value labels', leftovers: lineLeftovers, option: d => category(d, withMore(d, line(d, { label: { show: true } }), line(flipped(d), { label: { show: true } }, 't'))) },
   { name: 'line without symbols', leftovers: [], option: d => category(d, withMore(d, line(d, { showSymbol: false }), line(flipped(d), { showSymbol: false }, 't'))) },
   { name: 'stacked step area lines', leftovers: lineLeftovers, option: d => category(d, [line(d, { stack: 'k', step: 'end', areaStyle: {} }), line(flipped(d), { stack: 'k', smooth: true, areaStyle: {} }, 't'), ...(d.more ? [line(d, { stack: 'k' }, 'u')] : [])]) },
   { name: 'line with an end label and marks', leftovers: lineLeftovers, option: d => category(d, withMore(d, line(d, { endLabel: { show: true }, ...marks(d) }), line(flipped(d), {}, 't'))) },
   { name: 'line on a time axis', leftovers: lineLeftovers, option: d => ({ xAxis: { id: 'x', type: 'time' }, yAxis: { id: 'y' }, dataZoom: [], series: withMore(d, { id: 's', type: 'line', data: d.values.map((value, day) => [Date.UTC(2026, 0, 1 + day), value]) }, { id: 't', type: 'line', data: d.values.map((value, day) => [Date.UTC(2026, 0, 1 + day), value + 2]) }) }) },
-  { name: 'bar', leftovers: [MARK_EXIT], option: d => category(d, withMore(d, bar(d), bar(flipped(d), {}, 't'))) },
-  { name: 'stacked horizontal bars with labels', leftovers: [MARK_EXIT], option: d => ({
+  { name: 'bar', leftovers: [], option: d => category(d, withMore(d, bar(d), bar(flipped(d), {}, 't'))) },
+  { name: 'stacked horizontal bars with labels', leftovers: [], option: d => ({
     yAxis: { id: 'x', type: 'category', data: d.names }, xAxis: { id: 'y', type: 'value' }, dataZoom: [],
     series: [bar(d, { stack: 'k', showBackground: true, label: { show: true } }), bar(flipped(d), { stack: 'k', label: { show: true }, labelLayout: { hideOverlap: true } }, 't'), ...(d.more ? [bar(d, { stack: 'k' }, 'u')] : [])],
   }) },
-  { name: 'bar with marks', leftovers: [MARK_EXIT], option: d => category(d, withMore(d, bar(d, marks(d)), line(flipped(d), { showSymbol: false }, 't'))) },
-  { name: 'bar with a declared selection', leftovers: [MARK_EXIT, SELECT_STATE], option: d => category(d, [bar(d, { selectedMode: 'multiple', data: items(d).map((entry, index) => ({ ...entry, selected: index % 2 === 0 })) })]) },
+  { name: 'bar with marks', leftovers: [], option: d => category(d, withMore(d, bar(d, marks(d)), line(flipped(d), { showSymbol: false }, 't'))) },
+  { name: 'bar with a declared selection', leftovers: [], option: d => category(d, [bar(d, { selectedMode: 'multiple', data: items(d).map((entry, index) => ({ ...entry, selected: index % 2 === 0 })) })]) },
   { name: 'bar and line on two value axes', leftovers: lineLeftovers, option: d => ({ xAxis: { id: 'x', type: 'category', data: d.names }, yAxis: [{ id: 'y' }, { id: 'y2' }], dataZoom: [], series: [bar(d), line(flipped(d), { yAxisIndex: 1 }, 't'), ...(d.more ? [bar(d, {}, 'u')] : [])] }) },
-  { name: 'scatter with labels and marks', leftovers: [MARK_EXIT], option: d => numeric(withMore(d, { id: 's', type: 'scatter', label: { show: true, formatter: '{b}' }, data: points(d), ...marks(d) }, { id: 't', type: 'scatter', data: points(flipped(d)) })) },
-  { name: 'pie with labels', leftovers: [MARK_EXIT], option: d => ({ series: withMore(d, { id: 's', type: 'pie', radius: '60%', center: ['30%', '50%'], data: items(d) }, { id: 't', type: 'pie', radius: '40%', center: ['75%', '50%'], data: items(flipped(d)) }) }) },
-  { name: 'donut without labels', leftovers: [MARK_EXIT], option: d => ({ series: [{ id: 's', type: 'pie', radius: ['55%', '80%'], selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: items(d) }] }) },
-  { name: 'boxplot with outliers', leftovers: [MARK_EXIT], option: d => category(d, [{ id: 's', type: 'boxplot', data: boxes(d) }, { id: 't', type: 'scatter', data: d.values.map((value, index) => [index, value + 12]) }, ...(d.more ? [{ id: 'u', type: 'boxplot', data: boxes(flipped(d)) }] : [])]) },
+  { name: 'scatter with labels and marks', leftovers: [], option: d => numeric(withMore(d, { id: 's', type: 'scatter', label: { show: true, formatter: '{b}' }, data: points(d), ...marks(d) }, { id: 't', type: 'scatter', data: points(flipped(d)) })) },
+  { name: 'pie with labels', leftovers: [], option: d => ({ series: withMore(d, { id: 's', type: 'pie', radius: '60%', center: ['30%', '50%'], data: items(d) }, { id: 't', type: 'pie', radius: '40%', center: ['75%', '50%'], data: items(flipped(d)) }) }) },
+  { name: 'donut without labels', leftovers: [], option: d => ({ series: [{ id: 's', type: 'pie', radius: ['55%', '80%'], selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: items(d) }] }) },
+  { name: 'boxplot with outliers', leftovers: [], option: d => category(d, [{ id: 's', type: 'boxplot', data: boxes(d) }, { id: 't', type: 'scatter', data: d.values.map((value, index) => [index, value + 12]) }, ...(d.more ? [{ id: 'u', type: 'boxplot', data: boxes(flipped(d)) }] : [])]) },
   { name: 'custom', leftovers: [], option: d => numeric(withMore(d, { id: 's', type: 'custom', renderItem: rectangle, data: d.values.map((value, index) => [index, value]) }, { id: 't', type: 'custom', renderItem: rectangle, data: d.values.map((value, index) => [index + 0.4, value]) })) },
-  { name: 'bar with graphic elements', leftovers: [MARK_EXIT], option: d => category(d, [bar(d)], { graphic: [
+  { name: 'bar with graphic elements', leftovers: [], option: d => category(d, [bar(d)], { graphic: [
     { id: 'box', type: 'rect', x: d.values[0]! * 10, y: 10, shape: { width: 20, height: 6 } },
     { id: 'note', type: 'text', x: 20, y: d.values[1]! * 5, style: { text: `n=${d.values[0]}` } },
   ] }) },
   // A chart with zoom components is never reused (`applyOption`), so no mark is left to exit.
-  { name: 'bar with zoom, Brush, toolbox and an axis tooltip', leftovers: [SYMBOL_ENTRY], option: d => ({
+  { name: 'bar with zoom, Brush, toolbox and an axis tooltip', leftovers: [], option: d => ({
     ...category(d, withMore(d, bar(d), line(flipped(d), {}, 't'))),
     dataZoom: [{ id: 'inside', type: 'inside', start: 0, end: 100 }, { id: 'slider', type: 'slider', start: 0, end: 100 }],
     brush: { xAxisIndex: 0 }, toolbox: { feature: { brush: { type: ['lineX', 'clear'] } } }, tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
   }) },
-  { name: 'bar, line, pie and boxplot inside baseOption', leftovers: [MARK_EXIT, SYMBOL_ENTRY], option: d => ({ baseOption: category(d, [
+  { name: 'bar, line, pie and boxplot inside baseOption', leftovers: lineLeftovers, option: d => ({ baseOption: category(d, [
     bar(d), line(flipped(d), marks(d), 't'), { id: 'p', type: 'pie', radius: '20%', center: ['85%', '20%'], data: items(d) }, { id: 'b', type: 'boxplot', data: boxes(d) },
   ]) }) },
-  { name: 'bar and line with a media branch', leftovers: [MARK_EXIT, SYMBOL_ENTRY], option: d => ({
+  { name: 'bar and line with a media branch', leftovers: lineLeftovers, option: d => ({
     ...category(d, [bar(d), line(flipped(d), {}, 't')]),
     media: [{ query: { maxWidth: WIDTH }, option: { grid: { left: 60 }, series: [{ id: 's', barWidth: 8 }] } }],
   }) },
-  { name: 'bar and line without a zoom declaration', leftovers: [MARK_EXIT, SYMBOL_ENTRY], option: d => ({ xAxis: { type: 'category', data: d.names }, yAxis: {}, series: withMore(d, { type: 'bar', data: d.values }, { type: 'line', data: [...d.values].reverse() }) }) },
+  { name: 'bar and line without a zoom declaration', leftovers: [], option: d => ({ xAxis: { type: 'category', data: d.names }, yAxis: {}, series: withMore(d, { type: 'bar', data: d.values }, { type: 'line', data: [...d.values].reverse() }) }) },
 ];
 
 describe('chart draw motion under motion On (#4044)', () => {
@@ -165,6 +161,7 @@ describe('chart draw motion under motion On (#4044)', () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     document.documentElement.removeAttribute('data-motion');
     document.documentElement.removeAttribute('data-theme');
   });
@@ -625,7 +622,7 @@ describe('chart draw motion under motion On (#4044)', () => {
   });
 
 
-  it.each(SHAPES)('animates nothing but the engine-fixed effects: $name', async shape => {
+  it.each(SHAPES)('animates only the remaining stock effects: $name', async shape => {
     const seen: Record<string, string[]> = {};
     for (const [mode, markContinuity] of [['redrawn', false], ['reused', true]] as const) {
       const { chart, redraw, unmount } = draw(shape.option(FIRST), { markContinuity });
@@ -667,23 +664,23 @@ describe('chart draw motion under motion On (#4044)', () => {
     expect(registry.getAllClassMainTypes().filter(type => type !== 'series' && !drawnComponents.has(type)).sort()).toEqual(UNDRAWN_COMPONENTS);
   });
 
-  it('shows each engine-fixed effect at the draw that owns it', async () => {
+  it('paints immediately where the four fixed effects previously ran', async () => {
     const labelled = (d: Data) => category(d, [line(d, { label: { show: true } })]);
-    expect(motion(draw(labelled(FIRST)).chart)).toEqual([SYMBOL_ENTRY, SYMBOL_LABEL]);
+    expect(motion(draw(labelled(FIRST)).chart)).toEqual([]);
 
     const dropped = CHANGES[2]![1];
     const reused = draw(category(FIRST, [bar(FIRST)]), { markContinuity: true });
-    expect(await after(reused.chart, () => reused.redraw(category(dropped, [bar(dropped)])))).toEqual([MARK_EXIT]);
-    // A full rebuild reuses the series view too, so the dropped bar leaves the same way.
+    expect(await after(reused.chart, () => reused.redraw(category(dropped, [bar(dropped)])))).toEqual([]);
+    // A full rebuild can reuse a series view when the raw option has no dataZoom declaration.
     const bare = (d: Data) => ({ xAxis: { type: 'category', data: d.names }, yAxis: {}, series: [{ type: 'bar', data: items(d) }] });
     const rebuilt = draw(bare(FIRST));
-    expect(await after(rebuilt.chart, () => rebuilt.redraw(bare(dropped)))).toEqual([MARK_EXIT]);
-    // The SDK's replace-merge redraw builds the series again: nothing leaves, and a line shows its symbols again.
+    expect(await after(rebuilt.chart, () => rebuilt.redraw(bare(dropped)))).toEqual([]);
+    // The SDK's replace-merge redraw also paints the replacement line immediately.
     const redrawn = draw(category(FIRST, [bar(FIRST), line(FIRST, {}, 't')]));
-    expect(await after(redrawn.chart, () => redrawn.redraw(category(dropped, [bar(dropped), line(dropped, {}, 't')])))).toEqual([SYMBOL_ENTRY]);
+    expect(await after(redrawn.chart, () => redrawn.redraw(category(dropped, [bar(dropped), line(dropped, {}, 't')])))).toEqual([]);
 
     const selected = (d: Data) => category(d, [bar(d, { selectedMode: 'single', data: items(d).map((entry, index) => ({ ...entry, selected: index === 1 })) })]);
-    expect(motion(draw(selected(FIRST)).chart)).toEqual([SELECT_STATE]);
+    expect(motion(draw(selected(FIRST)).chart)).toEqual([]);
   });
 
   const DURATION = 400;
@@ -723,5 +720,296 @@ describe('chart draw motion under motion On (#4044)', () => {
     const option = (d: Data) => ({ ...category(d, [bar(d)]), animationDurationUpdate: DURATION });
     const { chart, redraw } = draw(option(FIRST), { markContinuity: true });
     expect(await after(chart, () => redraw(option(CHANGES[1]![1])))).toEqual([`update ${DURATION}`]);
+  });
+  const fixtureSeries = (chart: ECharts, index = 0) =>
+    (chart as unknown as { getModel(): { getSeriesByIndex(index: number): SeriesModel } }).getModel().getSeriesByIndex(index);
+  const fixtureMark = (chart: ECharts, index: number, seriesIndex = 0) =>
+    fixtureSeries(chart, seriesIndex).getData().getItemGraphicEl(index);
+  const longData: Data = { names: [...FIRST.names, 'g'], values: [...FIRST.values, 14] };
+  const nativeBar = (map: Record<string, boolean>) => bar(FIRST, {
+    selectedMode: 'multiple', selectedMap: map,
+    select: { itemStyle: { color: '#009900' } },
+    emphasis: { itemStyle: { color: '#990099' } }, itemStyle: { color: '#990000' },
+  });
+  const stateColor = (mark: ReturnType<typeof fixtureMark>) => {
+    const { style } = document.createElement('span');
+    style.color = (mark as SceneElement & { style: { fill: string } }).style.fill;
+    return style.color;
+  };
+
+  it('W4044 line symbol has no delayed scale track', () => {
+    const { chart } = draw(category(FIRST, [line(FIRST)]));
+    expect(fixtureMark(chart, 0).animators.map(anim => [anim.getMaxTime(), anim.getTracks().map(track => track.propName)])).toEqual([]);
+  });
+
+  it('W4044 point label has no delayed opacity track', () => {
+    const { chart } = draw(category(FIRST, [line(FIRST, { label: { show: true, opacity: 0.75, valueAnimation: true } })]));
+    const text = symbolPath(fixtureMark(chart, 0)).getTextContent()!;
+    expect.soft(text.style.opacity).toBe(0.75);
+    expect(text.animators.flatMap(animator => animator.getTracks().map(track => track.propName))).not.toContain('opacity');
+  });
+
+  it('W4044 reused line addition already has no stock scale track', async () => {
+    const make = (d: Data) => category(d, [line(d, { animationDurationUpdate: 400 })]);
+    const { chart, redraw } = draw(make(FIRST), { markContinuity: true });
+    const prior = fixtureMark(chart, 0);
+    const running = await after(chart, () => redraw(make({ ...longData, values: [4, ...longData.values.slice(1)] })));
+    expect(fixtureMark(chart, 0)).toBe(prior);
+    expect(fixtureMark(chart, 6).scaleX).toBe(1);
+    expect(fixtureMark(chart, 6).animators).toHaveLength(0);
+    expect(running).toContain('update 400');
+  });
+
+  it.each(['bar', 'scatter', 'pie'])('W4044 dropped %s mark detaches on its first frame', async type => {
+    const make = (d: Data) => type === 'scatter'
+      ? numeric([{ id: 's', type, animationDurationUpdate: 400, data: points(d) }])
+      : category(d, [{ id: 's', type, animationDurationUpdate: 400, data: items(d) }]);
+    const { chart, redraw } = draw(make(FIRST), { markContinuity: true });
+    const kept = fixtureMark(chart, 0);
+    const dropped = fixtureMark(chart, 5);
+    const droppedPath = type === 'scatter'
+      ? (dropped as unknown as { getSymbolPath(): typeof dropped }).getSymbolPath() : dropped;
+    const running = await after(chart, () => redraw(make(CHANGES[2]![1])));
+    expect(fixtureMark(chart, 0)).toBe(kept);
+    expect(running).toContain('update 400');
+    const keptPath = kept.type === 'group' ? symbolPath(kept) : kept;
+    expect.soft(containsMark(chart, keptPath)).toBe(true);
+    expect.soft(containsMark(chart, droppedPath)).toBe(false);
+    expect.soft(running).not.toContain(MARK_EXIT);
+  });
+
+  it('W4044 base and media selection paint immediately in both directions', async () => {
+    const explicit = { a: true, b: false };
+    const opposite = { a: false, b: true };
+    const { chart } = await mountRaw({
+      baseOption: category(FIRST, [nativeBar(explicit)]),
+      media: [
+        { query: { maxWidth: NARROW }, option: { series: [{ id: 's', selectedMap: opposite }] } },
+        { option: { series: [{ id: 's', selectedMap: explicit }] } },
+      ],
+    });
+    const colors = () => [stateColor(fixtureMark(chart, 0)), stateColor(fixtureMark(chart, 1))];
+    expect.soft(colors()).toEqual(['rgb(0, 153, 0)', 'rgb(153, 0, 0)']);
+    expect.soft(stateMotion(chart)).toEqual([]);
+    await after(chart, () => chart.resize({ width: NARROW, height: HEIGHT }));
+    expect.soft(stateMotion(chart)).toEqual([]);
+    expect.soft(colors()).toEqual(['rgb(153, 0, 0)', 'rgb(0, 153, 0)']);
+    await after(chart, () => chart.resize({ width: WIDTH, height: HEIGHT }));
+    expect.soft(stateMotion(chart)).toEqual([]);
+    expect.soft(colors()).toEqual(['rgb(0, 153, 0)', 'rgb(153, 0, 0)']);
+  });
+
+  const normalColor = 'rgb(153, 0, 0)';
+  const selectedColor = 'rgb(0, 153, 0)';
+  const HOVER_DURATION = 170;
+  const stateMotion = (chart: ECharts) => motion(chart).filter(name => name.startsWith('state:'));
+  const symbolPath = (mark: SceneElement) => (mark as SceneElement & { getSymbolPath(): SceneElement }).getSymbolPath();
+  const containsMark = (chart: ECharts, mark: SceneElement) => chart.getZr().storage.getDisplayList(true).some(el => el === mark);
+  const expectVisibleSymbol = (chart: ECharts, mark: SceneElement) => {
+    expect(containsMark(chart, symbolPath(mark))).toBe(true);
+    expect([mark.scaleX, mark.scaleY]).toEqual([1, 1]);
+    expect(mark.animators.flatMap(animator => animator.getTracks().map(track => track.propName)))
+      .not.toContain('scaleX');
+  };
+
+  it('pins the reviewed ECharts release for the fixed effects patch', () => {
+    expect(echarts.version).toBe('6.1.0');
+  });
+
+  it.each(['Frame', 'Pareto'])('W4044 %s line symbols are full-sized on first paint and after addition', async kind => {
+    const tree = (d: Data) => <I18nProvider>{kind === 'Frame'
+      ? <AnalysisChartFrame chartId="effects" title="Effects" xType="category" unit="ea"
+          series={[{ id: 's', name: 'Series', color: 'chart-series-1', points: d.names.map((name, index) => [name, d.values[index]!]) }]} />
+      : <AnalysisChart chartId="effects" title="Effects" unit="ea"
+          spec={{ kind: 'pareto', items: d.names.map((id, index) => ({ id, label: id, value: d.values[index]! })) }} />}
+    </I18nProvider>;
+    const view = render(tree(FIRST));
+    const chart = (): ECharts => {
+      const instance = echarts.getInstanceByDom(view.getByRole('img', { name: kind === 'Frame' ? 'Effects: Series' : 'Effects' }));
+      expect(instance).toBeDefined();
+      return instance!;
+    };
+    const lineIndex = kind === 'Frame' ? 0 : 1;
+    await waitFor(() => expect((fixtureSeries(chart(), lineIndex) as SeriesModel<LineSeriesOption>).get('showSymbol')).toBe(true));
+    expectVisibleSymbol(chart(), fixtureMark(chart(), 0, lineIndex));
+    view.rerender(tree(longData));
+    await waitFor(() => expect(fixtureSeries(chart(), lineIndex).getData().count()).toBe(longData.names.length));
+    const updated = fixtureSeries(chart(), lineIndex).getData();
+    const added = Array.from({ length: updated.count() }, (_, index) => updated.getName(index)).indexOf('g');
+    expect(added).toBeGreaterThanOrEqual(0);
+    expectVisibleSymbol(chart(), fixtureMark(chart(), added, lineIndex));
+  });
+
+  it('W4044 retains a declared line reveal and shows a newly attached value label at its declared opacity', async () => {
+    const option = (d: Data, show: boolean) => category(d, [line(d, {
+      animationDuration: DURATION,
+      animationDurationUpdate: DURATION,
+      label: { show, opacity: 0.75 },
+    })]);
+    const { chart, redraw } = draw(option(FIRST, false), { markContinuity: true });
+    expect.soft(motion(chart)).toEqual([`enter ${DURATION}`]);
+    await after(chart, () => redraw(option(CHANGES[1]![1], true)));
+    const text = symbolPath(fixtureMark(chart, 0)).getTextContent()!;
+    expect(text.style.opacity).toBe(0.75);
+    expect(text.animators.flatMap(animator => animator.getTracks().map(track => track.propName))).not.toContain('opacity');
+    await after(chart, () => redraw(option(FIRST, false)));
+    expect(symbolPath(fixtureMark(chart, 0)).getTextContent()?.ignore).toBe(true);
+  });
+
+  it('W4044 Frame legend restores only current marks after a hidden data update', async () => {
+    const names = ['Primary', 'Secondary'];
+    const tree = (d: Data) => <I18nProvider>
+      <AnalysisChartFrame chartId="legend-effects" title="Legend effects" unit="ea" xType="category" series={names.map((name, index) => ({
+        id: name, name, kind: 'bar', color: 'chart-series-1', points: d.names.map((key, pos) => [key, d.values[pos]! + index]),
+      }))} />
+    </I18nProvider>;
+    const view = render(tree(FIRST));
+    await view.findByRole('img', { name: /^Legend effects:/ });
+    const instance = () => echarts.getInstanceByDom(view.getByRole('img', { name: /^Legend effects:/ }))!;
+    await waitFor(() => expect(fixtureSeries(instance()).name).toBe(names[0]));
+    const old = fixtureMark(instance(), 5);
+    const toggle = view.getByRole('checkbox', { name: /Primary/ });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(fixtureSeries(instance()).name).toBe(names[1]));
+    expect(containsMark(instance(), old)).toBe(false);
+    view.rerender(tree(CHANGES[2]![1]));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(fixtureSeries(instance()).name).toBe(names[0]));
+    expect(fixtureSeries(instance()).getData().count()).toBe(5);
+    expect(containsMark(instance(), old)).toBe(false);
+  });
+
+  it('W4044 raw selection applies item flags, replaces selected marks, and clears selection when unset', async () => {
+    const selectedByItem = nativeBar({});
+    delete selectedByItem.selectedMap;
+    selectedByItem.data = items(FIRST).map((entry, index) => ({ ...entry, selected: index === 0 }));
+    const { chart, redraw } = await mountRaw(category(FIRST, [selectedByItem]));
+    const colors = () => [stateColor(fixtureMark(chart, 0)), stateColor(fixtureMark(chart, 1))];
+    expect.soft(colors()).toEqual([selectedColor, normalColor]);
+    expect.soft(stateMotion(chart)).toEqual([]);
+    await after(chart, () => redraw(category(FIRST, [nativeBar({ a: false, b: true })])));
+    expect.soft(colors()).toEqual([normalColor, selectedColor]);
+    expect.soft(stateMotion(chart)).toEqual([]);
+    const reset = nativeBar({});
+    delete reset.selectedMap;
+    await after(chart, () => redraw(category(FIRST, [reset])));
+    expect.soft(colors()).toEqual([normalColor, normalColor]);
+    expect.soft(stateMotion(chart)).toEqual([]);
+  });
+
+  it.each(['line', 'scatter', 'pie'])('W4044 %s option selection paints on the first frame', type => {
+    const series = {
+      ...nativeBar({ a: true, b: false }), type, symbol: 'circle', data: type === 'scatter' ? points(FIRST) : items(FIRST),
+    };
+    const { chart } = draw(type === 'scatter' ? numeric([series]) : category(FIRST, [series]));
+    const first = fixtureMark(chart, 0);
+    const second = fixtureMark(chart, 1);
+    const selected = type === 'pie' ? first : symbolPath(first);
+    const normal = type === 'pie' ? second : symbolPath(second);
+    expect.soft(stateColor(selected)).toBe(selectedColor);
+    expect.soft(stateColor(normal)).toBe(normalColor);
+    expect.soft(stateMotion(chart)).toEqual([]);
+  });
+
+  it('W4044 reused option selection clears on the first frame and preserves selected-label styling', async () => {
+    const make = (map: Record<string, boolean>) => category(FIRST, [{
+      ...nativeBar(map),
+      label: { show: true, color: '#990000' },
+      select: { itemStyle: { color: '#009900' }, label: { color: '#009900' } },
+    }]);
+    const { chart, redraw } = draw(make({ a: true, b: false }), { markContinuity: true });
+    const first = fixtureMark(chart, 0);
+    expect.soft(stateColor(first.getTextContent()!)).toBe(selectedColor);
+    await after(chart, () => redraw(make({ a: false, b: true })));
+    expect(fixtureMark(chart, 0)).toBe(first);
+    expect.soft(stateColor(first)).toBe(normalColor);
+    expect.soft(stateColor(first.getTextContent()!)).toBe(normalColor);
+    expect.soft(stateColor(fixtureMark(chart, 1).getTextContent()!)).toBe(selectedColor);
+    expect.soft(stateMotion(chart)).toEqual([]);
+  });
+
+  it('W4044 a retained option reset supersedes an in-flight interactive selection', async () => {
+    const make = (selected: boolean) => category(FIRST, [{
+      ...nativeBar({ a: selected }), stateAnimation: { duration: HOVER_DURATION },
+    }]);
+    const { chart, redraw } = draw(make(false), { markContinuity: true });
+    // A numeric grid change applies the explicit false option when the original option object is otherwise equal.
+    chart.dispatchAction({ type: 'select', seriesIndex: 0, dataIndex: 0 });
+    await frame();
+    expect(stateMotion(chart)).toEqual([`state:select ${HOVER_DURATION}`]);
+    redraw({ ...make(false), grid: { left: 50 } });
+    await frame();
+    expect(stateColor(fixtureMark(chart, 0))).toBe(normalColor);
+    expect(stateMotion(chart)).toEqual([]);
+    vi.setSystemTime(Date.now() + HOVER_DURATION);
+    chart.getZr().animation.update();
+    expect(stateColor(fixtureMark(chart, 0))).toBe(normalColor);
+  });
+
+  it('W4044 updating the base preserves the active media selection until the query changes', async () => {
+    const make = (base: Record<string, boolean>) => ({
+      baseOption: category(FIRST, [nativeBar(base)]),
+      media: [
+        { query: { maxWidth: NARROW }, option: { series: [{ id: 's', selectedMap: { a: false, b: true } }] } },
+        { option: { series: [{ id: 's', selectedMap: base }] } },
+      ],
+    });
+    const { chart, redraw } = await mountRaw(make({ a: true, b: false }));
+    const colors = () => [stateColor(fixtureMark(chart, 0)), stateColor(fixtureMark(chart, 1))];
+    await after(chart, () => chart.resize({ width: NARROW, height: HEIGHT }));
+    await after(chart, () => redraw(make({ a: true, b: true })));
+    expect.soft(colors()).toEqual([normalColor, selectedColor]);
+    expect.soft(stateMotion(chart)).toEqual([]);
+    await after(chart, () => chart.resize({ width: WIDTH, height: HEIGHT }));
+    expect.soft(colors()).toEqual([selectedColor, selectedColor]);
+    expect.soft(stateMotion(chart)).toEqual([]);
+  });
+
+  it.each([0, 1])('preserves hover, unhover and interactive changes with declared state duration on bar %s', async index => {
+    const { chart } = draw(category(FIRST, [{ ...nativeBar({ a: true }), stateAnimation: { duration: HOVER_DURATION } }]));
+    const target = fixtureMark(chart, index);
+    const zr = chart.getZr();
+    expect(await after(chart, () => zr.trigger('mouseover', { target }))).toContain(`state:${index === 0 ? 'select,emphasis' : 'emphasis'} ${HOVER_DURATION}`);
+    expect(await after(chart, () => zr.trigger('mouseout', { target }))).toContain(`state:${index === 0 ? 'select' : '__zr_normal__'} ${HOVER_DURATION}`);
+    const action = index === 0 ? 'unselect' : 'select';
+    expect(await after(chart, () => chart.dispatchAction({ type: action, seriesIndex: 0, dataIndex: index })))
+      .toContain(`state:${index === 0 ? '__zr_normal__' : 'select'} ${HOVER_DURATION}`);
+    expect(await after(chart, () => zr.trigger('click', { target })))
+      .toContain(`state:${index === 0 ? 'select' : '__zr_normal__'} ${HOVER_DURATION}`);
+  });
+
+  it.each(['reduce', 'follow'] as const)('Calm %s settles explicit stock motion on draw and update', async preference => {
+    if (preference === 'follow') vi.stubGlobal('matchMedia', (media: string) => ({ matches: media === '(prefers-reduced-motion: reduce)' }));
+    act(() => applyMotionPreference(preference));
+    const make = (d: Data) => category(d, [
+      line(d, { ...declared, label: { show: true }, animationDurationUpdate: DURATION }),
+      bar(d, { ...declared, animationDurationUpdate: DURATION }, 'bars'),
+      { id: 'dots', type: 'scatter', ...declared, animationDurationUpdate: DURATION, data: items(d) },
+      { ...pie(d), id: 'sectors', ...declared, animationDurationUpdate: DURATION },
+    ]);
+    const { chart, redraw } = draw(make(FIRST), { markContinuity: true });
+    expect(motion(chart)).toEqual([]);
+    expectVisibleSymbol(chart, fixtureMark(chart, 0));
+    const exits = [fixtureMark(chart, 5, 1), symbolPath(fixtureMark(chart, 5, 2)), fixtureMark(chart, 5, 3)];
+    redraw(make(CHANGES[2]![1]));
+    await frame();
+    expect(motion(chart)).toEqual([]);
+    for (const exit of exits) expect(containsMark(chart, exit)).toBe(false);
+  });
+
+  it('Calm switching mid-transition reaches the settled geometry and empties the queue', () => {
+    const { chart } = draw(category(FIRST, [bar(FIRST, declared)]));
+    expect(motion(chart)).toContain(`enter ${DURATION}`);
+    const { animation } = chart.getZr();
+    animation.update();
+    vi.setSystemTime(Date.now() + DURATION / 2);
+    animation.update();
+    const mark = fixtureMark(chart, 0) as SceneElement & { shape: { height: number } };
+    const movingHeight = Math.abs(mark.shape.height);
+    act(() => applyMotionPreference('reduce'));
+    chart.getZr().flush();
+    expect(motion(chart)).toEqual([]);
+    expect(Math.abs(mark.shape.height)).toBeGreaterThan(movingHeight);
+    expect(containsMark(chart, mark)).toBe(true);
   });
 });
