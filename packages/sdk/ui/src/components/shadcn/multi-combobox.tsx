@@ -144,11 +144,11 @@ export function MultiCombobox({
   return (
     <Popover open={open && !disabled} onOpenChange={next => { setOpen(next); if (next) { setSelectedView(false); setActiveValue(null); } }}>
       <PopoverAnchor asChild>
-        <div className={cn('flex min-h-10 w-full flex-wrap items-center gap-1 rounded-md border border-border-control has-[[aria-invalid=true]]:border-accent-danger bg-surface-field px-3 py-2 text-sm text-text-primary', density === 'compact' && 'min-h-8 px-2 py-1', className)}>
+        <div className={cn('flex min-h-10 w-full items-center gap-1 rounded-md border border-border-control has-[[aria-invalid=true]]:border-accent-danger bg-surface-field px-3 py-2 text-sm text-text-primary', density === 'compact' && 'min-h-8 px-2 py-1', className)}>
           {values.slice(0, Math.max(0, maxVisibleChips)).map(value => (
-            <Button key={value} type="button" variant="secondary" size="toolbar" disabled={disabled} className={density === 'compact' ? 'h-5 px-1.5 text-xs' : undefined}
+            <Button key={value} type="button" variant="secondary" size="toolbar" disabled={disabled} className={cn('min-w-0 shrink overflow-hidden', density === 'compact' && 'h-5 px-1.5 text-xs')}
               aria-label={removeLabel(valueLabel(value))} onClick={() => { remove(value); triggerRef.current?.focus(); }}>
-              <span className="max-w-28 truncate">{valueLabel(value)}</span><X className="size-3" aria-hidden="true" />
+              <span className="max-w-28 truncate">{valueLabel(value)}</span><X className="size-3 shrink-0" aria-hidden="true" />
             </Button>
           ))}
           {values.length > Math.max(0, maxVisibleChips) && (
@@ -168,11 +168,12 @@ export function MultiCombobox({
                   else move(-1, 1);
                 }
               }}
-              className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50">
-              <span className="truncate">{placeholder ?? label ?? listboxLabel}</span><ChevronsUpDown className="size-4 shrink-0" aria-hidden="true" />
+              className="flex min-w-4 flex-1 items-center gap-2 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50">
+              {values.length === 0 && <span className="truncate">{placeholder ?? label ?? listboxLabel}</span>}
+              <ChevronsUpDown className="ml-auto size-4 shrink-0" aria-hidden="true" />
             </button>
           </PopoverTrigger>
-          {clearAction && <Button type="button" variant="ghost" size="icon-sm" disabled={disabled}
+          {clearAction && <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} className="shrink-0"
             aria-label={clearAction.label} title={clearAction.label}
             onClick={() => { clearAction.onClear(); triggerRef.current?.focus(); }}><X className="size-4" aria-hidden="true" /></Button>}
         </div>
