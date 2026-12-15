@@ -22,6 +22,7 @@ allowBuilds:
   esbuild: true
 patchedDependencies:
   "@formkit/auto-animate@0.10.0": patches/@formkit__auto-animate@0.10.0.patch
+  "echarts@6.1.0": patches/echarts@6.1.0.patch
 # @hookform/resolvers 3.9.1 uses zod types but declares no zod dependency; without this the hoisted zod (3.x or 4.x) decides the type check (#2374).
 packageExtensions:
   "@hookform/resolvers":

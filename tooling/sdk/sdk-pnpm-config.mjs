@@ -30,8 +30,12 @@ export function readPatchedDependencies(workspaceYaml) {
 }
 
 export function readAutoAnimatePatch(workspaceYaml) {
-  const matches = readPatchedDependencies(workspaceYaml).filter(({ id }) => id.startsWith('@formkit/auto-animate@'));
-  if (matches.length === 0) throw new Error('pnpm-workspace.yaml has no @formkit/auto-animate patch in patchedDependencies');
-  if (matches.length > 1) throw new Error('pnpm-workspace.yaml must declare exactly one @formkit/auto-animate patch in patchedDependencies');
+  return readRequiredPatch(workspaceYaml, '@formkit/auto-animate');
+}
+
+export function readRequiredPatch(workspaceYaml, name) {
+  const matches = readPatchedDependencies(workspaceYaml).filter(({ id }) => id.startsWith(`${name}@`));
+  if (matches.length === 0) throw new Error(`pnpm-workspace.yaml has no ${name} patch in patchedDependencies`);
+  if (matches.length > 1) throw new Error(`pnpm-workspace.yaml must declare exactly one ${name} patch in patchedDependencies`);
   return matches[0];
 }

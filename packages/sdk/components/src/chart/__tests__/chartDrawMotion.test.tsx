@@ -198,6 +198,150 @@ describe('chart draw motion under motion On (#4044)', () => {
     return { chart: ready!, redraw: (next: Option) => view.rerender(tree(next)) };
   }
 
+  const EXIT_DURATION = 250;
+  const SHORT_EXIT = 80;
+  const RETURN_EARLY = 40;
+  const RETURN_LATE = 100;
+  const EXIT_FILL = '#12805c';
+  const RETURNED_FILL = '#962eae';
+  const mergeModes = ['byName', 'byIndex'] as const;
+  const mark = (name: string, x: number, fill: string, duration = EXIT_DURATION) => ({
+    type: 'rect', name, shape: { x, y: 10, width: 10, height: 10 },
+    style: { fill, opacity: 1, leaveTo: { opacity: 0.4 } },
+    emphasis: { style: { opacity: 0.9 } },
+    updateAnimation: { duration, easing: 'linear' },
+  });
+
+  type ExitRenderItem = (_: unknown, api: { getWidth(): number; value(index: number): number }) => Option;
+
+  function drawCustom(renderItem: ExitRenderItem, data = [1]) {
+    const { chart } = draw({
+      dataZoom: [], animation: true, animationDuration: 0, stateAnimation: { duration: RETURN_LATE },
+      series: [{ id: 'custom-exit', type: 'custom', coordinateSystem: 'none', renderItem, data }],
+    }, { markContinuity: true });
+    const zr = chart.getZr();
+    zr.animation.stop();
+    return {
+      chart,
+      resize: (width: number) => chart.resize({ width, height: HEIGHT }),
+      advance: (ms: number) => {
+        zr.animation.update();
+        vi.setSystemTime(Date.now() + ms);
+        zr.animation.update();
+      },
+      marks: (fill: string) => new DOMParser().parseFromString(chart.renderToSVGString(), 'image/svg+xml')
+        .querySelectorAll(`[fill="${fill}"]`),
+    };
+  }
+
+  function drawChildren(merge: typeof mergeModes[number], { sparse = false, replace = false } = {}) {
+    const stay = { type: 'rect', name: 'stay', shape: { x: 10, y: 10, width: 10, height: 10 }, style: { fill: '#253ab8' } };
+    const exit = mark('exit', 85, EXIT_FILL);
+    const fast = mark('fast', 35, '#b64931', SHORT_EXIT);
+    const returned = replace
+      ? { type: 'circle', name: 'exit', shape: { cx: 103, cy: 15, r: 5 }, style: { fill: RETURNED_FILL } }
+      : { type: 'rect', name: 'exit', shape: { x: 98, y: 10, width: 10, height: 10 }, style: { fill: RETURNED_FILL } };
+    return drawCustom((_: unknown, api: { getWidth(): number }) => {
+      const width = api.getWidth();
+      const children = width === WIDTH ? (sparse ? [stay, fast, exit] : [stay, exit])
+        : width > WIDTH ? (sparse ? [stay, null, returned] : [stay, returned]) : [stay];
+      return { type: 'group', $mergeChildren: merge, children };
+    });
+  }
+
+  function expectReturned(marks: ReturnType<typeof drawCustom>['marks'], { replace = false } = {}) {
+    expect(marks(EXIT_FILL)).toHaveLength(0);
+    const live = marks(RETURNED_FILL);
+    expect(live).toHaveLength(1);
+    const element = live[0]!;
+    expect(Number(element.getAttribute('fill-opacity') ?? 1)).toBe(1);
+    if (replace) expect(element.getAttribute('cx')).toBe('103');
+    else expect(element.getAttribute('d')).toMatch(/^M98 /);
+  }
+
+  it('removes a custom data item after its leave animation', () => {
+    const { chart, advance, marks } = drawCustom((_: unknown, api: { value(index: number): number }) =>
+      mark('item', api.value(0) * 20, api.value(0) === 2 ? EXIT_FILL : RETURNED_FILL), [1, 2]);
+    expect(() => chart.setOption({ series: [{ id: 'custom-exit', data: [1] }] })).not.toThrow();
+    advance(RETURN_LATE);
+    expect(marks(EXIT_FILL)).toHaveLength(1);
+    expect(marks(EXIT_FILL)[0]?.getAttribute('fill-opacity')).toMatch(/^0\./);
+    advance(EXIT_DURATION);
+    expect(marks(EXIT_FILL)).toHaveLength(0);
+    expect(marks(RETURNED_FILL)).toHaveLength(1);
+  });
+
+  it.each(mergeModes)('removes a custom group child after its leave animation (%s)', merge => {
+    const { resize, advance, marks } = drawChildren(merge);
+    expect(() => resize(NARROW)).not.toThrow();
+    advance(RETURN_LATE);
+    expect(marks(EXIT_FILL)).toHaveLength(1);
+    expect(marks(EXIT_FILL)[0]?.getAttribute('fill-opacity')).toMatch(/^0\./);
+    advance(EXIT_DURATION);
+    expect(marks(EXIT_FILL)).toHaveLength(0);
+  });
+
+  it.each(mergeModes.flatMap(merge => [{ merge, replace: false }, { merge, replace: true }]))(
+    'keeps returned custom children after their previous exit ($merge, replace=$replace)', ({ merge, replace }) => {
+      const { resize, advance, marks } = drawChildren(merge, { replace });
+      resize(NARROW);
+      advance(RETURN_LATE);
+      expect(marks(EXIT_FILL)).toHaveLength(1);
+      resize(WIDTH + 1);
+      expectReturned(marks, { replace });
+      advance(EXIT_DURATION);
+      expectReturned(marks, { replace });
+    },
+  );
+
+  it.each(mergeModes.flatMap(merge => (['highlight', 'export'] as const).map(action => ({ merge, action }))))(
+    'removes outgoing custom children after highlight or export ($merge, $action)', async ({ merge, action }) => {
+      const { chart, resize, advance, marks } = drawChildren(merge);
+      resize(NARROW);
+      advance(RETURN_LATE);
+      if (action === 'highlight') {
+        chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: 0 });
+        advance(0);
+      } else {
+        expect(chart.getDataURL()).toMatch(/^data:image\/svg\+xml/);
+      }
+      resize(NARROW + 1);
+      advance(EXIT_DURATION);
+      await Promise.resolve();
+      expect(marks(EXIT_FILL)).toHaveLength(0);
+      expect(chart.getZr().storage.getDisplayList(true, true).some(element => element.name === 'exit')).toBe(false);
+      resize(WIDTH + 1);
+      expectReturned(marks);
+    },
+  );
+
+  it.each(mergeModes)('keeps a child returned immediately after SVG export (%s)', merge => {
+    const { chart, resize, advance, marks } = drawChildren(merge);
+    resize(NARROW);
+    advance(RETURN_LATE);
+    expect(chart.getDataURL()).toMatch(/^data:image\/svg\+xml/);
+    resize(WIDTH + 1);
+    expectReturned(marks);
+    advance(EXIT_DURATION);
+    expectReturned(marks);
+  });
+
+  it.each([RETURN_EARLY, RETURN_LATE])('keeps sparse indexed children aligned through exit, return and resize (%dms)', returnAt => {
+    const { chart, resize, advance, marks } = drawChildren('byIndex', { sparse: true });
+    resize(NARROW);
+    advance(returnAt);
+    resize(WIDTH + 1);
+    expectReturned(marks);
+    expect(marks('#b64931')).toHaveLength(0);
+    expect(chart.getZr().storage.getDisplayList(true, true).filter(element => element.name === 'exit')).toHaveLength(1);
+    advance(EXIT_DURATION);
+    expectReturned(marks);
+    expect(() => resize(WIDTH + 2)).not.toThrow();
+    expectReturned(marks);
+    expect(marks('#b64931')).toHaveLength(0);
+    expect(marks('#253ab8')).toHaveLength(1);
+  });
+
   it('applies SDK UTC to explicit baseOption', async () => {
     const { chart } = await mountRaw({ baseOption: category(FIRST, [bar(FIRST)]) });
     expect(chart.getOption().useUTC).toBe(true);
