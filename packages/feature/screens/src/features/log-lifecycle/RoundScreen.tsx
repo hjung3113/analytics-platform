@@ -31,6 +31,7 @@ import { RoundWriteHold, useRoundHold } from './roundHold';
 
 type WorkspaceRoundOptions = {
   linkedGate: boolean;
+  canWriteLinkedGate: boolean;
   mode: 'validate' | 'review' | 'gate' | undefined;
   round: RoundWorkspace['rounds'][number];
   formatCount(value: number): string;
@@ -370,6 +371,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const { lang, tx } = useHostText();
   const { api, ui, round: r, canRound, project, discussion } = props;
   const localNavigation = useRoundView(props);
+  const [visitedGate, setVisitedGate] = useState<string | null>(null);
   const { gateOpen, setGateOpen, returnFocusRef, view, setView, vfItem, setVfItem, excerptLocator, setExcerptLocator } = props.navigation ?? localNavigation;
   const workspace = props.workspaceRound;
   const roundWrites = useContext(RoundWriteHold);
@@ -389,9 +391,10 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     : requireRight(true);
   const linkedRequestKey = JSON.stringify([r.projectId, r.id, props.state?.request, props.state?.attempt]);
   const linkedOwner = useSubject(evaluateSubject(linkedRequestKey, linkedRequestProof));
-  const linkedGate = useSubject(gateSubject(linkedRequestKey, {
-    canGate: props.canGate, roundId: r.id, projectId: r.projectId, round: props.roundProof,
-    project: props.projectQuery, requireOpenRound: !workspace?.linkedGate,
+  const linkedGateKey = JSON.stringify([props.sessionGeneration ?? props.actorId, linkedRequestKey]);
+  const linkedGate = useSubject(gateSubject(linkedGateKey, {
+    canGate: workspace?.canWriteLinkedGate, roundId: r.id, projectId: r.projectId, round: props.roundProof,
+    project: props.projectQuery, requireOpenRound: false,
   }, linkedRequestProof));
   const { send: sendRound } = props.protectedSurface.subject;
   const { send: sendLinkedRequest } = linkedOwner;
@@ -433,7 +436,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const decisive = decisiveReference(r);
   const gateTarget = { roundId: r.id, requestId: decisive?.requestId ?? '', attemptId: decisive?.attemptId ?? '' };
   const gateMatchesOwner = sameVfTarget(gateTarget, props.vf.target);
-  const showGateSummary = (workspaceGate || (gateOpen && view === 'verify')) && hasVfTarget(gateTarget)
+  const showGateSummary = (workspaceGate || (gateOpen && view === 'verify' && (!hasLinkedRequest || linkedGate.subject.isHeld))) && hasVfTarget(gateTarget)
     && !(gateMatchesOwner && vfAccess.withdrawn);
   // A Gate-only read supplies counts without changing the retained Review owner's access or draft.
   const gateOwnerProof = proofOn && gateMatchesOwner ? proof : null;
@@ -661,15 +664,20 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
       setSavedIssue({ id, valid: props.protectedSurface.subject.isCurrent });
     }} /> : null;
   const showGate = (resultsVisible || !!workspace) && !overlay && gateOpen;
-  const gateDrawer = showGate && (hasLinkedRequest
-    ? <RoundGateOwner api={api} actorId={props.actorId} proof={props.roundProof} gate={linkedGate} linked>
-        {controller => !linkedGate.subject.isLost && ui.drawer({
+  // Keep the write owner for the visited subject while the presentation and its reads are closed.
+  const showLinkedGate = showGate && hasLinkedRequest;
+  const retainLinkedGate = hasLinkedRequest && (showLinkedGate || visitedGate === linkedGateKey);
+  const nextVisitedGate = retainLinkedGate ? linkedGateKey : null;
+  if (visitedGate !== nextVisitedGate) setVisitedGate(nextVisitedGate);
+  const gateDrawer = retainLinkedGate
+    ? <RoundGateOwner key={linkedGateKey} api={api} actorId={props.actorId} proof={props.roundProof} gate={linkedGate} linkedPresentation={showLinkedGate}>
+        {controller => showLinkedGate && !linkedGate.subject.isLost && ui.drawer({
           ...gateDrawerParts, subject: linkedGate.subject, fallbackTitle: gateDrawerParts.title,
           body: linkedGate.subject.isHeld ? gatePanel(controller)
             : <ReadView query={request}>{() => props.protectedSurface.outcome}</ReadView>,
         })}
       </RoundGateOwner>
-    : ui.drawer({ ...gateDrawerParts, draft: true, body: gatePanel() }));
+    : showGate && ui.drawer({ ...gateDrawerParts, draft: true, body: gatePanel() });
   const selectedIssue = resultsVisible && !gateOpen && !overlay &&
     (linkedOwner.subject.isHeld || linkedOwner.subject.keepsHeldOutput) ? issue : '';
   const workbenchBody = <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">

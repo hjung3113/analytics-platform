@@ -1,5 +1,5 @@
 import { useHostIds } from '../../lib/host/host-seam';
-import { createContext, useContext, useId, useState, type ReactNode } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, personFallbackLabel, requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
@@ -63,7 +63,7 @@ export function gateSubject<T extends GateRound>(identity: string, { canGate, ro
 type GateBinding = ReturnType<typeof useSubject<RoundDetail>>;
 const LinkedGateAdmitted = createContext(true);
 
-function useGateController(action: Action | null, actorId: string, generation: number, canSubmit: boolean, owner?: ReturnType<typeof useWriteAdmission>, gate?: GateBinding, linked = false) {
+function useGateController(action: Action | null, actorId: string, generation: number, canSubmit: boolean, owner?: ReturnType<typeof useWriteAdmission>, gate?: GateBinding, canInteract?: () => boolean) {
   const [stored, setStored] = useState(() => ({ generation, draft: emptyGateDraft(actorId) }));
   const current = stored.generation === generation ? stored : { generation, draft: emptyGateDraft(actorId) };
   if (current !== stored) setStored(current);
@@ -81,7 +81,7 @@ function useGateController(action: Action | null, actorId: string, generation: n
     else update({ result, ...(result.outcome === 'ok' ? { reason: '' } : {}) });
   };
   const fail = (cause: unknown) => { const failure = writeFailure(cause); if (failure) update({ result: failure }); };
-  const canDispatch = () => (!owner || owner.nextStep() === 'send') && (!gate || gate.canSend());
+  const canDispatch = () => (!canInteract || canInteract()) && (!owner || owner.nextStep() === 'send') && (!gate || gate.canSend());
   async function submit(round: RoundDetail) {
     const { decision, reason, riskActor, scope, until } = draft;
     if (!canSubmit || !canDispatch() || !action || action.pending || draft.result?.outcome === 'unknown' || draft.result?.outcome === 'error' || !decision) return;
@@ -104,21 +104,27 @@ function useGateController(action: Action | null, actorId: string, generation: n
     try { const next = await draft.result?.retry?.(); if (next) receive(next); } catch (cause) { fail(cause); }
   }
   const edit = (patch: Partial<GateDraft>) => {
-    if (!linked || canDispatch()) update(patch);
+    if (!canInteract || canDispatch()) update(patch);
   };
   return { draft, update: edit, defaultRiskActor: actorId, pending: action?.pending ?? false, canSubmit, canDispatch, submit, retry, refusal: owner?.refusal ?? null, awaitingProof: owner?.awaitingProof ?? false };
 }
 export type GateController = ReturnType<typeof useGateController>;
 
 /** Only the action leaf is keyed. A lost generation clears the draft and ends its Kernel delivery. */
-export function RoundGateOwner({ api, actorId, proof, gate, linked = false, children }: Pick<GateProps, 'api' | 'actorId'> & {
-  proof: ReadState<RoundDetail>; gate: GateBinding; linked?: boolean; children(controller: GateController): ReactNode;
+export function RoundGateOwner({ api, actorId, proof, gate, linkedPresentation, children }: Pick<GateProps, 'api' | 'actorId'> & {
+  proof: ReadState<RoundDetail>; gate: GateBinding; linkedPresentation?: boolean; children(controller: GateController): ReactNode;
 }) {
   const owner = useWriteAdmission(gate.subject, proof);
   const { action, onAction } = useWriteAction(owner.generation, owner.active);
-  const controller = useGateController(action, actorId, owner.generation, owner.canSubmit, owner, gate, linked);
+  const presented = useRef(false);
+  useLayoutEffect(() => {
+    presented.current = linkedPresentation === true;
+    return () => { presented.current = false; };
+  }, [linkedPresentation]);
+  const canInteract = linkedPresentation === undefined ? undefined : () => presented.current;
+  const controller = useGateController(action, actorId, owner.generation, owner.canSubmit, owner, gate, canInteract);
   return <>{owner.active && <WriteActionSlot key={owner.generation} api={api} name="gateDecide" onAction={onAction} />}
-    <LinkedGateAdmitted.Provider value={!linked || gate.subject.isHeld}>{children(controller)}</LinkedGateAdmitted.Provider>
+    <LinkedGateAdmitted.Provider value={linkedPresentation === undefined || gate.subject.isHeld}>{children(controller)}</LinkedGateAdmitted.Provider>
   </>;
 }
 

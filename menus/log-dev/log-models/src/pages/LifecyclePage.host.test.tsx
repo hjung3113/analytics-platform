@@ -4276,6 +4276,89 @@ describe('Round owner lifetime', () => {
   const linkedAddress = `&round=${ID}&stage=review&view=gate&request=${ID}&attempt=${ID}`;
   const gateDialog = () => within(container).getByRole('dialog', { name: 'Gate 결정' });
   const linkedRequest = { ...request(ID), attempts: [attempt(ID), { ...attempt(B), attemptNo: 2 }] };
+  const closeLinkedGate = () => click(within(gateDialog()).getByRole('button', { name: '상세 닫기' }));
+
+  it('restores the exact linked Gate draft and retry on Back after closing', async () => {
+    const t = host('project', linkedAddress, q =>
+      q.endpoint === 'logLifecycle.requestDetail' ? ok(linkedRequest) : undefined);
+    await waitFor(() => expect(reason()).toBeEnabled());
+    await sendGate(t);
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    const originalReceipt = within(gateDialog()).getByRole('alert').textContent;
+    const originalAddress = window.location.href;
+    const closedQuery = query();
+    closedQuery.set('view', 'verify');
+    closedQuery.sort();
+    const originalKey = t.sent[0]!.request.idempotencyKey;
+
+    closeLinkedGate();
+    await waitFor(() => expect(reason()).toBeNull());
+    expect(within(container).queryByRole('dialog', { name: 'Gate 결정' })).toBeNull();
+    const actualClosedQuery = query();
+    actualClosedQuery.sort();
+    expect(actualClosedQuery.toString()).toBe(closedQuery.toString());
+    expect(window.location.pathname).toBe(new URL(originalAddress).pathname);
+
+    await traverse('back');
+    expect(window.location.href).toBe(originalAddress);
+    await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
+    expect(within(gateDialog()).getByRole('alert').textContent).toBe(originalReceipt);
+    await retryWrite(t);
+    expect(t.sent[1]!.request.idempotencyKey).toBe(originalKey);
+  });
+
+  it('keeps a linked Gate action answered while closed through pending exact reproof', async () => {
+    const pending = deferred<ApiResponse<never>>();
+    let reprove = false;
+    const t = host('project', linkedAddress, q => {
+      if (q.endpoint === 'logLifecycle.requestDetail') return reprove ? pending.promise : ok(linkedRequest);
+      return undefined;
+    });
+    await waitFor(() => expect(reason()).toBeEnabled());
+    await sendGate(t);
+    closeLinkedGate();
+    await waitFor(() => expect(reason()).toBeNull());
+
+    reprove = true;
+    await t.refresh('roundResults');
+    await answer(t, 0, 'unknown');
+    await traverse('back');
+    await waitFor(() => expect(gateDialog()).toBeVisible());
+    expect(reason()).toBeNull();
+    expect(text(retryName)).toBe(false);
+    expect(t.sent).toHaveLength(1);
+
+    await act(async () => pending.resolve(ok(linkedRequest)));
+    await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
+    await retryWrite(t);
+  });
+
+  it('retires a closed linked Gate on exact request denial before access returns', async () => {
+    let denied = false;
+    const t = host('project', linkedAddress, q => {
+      if (q.endpoint === 'logLifecycle.requestDetail') return denied ? rejectedRead('forbidden') : ok(linkedRequest);
+      return undefined;
+    });
+    await waitFor(() => expect(reason()).toBeEnabled());
+    await sendGate(t);
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    closeLinkedGate();
+    await waitFor(() => expect(reason()).toBeNull());
+
+    denied = true;
+    await t.refresh('roundResults');
+    await waitFor(() => expect(container).toHaveTextContent('이 Scope에 접근 권한이 없습니다'));
+    denied = false;
+    await t.refresh('roundResults');
+    await waitFor(() => expect(container).not.toHaveTextContent('이 Scope에 접근 권한이 없습니다'));
+    await traverse('back');
+    await waitFor(emptyGate);
+    await sendGate(t);
+    await waitFor(() => expect(t.sent).toHaveLength(2));
+    expect(t.sent[1]?.request.idempotencyKey).not.toBe(t.sent[0]?.request.idempotencyKey);
+  });
 
   it('admits linked Gate editing and dispatch after the exact request and attempt arrive', async () => {
     const admission = deferred<ApiResponse<never>>();

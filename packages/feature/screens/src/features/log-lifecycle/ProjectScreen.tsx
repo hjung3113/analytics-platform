@@ -304,8 +304,9 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
   const closeOpener = useRef<HTMLButtonElement>(null);
   const requestAllowed = !!selected && selected.status === 'open' && props.canRound && (selectedStage === 'validate' || selectedStage === 'logs');
   const closeAllowed = selected?.status === 'open' && props.canRound && selectedStage === 'send';
-  const canWriteGate = rights.canGate && !!selected && (selected.status === 'open' || linkedGate) &&
+  const canWriteLinkedGate = rights.canGate && !!selected &&
     (open?.id !== selected.id || !gatePermissionWithdrawn(panelWorkspace?.project.gateAvailability?.reasons));
+  const canWriteGate = canWriteLinkedGate && (selected.status === 'open' || linkedGate);
   if (requestRound && (!requestAllowed || selected?.id !== requestRound)) setRequestRound(null);
   const closeSubject = closingRound && closeAllowed && selected?.id === closingRound && visible ? closingRound : null;
   const sendRoundId = visible && selectedStage === 'send' ? selected?.id : undefined;
@@ -400,7 +401,7 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
           canRound={rights.canRound && selected.status === 'open'} canGate={canWriteGate} canContribute={props.canContribute === true && selected.status === 'open'}
           canLink={props.canLink === true && selected.status === 'open'} roundId={selected.id}
           projectQuery={projectQuery}
-          workspaceRound={{ mode: roundMode, round: selected, formatCount, suspended: !visible, hidden: !visible, previewEvidence: files?.previewEvidence, linkedGate }}
+          workspaceRound={{ mode: roundMode, round: selected, formatCount, suspended: !visible, hidden: !visible, previewEvidence: files?.previewEvidence, linkedGate, canWriteLinkedGate }}
           {...(roundMode === 'gate' ? { onWorkspaceReview: ({ requestId, attemptId }: { requestId: string; attemptId: string }) =>
             pageMove(props, { ...workspaceRoundPanelAddress, round: selected.id, stage: 'review', view: 'vf-review', request: requestId, attempt: attemptId }, () => setRoundAddressWarning(null), () => setStageValue('review')), onWorkspaceGateDetail: (patch: Record<string, string>) =>
             props.setState?.({ ...workspaceRoundPanelAddress, ...patch, round: selected.id, stage: 'review', view: 'verify' }) } : {})} />}
