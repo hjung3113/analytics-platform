@@ -20,8 +20,8 @@ function declaredWeights(branch: Record<string, unknown>, count: number): number
   }
   const scaled = sizes.map(size => size / largest);
   const total = scaled.reduce((sum, size) => sum + size, 0);
-  for (let index = 0; index < count; index++) {
-    const share = scaled[index]! / total * 100;
+  for (const [index, size] of scaled.entries()) {
+    const share = size / total * 100;
     if (share === 0) return undefined;
     scaled[index] = weightFromPercent(share);
   }

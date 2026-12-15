@@ -4,7 +4,7 @@ import { isColumn, locate, locatePanel, panelOrder, type FreeBranch, type FreeGr
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, sharedDeclaration, unsizeSharedRows } from './rows';
-import type { Ctx, Fraction, PanelIntent, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
+import type { Ctx, PanelIntent, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
 export const singleGroup = (id: string): FreeGroup => ({ type: 'group', panels: [id], active: id });
 const half: Share = { ofTarget: FULL / 2 };
@@ -25,7 +25,8 @@ function absentLayout(previous: Layout, primary: string): Layout {
 function credit(state: WorkspaceState, spec: WorkspaceSpec, departed: FreeNode, parent: FreeBranch, gone: ReadonlySet<string>): number | undefined {
   if (state.layout.mode === 'stack' && parent.dir === 'column') return undefined;
   const ids = panelOrder(departed);
-  const id = ids.filter((panelId) => state.memory?.marked?.includes(panelId)).at(-1) ?? ids.at(-1)!;
+  const id = ids.filter((panelId) => state.memory?.marked?.includes(panelId)).at(-1) ?? ids.at(-1);
+  if (id === undefined) return undefined;
   const split = spec.panelSplits?.[id];
   const index = parent.children.indexOf(departed);
   const marked = state.memory?.marked?.includes(id);
@@ -50,7 +51,8 @@ function rowShare(id: string, spec: WorkspaceSpec): Share {
 }
 
 function sharedNode(ids: string[], widths: Record<string, number> | undefined): StackRow['node'] {
-  if (ids.length === 1) return singleGroup(ids[0]!);
+  const [first] = ids;
+  if (ids.length === 1 && first !== undefined) return singleGroup(first);
   const weights = ids.map((id) => widths?.[id] ?? Math.floor(FULL / ids.length));
   return {
     type: 'branch', dir: 'row',
@@ -114,18 +116,25 @@ function fitSharedRows(layout: Layout, declarations: readonly SharedRow[], state
     sharedDeclaration(node, [declaration]) ? [{ node, index, declaration }] : []));
   if (!ordered.length) return layout;
   const claimed = new Set(ordered.map(({ index }) => index));
-  const base = root.children.flatMap((node, index) => claimed.has(index) ? [] : [{ node, weight: root.sizes[index]! }]);
+  const base = [];
+  for (const [index, node] of root.children.entries()) {
+    if (claimed.has(index)) continue;
+    const weight = root.sizes[index];
+    if (weight === undefined) return layout;
+    base.push({ node, weight });
+  }
   if (!base.length) return layout;
 
-  const fractions: Fraction[] = ordered.map(({ declaration }) =>
-    state.sharedRows?.[declaration.id]?.share ?? { w: 1, of: root.children.length });
-  const denominator = fractions.reduce((total, { of }) => total / gcd(total, BigInt(of)) * BigInt(of), 1n);
-  const declared = fractions.map(({ w, of }) => BigInt(w) * (denominator / BigInt(of)));
-  const reserved = declared.reduce((total, weight) => total + weight, 0n);
+  const fractions = ordered.map(({ node, declaration }) => ({
+    node, share: state.sharedRows?.[declaration.id]?.share ?? { w: 1, of: root.children.length },
+  }));
+  const denominator = fractions.reduce((total, { share: { of } }) => total / gcd(total, BigInt(of)) * BigInt(of), 1n);
+  const declared = fractions.map(({ node, share: { w, of } }) => ({ node, weight: BigInt(w) * (denominator / BigInt(of)) }));
+  const reserved = declared.reduce((total, { weight }) => total + weight, 0n);
   if (reserved >= denominator) return layout;
   const baseTotal = BigInt(sumWeights(base.map(({ weight }) => weight)));
   const entries = base.map(({ node, weight }) => ({ node, weight: BigInt(weight) * (denominator - reserved) }));
-  const managed = ordered.map(({ node }, index) => ({ node, weight: declared[index]! * baseTotal }));
+  const managed = declared.map(({ node, weight }) => ({ node, weight: weight * baseTotal }));
   const at = Math.min(...claimed);
   const combined = [...entries.slice(0, at), ...managed, ...entries.slice(at)];
   const common = combined.reduce((factor, { weight }) => gcd(factor, weight), 0n);
@@ -210,7 +219,10 @@ export function reconcileStage(
       fallback.add(record.panelId);
     }
   }
-  if (deferFlatten && restored.size && layout.mode === 'fit') layout = { ...layout, root: normalizeTree(layout.root)! };
+  if (deferFlatten && restored.size && layout.mode === 'fit') {
+    const root = normalizeTree(layout.root);
+    if (root) layout = { ...layout, root };
+  }
   if (marked?.length) for (const id of arrivals) {
     if (marked.includes(id) && !restored.has(id)) fallback.add(id);
   }
@@ -219,8 +231,9 @@ export function reconcileStage(
   const primaryJoinsRow = awaiting.has(spec.primaryId) && !fallback.has(spec.primaryId)
     && !!spec.sharedRows?.some(row => row.panels.includes(spec.primaryId));
   if (!primaryJoinsRow && !locatePanel(layout, spec.primaryId)) {
-    const first = layoutPanelOrder(layout)[0]!;
-    layout = insert(layout, singleGroup(spec.primaryId), { panelId: first, position: 'center' }, half, { tabIndex: 0 }).layout;
+    const [first] = layoutPanelOrder(layout);
+    layout = first === undefined ? absentLayout(layout, spec.primaryId)
+      : insert(layout, singleGroup(spec.primaryId), { panelId: first, position: 'center' }, half, { tabIndex: 0 }).layout;
     awaiting.delete(spec.primaryId);
   }
 
@@ -263,7 +276,8 @@ export function reconcileStage(
     }
   }
   for (const id of ordinary) {
-    const current = locatePanel(layout, spec.primaryId)!;
+    const current = locatePanel(layout, spec.primaryId);
+    if (!current) break;
     layout = insert(layout, singleGroup(id), { panelId: spec.primaryId, position: 'center' }, half, { tabIndex: current.group.panels.length }).layout;
   }
   layout = carryRows(state.layout, layout, spec);

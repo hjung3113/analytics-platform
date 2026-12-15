@@ -54,8 +54,8 @@ function samePick(a: Pick | undefined, b: Pick | undefined) {
 
 function sameZones(a: Zone[], b: Zone[]) {
   return a.length === b.length && a.every((zone, index) => {
-    const other = b[index]!;
-    return zone.group === other.group && zone.panelId === other.panelId && zone.reason === other.reason
+    const other = b[index];
+    return other !== undefined && zone.group === other.group && zone.panelId === other.panelId && zone.reason === other.reason
       && zone.rect.left === other.rect.left && zone.rect.top === other.rect.top && zone.rect.width === other.rect.width && zone.rect.height === other.rect.height;
   });
 }

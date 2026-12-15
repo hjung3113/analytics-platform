@@ -76,9 +76,8 @@ export function layoutWithRowPx(state: WorkspaceState, ctx: Ctx): Layout {
   const { spec, viewport } = ctx;
   const { layout } = state;
   if (layout.mode !== 'stack' || viewport === null) return layout;
-  if (!automaticRows(state, spec)) return allocateStackRows(state, ctx).layout;
-  const first = layout.rows[0]!; // automaticRows requires a first row.
-  const companion = layout.rows[1];
+  const [first, companion] = layout.rows;
+  if (!first || !automaticRows(state, spec)) return allocateStackRows(state, ctx).layout;
   const entire = clampRow(viewport.oneRow, first.node, ctx);
   if (!companion) return { mode: 'stack', rows: [{ ...first, px: entire }] };
   const top = Math.ceil((entire - STACK_GAP) / 2);
@@ -243,16 +242,17 @@ function assignRows(before: StackLayout, after: StackLayout, spec: WorkspaceSpec
     taken.add(old);
     donors[next] = old;
   };
-  const overlap = (ids: string[], old: number) => ids.reduce((sum, id) => sum + Number(residents[old]!.has(id)), 0);
   const eligible = (next: number, old: number) => {
-    const px = before.rows[old]!.px;
+    const px = before.rows[old]?.px;
+    const row = after.rows[next];
     return !taken.has(old) && px !== undefined
-      && (!retainHeights || keepRowPx(px, after.rows[next]!.node, spec) === after.rows[next]!.px);
+      && (!retainHeights || (row !== undefined && keepRowPx(px, row.node, spec) === row.px));
   };
 
   const matchExact = (from: ReadonlySet<string>[], to: string[][]) => {
     for (const [index, ids] of to.entries()) {
-      if (donors[index] !== undefined || !ids.length || isCreated(members[index]!)) continue;
+      const original = members[index];
+      if (donors[index] !== undefined || !ids.length || !original || isCreated(original)) continue;
       const exact = from.findIndex((previous, old) => eligible(index, old)
         && previous.size === ids.length && ids.every(id => previous.has(id)));
       if (exact >= 0) give(index, exact);
@@ -267,19 +267,20 @@ function assignRows(before: StackLayout, after: StackLayout, spec: WorkspaceSpec
   matchExact(residents, members);
   // Stable sort keeps the original row order when score and destination tie.
   const candidates = after.rows.flatMap((row, index) => {
-    const ids = members[index]!;
+    const ids = members[index];
     // An exact predecessor owns the row even if it has no height to give.
-    if (isCreated(ids) || donors[index] !== undefined || residents.some(previous => previous.size === ids.length && ids.every(id => previous.has(id)))) return [];
+    if (!ids || isCreated(ids) || donors[index] !== undefined || residents.some(previous => previous.size === ids.length && ids.every(id => previous.has(id)))) return [];
     const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
     return before.rows.flatMap((previous, old) => {
-      if (!eligible(index, old)) return [];
-      const common = overlap(members[index]!, old);
+      const resident = residents[old];
+      if (!resident || !eligible(index, old)) return [];
+      const common = ids.reduce((sum, id) => sum + Number(resident.has(id)), 0);
       const sameShared = shared !== undefined && sharedDeclaration(previous.node, spec.sharedRows)?.id === shared;
       return common || sameShared ? [{ index, old, score: 2 * common + Number(sameShared) }] : [];
     });
   }).sort((left, right) => right.score - left.score || left.index - right.index);
   for (const { index, old } of candidates) {
-    if ((retainHeights || after.rows[index]!.px === undefined) && donors[index] === undefined && !taken.has(old)) give(index, old);
+    if ((retainHeights || after.rows[index]?.px === undefined) && donors[index] === undefined && !taken.has(old)) give(index, old);
   }
   return donors;
 }
@@ -289,7 +290,7 @@ export function carryRows(before: Layout, after: Layout, spec: WorkspaceSpec, cr
   const donors = assignRows(before, after, spec, { created });
   const rows = after.rows.map((row, index) => {
     const old = donors[index];
-    const px = row.px ?? (old === undefined ? undefined : before.rows[old]!.px);
+    const px = row.px ?? (old === undefined ? undefined : before.rows[old]?.px);
     return px === undefined ? row : reusePx(row, keepRowPx(px, row.node, spec));
   });
   return rows.every((row, index) => row === after.rows[index]) ? after : { ...after, rows };
@@ -311,7 +312,8 @@ export function sizeSharedSplit(state: WorkspaceState, created: string | undefin
 }
 
 export function fitFromStack(rows: StackRow[]): FreeNode {
-  if (rows.length === 1) return rows[0]!.node;
+  const [first] = rows;
+  if (rows.length === 1 && first) return first.node;
   const sizes = rows.map(({ px }) => px ?? NEW_ROW_HEIGHT);
   const total = sumWeights(sizes);
   // Use a bounded sum for unusually tall rows while keeping every share positive.

@@ -3,7 +3,10 @@ import { intentOf } from './stage';
 import type { WorkspaceSpec, WorkspaceState } from './types';
 
 function sameItems<T>(left: readonly T[], right: readonly T[], equal: (a: T, b: T) => boolean): boolean {
-  return left === right || (left.length === right.length && left.every((item, index) => equal(item, right[index]!)));
+  return left === right || (left.length === right.length && left.every((item, index) => {
+    const peer = right[index];
+    return peer !== undefined && equal(item, peer);
+  }));
 }
 
 function sameValue<T>(left: T, right: T): boolean {

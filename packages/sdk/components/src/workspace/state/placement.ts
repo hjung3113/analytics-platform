@@ -11,7 +11,10 @@ export function sameStructure(left: FreeNode, right: FreeNode, { ignoreTabOrder 
       && left.panels.every((id, index) => ignoreTabOrder ? right.panels.includes(id) : id === right.panels[index]);
   }
   return right.type === 'branch' && left.dir === right.dir && left.children.length === right.children.length
-    && left.children.every((child, index) => sameStructure(child, right.children[index]!, { ignoreTabOrder }));
+    && left.children.every((child, index) => {
+      const peer = right.children[index];
+      return peer !== undefined && sameStructure(child, peer, { ignoreTabOrder });
+    });
 }
 
 function findMatchingNode(layout: Layout, slot: Slot, outside?: readonly string[]) {
@@ -26,7 +29,7 @@ function findMatchingNode(layout: Layout, slot: Slot, outside?: readonly string[
   const match = locatePanel(layout, first);
   if (!match) return undefined;
   const { row } = match;
-  let node = layout.mode === 'fit' ? layout.root : layout.rows[row]!.node;
+  let node = layout.mode === 'fit' ? layout.root : layout.rows[row]?.node;
   const path: number[] = [];
   const inside = outside && panelOrder(remaining);
   // Pick the outermost node containing the saved members and no outside
@@ -38,9 +41,10 @@ function findMatchingNode(layout: Layout, slot: Slot, outside?: readonly string[
     return inside.every(id => ids.includes(id)) && ids.every(id => !outside.includes(id));
   };
   for (const index of [...match.path, undefined]) {
+    if (!node) break;
     if (hasPosition(node)) return sameStructure(node, remaining) ? { path, row } : undefined;
     if (index === undefined || node.type !== 'branch') break;
-    node = node.children[index]!;
+    node = node.children[index];
     path.push(index);
   }
   return undefined;
@@ -48,7 +52,10 @@ function findMatchingNode(layout: Layout, slot: Slot, outside?: readonly string[
 
 function matchingRows(layout: Layout, expected: FreeNode[]): boolean {
   return layout.mode === 'stack' && expected.length === layout.rows.length
-    && expected.every((node, index) => sameStructure(node, layout.rows[index]!.node));
+    && expected.every((node, index) => {
+      const row = layout.rows[index];
+      return row !== undefined && sameStructure(node, row.node);
+    });
 }
 
 export function matchesPlacement(layout: Layout, { slot, outside }: DepartureRecord): boolean {
@@ -139,7 +146,12 @@ export function captureDepartures(
   if (before) {
     const order = before.mode === 'fit' ? panelOrder(before.root) : before.rows.flatMap(({ node }) => panelOrder(node));
     const index = new Map(order.map((id, at) => [id, at]));
-    captured.sort((left, right) => index.get(left.panelId)! - index.get(right.panelId)!);
+    captured.sort((left, right) => {
+      const a = index.get(left.panelId);
+      const b = index.get(right.panelId);
+      if (a === undefined) return b === undefined ? 0 : 1;
+      return b === undefined ? -1 : a - b;
+    });
   }
   for (const record of captured) {
     const { panelId, slot } = record;
