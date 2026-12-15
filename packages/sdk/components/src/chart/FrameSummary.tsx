@@ -81,7 +81,7 @@ export function FrameSummary({
       {/* Range and per-series stats wrap inside this column (stats move to a second line) so the actions keep their place and the row never scrolls sideways. */}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-1">
         <span className="whitespace-nowrap font-semibold tabular">{t('selectedRange')}: {xType === 'time' ? `${fmt(selection.from)} – ${fmt(selection.to)}` : `${labelOf(selection.from)} – ${labelOf(selection.to)}`}</span>
-        {selectionCounts.map(c => <span key={c.s.id} className="whitespace-nowrap tabular text-text-secondary">{c.s.name}: n={c.n}{c.avg !== null && ` · avg ${fmtOf(c.s)(c.avg)} · max ${fmtOf(c.s)(c.max!)}`} {unitOf(c.s)}</span>)}
+        {selectionCounts.map(c => <span key={c.s.id} className="whitespace-nowrap tabular text-text-secondary">{c.s.name}: n={c.n}{c.avg !== null && c.max !== null && ` · avg ${fmtOf(c.s)(c.avg)} · max ${fmtOf(c.s)(c.max)}`} {unitOf(c.s)}</span>)}
         {selectionCounts.length > 0 && selectionCounts.every(c => c.n === 0) && <span className="text-text-secondary">{m('chartNoValuesInRange')}</span>}
       </div>
       {!nextAnalysis && <div className="ms-auto flex shrink-0 items-center gap-1 whitespace-nowrap">

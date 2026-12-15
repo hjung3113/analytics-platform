@@ -41,6 +41,12 @@ function resolvedRange(categories: readonly string[], value: Selection | null): 
   return from >= 0 && to >= from ? [from, to] : null;
 }
 
+function rangeAt(categories: readonly string[], [a, b]: RangeIndices): Selection | null {
+  const from = categories[a];
+  const to = categories[b];
+  return from === undefined || to === undefined ? null : { from, to };
+}
+
 function matchRange(a: Selection | null, b: Selection | null) {
   return a?.from === b?.from && a?.to === b?.to;
 }
@@ -68,6 +74,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
   useLayoutEffect(() => {
     const overlay = layer.current;
     if (!host || !overlay || brushing) return;
+    const hostElement = host;
     const [before, after, band, rail, start, end, move] = Array.from(overlay.children) as HTMLElement[];
     if (!before || !after || !band || !rail || !start || !end || !move) return;
     const startBar = start.firstElementChild as HTMLElement;
@@ -89,7 +96,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       node.style.width = `${width}px`;
       node.style.height = `${height}px`;
     };
-    function paint() {
+    const paint = () => {
       if (!plot) return;
       const range = visual ?? resolvedRange(live.current.categories, live.current.value);
       const [a, b] = range ?? [0, live.current.categories.length - 1];
@@ -102,27 +109,27 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       const top = Math.max(0, y - RAIL_HEIGHT);
       const selected = range !== null && hi > lo;
       const target = Math.min(RAIL_HEIGHT, (hi - lo) / 2);
-      place(rail!, x, top, width, y - top);
-      place(before!, x, y, lo - x, height);
-      place(after!, hi, y, x + width - hi, height);
-      place(band!, lo, y, hi - lo, height);
-      place(start!, lo, top, target, y - top);
-      place(end!, hi - target, top, target, y - top);
+      place(rail, x, top, width, y - top);
+      place(before, x, y, lo - x, height);
+      place(after, hi, y, x + width - hi, height);
+      place(band, lo, y, hi - lo, height);
+      place(start, lo, top, target, y - top);
+      place(end, hi - target, top, target, y - top);
       // Keep the hit targets inside the band and center each bar over its one-pixel border.
       const barOffset = Math.max(0, target - BAND_BORDER_WIDTH) / 2;
       startBar.style.translate = `${-barOffset}px`;
       endBar.style.translate = `${barOffset}px`;
-      place(move!, lo + target, top, Math.max(RAIL_HEIGHT, hi - lo - 2 * target), y - top);
-      for (const node of [before!, after!, band!]) node.hidden = !selected;
-      start!.toggleAttribute('data-active', selected && from >= x - 1);
-      end!.toggleAttribute('data-active', selected && to <= x + width + 1);
-      move!.toggleAttribute('data-active', selected && hi - lo >= 3 * RAIL_HEIGHT && anchorClick === null);
-    }
+      place(move, lo + target, top, Math.max(RAIL_HEIGHT, hi - lo - 2 * target), y - top);
+      for (const node of [before, after, band]) node.hidden = !selected;
+      start.toggleAttribute('data-active', selected && from >= x - 1);
+      end.toggleAttribute('data-active', selected && to <= x + width + 1);
+      move.toggleAttribute('data-active', selected && hi - lo >= 3 * RAIL_HEIGHT && anchorClick === null);
+    };
     function readPlot() {
       measure = 0;
       const previous = plot;
       plot = chart.isDisposed?.() ? null : geometryOf(chart);
-      const bounds = drag ? host!.getBoundingClientRect() : null;
+      const bounds = drag ? hostElement.getBoundingClientRect() : null;
       if (bounds && (!previous || !plot || previous.first !== plot.first || previous.step !== plot.step
         || previous.x !== plot.x || previous.y !== plot.y || previous.width !== plot.width || previous.height !== plot.height
         || leftOffset !== bounds.left || topOffset !== bounds.top)) {
@@ -148,17 +155,16 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
         live.current.onChange(next);
       }
     }
-    function emitIndices([a, b]: RangeIndices, gesture?: Drag) {
-      const from = live.current.categories[a];
-      const to = live.current.categories[b];
-      if (from !== undefined && to !== undefined) emit({ from, to }, gesture);
+    function emitIndices(indices: RangeIndices, gesture?: Drag) {
+      const range = rangeAt(live.current.categories, indices);
+      if (range) emit(range, gesture);
     }
     function stopSpring({ preserveVisual = false } = {}) {
       cancelAnimationFrame(spring);
       spring = 0;
       springTarget = null;
       if (!preserveVisual) visual = null;
-      if (!drag?.moved) host!.removeAttribute('data-direct-range-moving');
+      if (!drag?.moved) hostElement.removeAttribute('data-direct-range-moving');
       paint();
     }
     function dragPosition(gesture: Drag, initial: RangeIndices, clientX: number, geometry: Geometry) {
@@ -190,7 +196,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       suppressClick = false;
       flushMeasure();
       if (!plot || drag || event.button !== 0 || !event.isPrimary || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
-      const bounds = host!.getBoundingClientRect();
+      const bounds = hostElement.getBoundingClientRect();
       leftOffset = bounds.left;
       topOffset = bounds.top;
       const x = event.clientX - leftOffset;
@@ -216,8 +222,8 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       if (!drag || drag.pointer !== event.pointerId || !plot) return;
       if (!drag.moved && Math.abs(event.clientX - drag.lastX) < DRAG_DISTANCE) return;
       if (!drag.moved) {
-        host!.setPointerCapture(event.pointerId);
-        host!.setAttribute('data-direct-range-moving', '');
+        hostElement.setPointerCapture(event.pointerId);
+        hostElement.setAttribute('data-direct-range-moving', '');
         anchorClick = null;
       }
       drag.moved = true;
@@ -235,9 +241,9 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       if (ended) {
         cancelAnimationFrame(measure);
         measure = 0;
-        host!.removeAttribute('data-direct-range-moving');
+        hostElement.removeAttribute('data-direct-range-moving');
       }
-      if (ended && host!.hasPointerCapture(ended.pointer)) host!.releasePointerCapture(ended.pointer);
+      if (ended && hostElement.hasPointerCapture(ended.pointer)) hostElement.releasePointerCapture(ended.pointer);
       if (ended?.moved) suppressClick = true;
       return ended;
     }
@@ -258,12 +264,13 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       }
       flushMeasure();
       if (!drag) return;
-      const bounds = host!.getBoundingClientRect();
+      const bounds = hostElement.getBoundingClientRect();
       if (!plot || leftOffset !== bounds.left || topOffset !== bounds.top) {
         cancelGesture();
         return;
       }
-      const ended = detachDrag()!;
+      const ended = detachDrag();
+      if (!ended) return;
       if (!ended.moved) {
         if (ended.rail) {
           const hit = ended.anchor;
@@ -278,17 +285,18 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       const count = live.current.categories.length;
       const speed = event.timeStamp - ended.at > RANGE_RELEASE.rest ? 0 : ended.velocity;
       const target = settleRange(ended.grip, ended.initial, ended.anchor, point, count);
-      if (prefersReducedMotion()) {
+      const range = rangeAt(live.current.categories, target);
+      if (!range || prefersReducedMotion()) {
         stopSpring();
-        emitIndices(target, ended);
+        if (range) emit(range, ended);
         return;
       }
       const last = changeRange(
         ended.grip, ended.visualStart, ended.anchor, dragPosition(ended, ended.visualStart, event.clientX, plot), count,
       );
-      springTarget = { from: live.current.categories[target[0]]!, to: live.current.categories[target[1]]! };
+      springTarget = range;
       const started = performance.now();
-      function animate(now: number) {
+      const animate = (now: number) => {
         const elapsed = now - started;
         if (elapsed >= RANGE_RELEASE.duration) { stopSpring(); return; }
         const speedOf = (from: number, to: number) => from !== to || ended.grip === 'band' ? speed : 0;
@@ -298,12 +306,12 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
         ];
         paint();
         spring = requestAnimationFrame(animate);
-      }
+      };
       visual = last;
-      host!.setAttribute('data-direct-range-moving', '');
+      hostElement.setAttribute('data-direct-range-moving', '');
       spring = requestAnimationFrame(animate);
       paint();
-      emitIndices(target, ended);
+      emit(range, ended);
     }
     function filterClick(event: MouseEvent) {
       if (!suppressClick) return;
@@ -316,7 +324,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       const grip = target.closest<HTMLElement>('[data-range-grip]')?.dataset.rangeGrip;
       const range = resolvedRange(live.current.categories, live.current.value);
       if (!range || !plot || (grip && grip !== 'band') || event.shiftKey) return;
-      const bounds = host!.getBoundingClientRect();
+      const bounds = hostElement.getBoundingClientRect();
       const y = event.clientY - bounds.top;
       const point = (event.clientX - bounds.left - plot.first) / plot.step;
       const [start, end] = range;
@@ -406,10 +414,8 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     let target = origin + (direction ?? 0);
     if (event.key === 'Home') target = 0;
     if (event.key === 'End') target = categories.length - 1;
-    const [from, to] = changeRange(grip, [a, b], origin, target, categories.length);
-    const first = categories[from];
-    const last = categories[to];
-    if (first !== undefined && last !== undefined) onChange({ from: first, to: last });
+    const range = rangeAt(categories, changeRange(grip, [a, b], origin, target, categories.length));
+    if (range) onChange(range);
   }
 
   const area = 'absolute left-0 top-0';
