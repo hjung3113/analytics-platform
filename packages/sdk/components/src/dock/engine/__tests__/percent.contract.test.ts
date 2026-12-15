@@ -9,10 +9,10 @@ import {
   movePanel,
   normalizeDockTree,
   removePanel,
-  resizeBoundary,
   type DockNode,
   validPercentSizes,
 } from '../../percent';
+import { resizeBoundary } from '../../index';
 import type { DockEdit } from '../../dockTypes';
 import { insert } from '../edit';
 import { normalizeTree } from '../normalize';
@@ -98,6 +98,12 @@ it('applies the host sash to a nested branch without quantizing unrelated percen
   expect(applyPercentEdit(tree, { kind: 'resize', path: { row: 0, path: [0] }, px: [20, 80], index: 0,
     limits: [{ minimum: 0, maximum: 100 }, { minimum: 0, maximum: 100 }] }))
     .toEqual(branch('row', tree.sizes, branch('column', [20, 80], tab('a'), tab('b')), c));
+});
+
+it('refuses a legacy boundary resize when the second child has no share', () => {
+  const tree: DockNode = branch('row', [100], tab('a'), tab('b'));
+  expect(resizeBoundary(tree, [], 0, 2, [0, 0])).toBe(tree);
+  expect(tree).toEqual(branch('row', [100], tab('a'), tab('b')));
 });
 
 it('keeps dropped tabs active and retains exact weights on unaffected board branches', () => {
