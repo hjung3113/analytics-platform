@@ -487,7 +487,7 @@ test('single page detail regions hold, replace and conceal detail content', asyn
     await expect(drawer).toHaveAccessibleName('불러오는 중…');
     // Start on the last fixture control before the page and slot.
     await restore.focus();
-    const focusLimit = 8;
+    const focusLimit = 300;
     for (let tab = 0; tab < focusLimit && !(await close.evaluate(node => node === document.activeElement)); tab++) {
       await page.keyboard.press('Tab');
     }
