@@ -356,6 +356,106 @@ describe.skipIf(!runIntegration)('Saved Survey definition reuse (#1074)', () => 
     );
     return { ...rows.rows[0], audits: await creationAuditCount(), counter: await counter() };
   }
+
+  it.each(['unreadable', 'readable'] as const)(
+    'uses current Survey visibility for create replay when the Survey is %s',
+    async (visibility) => {
+      const payload = body();
+      const key = trackedKey();
+      const created = await post(developerCookie, payload, key);
+      expect(created.statusCode).toBe(201);
+      const survey = surveyDtoSchema.parse(created.json());
+      expect(survey).toMatchObject({
+        primary_managed_system_id: systemId,
+        created_by: developerId,
+        operator_actor_id: developerId,
+      });
+      const destinationId = await insertMsDirectly(
+        appHandle,
+        WORKSPACE_ID,
+        uid(prefix),
+        'Destination',
+      );
+      systemIds.push(destinationId);
+      if (visibility === 'readable')
+        await grantCapability(
+          appHandle,
+          WORKSPACE_ID,
+          developerId,
+          'survey.read',
+          destinationId,
+          adminId,
+        );
+      await denyCapability(
+        appHandle,
+        WORKSPACE_ID,
+        developerId,
+        'survey.manage',
+        destinationId,
+        adminId,
+      );
+      const url = `/surveys/${survey.id}`;
+      const moved = await app.inject({
+        method: 'PATCH',
+        url,
+        headers: { ...headers(adminCookie), 'idempotency-key': trackedKey() },
+        payload: { primary_managed_system_id: destinationId, operator_actor_id: adminId },
+      });
+      expect(moved.statusCode).toBe(200);
+      const currentAuthority = {
+        primary_managed_system_id: destinationId,
+        created_by: developerId,
+        operator_actor_id: adminId,
+      };
+      expect(moved.json()).toMatchObject(currentAuthority);
+      const detail = await app.inject({ method: 'GET', url, headers: headers(developerCookie) });
+      if (visibility === 'readable') {
+        expect(detail.statusCode).toBe(200);
+        expect(detail.json()).toMatchObject(currentAuthority);
+      } else {
+        expect(detail.statusCode).toBe(404);
+        expect(detail.json()).toMatchObject({ code: 'not_found.record' });
+      }
+
+      const beforeReplay = await effects();
+      const replay = await post(developerCookie, payload, key);
+      if (visibility === 'readable') {
+        expect(replay.statusCode).toBe(created.statusCode);
+        expect(replay.json()).toEqual(created.json());
+      } else {
+        expect(replay.statusCode, 'replay follows current Survey visibility').toBe(detail.statusCode);
+        expect(replay.json()).toEqual(detail.json());
+      }
+      expect(await effects()).toEqual(beforeReplay);
+    },
+  );
+
+  it('returns the missing Survey response on create replay', async () => {
+    const payload = body({ starting_point: undefined });
+    const key = trackedKey();
+    const created = await post(developerCookie, payload, key);
+    expect(created.statusCode).toBe(201);
+    const { id } = surveyDtoSchema.parse(created.json());
+    const removed = await migrateHandle.pool.query(
+      'delete from survey.surveys where workspace_id=$1 and id=$2',
+      [WORKSPACE_ID, id],
+    );
+    expect(removed.rowCount).toBe(1);
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/surveys/${id}`,
+      headers: headers(developerCookie),
+    });
+    expect(detail.statusCode).toBe(404);
+    expect(detail.json()).toMatchObject({ code: 'not_found.record' });
+
+    const beforeReplay = await effects();
+    const replay = await post(developerCookie, payload, key);
+    expect(replay.statusCode, 'replay follows current Survey existence').toBe(detail.statusCode);
+    expect(replay.json()).toEqual(detail.json());
+    expect(await effects()).toEqual(beforeReplay);
+  });
+
   it.each([
     ['edited prompt', 409, 'conflict.stale_write'],
     ['read deny', 404, 'not_found.record'],
