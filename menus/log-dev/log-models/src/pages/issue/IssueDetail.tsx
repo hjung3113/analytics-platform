@@ -83,16 +83,23 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   }
   const filesParams = { issueId, categories: ['attachment'] };
   const firstFiles = api.useRead<IssueActivityPage>('validationIssueActivity', filesParams, !!readable, binding);
+  const fileProof = proveRead(firstFiles, page => page);
   const loadingFiles = firstFiles.status === 'loading';
   const filePages = useCursorWalk({
     binding, first: firstFiles, newestFirst: true,
-    useNext: cursor => api.useRead<IssueActivityPage>('validationIssueActivity', { ...filesParams, cursor }, cursor !== undefined && !!readable, binding),
+    useNext: cursor => {
+      const next = api.useRead<IssueActivityPage>('validationIssueActivity', { ...filesParams, cursor }, cursor !== undefined && !!readable, binding);
+      // The cursor walk understands a denied or answered hidden page as terminal.
+      // Classify the active page like the first read, while leaving cursor expiry to the walk.
+      return cursor !== undefined && next.code !== 'cursor_invalid' && proveRead(next, page => page).kind === 'lost'
+        ? { ...next, status: 'done', data: null } : next;
+    },
     select: page => ({ rows: page.rows, cursor: page.olderCursor }),
   });
   const bindingOwner = useContext(IssueAttachmentContext);
   const attachmentOwner = bindingOwner?.issueId === issueId ? bindingOwner : null;
   const publish = attachmentOwner?.publish;
-  const fileProof = proveRead(firstFiles, page => page);
+  const fileListLost = fileProof.kind === 'lost' || fileProof.gateClosed || !!filePages.blocked;
   const linkSubject = evaluateSubject(identity, exactIssue, fileProof,
     requireRight(!pages.blocked && !filePages.blocked && canContribute));
   let linkAdmission: IssueLinkAdmission = 'wait';
@@ -100,6 +107,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   else if (linkSubject.isHeld && !outerReading) linkAdmission = 'send';
   useLayoutEffect(() => () => publish?.('wait'), [publish]);
   useLayoutEffect(() => { publish?.(linkAdmission); }, [linkAdmission, publish]);
+  const showFileRows = fileProof.kind === 'held' && !filePages.blocked;
   const files = filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.action === 'attached' && entry.fileName !== null
     ? [{ id: entry.attachmentId, fileName: entry.fileName, sizeBytes: entry.sizeBytes, uploadedBy: entry.actorId, uploadedAt: entry.at }] : []);
   const archivedAttachmentIds = new Set(filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.fileName === null
@@ -109,7 +117,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   const remove = useMenuAction(validationIssueDeleteFile);
   const { fetch } = useMenuFetch(issueAttachmentPreviewEndpoint);
   const preview = useFileAttachmentPreview({
-    files: filePages.blocked ? [] : files, canCite: !!citations && canContribute && !commentLocked,
+    files: showFileRows ? files : [], canCite: !!citations && canContribute && !commentLocked,
     archivedAttachmentIds, citationCheckPending: loadingFiles,
     draft: citations?.draft ?? null, updateDraft: update => citations?.updateDraft(update),
     fetchPreview: (request, signal) => {
@@ -123,11 +131,21 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
       if (livePreview.current && !ref.deleted && ref.fileName !== null) preview.openReference(ref.attachmentId, ref.fileName, ref);
     }} />;
   const canDelete = can(validationIssueDeleteFile.permission);
+  const canAttach = canContribute && !!attachmentOwner;
+  let pickerReason: string | undefined;
   let fileStatus: ReactNode;
-  if (firstFiles.status === 'error' && !firstFiles.denied || filePages.error) {
-    fileStatus = <div className="flex flex-wrap items-center gap-2"><p role="alert" className="t-caption">{tx(fileMessages.listFailed)}</p>
-      <Button type="button" size="sm" variant="outline" onClick={filePages.error ? filePages.retry : firstFiles.retry}>{t('retry')}</Button></div>;
-  } else if (canContribute && loadingFiles) {
+  if (fileListLost) {
+    pickerReason = tx(fileMessages.listUnavailable);
+    if (!canAttach) fileStatus = <p className="t-caption">{pickerReason}</p>;
+  } else if (fileProof.kind === 'blocked' || filePages.error) {
+    const failedFirst = fileProof.kind === 'blocked';
+    const message = tx(fileMessages.listFailed);
+    if (failedFirst) pickerReason = message;
+    fileStatus = <div className="flex flex-wrap items-center gap-2">
+      {(!failedFirst || !canAttach) && <p role="alert" className="t-caption">{message}</p>}
+      <Button type="button" size="sm" variant="outline" onClick={failedFirst ? firstFiles.retry : filePages.retry}>{t('retry')}</Button></div>;
+  } else if (canAttach && loadingFiles) {
+    pickerReason = tx(fileMessages.listReading);
     fileStatus = <LoadingBlock rows={1} height={32} />;
   } else if (filePages.cursor) {
     fileStatus = <Button type="button" size="sm" variant="outline" disabled={filePages.loading} onClick={filePages.load}>{tx(fileMessages.more)}</Button>;
@@ -152,8 +170,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   };
 
   const link = attachmentOwner?.link ?? { attach: () => {}, pending: false, failures: [] };
-  const showFiles = !!readable && !filePages.blocked;
-  const uploader = useActorLabels(showFiles ? files.map(file => file.uploadedBy) : []);
+  const uploader = useActorLabels(showFileRows ? files.map(file => file.uploadedBy) : []);
   let regions: DetailDrawerRegions;
   if (readable) {
     const count = new Set(pages.rows.filter(row => row.roundId !== readable.firstRoundId).map(row => row.roundId)).size;
@@ -177,12 +194,14 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           : null}
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
         <IssueDetailLoading loading={loadingFiles || roundNamesLoading} />
-        {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute && !!attachmentOwner} canDelete={canDelete}
+        <FileAttachmentRegion generation={JSON.stringify([issueId, attachmentOwner?.generation])}
+          files={showFileRows ? files : []} canAttach={canAttach} canDelete={canDelete}
+          {...(attachmentOwner && { picker: { canPickFile: attachmentOwner.canPickFile, disabledReason: pickerReason } })}
           onPreview={openFile} link={link} attachmentQueryPending={loadingFiles} status={fileStatus}
           linkFailed={fileMessages.linkFailed} deleteHint={outerReading ? fileMessages.reading : fileMessages.removeHint} deletePending={remove.pending}
-          disabledReason={outerReading ? tx(fileMessages.reading) : undefined}
+          disabledReason={fileListLost ? pickerReason : outerReading ? tx(fileMessages.reading) : undefined}
           deleteFile={(attachmentId, reason) => dispatch(() => remove.run({ issueId, attachmentId, reason }))}
-          renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · {uploader(file.uploadedBy)}</>} />}
+          renderMetadata={file => <>{formatSummaryTime(file.uploadedAt, lang)} · {uploader(file.uploadedBy)}</>} />
       </div>,
       // The SDK label–value list (owner 2026-12-08); `property` keeps a 120px label so the value, and the state form in it, keeps
       // the 18rem track's width.

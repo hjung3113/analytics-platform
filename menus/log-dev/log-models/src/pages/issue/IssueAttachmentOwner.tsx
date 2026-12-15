@@ -7,6 +7,8 @@ export type IssueLinkAdmission = 'send' | 'wait' | 'discard';
 type IssueAttachmentBinding = {
   issueId: string;
   link: ReturnType<typeof useFileLinkQueue>;
+  generation: number;
+  canPickFile(): boolean;
   publish(decision: IssueLinkAdmission): void;
 };
 
@@ -35,15 +37,15 @@ function IssueLinkSlot({ issueId, admitRound, bind }: {
   bind(binding: IssueAttachmentBinding | null): void;
 }) {
   const { pending, run } = useMenuAction(validationIssueAttachFiles);
-  const [admission, setAdmission] = useState<{ decision: IssueLinkAdmission; generation: object }>(
-    () => ({ decision: 'wait', generation: {} }),
+  const [admission, setAdmission] = useState<{ decision: IssueLinkAdmission; generation: number }>(
+    () => ({ decision: 'wait', generation: 0 }),
   );
   const committed = useRef(admission);
   const publish = useCallback((decision: IssueLinkAdmission) => {
     const previous = committed.current;
     if (previous.decision === decision) return;
     // Expire captured callbacks even if a later read proves this same Issue again.
-    const next = { decision, generation: decision === 'discard' ? {} : previous.generation };
+    const next = { decision, generation: previous.generation + (decision === 'discard' ? 1 : 0) };
     committed.current = next;
     setAdmission(next);
   }, []);
@@ -54,9 +56,10 @@ function IssueLinkSlot({ issueId, admitRound, bind }: {
     if (live.generation !== generation || live.decision === 'discard') return 'discard';
     return live.decision === 'send' ? admitRound?.() ?? 'send' : live.decision;
   }, [admitRound, generation]);
+  const canPickFile = useCallback(() => admitLink() === 'send', [admitLink]);
   const linkFile = useCallback((id: string) => run({ issueId, attachmentIds: [id] }), [issueId, run]);
   const link = useFileLinkQueue({ linkFile, linkPending: pending, admitLink });
-  useLayoutEffect(() => { bind({ issueId, link, publish }); }, [bind, issueId, link, publish]);
+  useLayoutEffect(() => { bind({ issueId, generation, canPickFile, link, publish }); }, [bind, issueId, generation, canPickFile, link, publish]);
   useLayoutEffect(() => () => bind(null), [bind]);
   return null;
 }

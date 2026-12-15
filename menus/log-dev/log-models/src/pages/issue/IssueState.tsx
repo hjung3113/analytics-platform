@@ -219,7 +219,7 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
     next?.focus();
   }, [hidden]);
 
-  async function submit(targetId: string, values: StatusChangeValues): Promise<StatusChangeResult> {
+  async function submit(targetId: string, values: StatusChangeValues): Promise<StatusChangeResult | 'deferred'> {
     if (admit() !== 'send') return 'deferred';
     const move = issue.allowedTransitions.find(candidate => candidate.toState === targetId);
     if (!move) return { fieldErrors: {}, targetError: tx(stateChangeErrorText.toState.illegal_transition) };
@@ -258,7 +258,7 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
   }
 
   return <div ref={root}>
-    <StatusChangeControl key={issue.id} current={{ label: hidden ? '' : tx(ISSUE_STATE_TEXT[issue.state]), tone: STATE_TONE }}
+    <StatusChangeControl allowDeferred key={issue.id} current={{ label: hidden ? '' : tx(ISSUE_STATE_TEXT[issue.state]), tone: STATE_TONE }}
       // A typed state change is not lost by accident: 취소, Escape or the trigger asks first, as on the knowledge Item (rq11b Q45).
       targets={targets} onSubmit={submit} messages={{ conflict: tx(issueText.stateConflict) }} confirmDiscard />
   </div>;

@@ -88,6 +88,8 @@ type FileAttachCommonProps = {
   multiple?: boolean;
   disabled?: boolean;
   disabledReason?: string;
+  /** Recheck committed selection authority before opening, accepting or starting an upload. */
+  canPickFile?: (() => boolean) | undefined;
   label?: string;
   /** Change this when a mounted section switches to another target on the same screen. */
   generation?: string | number;
@@ -204,12 +206,13 @@ export function FileAttachButton(props: FileAttachButtonProps) {
 }
 
 function FileUploadSession({
-  profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, label, children, adapter, isCurrentGeneration, stagedClaims,
+  profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, canPickFile, label, children, adapter, isCurrentGeneration, stagedClaims,
 }: FileAttachButtonProps & { adapter: PlatformAdapter; isCurrentGeneration: () => boolean; stagedClaims: WeakMap<object, StagedClaim> }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { t, tx, lang } = useI18n();
   const baseId = useId();
   const picker = useRef<HTMLInputElement>(null);
+  const activeSession = useRef(false);
   const opener = useRef<HTMLButtonElement>(null);
   const handoffPanel = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -267,7 +270,9 @@ function FileUploadSession({
   const pickerAccept = accept.join(',');
   const canPick = !disabled && !!adapter.uploadFile;
   const canDrop = canPick && !!dropZone;
-  const canAccept = () => canPick && isCurrentGeneration() && !receipts.current;
+  const canStartUpload = () => activeSession.current && isCurrentGeneration() && (canPickFile?.() ?? true);
+  const canPickNow = () => canPick && canStartUpload();
+  const canAccept = () => canPickNow() && !receipts.current;
   const reading = dropStatus === 'reading';
   const pending = rows.filter(row => row.state === 'queued' || row.state === 'uploading').length;
   const failed = rows.length - pending;
@@ -297,7 +302,9 @@ function FileUploadSession({
   }, [onUploaded, dropZone?.onFiles, dropZone?.onBatchUploaded, dropZone?.onBatchHandoff, dropZone?.onBatchCancelled]);
   useLayoutEffect(() => {
     const active = requests.current;
+    activeSession.current = true;
     return () => {
+      activeSession.current = false;
       handoff.current?.abort();
       queue.reset();
       for (const controller of active.values()) controller.abort();
@@ -504,7 +511,7 @@ function FileUploadSession({
 
   async function upload(picked: PickedFile, { queued }: { queued: boolean }): Promise<UploadSettled> {
     const { id, file, attemptId = id } = picked;
-    if (!adapter.uploadFile || !isCurrentGeneration() || requests.current.has(id)) return;
+    if (!adapter.uploadFile || !canStartUpload() || requests.current.has(id)) return;
     const controller = new AbortController();
     requests.current.set(id, controller);
     const isCurrent = () => requests.current.get(id) === controller && !controller.signal.aborted && isCurrentGeneration();
@@ -566,7 +573,7 @@ function FileUploadSession({
   }
 
   function submit(picked: readonly PickedFile[]) {
-    if (!canPick || !isCurrentGeneration()) return;
+    if (!canPickNow()) return;
     if (!dropZone) {
       for (const file of picked) void upload(file, { queued: false });
       return;
@@ -599,7 +606,7 @@ function FileUploadSession({
   function replaceFile(id: string, file: File) {
     const current = receipts.current;
     const entry = current?.get(id);
-    if (!canPick || !isCurrentGeneration() || !current || (entry?.state !== 'rejected' && entry?.state !== 'failed' && entry?.state !== 'declined')) return;
+    if (!canPickNow() || !current || (entry?.state !== 'rejected' && entry?.state !== 'failed' && entry?.state !== 'declined')) return;
     const admitted = [...current].filter(([key, file]) => key !== id && file.state !== 'rejected').length;
     const refusal = localRefusal(file, admitted);
     excludeStored(entry);
@@ -683,7 +690,7 @@ function FileUploadSession({
   const allowsMultiple = !!dropZone || multiple;
   const describedBy = [hintId, reasonId].filter(Boolean).join(' ') || undefined;
   const openPicker = (id?: string) => {
-    if (scan.current || !canPick || !isCurrentGeneration() || !picker.current) return;
+    if (scan.current || !canPickNow() || !picker.current) return;
     if (id === undefined && !canAccept()) return;
     replacement.current = id ?? null;
     picker.current.multiple = id === undefined && allowsMultiple === true;
@@ -702,7 +709,7 @@ function FileUploadSession({
         event.currentTarget.value = '';
         const id = replacement.current;
         replacement.current = null;
-        if (scan.current) return;
+        if (scan.current || !canPickNow()) return;
         if (id && files[0]) replaceFile(id, files[0]);
         else if (!id) pickFiles(allowsMultiple ? files : files.slice(0, 1));
       }} />

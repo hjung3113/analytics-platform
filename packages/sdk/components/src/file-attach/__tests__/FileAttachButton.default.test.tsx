@@ -41,3 +41,42 @@ it.each(['pick', '429 then success', 'type_mismatch', 'invalid_archive'])('prese
   }
   expect(states.join('\n')).toMatchSnapshot();
 });
+
+it('checks current picker authority on open, file input and drop without a new render', async () => {
+  let admitted = true;
+  const uploadFile = vi.fn().mockResolvedValue(stored);
+  const adapter = testAdapter({ uploadFile });
+  const receive = vi.fn();
+  const onFiles = vi.fn();
+  const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <FileAttachButton profile="log-archive" accept={['.zip']} dropZone={{ onFiles }} onUploaded={receive} canPickFile={() => admitted}>
+      {({ button, rows }) => <section>{button}{rows}</section>}
+    </FileAttachButton>
+  </PlatformProvider></I18nProvider>);
+  const input = view.container.querySelector<HTMLInputElement>('input[type=file]')!;
+  const nativeOpen = vi.spyOn(input, 'click').mockImplementation(() => {});
+  const opener = view.getByRole('button');
+  const zone = view.getByRole('group');
+  const files = [new File(['data'], 'file.zip')];
+
+  admitted = false;
+  await act(async () => {
+    fireEvent.click(opener);
+    fireEvent.change(input, { target: { files } });
+    fireEvent.drop(zone, { dataTransfer: { files, items: [], types: ['Files'] } });
+  });
+  expect.soft(nativeOpen).not.toHaveBeenCalled();
+  expect.soft(onFiles).not.toHaveBeenCalled();
+  expect.soft(uploadFile).not.toHaveBeenCalled();
+  nativeOpen.mockClear();
+  onFiles.mockClear();
+  uploadFile.mockClear();
+  receive.mockClear();
+  admitted = true;
+  fireEvent.click(opener);
+  expect(nativeOpen).toHaveBeenCalledOnce();
+  await act(async () => { fireEvent.drop(zone, { dataTransfer: { files, items: [], types: ['Files'] } }); });
+  expect(onFiles).toHaveBeenCalledOnce();
+  expect(uploadFile).toHaveBeenCalledOnce();
+  expect(receive).toHaveBeenCalledExactlyOnceWith(stored.data);
+});

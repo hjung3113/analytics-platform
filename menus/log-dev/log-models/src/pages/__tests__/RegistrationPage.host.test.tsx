@@ -358,6 +358,7 @@ it('restores the selected archive name when the receipt name is normalized', asy
   expect(download).toHaveAttribute('download', normalized);
   expect(row.queryByText(normalized)).toBeNull();
   expect(row.getByText(`${size} B`)).toBeVisible();
+  expect(screen.getByRole('button', { name: '다음' })).toBeEnabled();
   expect(row.getByRole('button', { name: `${selected} 선택에서 제거` })).toBeEnabled();
   expect(beforeInspection).toHaveBeenCalledExactlyOnceWith(logIds.slice(0, 1));
   expect(uploadOverride).toHaveBeenCalledOnce();

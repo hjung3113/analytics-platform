@@ -27,8 +27,6 @@ export type StatusChangeValues = Record<string, string> & { reason?: string };
 export type StatusChangeResult =
   | 'ok'
   | 'conflict'
-  /** Admission changed before dispatch. Keep the selection and unlock the draft. */
-  | 'deferred'
   /** A rejection. Blank messages count as absent; with none left the control shows its generic error. */
   | {
       fieldErrors: Record<string, string>;
@@ -71,7 +69,13 @@ interface Selection {
   readonly targetId: string;
 }
 
-type Outcome = StatusChangeResult | 'error';
+type DeferredSubmitProps = Omit<StatusChangeControlProps, 'onSubmit'> & {
+  allowDeferred: true;
+  /** Return 'deferred' to unlock the form while keeping the current selection and draft. */
+  onSubmit(targetId: string, values: StatusChangeValues): Promise<StatusChangeResult | 'deferred'>;
+};
+
+type Outcome = StatusChangeResult | 'deferred' | 'error';
 
 interface Feedback {
   fields: Readonly<Record<string, string>>;
@@ -209,14 +213,15 @@ function openAtMount(open: boolean): State {
 }
 
 /** An inline status change whose available actions and command come from the consumer. */
-export function StatusChangeControl(props: StatusChangeControlProps) {
+export function StatusChangeControl(props: DeferredSubmitProps): import("react").JSX.Element;
+export function StatusChangeControl(props: StatusChangeControlProps): import("react").JSX.Element;
+export function StatusChangeControl(props: StatusChangeControlProps | DeferredSubmitProps) {
   const { lang } = useI18n();
   return <FormSurfaceHost lang={lang}><StatusChangeForm {...props} /></FormSurfaceHost>;
 }
 
-function StatusChangeForm({
-  current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, defaultOpen = false, confirmDiscard = true,
-}: StatusChangeControlProps) {
+function StatusChangeForm(props: StatusChangeControlProps | DeferredSubmitProps) {
+  const { current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, defaultOpen = false, confirmDiscard = true } = props;
   const reading = useDetailReading();
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -335,6 +340,7 @@ function StatusChangeForm({
     let outcome: Outcome;
     try {
       outcome = await (async () => onSubmit(sent.targetId, payload))();
+      if (outcome === 'deferred' && !('allowDeferred' in props && props.allowDeferred)) outcome = 'error';
     } catch {
       outcome = 'error';
     }
