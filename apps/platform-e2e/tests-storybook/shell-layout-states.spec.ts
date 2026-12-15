@@ -59,6 +59,14 @@ async function setWidth(sample: Locator, width: number, columns: number) {
   await expectColumns(sample, columns);
 }
 
+function widthButtonAppearance(button: Locator) {
+  return button.evaluate(async node => {
+    await Promise.allSettled(node.getAnimations().map(animation => animation.finished));
+    const style = getComputedStyle(node);
+    return { border: style.borderTopColor, background: style.backgroundColor };
+  });
+}
+
 test('shell and layout follow their public layout contracts', async ({ page }, testInfo) => {
   testInfo.annotations.push(
     { type: 'AppShell.test.tsx', description: 'hands focus to the rail button that reopens the sidebar when «사이드바 접기» closes it (#2727)' },
@@ -111,6 +119,11 @@ test('shell and layout follow their public layout contracts', async ({ page }, t
     await expect(menu).toBeVisible();
     await expect(content).toBeVisible();
     expect(await geometry(main)).toMatchObject({ x: expanded.x, width: expanded.width });
+
+    await sidebar.getByRole('button', { name: '사이드바 접기' }).press('Enter');
+    await openSample(page, 'app-shell-sidebar');
+    await expect(active).toHaveAttribute('aria-expanded', 'true');
+    await expect(menu).toBeVisible();
   });
 
   await test.step('PageShell, ListShell and WorkbenchShell keep their layout', async () => {
@@ -158,6 +171,17 @@ test('shell and layout follow their public layout contracts', async ({ page }, t
     expect((await geometry(second)).x).toBeGreaterThan(paired.right);
     expect((await geometry(last)).y).toBeGreaterThan(paired.y);
     expect((await geometry(last)).width).toBe(960);
+    const close = sample.getByRole('button', { name: '예시 닫기' });
+    await close.hover();
+    await close.focus();
+    await expect(close).toBeFocused();
+    const unselected = sample.getByRole('button', { name: '959px', exact: true });
+    const selected = sample.getByRole('button', { name: '960px', exact: true });
+    await expect(unselected).toHaveAttribute('aria-pressed', 'false');
+    await expect(selected).toHaveAttribute('aria-pressed', 'true');
+    const [pressed, unpressed] = await Promise.all([widthButtonAppearance(selected), widthButtonAppearance(unselected)]);
+    expect(pressed.border).not.toBe(unpressed.border);
+    expect(pressed.background).not.toBe(unpressed.background);
     await evidence(page, testInfo, 'analysis-layout-regular-odd-last');
 
     await collapse(sample, ALARMS).press('Enter');
@@ -194,6 +218,7 @@ test('shell and layout follow their public layout contracts', async ({ page }, t
     expect(await sample.getByRole('region').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
       .toEqual([KPI, UTILIZATION, CYCLE, ALARMS, BREAKDOWN]);
     await evidence(page, testInfo, 'analysis-layout-restored-sections');
+    await collapse(sample, UTILIZATION).press('Enter');
     await sample.getByRole('button', { name: '예시 닫기' }).click();
   });
 
@@ -203,6 +228,9 @@ test('shell and layout follow their public layout contracts', async ({ page }, t
     const first = region(sample, UTILIZATION);
     const odd = region(sample, ALARMS);
     const full = region(sample, '공정 비교');
+    await expect(sample.getByRole('button', { name: '639px', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(sample.getByRole('group', { name: '접힌 항목' })).toHaveCount(0);
+    await expect(first).toBeVisible();
     for (const [width, columns] of [[639, 1], [640, 2], [959, 2], [960, 3], [1279, 3], [1280, 4]] as const) {
       await setWidth(sample, width, columns);
       // Fractional CSS grid tracks can round differently by a fraction of a pixel.

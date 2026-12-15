@@ -6,7 +6,7 @@ import { createRegistry, I18nProvider, PlatformProvider, useI18n, useUnsavedGuar
 import { useHostPlatform } from '@ap/kernel/host';
 import { testAdapter, testMenu, testScreen, testSession, testSpace } from '@ap/kernel/testing';
 import { AppShell } from '@ap/shell';
-import { Button } from '@ap/ui';
+import { Button, writeLocalStorage } from '@ap/ui';
 import { COMMAND_PALETTE_WORLD, type CommandPaletteSample } from 'virtual:state-designs';
 import { useSampleReach } from './StateCollection';
 import { PALETTE_PREVIEW_COPY } from './stateCollection.messages';
@@ -97,8 +97,17 @@ function PreviewHost({ accountId, children }: { accountId: string; children: Rea
   return <I18nProvider><PlatformProvider {...host} serverPreferences>{children}</PlatformProvider></I18nProvider>;
 }
 
+const shellLayoutAccount = 'storybook-shell-layout';
+
 export function AppShellHostPreview({ children }: { children: ReactNode }) {
-  return <PreviewHost accountId="storybook-shell-layout"><AppShell>{children}</AppShell></PreviewHost>;
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    // On the Storybook origin, clear the legacy source before AppShell can migrate it.
+    writeLocalStorage('platform:sidebar-collapsed', null);
+    writeLocalStorage(`platform:sidebar-collapsed:v1:${shellLayoutAccount}:`, null);
+    setReady(true);
+  }, []);
+  return ready ? <PreviewHost accountId={shellLayoutAccount}><AppShell>{children}</AppShell></PreviewHost> : null;
 }
 
 export function CommandPaletteHostPreview({ sample, close }: { sample: CommandPaletteSample; close: () => void }) {
