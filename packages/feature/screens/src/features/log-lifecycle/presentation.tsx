@@ -70,7 +70,23 @@ export function HeldRegion<T>({ ui, subject, outcome, children, ...region }: {
   });
 }
 
-export function Choice({ label, value, onChange, options, disabled = false }: { label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; disabled?: boolean }) { return <div className="grid min-w-0 content-start gap-2"><span className="text-xs text-text-secondary">{label}</span><Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent>{options.map(([id, text]) => <SelectItem key={id} value={id}>{text}</SelectItem>)}</SelectContent></Select></div>; }
+export function Choice({ label, value, onChange, onReselect, options, disabled = false }: {
+  label: string; value: string; onChange(value: string): void; onReselect?(value: string): void;
+  options: readonly (readonly [string, string])[]; disabled?: boolean;
+}) {
+  return <div className="grid min-w-0 content-start gap-2"><span className="text-xs text-text-secondary">{label}</span>
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
+      <SelectTrigger aria-label={label}><SelectValue>{onReselect && options.find(([id]) => id === value)?.[1]}</SelectValue></SelectTrigger>
+      <SelectContent>{options.map(([id, text]) => <SelectItem key={id} value={id}
+        {...(id === value && onReselect && !disabled ? {
+          // Select emits value changes only. Registration also needs deliberate selection of the derived value.
+          onPointerUp: event => { if (event.pointerType === 'mouse') onReselect(id); },
+          onClick: () => onReselect(id),
+          onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') onReselect(id); },
+        } : {})}>{text}</SelectItem>)}</SelectContent>
+    </Select>
+  </div>;
+}
 /** A select validated on submit (#2574): `FormField` names it, marks it «· 필수» and ties its error to the trigger. */
 export function ChoiceField({ id, label, value, onChange, options, hint, error, errorRole, disabled = false, required = true }: {
   id: string;

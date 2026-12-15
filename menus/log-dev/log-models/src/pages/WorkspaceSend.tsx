@@ -41,23 +41,28 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
   const [failure, setFailure] = useState<ActionResult<Record<string, unknown>> | null>(null);
   const [transportError, setTransportError] = useState(false);
   const reason = disabledReason || (!action.ready ? tx(text.unavailable) : '');
-  const disabled = !!reason || action.pending || suspended === true;
-  if (open && (suspended || reason)) setOpen(false);
-
+  const canOpen = active && !suspended && !reason;
+  const disabled = !canOpen || action.pending;
+  if (open && (!active || (reason && !suspended))) setOpen(false);
+  const live = useRef<{ canOpen: boolean; canSend: boolean } | null>(null);
+  useLayoutEffect(() => {
+    live.current = { canOpen, canSend: open && !disabled };
+    return () => { live.current = null; };
+  });
   const releaseFocusClaim = useCallback(() => {
     sendFocus.current?.listener.abort();
     sendFocus.current = null;
   }, []);
   useLayoutEffect(() => releaseFocusClaim, [releaseFocusClaim, roundId]);
 
-  function claimFocus() {
+  function claimFocus(phase: SendFocusClaim['phase']) {
     const doc = trigger.current?.ownerDocument;
     const ownsFocus = (target: EventTarget | null) =>
       target instanceof Node && (trigger.current?.contains(target) || dialog.current?.contains(target));
     releaseFocusClaim();
     if (!doc || !ownsFocus(doc.activeElement)) return;
     const listener = new AbortController();
-    sendFocus.current = { phase: 'sending', listener };
+    sendFocus.current = { phase, listener };
     const releaseOnOutsideInteraction = (event: Event) => {
       if (!ownsFocus(event.target)) releaseFocusClaim();
     };
@@ -65,13 +70,17 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
     doc.addEventListener('pointerdown', releaseOnOutsideInteraction, { capture: true, signal: listener.signal });
   }
 
-  // The write refreshes the workspace admission read. The opener may be absent until the receipt can be shown.
+  function claimDismissal() {
+    if (suspended) claimFocus('restore');
+  }
+
+  // During reproof the opener cannot take focus. Keep the claim until it is usable again.
   useLayoutEffect(() => {
     if (!active || reason) {
       releaseFocusClaim();
       return;
     }
-    if (sendFocus.current?.phase !== 'restore' || suspended) return;
+    if (sendFocus.current?.phase !== 'restore' || suspended || open) return;
     releaseFocusClaim();
     const button = trigger.current;
     if (!button || button.ownerDocument.activeElement !== button.ownerDocument.body) return;
@@ -88,8 +97,8 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
   const blocked = disabled || !!failure?.retry;
 
   async function receive(run: () => Promise<ActionResult<Record<string, unknown>>>) {
-    if (disabled || owner?.canSend() === false) return;
-    claimFocus();
+    if (!live.current?.canSend || owner?.canSend() === false) return;
+    claimFocus('sending');
     try {
       const result = await run();
       if (owner?.isCurrent() === false) return;
@@ -112,51 +121,63 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
         setTransportError(false);
         setServerFieldError(false);
         validation.clearErrors();
-      } else releaseFocusClaim();
+      } else if (sendFocus.current?.phase === 'sending') releaseFocusClaim();
     } catch (cause) {
       if (owner?.isCurrent() === false) return;
-      releaseFocusClaim();
+      if (sendFocus.current?.phase === 'sending') releaseFocusClaim();
       if (!(cause instanceof Error && cause.name === 'AbortError')) setTransportError(true);
     }
   }
 
-  if (suspended) return null;
+  if (!active) return null;
 
   const error = transportError && <p role="alert" className="text-sm text-text-danger-label">{tx(text.unavailable)}</p>;
   return <>
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={next => {
+      if (!next || (live.current?.canOpen && owner?.canSend() !== false)) setOpen(next);
+    }}>
       <PopoverTrigger asChild>
-        <Button ref={trigger} type="button" variant="primary" size="toolbar" disabled={!!reason} aria-describedby={reason ? disabledId : undefined}>{submitLabel}</Button>
+        <Button ref={trigger} type="button" variant="primary" size="toolbar" disabled={!canOpen}
+          className={suspended ? 'invisible' : undefined} aria-hidden={suspended || undefined}
+          aria-describedby={reason && !suspended ? disabledId : undefined}>{submitLabel}</Button>
       </PopoverTrigger>
       <PopoverContent ref={dialog} align="end" className="w-80" aria-label={submitLabel}
+        onEscapeKeyDown={claimDismissal}
+        onCloseAutoFocus={event => {
+          if (suspended || !live.current?.canOpen) event.preventDefault();
+        }}
         onOpenAutoFocus={event => {
           event.preventDefault();
           input.current?.focus();
-          if (action.pending) claimFocus();
+          if (action.pending) claimFocus('sending');
+          else releaseFocusClaim();
         }}>
         <form className="grid gap-2 break-keep" onSubmit={event => {
-          if (blocked) { event.preventDefault(); return; }
+          if (blocked || !live.current?.canSend || owner?.canSend() === false) { event.preventDefault(); return; }
           setServerFieldError(false);
           setFailure(null);
           setTransportError(false);
           validation.handleSubmit({ recipient: parseResultRecipient(recipient) })(event);
         }}>
-          <FormField label={tx(text.recipient)} required error={validation.errors.recipient}
+          <FormField label={tx(text.recipient)} required error={suspended ? undefined : validation.errors.recipient}
             action={<Button variant="primary" size="toolbar" type="submit" loading={action.pending} disabled={blocked}>{submitLabel}</Button>}
-            {...(serverFieldError ? { errorRole: 'alert' as const } : {})}>
+            {...(serverFieldError && !suspended ? { errorRole: 'alert' as const } : {})}>
             {control => <Input {...control} ref={input} inputSize="toolbar" value={recipient} readOnly={blocked}
               onChange={event => { setRecipient(event.currentTarget.value); setServerFieldError(false); validation.clearError('recipient'); }} />}
           </FormField>
-          {error}
-          <WriteError result={failure} retryDisabled={disabled} onRetry={() => {
+          {!suspended && error}
+          <WriteError result={suspended ? null : failure} retryDisabled={disabled} onRetry={() => {
             if (failure?.retry && !disabled) void receive(failure.retry);
           }} />
-          <Button type="button" variant="ghost" size="toolbar" className="justify-self-end" onClick={() => setOpen(false)}>{t('cancel')}</Button>
+          <Button type="button" variant="ghost" size="toolbar" className="justify-self-end" onClick={() => {
+            claimDismissal();
+            setOpen(false);
+          }}>{t('cancel')}</Button>
         </form>
       </PopoverContent>
     </Popover>
-    {reason && !reasonIsExternal && <p id={disabledId} className="basis-full break-keep text-xs text-text-secondary">{reason}</p>}
-    {!open && (transportError || failure || serverFieldError) && <div className="basis-full break-keep">
+    {!suspended && reason && !reasonIsExternal && <p id={disabledId} className="basis-full break-keep text-xs text-text-secondary">{reason}</p>}
+    {!suspended && !open && (transportError || failure || serverFieldError) && <div className="basis-full break-keep">
       {error}
       <WriteError result={failure} />
       {serverFieldError && <p role="alert" className="text-sm text-text-danger-label">{validation.errors.recipient}</p>}

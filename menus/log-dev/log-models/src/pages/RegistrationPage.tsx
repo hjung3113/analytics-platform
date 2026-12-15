@@ -18,8 +18,8 @@ const stepLabels = { model: text.modelStep, logs: text.logStep, review: text.sta
 type Stage = keyof typeof stepLabels;
 const steps = Object.keys(stepLabels) as Stage[];
 const ATTACH_STEP_INDEX = registrationWrites.findIndex(({ id }) => id === 'attach');
-type Draft = { form: ProjectRegistrationInput; documents: string[]; logs: string[] };
-const emptyDraft: Draft = { form: { kind: 'new', owner: null, software: null, targetDate: '' }, documents: [], logs: [] };
+type Draft = { form: Omit<ProjectRegistrationInput, 'kind'> & { kind: string | null }; documents: string[]; logs: string[] };
+const emptyDraft: Draft = { form: { kind: null, owner: null, software: null, targetDate: '' }, documents: [], logs: [] };
 const errorFields = { owner: 'ownerActorId', software: 'softwareId', targetDate: 'targetDate', kind: undefined } as const;
 const sameInput = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -35,7 +35,7 @@ export function RegistrationPage({ ui, modelId, draftScope, projectOwner }: {
   const subject = evaluateSubject(modelId, proveRead(query, data => registrationModel(data, modelId)));
   const [wizard, setWizard] = useState<{ generation: number; initial: Draft; lost: boolean } | null>(null);
   if (subject.value && (!wizard || wizard.lost)) {
-    const form = { ...emptyDraft.form, kind: subject.value.project ? 'redevelopment' : 'new', owner: projectOwner?.initialOptions[0] ?? null };
+    const form = { ...emptyDraft.form, owner: projectOwner?.initialOptions[0] ?? null };
     setWizard({ generation: (wizard?.generation ?? -1) + 1, initial: { ...emptyDraft, form }, lost: false });
   } else if (subject.isLost && wizard && !wizard.lost) {
     setWizard({ ...wizard, lost: true });
@@ -81,7 +81,7 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
   const canManageRound = can(ROUND_MANAGE);
   const documents = useRegistrationBatch(draft.documents, ids => setDraft(value => ({ ...value, documents: ids })), 'documents', withModel, canManageRound);
   const logs = useRegistrationBatch(draft.logs, ids => setDraft(value => ({ ...value, logs: ids })), 'logs', withModel, canManageRound);
-  const { state, start, proof, proofNotice } = useRegistrationStart(modelId, modelRead, subject);
+  const { state, start, proof, proofNotice, frozenKind } = useRegistrationStart(modelId, modelRead, subject);
   useLayoutEffect(() => { if (subject.isLost) discard(); }, [subject.isLost, discard]);
   const model = subject.value;
   const suspended = !subject.isHeld;
@@ -109,7 +109,11 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
   const stageIndex = steps.indexOf(stage);
   const emptyLogReason = !draft.logs.length ? uploadReason ?? tx(text.chooseLogs) : undefined;
   const logNextReason = logs.inspectionReason ?? (logs.uploading ? logWaitingReason ?? tx(text.uploadingLogs) : emptyLogReason);
-  const startDisabled = !proof.isHeld || retired || (cursor.next === 'create' && model?.active === false) || !!reason || running || !!existing || stageChanged || (locked && !failure?.retry) || documents.blocked || logs.blocked;
+  const { owner, software, targetDate } = draft.form;
+  // A saved string (including a legacy draft) is a chosen value. Only an unset kind follows Model proof.
+  const defaultKind = model && (model.project ? 'redevelopment' : 'new');
+  const kind = frozenKind ?? draft.form.kind ?? defaultKind;
+  const startDisabled = !kind || !proof.isHeld || retired || (cursor.next === 'create' && model?.active === false) || !!reason || running || !!existing || stageChanged || (locked && !failure?.retry) || documents.blocked || logs.blocked;
   const completedWrites = activeWrites.filter(write => registrationWrites.indexOf(write) < writeIndex).map(write => write.id);
 
   const validation = useValidatedSubmit<{ ownerActorId: string; softwareId: string; targetDate: string }>({
@@ -139,8 +143,8 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
   }
 
   function submit() {
-    if (startDisabled) return;
-    void start({ modelId, fields: draft.form, documents: draft.documents, logs: draft.logs }, projectId => {
+    if (startDisabled || !kind) return;
+    void start({ modelId, fields: { ...draft.form, kind }, documents: draft.documents, logs: draft.logs }, projectId => {
       discard();
       releaseGuard();
       outcome.report({ ok: true, value: projectId }, { success: tx(draft.logs.length ? text.queued : text.saved), onError: () => {} });
@@ -148,7 +152,6 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
     }, onFailure);
   }
 
-  const { kind, owner, software, targetDate } = draft.form;
   const attaching = cursor.next === 'attach';
   const batch = attaching ? documents : logs;
   const selectedIds = attaching ? draft.documents : draft.logs;
@@ -206,7 +209,7 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
       <div hidden={stage !== 'model'}><div className="grid gap-4">
         {stage === 'model' && modelBanner}
         <TransientOverlayScope active={!suspended}>
-          <ProjectRegistrationFields modelId={modelId} value={draft.form} errors={validation.errors}
+          <ProjectRegistrationFields modelId={modelId} value={{ ...draft.form, kind: kind ?? '' }} errors={validation.errors}
             locked={fieldsLocked} dateValid={dateValid} setDateValid={setDateValid}
             projectOwner={projectOwner} ProjectSoftwarePicker={ProjectSoftwarePicker} onChange={(key, value) => {
               if (fieldsLocked) return;
@@ -227,7 +230,7 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
         <FieldList>
           <FieldRow inset="none" label={tx(projectText.model)}>{modelBanner}</FieldRow>
 
-          <FieldRow inset="none" label={tx(formText.projectKind)}>{tx(kind === 'new' ? formText.kindNew : formText.kindRedevelopment)}</FieldRow>
+          <FieldRow inset="none" label={tx(formText.projectKind)}>{kind && tx(kind === 'new' ? formText.kindNew : formText.kindRedevelopment)}</FieldRow>
           <FieldRow inset="none" label={tx(projectText.owner)}>{owner ? personFallbackLabel({ id: owner.userId, displayName: owner.displayName, unavailableText: tx(sharedText.unknownName) }) : tx(sharedText.unassigned)}</FieldRow>
           <FieldRow inset="none" label={tx(projectText.software)}>{software?.label ?? tx(sharedText.unassigned)}</FieldRow>
           <FieldRow inset="none" label={tx(formText.targetDate)}>{targetDate || tx(sharedText.unassigned)}</FieldRow>

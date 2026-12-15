@@ -384,13 +384,14 @@ export function CommentComposer({ controller, slotKey, input, label, disabled = 
 }
 
 /** Calls `onRefresh` when this read instance receives a second answer: a re-read (write refresh, retry) is a new server snapshot. */
-function useRefreshed(completedAt: number | null | undefined, onRefresh: () => void) {
-  const seen = useRef<number | null>(null);
+function useRefreshed(completedAt: number | null | undefined, onRefresh: () => void, key?: string) {
+  const seen = useRef<{ time: number; key: string | undefined } | null>(null);
   useEffect(() => {
+    if (seen.current?.key !== key) seen.current = null;
     if (completedAt === null || completedAt === undefined) return;
-    if (seen.current !== null && seen.current !== completedAt) onRefresh();
-    seen.current = completedAt;
-  }, [completedAt, onRefresh]);
+    if (seen.current && seen.current.time !== completedAt) onRefresh();
+    seen.current = { time: completedAt, key };
+  }, [completedAt, key, onRefresh]);
 }
 /**
  * One cursor page. Server cursors carry the first page's timestamp cutoff, so a page that is answered again (a write
@@ -424,14 +425,22 @@ export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, n
       : <FeedPage<T, D> key={cursor ?? 'first'} api={api} name={name} params={params} {...parts} />;
   })}</ol>;
 }
-/** One page of the Round's issue table; a page answered again is a new snapshot, so the table returns to its first page (C2). */
-export function IssueTablePage({ api, roundId, cursor, onRefresh, onRows, pageControls, description, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; /** The answered page's rows, for labels elsewhere on the Round (#3809). */ onRows?(rows: readonly ValidationIssueRow[]): void; pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
+export function useIssueTableRead(api: LifecycleApi, roundId: string, cursor: string | undefined, generation: number, onRefresh: () => void, enabled: boolean) {
+  const readKey = JSON.stringify([roundId, cursor, generation]);
+  const query = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', {
+    roundId, limit: ISSUE_LIMITS.pageDefault, ...(cursor ? { cursor } : {}),
+  }, enabled, readKey);
+  useRefreshed(query.completedAt, onRefresh, readKey);
+  return query;
+}
+
+/** One page of the Round's issue table. Its owner remains mounted when the Results view is concealed. */
+export function IssueTablePage({ query, cursor, onRefresh, pageControls, description, children }: {
+  query: ReadState<CursorPage<ValidationIssueRow>>; cursor: string | undefined; onRefresh(): void;
+  pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow>): ReactNode;
+}) {
   const { tx } = useHostText();
-  const query = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId, limit: ISSUE_LIMITS.pageDefault, ...(cursor ? { cursor } : {}) });
-  useRefreshed(query.completedAt, onRefresh);
   const data = query.data;
-  const rows = query.status === 'done' ? data?.rows : undefined;
-  useLayoutEffect(() => { if (rows) onRows?.(rows); }, [rows, onRows]);
   if (query.status === 'done' && data && (data.rows.length > 0 || cursor || data.nextCursor)) return children(data);
   const readOutcome = <ReadView query={query}>{() => <p role="status" className="text-xs text-text-secondary">{tx(roundText.noIssues)}</p>}</ReadView>;
   const outcome = cursor && query.status !== 'done' ? <div className="grid gap-2">

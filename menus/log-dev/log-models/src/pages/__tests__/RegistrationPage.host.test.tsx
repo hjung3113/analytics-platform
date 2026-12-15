@@ -5,11 +5,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { defineAction, groupId, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type RoundWorkspace, type UploadFileResponse } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, usePlatform } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, usePlatform, useSessionDraft } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { endpointNamed, GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
 import { manifests } from '../../index';
+import { deferred } from './criteria-support';
 import LifecyclePage from '../LifecyclePage';
 
 const modelId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -52,10 +53,22 @@ function RefreshModels() {
   const { run } = useMenuAction(refreshModels);
   return <button onClick={() => void run({})}>Refresh Models fixture</button>;
 }
+function LegacyDraftFixture({ seed }: { seed(): boolean }) {
+  const { global } = usePlatform();
+  if (!seed()) return <RoutedLifecycle />;
+  return <LegacyDraftWriter scopeId={global.scopeId} />;
+}
+function LegacyDraftWriter({ scopeId }: { scopeId: string | null }) {
+  const initial = { form: { kind: 'new', owner: null, software: null, targetDate: '' }, documents: [], logs: [] };
+  const [, setDraft] = useSessionDraft(JSON.stringify(['registration', scopeId, modelId]), initial);
+  return <button type="button" onClick={() => setDraft({ ...initial, form: { ...initial.form, kind: 'redevelopment' } })}>Save legacy kind</button>;
+}
+
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, budgetInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen, writeRefusal, proofFixture, fileDownloadHref }: {
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, budgetInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen, writeRefusal, proofFixture, fileDownloadHref, legacyDraft }: {
+  legacyDraft?: boolean;
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   fileDownloadHref?: (id: string) => string;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
@@ -69,6 +82,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
     afterCreate?: Promise<void>;
     holdRefresh?: () => Promise<void>;
     hideProject?: boolean;
+    modelProject?: () => Model['project'];
     modelOutcome?: () => 'error' | 'forbidden' | undefined;
     latestRoundId?: string;
     rejectProject?: () => boolean;
@@ -90,6 +104,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   let scopeBarrier: Promise<void> | undefined;
   let logInspectionBarrier: Promise<void> | undefined;
   let existing = existingProject;
+  let seedLegacy = legacyDraft;
   let workspaceStage = 'registered';
   let roundOpened = false;
   const modelReads: boolean[] = [];
@@ -112,7 +127,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
         const outcome = proofFixture?.modelOutcome?.();
         if (outcome) return { ...ok(null), outcome, recovery: { retryable: outcome === 'error' } };
         modelReads.push(existing);
-        return ok({ rows: [{ ...model, project: existing && !proofFixture?.hideProject ? { projectId, stage: workspaceStage, latestRound: roundOpened ? { id: proofFixture?.latestRoundId ?? roundId, seq: 1, status: 'open' } : null } : null }], total: 1 });
+        return ok({ rows: [{ ...model, project: proofFixture?.modelProject ? proofFixture.modelProject() : existing && !proofFixture?.hideProject ? { projectId, stage: workspaceStage, latestRound: roundOpened ? { id: proofFixture?.latestRoundId ?? roundId, seq: 1, status: 'open' } : null } : null }], total: 1 });
       }
       if (req.endpoint === 'logLifecycle.projectDetail' && proofFixture?.project) {
         if (proofFixture.rejectProject?.()) return { ...ok(null), outcome: 'error', recovery: { retryable: true } };
@@ -207,13 +222,15 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   });
   window.history.replaceState(null, '', workspace ? `/logDev/log-model-project/${projectId}?v=1` : `/logDev/log-models?v=1${key ? `&register=${key}` : ''}${scoped ? '&scopeId=MEM' : ''}`);
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={createFakeSavedViewStore()}>
-    {scoped && <ScopeControls />}{proofFixture?.holdRefresh && <RefreshModels />}<RoutedLifecycle />
+    {scoped && <ScopeControls />}{proofFixture?.holdRefresh && <RefreshModels />}
+    {legacyDraft ? <LegacyDraftFixture seed={() => Boolean(seedLegacy)} /> : <RoutedLifecycle />}
   </PlatformProvider></I18nProvider>);
   return {
     actions, modelReads,
     refresh: ({ expire = false, revokeRound = false, userId = ownerId, modelRead, scopeValidation, logInspection }: {
       expire?: boolean; revokeRound?: boolean; userId?: string; modelRead?: Promise<void>; scopeValidation?: Promise<void>; logInspection?: Promise<void>;
     } = {}) => act(() => {
+      seedLegacy = false;
       expireLogs = expire;
       modelReadBarrier = modelRead;
       scopeBarrier = scopeValidation;
@@ -1680,4 +1697,108 @@ it.each(['ownerActorId', 'softwareId'])('returns a create refusal for %s to the 
   expect(await screen.findByRole('combobox', { name: field === 'ownerActorId' ? '담당자' : 'SW 버전' }))
     .toHaveAccessibleDescription(expect.stringContaining('찾을 수 없'));
   expect(actions.map(action => action.action)).toEqual([steps[0]]);
+});
+
+const closedModelProject = { projectId, stage: 'completed', latestRound: null } as const;
+const projectKind = () => screen.getByRole('combobox', { name: '개발 종류' });
+
+function kindFixture() {
+  let barrier: Promise<void> | undefined;
+  let modelProject: Model['project'] = null;
+  const host = mount({ proofFixture: { holdRefresh: () => barrier!, modelProject: () => modelProject } });
+  return {
+    ...host,
+    recheck: () => {
+      const held = deferred();
+      barrier = held.promise;
+      click('Refresh Models fixture');
+      return async () => {
+        modelProject = closedModelProject;
+        await act(async () => { held.resolve(); });
+      };
+    },
+  };
+}
+
+it('derives an untouched registration kind from the current Model answer', async () => {
+  const { recheck } = kindFixture();
+  await ready();
+  expect(projectKind()).toHaveTextContent('신규');
+  const answer = recheck();
+  await waitFor(() => expect(projectKind()).toBeDisabled());
+  expect(projectKind()).not.toHaveTextContent(/신규|재개발/);
+  await answer();
+  await waitFor(() => expect(projectKind()).toHaveTextContent('재개발'));
+});
+
+async function chooseKind(label: string, method: 'keyboard' | 'pointer' = 'pointer') {
+  const shims = {
+    hasPointerCapture: () => false,
+    setPointerCapture: () => {},
+    releasePointerCapture: () => {},
+    scrollIntoView: () => {},
+  };
+  const original = Object.getOwnPropertyDescriptors(Element.prototype);
+  for (const [name, value] of Object.entries(shims)) {
+    Object.defineProperty(Element.prototype, name, { configurable: true, value });
+  }
+  try {
+    const user = userEvent.setup();
+    projectKind().focus();
+    await user.keyboard('{Enter}');
+    const option = await screen.findByRole('option', { name: label });
+    if (method === 'keyboard') fireEvent.keyDown(option, { key: 'Enter' });
+    else await user.click(option);
+  } finally {
+    for (const name of Object.keys(shims)) {
+      if (Object.hasOwn(original, name)) Object.defineProperty(Element.prototype, name, original[name]!);
+      else Reflect.deleteProperty(Element.prototype, name);
+    }
+  }
+}
+
+it('retains an explicitly chosen registration kind across Model reproof', async () => {
+  const { recheck } = kindFixture();
+  await ready();
+  await chooseKind('신규', 'keyboard');
+  const answer = recheck();
+  await waitFor(() => expect(projectKind()).toBeDisabled());
+  expect(projectKind()).toHaveTextContent('신규');
+  await answer();
+  await waitFor(() => expect(projectKind()).toBeEnabled());
+  expect(projectKind()).toHaveTextContent('신규');
+});
+
+it('restores legacy and current registration draft kinds', async () => {
+  const { refresh } = mount({ scoped: true, legacyDraft: true });
+  await screen.findByText('MEM valid');
+  click('Save legacy kind');
+  let held = deferred();
+  refresh({ modelRead: held.promise });
+  expect(screen.queryByRole('combobox', { name: '개발 종류' })).toBeNull();
+  held.resolve();
+  await ready();
+  expect(projectKind()).toHaveTextContent('재개발');
+
+  await chooseKind('신규');
+  expect(projectKind()).toHaveTextContent('신규');
+  held = deferred();
+  refresh({ modelRead: held.promise });
+  expect(screen.queryByRole('combobox', { name: '개발 종류' })).toBeNull();
+  held.resolve();
+  await ready();
+  expect(projectKind()).toHaveTextContent('신규');
+});
+
+it('submits the current admitted registration kind', async () => {
+  const { actions, recheck } = kindFixture();
+  await review();
+  const answer = recheck();
+  await waitFor(() => expect(button('등록')).toBeDisabled());
+  fireEvent.submit(button('등록').closest('form')!);
+  expect(actions).toEqual([]);
+  await answer();
+  await waitFor(() => expect(button('등록')).toBeEnabled());
+  click('등록');
+  await waitFor(() => expect(actions.map(action => action.input)).toEqual([expect.objectContaining({ modelId, kind: 'redevelopment' })]));
 });

@@ -12,7 +12,7 @@ import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { act, render, within } from '@testing-library/react';
 import { Cpu } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { vi } from 'vitest';
 import { MenuQueryHost, ProjectScreen as MountedProjectScreen, type Presentation, type ProtectedLifecycleApi, type Project, type ReadState, type RoundDetail, type ScreenProps, type TableParts, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { manifests } from '../../../index';
@@ -141,10 +141,10 @@ const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 export function ProjectScreen(props: ScreenProps & { projectId: string; roundId: string }) {
   const api: ProtectedLifecycleApi = {
     ...props.api,
-    useRead<T>(name: string, params: Record<string, unknown>, enabled = true) {
-      const read = props.api.useRead<T>(name, params, enabled);
+    useRead<T>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string) {
+      const read = props.api.useRead<T>(name, params, enabled, readKey);
       if (read.protection) return read;
-      return { ...read, protection: { key: JSON.stringify([name, params]), refreshEpoch: 0, gateClosed: !enabled,
+      return { ...read, protection: { key: JSON.stringify([name, params, readKey]), refreshEpoch: 0, gateClosed: !enabled,
         outcome: read.denied ? 'lost' : read.status === 'loading' ? 'pending' : read.status === 'error' ? 'blocked' : read.data === null ? 'empty' : 'answered' } };
     },
     useSharedRead: props.api.useSharedRead ?? props.api.useRead,
@@ -199,16 +199,21 @@ export function mountVfRound({ review, reads = {}, live = {}, actions = {}, issu
       // The host calls a write's `onWritten` once it lands (`ScreenProps.setState`).
       setState: (patch, options) => { writes.push(patch); setPage(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); options?.onWritten?.(); },
       api: {
-        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
+        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string): ReadState<T> => {
           // Hook order is fixed per call site, so the cache is per read instance; only `live` reads use it.
-          const instance = useRef<{ key: string; data: unknown } | null>(null);
+          const [instance, setInstance] = useState<{ key: string; data: unknown } | null>(null);
+          if (!enabled) {
+            if (instance) setInstance(null);
+            return { status: 'loading', data: null, retry: vi.fn() };
+          }
           const answerOnce = live[name];
           if (answerOnce) {
-            const key = JSON.stringify(params);
-            if (instance.current?.key !== key) instance.current = { key, data: answerOnce() };
-            return { status: 'done', data: instance.current.data as T | null, retry: vi.fn() };
+            const key = JSON.stringify([name, params, readKey]);
+            const current = instance?.key === key ? instance : { key, data: answerOnce() };
+            if (current !== instance) setInstance(current);
+            return { status: 'done', data: current.data as T | null, retry: vi.fn() };
           }
-          const answer: Answer = enabled && name === 'vfReviewItems' ? vfRead(params) : { status: 'done', data: values[name] ?? null };
+          const answer: Answer = name === 'vfReviewItems' ? vfRead(params) : { status: 'done', data: values[name] ?? null };
           return { ...answer, data: answer.data as T | null, retry: vi.fn() };
         },
         useAction: (name: string) => ({ pending: false, run: runOf(name) }),

@@ -1,5 +1,5 @@
 import { FileLink } from '@ap/components';
-import { assertSubject, useSubject, WriteError, type SubjectHandle, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { assertSubject, evaluateSubject, sharedText, useSubject, WriteError, type SubjectHandle, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { RoundWorkspace } from '@ap/contracts';
 import { formatFileSize, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface } from '@ap/ui';
@@ -180,19 +180,68 @@ export function WorkspaceMaterialUpload({ projectId, subject }: { projectId: str
   </>;
 }
 
+type MaterialSelection = { projectId: string; fileId: string };
+
 export function WorkspaceMaterials({ projectId, rows }: { projectId: string; rows: readonly Material[] | null }) {
   const { tx } = useI18n();
   const { can } = usePlatform();
-  const [deleting, setDeleting] = useState<Material | null>(null);
+  const [deleting, setDeleting] = useState<MaterialSelection | null>(null);
   const canDelete = can(deleteAction.permission);
-  const target = deleting && (rows ? rows.find(file => file.id === deleting.id) : deleting);
-  if (deleting && (!canDelete || !target)) setDeleting(null);
+  const suspended = rows === null;
+  const target = rows?.find(file => file.id === deleting?.fileId);
+  const keepDialog = deleting && deleting.projectId === projectId && canDelete && (suspended || target);
+  if (deleting && !keepDialog) setDeleting(null);
+
+  const live = useRef<{ projectId: string; rows: readonly Material[] } | null>(null);
+  const focus = useRef<{ selection: MaterialSelection; restore: boolean } | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const openers = useRef(new Map<string, HTMLButtonElement>());
+  useLayoutEffect(() => {
+    live.current = rows && canDelete ? { projectId, rows } : null;
+    return () => { live.current = null; };
+  }, [projectId, rows, canDelete]);
+
+  const restoreFocus = useCallback(() => {
+    const claim = focus.current;
+    if (!claim?.restore || !list.current) return;
+    const doc = list.current.ownerDocument;
+    if (doc.activeElement !== doc.body) {
+      focus.current = null;
+      return;
+    }
+    const opener = openers.current.get(claim.selection.fileId);
+    if (!opener && !list.current.firstElementChild) return;
+    focus.current = null;
+    (opener ?? list.current).focus({ preventScroll: true });
+  }, []);
+  useLayoutEffect(() => { if (rows) restoreFocus(); }, [rows, restoreFocus]);
+  const closeAutoFocus = (event: Event) => {
+    event.preventDefault();
+    if (focus.current && focus.current.selection === deleting) {
+      focus.current.restore = true;
+      restoreFocus();
+    }
+  };
+
   return <>
-    {rows && (rows.length ? <ul className="grid gap-1">{rows.map(file =>
-      <WorkspaceFileRow key={file.id} id={file.id} name={file.name} size={file.sizeBytes}
-        action={canDelete && <Button variant="ghost" size="toolbar" onClick={() => setDeleting(file)}>{tx(text.deleteFile(file.name))}</Button>} />
-    )}</ul> : <p className="text-xs text-text-secondary">{tx(text.noMaterials)}</p>)}
-    {canDelete && target && <MaterialDeleteDialog key={target.id} projectId={projectId} material={target} suspended={rows === null} onClose={() => setDeleting(null)} />}
+    <div ref={list} tabIndex={-1}>
+      {rows && (rows.length ? <ul className="grid gap-1">{rows.map(file =>
+        <WorkspaceFileRow key={file.id} id={file.id} name={file.name} size={file.sizeBytes}
+          action={canDelete && <Button ref={button => {
+            if (!button) return;
+            openers.current.set(file.id, button);
+            return () => { openers.current.delete(file.id); };
+          }} variant="ghost" size="toolbar" onClick={() => {
+            const current = live.current;
+            if (current?.projectId !== projectId || !current.rows.some(row => row.id === file.id)) return;
+            const selection = { projectId, fileId: file.id };
+            focus.current = { selection, restore: false };
+            setDeleting(selection);
+          }}>{tx(text.deleteFile(file.name))}</Button>} />
+      )}</ul> : <p className="text-xs text-text-secondary">{tx(text.noMaterials)}</p>)}
+    </div>
+    {keepDialog && <MaterialDeleteDialog key={`${projectId}:${deleting.fileId}`} projectId={projectId} attachmentId={deleting.fileId}
+      material={target} onClose={() => setDeleting(current => current === deleting ? null : current)} onCloseAutoFocus={closeAutoFocus} />}
   </>;
 }
 
@@ -206,47 +255,65 @@ export function WorkspaceFileRow({ id, name, displayName, size, action }: {
   </li>;
 }
 
-function MaterialDeleteDialog({ projectId, material, suspended, onClose }: { projectId: string; material: Material; suspended: boolean; onClose: () => void }) {
+function MaterialDeleteDialog({ projectId, attachmentId, material, onClose, onCloseAutoFocus }: {
+  projectId: string; attachmentId: string; material: Material | undefined; onClose(): void; onCloseAutoFocus(event: Event): void;
+}) {
   const { tx } = useI18n();
   const remove = useMenuAction(deleteAction);
+  const binding = useSubject(evaluateSubject(`${projectId}:${attachmentId}`, material
+    ? { kind: 'held', value: material, gateClosed: false }
+    : { kind: 'proving', gateClosed: false }));
+  const suspended = !binding.subject.isHeld;
   const [reason, setReason] = useState('');
   const [deleteResult, setDeleteResult] = useState<WriteResult | null>(null);
   const deleteErrorId = useId();
-  const reportDelete = (result: WriteResult) => {
-    if (result.outcome === 'ok') {
-      surface.markSaved();
-      onClose();
-    } else {
-      setDeleteResult(result);
+  const flight = useRef(false);
+  async function dispatch(run: () => Promise<WriteResult>) {
+    if (flight.current || !binding.canSend()) return;
+    flight.current = true;
+    try {
+      const result = await run();
+      if (!binding.isCurrent()) return;
+      if (result.outcome === 'ok') {
+        surface.markSaved();
+        onClose();
+      } else setDeleteResult(result);
+    } catch (cause) {
+      if (binding.isCurrent() && !isAbortError(cause)) setDeleteResult(missingReceipt);
+    } finally {
+      flight.current = false;
     }
-  };
+  }
+  const disabledReason = suspended ? tx(sharedText.loading) : (deleteResult?.retry ? { describedBy: deleteErrorId } : undefined);
   const surface = useFormSurface({
     modal: true,
-    active: !suspended,
     values: { reason },
     defaults: { reason: '' },
     onClose,
-    disabledReason: deleteResult?.retry ? { describedBy: deleteErrorId } : undefined,
-    onSubmitAttempt: () => { if (!deleteResult?.retry) setDeleteResult(null); },
+    disabledReason,
+    onSubmitAttempt: () => {
+      if (binding.canSend() && !deleteResult?.retry) setDeleteResult(null);
+    },
     validate: ({ reason }) => reason.trim() ? {} : { reason: tx(text.materialDelete) },
-    onSubmit: ({ reason }) => remove.run({ projectId, attachmentId: material.id, reason })
-      .then(reportDelete, () => setDeleteResult(missingReceipt)),
+    onSubmit: ({ reason }) => dispatch(() => remove.run({ projectId, attachmentId, reason })),
   });
   const pending = surface.pending || remove.pending;
-  if (suspended) return null;
-  return <Dialog open onOpenChange={open => { if (!pending) surface.onOpenChange(open); }}>
-    <DialogContent onOpenAutoFocus={surface.onOpenAutoFocus}>
-      <DialogHeader><DialogTitle>{tx(text.deleteFile(material.name))}</DialogTitle><DialogDescription>{tx(text.materialDelete)}</DialogDescription></DialogHeader>
-      <form className="grid gap-3" {...surface.formProps}>
+  return <Dialog open onOpenChange={open => { if (!pending || suspended) surface.onOpenChange(open); }}>
+    <DialogContent onOpenAutoFocus={surface.onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogHeader><DialogTitle>{material ? tx(text.deleteFile(material.name)) : tx(text.remove)}</DialogTitle><DialogDescription>{tx(text.materialDelete)}</DialogDescription></DialogHeader>
+      <form className="grid gap-3" {...surface.formProps} onSubmit={event => {
+        if (!binding.canSend()) { event.preventDefault(); return; }
+        surface.formProps.onSubmit(event);
+      }}>
         <FormField label={tx(text.reason)} required error={surface.errors.reason}>
-          {field => <Textarea {...field} value={reason} readOnly={pending} onChange={event => {
+          {field => <Textarea {...field} value={reason} readOnly={pending || suspended} onChange={event => {
             setReason(event.target.value);
             surface.clearError('reason');
           }} />}
         </FormField>
-        {deleteResult && <div id={deleteErrorId}>
+        {!suspended && deleteResult && <div id={deleteErrorId}>
           <WriteError result={deleteResult} retryDisabled={pending}
-            onRetry={() => { void deleteResult.retry?.().then(reportDelete, () => setDeleteResult(missingReceipt)); }} />
+            onRetry={() => { if (deleteResult.retry) void dispatch(deleteResult.retry); }} />
         </div>}
         <DialogFooter><FormSurfaceSubmit variant="destructive" {...surface.submitProps} pending={pending}>{tx(text.remove)}</FormSurfaceSubmit></DialogFooter>
       </form>

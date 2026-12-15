@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Project, ReadState, RoundDetail, ScreenProps, ValidationIssueRow } from '../contracts';
@@ -76,7 +76,7 @@ it('returns focus to the 사람 등록 항목 table when the linked issue is not
 });
 
 it('re-reads the Gate\'s issue read and the issue table when a VF item reports a changed link (#3809 recheck R2-2)', () => {
-  // Each read instance answers once, as the Round's protected reads do: only a remount reads again.
+  // Each enabled activation answers once. A remount or read-key change activates a fresh read.
   const reads: Record<string, unknown>[] = [];
   let changed: (() => void) | undefined;
   const ui = fakeUi({ vfItemDetail: parts => { changed = parts.onIssueChanged; return <section role="dialog" aria-label="VF 항목" />; } });
@@ -86,9 +86,14 @@ it('re-reads the Gate\'s issue read and the issue table when a VF item reports a
       ui, state, actorId: 'actor', canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
       setState: (patch, options) => { setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); options?.onWritten?.(); },
       api: {
-        useRead: <T,>(name: string, params: Record<string, unknown>): ReadState<T> => {
-          const seen = useRef(false);
-          if (name === 'validationIssues' && !seen.current) { seen.current = true; reads.push(params); }
+        useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true, readKey?: string): ReadState<T> => {
+          const seen = useRef<string | null>(null);
+          const key = enabled ? JSON.stringify([name, params, readKey]) : null;
+          useEffect(() => {
+            if (name === 'validationIssues' && key !== null && seen.current !== key) reads.push(params);
+            seen.current = key;
+          }, [key, name, params]);
+          if (!enabled) return { status: 'loading', data: null, retry: vi.fn() };
           const values: Record<string, unknown> = { roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] }, vfReviewItems: review };
           return { status: 'done', data: (values[name] ?? null) as T | null, retry: vi.fn() };
         },
