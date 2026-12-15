@@ -1089,20 +1089,23 @@ const NON_NULL_RULE = '@typescript-eslint/no-non-null-assertion';
 const NON_NULL_FIXTURE = `const value: string | undefined = 'ok'; value!;`;
 
 // #2180, #2181: production code of the packages whose preset has NON_NULL must narrow; tests may assert fixture invariants.
-for (const pkg of ['packages/sdk/kernel', 'packages/sdk/shell', 'packages/host/app-host', 'packages/host/http-adapter', 'apps/platform-web', 'packages/feature/bridge', 'packages/sdk/ui', 'platform/my-activity', 'platform/voc', 'menus/mars/analytics', 'menus/tools/topview']) {
+for (const pkg of ['packages/sdk/kernel', 'packages/sdk/shell', 'packages/host/app-host', 'packages/host/http-adapter', 'apps/platform-web', 'packages/feature/bridge', 'packages/sdk/ui', 'platform/my-activity', 'platform/voc', 'menus/mars/analytics', 'menus/mars/hw-time', 'menus/tools/topview']) {
   rows.push(
     { file: `${pkg}/src/x.ts`, code: NON_NULL_FIXTURE, rule: NON_NULL_RULE },
     { file: `${pkg}/src/x.test.ts`, code: NON_NULL_FIXTURE, rule: '' },
   );
 }
 // Held paths still run the rest of the preset. A menu's mock fixtures are test data (#2181).
-for (const pkg of ['menus/log-dev/log-models', 'menus/log-dev/log-analysis', 'menus/mars/hw-time']) {
+for (const pkg of ['menus/log-dev/log-models', 'menus/log-dev/log-analysis']) {
   rows.push(
     { file: `${pkg}/src/x.ts`, code: NON_NULL_FIXTURE, rule: '' },
     { file: `${pkg}/src/x.ts`, code: `import { x } from '@ap/shell';`, rule: 'no-restricted-imports' },
   );
 }
 rows.push(
+  { file: 'menus/mars/hw-time/src/x.ts', code: `import { x } from '@ap/shell';`, rule: 'no-restricted-imports' },
+  { file: 'menus/mars/hw-time/src/mock/x.ts', code: NON_NULL_FIXTURE, rule: '' },
+  { file: 'menus/mars/hw-time/src/pages/analysis/test-support.tsx', code: NON_NULL_FIXTURE, rule: '' },
   { file: 'menus/log-dev/log-models/src/x.test.ts', code: NON_NULL_FIXTURE, rule: '' },
   { file: 'menus/log-dev/log-models/src/mock/x.ts', code: NON_NULL_FIXTURE, rule: '' },
   { file: 'menus/mars/analytics/src/mock/x.ts', code: NON_NULL_FIXTURE, rule: '' },

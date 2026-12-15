@@ -12,7 +12,7 @@ const FIXED_COLUMNS: readonly string[] = HW_TIME_RESERVED_SERIES_IDS;
 /** Keep existing sort keys where the SDK accepts them. Escape the others in a reserved namespace. */
 export function seriesColumnId(id: string): string {
   if (!id.startsWith(SERIES_SORT_PREFIX) && !FIXED_COLUMNS.includes(id) && parseTableSort(`${id}:asc`, [id]).ok) return id;
-  return SERIES_SORT_PREFIX + Array.from(id, char => char.codePointAt(0)!.toString(16)).join('_');
+  return SERIES_SORT_PREFIX + Array.from(id, char => char.codePointAt(0)?.toString(16)).join('_');
 }
 
 export function sortFields(series: readonly string[], level: TableLevel): ReadonlyMap<string, string> {

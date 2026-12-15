@@ -25,9 +25,12 @@ type TrendView = 'overlay' | 'split';
 function TrendRangeCandidates({ output, categories }: {
   output: NonNullable<AnalysisChartFrameProps['analysisSelectionOutput']>; categories: readonly string[];
 }) {
-  const available = useMemo(() => categories.length ? {
-    from: categories[0]!, to: categories[categories.length - 1]!, candidates: categories.map(value => ({ value, label: value })),
-  } : undefined, [categories]);
+  const available = useMemo(() => {
+    const from = categories[0];
+    const to = categories.at(-1);
+    if (from === undefined || to === undefined) return undefined;
+    return { from, to, candidates: categories.map(value => ({ value, label: value })) };
+  }, [categories]);
   useAnalysisSelectionOutput(output.panelId, output.key, { available, instanceId: output.instanceId, subscribeHighlight: false });
   return null;
 }
@@ -105,7 +108,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   useLayoutEffect(() => {
     if (!linkStore || selectionDisabled) return;
     const current = projected.trend;
-    const labels = new Map(current.categories.map((label, index) => [label, current.dates[index]!]));
+    const labels = new Map(current.dates.map(date => [current.dayKey(date), date]));
     linkStore.setProjectedDates({ kind: 'ready', source: data.daily, labels });
     return () => linkStore.setProjectedDates(null);
   }, [data.daily, linkStore, projected.trend, selectionDisabled]);

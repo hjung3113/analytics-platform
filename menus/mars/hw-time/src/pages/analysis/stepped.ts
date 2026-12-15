@@ -2,6 +2,7 @@ import { orderRows, type ChartSeries, type OrderableRow, type PanelAddItem, type
 import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMatrixCell, type HwTimeModuleType } from '../../endpoints';
 import { HW_TIME_CATALOG_MESSAGES as C, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { modulesForMotion } from '../../shared/hierarchy';
+import { completeSum } from '../../shared/htm';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { matrixRows } from './matrixRows';
 import { disabledReason, panelDeclarations, workspacePanelContext } from './panelDeclaration';
@@ -23,10 +24,6 @@ export const stepOf = (type: string | null, motion: string | null, module: strin
 /** Unknown parts remain unknown, including an empty selection. */
 export function checkedSum(cell: HwTimeMatrixCell, motions: readonly string[]): number | null {
   return completeSum(motions.map(id => cell.motions[id]?.value ?? null));
-}
-function completeSum(values: readonly (number | null)[]): number | null {
-  if (!values.length || values.some(value => value === null)) return null;
-  return values.reduce<number>((sum, value) => sum + value!, 0);
 }
 export function stepPreset(step: Step, extras: readonly string[] = []): PanelWorkspacePreset {
   // Extra panels share the largest chart group; only the step-4 default trend owns another row.
@@ -153,7 +150,8 @@ export function chartRows({ depth, matrices, typeOrder = Object.keys(matrices), 
       const checks = selection(typeId);
       const equipmentWithType = new Set(matrix.equipment);
       const notApplicable = new Set(categories.filter(equipment => !equipmentWithType.has(equipment)));
-      return [{ id: typeId, name: typeId, color: HW_TIME_MOTION_COLORS[index % HW_TIME_MOTION_COLORS.length]!, kind: 'bar' as const,
+      const color = HW_TIME_MOTION_COLORS[index % HW_TIME_MOTION_COLORS.length] ?? HW_TIME_MOTION_COLORS[0];
+      return [{ id: typeId, name: typeId, color, kind: 'bar' as const,
         ...(notApplicable.size ? { notApplicable } : {}),
         points: categories.map((equipment): ChartSeries['points'][number] => {
           if (notApplicable.has(equipment)) return [equipment, null];
@@ -166,8 +164,8 @@ export function chartRows({ depth, matrices, typeOrder = Object.keys(matrices), 
         }) }];
     });
     rows = categories.map(category => ({ category, levels: [category, ''] }));
-  } else {
-    const { motions, motionsByModule } = projectBarData(data, selection(typeId!), { depth, moduleId, motionId, allMotions });
+  } else if (typeId !== null) {
+    const { motions, motionsByModule } = projectBarData(data, selection(typeId), { depth, moduleId, motionId, allMotions });
     const domain = data ? matrixRows(data, new Set(motionsByModule.keys())) : [];
     moduleCount = motionsByModule.size;
     rows = domain.map(({ equipmentId, moduleId }) => ({
@@ -177,18 +175,21 @@ export function chartRows({ depth, matrices, typeOrder = Object.keys(matrices), 
     series = motions.map(motion => {
       const modules = moduleType && new Set(modulesForMotion(moduleType, motion.id));
       const notApplicable = new Set<string>();
-      const points = domain.map(({ moduleId, observation }, index): ChartSeries['points'][number] => {
-        const { category } = rows[index]!;
+      const points = domain.map(({ equipmentId, moduleId, observation }): ChartSeries['points'][number] => {
+        const category = depth === 4 ? equipmentId : rowLabel(equipmentId, moduleId);
         if (modules && !modules.has(moduleId)) {
           notApplicable.add(category);
           return [category, null];
         }
-        const checked = motionsByModule.get(moduleId)!.includes(motion.id);
+        const checked = motionsByModule.get(moduleId)?.includes(motion.id);
         return [category, checked ? observation?.motions[motion.id]?.value ?? null : null];
       });
       return { id: motion.id, name: motion.id, color: motion.color, kind: 'bar', points,
         ...(notApplicable.size ? { notApplicable } : {}) };
     });
+  } else {
+    series = [];
+    rows = [];
   }
   const sort = (values.sort ?? 'original') as RowOrderSort;
   const shown = series.filter(item => !hiddenSeriesIds?.has(item.id));

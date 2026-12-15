@@ -26,7 +26,10 @@ function dayRows(data: HwTimeEquipmentDays, measure: string): ChartConfigRow[] {
 /** Field meta with HW Time's unit in the reader's language: the declaration's `unit` is one string, so it holds the English symbol. */
 function fieldMeta(lang: 'ko' | 'en') {
   const meta = chartFieldMeta(HW_TIME_CHART_FIELDS, lang);
-  for (const { id } of HW_TIME_CHART_FIELDS.measures) meta[id] = { ...meta[id]!, unit: HW_TIME_UNIT[lang] };
+  for (const { id } of HW_TIME_CHART_FIELDS.measures) {
+    const measure = meta[id];
+    if (measure) meta[id] = { ...measure, unit: HW_TIME_UNIT[lang] };
+  }
   return meta;
 }
 

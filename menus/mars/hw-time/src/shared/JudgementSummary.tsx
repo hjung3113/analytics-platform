@@ -1,12 +1,12 @@
 import { useI18n, useMessages } from '@ap/kernel';
 import { HTM_STATUSES, rollUpHtm, type HtmJudgement, type HwTimeBlock } from '../endpoints';
 import { HW_TIME_MESSAGES } from '../messages';
-import { htmGroupStatusText, htmStatusText, htmStatusView } from './htm';
+import { completeSum, htmGroupStatusText, htmStatusText, htmStatusView } from './htm';
 /** Presentation order only: status and bounds are the server's; the UI never judges a value. */
 export function worstJudgement(judgements: Readonly<Record<string, HtmJudgement>> | readonly HtmJudgement[] | undefined): HtmJudgement | undefined {
-  const items = Array.isArray(judgements) ? judgements : Object.values(judgements ?? {});
+  const items: readonly HtmJudgement[] = Array.isArray(judgements) ? judgements : Object.values(judgements ?? {});
   if (items.length === 0) return undefined;
-  const total = items.some(item => item.value === null) ? null : items.reduce((sum, item) => sum + item.value!, 0);
+  const total = completeSum(items.map(item => item.value));
   return rollUpHtm(total, items);
 }
 export function JudgementSummary({ block }: { block: HwTimeBlock }) {

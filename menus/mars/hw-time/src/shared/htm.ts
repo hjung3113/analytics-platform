@@ -39,11 +39,23 @@ export function checkedHtmJudgement(judgements: Readonly<Record<string, HtmJudge
 
 /** Status view for a group of judgements sharing one status: keeps a shared reason, or falls back to plain unjudgeable when reasons differ. */
 export function htmGroupStatusView(items: readonly Pick<HtmJudgement, 'status' | 'reason' | 'partial'>[], lang: 'ko' | 'en'): HtmStatusView | undefined {
-  if (items.length === 0) return undefined;
-  const first = htmStatusView(items[0], lang);
-  if (!first || items[0]!.status !== 'unjudgeable') return first;
+  const [item] = items;
+  if (!item) return undefined;
+  const first = htmStatusView(item, lang);
+  if (!first || item.status !== 'unjudgeable') return first;
   const labels = new Set(items.map(item => htmStatusView(item, lang)?.label));
   return labels.size === 1 ? first : { tone: 'neutral', label: formatText(HW_TIME_NEW_PANEL_MESSAGES.unjudgeable, lang) };
+}
+
+/** A total is measured only when every part is measured and at least one part exists. */
+export function completeSum(values: readonly (number | null)[]): number | null {
+  if (values.length === 0) return null;
+  let sum = 0;
+  for (const value of values) {
+    if (value === null) return null;
+    sum += value;
+  }
+  return sum;
 }
 
 /** Text label for a group of judgements sharing one status, preserving a common reason and falling back to plain unjudgeable otherwise. */

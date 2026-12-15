@@ -3,7 +3,7 @@ import { AnalysisChart, QueryView, type HistogramSpec } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages } from '@ap/kernel';
 import { HW_TIME_UNIT, hwTimeOverview, type HtmStatus } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_STEPPED_MESSAGES as S } from '../../messages';
-import { typeForTrend } from '../../shared/hierarchy';
+import { resolveTrendTarget } from '../../shared/hierarchy';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { pointRequirement, unavailableHierarchyInput, type HierarchyInput } from './stepped';
@@ -27,17 +27,18 @@ export function DistributionPanel({ input, filter, choose }: {
     const fact = unavailableHierarchyInput(need.next, type, motionId, moduleId);
     return fact ? <PanelNotice title={tx(fact)} /> : <PanelSelectionNotice next={need.next} alternateTrend={need.alternateTrend} choose={choose} />;
   }
-  const type = typeForTrend(filter.types, target, typeId);
-  return type ? <DistributionQuery target={target} typeId={type.id} link={link} filter={filter} /> : <PanelNotice title={tx(P.noTarget)} />;
+  const resolved = resolveTrendTarget(filter.types, target, typeId);
+  return resolved ? <DistributionQuery {...resolved} link={link} filter={filter} /> : <PanelNotice title={tx(P.noTarget)} />;
 }
 
-function DistributionQuery({ target, typeId, link, filter }: { target: string; typeId: string; link: Link; filter: Pick<HwTimeFilter, 'selectionFor' | 'types' | 'moduleType'> }) {
-  const [moduleId, motionId] = target.split('/');
-  const query = useMenuQuery(hwTimeOverview.distribution, { moduleType: typeId, drillModule: moduleId!, drillMotion: motionId!, ...link });
+function DistributionQuery({ type, moduleId, motionId, link, filter }: NonNullable<ReturnType<typeof resolveTrendTarget>> & {
+  link: Link; filter: Pick<HwTimeFilter, 'selectionFor' | 'types' | 'moduleType'>;
+}) {
+  const query = useMenuQuery(hwTimeOverview.distribution, { moduleType: type.id, drillModule: moduleId, drillMotion: motionId, ...link });
   const m = useMessages(S);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const { lang } = useI18n();
-  const exclusion = filterExclusion(filter, typeId, moduleId ?? null, motionId ?? null);
+  const exclusion = filterExclusion(filter, type.id, moduleId, motionId);
   const hidden = exclusion !== undefined;
   return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{data => {
@@ -55,7 +56,7 @@ function DistributionQuery({ target, typeId, link, filter }: { target: string; t
         },
       };
       return <AnalysisChart chartId="hw-overview-distribution" title={m('distribution')} description={overview('synthetic')}
-        emptyContent={<EmptyPanelNotice />} legendCaption={m('distributionCaption', { module: moduleId!, motion: motionId!, total: formatNumber(data.total, lang, { decimals: 0 }), equipment: formatNumber(data.equipment, lang, { decimals: 0 }) })}
+        emptyContent={<EmptyPanelNotice />} legendCaption={m('distributionCaption', { module: moduleId, motion: motionId, total: formatNumber(data.total, lang, { decimals: 0 }), equipment: formatNumber(data.equipment, lang, { decimals: 0 }) })}
         unit={m('distributionCount')} spec={spec} size="fill" legendPlacement="bottom" toolsReveal="always" />;
     }}</QueryView>
   </div></>;

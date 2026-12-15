@@ -173,14 +173,15 @@ export function withAdded(config: PanelConfiguration, id: string, step: Step, in
   }
   const following = same.find(panel => !holdsSelection(panel.instance));
   if (following) return { config: null, slot: following.slot };
-  if (!same.length || (intent && room)) {
+  const [first] = same;
+  if (!first || (intent && room)) {
     if (id === 'table') return put(followingEntry(config.followingTable ?? newFollowingTable(custom)));
     const instance = create(id);
     return put({ slot: targetSlot ?? instanceSlot(instance), instance });
   }
-  if (!intent) return { config: null, slot: same[0]!.slot };
+  if (!intent) return { config: null, slot: first.slot };
   // With both table slots held, the later one follows its existing connection.
-  const held = same.at(-1)!;
+  const held = same.at(-1) ?? first;
   return put(followPanel(held), held);
 }
 

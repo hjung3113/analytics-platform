@@ -60,7 +60,8 @@ type Parsed = { all: boolean; selected: readonly string[]; malformed: string | n
 function parseSelection(raw: readonly string[]): Parsed {
   if (raw.length === 0) return { all: true, selected: [], malformed: null };
   if (raw.length === 1 && raw[0] === HW_TIME_FILTER_NONE) return { all: false, selected: [], malformed: null };
-  const malformed = raw.find(value => value === '' || value.startsWith('~')) ?? (new Set(raw).size !== raw.length ? raw.find((v, i) => raw.indexOf(v) !== i)! : null);
+  const malformed = raw.find(value => value === '' || value.startsWith('~'))
+    ?? (new Set(raw).size !== raw.length ? raw.find((value, index) => raw.indexOf(value) !== index) : undefined);
   return { all: false, selected: raw, malformed: malformed ?? null };
 }
 

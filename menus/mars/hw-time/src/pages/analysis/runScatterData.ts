@@ -2,7 +2,7 @@ import { formatText } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { HW_TIME_MOTION_COLORS, rollUpHtm, type HwTimeRunObservation, type HwTimeRuns, type HtmJudgement } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
-import { checkedHtmJudgement, htmGroupStatusText, htmStatusView } from '../../shared/htm';
+import { checkedHtmJudgement, completeSum, htmGroupStatusText, htmStatusView } from '../../shared/htm';
 
 export type RunScatterSettings = {
   axis: 'equipment-module' | 'equipment' | 'module';
@@ -21,9 +21,7 @@ const STATUS_COLORS: Record<HtmJudgement['status'], ThemeColorToken> = {
 export function runValue(point: HwTimeRunObservation, value: RunValueSettings['value'], motions: readonly string[]) {
   if (value === 'motion') return { value: point.seconds, judgement: point.judgement, motion: point.motion };
   const checked = motions.map(motion => checkedHtmJudgement(point.motions, motion));
-  const total = checked.length && checked.every(item => item.value !== null)
-    ? checked.reduce<number>((sum, item) => sum + item.value!, 0)
-    : null;
+  const total = completeSum(checked.map(item => item.value));
   return { value: total, judgement: rollUpHtm(total, checked), motion: null };
 }
 export function runColorKey(point: HwTimeRunObservation, judgement: HtmJudgement, color: RunValueSettings['color']): string {
@@ -37,7 +35,7 @@ export function runColorKey(point: HwTimeRunObservation, judgement: HtmJudgement
 export function runColor(key: string, index: number, color: RunValueSettings['color']): ThemeColorToken {
   if (color === 'status') return STATUS_COLORS[key as HtmJudgement['status']];
   if (color === 'single') return 'chart-series-1';
-  return HW_TIME_MOTION_COLORS[index % HW_TIME_MOTION_COLORS.length]!;
+  return HW_TIME_MOTION_COLORS[index % HW_TIME_MOTION_COLORS.length] ?? HW_TIME_MOTION_COLORS[0];
 }
 export const runBound = (judgement: Pick<HtmJudgement, 'lower' | 'upper'>): RunBound => ({
   ...(judgement.lower === null ? {} : { lower: judgement.lower }), ...(judgement.upper === null ? {} : { upper: judgement.upper }),
@@ -80,7 +78,8 @@ export function shapeRunScatter(data: Pick<HwTimeRuns, 'points' | 'bounds'>, req
   const bounds = new Map<string, RunBound>();
   const boundConflicts: { category: string; bounds: HwTimeRuns['bounds'] }[] = [];
   for (const [category, rows] of records) {
-    const first = rows[0]!;
+    const [first] = rows;
+    if (!first) continue;
     if (rows.some(row => row.lower !== first.lower || row.upper !== first.upper)) boundConflicts.push({ category, bounds: rows });
     else if (first.lower !== null || first.upper !== null) bounds.set(category, runBound(first));
   }

@@ -45,7 +45,10 @@ function declarationLines(id: string): number {
   const start = lines.findIndex(line => line.trimStart().startsWith(`${id}: {`));
   if (start < 0) return 0;
   let end = start + 1;
-  while (end < lines.length && !/^\s{2}[a-zA-Z]+: \{/.test(lines[end]!) && !lines[end]!.startsWith('}')) end += 1;
+  for (const line of lines.slice(end)) {
+    if (/^\s{2}[a-zA-Z]+: \{/.test(line) || line.startsWith('}')) break;
+    end += 1;
+  }
   return lines.slice(start, end).filter(line => line.trim() !== '').length;
 }
 
@@ -58,13 +61,15 @@ const SHAPE_LABELS: Readonly<Record<string, Text>> = {
 
 /** HW Time's words and code counts on the SDK recipe of a registered panel (#2471). */
 export function panelRecipe(panel: RegisteredPanel | undefined, context: Readonly<Record<string, unknown>>, options: { primary: boolean; canPin?: boolean }): PanelRecipe | null {
-  if (!panel || panel.menuId !== manifests[0]!.id) return null;
+  const [menu] = manifests;
+  if (!menu || !panel || panel.menuId !== menu.id) return null;
   const own = panel as RegisteredPanel & Pick<HwTimePanelDeclaration, 'kind' | 'csvExport'>;
+  const shape = SHAPE_LABELS[own.kind ?? ''];
   return sdkPanelRecipe({
-    panel, menu: manifests[0]!, context,
+    panel, menu, context,
     host: { add: true, pin: options.canPin ?? !options.primary, hide: !options.primary, layout: true, maximize: true, range: ['line', 'bar-horizontal', 'heatmap', 'scatter'].includes(own.kind ?? ''), csv: own.csvExport === true },
     labels: { keys: PAGE_LABELS, grains: GRAIN_LABELS, actions: ACTION_LABELS },
-    ...(SHAPE_LABELS[own.kind ?? ''] ? { shape: SHAPE_LABELS[own.kind ?? '']! } : {}),
+    ...(shape ? { shape } : {}),
     code: { declaration: declarationLines(panel.id), files: (SOURCE_OF[panel.id] ?? []).map(key => ({ name: sources[key][0], lines: codeLines(sources[key][1]) })) },
   });
 }

@@ -9,7 +9,7 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import { HW_TIME_UNIT, type HwTimeTrendData } from '../../endpoints';
 import { formatSeconds, rowIdLabel } from '../format';
 
-const TREND_COLORS: ThemeColorToken[] = ['chart-blue', 'chart-teal', 'chart-series-3', 'chart-series-1', 'cat-amber', 'chart-series-2', 'chart-green', 'chart-series-4'];
+const TREND_COLORS = ['chart-blue', 'chart-teal', 'chart-series-3', 'chart-series-1', 'cat-amber', 'chart-series-2', 'chart-green', 'chart-series-4'] as const satisfies readonly ThemeColorToken[];
 
 export type TrendPanelProps = {
   chartId: string;
@@ -33,8 +33,8 @@ export function TrendPanel({ chartId, title, rowIds, query, level, description, 
   const m = useMessages(HW_TIME_MESSAGES);
   const { setPage } = usePlatform();
   const response = query.response;
-  const missing = !query.showingPrevious && response && (response.outcome === 'ok' || response.outcome === 'empty') && response.data
-    ? rowIds.filter(id => !response.data!.rows.some(row => row.id === id)) : [];
+  const data = !query.showingPrevious && (response?.outcome === 'ok' || response?.outcome === 'empty') ? response.data : undefined;
+  const missing = data ? rowIds.filter(id => !data.rows.some(row => row.id === id)) : [];
   if (rowIds.length === 0) return <StateMessage compact icon={<LineChart className="size-4" aria-hidden />} title={m('trendPanelAddARow')}
     body={level === 0
       ? (m('trendPanelPickAModuleToDrillInThen'))
@@ -51,7 +51,7 @@ export function TrendPanel({ chartId, title, rowIds, query, level, description, 
 function TrendChart({ chartId, title, description, data, fillMin, markSelection }: { chartId: string; title: string; description?: string; data: HwTimeTrendData; fillMin: number; markSelection?: AnalysisChartFrameProps['markSelection'] }) {
   const { lang } = useI18n();
   const series = useMemo(() => data.rows.map((row, index) => ({
-    id: row.id, name: rowIdLabel(row.id), color: TREND_COLORS[index % TREND_COLORS.length]!, kind: 'line' as const,
+    id: row.id, name: rowIdLabel(row.id), color: TREND_COLORS[index % TREND_COLORS.length] ?? TREND_COLORS[0], kind: 'line' as const,
     points: row.points.map(point => [point.at, point.value] as [string, number | null]),
   })), [data.rows]);
   return <div className="flex flex-1 flex-col">

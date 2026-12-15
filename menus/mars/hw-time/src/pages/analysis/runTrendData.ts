@@ -30,14 +30,15 @@ export function shapeRunTrend(daily: readonly HwTimeRunObservation[], settings: 
   const rows = daily.map(point => ({ point, ...runValue(point, settings.value, motions) }));
   const colorKeys = [...new Set(rows.map(row => runColorKey(row.point, row.judgement, settings.color)))];
   const pointBySeries = new Map(rows.map(row => [`${row.point.equipmentId}/${dayKey(row.point.at)}`, row]));
-  const series: ChartSeries[] = equipment.map(id => {
+  const series: ChartSeries[] = equipment.flatMap(id => {
     const group = rows.filter(row => row.point.equipmentId === id).sort((a, b) => a.point.at.localeCompare(b.point.at));
-    const first = group[0]!;
+    const [first] = group;
+    if (!first) return [];
     const key = runColorKey(first.point, first.judgement, settings.color);
     // A status can change along the line. Keep the equipment line identity; point colours/status carry those changes.
     const baseStatus = group.every(row => row.judgement.status === 'unjudgeable') ? 'unjudgeable' : 'normal';
     const color = settings.color === 'status' ? runColor(baseStatus, 0, 'status') : runColor(key, colorKeys.indexOf(key), settings.color);
-    return { id, name: equipmentLabels?.get(id) ?? id, kind: 'line', color, unit: HW_TIME_UNIT[lang], points: categories.map(day => [day, pointBySeries.get(`${id}/${day}`)?.value ?? null]) };
+    return [{ id, name: equipmentLabels?.get(id) ?? id, kind: 'line', color, unit: HW_TIME_UNIT[lang], points: categories.map(day => [day, pointBySeries.get(`${id}/${day}`)?.value ?? null]) }];
   });
   const bounds = new Map<string, RunBound>();
   if (sharedBounds && equipment.length > 1 && settings.value === 'motion') {
@@ -72,18 +73,20 @@ export function shapeRunTrend(daily: readonly HwTimeRunObservation[], settings: 
     const judgements = new Map<string, HtmJudgement | undefined>();
     const lastDay = dates.at(-1);
     const end = lastDay && periodFromDates({ start: lastDay, end: lastDay })?.to;
-    const tiles = series.map(({ id, name, points }) => {
+    const tiles = series.map(({ id, name }) => {
       const bounds = new Map<string, RunBound>();
       let breaches = 0;
       let maximum = -Infinity;
-      const dailyPoints = points.map(([day, y], index) => {
-        const date = dates[index]!;
+      const dailyPoints = dates.map(date => {
+        const day = dayKey(date);
         const x = bucketStart(date, 'day');
-        const judgement = pointBySeries.get(`${id}/${day}`)?.judgement;
+        const row = pointBySeries.get(`${id}/${day}`);
+        const judgement = row?.judgement;
         const status = htmEmphasisStatus(htmStatusView(judgement, lang));
         const bound = settings.value === 'motion' && judgement ? runBound(judgement) : {};
         // A gap or a day without criteria clears the previous day's step bounds.
         if (settings.value === 'motion') bounds.set(x, bound);
+        const y = row?.value ?? null;
         const value = Number.isFinite(y) ? y : null;
         judgements.set(`${id}\u0000${x}`, judgement);
         if (value !== null) {
@@ -100,8 +103,9 @@ export function shapeRunTrend(daily: readonly HwTimeRunObservation[], settings: 
     const sortOptions: SmallMultiplesSortOption[] = [{
       id: 'htm-breaches', label: HW_TIME_NEW_PANEL_MESSAGES.trendByBreaches,
       compare(a, b) {
-        const left = ranks.get(a.id)!;
-        const right = ranks.get(b.id)!;
+        const left = ranks.get(a.id);
+        const right = ranks.get(b.id);
+        if (!left || !right) return 0;
         return right.breaches - left.breaches || (left.maximum === right.maximum ? 0 : right.maximum - left.maximum);
       },
     }];
@@ -134,6 +138,6 @@ export function shapeRunTrend(daily: readonly HwTimeRunObservation[], settings: 
     return { series: tiles, sortOptions, table };
   }
 
-  return { series, categories, dates, verdictSeries, pointStatus: pointStatusOf, pointStatusOf, pointColorKeyOf, bounds, boundLabels, smallMultiples,
+  return { series, categories, dates, dayKey, verdictSeries, pointStatus: pointStatusOf, pointStatusOf, pointColorKeyOf, bounds, boundLabels, smallMultiples,
     bandPolicy: sharedBounds ? 'matching-equipment-bounds' as const : 'single-equipment-only' as const };
 }

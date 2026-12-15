@@ -62,17 +62,20 @@ export function chartStatuses(data: HwTimeMatrix, lang: 'ko' | 'en') {
 type MatrixQuery = MenuQueryState<HwTimeMatrixParams, HwTimeMatrix>;
 type MatrixQueries = Readonly<Record<string, MatrixQuery>>;
 /** Keep the matrix owners mounted across drills, and read only the types used by the current panels. */
-function MatrixSources({ index = 0, queries = {}, types, required, children }: {
-  index?: number; queries?: MatrixQueries; types: readonly string[]; required: readonly string[]; children: (queries: MatrixQueries) => ReactNode;
+function MatrixSource({ type, index = 0, queries = {}, types, required, children }: {
+  type: string; index?: number; queries?: MatrixQueries; types: readonly string[]; required: readonly string[]; children: (queries: MatrixQueries) => ReactNode;
 }) {
-  const type = types[index]!;
   const query = useMenuQuery(hwTimeOverview.matrix, { moduleType: type }, { enabled: required.includes(type) });
   const next = { ...queries, [type]: query };
-  if (index + 1 < types.length) return <MatrixSources index={index + 1} queries={next} types={types} required={required}>{children}</MatrixSources>;
+  const nextType = types[index + 1];
+  if (nextType !== undefined) return <MatrixSource type={nextType} index={index + 1} queries={next} types={types} required={required}>{children}</MatrixSource>;
   return children(next);
 }
 function matricesView(queries: MatrixQueries, required: readonly string[], body: ReactNode): ReactNode {
-  return required.reduceRight<ReactNode>((content, id) => <QueryView key={id} fill query={queries[id]!}>{() => content}</QueryView>, body);
+  return required.reduceRight<ReactNode>((content, id) => {
+    const query = queries[id];
+    return query ? <QueryView key={id} fill query={query}>{() => content}</QueryView> : content;
+  }, body);
 }
 
 function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter; currentId: string | null; onDrill: (id: string) => void; root: React.RefObject<HTMLDivElement | null> }) {
@@ -97,7 +100,8 @@ function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter;
   }));
   const checkedOf = (id: string): boolean | 'mixed' => {
     const [typeId, motion, module] = id.split('/');
-    const type = filter.types.find(type => type.id === typeId)!;
+    const type = filter.types.find(type => type.id === typeId);
+    if (!type) return false;
     const checks = filter.selectionFor(type.id);
     if (module) return checks.modules.includes(module);
     if (motion) return checks.motions.includes(motion);
@@ -106,7 +110,8 @@ function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter;
   };
   const onCheck = (id: string, checked: boolean) => {
     const [typeId, motion, module] = id.split('/');
-    const type = filter.types.find(type => type.id === typeId)!;
+    const type = filter.types.find(type => type.id === typeId);
+    if (!type) return;
     const checks = filter.selectionFor(type.id);
     if (!motion) {
       filter.setTypeChecked(type.id, { motions: checked ? [...type.motions] : [] });
@@ -151,7 +156,8 @@ function barsTitle({ depth, typeId, motionId, moduleId, previous = false, allMot
 }
 function Bars(props: BarsProps) {
   const { depth, queries, typeId, filter } = props;
-  const required = depth === 1 ? filter.types.map(type => queries[type.id]!) : [queries[typeId!]!];
+  const ids = depth === 1 ? filter.types.map(type => type.id) : typeId === null ? [] : [typeId];
+  const required = ids.map(id => queries[id]).filter(query => query !== undefined);
   const blocking = required.find(query => query.status === 'idle' || query.response?.outcome !== 'ok');
   const refreshing = required.find(query => query.status === 'refreshing' && query.response?.outcome === 'ok');
   // A refreshing matrix can wrap a sibling's blocking state without borrowing its retry action.
@@ -216,11 +222,12 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   const statuses = useMemo(() => data ? chartStatuses(data, lang) : null, [data, lang]);
   const title = barsTitle({ depth, typeId, motionId, moduleId, previous, allMotions });
   const drillLevel = previous ? undefined : HW_TIME_DRILL.levels[depth - 1]?.key;
-  const drillValue = (point: ChartPoint) => depth === 3 ? point.x.split(' · ')[1]! : point.seriesId;
+  const drillValue = (point: ChartPoint) => depth === 3 ? point.x.split(' · ')[1] : point.seriesId;
   const drill = (point: ChartPoint) => {
-    if (!drillLevel) return;
+    const value = drillValue(point);
+    if (!drillLevel || value === undefined) return;
     const later = Object.fromEntries(HW_TIME_DRILL.levels.slice(depth).map(level => [level.key, null]));
-    setPage({ ...later, ...(depth === 1 && { [MOTION_BASIS_KEY]: null }), [drillLevel]: drillValue(point), row: point.x, trend: null, focus: null });
+    setPage({ ...later, ...(depth === 1 && { [MOTION_BASIS_KEY]: null }), [drillLevel]: value, row: point.x, trend: null, focus: null });
   };
   const openTrend = (point: ChartPoint) => {
     const module = depth === 4 ? moduleId : point.x.split(' · ')[1];
@@ -236,12 +243,13 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
       return verdict === 'normal' ? verdictEmphasis(matches[0], verdict, lang) : htmGroupStatusView(matches, lang);
     }
     if (!statuses || depth === 1) return undefined;
+    if (depth === 4 && moduleId === null) return undefined;
+    const label = depth === 4 && moduleId !== null ? rowLabel(point.x, moduleId) : point.x;
     if (verdict) {
-      const label = depth === 4 ? rowLabel(point.x, moduleId!) : point.x;
       const cell = data?.cells.find(cell => rowLabel(cell.equipmentId, cell.moduleId) === label);
       return verdictEmphasis(cell?.motions[point.seriesId], verdict, lang);
     }
-    return statuses.barStatusOf(depth === 4 ? { ...point, x: rowLabel(point.x, moduleId!) } : point);
+    return statuses.barStatusOf(depth === 4 ? { ...point, x: label } : point);
   };
   const selected = row;
   const hasObservation = selected !== null && (depth === 1 || data?.cells.some(cell => depth === 4
@@ -250,7 +258,8 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   const activeCategory = hasObservation && shaped.series.some(series => series.points.some(([x]) => x === selected)) ? selected : null;
   const pointActions = (point: ChartPoint) => {
     const actions: ChartPointAction[] = [];
-    if (drillLevel) actions.push({ id: 'drill', label: m('drillTo', { value: drillValue(point) }), onSelect: drill });
+    const value = drillValue(point);
+    if (drillLevel && value !== undefined) actions.push({ id: 'drill', label: m('drillTo', { value }), onSelect: drill });
     if (depth > 1) actions.push({ id: 'trend', label: m('openTrend'), onSelect: openTrend });
     return actions;
   };
@@ -646,17 +655,19 @@ export function AnalysisWorkspace() {
   }
   if (warning) return <>{markNotice}{warning}</>;
   const typeIds = types.map(type => type.id);
-  const required = step <= 2 ? typeIds : [typeId!];
+  const firstType = typeIds[0];
+  const required = step <= 2 ? typeIds : typeId === null ? [] : [typeId];
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     {markNotice}
     <DrillLayout fill>
-      <DetailOpenContext value={detailOpened}><MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks }} values={state.values} onChange={state.setValue}
+      <DetailOpenContext value={detailOpened}>{firstType !== undefined && <MatrixSource type={firstType} types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks }} values={state.values} onChange={state.setValue}
         onDrill={id => {
           const [type, motion, module] = id.split('/');
+          if (type === undefined) return;
           const sameMotion = !!motion && type === typeId && motion === motionId;
-          setPage({ moduleType: type!, drillMotion: motion ?? null, drillModule: module ?? null,
+          setPage({ moduleType: type, drillMotion: motion ?? null, drillModule: module ?? null,
             [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: null, trend: null, focus: null });
-        }} />}</MatrixSources></DetailOpenContext>
+        }} />}</MatrixSource>}</DetailOpenContext>
     </DrillLayout>
   </AnalysisSelectionInstances>
     {focus !== null && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} opens={detailOpens}
@@ -1064,11 +1075,15 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const fullPeriod = (content: ReactNode) => <FullPeriodTab linked={linked}>{content}</FullPeriodTab>;
   const color = sourceResponse?.data?.motions.find(motion => motion.id === motionId)?.color ?? HW_TIME_MOTION_COLORS[0];
   const titles = HW_TIME_RANGE_MESSAGES;
-  const answerTitles = [titles.breakdown, titles.linkedDistribution, titles.equipmentList];
-  const answerWidths = [165, 145, 180];
+  const [breakdownId, distributionId, equipmentId] = MOTION_ANSWERS;
+  const answers = {
+    [breakdownId]: { title: titles.breakdown, minWidth: 165 },
+    [distributionId]: { title: titles.linkedDistribution, minWidth: 145 },
+    [equipmentId]: { title: titles.equipmentList, minWidth: 180 },
+  };
   // While linked, the answer the layout puts in front is the primary panel; the step bars sit behind it.
   const motionPanels: PanelWorkspacePanel[] = motionLink ? MOTION_ANSWERS.map((id, index) => ({
-    id, primary: index === 0, icon: ChartNoAxesCombined, title: answerTitles[index]!, minWidth: answerWidths[index]!, preferredHeight: 390, placement: { row: 'motion-answers' },
+    id, primary: index === 0, icon: ChartNoAxesCombined, ...answers[id], preferredHeight: 390, placement: { row: 'motion-answers' },
     render: () => <MotionAnswer id={id} link={motionLink} query={motionQuery} color={color} focus={focus} onOpen={openEquipment} />,
   })) : [];
   const stepPanelHeight = linkedTableStack ? RAW_TABLE_STACK_HEIGHTS.step : 640;
@@ -1134,20 +1149,20 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         return { id, icon: ChartNoAxesCombined, title: read.status === 'ok' ? read.title : { ko: instance.id, en: instance.id }, preferredHeight: 360, minWidth: 200,
           onRemove, keep, render: () => <ChartPanel instance={instance} config={config} read={read} matrix={typeId ? queries[typeId] : undefined} drill={{ moduleType: typeId, drillModule: moduleId, drillMotion: motionId }} filter={filter} /> };
       }
-      if (instance && (!item || tables.overflow.has(id))) {
-        const panel = declaredPanelId(instance) ?? instance.id;
+      if (!item || tables.overflow.has(id)) {
+        const panel = (instance && declaredPanelId(instance)) ?? instance?.id ?? id;
         const reason = tables.overflow.has(id) ? workspace('samePanelMax', { max: SAME_PANEL_MAX })
-          : workspace(instance.source.kind === 'declared' ? 'missingPanel' : 'unsupportedPanel', { id: panel });
+          : workspace(!instance || instance.source.kind === 'declared' ? 'missingPanel' : 'unsupportedPanel', { id: panel });
         return { id, title: item?.title ?? { ko: panel, en: panel }, float: false, collapse: false,
           onRemove, keep, render: () => <PanelNotice title={reason} /> };
       }
-      const panel = item!.id as CatalogId;
+      const panel = item.id;
       // One table mode per slot: held tables read their own values (R C4), the rest follow the URL.
       const heldTable = panel === 'table' && instance && holdsSelection(instance) ? instance : undefined;
       const secondTable = tables.local(id);
       const tableIndex = followingTables.findIndex(table => table.id === id);
       const renderPanel = (panel: CatalogId) => {
-        if (item?.requirement) {
+        if (item.requirement) {
           const fact = unavailableHierarchyInput(item.requirement.next, filter.moduleType, motionId, moduleId);
           return fact ? <PanelNotice title={tx(fact)} /> : <PanelSelectionNotice
             next={item.requirement.next} alternateTrend={item.requirement.alternateTrend && (panel === 'trend' || panel === 'scatter' || panel === 'distribution')} choose={chooseInput} />;
@@ -1205,7 +1220,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       };
       // A held table is named apart from the following one; two of one mode are numbered (R C5).
       const both = (message: Text, text: Text): Text => ({ ko: formatText(message, 'ko', { panel: text.ko }), en: formatText(message, 'en', { panel: text.en }) });
-      const base = heldTable ? both(HW_TIME_WORKSPACE_MESSAGES.heldTitle, item!.title) : item!.title;
+      const base = heldTable ? both(HW_TIME_WORKSPACE_MESSAGES.heldTitle, item.title) : item.title;
       const title = tables.numbered(id) ? both(HW_TIME_WORKSPACE_MESSAGES.secondTitle, base) : base;
       const isRawTable = rawTableIds.has(id);
       const placement = isRawTable ? { placement: { row: 'table-pair' }, preserveStackRowHeight: true }
@@ -1304,7 +1319,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     if (pin) pins.pin(id);
     // The slot added or changed is shown first (it leaves a maximized panel or comes back from hidden); when it makes a new pair, the first
     // table is brought forward next, so both read at once (R C1).
-    followUp.current = id === 'table' && tables.open.length === 1 && tables.open[0]!.id !== result.slot ? { ...options } : null;
+    const [first, second] = tables.open;
+    followUp.current = id === 'table' && first && !second && first.id !== result.slot ? { ...options } : null;
     const rawTable = id === 'table';
     setReveal(current => ({ panelId: result.slot, seq: (current?.seq ?? 0) + 1, ...options,
       ...(rawTable && { focus: true, restoreHidden: true, exitMaximize: true, population: revealPopulation }),
@@ -1412,7 +1428,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       </>}
       analysisPanelAddition={{ items: additionItems, hold: true, returnsOpened: true, onAdd: draft => {
         // Follow reads the URL selection so later picks also apply; hold keeps the draft's inputs (#2862).
-        const panelId = draft.source.split('/')[1]!;
+        const [, panelId] = draft.source.split('/');
+        if (!panelId || !declarationOf(panelId)) return;
         return addPanel(panelId, pins.isPinned(panelId), { restoreHidden: true }, draft.mode === 'hold' ? { mode: 'hold', held: draft.inputs, from: selectionHost } : { mode: 'follow' });
       } }}
       persistenceScope={JSON.stringify([scopeId, savedPanels.config.viewId])}

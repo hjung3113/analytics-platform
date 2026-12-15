@@ -26,7 +26,7 @@ export function isHwTimeMotionDays(data: unknown): data is HwTimeMotionDays {
 
 export function summarizeMotionRange(data: Pick<HwTimeMotionDays, 'bins' | 'days'>, range: MotionDateRange | null, full?: MotionRangeSummary): MotionRangeSummary {
   const totals = new Map<string, { count: number; sum: number }>();
-  const counts = data.bins.map(() => 0);
+  const bins = range ? data.bins.map(bin => ({ ...bin, count: 0 })) : data.bins;
   let runs = 0;
   for (const day of data.days) {
     if (range && (day.date < range.from || day.date > range.to)) continue;
@@ -37,7 +37,11 @@ export function summarizeMotionRange(data: Pick<HwTimeMotionDays, 'bins' | 'days
       totals.set(equipmentId, total);
       runs += count;
     }
-    if (range) counts.forEach((count, index) => { counts[index] = count + day.binCounts[index]!; });
+    if (range) bins.forEach((bin, index) => {
+      const count = day.binCounts[index];
+      if (count === undefined) throw new Error('HW Time daily distribution does not match its bins');
+      bin.count += count;
+    });
   }
   const means = new Map<string, number>();
   const rows = Array.from(totals, ([equipmentId, { count, sum }]) => {
@@ -45,6 +49,5 @@ export function summarizeMotionRange(data: Pick<HwTimeMotionDays, 'bins' | 'days
     means.set(equipmentId, mean);
     return { equipmentId, count, mean, delta: mean - (full?.means.get(equipmentId) ?? mean) };
   }).sort((left, right) => right.mean - left.mean || left.equipmentId.localeCompare(right.equipmentId));
-  const bins = range ? data.bins.map((bin, index) => ({ ...bin, count: counts[index]! })) : data.bins;
   return { rows, bins, means, runs };
 }
