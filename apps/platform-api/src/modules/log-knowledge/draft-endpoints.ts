@@ -11,13 +11,14 @@ import { ITEM_PERMISSION } from './item-actions.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { DRAFT_FILTER_SPECS } from './domain/draft-filters.js';
-import { DRAFT_SORT_IDS, getDraftDetail, listDrafts } from './repositories/draft-read.js';
+import type { Page } from './repositories/catalog-read.js';
+import { DRAFT_SORT_IDS, type DraftDetail, type DraftListRow, getDraftDetail, listDrafts } from './repositories/draft-read.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LIST_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters'] as const;
 const DRAFT_DEFAULT_SORT = { id: 'updatedAt', desc: true } as const;
 
-function spec(id: string, paramKeys: readonly string[]) {
+function spec<Id extends string>(id: Id, paramKeys: readonly string[]) {
   return {
     id,
     menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
@@ -37,7 +38,7 @@ const draftIdOf = (params: Record<string, unknown>): string | null =>
 const detailJudge = (params: Record<string, unknown>): ParamsJudgment =>
   draftIdOf(params) === null ? { ok: false, message: 'draftId must be a uuid string' } : { ok: true };
 
-export function draftEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+export function draftEndpoints(deps: LogKnowledgeDeps) {
   const authorize: MenuEndpointDeclaration['authorize'] = (actor, tx) =>
     holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {});
   return [
@@ -60,7 +61,7 @@ export function draftEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[
         );
         return { outcome: 'ok', data: page };
       },
-    },
+    } satisfies MenuEndpointDeclaration<Page<DraftListRow> | null>,
     {
       spec: spec('logKnowledge.draftDetail', ['draftId']),
       authorize,
@@ -76,6 +77,6 @@ export function draftEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[
         });
         return { outcome: 'ok', data: detail };
       },
-    },
-  ];
+    } satisfies MenuEndpointDeclaration<DraftDetail | null>,
+  ] as const;
 }

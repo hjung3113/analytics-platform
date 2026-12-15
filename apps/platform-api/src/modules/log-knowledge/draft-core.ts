@@ -4,6 +4,8 @@
 // code path. Behaviour-preserving extraction: every error code, path and audit row is what the handlers produced before.
 // The caller owns the transaction. `handoff` (#1474) is the optional audit key of a log-explorer evidence handoff.
 
+import type { DraftAuthorAuth, DraftProposalType, DraftStatus } from '@ap/feature-shared/enums';
+
 import { draftAccessVisible } from './repositories/draft-read.js';
 import { type Viewer, viewerOf } from './repositories/access-visibility.js';
 import type { Tx } from '../../db/tx.js';
@@ -45,7 +47,7 @@ export interface DraftHandoff {
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
 /** How the caller authenticated, from the server's request context only (never from input): stored on every revision. */
-export const authorAuthNow = (): 'session' | 'token' => (currentAuthContext().kind === 'token' ? 'token' : 'session');
+export const authorAuthNow = (): DraftAuthorAuth => (currentAuthContext().kind === 'token' ? 'token' : 'session');
 
 export const draftAnswer = (draft: DraftRow, payloadDigest: string): ActionHandlerResult => ({
   data: { id: draft.id, status: draft.status, latestDraftRev: draft.latestDraftRev, payloadDigest },
@@ -53,10 +55,10 @@ export const draftAnswer = (draft: DraftRow, payloadDigest: string): ActionHandl
 });
 
 export interface CreateCoreInput {
-  proposalType: 'create' | 'revise';
+  proposalType: DraftProposalType;
   targetItemId: string | null | undefined;
   proposal: NormalizedProposal;
-  authKind: 'session' | 'token';
+  authKind: DraftAuthorAuth;
   actorType: string;
   validatorRef: ValidatorRef | undefined;
   handoff?: DraftHandoff | undefined;
@@ -71,7 +73,7 @@ export function draftCores(deps: { checkService: CheckService }) {
     type: DraftAuditType,
     draft: DraftRow,
     payloadDigest: string,
-    statusBefore: string | null,
+    statusBefore: DraftStatus | null,
     handoff?: DraftHandoff,
   ) =>
     audit.record(tx, {

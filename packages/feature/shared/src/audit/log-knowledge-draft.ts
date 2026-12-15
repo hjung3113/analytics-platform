@@ -5,6 +5,8 @@
 
 import { z } from 'zod';
 
+import { DRAFT_ORIGINS, DRAFT_PROPOSAL_TYPES, DRAFT_STATUSES } from '../enums/log-knowledge.js';
+
 export const LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_TYPES = [
   'knowledge.draft.created',
   'knowledge.draft.updated',
@@ -18,13 +20,13 @@ export const LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_TYPES = [
 /** Subject id of the draft events is the draft id. */
 export const LOG_KNOWLEDGE_DRAFT_SUBJECT_TYPES = ['knowledge_draft'] as const;
 
-const STATUS = z.enum(['draft', 'submitted', 'changes_requested', 'approved', 'rejected', 'withdrawn']);
+const STATUS = z.enum(DRAFT_STATUSES);
 
 const draftDetail = z
   .object({
     draftId: z.string().uuid(),
-    proposalType: z.enum(['create', 'revise']),
-    origin: z.enum(['human', 'ai', 'validator']),
+    proposalType: z.enum(DRAFT_PROPOSAL_TYPES),
+    origin: z.enum(DRAFT_ORIGINS),
     targetItemId: z.string().uuid().nullable(),
     draftRevNo: z.number().int().min(1),
     payloadDigest: z.string().regex(/^[0-9a-f]{64}$/),
@@ -52,7 +54,7 @@ const reviewDetail = z
     reviewId: z.string().uuid(),
     draftRevNo: z.number().int().min(1),
     payloadDigest: z.string().regex(/^[0-9a-f]{64}$/),
-    origin: z.enum(['human', 'ai', 'validator']),
+    origin: z.enum(DRAFT_ORIGINS),
   })
   .strict();
 
@@ -65,7 +67,7 @@ export const knowledgeDraftApprovedDetailSchema = z
     itemId: z.string().uuid(),
     revisionNo: z.number().int().min(1),
     selfApproval: z.boolean(),
-    origin: z.enum(['human', 'ai', 'validator']),
+    origin: z.enum(DRAFT_ORIGINS),
   })
   .strict();
 export const knowledgeDraftRejectedDetailSchema = reviewDetail;

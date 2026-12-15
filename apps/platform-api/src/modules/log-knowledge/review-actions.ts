@@ -22,7 +22,7 @@ import {
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
-import type { DraftProposalType, NormalizedProposal } from './domain/draft-input.js';
+import type { NormalizedProposal } from './domain/draft-input.js';
 import {
   REVIEW_INPUT_KEYS,
   type ReviewInput,
@@ -144,7 +144,7 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
       const ws = actor.workspace_id;
       const value = parsed('draftApprove', input);
       const draft = await lockSubmitted(tx, actor, value.id, 'draftApprove');
-      const proposalType = draft.proposalType as DraftProposalType;
+      const { proposalType } = draft;
       const versionErrors = itemVersionErrors(proposalType, value.expectedItemVersion);
       if (versionErrors.length > 0) throw invalid(...versionErrors);
 

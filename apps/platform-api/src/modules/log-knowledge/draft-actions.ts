@@ -147,7 +147,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
       const before = await lockExisting(tx, actor, value.id, 'draftUpdate');
       // The answer does not depend on the version the caller holds: a final draft is `illegal_transition`.
       if (isFinalDraftStatus(before.status)) throw invalid({ path: ['id'], code: 'illegal_transition' });
-      const parsed = parseProposal(before.proposalType as 'create' | 'revise', value.proposal);
+      const parsed = parseProposal(before.proposalType, value.proposal);
       if (!parsed.ok) throw new MenuActionInvalidError(parsed.errors);
       return core.updateDraft(tx, actor, before, parsed.value);
     },

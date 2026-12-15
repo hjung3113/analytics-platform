@@ -18,11 +18,6 @@ const missingNamedEnum = 'missing enumValues for a state name';
 // Grandfathered at #4032 T0. Remove each entry when its column complies or is removed.
 const existingViolations: Readonly<Record<string, string>> = {
   'common_concept.kind': missingCheckEnum,
-  'draft.origin': missingCheckEnum,
-  'draft.proposal_type': missingCheckEnum,
-  'draft.status': missingCheckEnum,
-  'draft_review.decision': missingCheckEnum,
-  'draft_revision.author_auth': missingCheckEnum,
   'idempotency_keys.response_status': missingNamedEnum,
   'item_assessment_event.new_state': missingCheckEnum,
   'item_assessment_event.prior_state': missingCheckEnum,

@@ -2,6 +2,7 @@
 // or DELETE and a trigger refuses both) and the reads of a draft's revisions the decision needs. Every statement is
 // scoped to the actor's workspace. The caller owns the transaction, the draft row lock and the audit rows.
 
+import type { DraftAuthorAuth, DraftReviewDecision } from '@ap/feature-shared/enums';
 import { and, desc, eq } from 'drizzle-orm';
 
 import { knowledgeDraftReviews, knowledgeDraftRevisions } from '../../../db/schema/knowledge.js';
@@ -9,8 +10,6 @@ import type { Tx } from '../../../db/tx.js';
 
 const rv = knowledgeDraftReviews;
 const dr = knowledgeDraftRevisions;
-
-export type ReviewDecision = 'approved' | 'rejected' | 'changes_requested';
 
 export interface LatestRevision {
   draftRevNo: number;
@@ -29,7 +28,7 @@ export async function readRevision(tx: Tx, workspaceId: string, draftId: string,
 }
 
 /** How the reviewer took part in the draft: the `author_auth` of every revision they wrote (empty = not an author). */
-export async function authorAuthsOf(tx: Tx, workspaceId: string, draftId: string, actorId: string): Promise<Set<string>> {
+export async function authorAuthsOf(tx: Tx, workspaceId: string, draftId: string, actorId: string): Promise<Set<DraftAuthorAuth>> {
   const rows = await tx
     .select({ auth: dr.authorAuth })
     .from(dr)
@@ -41,7 +40,7 @@ export interface NewReview {
   workspaceId: string;
   draftId: string;
   reviewedDraftRevNo: number;
-  decision: ReviewDecision;
+  decision: DraftReviewDecision;
   approvedDigest: string | null;
   selfApproval: boolean;
   rationale: string | null;
@@ -59,7 +58,7 @@ export async function insertReview(tx: Tx, v: NewReview): Promise<string> {
 
 export interface ReviewRow {
   id: string;
-  decision: string;
+  decision: DraftReviewDecision;
   reviewedDraftRevNo: number;
   approvedDigest: string | null;
   selfApproval: boolean;
