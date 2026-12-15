@@ -45,6 +45,39 @@ it('Combobox clears an active option when refreshed options disable it', () => {
   expect(onChange).not.toHaveBeenCalled();
 });
 
+it('scrolls only the active option when refreshed options move it in a long list', () => {
+  const first = { value: '1', label: 'Option 1' };
+  const rest = Array.from({ length: 19 }, (_, index) => ({ value: String(index + 2), label: `Option ${index + 2}` }));
+  const props = { value: null, onChange: vi.fn() };
+  const scrollIntoView = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
+
+  try {
+    const { rerender } = render(<Combobox {...props} options={[first, ...rest]} />);
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
+    const input = screen.getByRole('textbox');
+    const active = screen.getByRole('option', { name: first.label });
+    const originalId = active.id;
+    expect(input).toHaveAttribute('aria-activedescendant', originalId);
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+    expect(scrollIntoView.mock.contexts[0]).toBe(active);
+    scrollIntoView.mockClear();
+
+    rerender(<Combobox {...props} options={[...rest, first]} />);
+
+    expect(input).toHaveFocus();
+    expect(active.id).not.toBe(originalId);
+    expect(input).toHaveAttribute('aria-activedescendant', active.id);
+    expect(document.getElementById(active.id)).toBe(active);
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+    expect(scrollIntoView.mock.contexts[0]).toBe(active);
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  }
+});
+
 describe('Combobox accessible labels', () => {
   it('uses its configured listbox label and empty text', () => {
     render(

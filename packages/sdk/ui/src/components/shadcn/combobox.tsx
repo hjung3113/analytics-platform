@@ -88,10 +88,6 @@ export interface ComboboxProps {
   disabled?: boolean;
 }
 
-function scrollOptionIntoView(option: HTMLLIElement | null) {
-  option?.scrollIntoView?.({ block: 'nearest' });
-}
-
 function isOptionEligible(option: ComboboxOption) {
   return !option.disabled;
 }
@@ -154,6 +150,10 @@ export function Combobox({
     setActiveValue(null);
   }
   const activeOptionId = activeIndex < 0 ? undefined : `${optionIdPrefix}-opt-${activeIndex}`;
+  // An options refresh can move the active row while keeping its keyed DOM node.
+  const scrollActiveOptionIntoView = React.useCallback((option: HTMLLIElement | null) => {
+    if (option && option.id === activeOptionId) option.scrollIntoView?.({ block: 'nearest' });
+  }, [activeOptionId]);
 
   function handleOpenChange(next: boolean) {
     if (disabled) return;
@@ -286,7 +286,7 @@ export function Combobox({
           // biome-ignore lint/a11y/useKeyWithClickEvents: WAI-ARIA APG §combobox — keyboard selection handled by search input onKeyDown (Enter selects activeIndex); onClick is the pointer path
           <li
             key={option.value}
-            ref={activeIndex === idx ? scrollOptionIntoView : undefined}
+            ref={activeIndex === idx ? scrollActiveOptionIntoView : undefined}
             id={`${optionIdPrefix}-opt-${idx}`}
             // biome-ignore lint/a11y/useSemanticElements: WAI-ARIA APG §combobox requires <li role="option">; native <option> only works inside <select>
             // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: <li role="option"> is canonical ARIA listbox option per APG §combobox
