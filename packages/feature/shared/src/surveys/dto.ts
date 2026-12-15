@@ -6,20 +6,16 @@
 // `.strict()`) so additive backend fields never break older clients.
 
 import { z } from 'zod';
+import { SURVEY_QUESTION_KINDS, SURVEY_STATUSES, SURVEY_TYPES } from '../enums/surveys.js';
 import { surveyResponseStateSchema } from './results.js';
 
-export const surveyTypeSchema = z.enum(['discovery', 'validation', 'outcome']);
+export const surveyTypeSchema = z.enum(SURVEY_TYPES);
 export type SurveyType = z.infer<typeof surveyTypeSchema>;
 
-export const surveyStatusSchema = z.enum(['draft', 'open', 'closed']);
+export const surveyStatusSchema = z.enum(SURVEY_STATUSES);
 export type SurveyStatus = z.infer<typeof surveyStatusSchema>;
 
-export const surveyQuestionKindSchema = z.enum([
-  'single_choice',
-  'multiple_choice',
-  'rating',
-  'text',
-]);
+export const surveyQuestionKindSchema = z.enum(SURVEY_QUESTION_KINDS);
 export type SurveyQuestionKind = z.infer<typeof surveyQuestionKindSchema>;
 
 const surveyOptionSchema = z.object({

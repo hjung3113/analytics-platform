@@ -76,11 +76,8 @@ const existingViolations: Readonly<Record<string, string>> = {
   'spec_concept_mapping.target_kind': missingCheckEnum,
   'spec_sw_change.change_kind': missingCheckEnum,
   'spec_sw_change.target_kind': missingCheckEnum,
+  // #4185: smallint .$type narrows writes but does not expose runtime enumValues.
   'survey_questions.branch_depth': missingCheckEnum,
-  'survey_questions.kind': missingCheckEnum,
-  'survey_response_answers.answer_kind': missingCheckEnum,
-  'surveys.status': missingCheckEnum,
-  'surveys.type': missingCheckEnum,
   'usage_events.via': missingCheckEnum,
   'validation_issue_attachment_event.action': missingCheckEnum,
   'validation_issue_comment_reference.delimiter': missingCheckEnum,

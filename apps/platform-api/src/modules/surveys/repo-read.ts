@@ -1,7 +1,8 @@
-import type { ListSurveysQuery, SurveyQuestionKind, SurveyType } from '@ap/feature-shared';
+import type { ListSurveysQuery, SurveyQuestionKind, SurveyStatus, SurveyType } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
+import type { surveyQuestions } from '../../db/schema/survey.js';
 import { sqlUuidArray } from '../../db/sql-arrays.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
@@ -65,8 +66,6 @@ function decodeTimestampIdCursor<Cursor extends { surveyId: string }>(
   return result.data;
 }
 
-export type SurveyStatus = 'draft' | 'open' | 'closed';
-export type QuestionKind = SurveyQuestionKind;
 export interface SurveyRow {
   id: string;
   workspace_id: string;
@@ -89,7 +88,7 @@ export interface QuestionRow {
   id: string;
   workspace_id: string;
   survey_id: string;
-  kind: QuestionKind;
+  kind: SurveyQuestionKind;
   prompt: string;
   is_required: boolean;
   options: Array<{ key: string; label: string }> | null;
@@ -98,9 +97,9 @@ export interface QuestionRow {
   rating_low_label: string | null;
   rating_high_label: string | null;
   sort_order: number;
-  branch_depth: 0 | 1;
+  branch_depth: typeof surveyQuestions.$inferSelect.branchDepth;
   branch_parent_question_id: string | null;
-  branch_parent_depth: 0 | 1 | null;
+  branch_parent_depth: typeof surveyQuestions.$inferSelect.branchParentDepth;
   branch_trigger_option_key: string | null;
   created_at: Date;
   updated_at: Date;
@@ -131,7 +130,7 @@ export function mapQuestion(r: Record<string, unknown>): QuestionRow {
     id: r.id as string,
     workspace_id: r.workspace_id as string,
     survey_id: r.survey_id as string,
-    kind: r.kind as QuestionKind,
+    kind: r.kind as SurveyQuestionKind,
     prompt: r.prompt as string,
     is_required: r.is_required as boolean,
     options: r.options as QuestionRow['options'],
@@ -140,10 +139,12 @@ export function mapQuestion(r: Record<string, unknown>): QuestionRow {
     rating_low_label: r.rating_low_label as string | null,
     rating_high_label: r.rating_high_label as string | null,
     sort_order: Number(r.sort_order),
-    branch_depth: Number(r.branch_depth) as 0 | 1,
+    branch_depth: Number(r.branch_depth) as QuestionRow['branch_depth'],
     branch_parent_question_id: r.branch_parent_question_id as string | null,
     branch_parent_depth:
-      r.branch_parent_depth === null ? null : (Number(r.branch_parent_depth) as 0 | 1 | null),
+      r.branch_parent_depth === null
+        ? null
+        : (Number(r.branch_parent_depth) as QuestionRow['branch_parent_depth']),
     branch_trigger_option_key: r.branch_trigger_option_key as string | null,
     created_at: date(r.created_at),
     updated_at: date(r.updated_at),
