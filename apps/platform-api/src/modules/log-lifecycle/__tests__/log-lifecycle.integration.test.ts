@@ -609,6 +609,13 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       expect((await projectRow(project.id)).stage).toBe('beta');
     });
 
+    it.each(['unknown', 42, null])('refuses malformed project stages at dispatch (%j)', async (toStage) => {
+      const project = await makeProject();
+      const result = await act('projectSetStage', { id: project.id, toStage }, { expectedVersion: project.version });
+      expect(result.outcome).toBe('invalid');
+      expect(fe(result)).toEqual(['toStage:malformed']);
+    });
+
     it('reopens only cancelled and completed; other stages are illegal, a reason is required', async () => {
       const project = await makeProject();
       const open = await act('projectReopen', { id: project.id, reason: 'x' }, { expectedVersion: project.version });
@@ -1092,6 +1099,21 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       await setStage(project.id, v, 'cancelled', 'stop');
       const detail = await read('projectDetail', { projectId: project.id });
       expect(detail.data).toMatchObject({ stage: 'cancelled', reopenTo: 'kickoff', nextStages: [] });
+    });
+
+    it('returns a closed Round with its original stage in both reads', async () => {
+      const project = await makeProject();
+      const opened = await openRound(project.id);
+      const roundId = opened.data.roundId;
+      const closed = await act('roundClose', { id: roundId }, { expectedVersion: opened.data.version });
+      expect(closed.outcome).toBe('ok');
+      await setStage(project.id, project.version, 'kickoff');
+
+      const list = await read('rounds', { projectId: project.id });
+      const detail = await read('roundDetail', { roundId });
+      const state = { id: roundId, stage: 'registered', status: 'closed' };
+      expect.soft(list.data.rows).toMatchObject([state]);
+      expect(detail.data).toMatchObject(state);
     });
 
     it('foreign and unknown ids read as null / empty; bad params are errors', async () => {

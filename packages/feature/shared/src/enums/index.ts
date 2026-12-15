@@ -35,3 +35,4 @@ export * from './log-explorer.js';
 export * from './eqv.js';
 export * from './log-rules.js';
 export * from './log-datasets.js';
+export * from './log-lifecycle.js';

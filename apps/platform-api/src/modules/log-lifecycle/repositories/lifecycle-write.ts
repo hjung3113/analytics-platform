@@ -13,10 +13,10 @@ import { actors } from '../../../db/schema/core.js';
 import { developmentEvents, developmentProjects, validationRounds } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { isUniqueViolation } from '../../../lib/pg-unique-violation.js';
+import { isStage } from '../domain/stage-transitions.js';
 
 export type ProjectRow = typeof developmentProjects.$inferSelect;
 export type RoundRow = typeof validationRounds.$inferSelect;
-export type EventKind = 'created' | 'stage_changed' | 'owner_changed' | 'target_changed' | 'cancelled' | 'reopened' | 'gate_decided' | 'round_logs_opened' | 'round_log_file_deleted' | 'result_sent';
 
 const p = developmentProjects;
 const r = validationRounds;
@@ -56,7 +56,7 @@ export interface NewProject {
   actorId: string;
   modelId: string;
   softwareId: string | null;
-  kind: string;
+  kind: ProjectRow['kind'];
   ownerActorId: string;
   targetDate: string | null;
 }
@@ -82,7 +82,7 @@ export async function insertProject(tx: Tx, v: NewProject): Promise<ProjectRow> 
 
 /** The mutable columns of `development_project` (the column grant lists exactly these plus the audit columns). */
 export interface ProjectPatch {
-  stage?: string;
+  stage?: ProjectRow['stage'];
   ownerActorId?: string;
   softwareId?: string | null;
   targetDate?: string | null;
@@ -106,7 +106,7 @@ export async function insertEvent(
     workspaceId: string;
     projectId: string;
     actorId: string;
-    kind: EventKind;
+    kind: (typeof developmentEvents.$inferInsert)['kind'];
     before: Record<string, unknown>;
     after: Record<string, unknown>;
     reason?: string | null;
@@ -132,7 +132,7 @@ export async function insertEvent(
 }
 
 /** The stage a project had before its latest cancel: `before.stage` of the last `cancelled` event; null when none. */
-export async function stageBeforeLastCancel(tx: Tx, workspaceId: string, projectId: string): Promise<string | null> {
+export async function stageBeforeLastCancel(tx: Tx, workspaceId: string, projectId: string): Promise<ProjectRow['stage'] | null> {
   const [row] = await tx
     .select({ before: developmentEvents.before })
     .from(developmentEvents)
@@ -140,7 +140,7 @@ export async function stageBeforeLastCancel(tx: Tx, workspaceId: string, project
     .orderBy(desc(developmentEvents.seq))
     .limit(1);
   const stage = (row?.before as { stage?: unknown } | undefined)?.stage;
-  return typeof stage === 'string' ? stage : null;
+  return isStage(stage) ? stage : null;
 }
 
 export interface NewRound {
@@ -149,7 +149,7 @@ export interface NewRound {
   workspaceId: string;
   actorId: string;
   projectId: string;
-  stage: string;
+  stage: RoundRow['stage'];
   sampleSet: unknown;
   sampleManifestDigest: string;
   specPin: { revisionId: string; changeSetDigest: string } | null;
@@ -191,7 +191,7 @@ export async function insertRound(tx: Tx, v: NewRound, checkedSeq?: number): Pro
 }
 
 /** True when the project already holds an open Round stamped at `stage` (checked under the project row lock). */
-export async function hasOpenRoundAtStage(tx: Tx, workspaceId: string, projectId: string, stage: string): Promise<boolean> {
+export async function hasOpenRoundAtStage(tx: Tx, workspaceId: string, projectId: string, stage: RoundRow['stage']): Promise<boolean> {
   const [row] = await tx
     .select({ id: r.id })
     .from(r)

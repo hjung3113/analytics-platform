@@ -4,7 +4,7 @@
 
 import type { FieldError } from '../../menu-dispatch/types.js';
 import type { Verdict } from './request-states.js';
-import { gateTargetFor } from './stage-transitions.js';
+import { gateTargetFor, type Stage } from './stage-transitions.js';
 
 export const GATE_DECISIONS = ['approved', 'rejected', 'exception'] as const;
 export type GateDecisionKind = (typeof GATE_DECISIONS)[number];
@@ -50,7 +50,7 @@ export type TargetJudgement = { ok: true } | { ok: false; error: FieldError };
  * The target must be the project's next stage; `beta -> completed` also needs a software on the project, but only when
  * the decision moves the stage (`movesStage`): a rejection leaves the stage unchanged and is always recordable.
  */
-export function judgeTarget(from: string, target: string, softwareId: string | null, movesTheStage = true): TargetJudgement {
+export function judgeTarget(from: Stage, target: Stage, softwareId: string | null, movesTheStage = true): TargetJudgement {
   if (gateTargetFor(from) !== target) return { ok: false, error: { path: ['targetStage'], code: 'illegal_transition' } };
   if (movesTheStage && from === 'beta' && target === 'completed' && softwareId === null) {
     return { ok: false, error: { path: ['targetStage'], code: 'software_required' } };

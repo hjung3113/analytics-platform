@@ -1,3 +1,4 @@
+import { DEVELOPMENT_EVENT_KINDS, OPEN_PROJECT_STAGES, PROJECT_KINDS, PROJECT_STAGES, ROUND_STATUSES } from '@ap/feature-shared/enums';
 import type { VfDecisionClass } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -20,6 +21,7 @@ import {
 import type { VfFollowupCreateInput, VfFollowupKind, VfFollowupReceipt, VfFollowupState, VfFrozenDecision } from '../../modules/log-lifecycle/domain/vf-followup.js';
 import type { VfDecisionInput, VfDecisionReceipt } from '../../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfArtifactRef, VfReviewItem, VfStoredRecommendation } from '../../modules/log-lifecycle/domain/vf-review-snapshot.js';
+import { checkValues } from './check-values.js';
 import { actors, workspaces } from './core.js';
 import { rowReferenceChecks } from './row-reference-checks.js';
 import { vocAttachments } from './voc.js';
@@ -33,11 +35,6 @@ export const logLifecycleSchema = pgSchema('log_lifecycle');
 
 const REASON_MAX = 2000;
 const NOTE_MAX = 2000;
-const PROJECT_KINDS = "('new','redevelopment')";
-const STAGES = "('registered','kickoff','alpha','beta','completed','cancelled')";
-const OPEN_STAGES = "('registered','kickoff','alpha','beta')";
-const EVENT_KINDS = "('created','stage_changed','owner_changed','target_changed','cancelled','reopened','gate_decided','round_logs_opened','round_log_file_deleted','result_sent')";
-const ROUND_STATUSES = "('open','closed')";
 
 export const developmentProjects = logLifecycleSchema.table(
   'development_project',
@@ -48,8 +45,8 @@ export const developmentProjects = logLifecycleSchema.table(
       .references(() => workspaces.id),
     modelId: uuid('model_id').notNull(),
     softwareId: uuid('software_id'),
-    kind: text('kind').notNull(),
-    stage: text('stage').notNull().default('registered'),
+    kind: text('kind', { enum: PROJECT_KINDS }).notNull(),
+    stage: text('stage', { enum: PROJECT_STAGES }).notNull().default('registered'),
     ownerActorId: uuid('owner_actor_id')
       .notNull()
       .references(() => actors.id),
@@ -73,8 +70,8 @@ export const developmentProjects = logLifecycleSchema.table(
       .where(sql`${t.stage} not in ('completed','cancelled')`),
     modelIdx: index('development_project_model_idx').on(t.workspaceId, t.modelId),
     stageIdx: index('development_project_stage_idx').on(t.workspaceId, t.stage),
-    kindCheck: check('development_project_kind_check', sql`${t.kind} in ${sql.raw(PROJECT_KINDS)}`),
-    stageCheck: check('development_project_stage_check', sql`${t.stage} in ${sql.raw(STAGES)}`),
+    kindCheck: check('development_project_kind_check', sql`${t.kind} in ${checkValues(PROJECT_KINDS)}`),
+    stageCheck: check('development_project_stage_check', sql`${t.stage} in ${checkValues(PROJECT_STAGES)}`),
     versionCheck: check('development_project_row_version_check', sql`${t.rowVersion} >= 1`),
   }),
 );
@@ -109,7 +106,7 @@ export const developmentEvents = logLifecycleSchema.table(
     projectId: uuid('project_id').notNull(),
     /** 1..n per project without gaps, allocated under the project row lock. */
     seq: integer('seq').notNull(),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: DEVELOPMENT_EVENT_KINDS }).notNull(),
     before: jsonb('before').notNull().default(sql`'{}'::jsonb`),
     after: jsonb('after').notNull().default(sql`'{}'::jsonb`),
     reason: text('reason'),
@@ -126,7 +123,7 @@ export const developmentEvents = logLifecycleSchema.table(
     }).onDelete('restrict'),
     seqUq: unique('development_event_project_seq_uq').on(t.workspaceId, t.projectId, t.seq),
     seqCheck: check('development_event_seq_check', sql`${t.seq} >= 1`),
-    kindCheck: check('development_event_kind_check', sql`${t.kind} in ${sql.raw(EVENT_KINDS)}`),
+    kindCheck: check('development_event_kind_check', sql`${t.kind} in ${checkValues(DEVELOPMENT_EVENT_KINDS)}`),
     beforeCheck: check('development_event_before_check', sql`jsonb_typeof(${t.before}) = 'object'`),
     afterCheck: check('development_event_after_check', sql`jsonb_typeof(${t.after}) = 'object'`),
     reasonCheck: check(
@@ -150,8 +147,8 @@ export const validationRounds = logLifecycleSchema.table(
     /** 1..n per project without gaps, allocated under the project row lock. */
     seq: integer('seq').notNull(),
     /** The project's stage when the round opened. */
-    stage: text('stage').notNull(),
-    status: text('status').notNull().default('open'),
+    stage: text('stage', { enum: OPEN_PROJECT_STAGES }).notNull(),
+    status: text('status', { enum: ROUND_STATUSES }).notNull().default('open'),
     /** `{ files: [{ fileRef, order, sha256 }], sourceOwner }`; immutable from insert (guard trigger). */
     sampleSet: jsonb('sample_set').notNull(),
     sampleManifestDigest: text('sample_manifest_digest').notNull(),
@@ -185,8 +182,8 @@ export const validationRounds = logLifecycleSchema.table(
       .where(sql`${t.status} = 'open'`),
     projectIdx: index('validation_round_project_idx').on(t.workspaceId, t.projectId, t.seq),
     seqCheck: check('validation_round_seq_check', sql`${t.seq} >= 1`),
-    stageCheck: check('validation_round_stage_check', sql`${t.stage} in ${sql.raw(OPEN_STAGES)}`),
-    statusCheck: check('validation_round_status_check', sql`${t.status} in ${sql.raw(ROUND_STATUSES)}`),
+    stageCheck: check('validation_round_stage_check', sql`${t.stage} in ${checkValues(OPEN_PROJECT_STAGES)}`),
+    statusCheck: check('validation_round_status_check', sql`${t.status} in ${checkValues(ROUND_STATUSES)}`),
     sampleSetCheck: check('validation_round_sample_set_check', sql`jsonb_typeof(${t.sampleSet}) = 'object'`),
     digestCheck: check('validation_round_digest_check', sql`${t.sampleManifestDigest} ~ '^[0-9a-f]{64}$'`),
     specPinCheck: check(
@@ -655,7 +652,7 @@ export const gateDecisions = logLifecycleSchema.table(
     decisionCheck: check('gate_decision_decision_check', sql`${t.decision} in ${sql.raw(GATE_DECISIONS)}`),
     stageCheck: check(
       'gate_decision_stage_check',
-      sql`${t.targetStage} in ${sql.raw(GATE_TARGET_STAGES)} and ${t.fromStage} in ${sql.raw(OPEN_STAGES)}`,
+      sql`${t.targetStage} in ${sql.raw(GATE_TARGET_STAGES)} and ${t.fromStage} in ${checkValues(OPEN_PROJECT_STAGES)}`,
     ),
     basisCheck: check('gate_decision_basis_check', sql`jsonb_typeof(${t.basis}) = 'object'`),
     reasonCheck: check(

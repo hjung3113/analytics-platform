@@ -2,6 +2,7 @@
 // model list (documented in 02 §Approved cross-module surfaces; writes validate through the log-knowledge port). Every
 // statement is scoped to the session's workspace. Nothing here writes.
 
+import type { DevelopmentEventKind, OpenProjectStage, ProjectKind, ProjectStage, RoundStatus } from '@ap/feature-shared/enums';
 import { type SQL, and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, like, not, notInArray, or, sql } from 'drizzle-orm';
 import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 
@@ -43,10 +44,10 @@ export interface ModelRow {
   /** Open project, or latest closed project when includeClosedProjects is opted into; null = none. */
   project: {
     projectId: string;
-    stage: string;
-    kind: string;
+    stage: ProjectStage;
+    kind: ProjectKind;
     ownerActorId: string;
-    latestRound: { id: string; seq: number; status: string } | null;
+    latestRound: { id: string; seq: number; status: RoundStatus } | null;
   } | null;
 }
 
@@ -54,7 +55,7 @@ const order = (expr: SQL | AnyPgColumn, descending: boolean): SQL => (descending
 const orderNullsLast = (expr: SQL, descending: boolean): SQL => (descending ? sql`${expr} desc nulls last` : sql`${expr} asc nulls last`);
 
 /** Single server discriminator for Round-scoped project events, shared by visibility, redaction, history and activity rank. */
-const ROUND_SCOPED_PROJECT_EVENT_KINDS = ['round_logs_opened', 'round_log_file_deleted', 'result_sent'] as const;
+const ROUND_SCOPED_PROJECT_EVENT_KINDS = ['round_logs_opened', 'round_log_file_deleted', 'result_sent'] as const satisfies readonly DevelopmentEventKind[];
 const isRoundScopedProjectEventSql = (kind: SQL | AnyPgColumn): SQL =>
   sql`${kind} in (${sql.join(ROUND_SCOPED_PROJECT_EVENT_KINDS.map((k) => sql`${k}`), sql`, `)})`;
 
@@ -176,9 +177,9 @@ function stageFilter(condition: FilterCondition | undefined): SQL | undefined {
   if (!condition) return undefined;
   switch (condition.op) {
     case 'in':
-      return inArray(p.stage, condition.values);
+      return columnFilter(p.stage, condition);
     case 'notIn':
-      return and(isNotNull(p.id), notInArray(p.stage, condition.values));
+      return and(isNotNull(p.id), columnFilter(p.stage, condition));
     case 'isEmpty':
       return isNull(p.id);
     case 'isNotEmpty':
@@ -251,8 +252,8 @@ export async function listModels(tx: Tx, q: ListQuery & { includeClosedProjects?
   const projectChoice = q.includeClosedProjects
     ? eq(p.id, sql`(select dp.id from ${p} dp where dp.workspace_id = ${m.workspaceId} and dp.model_id = ${m.id} and ${projectVisibleSql(viewer, sql`dp.id`)} order by (dp.stage not in ('completed','cancelled')) desc, dp.created_at desc, dp.id desc limit 1)`)
     : sql`${p.stage} not in ('completed','cancelled')`;
-  const round = (column: string) =>
-    sql`(select lr.${sql.raw(column)} from ${r} lr where lr.workspace_id = ${m.workspaceId} and lr.project_id = ${p.id} and ${roundVisibleSql(viewer, sql`lr.id`)} order by lr.seq desc limit 1)`;
+  const round = <Column extends 'id' | 'seq' | 'status'>(column: Column) =>
+    sql<(typeof r.$inferSelect)[Column] | null>`(select lr.${sql.raw(column)} from ${r} lr where lr.workspace_id = ${m.workspaceId} and lr.project_id = ${p.id} and ${roundVisibleSql(viewer, sql`lr.id`)} order by lr.seq desc limit 1)`;
   const softwareCount = sql<number>`(select count(*)::int from ${softwareVersions} s where s.workspace_id = ${m.workspaceId} and s.model_id = ${m.id} and s.active and ${visibleSoftwareSql(viewer, sql`s.id`)})`;
   const sortByActivity = q.sorting.some((s) => s.id === 'projectActivity');
   const projectActivity = sortByActivity ? projectActivitySql(viewer) : undefined;
@@ -339,9 +340,9 @@ export async function listModels(tx: Tx, q: ListQuery & { includeClosedProjects?
             kind: project.kind,
             ownerActorId: project.ownerActorId,
             latestRound:
-              roundId === null || roundId === undefined
+              roundId == null || roundStatus == null
                 ? null
-                : { id: String(roundId), seq: Number(roundSeq), status: String(roundStatus) },
+                : { id: String(roundId), seq: Number(roundSeq), status: roundStatus },
           }
         : null,
     })),
@@ -354,13 +355,13 @@ export interface ProjectDetail {
   model: { code: string; name: string; vendorName: string } | null;
   softwareId: string | null;
   softwareLabel: string | null;
-  kind: string;
-  stage: string;
+  kind: ProjectKind;
+  stage: ProjectStage;
   owner: { id: string; displayName: string };
   targetDate: string | null;
   /** What `projectSetStage` accepts now (never `completed`: that is the Gate's) and what `projectReopen` would restore. */
-  nextStages: string[];
-  reopenTo: string | null;
+  nextStages: ProjectStage[];
+  reopenTo: OpenProjectStage | null;
   openRound: { id: string; seq: number } | null;
   version: string;
   createdBy: string;
@@ -412,7 +413,7 @@ export async function getProjectDetail(tx: Tx, workspaceId: string, projectId: s
 export interface ProjectEventRow {
   id: string;
   seq: number;
-  kind: string;
+  kind: DevelopmentEventKind;
   actor: { id: string; displayName: string };
   at: string;
   before: unknown;
@@ -482,8 +483,8 @@ export interface RoundSummary {
   id: string;
   projectId: string;
   seq: number;
-  stage: string;
-  status: string;
+  stage: OpenProjectStage;
+  status: RoundStatus;
   sampleCount: number;
   sampleManifestDigest: string;
   specPin: unknown;

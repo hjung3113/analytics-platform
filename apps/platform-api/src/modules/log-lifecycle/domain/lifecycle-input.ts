@@ -5,6 +5,7 @@
 
 import { ROUND_RESULT_SEND_KEYS } from '@ap/contract-schemas';
 import { ROUND_LOG_MAX_FILES } from '@ap/contract-schemas/log-archive-inspector';
+import { PROJECT_KINDS } from '@ap/feature-shared/enums';
 import { parseResultRecipient } from '@ap/feature-shared';
 import { z } from 'zod';
 import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
@@ -18,7 +19,6 @@ export const REASON_MAX = 2000;
 export const NOTE_MAX = 2000;
 /** Attachments one `roundEvidenceAttach` call links (start value, like the other limits of the design's D7). */
 export const EVIDENCE_ATTACH_MAX = 20;
-export const PROJECT_KINDS = ['new', 'redevelopment'] as const;
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 function isCalendarDay(value: string): boolean {
