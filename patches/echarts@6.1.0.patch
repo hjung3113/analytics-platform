@@ -237,7 +237,42 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      this.group.removeAll();
      this._data = null;
    };
-@@ -250,23 +302,9 @@
+@@ -215,6 +267,16 @@
+   return CustomChartView;
+ }(ChartView);
+ export default CustomChartView;
++function makeCustomPath(shape, pathData) {
++  // Path is also used for icons, so layout defaults to 'center'.
++  var pathRect = shape.width != null && shape.height != null ? {
++    x: shape.x || 0,
++    y: shape.y || 0,
++    width: shape.width,
++    height: shape.height
++  } : null;
++  return graphicUtil.makePath(pathData, null, pathRect, shape.layout || 'center');
++}
+ function createEl(elOption) {
+   var graphicType = elOption.type;
+   var el;
+@@ -222,16 +284,8 @@
+   // overwritten by users, so do them first.
+   if (graphicType === 'path') {
+     var shape = elOption.shape;
+-    // Using pathRect brings convenience to users sacle svg path.
+-    var pathRect = shape.width != null && shape.height != null ? {
+-      x: shape.x || 0,
+-      y: shape.y || 0,
+-      width: shape.width,
+-      height: shape.height
+-    } : null;
+     var pathData = getPathData(shape);
+-    // Path is also used for icon, so layout 'center' by default.
+-    el = graphicUtil.makePath(pathData, null, pathRect, shape.layout || 'center');
++    el = makeCustomPath(shape, pathData);
+     customInnerStore(el).customPathData = pathData;
+   } else if (graphicType === 'image') {
+     el = new graphicUtil.Image({});
+@@ -250,23 +304,9 @@
        }
        throwError(errMsg);
      }
@@ -262,7 +297,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
        }
      });
    } else {
-@@ -289,9 +327,25 @@
+@@ -289,9 +329,25 @@
    el.z2SelectLift = 1;
    return el;
  }
@@ -289,10 +324,24 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    // Stop and restore before update any other attributes.
    stopPreviousKeyframeAnimationAndRestore(el);
    var txCfgOpt = attachedTxInfo && attachedTxInfo.normal.cfg;
-@@ -330,9 +384,12 @@
+@@ -330,9 +386,26 @@
        }
      }
    }
++  if (isReturning && hasOwnPathData(elOption.shape)) {
++    var elInner = customInnerStore(el);
++    if (elInner.customGraphicType === 'path') {
++      var pathData = getPathData(elOption.shape);
++      if (pathData !== elInner.customPathData) {
++        var path = makeCustomPath(Object.assign({}, el.shape, elOption.shape), pathData);
++        // Both methods close over the same parsed path.
++        el.buildPath = path.buildPath;
++        el.applyTransform = path.applyTransform;
++        el.dirtyShape();
++        elInner.customPathData = pathData;
++      }
++    }
++  }
 +  var optionPaths = isReturning && el.type === 'compound' && elOption.shape && elOption.shape.paths;
    applyUpdateTransition(el, elOption, seriesModel, {
      dataIndex: dataIndex,
@@ -302,7 +351,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      clearStyle: true
    });
    applyKeyframeAnimation(el, elOption.keyframeAnimation, seriesModel);
-@@ -649,6 +706,7 @@
+@@ -649,6 +722,7 @@
    // If `elOption` is `null`/`undefined`/`false` (when `renderItem` returns nothing).
    if (!elOption) {
      group.remove(existsEl);
@@ -310,7 +359,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      return;
    }
    var el = doCreateOrUpdateEl(api, existsEl, dataIndex, elOption, seriesModel, group);
-@@ -656,12 +714,25 @@
+@@ -656,12 +730,25 @@
    el && toggleHoverEmphasis(el, elOption.focus, elOption.blurScope, elOption.emphasisDisabled);
    return el;
  }
@@ -337,7 +386,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    if (existsEl && doesElNeedRecreate(existsEl, elOption, seriesModel)
    // || (
    //     // PENDING: even in one-to-one mapping case, if el is marked as morph,
-@@ -675,6 +746,7 @@
+@@ -675,6 +762,7 @@
      existsEl = null;
    }
    var isInit = !existsEl;
@@ -345,7 +394,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    var el = existsEl;
    if (!el) {
      el = createEl(elOption);
-@@ -698,9 +770,10 @@
+@@ -698,9 +786,10 @@
    }
    attachedTxInfoTmp.normal.cfg = attachedTxInfoTmp.normal.conOpt = attachedTxInfoTmp.emphasis.cfg = attachedTxInfoTmp.emphasis.conOpt = attachedTxInfoTmp.blur.cfg = attachedTxInfoTmp.blur.conOpt = attachedTxInfoTmp.select.cfg = attachedTxInfoTmp.select.conOpt = null;
    attachedTxInfoTmp.isLegacy = false;
@@ -358,7 +407,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    // `elOption.info` enables user to mount some info on
    // elements and use them in event handlers.
    // Update them only when user specified, otherwise, remain.
-@@ -714,11 +787,17 @@
+@@ -714,11 +803,17 @@
      }
    }
    updateZ(el, elOption, seriesModel);
@@ -377,7 +426,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    } else {
      group.add(el);
    }
-@@ -768,7 +847,7 @@
+@@ -768,7 +863,7 @@
    }
    // If not define `clipPath` in option, do nothing unnecessary.
  }
@@ -386,7 +435,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    // Group does not support textContent temporarily until necessary.
    if (el.isGroup || el.type === 'compoundPath') {
      return;
-@@ -776,6 +855,10 @@
+@@ -776,6 +871,10 @@
    // Normal must be called before emphasis, for `isLegacy` detection.
    processTxInfo(elOption, null, attachedTxInfo);
    processTxInfo(elOption, EMPHASIS, attachedTxInfo);
@@ -397,7 +446,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    // If `elOption.textConfig` or `elOption.textContent` is null/undefined, it does not make sense.
    // So for simplicity, if "elOption hasOwnProperty of them but be null/undefined", we do not
    // trade them as set to null to el.
-@@ -892,7 +975,9 @@
+@@ -892,7 +991,9 @@
    if (!newLen && !byName && !notMerge) {
      return;
    }
@@ -407,7 +456,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      diffGroupChildren({
        api: api,
        oldChildren: el.children() || [],
-@@ -903,41 +988,38 @@
+@@ -903,41 +1004,38 @@
      });
      return;
    }
@@ -475,7 +524,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
  }
  function diffGroupChildren(context) {
    new DataDiffer(context.oldChildren, context.newChildren, getKey, getKey, context).add(processAddUpdate).update(processAddUpdate).remove(processRemove).execute();
-@@ -955,7 +1037,7 @@
+@@ -955,7 +1053,7 @@
  function processRemove(oldIndex) {
    var context = this.context;
    var child = context.oldChildren[oldIndex];

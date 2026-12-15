@@ -552,6 +552,64 @@ test('keeps ordinary typeless group children and applies typed updates', t => {
   assert.match(attrs(f.onePath(purple), 'd'), /^M4 0l20 /);
 });
 
+const originalPathData = 'M0 0L12 0L12 12Z';
+const sameBoundsPathData = 'M0 0L0 12L12 12Z';
+const largerPathData = 'M0 0L20 0L20 16Z';
+const originalPathBounds = { x: 0, y: 0, width: 12, height: 12 };
+const largerPathBounds = { x: 0, y: 0, width: 20, height: 16 };
+const targetPath = pathData => ({ type: 'path', name: 'target', shape: { pathData }, style: { fill: green } });
+
+function assertLivePath(f, live, d, bounds, stage) {
+  assert.equal(attrs(f.onePath(green), 'd'), d, stage + ' SVG d before bounds lookup');
+  same(f.parent().childAt(1), live, stage + ' live child');
+  assert.deepEqual(ids(f.display('target')), ids([live]), stage + ' no stale display entry');
+  assert.ok(!live.animators.some(animator => animator.scope === 'custom-leave'), stage + ' no active exit');
+  const { x, y, width, height } = live.getBoundingRect();
+  assert.deepEqual({ x, y, width, height }, bounds, stage + ' exact bounds');
+}
+
+function exitingTargetPath(t, mode) {
+  const f = childScene(t, mode, leaving(targetPath(originalPathData)));
+  const outgoing = f.parent().childAt(1);
+  assertLivePath(f, outgoing, originalPathData, originalPathBounds, 'initial');
+  f.exit();
+  assert.equal(attrs(f.onePath(green), 'd'), originalPathData, 'original path is painted during exit');
+  return { f, outgoing };
+}
+
+function assertPathReturn(f, live, d, bounds) {
+  assertLivePath(f, live, d, bounds, 'return');
+  f.tick(duration - 40 + 1);
+  assertLivePath(f, live, d, bounds, 'past old leave deadline');
+}
+
+for (const mode of modes) {
+  test(`typeless path reentry (${mode ?? 'default'})`, t => {
+    const { f, outgoing } = exitingTargetPath(t, mode);
+    const pathData = mode === undefined ? sameBoundsPathData : largerPathData;
+    const bounds = mode === undefined ? originalPathBounds : largerPathBounds;
+    f.update({ name: 'target', shape: { pathData } });
+    assertPathReturn(f, outgoing, pathData, bounds);
+  });
+}
+
+for (const shape of [undefined, {}]) {
+  test(`typeless path reentry preserves omitted pathData (${shape ? 'empty shape' : 'omitted shape'})`, t => {
+    const { f, outgoing } = exitingTargetPath(t, undefined);
+    f.update({ name: 'target', ...(shape && { shape }) });
+    assertPathReturn(f, outgoing, originalPathData, originalPathBounds);
+  });
+}
+
+test('typed path reentry follows replacement', t => {
+  const { f, outgoing } = exitingTargetPath(t, undefined);
+  f.update(targetPath(largerPathData));
+  const live = f.parent().childAt(1);
+  assert.ok(live !== outgoing, 'typed return creates a new child');
+  assertPathReturn(f, live, largerPathData, largerPathBounds);
+  same(outgoing.parent, null, 'outgoing child is detached after its old deadline');
+});
+
 test('keeps ordinary typeless path geometry and recreates typed path and image when specified', t => {
   const path = pathData => ({ type: 'path', name: 'target', shape: { pathData }, style: { fill: green } });
   const f = childScene(t, undefined, path('M0 0L12 0L12 12Z'));
