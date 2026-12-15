@@ -8,6 +8,7 @@ import { measureChartText, type ChartTextFont } from './chartTextMeasure';
 import { ROW_LABEL_ROOM, rowAxisLabelWidth, rowLabelWidths } from './analysisChartGeometry';
 import { labelDatum, labelTooltip } from './chartLabelData';
 import { helperSeriesId } from './helperSeriesId';
+import { itemAt } from '../itemAt';
 
 /** A reading aid only: the category remains the identity; no hierarchy, collapse or group values. */
 export type ChartRowGroups = {
@@ -106,10 +107,12 @@ export function rowLabelSeries(groups: ChartRowGroups, layout: ReturnType<typeof
     tooltip: { trigger: 'item', formatter: (p: { data?: { name: string } }) => (p.data ? escapeHtml(p.data.name) : '') },
     encode: { y: [0, 1], x: -1 }, data,
     renderItem: (params: RenderParams, api: RenderApi) => {
-      const { value } = data[params.dataIndex]!;
+      const { value } = itemAt(data, params.dataIndex);
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
-      const pitch = Math.abs((api.size!([0, 1]) as number[])[1] ?? NaN);
-      const center = api.coord([0, value[0]!])[1] ?? NaN;
+      const size = api.size?.([0, 1]);
+      if (!Array.isArray(size)) return;
+      const pitch = Math.abs(size[1] ?? NaN);
+      const center = api.coord([0, itemAt(value, 0)])[1] ?? NaN;
       const top = Math.max(grid.y, center - pitch / 2);
       const bottom = Math.min(grid.y + grid.height, center + pitch / 2);
       if (bottom <= top || layout.rowWidth <= 0) return;
@@ -132,23 +135,26 @@ export function rowGroupSeries(header: string, layout: ReturnType<typeof rowGrou
     encode: { y: [0, 1], x: -1 }, data,
     renderItem: (params: RenderParams, api: RenderApi) => {
       // ECharts hands a custom item the raw index of its datum.
-      const { value, name } = data[params.dataIndex]!;
+      const { value, name } = itemAt(data, params.dataIndex);
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
-      const pitch = Math.abs((api.size!([0, 1]) as number[])[1] ?? NaN);
-      const start = (api.coord([0, value[0]!])[1] ?? NaN) - pitch / 2;
-      const end = (api.coord([0, value[1]!])[1] ?? NaN) + pitch / 2;
+      const size = api.size?.([0, 1]);
+      if (!Array.isArray(size)) return;
+      const pitch = Math.abs(size[1] ?? NaN);
+      const first = itemAt(value, 0); const last = itemAt(value, 1);
+      const start = (api.coord([0, first])[1] ?? NaN) - pitch / 2;
+      const end = (api.coord([0, last])[1] ?? NaN) + pitch / 2;
       const top = Math.max(grid.y, start); const bottom = Math.min(grid.y + grid.height, end);
       if (bottom <= top) return;
       const x = Math.max(0, Math.min(grid.x, grid.x - layout.gutter + LABEL_GAP));
       // A one-row run has one line: the whole name, cut with `…`. A longer run draws the name's pieces one per line; a name with no
       // separator wraps by character instead of losing all but its first line.
       const pieces = name.split(NAME_PIECE);
-      const oneLine = value[0] === value[1];
+      const oneLine = first === last;
       const fit = !layout.cut ? {} : {
         width: layout.groupTextWidth, height: bottom - top, overflow: oneLine || pieces.length > 1 ? 'truncate' as const : 'break' as const, lineOverflow: 'truncate' as const, ellipsis: '…',
       };
       const showText = !layout.cut || layout.groupTextWidth > 0;
-      const showLine = value[0]! > 0 && start >= grid.y && x < grid.x + grid.width;
+      const showLine = first > 0 && start >= grid.y && x < grid.x + grid.width;
       return { type: 'group' as const, children: [
         ...(showText ? [{ type: 'text' as const, style: { x, y: (top + bottom) / 2, text: !layout.cut || oneLine ? name : pieces.join('\n'), fill: color, ...layout.groupFont, verticalAlign: 'middle' as const, ...fit } }] : []),
         ...(showLine ? [{ type: 'line' as const, silent: true, shape: { x1: x, x2: grid.x + grid.width, y1: start, y2: start }, style: { stroke: separator, lineWidth: 1 } }] : []),

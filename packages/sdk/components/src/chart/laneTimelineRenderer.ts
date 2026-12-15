@@ -81,7 +81,8 @@ export function createLaneRenderer(input: RendererInput) {
   /** Re-measures; a size, height or pixel ratio equal to the current one does nothing, so the ResizeObserver's initial callback adds no second draw. */
   function resize() {
     const nextWidth = Math.max(352, scroll.clientWidth || scroll.getBoundingClientRect().width || 600);
-    const nextHeight = Math.max(24, (Number.isFinite(props.height) ? props.height! : 360) - HEADER_HEIGHT);
+    const requestedHeight = props.height;
+    const nextHeight = Math.max(24, (requestedHeight !== undefined && Number.isFinite(requestedHeight) ? requestedHeight : 360) - HEADER_HEIGHT);
     const key = `${nextWidth}|${nextHeight}|${window.devicePixelRatio || 1}|${model.lanes.length}`;
     if (key === sizeKey) return;
     sizeKey = key; width = nextWidth; height = nextHeight;

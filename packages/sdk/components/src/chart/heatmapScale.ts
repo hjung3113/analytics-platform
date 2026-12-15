@@ -1,4 +1,5 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
+import { itemAt, lastAt } from '../itemAt';
 
 export type HeatmapRampScale = {
   steps: readonly { color: ThemeColorToken; from: number; to: number }[];
@@ -47,7 +48,7 @@ function rampTicks(min: number, max: number) {
 
 export function heatmapRampScale([min, max]: readonly [number, number], colors: RampColors): HeatmapRampScale {
   if (min === max) {
-    const color = colors[Math.floor(colors.length / 2)]!;
+    const [, , color] = colors;
     return { steps: [{ color, from: 0, to: 1 }], ticks: [{ value: min, fraction: 0 }], colorFor: () => color };
   }
 
@@ -58,16 +59,16 @@ export function heatmapRampScale([min, max]: readonly [number, number], colors: 
 
   return {
     ticks,
-    steps: colors.map((color, index) => ({ color, from: ticks[index]!.fraction, to: ticks[index + 1]!.fraction })),
+    steps: colors.map((color, index) => ({ color, from: itemAt(ticks, index).fraction, to: itemAt(ticks, index + 1).fraction })),
     colorFor(value) {
       // Preserve the undefined fill for indeterminate ratios on overflowing domains.
       if (!bounded && Number.isNaN((value - min) / span)) return undefined;
       // A cut belongs to the next step. Values outside the domain use the end fills.
       for (let index = 1; index < colors.length; index++) {
-        const cut = ticks[index]!.value;
-        if (ascending ? value < cut : value > cut) return colors[index - 1]!;
+        const cut = itemAt(ticks, index).value;
+        if (ascending ? value < cut : value > cut) return itemAt(colors, index - 1);
       }
-      return colors[colors.length - 1]!;
+      return lastAt(colors);
     },
   };
 }

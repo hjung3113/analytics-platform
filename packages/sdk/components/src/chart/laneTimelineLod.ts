@@ -118,9 +118,11 @@ export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, fram
   const depthAt = (i: number) => itemAt(itemAt(model.cols, itemAt(buf.laneIndex, i)).depth, itemAt(buf.offset, i));
   const lodDepths = [...passes.keys()].sort((a, b) => a - b); let nextLod = 0;
   const flush = (depth: number) => {
-    const pass = passes.get(depth)!;
-    for (let k = 0; k < pass.colors.length; k++) {
-      const id = itemAt(pass.colors, k); const list = itemAt(pass.runs, id)!;
+    const pass = passes.get(depth);
+    if (!pass) throw new TypeError(`Missing LOD pass for depth ${depth}`);
+    for (const id of pass.colors) {
+      const list = pass.runs[id];
+      if (!list) throw new TypeError(`Missing LOD runs for color ${id}`);
       ctx.fillStyle = itemAt(style.fills, id);
       for (let r = 0; r < list.length; r += 4) ctx.fillRect(itemAt(list, r), itemAt(list, r + 1), itemAt(list, r + 2), itemAt(list, r + 3));
     }

@@ -48,7 +48,8 @@ export function projectStackShares(series: ChartSeries[]) {
   const displayed = series.map(item => ({
     ...item, unit: SHARE_UNIT, points: item.points.map(([x, y]): ChartSeries['points'][number] => {
       const value = normalized(x, y);
-      return [x, value === null ? null : (value / totals.get(x)!) * SHARE_MAX];
+      const total = totals.get(x);
+      return [x, value === null || total === undefined || total === 0 ? null : (value / total) * SHARE_MAX];
     }),
   }));
   return { kind: 'shares', displayed } as const;

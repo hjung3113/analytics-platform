@@ -44,8 +44,10 @@ function categoryCells(spec: ScatterSpec) {
   const order = [...new Set(categories.order)];
   if (order.length !== categories.order.length) chartDiagnostic('duplicate scatter category dropped');
   const index = new Map(order.map((category, i) => [category, i]));
-  const width = Number.isFinite(categories.jitter) ? Math.max(0, Math.min(MAX_JITTER, categories.jitter!)) : DEFAULT_JITTER;
-  if (categories.jitter !== undefined && !Number.isFinite(categories.jitter)) chartDiagnostic('non-finite scatter jitter; using default');
+  const { jitter } = categories;
+  const finiteJitter = jitter !== undefined && Number.isFinite(jitter);
+  const width = finiteJitter ? Math.max(0, Math.min(MAX_JITTER, jitter)) : DEFAULT_JITTER;
+  if (jitter !== undefined && !finiteJitter) chartDiagnostic('non-finite scatter jitter; using default');
   const points = spec.points.flatMap(point => {
     const cell = point.category === undefined ? undefined : index.get(point.category);
     if (cell === undefined) { chartDiagnostic('missing or undeclared scatter category dropped'); return []; }
@@ -83,16 +85,17 @@ function categoryGroups(groups: ChartRowGroups, order: readonly string[], takenS
     encode: { x: [0, 1], y: -1 }, data,
     renderItem: (params, api) => {
       // ECharts hands a custom item the raw index of its datum.
-      const { value, name, labelWidth } = data[params.dataIndex]!;
+      const { value, name, labelWidth } = itemAt(data, params.dataIndex);
+      const first = itemAt(value, 0); const last = itemAt(value, 1);
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
-      const left = api.coord([value[0]! - HALF_CELL, 0])[0];
-      const right = api.coord([value[1]! + HALF_CELL, 0])[0];
+      const left = api.coord([first - HALF_CELL, 0])[0];
+      const right = api.coord([last + HALF_CELL, 0])[0];
       const bottom = grid.y + grid.height;
       // A group narrower than its own label drops the label instead of overprinting its neighbours; the divider stays.
       const fits = (right ?? NaN) - (left ?? NaN) >= labelWidth + GROUP_LABEL_ROOM;
       return { type: 'group', children: [
         ...(fits ? [{ type: 'text' as const, style: { x: ((left ?? NaN) + (right ?? NaN)) / 2, y: bottom + GROUP_LABEL_OFFSET, text: name, fill: theme.axisLabel.color, ...font, align: 'center' as const, verticalAlign: 'middle' as const } }] : []),
-        ...(value[0]! > 0 ? [{ type: 'line' as const, shape: { x1: left, x2: left, y1: grid.y, y2: bottom + GROUP_LABEL_OFFSET }, style: { stroke: theme.splitLine.lineStyle.color, lineWidth: 1 } }] : []),
+        ...(first > 0 ? [{ type: 'line' as const, shape: { x1: left, x2: left, y1: grid.y, y2: bottom + GROUP_LABEL_OFFSET }, style: { stroke: theme.splitLine.lineStyle.color, lineWidth: 1 } }] : []),
       ] };
     },
   };
@@ -225,18 +228,23 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
       let boundMarker: ScatterSeriesOption['markLine'];
       if (categories?.bounds && series.length) {
         const boundTheme = chartSegmentedBoundsTheme();
-        const lines = (segments: Span[], part: 'upper' | 'lower', dash: number[]): NonNullable<NonNullable<ScatterSeriesOption['markLine']>['data']> => segments.map(span => [
-          { name: labels[part], coord: [span.start - HALF_CELL, span[part]!], lineStyle: { ...boundTheme.lineStyle, type: dash }, label: { show: false } },
-          { coord: [span.end + HALF_CELL, span[part]!] },
-        ]);
+        const lines = (segments: Span[], part: 'upper' | 'lower', dash: number[]): NonNullable<NonNullable<ScatterSeriesOption['markLine']>['data']> => segments.flatMap(span => {
+          const value = span[part];
+          if (value === undefined) return [];
+          return [[
+            { name: labels[part], coord: [span.start - HALF_CELL, value], lineStyle: { ...boundTheme.lineStyle, type: dash }, label: { show: false } },
+            { coord: [span.end + HALF_CELL, value] },
+          ]];
+        });
         const marker = { ...boundTheme, data: [...lines(upper, 'upper', BOUND_DASH.upper), ...lines(lower, 'lower', BOUND_DASH.lower)] };
         // A markLine shares its parent style with every item. Use a separate carrier for the bounds.
         if (separateBoundLines) boundMarker = marker;
         else if (!itemAt(series, 0).markLine?.data?.length) itemAt(series, 0).markLine = marker;
         itemAt(series, 0).markArea = { silent: true, itemStyle: { color: boundTheme.lineStyle.color, opacity: CHART_BAND_OPACITY }, label: { show: false }, data: [
-          ...bands.map((span): [{ coord: number[] }, { coord: number[] }] => [
-            { coord: [span.start - HALF_CELL, span.lower!] }, { coord: [span.end + HALF_CELL, span.upper!] },
-          ]),
+          ...bands.flatMap(({ start, end, lower, upper }): [{ coord: number[] }, { coord: number[] }][] => {
+            if (lower === undefined || upper === undefined) return [];
+            return [[{ coord: [start - HALF_CELL, lower] }, { coord: [end + HALF_CELL, upper] }]];
+          }),
           ...(itemAt(series, 0).markArea?.data ?? []),
         ] };
       }

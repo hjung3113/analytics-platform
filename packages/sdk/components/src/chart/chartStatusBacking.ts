@@ -110,7 +110,7 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       const pieceIndex = Number(api.value(3));
       const category = Number(api.value(0));
       const start = Number(api.value(1)); const end = Number(api.value(2));
-      const layouts = api.barLayout!({ count, barMaxWidth: BAR_MAX_WIDTH, barMinWidth: 1, barGap, barCategoryGap });
+      const layouts = api.barLayout?.({ count, barMaxWidth: BAR_MAX_WIDTH, barMinWidth: 1, barGap, barCategoryGap });
       let layout: { width: number; offset: number } | undefined = layouts?.[input.stacked ? 0 : slot];
       if (!layout) {
         // Time axes do not expose barLayout. Use the same minimum interval and category gap.
@@ -121,7 +121,9 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
           if (!plot || !('width' in plot) || typeof plot.width !== 'number') return;
           band = plot.width * SINGLE_TIME_BAND_RATIO;
         } else {
-          band = Math.abs((api.size!([interval, 0]) as number[])[0] ?? NaN);
+          const size = api.size?.([interval, 0]);
+          if (!Array.isArray(size)) return;
+          band = Math.abs(size[0] ?? NaN);
         }
         const width = Math.max(1, Math.min(BAR_MAX_WIDTH, band * (1 - CATEGORY_GAP) / (count + (count - 1) * BAR_GAP)));
         const totalWidth = width * (count + (count - 1) * BAR_GAP);
@@ -169,14 +171,17 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       const bleed = piece.selected ? barSelectionBleed(piece.selected.innerStroke) : 0;
       if (piece.selected && visible?.width && visible.height) {
         children.push(...barSelectionOutline(full, piece.corners, input.palette, piece.selected.innerStroke));
-        if (piece.selected.label && plot) {
-          const font = api.font!({ fontSize });
+        const fontFor = api.font;
+        if (piece.selected.label && plot && fontFor) {
+          const font = fontFor({ fontSize });
           const fit = (candidate: FallbackCandidate, shape: LabelRect, cue: ReturnType<typeof cueGeometry>) => {
+            const selected = candidate.selected;
+            if (!selected?.label) return;
             const edge = cue.edgeRoom + cue.highlight;
-            const reserve = candidate.selected?.replacesHighlight
+            const reserve = selected.replacesHighlight
               ? Math.min(HIGHLIGHT_WIDTH, (cue.shortSide - 2 * edge) / 4)
               : Math.min(selectionRing(true), cue.shortSide / 4);
-            return fittedStackLabel({ label: candidate.selected!.label!, piece: shape, plot, border: edge + reserve,
+            return fittedStackLabel({ label: selected.label, piece: shape, plot, border: edge + reserve,
               hasStatus: Boolean(candidate.stroke), font });
           };
           const fitted = fit(piece, full, { shortSide, statusInset, border, backing, edgeRoom, highlight });
@@ -195,14 +200,18 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
             const positionAt = (value: number) => itemAt(api.coord(horizontal ? [value, category] : [category, value]), axis);
             const freeFrom = positionAt(row.end) + direction * bleed;
             const size = input.xType === 'time' ? interval : 1;
-            const band = times.length === 1 ? plot.width * SINGLE_TIME_BAND_RATIO
-              : Math.abs(itemAt(api.size!(horizontal ? [0, size] : [size, 0]) as number[], horizontal ? 1 : 0));
+            let band: number | undefined;
+            if (times.length === 1) band = plot.width * SINGLE_TIME_BAND_RATIO;
+            else {
+              const pitch = api.size?.(horizontal ? [0, size] : [size, 0]);
+              if (Array.isArray(pitch)) band = Math.abs(itemAt(pitch, horizontal ? 1 : 0));
+            }
 
             const obstacles: { start: number; end: number }[] = [];
             const space = row.space;
             if (horizontal && space?.total) {
               const { at, text, partial, gap, marker } = space.total;
-              const font = api.font!({ fontSize, fontWeight: partial ? 'normal' : 'bold', fontStyle: partial ? 'italic' : 'normal' });
+              const font = fontFor({ fontSize, fontWeight: partial ? 'normal' : 'bold', fontStyle: partial ? 'italic' : 'normal' });
               const width = new graphic.Text({ style: { text, font } }).getBoundingRect().width;
               const anchor = positionAt(at);
               obstacles.push({ start: anchor - marker / 2, end: anchor + gap + width });
@@ -220,7 +229,7 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
               if (lineCategory === undefined) return [];
               const [x = NaN, y = NaN] = api.coord([lineCategory, line.value]);
               if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
-              const font = api.font!({});
+              const font = fontFor({});
               const text = new graphic.Text({ style: { text: line.text, font } }).getBoundingRect();
               // Reserve the symbol border and its hover growth as well as the value.
               const radius = CHART_MARKS.selectedPointSize / 2 + selectionRing(true);
@@ -229,7 +238,7 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
               return [mark, { x: x - text.width / 2, y: y - radius - TOP_LABEL_DISTANCE - text.height,
                 width: text.width, height: text.height + radius }];
             }) : [];
-            if (Number.isFinite(band)) children.push(...fallbackStackLabel(piece.selected.label, full, plot, font, input.palette,
+            if (band !== undefined && Number.isFinite(band)) children.push(...fallbackStackLabel(piece.selected.label, full, plot, font, input.palette,
               { horizontal, direction, end: freeFrom, band, position: requests.indexOf(piece), count: requests.length, obstacles, occupied }));
           }
         }

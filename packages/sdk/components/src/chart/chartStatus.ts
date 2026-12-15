@@ -25,9 +25,9 @@ export type ChartStatus = {
 };
 /** Severity only, no direction: a filled square, a diamond, an open circle (#2363). Danger is a square, not a circle, so it never shares a shape with a plain (circle) point in a legend (#2383). */
 export const STATUS_GLYPHS = { danger: '■', warning: '◆', neutral: '○' } as const;
-const usableMarker = (marker: string | undefined) => marker !== undefined && [...marker].length === 1 && !/[\s{}|]/.test(marker);
+const usableMarker = (marker: string | undefined): marker is string => marker !== undefined && [...marker].length === 1 && !/[\s{}|]/.test(marker);
 /** The symbol drawn and written for a status: the menu's `marker` when usable, otherwise the tone glyph. */
-export const statusGlyph = (status: ChartStatus) => usableMarker(status.marker) ? status.marker! : STATUS_GLYPHS[status.tone];
+export const statusGlyph = (status: ChartStatus) => usableMarker(status.marker) ? status.marker : STATUS_GLYPHS[status.tone];
 const STATUS_TOKENS = { danger: 'chart-status-critical', warning: 'chart-status-warn', neutral: 'chart-no-data-pattern' } as const satisfies Record<ChartStatus['tone'], ThemeColorToken>;
 export const statusColorToken = (status: ChartStatus) => STATUS_TOKENS[status.tone];
 export const statusColor = (status: ChartStatus) => token(statusColorToken(status));
@@ -336,8 +336,8 @@ export function heatmapSelectionOutlines(
       if (index !== 0) return;
       return compactSelectionOutline(items, cellAt, isSelected, items, plot, gap, stroke, surface);
     }
-    const row = rows.get(item.y)!;
-    if (row.values().next().value !== item) return;
+    const row = rows.get(item.y);
+    if (!row || row.values().next().value !== item) return;
     const radius = heatmapCellRadius(w, h) + offset;
     const rectFor = (entry: HeatmapSelectionItem) => {
       const rect = cellAt(entry);

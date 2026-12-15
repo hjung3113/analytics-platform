@@ -113,8 +113,9 @@ export function boundSeries(p: BoundProjection, takenSeriesIds: Set<string>): Cu
       tooltip: { show: false }, encode: { x: -1, y: -1 }, data: spans.map((_, n) => n),
       renderItem: (params, api) => {
         const s = itemAt(spans, params.dataIndex);
-        const lower = part === 'band' ? s.lower! : s[part]!;
-        const upper = part === 'band' ? s.upper! : lower;
+        const lower = part === 'band' ? s.lower : s[part];
+        const upper = part === 'band' ? s.upper : lower;
+        if (lower === undefined || upper === undefined) return;
         const [ax, ay] = api.coord([s.start, lower]); const [bx, by] = api.coord([s.end, upper]);
         if (part === 'band') return { type: 'rect', shape: { x: ax, y: Math.min(ay ?? NaN, by ?? NaN), width: (bx ?? NaN) - (ax ?? NaN), height: Math.abs((by ?? NaN) - (ay ?? NaN)) }, style: { fill: color, opacity: CHART_BAND_OPACITY }, blur: { style: { opacity: CHART_BAND_OPACITY } } };
         return { type: 'line', shape: { x1: ax, y1: ay, x2: bx, y2: by }, style: { stroke: color, lineWidth: 1, lineDash: BOUND_DASH[part] }, blur: { style: { opacity: 1 } } };
@@ -125,7 +126,10 @@ export function boundSeries(p: BoundProjection, takenSeriesIds: Set<string>): Cu
 
 /** `label: value` for each bound side that has a value, ` · `-joined; a missing side is omitted (#2426, #3500). */
 export function boundItemsText(bound: Bound, labels: Record<'lower' | 'upper', string>, format: (v: number) => string) {
-  return (['lower', 'upper'] as const).filter(part => bound[part] !== undefined).map(part => `${labels[part]}: ${format(bound[part]!)}`).join(' · ');
+  return (['lower', 'upper'] as const).flatMap(part => {
+    const value = bound[part];
+    return value === undefined ? [] : [`${labels[part]}: ${format(value)}`];
+  }).join(' · ');
 }
 
 export function boundText(p: BoundProjection, x: string, format: (v: number) => string) {

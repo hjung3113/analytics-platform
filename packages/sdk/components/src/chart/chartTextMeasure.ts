@@ -119,13 +119,17 @@ export function measureChartText(text: string, { fontFamily, fontSize, fontWeigh
   else {
     // A context that failed once (e.g. jsdom without canvas) is not asked for again.
     if (context === undefined && doc) context = doc.createElement('canvas').getContext('2d');
-    if (!context) return [...text].reduce((sum, ch) => sum + (ch.codePointAt(0)! > 255 ? WIDE_GLYPH_WIDTH : GLYPH_WIDTH), 0);
+    // Iteration yields a whole code point. Its first UTF-16 unit exceeds 255 exactly when the point does.
+    if (!context) return [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? WIDE_GLYPH_WIDTH : GLYPH_WIDTH), 0);
     context.font = font;
     width = context.measureText(text).width;
   }
   // The measurement can itself start loading a dynamic font subset.
   if (settled && fonts?.status === 'loaded' && listeners.size > 0) {
-    if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+    if (cache.size >= CACHE_LIMIT) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) cache.delete(oldest.value);
+    }
     cache.set(key, width);
   }
   return width;
