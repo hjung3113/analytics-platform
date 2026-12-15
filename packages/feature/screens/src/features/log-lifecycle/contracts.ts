@@ -71,6 +71,8 @@ export type RoundWorkspace = {
     resultSent?: { at: string; recipient: string; actorId: string } | null;
     latestRequestCreatedAt: string | null;
     latestCompletedVerdict?: string | null;
+    latestCompletedRequiredUnchecked?: number | null;
+    latestCompletedRequiredUncheckedSubject?: { requestId: string; attemptId: string } | null;
     latestAttempt: (Pick<Attempt, 'id' | 'outcome' | 'verdict' | 'startedAt' | 'endedAt'> & {
       workerKind: string | null;
       workerName: string | null;

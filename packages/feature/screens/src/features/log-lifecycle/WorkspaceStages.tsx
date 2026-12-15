@@ -1,14 +1,17 @@
 import { useId, type MouseEventHandler } from 'react';
 import { Button, Stepper } from '@ap/ui';
+import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type RoundWorkspace, type WriteResult } from './contracts';
 import { gateText } from './Gate.messages';
 import { projectText, sharedText, workspaceText as text } from './messages';
+import { roundText } from './Round.messages';
 import { StateBadge, WriteError } from './presentation';
 import { WORKSPACE_STAGES, type workspaceStages, type WorkspaceStage } from './workspace-stages';
 
 type Progress = ReturnType<typeof workspaceStages>;
+type CountSubject = NonNullable<RoundWorkspace['rounds'][number]['latestCompletedRequiredUncheckedSubject']>;
 
 function executionState(round: Progress['selected']) {
   const state = round?.validation;
@@ -19,13 +22,22 @@ function stateText(value: string) {
   return (Object.hasOwn(STATE_TEXT, value) ? STATE_TEXT[value] : undefined) ?? STATE_TEXT.none;
 }
 
-export function WorkspaceStages({ workspace, progress, selected, upload, onStage }: {
+export function WorkspaceStages({ workspace, progress, selected, upload, onStage, onRequiredResults }: {
   workspace: RoundWorkspace; progress: Progress; selected: WorkspaceStage; upload: boolean; onStage(stage: WorkspaceStage): void;
+  onRequiredResults?: (subject: CountSubject) => void;
 }) {
   const { tx } = useHostText();
+  const { isUuid } = useHostIds();
   const { selected: round, next, completed } = progress;
   const fileCount = round?.roundLogFiles.rows.filter(row => !row.deleted).length ?? 0;
-  const verdict = round?.latestCompletedVerdict ?? round?.latestAttempt?.verdict;
+  const verdict = round?.latestCompletedVerdict === undefined && round?.latestAttempt?.outcome === 'succeeded'
+    ? round.latestAttempt.verdict : round?.latestCompletedVerdict;
+  const count = round?.latestCompletedRequiredUnchecked;
+  const subject = round?.latestCompletedRequiredUncheckedSubject;
+  const validSubject = subject && typeof subject.requestId === 'string' && isUuid(subject.requestId)
+    && typeof subject.attemptId === 'string' && isUuid(subject.attemptId);
+  const knownCount = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
+  const required = tx(knownCount ? roundText.requiredUnchecked(count) : roundText.requiredUncheckedUnavailable);
   const pending = round?.vfSnapshot?.pendingCount;
   const decision = round?.gateDecision;
   const decisionLabel = decision && Object.hasOwn(GATE_TEXT, decision) ? GATE_TEXT[decision] : undefined;
@@ -39,7 +51,9 @@ export function WorkspaceStages({ workspace, progress, selected, upload, onStage
   const current = round?.status === 'closed' ? null : next;
   const statuses = !upload && round ? {
     logs: tx(fileCount ? text.files(fileCount) : text.noFiles),
-    validate: <>{tx(stateText(executionState(round)))}{verdict && <span className="block">{tx(projectText.colVerdict)}: {tx(stateText(verdict))}</span>}</>,
+    validate: <>{tx(stateText(executionState(round)))}{verdict && <span className="block">{tx(projectText.colVerdict)}: {tx(stateText(verdict))}</span>}
+      {knownCount && count > 0 && verdict && validSubject && onRequiredResults ? <button type="button" className="block text-left text-accent-primary underline" onClick={() => onRequiredResults(subject)}>{required}</button>
+        : <span className="block">{required}</span>}</>,
     review: tx(reviewStatus),
     gate: gateStatus && tx(gateStatus),
     send: tx(round.resultSent ? text.sent : text.notSent),
@@ -48,10 +62,13 @@ export function WorkspaceStages({ workspace, progress, selected, upload, onStage
     id,
     label: <><Button type="button" size="toolbar" variant={selected === id ? 'toggle' : 'ghost'}
       aria-pressed={selected === id} className="h-auto justify-start whitespace-normal break-keep text-left" onClick={() => onStage(id)}>{tx(text[id])}</Button>
-      {statuses?.[id] && <span className="block font-normal text-text-secondary">{statuses[id]}</span>}</>,
+      {statuses?.[id] && <span data-validation-status={id === 'validate' || undefined} className="block break-keep font-normal text-text-secondary">{statuses[id]}</span>}</>,
   }));
-  return <Stepper steps={steps} current={upload ? 'logs' : current}
-    completed={upload ? [] : completed} aria-label={tx(text.title)} completedLabel={tx(sharedText.stageDone)} />;
+  // Let the existing flex stepper wrap against Main's width. Validation needs room for verdict and count.
+  return <div className="min-w-0 [&>ol>li]:basis-24 [&>ol>li:has([data-validation-status])]:basis-40">
+    <Stepper steps={steps} current={upload ? 'logs' : current}
+      completed={upload ? [] : completed} aria-label={tx(text.title)} completedLabel={tx(sharedText.stageDone)} />
+  </div>;
 }
 
 export function WorkspaceKickoff({ workspace, allowed, canGate, pending, error, onStart, onRetry, onOpenRound }: {

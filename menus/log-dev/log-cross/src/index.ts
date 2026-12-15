@@ -16,7 +16,7 @@ export const manifests: MenuEntry[] = [
     description: { ko: '로그 검증에서 사람이 확인한 결함', en: 'Defects people confirmed in log validation' },
     path: '/log/defects', icon: AlertTriangle, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
-    linkTargets: { optional: ['log-model-round'] },
+    linkTargets: { optional: ['log-model-project'] },
     component: lazy(() => import('./pages/DefectsPage')),
   },
   {

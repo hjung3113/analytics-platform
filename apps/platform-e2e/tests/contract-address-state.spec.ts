@@ -96,6 +96,55 @@ test.describe('short state addresses', () => {
     }
   });
 
+  test('opens a stored legacy Round address in an isolated context before replacing the entry', async ({ browser, page, baseURL }) => {
+    if (!baseURL) throw new Error('Expected the configured mock origin');
+    const project = '14470000-0000-4000-8000-000000000101';
+    const round = '14470000-0000-4000-8000-000000000201';
+    const request = '14470000-0000-4000-8000-000000000301';
+    const attempt = '14470000-0000-4000-8000-000000000401';
+    const oldPath = '/log-dev/log-model-round/' + project + '/' + round;
+    const target = '/log-dev/log-model-project/' + project;
+    const stored = oldPath + '?' + new URLSearchParams({ v: '1', request, attempt, vfItem: 'VF-002' });
+    const put = await page.request.post(MOCK_ADDRESS_ENDPOINT, {
+      headers: { 'X-Mock-Actor': 'engineer' }, data: { op: 'put', href: stored },
+    });
+    expect(put.ok()).toBe(true);
+    const result = await put.json();
+    expect(result).toMatchObject({ ok: true, value: { id: expect.stringMatching(/^[0-9A-Za-z]{16}$/) } });
+    const id: string = result.value.id;
+    const recipient = await browser.newContext({ baseURL, viewport: page.viewportSize(), locale: 'ko-KR' });
+    const seen: string[] = [];
+    recipient.on('request', request => { seen.push(request.url()); });
+    try {
+      const arrival = await recipient.newPage();
+      await signInAs(arrival, 'engineer');
+      await arrival.goto('/board');
+      const open = arrival.waitForResponse(response => {
+        if (new URL(response.url()).pathname !== MOCK_ADDRESS_ENDPOINT) return false;
+        const command = response.request().postDataJSON();
+        return command?.op === 'open' && command.id === id;
+      });
+      await arrival.goto(oldPath + '?s=' + id + '#detail');
+      expect(await (await open).json()).toEqual({ ok: true, value: { href: stored } });
+      await expect(arrival).toHaveURL(url => url.pathname === target && url.hash === '#detail' && /^[0-9A-Za-z]{16}$/.test(url.searchParams.get('s') ?? ''));
+      const verify = async () => {
+        const drawer = arrival.getByRole('dialog', { name: 'VF-002', exact: true });
+        await expect(drawer.getByRole('region', { name: '로그 검증 근거' })).toBeVisible();
+        await expect(drawer.getByRole('region', { name: '속성' }).getByText('3차 · 시도 #1', { exact: true })).toBeVisible();
+        await expect(arrival.getByRole('dialog')).toHaveCount(1);
+      };
+      await verify();
+      await arrival.reload();
+      await verify();
+      expect(new URL(arrival.url()).hash).toBe('#detail');
+      await arrival.goBack();
+      await expect(arrival).toHaveURL(/\/board(?:\?|$)/);
+    } finally {
+      await recipient.close();
+      expect(foreignRequests(seen, baseURL)).toEqual([]);
+    }
+  });
+
   test('measures the HW Time address flow on demand', async ({ browser, context, page, baseURL }, testInfo) => {
     test.skip(process.env.AP_ADDRESS_STATE_MEASURE !== '1', 'Opt-in timing and outbox measurement (#3366)');
     test.setTimeout(240_000);

@@ -13,6 +13,7 @@ const SOURCE_LOCATION = 's3://synthetic/sample-01.log:184';
 const SOURCE_LINE = '184 Module 1 End Job-2';
 const openRuleSource = { name: /s3:\/\/synthetic\/sample-01\.log:184 원본에서 보기$/ };
 const DIAGNOSTIC = 'synthetic-validator:synthetic-long';
+const LAST_DIAGNOSTIC = 'synthetic-validator:synthetic-layout-14';
 const modelNode = 'v/14470000-0000-4000-8000-000000000011/p/14470000-0000-4000-8000-000000000021/m/14470000-0000-4000-8000-000000000001';
 const roundPath = `/log-dev/log-model-round/${PROJECT}/${ROUND}`;
 const projectPath = `/log-dev/log-model-project/${PROJECT}`;
@@ -35,6 +36,8 @@ type RoundFixture = {
 type PendingRoundReads = {
   arm(): void;
   armGate(): void;
+  armAmbiguousGate(): void;
+  gateCalls: { idempotencyKey: string; roundId: string }[];
   waiting(name: string): boolean;
   release(name: string): void;
 };
@@ -49,10 +52,11 @@ async function installRoundScrollFixture(page: Page) {
   await page.addInitScript(({ roundId, projectId, requestId }) => {
     type Input = { params: Record<string, unknown>; signal?: AbortSignal };
     type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
+    type ActionInput = { idempotencyKey: string; input: { roundId: string } };
     type Action = {
       spec: { id: string; invalidates: Endpoint['spec'][] };
-      handle(input: unknown): unknown;
-      handleAsync?: (input: unknown) => Promise<unknown>;
+      handle(input: ActionInput): unknown;
+      handleAsync?: (input: ActionInput) => Promise<unknown>;
     };
     const browser = window as unknown as {
       installRoundScrollFixture(endpoints: Endpoint[], actions: Action[]): void;
@@ -72,6 +76,7 @@ async function installRoundScrollFixture(page: Page) {
         });
       }
       const refresh = [
+        ['roundWorkspace', 'projectId', projectId],
         ['roundDetail', 'roundId', roundId],
         ['requests', 'roundId', roundId],
         ['requestDetail', 'requestId', requestId],
@@ -95,11 +100,13 @@ async function installRoundScrollFixture(page: Page) {
         };
         return endpoint.spec;
       });
+      const gateCalls: PendingRoundReads['gateCalls'] = [];
       browser.roundReads = {
         arm() {
           // Include an independent Request refresh in the same cycle, once the app is mounted.
           const close = actions.find(action => action.spec.id === 'logLifecycle.roundClose')!;
-          close.spec.invalidates = [...close.spec.invalidates, ...relatedSpecs.slice(1)];
+          close.spec.invalidates = [...close.spec.invalidates, ...relatedSpecs.filter(spec =>
+            spec.id === 'logLifecycle.requests' || spec.id === 'logLifecycle.requestDetail')];
           for (const [name] of refresh) gates.set(name, new Set());
         },
         armGate() {
@@ -115,6 +122,20 @@ async function installRoundScrollFixture(page: Page) {
           gates.set('gateDecide', new Set());
           gates.set('requestDetail', new Set());
         },
+        armAmbiguousGate() {
+          const gate = actions.find(action => action.spec.id === 'logLifecycle.gateDecide')!;
+          const original = gate.handleAsync ?? gate.handle;
+          gates.set('gateDecide', new Set());
+          gate.handleAsync = async input => {
+            gateCalls.push({ idempotencyKey: input.idempotencyKey, roundId: input.input.roundId });
+            if (gateCalls.length === 1) {
+              await wait('gateDecide');
+              throw new DOMException('Synthetic lost action reply', 'AbortError');
+            }
+            return original(input);
+          };
+        },
+        gateCalls,
         waiting: name => (gates.get(name)?.size ?? 0) > 0,
         release(name) {
           const pending = gates.get(name);
@@ -126,14 +147,63 @@ async function installRoundScrollFixture(page: Page) {
   }, { roundId: ROUND, projectId: PROJECT, requestId: REQUEST });
 }
 
+async function installDiagnosisLayoutFixture(page: Page) {
+  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: await response.text() + '\nwindow.installDiagnosisLayoutFixture(MOCK_ENDPOINTS);' });
+  });
+  await page.addInitScript(({ requestId, attemptId, projectId, roundId }) => {
+    type Input = { params: Record<string, unknown> };
+    type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
+    const browser = window as unknown as { installDiagnosisLayoutFixture(endpoints: Endpoint[]): void };
+    browser.installDiagnosisLayoutFixture = endpoints => {
+      const list = endpoints.find(endpoint => endpoint.spec.id === 'logLifecycle.diagnostics')!;
+      const readList = list.handle;
+      const item = endpoints.find(endpoint => endpoint.spec.id === 'logLifecycle.diagnosticItem')!;
+      const readItem = item.handle;
+      const workspace = endpoints.find(endpoint => endpoint.spec.id === 'logLifecycle.roundWorkspace')!;
+      const readWorkspace = workspace.handle;
+      const title = (number: number) => `합성 검사 진단 ${String(number).padStart(2, '0')}`;
+      list.handle = async input => {
+        const result = await readList(input) as { access: string; rows: Record<string, unknown>[]; documents: Record<string, unknown>[] };
+        if (input.params.attemptId !== attemptId || input.params.ruleResultId || result?.access !== 'granted') return result;
+        return { ...result, documents: result.documents.map(document => ({ ...document, itemCount: 14 })),
+          total: 14, rows: Array.from({ length: 14 }, (_, index) => ({
+            ...result.rows[index === 13 ? 1 : 0], itemKey: `synthetic-layout-${index + 1}`, title: title(index + 1),
+          })) };
+      };
+      item.handle = async input => {
+        const match = /^synthetic-layout-(\d+)$/.exec(String(input.params.itemKey));
+        if (input.params.attemptId !== attemptId || !match) return readItem(input);
+        const number = Number(match[1]);
+        const itemKey = number === 14 ? 'synthetic-long' : 'synthetic-timing';
+        const result = await readItem({ ...input, params: { ...input.params, itemKey } }) as { item: Record<string, unknown> } | null;
+        return result && { item: { ...result.item, itemKey: input.params.itemKey, title: title(number), explanation: '합성 진단 설명' } };
+      };
+      workspace.handle = async input => {
+        const result = await readWorkspace(input) as { rounds: { id: string; latestCompletedRequiredUnchecked: number | null }[] } | null;
+        if (input.params.projectId !== projectId || !result) return result;
+        return { ...result, rounds: result.rounds.map(round => round.id === roundId ? {
+          ...round, latestCompletedRequiredUnchecked: 3, latestCompletedRequiredUncheckedSubject: { requestId, attemptId },
+        } : round) };
+      };
+    };
+  }, { requestId: REQUEST, attemptId: ATTEMPT, projectId: PROJECT, roundId: ROUND });
+}
+
 test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
-  test('legacy Round addresses and the project address restore the same Round selection before cutover', async ({ page }, testInfo) => {
+  test('opens legacy Round links in the project and preserves address state', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
     const selection = `request=${REQUEST}&attempt=${ATTEMPT}&view=history&node=${encodeURIComponent(modelNode)}`;
     for (const path of [roundPath, `/log/models/${PROJECT}/rounds/${ROUND}`]) {
+      await page.goto('/log-dev/log-models?v=1');
+      await expect(page.getByRole('table', { name: '모델 목록' })).toBeVisible();
+      const before = page.url();
       await page.goto(`${path}?v=1&${selection}`);
-      await expect(page).toHaveURL(url => url.pathname === roundPath && url.searchParams.get('attempt') === ATTEMPT);
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND && url.searchParams.get('attempt') === ATTEMPT);
       await expect(page.getByRole('table', { name: '차수 검증 실행 요청' })).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(before);
     }
     await page.goto(`${projectPath}?v=1&round=${ROUND}&stage=validate&${selection}`);
     await expect(page.getByRole('tab', { name: '설정·이력' })).toHaveAttribute('aria-selected', 'true');
@@ -178,6 +248,241 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page.getByRole('dialog')).toHaveCount(1);
   });
 
+  test('drills a rule to its diagnosis and exact Source line without stacking drawers', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${projectResults}&request=${SOURCE_REQUEST}&attempt=${SOURCE_ATTEMPT}`);
+    const rule = await openRule(page, 'RULE-001');
+    const ruleId = new URL(page.url()).searchParams.get('rule');
+    expect(ruleId).toBeTruthy();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await rule.getByRole('button', { name: '이 규칙의 진단 보기', exact: true }).click();
+
+    const diagnosis = page.getByRole('region', { name: '진단', exact: true });
+    const detail = diagnosis.getByTestId('diagnostic-detail-frame');
+    const assertDiagnosis = async () => {
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
+        url.searchParams.get('request') === SOURCE_REQUEST && url.searchParams.get('attempt') === SOURCE_ATTEMPT &&
+        url.searchParams.get('view') === 'diagnostics' && url.searchParams.get('diagnosticRule') === ruleId && !url.searchParams.has('rule'));
+      await expect(detail.getByRole('heading', { name: '이벤트 간격 차이', exact: true })).toBeVisible();
+      await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
+      await expect(page.getByRole('table', { name: '사람 등록 항목', exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(diagnosis).toBeFocused();
+    };
+    await assertDiagnosis();
+    await evidence(page, testInfo, 'project-stacked-rule-diagnosis');
+    await detail.getByRole('button', { name: '원본에서 보기', exact: true }).click();
+    const assertSource = async () => {
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('attempt') === SOURCE_ATTEMPT &&
+        url.searchParams.get('view') === 'source' && url.searchParams.get('sourceFocus') === SOURCE_FOCUS &&
+        url.searchParams.get('sourceDrawer') === 'record');
+      await expect(originalLine(page)).toContainText(SOURCE_LINE);
+      await expect(page.getByRole('dialog')).toHaveCount(1);
+    };
+    await assertSource();
+    await page.reload();
+    await assertSource();
+    await page.goBack();
+    await assertDiagnosis();
+    await page.goBack();
+    await expect(rule.getByRole('button', { name: '이 규칙의 진단 보기' })).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+  });
+
+  test('diagnosis layout gives fourteen rows to Main and stacks at a narrow content width', async ({ page }, testInfo) => {
+    await installDiagnosisLayoutFixture(page);
+    await signInAs(page, 'admin');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${projectPath}?v=1&round=${ROUND}&stage=validate&view=diagnostics&request=${REQUEST}&attempt=${ATTEMPT}&diagnostic=${LAST_DIAGNOSTIC}`);
+    const main = page.getByRole('main');
+    const diagnosis = main.getByRole('region', { name: '진단', exact: true });
+    const list = diagnosis.getByTestId('diagnostic-list-frame');
+    const detail = diagnosis.getByTestId('diagnostic-detail-frame');
+    const port = list.getByLabel('스크롤 가능한 행 영역', { exact: true });
+    const rows = list.locator('[data-row-id]');
+    await expect(detail.getByRole('heading', { name: '합성 검사 진단 14', exact: true })).toBeVisible();
+    await expect(main.getByLabel('선택 시도 서버 판정')).toContainText('시도 #1');
+    await expect(page).toHaveURL(url => url.searchParams.get('attempt') === ATTEMPT && url.searchParams.get('diagnostic') === LAST_DIAGNOSTIC);
+    const geometry = () => port.evaluate(el => {
+      const list = el.closest('[data-testid="diagnostic-list-frame"]')!;
+      const detail = list.nextElementSibling!;
+      const main = list.closest('main')!;
+      const box = (node: Element) => {
+        const { top, left, right, bottom, height, width } = node.getBoundingClientRect();
+        return { top, left, right, bottom, height, width };
+      };
+      const scrollAreas = [];
+      for (let node: Element | null = el; node && node !== main; node = node.parentElement) {
+        if (/auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight - node.clientHeight > 1) {
+          scrollAreas.push({ range: node.scrollHeight - node.clientHeight });
+        }
+      }
+      const first = el.querySelector('[data-row-id]');
+      const last = el.querySelector('[data-row-id$=":synthetic-layout-14"]');
+      return {
+        scrollAreas, mainRange: main.scrollHeight - main.clientHeight, rowRange: el.scrollHeight - el.clientHeight,
+        list: box(list), detail: box(detail), heading: box(list.querySelector('h2')!),
+        rowExtent: first && last ? box(last).bottom - box(first).top : 0,
+        width: list.parentElement!.getBoundingClientRect().width,
+        breakpoint: 64 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+      };
+    });
+    const initial = await geometry();
+    await testInfo.attach('diagnosis-layout-initial', { body: JSON.stringify(initial), contentType: 'application/json' });
+    expect.soft(initial.heading.height, 'visible list heading').toBeGreaterThan(8);
+    expect.soft(initial.heading.width, 'visible list heading width').toBeGreaterThan(16);
+    await expect.poll(async () => (await geometry()).rowRange, { message: 'Main owns diagnosis vertical scroll' }).toBeLessThanOrEqual(1);
+    await expect(rows).toHaveCount(14);
+    const wide = await geometry();
+    expect(wide.width).toBeGreaterThanOrEqual(wide.breakpoint);
+    expect(Math.abs(wide.list.top - wide.detail.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(wide.list.height - wide.detail.height)).toBeLessThanOrEqual(1);
+    expect(wide.list.right).toBeLessThan(wide.detail.left);
+    expect(wide.rowExtent).toBeGreaterThan(900);
+    expect(wide.mainRange).toBeGreaterThan(900);
+    expect(wide.scrollAreas).toEqual([]);
+    const wideEvidence = detail.getByLabel('스크롤 가능한 행 영역', { exact: true });
+    expect(await wideEvidence.evaluate(el => {
+      if (el.scrollWidth <= el.clientWidth) return 0;
+      el.scrollLeft = 100;
+      return el.scrollLeft;
+    })).toBeGreaterThan(0);
+    expect(await main.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+
+    // Scroll Main alone and hit-test each button against nested clips and the sticky summary.
+    const reachable = await rows.evaluateAll(async nodes => {
+      const main = nodes[0]!.closest('main')!;
+      main.scrollTop = 0;
+      const start = main.scrollTop;
+      const hit: boolean[] = [];
+      for (const node of nodes) {
+        const button = node.querySelector('button')!;
+        const target = button.getBoundingClientRect();
+        const host = main.getBoundingClientRect();
+        main.scrollTop += target.top - host.top - host.height / 2;
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        const box = button.getBoundingClientRect();
+        hit.push(button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)));
+      }
+      return { hit, start, end: main.scrollTop };
+    });
+    expect(reachable.hit).toEqual(Array(14).fill(true));
+    expect(reachable.end).toBeGreaterThan(reachable.start);
+    await expect(rows.last()).toHaveAttribute('aria-current', 'true');
+    await expect(rows.last().getByRole('button')).toBeInViewport();
+    await testInfo.attach('diagnosis-layout-wide', { body: JSON.stringify(wide), contentType: 'application/json' });
+    await evidence(page, testInfo, 'diagnosis-layout-wide-selected-last');
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await expect.poll(async () => {
+      const stacked = await geometry();
+      return stacked.width < stacked.breakpoint && stacked.list.bottom < stacked.detail.top
+        && stacked.list.height - stacked.detail.height > 250 && stacked.rowRange <= 1;
+    }).toBe(true);
+    await expect(rows.last()).toHaveAttribute('aria-current', 'true');
+    await expect(detail.getByRole('heading', { name: '합성 검사 진단 14', exact: true })).toBeVisible();
+    await testInfo.attach('diagnosis-layout-stacked', { body: JSON.stringify(await geometry()), contentType: 'application/json' });
+    await evidence(page, testInfo, 'diagnosis-layout-stacked');
+  });
+
+  for (const denied of [false, true]) {
+    test(`diagnosis layout keeps the one-row ${denied ? 'denied' : 'readable'} body in its frame`, async ({ page }) => {
+      await signInAs(page, 'admin');
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${projectResults}&request=${REQUEST}&attempt=${ATTEMPT}`);
+      if (denied) await forceEndpointOutcome(page, 'logLifecycle.diagnosticItem', 'forbidden');
+      const rule = await openRule(page, 'TIME-001');
+      await rule.getByRole('button', { name: '이 규칙의 진단 보기', exact: true }).press('Enter');
+      const diagnosis = page.getByRole('region', { name: '진단', exact: true });
+      const list = diagnosis.getByTestId('diagnostic-list-frame');
+      const detail = diagnosis.getByTestId('diagnostic-detail-frame');
+      await expect(diagnosis).toBeFocused();
+      await expect(list.locator('[data-row-id]')).toHaveCount(1);
+      if (denied) {
+        await list.getByRole('button', { name: '제목 열람 불가' }).click();
+        await expect(page).toHaveURL(url => url.searchParams.get('diagnostic') === 'synthetic-validator:synthetic-timing');
+        await expect(detail.getByText('본문 열람 권한 없음', { exact: true })).toBeVisible();
+        await expect(detail.getByText('synthetic-timing', { exact: true })).toBeVisible();
+        await expect(diagnosis.getByText('이벤트 간격 차이', { exact: true })).toHaveCount(0);
+        await expect(detail.getByRole('table')).toHaveCount(0);
+      } else {
+        await expect(detail.getByRole('heading', { name: '이벤트 간격 차이', exact: true })).toBeVisible();
+        await expect(detail.getByRole('table', { name: '합성 이벤트 간격' })).toBeVisible();
+      }
+      const left = (await settledBox(list))!;
+      const right = (await settledBox(detail))!;
+      expect(left.x + left.width).toBeLessThan(right.x);
+      expect(Math.abs(left.height - right.height)).toBeLessThanOrEqual(1);
+    });
+  }
+
+  for (const width of [1440, 1280]) {
+    test(`diagnosis layout keeps the validation step readable beside the Rule drawer at ${width}`, async ({ page }, testInfo) => {
+      await installDiagnosisLayoutFixture(page);
+      await signInAs(page, 'admin');
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${roundPath}?request=${REQUEST}&attempt=${ATTEMPT}&view=verify&result=all`);
+      const rule = await openRule(page, 'TIME-001');
+      await expect(rule).toBeVisible();
+      await settledBox(rule);
+      const main = page.getByRole('main');
+      const progress = main.getByRole('list', { name: '작업 진행', exact: true });
+      const labels = ['로그', '자동 검증', '검수', 'Gate', '결과 정리'];
+      const steps = progress.getByRole('listitem');
+      await expect(steps).toHaveCount(labels.length);
+      for (const [index, label] of labels.entries()) {
+        await expect(steps.nth(index).getByRole('button', { name: label, exact: true })).toBeVisible();
+      }
+      const count = progress.getByRole('button', { name: '필수 오류·미검증·건너뜀 3건', exact: true });
+      const measure = () => count.evaluate(link => {
+        const main = link.closest('main')!;
+        const label = link.closest('li')!.querySelector('button')!;
+        const text = (node: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const bounds = range.getBoundingClientRect();
+          return { width: bounds.width, height: bounds.height };
+        };
+        const hit = (node: Element) => {
+          const box = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        };
+        return { count: text(link), label: text(label), verdict: text(link.previousElementSibling!),
+          summaryHeight: link.closest('section')!.getBoundingClientRect().height,
+          mainTop: main.scrollTop, mainWidth: main.clientWidth, labelHit: hit(label), countHit: hit(link) };
+      });
+      await main.evaluate(el => { el.scrollTop = 0; });
+      const before = await measure();
+      await main.evaluate(el => { el.scrollTop += 240; });
+      await expect.poll(async () => (await measure()).mainTop).toBeGreaterThan(before.mainTop);
+      const after = await measure();
+      await testInfo.attach('diagnosis-layout-stepper', { body: JSON.stringify({ before, after }), contentType: 'application/json' });
+      for (const state of [before, after]) {
+        expect.soft(state.label.width).toBeGreaterThan(38);
+        expect.soft(state.label.height).toBeLessThan(24);
+        expect.soft(state.verdict.width).toBeGreaterThan(60);
+        expect.soft(state.verdict.height).toBeLessThan(40);
+        expect.soft(state.count.width).toBeGreaterThan(75);
+        expect.soft(state.count.height).toBeLessThan(54);
+        expect.soft(state.summaryHeight).toBeLessThan(300);
+        expect.soft(state.labelHit && state.countHit).toBe(true);
+      }
+      await evidence(page, testInfo, `diagnosis-layout-rule-drawer-${width}`);
+      await count.focus();
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND
+        && url.searchParams.get('view') === 'verify' && url.searchParams.get('required') === 'true' && !url.searchParams.has('rule')
+        && url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT);
+      await expect(rule).toHaveCount(0);
+      const results = main.getByRole('table', { name: '규칙 결과', exact: true });
+      await expect(results).toBeVisible();
+      await expect.poll(() => results.evaluate(el => {
+        const active = document.activeElement;
+        return !!active && active.matches('main [tabindex="-1"]') && active.contains(el);
+      })).toBe(true);
+    });
+  }
+
   test('mismatched Source evidence stays on the earlier attempt on both Round addresses', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
     for (const path of [`${roundPath}?v=1&view=verify`, projectResults]) {
@@ -221,7 +526,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
       const assertDiagnostic = async () => {
         await expect(detail.getByRole('heading', { name: '시도 전체 분석 · 긴 설명', exact: true })).toBeVisible();
         await expect(detail.getByRole('table', { name: '합성 16열 표', exact: true })).toBeVisible();
-        await expect(page).toHaveURL(url => url.pathname === path.split('?')[0] &&
+        await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
           url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT &&
           url.searchParams.get('diagnostic') === DIAGNOSTIC && url.searchParams.get('view') === 'diagnostics');
       };
@@ -244,25 +549,28 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     { label: 'VF queue', pathname: '/log-dev/log-my-queue', role: 'engineer', name: '로그 검증 항목 VF-002 열기', item: 'VF-002', returns: true },
     { label: 'Defects', pathname: '/log-dev/log-defects', role: 'engineer', name: '로그 검증 항목 VF-001 열기', item: 'VF-001', returns: false },
   ] as const) {
-    test(`${label} links restore the exact item on the project address`, async ({ page }, testInfo) => {
+    test(`opens the canonical Project Round address from every producer (${label})`, async ({ page }, testInfo) => {
       await signInAs(page, role);
       await page.goto(pathname);
       const link = page.getByRole('link', { name }).first();
       await expect(link).toBeVisible();
       const produced = new URL((await link.getAttribute('href'))!, page.url());
-      expect(produced.pathname).toBe(roundPath);
-      expect(Object.fromEntries(produced.searchParams)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, vfItem: item });
-      const returnTo = produced.searchParams.get('returnTo');
+      expect(produced.pathname).toBe(projectPath);
+      expect(Object.fromEntries(produced.searchParams)).toMatchObject({
+        round: ROUND, stage: 'review', view: 'vf-review', request: REQUEST, attempt: ATTEMPT, vfItem: item,
+      });
+      await link.click();
+      const drawer = page.getByRole('dialog', { name: item, exact: true });
+      await drawer.getByRole('link', { name: item, exact: true }).click();
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
+        url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT);
+      const returnTo = new URL(page.url()).searchParams.get('returnTo');
       if (returns) expect(returnTo).toContain(pathname);
       else expect(returnTo).toBeNull();
-
-      // Exercise the destination directly while the producer still opens the standalone Round.
-      produced.pathname = projectPath;
-      produced.searchParams.set('round', ROUND);
-      produced.searchParams.set('stage', 'review');
-      produced.searchParams.set('view', 'vf-review');
-      await page.goto(produced.href);
-      const drawer = page.getByRole('dialog', { name: item, exact: true });
+      if (returns) await expect(page.locator('[data-return-row]').getByRole('link')).not.toHaveText('← 이전 화면으로 돌아가기');
+      const destination = page.url();
+      await page.reload();
+      await expect(page).toHaveURL(destination);
       await expect(drawer.getByRole('region', { name: '로그 검증 근거' })).toBeVisible();
       await expect(page.getByRole('dialog')).toHaveCount(1);
       const back = page.locator('[data-return-row]').getByRole('link');
@@ -295,24 +603,12 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page).toHaveURL(url => url.pathname === projectPath);
     await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
-    await expect(page).toHaveURL(url => url.pathname === roundPath);
-    const modelRound = new URL(page.url());
-    modelRound.pathname = projectPath;
-    modelRound.searchParams.set('round', ROUND);
-    modelRound.searchParams.set('stage', 'validate');
-    modelRound.searchParams.set('view', 'verify');
-    await page.goto(modelRound.href);
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND && url.searchParams.get('view') === 'verify');
     await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
 
     await page.goto(`/log-dev/log-validation-requests?request=${REQUEST}`);
     await page.getByRole('button', { name: '차수 결과 열기' }).click();
-    await expect(page).toHaveURL(url => url.pathname === roundPath && url.searchParams.get('request') === REQUEST);
-    const requestedRound = new URL(page.url());
-    requestedRound.pathname = projectPath;
-    requestedRound.searchParams.set('round', ROUND);
-    requestedRound.searchParams.set('stage', 'validate');
-    requestedRound.searchParams.set('view', 'verify');
-    await page.goto(requestedRound.href);
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND && url.searchParams.get('request') === REQUEST);
     await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
     await expect(page).toHaveURL(url => url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT);
     await evidence(page, testInfo, 'project-round-from-validation-request');
@@ -321,7 +617,9 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
   test('standalone Round keeps its Main scroll range during a protected re-read', async ({ page }, testInfo) => {
     await installRoundScrollFixture(page);
     await signInAs(page, 'admin');
+    // Keep the old inbound address and all frame checks while testing the new scroll owner.
     await page.goto(`${roundPath}?request=${REQUEST}&attempt=${ATTEMPT}&view=history`);
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND);
     const main = page.getByRole('main');
     const workbench = main.getByTestId('result-first-workbench');
     const history = main.getByRole('tab', { name: '설정·이력' });
@@ -377,13 +675,18 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     try {
       await page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.arm());
       await submit.click();
-      await Promise.all(['roundDetail', 'requests', 'requestDetail'].map(waitForRead));
+      await Promise.all(['roundWorkspace', 'roundDetail', 'requests', 'requestDetail'].map(waitForRead));
       await frames.evaluate(recording => recording.mark('outer held'));
       await observeFrames();
       held = await metrics();
       heldAnswer = await answer.evaluate(el => ({ mounted: el.isConnected, hidden: !!el.closest('[hidden][inert]') }));
       accessible.push(await history.count());
       await evidence(page, testInfo, 'round-main-held');
+
+      await frames.evaluate(recording => recording.mark('Round and Request pending'));
+      await release('roundWorkspace');
+      await observeFrames();
+      accessible.push(await history.count());
 
       await frames.evaluate(recording => recording.mark('both children pending'));
       await release('roundDetail');
@@ -401,13 +704,16 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
       await release('requestDetail');
       await expect(history).toBeVisible();
       await expect(requestTable).toBeVisible();
+      await expect(main.getByRole('combobox', { name: '차수 목록', exact: true })).toContainText('3차 종료');
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND
+        && url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT);
       await expect(main.getByRole('button', { name: '차수 종료', exact: true })).toHaveCount(0);
       await evidence(page, testInfo, 'round-main-revealed');
     } finally {
       sampled = await stopSamples();
       await testInfo.attach('round-main-frames', { body: JSON.stringify({ before, sampled }, null, 2), contentType: 'application/json' });
     }
-    for (const phase of ['outer held', 'both children pending', 'exact Request pending', 'reveal']) {
+    for (const phase of ['outer held', 'Round and Request pending', 'both children pending', 'exact Request pending', 'reveal']) {
       expect(sampled.some(frame => frame.phase === phase), phase).toBe(true);
     }
     expect.soft(sampled.filter(frame => frame.range <= 0), 'collapsed frames').toEqual([]);
@@ -420,7 +726,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     expect.soft(sampled.filter(frame => !['outer pending', 'reveal'].includes(frame.phase) && frame.accessibleTabs > 0),
       'accessible old tabs during held reads').toEqual([]);
     expect.soft(heldAnswer).toEqual({ mounted: true, hidden: true });
-    expect.soft(accessible).toEqual([0, 0, 0]);
+    expect.soft(accessible).toEqual([0, 0, 0, 0]);
     expect(Math.abs(held.height - before.height)).toBeLessThanOrEqual(1);
     expect(held.client).toBe(before.client);
     expect(Math.abs(held.top - before.top)).toBeLessThanOrEqual(1);
@@ -445,7 +751,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-current', 'location');
     await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(roundPath));
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND);
     expect(new URL(page.url()).searchParams.get('node')).toBe(modelNode);
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-current', 'location');
     await evidence(page, testInfo, 'model-hierarchy-project');
@@ -523,7 +829,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page).toHaveURL(new RegExp(`/log-dev/log-model-project/${PROJECT}`));
     await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(roundPath));
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND);
     await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Gate 결정', exact: true }).click();
     const gate = page.getByRole('dialog', { name: 'Gate 결정' });
@@ -578,6 +884,47 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     } finally {
       await release('gateDecide');
       await release('requestDetail');
+    }
+  });
+
+  test('preserves the same exact Gate write across Results and browser history', async ({ page }) => {
+    await installRoundScrollFixture(page);
+    await signInAs(page, 'admin');
+    await page.goto(`${projectResults}&request=${REQUEST}&attempt=${ATTEMPT}`);
+    const openGate = page.getByRole('button', { name: 'Gate 결정', exact: true });
+    await openGate.focus();
+    const resultsUrl = page.url();
+    await page.keyboard.press('Enter');
+    const gate = page.getByRole('dialog', { name: 'Gate 결정', exact: true });
+    const reason = gate.getByRole('textbox', { name: /사유/ });
+    const draft = 'Synthetic Gate draft across history';
+    await gate.locator('[role="radio"][value="rejected"]').click();
+    await reason.fill(draft);
+    const gateUrl = page.url();
+    expect(new URL(gateUrl).searchParams.get('stage')).toBe('review');
+    await page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.armAmbiguousGate());
+    const gateCalls = () => page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.gateCalls);
+    const release = () => page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.release('gateDecide'));
+    try {
+      await gate.getByRole('button', { name: 'Gate 결정 기록', exact: true }).click();
+      await page.getByRole('alertdialog', { name: 'Gate 결정 기록' }).getByRole('button', { name: '기록', exact: true }).click();
+      await expect.poll(() => page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.waiting('gateDecide'))).toBe(true);
+      await page.goBack();
+      await expect(page).toHaveURL(resultsUrl);
+      await expect(gate).toHaveCount(0);
+      await expect(openGate).toBeFocused();
+      await release();
+      expect(await gateCalls()).toHaveLength(1);
+      await page.goForward();
+      await expect(page).toHaveURL(gateUrl);
+      await expect(reason).toHaveValue(draft);
+      await gate.getByRole('button', { name: '같은 요청 다시 확인', exact: true }).click();
+      await expect(gate.getByText('Gate 결정을 기록했습니다.', { exact: true })).toBeVisible();
+      const [original, retried] = await gateCalls();
+      expect(original).toMatchObject({ idempotencyKey: expect.any(String), roundId: ROUND });
+      expect(retried).toEqual(original);
+    } finally {
+      await release();
     }
   });
 
@@ -643,7 +990,8 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page).toHaveURL(/sourceTab=sequence/);
     await page.getByRole('tab', { name: '결과·결함' }).click();
     await expect(page.getByRole('button', { name: 'Gate 결정', exact: true })).toBeVisible();
-    await expect(page).not.toHaveURL(/view=/);
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
+      url.searchParams.get('view') === 'verify');
   });
 
   test('request drawer restores from URL and opens its Round result', async ({ page }, testInfo) => {
@@ -652,7 +1000,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page.getByRole('heading', { name: '검증 실행 요청 상세' })).toBeVisible();
     await expect(page.getByRole('region', { name: '시도 이력', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '차수 결과 열기' }).click();
-    await expect(page).toHaveURL(new RegExp(roundPath));
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND);
     await evidence(page, testInfo, 'request-round-route');
   });
 

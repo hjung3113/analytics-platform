@@ -111,11 +111,12 @@ function useGateController(action: Action | null, actorId: string, generation: n
 export type GateController = ReturnType<typeof useGateController>;
 
 /** Only the action leaf is keyed. A lost generation clears the draft and ends its Kernel delivery. */
-export function RoundGateOwner({ api, actorId, proof, gate, linkedPresentation, children }: Pick<GateProps, 'api' | 'actorId'> & {
-  proof: ReadState<RoundDetail>; gate: GateBinding; linkedPresentation?: boolean; children(controller: GateController): ReactNode;
+export function RoundGateOwner({ api, actorId, proof, gate, linkedPresentation, enabled = true, children }: Pick<GateProps, 'api' | 'actorId'> & {
+  proof: ReadState<RoundDetail>; gate: GateBinding; linkedPresentation?: boolean; enabled?: boolean; children(controller: GateController): ReactNode;
 }) {
   const owner = useWriteAdmission(gate.subject, proof);
-  const { action, onAction } = useWriteAction(owner.generation, owner.active);
+  const active = enabled && owner.active;
+  const { action, onAction } = useWriteAction(owner.generation, active);
   const presented = useRef(false);
   useLayoutEffect(() => {
     presented.current = linkedPresentation === true;
@@ -123,8 +124,8 @@ export function RoundGateOwner({ api, actorId, proof, gate, linkedPresentation, 
   }, [linkedPresentation]);
   const canInteract = linkedPresentation === undefined ? undefined : () => presented.current;
   const controller = useGateController(action, actorId, owner.generation, owner.canSubmit, owner, gate, canInteract);
-  return <>{owner.active && <WriteActionSlot key={owner.generation} api={api} name="gateDecide" onAction={onAction} />}
-    <LinkedGateAdmitted.Provider value={linkedPresentation === undefined || gate.subject.isHeld}>{children(controller)}</LinkedGateAdmitted.Provider>
+  return <>{active && <WriteActionSlot key={owner.generation} api={api} name="gateDecide" onAction={onAction} />}
+    <LinkedGateAdmitted.Provider value={linkedPresentation !== true || gate.subject.isHeld}>{children(controller)}</LinkedGateAdmitted.Provider>
   </>;
 }
 

@@ -26,7 +26,8 @@ export function mockRoundState(round: StoredRound) {
   const validation = state === 'queued' || state === 'claimed' ? state : success?.verdict ?? 'none';
   const gateDecision = [...round.gateDecisions]
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id))[0]?.decision ?? null;
-  return { summary: { validation, gateDecision }, latestRequest, attempts, success };
+  const successRequest = success && roundRequests.find(request => request.attempts.includes(success));
+  return { summary: { validation, gateDecision }, latestRequest, attempts, success, successRequest };
 }
 
 function failureEvidence(attemptId: string | undefined) {
@@ -50,9 +51,9 @@ function failureEvidence(attemptId: string | undefined) {
 }
 
 function resultsFor(round: StoredRound) {
-  const { summary, latestRequest, attempts, success } = mockRoundState(round);
+  const { summary, latestRequest, attempts, success, successRequest } = mockRoundState(round);
   const latest = [...attempts].sort(mockLatestAttemptOrder)[0];
-  return { summary, latestRequest, latest, success, hasEnded: attempts.some(attempt => attempt.endedAt != null),
+  return { summary, latestRequest, latest, success, successRequest, hasEnded: attempts.some(attempt => attempt.endedAt != null),
     ...failureEvidence(success?.id) };
 }
 
@@ -76,7 +77,7 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId, { canOp
     project,
     materials: readProjectMaterials(projectId),
     rounds: projectRounds.map((round, index) => {
-      const { summary, latestRequest, latest, success, hasEnded, byRule, byFile } = results[index]!;
+      const { summary, latestRequest, latest, success, successRequest, hasEnded, byRule, byFile } = results[index]!;
       const previous = projectRounds[index + 1]?.seq === round.seq - 1 ? results[index + 1] : undefined;
       const ruleChanges = previous ? [...new Set([...byRule.keys(), ...previous.byRule.keys()])].sort().flatMap(ruleId => {
         const failDelta = (byRule.get(ruleId) ?? 0) - (previous.byRule.get(ruleId) ?? 0);
@@ -90,13 +91,16 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId, { canOp
         return { ...entry, seq: order, fileRef, result, deleted, change: null,
           firstFailure: deleted ? null : failureLocation ?? null };
       });
+      const requiredCount = success?.requiredUnchecked ?? null;
       return {
         id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: round.sampleSet.files.length,
         ...summary,
         roundLogFiles: { roundId: round.id, seq: round.seq, rows },
         resultSent: latestMockRoundSend(projectId, round.id),
         latestCompletedVerdict: success?.verdict ?? null,
-        latestCompletedRequiredUnchecked: success?.requiredUnchecked ?? null,
+        latestCompletedRequiredUnchecked: requiredCount,
+        latestCompletedRequiredUncheckedSubject: success && successRequest && requiredCount !== null
+          ? { requestId: successRequest.id, attemptId: success.id } : null,
         latestRequestCreatedAt: latestRequest?.createdAt ?? null,
         latestAttempt: latest ? {
           id: latest.id, outcome: latest.outcome, verdict: latest.verdict,

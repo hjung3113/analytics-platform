@@ -66,7 +66,7 @@ it('renders a numbered issue with its first Round and activity without a Round h
     expect(dialog?.textContent).toContain('Expected result');
     expect(dialog?.textContent).toContain('Investigating');
     expect(dialog?.textContent).toContain('R-3 · First observed');
-    expect(dialog?.querySelector('a[href*="log-model-round"]')?.textContent).toBe('R-3');
+    expect(dialog?.querySelector('a[href*="log-model-project"][href*="round="]')?.textContent).toBe('R-3');
     expect(dialog?.querySelector('[aria-label="Activity"]')?.textContent).toContain('Item registered');
     expect(dialog?.querySelector('[aria-label="Copy link"], [contenteditable="true"]')).toBeNull();
   } finally {

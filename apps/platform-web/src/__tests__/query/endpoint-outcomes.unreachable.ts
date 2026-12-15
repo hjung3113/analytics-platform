@@ -36,7 +36,7 @@ export const unreachableEndpointGroups = [
   },
   {
     reason: 'Log Lifecycle needs selected evidence, diagnostics, project/round subviews or a validation issue.',
-    ids: ['logLifecycle.diagnosticItem', 'logLifecycle.diagnostics', 'logLifecycle.evidenceStates', 'logLifecycle.excerpt',
+    ids: ['logLifecycle.evidenceStates', 'logLifecycle.excerpt',
       'logLifecycle.hierarchy', 'logLifecycle.projectEvents', 'logLifecycle.roundDiscussion', 'logLifecycle.roundEvidence',
       'logLifecycle.validationIssueActivity', 'logLifecycle.validationIssueDetail'],
   },

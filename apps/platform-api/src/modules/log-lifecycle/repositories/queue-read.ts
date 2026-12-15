@@ -211,11 +211,15 @@ export interface RequestDetail extends RequestRowOut {
 }
 
 /** Project counts for selected successful attempts under the same request visibility as detail. */
-export async function readRequiredUncheckedCounts(tx: Tx, viewer: Viewer, attemptIds: string[]): Promise<Map<string, number>> {
+export async function readCompletedRequiredUnchecked(tx: Tx, viewer: Viewer, attemptIds: string[]): Promise<Map<string, {
+  attemptId: string;
+  requestId: string;
+  count: number;
+}>> {
   if (attemptIds.length === 0) return new Map();
   // Start from admitted attempts so a successful attempt with no rule rows still proves a zero.
   const rows = await tx
-    .select({ attemptId: a.id, count: requiredUnchecked })
+    .select({ attemptId: a.id, requestId: a.requestId, count: requiredUnchecked })
     .from(a)
     .leftJoin(rr, and(eq(rr.workspaceId, a.workspaceId), eq(rr.attemptId, a.id)))
     .where(and(
@@ -224,8 +228,8 @@ export async function readRequiredUncheckedCounts(tx: Tx, viewer: Viewer, attemp
       eq(a.outcome, 'succeeded'),
       requestVisibleSql(viewer, ref(a.requestId)),
     ))
-    .groupBy(a.id);
-  return new Map(rows.map(row => [row.attemptId, row.count]));
+    .groupBy(a.id, a.requestId);
+  return new Map(rows.map(row => [row.attemptId, row]));
 }
 
 export async function getRequestDetail(tx: Tx, workspaceId: string, requestId: string, viewer: Viewer): Promise<RequestDetail | null> {

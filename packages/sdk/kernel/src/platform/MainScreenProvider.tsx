@@ -68,6 +68,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     readAddress() !== null && mainAddress.dispatch({ kind: 'write', request: { next, how, options } }), [mainAddress, readAddress]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
+    keepFragment: options?.keepFragment,
   }), [commit]);
 
   const origin = arrival.origin?.proofs === originProofs ? arrival.origin.record : undefined;

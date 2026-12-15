@@ -132,20 +132,20 @@ const modelsMenu: MenuEntry = {
 };
 
 const roundMenu = (permission: Permission = 'platform:view'): MenuEntry => ({
-  id: 'log-model-round',
+  id: 'log-model-project',
   parent: 'log-models',
   navHidden: true,
   group: groupId('logModels'),
   label: { ko: 'Round 상세', en: 'Round detail' },
   description: { ko: 'Round 상세', en: 'Round detail' },
-  path: '/log/models/:projectId/rounds/:roundId',
+  path: '/log/models/:projectId',
   icon: Cpu,
   permission,
   requiresScope: false,
   pageType: 'management',
   context: contextCapabilities(),
   features: NO_FEATURES,
-  pageKeys: ['request', 'attempt', 'vfItem', 'issue', 'returnTo'],
+  pageKeys: ['round', 'stage', 'view', 'request', 'attempt', 'vfItem', 'issue', 'returnTo'],
 });
 
 let restoreGeometry: () => void;
@@ -392,9 +392,12 @@ describe('DefectsPage', () => {
 
     const roundUrl = new URL(roundAnchor!.getAttribute('href')!, 'http://localhost');
     expect(host.registry.matchRoute(roundUrl.pathname)).toMatchObject({
-      menu: { id: 'log-model-round' },
-      params: { projectId: PROJECT_1, roundId: ROUND_1 },
+      menu: { id: 'log-model-project' },
+      params: { projectId: PROJECT_1 },
     });
+    expect(roundUrl.searchParams.get('round')).toBe(ROUND_1);
+    expect(roundUrl.searchParams.get('stage')).toBe('validate');
+    expect(roundUrl.searchParams.get('view')).toBe('verify');
     expect(roundUrl.searchParams.get('request')).toBe(REQUEST_1);
     expect(roundUrl.searchParams.get('attempt')).toBe(ATTEMPT_1);
     expect(roundUrl.searchParams.get('vfItem')).toBeNull();
@@ -402,22 +405,25 @@ describe('DefectsPage', () => {
 
     const itemUrl = new URL(itemAnchor!.getAttribute('href')!, 'http://localhost');
     expect(host.registry.matchRoute(itemUrl.pathname)).toMatchObject({
-      menu: { id: 'log-model-round' },
-      params: { projectId: PROJECT_1, roundId: ROUND_1 },
+      menu: { id: 'log-model-project' },
+      params: { projectId: PROJECT_1 },
     });
+    expect(itemUrl.searchParams.get('round')).toBe(ROUND_1);
+    expect(itemUrl.searchParams.get('stage')).toBe('review');
+    expect(itemUrl.searchParams.get('view')).toBe('vf-review');
     expect(itemUrl.searchParams.get('request')).toBe(REQUEST_1);
     expect(itemUrl.searchParams.get('attempt')).toBe(ATTEMPT_1);
     expect(itemUrl.searchParams.get('vfItem')).toBe('VF-001');
     expect(itemUrl.searchParams.get('returnTo')).toBeNull();
 
-    // Re-mount without log-model-round in registry → resolveLink returns kind: 'none' → plain text
+    // Re-mount without log-model-project in registry → resolveLink returns kind: 'none' → plain text
     act(() => root.unmount());
     root = createRoot(container);
     mount(() => ok(makeResponse({ rows: [makeDefect()] })), { includeRoundMenu: false });
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
     expect(document.querySelectorAll('a[href]')).toHaveLength(0);
 
-    // Re-mount with log-model-round present but lacking permission → allowed: false → plain text
+    // Re-mount with log-model-project present but lacking permission → allowed: false → plain text
     act(() => root.unmount());
     root = createRoot(container);
     mount(() => ok(makeResponse({ rows: [makeDefect()] })), { includeRoundMenu: true, roundPermission: 'console:access' });

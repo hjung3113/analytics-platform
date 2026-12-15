@@ -66,12 +66,14 @@ it('opens the log-models mock Round and VF-002 detail drawer from the log-my-que
   const targetUrl = new URL(href, 'http://localhost');
   const matched = registry.matchRoute(targetUrl.pathname);
   expect(matched).toMatchObject({
-    menu: { id: 'log-model-round' },
+    menu: { id: 'log-model-project' },
     params: {
       projectId: '14470000-0000-4000-8000-000000000101',
-      roundId: '14470000-0000-4000-8000-000000000201',
     },
   });
+  expect(targetUrl.searchParams.get('round')).toBe('14470000-0000-4000-8000-000000000201');
+  expect(targetUrl.searchParams.get('stage')).toBe('review');
+  expect(targetUrl.searchParams.get('view')).toBe('vf-review');
   expect(targetUrl.searchParams.get('request')).toBe('14470000-0000-4000-8000-000000000301');
   expect(targetUrl.searchParams.get('attempt')).toBe('14470000-0000-4000-8000-000000000401');
   expect(targetUrl.searchParams.get('vfItem')).toBe('VF-002');

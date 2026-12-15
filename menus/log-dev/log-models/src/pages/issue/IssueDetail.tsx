@@ -7,6 +7,7 @@ import { CircleAlert } from 'lucide-react';
 import { ISSUE_STATE_TEXT, evaluateSubject, hasReadAnswer, isReadBlocked, isReadLost, proveRead, requireRight, useSubject, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { isUuid, issueAttachmentPreviewEndpoint, validationIssueDeleteFile, type IssueActivityPage, type Round, type ValidationIssueDetail } from '../../endpoints';
 import { fileMessages, issueText } from '../../messages';
+import { projectRoundAddress } from '../../round-address';
 import { IssueAttachmentContext, IssueAttachmentOwner, type IssueLinkAdmission } from './IssueAttachmentOwner';
 import { IssueActivity, type IssueFilter } from './IssueActivity';
 import { IssueComposer, type IssueComments } from './IssueComposer';
@@ -42,7 +43,7 @@ function IssueDetailLoading({ loading }: { loading: boolean }) {
 
 function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, citations, epoch, triage, source, hostRoundId, linkedRequest, returnFocusRef, onClose }: Props) {
   const { lang, t, tx } = useI18n();
-  const { can, linkTo, route } = usePlatform();
+  const { can, linkTo, pageParam, route } = usePlatform();
   const params = { issueId };
   const outerReading = useDetailReading();
   const [filter, setFilter] = useState<IssueFilter>({ category: 'all', change: 0 });
@@ -215,7 +216,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           <FieldRow layout="property" label={tx(issueText.assignee)}>
             <StatusBadge tone="neutral">{readable.assigneeActorId ? label(readable.assigneeActorId) : tx(issueText.unassigned)}</StatusBadge>
           </FieldRow>
-          <FieldRow layout="property" label={tx(issueText.round)}>{checkedRound ? <PlatformLink className="text-accent-primary hover:underline" href={linkTo('log-model-round', { params: { projectId: readable.projectId, roundId: checkedRound.id }, returnTo: true })}>{roundLabel(checkedRound.seq)}</PlatformLink>
+          <FieldRow layout="property" label={tx(issueText.round)}>{checkedRound ? <PlatformLink className="text-accent-primary hover:underline" href={linkTo('log-model-project', { params: { projectId: readable.projectId }, page: projectRoundAddress(checkedRound.id), returnTo: true })}>{roundLabel(checkedRound.seq)}</PlatformLink>
             : <span className="t-caption">{tx(issueText.roundUnavailable)}</span>}</FieldRow>
           <FieldRow layout="property" label={tx(issueText.reporter)}>{label(readable.reporterActorId)}</FieldRow>
           {!pages.cursor && count > 0 ? <FieldRow layout="property" label={tx(issueText.recurrence)}>{tx(issueText.recurrenceCount(count))}</FieldRow> : null}
@@ -243,7 +244,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   return <><LifecycleDetailDrawer subject={subject} fallbackTitle={tx(issueText.detail)}
     title={readable ? <><span className="font-mono">VI-{readable.displayNo}</span> {readable.title}</> : tx(issueText.detail)}
     titleLines={2} subtitle={tx(issueText.subtitle)} onClose={onClose} returnFocusRef={returnFocusRef}
-    copyPage={route?.menu.id === 'log-model-round' ? {} : null} tabs={[{ id: 'detail', label: tx(issueText.detail), regions }]} />
+    copyPage={route?.menu.id === 'log-model-round' || (route?.menu.id === 'log-model-project' && pageParam('issue')?.toLowerCase() === issueId) ? {} : null} tabs={[{ id: 'detail', label: tx(issueText.detail), regions }]} />
     <TransientOverlayScope active={previewVisible}>{preview.dialog}</TransientOverlayScope></>;
 
 }

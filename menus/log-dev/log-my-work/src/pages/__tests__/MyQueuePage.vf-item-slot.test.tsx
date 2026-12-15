@@ -43,10 +43,10 @@ const modelsMenu: MenuEntry = {
   requiresScope: false, pageType: 'management', context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
 };
 const roundMenu = (permission: Permission): MenuEntry => ({
-  id: 'log-model-round', parent: 'log-models', navHidden: true, group: groupId('logModels'),
+  id: 'log-model-project', parent: 'log-models', navHidden: true, group: groupId('logModels'),
   label: { ko: 'Round 상세', en: 'Round detail' }, description: { ko: 'Round 상세', en: 'Round detail' },
-  path: '/log/models/:projectId/rounds/:roundId', icon: Cpu, permission, requiresScope: false, pageType: 'management',
-  context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['request', 'attempt', 'vfItem', 'issue', 'returnTo'],
+  path: '/log/models/:projectId', icon: Cpu, permission, requiresScope: false, pageType: 'management',
+  context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['round', 'stage', 'view', 'request', 'attempt', 'vfItem', 'issue', 'returnTo'],
 });
 
 /** The injected view stand-in: counts its mounts and exposes the props it was last given. */

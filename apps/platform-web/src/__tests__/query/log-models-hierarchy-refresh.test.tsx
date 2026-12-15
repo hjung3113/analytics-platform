@@ -1372,9 +1372,13 @@ it('a refusal from a hidden child refreshes its declaring menu', async () => {
   const project = '44444444-4444-4444-8444-444444444444';
   const round = '55555555-5555-4555-8555-555555555555';
   const host = mount({ path: `/log-dev/log-model-round/${project}/${round}?v=1` });
+  const workspace = await readAt(() => host.screenReads('logLifecycle.roundWorkspace'), 0);
+  expect(workspace.query.params).toMatchObject({ projectId: project });
+  expect(window.location.pathname).toBe(`/log-dev/log-model-project/${project}`);
+  expect(new URLSearchParams(window.location.search).get('round')).toBe(round);
   await host.answerRoot(await matching(host, 0, rootKey));
   expect(await tree().findByRole('link', { name: oldName })).toBeVisible();
-  await reply(await readAt(() => host.screenReads('logLifecycle.projectDetail'), 0), response(null, 'forbidden'));
+  await reply(workspace, response(null, 'forbidden'));
 
   expect(names(oldName)).toBeNull();
   host.setServerPage(page(rootNode(newName)));

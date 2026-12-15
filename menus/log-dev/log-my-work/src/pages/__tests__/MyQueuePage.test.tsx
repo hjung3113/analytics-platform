@@ -98,20 +98,20 @@ const modelsMenu: MenuEntry = {
 };
 
 const roundMenu = (permission: Permission = 'platform:view'): MenuEntry => ({
-  id: 'log-model-round',
+  id: 'log-model-project',
   parent: 'log-models',
   navHidden: true,
   group: groupId('logModels'),
   label: { ko: 'Round 상세', en: 'Round detail' },
   description: { ko: 'Round 상세', en: 'Round detail' },
-  path: '/log/models/:projectId/rounds/:roundId',
+  path: '/log/models/:projectId',
   icon: Cpu,
   permission,
   requiresScope: false,
   pageType: 'management',
   context: contextCapabilities(),
   features: NO_FEATURES,
-  pageKeys: ['request', 'attempt', 'vfItem', 'issue', 'returnTo'],
+  pageKeys: ['round', 'stage', 'view', 'request', 'attempt', 'vfItem', 'issue', 'returnTo'],
 });
 
 const testInvalidateAction = defineAction<Record<string, unknown>, Record<string, unknown>>({
@@ -441,9 +441,10 @@ describe('MyQueuePage', () => {
 
     const roundUrl = new URL(roundAnchor!.getAttribute('href')!, 'http://localhost');
     expect(host.registry.matchRoute(roundUrl.pathname)).toMatchObject({
-      menu: { id: 'log-model-round' },
-      params: { projectId: PROJECT_1, roundId: ROUND_1 },
+      menu: { id: 'log-model-project' },
+      params: { projectId: PROJECT_1 },
     });
+    expect(roundUrl.searchParams.get('round')).toBe(ROUND_1);
     expect(roundUrl.searchParams.get('request')).toBe(REQUEST_1);
     expect(roundUrl.searchParams.get('attempt')).toBe(ATTEMPT_1);
     expect(roundUrl.searchParams.get('vfItem')).toBeNull();
@@ -451,22 +452,23 @@ describe('MyQueuePage', () => {
 
     const itemUrl = new URL(itemAnchor!.getAttribute('href')!, 'http://localhost');
     expect(host.registry.matchRoute(itemUrl.pathname)).toMatchObject({
-      menu: { id: 'log-model-round' },
-      params: { projectId: PROJECT_1, roundId: ROUND_1 },
+      menu: { id: 'log-model-project' },
+      params: { projectId: PROJECT_1 },
     });
+    expect(itemUrl.searchParams.get('round')).toBe(ROUND_1);
     expect(itemUrl.searchParams.get('request')).toBe(REQUEST_1);
     expect(itemUrl.searchParams.get('attempt')).toBe(ATTEMPT_1);
     expect(itemUrl.searchParams.get('vfItem')).toBe('VF-002');
     expect(itemUrl.searchParams.get('returnTo')).toContain('/log-dev/log-my-queue');
 
-    // Absent log-model-round → resolveLink returns kind: 'none' → no link
+    // Absent log-model-project → resolveLink returns kind: 'none' → no link
     act(() => root.unmount());
     root = createRoot(container);
     createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })] })), { includeRoundMenu: false });
     await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
     expect(document.querySelectorAll('a[href]')).toHaveLength(0);
 
-    // Present log-model-round without permission → allowed: false → no link
+    // Present log-model-project without permission → allowed: false → no link
     act(() => root.unmount());
     root = createRoot(container);
     createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })] })), { includeRoundMenu: true, roundPermission: 'console:access' });

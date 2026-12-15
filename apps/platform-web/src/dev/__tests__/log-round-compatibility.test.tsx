@@ -2,7 +2,8 @@
 import { StrictMode } from 'react';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { I18nProvider, PlatformProvider } from '@ap/kernel';
+import { addressStateId, type AddressStateStore } from '@ap/contracts';
+import { createBasePathLocation, createBrowserLocation, I18nProvider, PlatformLink, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createMockAdapter, getRole, setEndpointOutcome, setRole } from '@ap/mock-server';
 import { AppShell, RouteOutlet } from '@ap/shell';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -23,6 +24,8 @@ const LOCATION = 's3://synthetic/sample-01.log:184';
 const wait = { timeout: 8000 };
 const previousRole = getRole();
 let restoreGeometry: () => void;
+const scrollIntoView = vi.fn();
+const originalScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
 
 vi.mock('@ap/app-host', async importOriginal => ({
   ...await importOriginal<typeof import('@ap/app-host')>(),
@@ -44,10 +47,14 @@ beforeEach(() => {
   setRole('admin');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   restoreGeometry = stubCompactTableGeometry(1200);
+  scrollIntoView.mockClear();
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
 });
 afterEach(() => {
   cleanup();
   restoreGeometry();
+  if (originalScrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScrollIntoView);
+  else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   setEndpointOutcome(WINDOW, null);
   setEndpointOutcome(PREVIEW, null);
   setRole(previousRole);
@@ -55,9 +62,9 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-function mount(surface: 'standalone' | 'project', selection: typeof EARLIER, page: Record<string, string> = {}) {
+function mount(surface: 'legacy' | 'project', selection: typeof EARLIER, page: Record<string, string> = {}) {
   const query = new URLSearchParams({ v: '1', ...selection, view: 'verify', ...page });
-  const path = surface === 'standalone' ? `/log-dev/log-model-round/${PROJECT}/${ROUND}` : `/log-dev/log-model-project/${PROJECT}`;
+  const path = surface === 'legacy' ? `/log-dev/log-model-round/${PROJECT}/${ROUND}` : `/log-dev/log-model-project/${PROJECT}`;
   if (surface === 'project') {
     query.set('round', ROUND);
     query.set('stage', page.stage ?? 'validate');
@@ -84,7 +91,126 @@ const openSource = { name: /s3:\/\/synthetic\/sample-01\.log:184 원본에서 �
 const sourceLine = '184 Module 1 End Job-2';
 const windowParams = { roundId: ROUND, sourceOwner: 'synthetic-team', fileRef: 's3://synthetic/sample-01.log', line: 184, before: 3, after: 3 };
 
-it.each(['standalone', 'project'] as const)('keeps Source evidence tied to both exact attempts on the %s address', async surface => {
+it.each([
+  `/log-dev/log-model-round/${PROJECT}/${ROUND}`,
+  `/log/models/${PROJECT}/rounds/${ROUND}`,
+])('opens legacy Round links in the project and preserves address state (%s)', async path => {
+  const origin = '/log-dev/log-my-queue?v=1';
+  const page = new URLSearchParams({ v: '1', ...EARLIER, view: 'vf-review', vfItem: 'VF-002', returnTo: origin });
+  window.history.replaceState(null, '', origin);
+  window.history.pushState(null, '', `${path}?${page}#detail`);
+  const historyLength = window.history.length;
+  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
+  render(<StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES} addressMode="v1">
+    <AppShell><RouteOutlet /></AppShell>
+  </PlatformProvider></I18nProvider></StrictMode>);
+  Object.defineProperty(screen.getByRole('main'), 'scrollTo', { value: vi.fn() });
+  await waitFor(() => expect(window.location.pathname).toBe(`/log-dev/log-model-project/${PROJECT}`), wait);
+  expect(await screen.findByRole('dialog', { name: 'VF-002' }, wait)).toBeVisible();
+  expect(Object.fromEntries(query())).toMatchObject({ ...Object.fromEntries(page), round: ROUND, stage: 'review' });
+  expect(window.location.hash).toBe('#detail');
+  expect(window.history.length).toBe(historyLength);
+  window.history.back();
+  await waitFor(() => expect(window.location.pathname).toBe('/log-dev/log-my-queue'), wait);
+}, 30_000);
+
+it.each([
+  { name: 'preserves the fragment through legacy Round state replacement', base: '' },
+  { name: 'preserves the legacy Round fragment under the deployment base', base: '/preview' },
+])('$name', async ({ base }) => {
+  const origin = '/log-dev/log-models?v=1';
+  const legacy = `/log-dev/log-model-round/${PROJECT}/${ROUND}`;
+  const selected = new URLSearchParams({ v: '1', ...EARLIER, view: 'vf-review', vfItem: 'VF-002' });
+  const stored = `${legacy}?${selected}`;
+  const id = addressStateId(stored);
+  const open = vi.fn<AddressStateStore['open']>(async requested =>
+    requested === id ? { ok: true, value: { href: stored } } : { ok: false, reason: 'unavailable' });
+  const addressStates: AddressStateStore = {
+    open,
+    put: async href => ({ ok: true, value: { id: addressStateId(href) } }),
+  };
+  window.history.replaceState(null, '', base + origin);
+  window.history.pushState(null, '', `${base}${legacy}?s=${id}#detail`);
+  const historyLength = window.history.length;
+  const location = base ? createBasePathLocation(base) : createBrowserLocation();
+  const replace = vi.spyOn(location, 'replace');
+  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
+  function OrdinaryNavigation() {
+    const { navigate } = usePlatform();
+    return <button type="button" onClick={() => navigate('/log-dev/log-my-queue?v=1', { replace: true })}>Open work queue</button>;
+  }
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}
+    addressMode="state" addressStates={addressStates} location={location}>
+    <OrdinaryNavigation /><AppShell><RouteOutlet /></AppShell>
+  </PlatformProvider></I18nProvider>);
+  Object.defineProperty(screen.getByRole('main'), 'scrollTo', { value: vi.fn() });
+  const projectPath = `${base}/log-dev/log-model-project/${PROJECT}`;
+  await waitFor(() => expect(window.location.pathname).toBe(projectPath), wait);
+  expect(await screen.findByRole('dialog', { name: 'VF-002' }, wait)).toBeVisible();
+  expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal));
+  expect(query().get('s')).toBeTruthy();
+  expect(window.history.state.apAddr.href).toContain(`request=${EARLIER.request}&attempt=${EARLIER.attempt}`);
+  expect(window.location.hash).toBe('#detail');
+  expect(replace).toHaveBeenCalledWith(expect.stringContaining('/log-dev/log-model-project/'), expect.objectContaining({ keepFragment: true }));
+  expect(window.history.length).toBe(historyLength);
+  window.history.back();
+  await waitFor(() => expect(window.location.pathname).toBe(base + '/log-dev/log-models'), wait);
+  window.history.forward();
+  await waitFor(() => expect(window.location.pathname).toBe(projectPath), wait);
+  expect(window.location.hash).toBe('#detail');
+  await userEvent.click(screen.getByRole('button', { name: 'Open work queue' }));
+  await waitFor(() => expect(window.location.pathname).toBe(base + '/log-dev/log-my-queue'), wait);
+  expect(window.location.hash).toBe('');
+  expect(window.history.length).toBe(historyLength);
+}, 30_000);
+
+it('preserves the recorded origin when an in-app legacy link changes menu identity', async () => {
+  const origin = '/log-dev/log-validation-requests?v=1';
+  window.history.replaceState(null, '', origin);
+  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
+  function Producer() {
+    const { linkTo, route } = usePlatform();
+    return route?.menu.id === 'log-validation-requests' ? <PlatformLink href={linkTo('log-model-round', {
+      params: { projectId: PROJECT, roundId: ROUND }, page: { ...EARLIER, view: 'history' }, returnTo: true,
+    })}>Open legacy Round</PlatformLink> : null;
+  }
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES} addressMode="v1">
+    <Producer /><AppShell><RouteOutlet /></AppShell>
+  </PlatformProvider></I18nProvider>);
+  Object.defineProperty(screen.getByRole('main'), 'scrollTo', { value: vi.fn() });
+  await userEvent.click(screen.getByRole('link', { name: 'Open legacy Round' }));
+  expect(await screen.findByRole('table', { name: '차수 검증 실행 요청' }, wait)).toBeVisible();
+  const back = screen.getByRole('link', { name: '← 검증 요청으로 돌아가기' });
+  expect(back).toHaveAttribute('href', origin);
+  expect(window.location.pathname).toBe(`/log-dev/log-model-project/${PROJECT}`);
+  await userEvent.click(back);
+  expect(await screen.findByRole('link', { name: 'Open legacy Round' }, wait)).toBeVisible();
+}, 30_000);
+
+it('returns from a direct legacy Round link to the exact validation request', async () => {
+  const origin = '/log-dev/log-validation-requests?v=1&request=' + EARLIER.request;
+  mount('legacy', EARLIER, { view: 'vf-review', vfItem: 'VF-002', returnTo: origin });
+  const drawer = await screen.findByRole('dialog', { name: 'VF-002' }, wait);
+  await userEvent.click(within(drawer).getByRole('button', { name: '상세 닫기' }));
+  const back = screen.getByRole('link', { name: '← 이전 화면으로 돌아가기' });
+  expect(back).toHaveAttribute('href', origin);
+  await userEvent.click(back);
+  expect(await screen.findByRole('heading', { name: '검증 실행 요청 상세' }, wait)).toBeVisible();
+  expect(query().get('request')).toBe(EARLIER.request);
+}, 30_000);
+
+it.each([
+  ['another Scope', '/log-dev/log-validation-requests?v=1&scopeId=MEM'],
+  ['a stale short address', '/log-dev/log-validation-requests?s=0000000000000000'],
+])('keeps the direct Project selection and declines return to %s', async (_case, returnTo) => {
+  mount('project', EARLIER, { stage: 'review', view: 'vf-review', vfItem: 'VF-002', returnTo });
+  expect(await screen.findByRole('dialog', { name: 'VF-002' }, wait)).toBeVisible();
+  expect(Object.fromEntries(query())).toMatchObject({ ...EARLIER, round: ROUND, vfItem: 'VF-002' });
+  expect(query().has('returnTo')).toBe(false);
+  expect(screen.queryByRole('link', { name: '← 이전 화면으로 돌아가기' })).toBeNull();
+}, 30_000);
+
+it.each(['legacy', 'project'] as const)('keeps Source evidence tied to both exact attempts on the %s address', async surface => {
   const user = userEvent.setup();
   const earlierReads = mount(surface, EARLIER);
   const mismatch = await openRule(user, 'SEQ-002');
@@ -112,7 +238,7 @@ it.each(['standalone', 'project'] as const)('keeps Source evidence tied to both 
   expect(decidingReads.mock.calls.find(([request]) => request.endpoint === WINDOW)?.[0].params).toEqual(windowParams);
 }, 30_000);
 
-it.each(['standalone', 'project'] as const)('drills from the exact non-default diagnostic to Source and back on the %s address', async surface => {
+it.each(['legacy', 'project'] as const)('drills from the exact non-default diagnostic to Source and back on the %s address', async surface => {
   const diagnostic = 'synthetic-validator:synthetic-long';
   const reads = mount(surface, EARLIER, { view: 'diagnostics', diagnostic });
   const user = userEvent.setup();
@@ -121,6 +247,11 @@ it.each(['standalone', 'project'] as const)('drills from the exact non-default d
     expect(await (await detail()).findByRole('heading', { name: '시도 전체 분석 · 긴 설명' }, wait)).toBeVisible();
     expect(query().get('diagnostic')).toBe(diagnostic);
     expect(query().get('attempt')).toBe(EARLIER.attempt);
+    if (surface === 'project') {
+      const diagnosis = screen.getByRole('region', { name: '진단' });
+      await waitFor(() => expect(diagnosis).toHaveFocus(), wait);
+      expect(scrollIntoView.mock.contexts).toContain(diagnosis);
+    }
   };
   await assertDiagnostic();
   expect(reads.mock.calls.find(([request]) => request.endpoint === 'logLifecycle.diagnosticItem')?.[0].params)

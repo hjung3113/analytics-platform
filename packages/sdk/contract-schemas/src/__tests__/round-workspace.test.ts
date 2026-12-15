@@ -67,3 +67,14 @@ it('exports the required-unchecked count as an optional nullable nonnegative int
     expect.objectContaining({ type: 'integer', minimum: 0 }), { type: 'null' },
   ] });
 });
+
+it('validates the optional nullable required-unchecked subject as a UUID pair', () => {
+  const schema = roundWorkspaceSchema.shape.rounds.element;
+  const subject = { requestId: id, attemptId: id };
+  expect(schema.parse({ ...round, latestCompletedRequiredUncheckedSubject: subject }))
+    .toHaveProperty('latestCompletedRequiredUncheckedSubject', subject);
+  expect(schema.parse({ ...round, latestCompletedRequiredUncheckedSubject: null }))
+    .toHaveProperty('latestCompletedRequiredUncheckedSubject', null);
+  expect(schema.safeParse({ ...round, latestCompletedRequiredUncheckedSubject: { requestId: id } }).success).toBe(false);
+  expect(schema.safeParse({ ...round, latestCompletedRequiredUncheckedSubject: { ...subject, attemptId: 'invalid' } }).success).toBe(false);
+});

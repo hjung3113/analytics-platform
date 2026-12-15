@@ -2,6 +2,7 @@ import { PeopleNamesScope, useI18n, usePlatform, useScopeValidationId, useTimeNo
 import { MenuQueryHost, sharedText, useVfAccess, useVfWriteController, vfText, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ISSUE_CONTRIBUTE, ISSUE_LINK, isUuid, isVfItemId } from '../../endpoints';
+import { projectRoundAddress } from '../../round-address';
 import { adapterEpoch, protectedLifecycleApi, lifecycleIds } from '../lifecycleApi';
 import { ProtectedVfItemDetail } from './VfItemDetail';
 import { VfIssueDraftScope } from './VfIssueLink';
@@ -52,7 +53,7 @@ export default function VfItemViewBody(props: VfItemViewProps) {
 function VfItemGeneration({ target, selection, sessionGeneration, onClose, returnFocusRef, onPreviewWithdraw }:
   VfItemViewProps & { target: VfItemSelection; sessionGeneration: string }) {
   const { projectId, roundId, requestId, attemptId, itemId } = target;
-  const { can, navigate, resolveLink, toast } = usePlatform();
+  const { can, navigate, resolveLink, route, toast } = usePlatform();
   const { tx } = useI18n();
   const open = selection !== null;
   const access = useVfAccess(itemId, open);
@@ -69,8 +70,10 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
     api: protectedLifecycleApi, target, sessionGeneration, workspaceId: WORKSPACE, epoch: access.epoch, onWithdraw, afterSave: 'settle',
   });
   function roundLink(page: Record<string, string>, options?: { returnTo: true }) {
-    const link = resolveLink('log-model-round', {
-      params: { projectId, roundId }, page: { request: requestId, attempt: attemptId, ...page }, ...options,
+    const link = resolveLink('log-model-project', {
+      params: { projectId }, page: {
+        ...projectRoundAddress(roundId, page.vfItem ? 'vf-review' : 'verify'), request: requestId, attempt: attemptId, ...page,
+      }, ...options,
     });
     return link.kind === 'link' && link.allowed ? link.href : undefined;
   }
@@ -88,7 +91,7 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
     api={protectedLifecycleApi} projectId={projectId} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}
     target={{ roundId, requestId, attemptId }} itemId={itemId} writes={writes} onWithdraw={onWithdraw} onMissing={() => onWithdraw('hidden')}
     fromReviewPreview={fromReviewPreview}
-    fullPageHref={fromReviewPreview ? roundLink(itemPage, { returnTo: true }) : itemAddress}
+    fullPageHref={fromReviewPreview || route?.menu.id === 'log-my-queue' ? roundLink(itemPage, { returnTo: true }) : itemAddress}
     copyHref={itemAddress} ruleLabels={NO_LABELS} issueLabels={NO_LABELS}
     onOpenRule={id => openInRound('rule', id)} onOpenIssue={id => openInRound('issue', id)}
     onClose={onClose} returnFocusRef={returnFocusRef}
