@@ -56,21 +56,8 @@ export async function insertReview(tx: Tx, v: NewReview): Promise<string> {
   return row.id;
 }
 
-export interface ReviewRow {
-  id: string;
-  decision: DraftReviewDecision;
-  reviewedDraftRevNo: number;
-  approvedDigest: string | null;
-  selfApproval: boolean;
-  rationale: string | null;
-  postedItemId: string | null;
-  postedRevisionNo: number | null;
-  reviewerActorId: string;
-  reviewedAt: Date;
-}
-
-/** The draft's decisions, newest first. */
-export async function listReviews(tx: Tx, workspaceId: string, draftId: string): Promise<ReviewRow[]> {
+/** The draft's decisions, newest first. Keep the selected keys visible to the draft detail type witness. */
+export async function listReviews(tx: Tx, workspaceId: string, draftId: string) {
   return tx
     .select({
       id: rv.id,

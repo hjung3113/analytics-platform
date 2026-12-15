@@ -605,9 +605,22 @@ describe.skipIf(!runIntegration)('log knowledge draft review (#1198 b)', () => {
     it('only a publisher sees the current target versions while a revise draft is submitted', async () => {
       const target = await newItem('target-versions');
       const d = await submitted('target-versions', author, reviseProposal('target-versions'), target.id);
+      const revised = await act(
+        'itemRevise',
+        { id: target.id, title: title('target-versions-revised'), typeCode: 'anomaly', observation: 'new observation', changeNote: 'advance target' },
+        { who: admin, expectedVersion: target.version },
+      );
+      expect(revised).toMatchObject({ outcome: 'ok', version: '2', data: { revisionNo: 2 } });
+      const assessed = await act(
+        'itemAssess',
+        { id: target.id, dimension: 'verification', newState: 'verified', rationale: 'confirmed new observation' },
+        { who: admin, expectedVersion: '2' },
+      );
+      expect(assessed).toMatchObject({ outcome: 'ok', version: '3' });
+
       const params = { draftId: d.id };
       expect(await read('logKnowledge.draftDetail', params, reviewer)).toMatchObject({
-        outcome: 'ok', data: { targetItemVersion: Number(target.version), targetLatestRevisionNo: 1 },
+        outcome: 'ok', data: { draft: { baseRevisionNo: 1 }, targetItemVersion: 3, targetLatestRevisionNo: 2 },
       });
       expect(await read('logKnowledge.draftDetail', params, author)).toMatchObject({
         outcome: 'ok', data: { targetItemVersion: null, targetLatestRevisionNo: null },
