@@ -124,9 +124,9 @@ test.describe('short state addresses', () => {
         const command = response.request().postDataJSON();
         return command?.op === 'open' && command.id === id;
       });
-      await arrival.goto(oldPath + '?s=' + id);
+      await arrival.goto(oldPath + '?s=' + id + '#detail');
       expect(await (await open).json()).toEqual({ ok: true, value: { href: stored } });
-      await expect(arrival).toHaveURL(url => url.pathname === target && /^[0-9A-Za-z]{16}$/.test(url.searchParams.get('s') ?? ''));
+      await expect(arrival).toHaveURL(url => url.pathname === target && url.hash === '#detail' && /^[0-9A-Za-z]{16}$/.test(url.searchParams.get('s') ?? ''));
       const verify = async () => {
         const drawer = arrival.getByRole('dialog', { name: 'VF-002', exact: true });
         await expect(drawer.getByRole('region', { name: '로그 검증 근거' })).toBeVisible();
@@ -136,6 +136,7 @@ test.describe('short state addresses', () => {
       await verify();
       await arrival.reload();
       await verify();
+      expect(new URL(arrival.url()).hash).toBe('#detail');
       await arrival.goBack();
       await expect(arrival).toHaveURL(/\/board(?:\?|$)/);
     } finally {

@@ -14,6 +14,7 @@ export type OriginProofs = ReturnType<typeof createOriginProofs>;
 export type OriginAddress = ReturnType<OriginProofs['address']>;
 export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   kind?: CommitOptions['kind'] | 'address-open' | 'confirmed-leave' | 'failed-pop';
+  keepFragment?: boolean;
   myMenuPick?: MyMenuPick;
   shareNotice?: ShareNotice;
 };
@@ -161,7 +162,8 @@ function planHistory(entry: MainAddressEntry, request: WriteRequest, target: Wri
   let seg = entry.seg;
   if (how === 'replace') {
     const state = declaresHidden ? withHiddenState(browser.state, hidden) : undefined;
-    calls.push({ kind: 'replace', url, keepFragment: options.kind === 'redirect' || options.kind === 'materialize' || options.kind === 'address-open',
+    const keepFragment = options.keepFragment === true || options.kind === 'redirect' || options.kind === 'materialize' || options.kind === 'address-open';
+    calls.push({ kind: 'replace', url, keepFragment,
       state: here === null ? state : withHistoryIdx(state, here, hereSeg) });
   } else {
     const state = declaresHidden ? withHiddenState(null, hidden) : undefined;

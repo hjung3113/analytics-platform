@@ -80,10 +80,11 @@ test('legacy and canonical Round addresses and drawer copy keep the deployment b
   const target = BASE + '/log-dev/log-model-project/' + project;
   const query = new URLSearchParams({ v: '1', request, attempt, vfItem: 'VF-002', returnTo: '//outside.invalid' });
   for (const legacy of [BASE + '/log/models/' + project + '/rounds/' + round, BASE + '/log-dev/log-model-round/' + project + '/' + round]) {
-    await page.goto(legacy + '?' + query);
+    await page.goto(legacy + '?' + query + '#detail');
     const drawer = page.getByRole('dialog', { name: 'VF-002', exact: true });
     await expect(drawer.getByRole('region', { name: '로그 검증 근거' })).toBeVisible();
-    await expect(page).toHaveURL(url => url.pathname === target && url.searchParams.get('round') === round && !url.searchParams.has('returnTo'));
+    await expect(page).toHaveURL(url => url.pathname === target && url.hash === '#detail'
+      && url.searchParams.get('round') === round && !url.searchParams.has('returnTo'));
     await drawer.getByRole('button', { name: '링크 복사', exact: true }).click();
     await expect.poll(async () => {
       const href = await page.evaluate(() => navigator.clipboard.readText());

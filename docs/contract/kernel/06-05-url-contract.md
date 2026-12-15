@@ -47,7 +47,7 @@ Registry는 중복 공간 ID와 경로 모양이 충돌하는 정규 경로·별
 설문은 정규 `/survey`·`/survey/:surveyId/respond`이고 `/surveys…`는 별칭이다(기능 단독 `/surveys…` 주소와 그 파서는 이 경로가 아니라 변하지 않는다).
 옛 → 정규 경로 표는 `apps/platform-web/src/__tests__/links/canonical-paths.test.ts`가 조립된 Registry로 검사한다.
 
-**위치 어댑터와 비교:** `PlatformLocation.replace(url, { keepFragment: true })`는 같은 도착의 별칭 리다이렉트·기본값 물질화 때 현재 주소의 fragment를 보존해 한 번의 history replace로 쓴다. 옵션을 생략하거나 false이면 현재 fragment를 이어 붙이지 않는다. 입력은 base 없는 앱 상대 URL이다. `registry.canonicalHref(href)`는 pathname과 선택적인 query로 된 입력에서 매칭된 별칭만 정규 경로로 바꾸고 query를 그대로 보존한다. 정규 경로 또는 매칭되지 않은 입력은 그대로 반환한다. 비교용이며 검증이나 fragment 처리를 수행하지 않는다.
+**위치 어댑터와 비교:** `PlatformLocation.replace(url, { keepFragment: true })`는 같은 도착의 별칭 리다이렉트·기본값 물질화 때 현재 주소의 fragment를 보존해 한 번의 history replace로 쓴다. 옵션을 생략하거나 false이면 현재 fragment를 이어 붙이지 않는다. 메인 화면의 호환 주소가 경로 매개변수를 페이지 키로 옮기는 등 별칭만으로 표현할 수 없는 변환을 할 때는 `navigate(href, { replace: true, keepFragment: true })`로 같은 히스토리 항목을 갱신할 수 있다. v1과 state 모드에서 주입된 위치 어댑터가 현재 fragment를 붙인다. 일반 이동과 `keepFragment`를 생략한 replace에는 현재 fragment를 넘기지 않는다. 입력은 base 없는 앱 상대 URL이다. `registry.canonicalHref(href)`는 pathname과 선택적인 query로 된 입력에서 매칭된 별칭만 정규 경로로 바꾸고 query를 그대로 보존한다. 정규 경로 또는 매칭되지 않은 입력은 그대로 반환한다. 비교용이며 검증이나 fragment 처리를 수행하지 않는다.
 
 **Equipment Group / Context Capability (Decided; 공개 표현 Candidate, ADR-0059 확장 Decided 1부 계약·호환 구현):** 메뉴는 Condition과 Selection의 적용/참조/미지원 범위를 선언하고 두 층을 전달·보존한다. 주입된 사용 축 전체와 소속 기준을 유지하며 다른 축으로 역추정하지 않는다. Condition만 있으면 선언한 소속 기준으로 재평가하고, 명시 Selection이 있으면 그 고정 ID 집합을 분석 대상으로 사용한다. 재평가된 Condition에서 빠졌다는 이유로 선택을 자동 교집합·확장·대체하지 않는다. 권한/Scope 검증 실패는 명시적으로 처리한다. 조건 편집 시 기존 선택의 처리 UI는 Candidate이며 조용한 선택 변경은 허용하지 않는다.
 

@@ -2,7 +2,8 @@
 import { StrictMode } from 'react';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { I18nProvider, PlatformLink, PlatformProvider, usePlatform } from '@ap/kernel';
+import { addressStateId, type AddressStateStore } from '@ap/contracts';
+import { createBasePathLocation, createBrowserLocation, I18nProvider, PlatformLink, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createMockAdapter, getRole, setEndpointOutcome, setRole } from '@ap/mock-server';
 import { AppShell, RouteOutlet } from '@ap/shell';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -111,6 +112,56 @@ it.each([
   expect(window.history.length).toBe(historyLength);
   window.history.back();
   await waitFor(() => expect(window.location.pathname).toBe('/log-dev/log-my-queue'), wait);
+}, 30_000);
+
+it.each([
+  { name: 'preserves the fragment through legacy Round state replacement', base: '' },
+  { name: 'preserves the legacy Round fragment under the deployment base', base: '/preview' },
+])('$name', async ({ base }) => {
+  const origin = '/log-dev/log-models?v=1';
+  const legacy = `/log-dev/log-model-round/${PROJECT}/${ROUND}`;
+  const selected = new URLSearchParams({ v: '1', ...EARLIER, view: 'vf-review', vfItem: 'VF-002' });
+  const stored = `${legacy}?${selected}`;
+  const id = addressStateId(stored);
+  const open = vi.fn<AddressStateStore['open']>(async requested =>
+    requested === id ? { ok: true, value: { href: stored } } : { ok: false, reason: 'unavailable' });
+  const addressStates: AddressStateStore = {
+    open,
+    put: async href => ({ ok: true, value: { id: addressStateId(href) } }),
+  };
+  window.history.replaceState(null, '', base + origin);
+  window.history.pushState(null, '', `${base}${legacy}?s=${id}#detail`);
+  const historyLength = window.history.length;
+  const location = base ? createBasePathLocation(base) : createBrowserLocation();
+  const replace = vi.spyOn(location, 'replace');
+  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
+  function OrdinaryNavigation() {
+    const { navigate } = usePlatform();
+    return <button type="button" onClick={() => navigate('/log-dev/log-my-queue?v=1', { replace: true })}>Open work queue</button>;
+  }
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}
+    addressMode="state" addressStates={addressStates} location={location}>
+    <OrdinaryNavigation /><AppShell><RouteOutlet /></AppShell>
+  </PlatformProvider></I18nProvider>);
+  Object.defineProperty(screen.getByRole('main'), 'scrollTo', { value: vi.fn() });
+  const projectPath = `${base}/log-dev/log-model-project/${PROJECT}`;
+  await waitFor(() => expect(window.location.pathname).toBe(projectPath), wait);
+  expect(await screen.findByRole('dialog', { name: 'VF-002' }, wait)).toBeVisible();
+  expect(open).toHaveBeenCalledWith(id, expect.any(AbortSignal));
+  expect(query().get('s')).toBeTruthy();
+  expect(window.history.state.apAddr.href).toContain(`request=${EARLIER.request}&attempt=${EARLIER.attempt}`);
+  expect(window.location.hash).toBe('#detail');
+  expect(replace).toHaveBeenCalledWith(expect.stringContaining('/log-dev/log-model-project/'), expect.objectContaining({ keepFragment: true }));
+  expect(window.history.length).toBe(historyLength);
+  window.history.back();
+  await waitFor(() => expect(window.location.pathname).toBe(base + '/log-dev/log-models'), wait);
+  window.history.forward();
+  await waitFor(() => expect(window.location.pathname).toBe(projectPath), wait);
+  expect(window.location.hash).toBe('#detail');
+  await userEvent.click(screen.getByRole('button', { name: 'Open work queue' }));
+  await waitFor(() => expect(window.location.pathname).toBe(base + '/log-dev/log-my-queue'), wait);
+  expect(window.location.hash).toBe('');
+  expect(window.history.length).toBe(historyLength);
 }, 30_000);
 
 it('preserves the recorded origin when an in-app legacy link changes menu identity', async () => {

@@ -498,6 +498,38 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     }] } });
   });
 
+  it.each(['admitted', 'absent'] as const)('workspace count and subject match the admitted Round detail (%s)', async state => {
+    const { projectId, roundId } = await makeRound();
+    if (state === 'admitted') {
+      const { id } = await makeRequest(roundId);
+      const claimed = (await claim()).json();
+      const saved = await post(workerA, `/requests/${id}/result`, resultBody(claimed, [rule('R1', 'ERROR')]));
+      expect(saved.statusCode, saved.body).toBe(200);
+    }
+    const round = await read('roundDetail', { roundId }, user);
+    expect(round).toMatchObject({ outcome: 'ok', data: { id: roundId } });
+    const basis = round.data.gateAvailability.basis;
+    const workspace = await read('roundWorkspace', { projectId }, user);
+    if (state === 'absent') {
+      expect(basis.decisiveAttemptId).toBeNull();
+      expect(workspace).toMatchObject({ outcome: 'ok', data: { rounds: [{
+        id: roundId, latestCompletedRequiredUnchecked: null, latestCompletedRequiredUncheckedSubject: null,
+      }] } });
+      return;
+    }
+    const subject = basis.attempts.find((item: { attemptId: string }) => item.attemptId === basis.decisiveAttemptId);
+    expect(subject).toBeDefined();
+    const { requestId, attemptId } = subject;
+    const detail = await read('requestDetail', { requestId }, user);
+    expect(detail).toMatchObject({ outcome: 'ok', data: { id: requestId, roundId, attempts: [
+      { id: attemptId, outcome: 'succeeded', requiredUnchecked: 1 },
+    ] } });
+    expect(workspace).toMatchObject({ outcome: 'ok', data: { rounds: [{
+      id: roundId, latestCompletedRequiredUnchecked: detail.data.attempts[0].requiredUnchecked,
+      latestCompletedRequiredUncheckedSubject: { requestId, attemptId },
+    }] } });
+  });
+
   it('conceals a completed count when the Round pinned software is restricted but the project stays visible', async () => {
     const modelId = await catalog('equipment_model', `${TAG}-m${n++}`, { vendor_id: vendorId });
     const { rows: [software] } = await sql(
@@ -529,6 +561,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       outcome: 'ok', data: { total: 0, rows: [] },
     });
     expect(visible).toMatchObject({ outcome: 'ok', data: { rounds: [{ id: roundId, latestCompletedRequiredUnchecked: 1 }] } });
+    expect(visible.data.rounds[0]).toHaveProperty('latestCompletedRequiredUncheckedSubject', { requestId, attemptId: claimed.attempt.id });
   });
 
   it.each([

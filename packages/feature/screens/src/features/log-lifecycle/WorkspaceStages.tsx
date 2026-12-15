@@ -1,5 +1,6 @@
 import { useId, type MouseEventHandler } from 'react';
 import { Button, Stepper } from '@ap/ui';
+import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type RoundWorkspace, type WriteResult } from './contracts';
@@ -10,6 +11,7 @@ import { StateBadge, WriteError } from './presentation';
 import { WORKSPACE_STAGES, type workspaceStages, type WorkspaceStage } from './workspace-stages';
 
 type Progress = ReturnType<typeof workspaceStages>;
+type CountSubject = NonNullable<RoundWorkspace['rounds'][number]['latestCompletedRequiredUncheckedSubject']>;
 
 function executionState(round: Progress['selected']) {
   const state = round?.validation;
@@ -22,14 +24,18 @@ function stateText(value: string) {
 
 export function WorkspaceStages({ workspace, progress, selected, upload, onStage, onRequiredResults }: {
   workspace: RoundWorkspace; progress: Progress; selected: WorkspaceStage; upload: boolean; onStage(stage: WorkspaceStage): void;
-  onRequiredResults?: () => void;
+  onRequiredResults?: (subject: CountSubject) => void;
 }) {
   const { tx } = useHostText();
+  const { isUuid } = useHostIds();
   const { selected: round, next, completed } = progress;
   const fileCount = round?.roundLogFiles.rows.filter(row => !row.deleted).length ?? 0;
   const verdict = round?.latestCompletedVerdict === undefined && round?.latestAttempt?.outcome === 'succeeded'
     ? round.latestAttempt.verdict : round?.latestCompletedVerdict;
   const count = round?.latestCompletedRequiredUnchecked;
+  const subject = round?.latestCompletedRequiredUncheckedSubject;
+  const validSubject = subject && typeof subject.requestId === 'string' && isUuid(subject.requestId)
+    && typeof subject.attemptId === 'string' && isUuid(subject.attemptId);
   const knownCount = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
   const required = tx(knownCount ? roundText.requiredUnchecked(count) : roundText.requiredUncheckedUnavailable);
   const pending = round?.vfSnapshot?.pendingCount;
@@ -46,7 +52,7 @@ export function WorkspaceStages({ workspace, progress, selected, upload, onStage
   const statuses = !upload && round ? {
     logs: tx(fileCount ? text.files(fileCount) : text.noFiles),
     validate: <>{tx(stateText(executionState(round)))}{verdict && <span className="block">{tx(projectText.colVerdict)}: {tx(stateText(verdict))}</span>}
-      {knownCount && count > 0 && verdict && onRequiredResults ? <button type="button" className="block text-left text-accent-primary underline" onClick={onRequiredResults}>{required}</button>
+      {knownCount && count > 0 && verdict && validSubject && onRequiredResults ? <button type="button" className="block text-left text-accent-primary underline" onClick={() => onRequiredResults(subject)}>{required}</button>
         : <span className="block">{required}</span>}</>,
     review: tx(reviewStatus),
     gate: gateStatus && tx(gateStatus),

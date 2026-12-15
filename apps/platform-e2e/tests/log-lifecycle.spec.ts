@@ -36,6 +36,8 @@ type RoundFixture = {
 type PendingRoundReads = {
   arm(): void;
   armGate(): void;
+  armAmbiguousGate(): void;
+  gateCalls: { idempotencyKey: string; roundId: string }[];
   waiting(name: string): boolean;
   release(name: string): void;
 };
@@ -50,10 +52,11 @@ async function installRoundScrollFixture(page: Page) {
   await page.addInitScript(({ roundId, projectId, requestId }) => {
     type Input = { params: Record<string, unknown>; signal?: AbortSignal };
     type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
+    type ActionInput = { idempotencyKey: string; input: { roundId: string } };
     type Action = {
       spec: { id: string; invalidates: Endpoint['spec'][] };
-      handle(input: unknown): unknown;
-      handleAsync?: (input: unknown) => Promise<unknown>;
+      handle(input: ActionInput): unknown;
+      handleAsync?: (input: ActionInput) => Promise<unknown>;
     };
     const browser = window as unknown as {
       installRoundScrollFixture(endpoints: Endpoint[], actions: Action[]): void;
@@ -97,6 +100,7 @@ async function installRoundScrollFixture(page: Page) {
         };
         return endpoint.spec;
       });
+      const gateCalls: PendingRoundReads['gateCalls'] = [];
       browser.roundReads = {
         arm() {
           // Include an independent Request refresh in the same cycle, once the app is mounted.
@@ -118,6 +122,20 @@ async function installRoundScrollFixture(page: Page) {
           gates.set('gateDecide', new Set());
           gates.set('requestDetail', new Set());
         },
+        armAmbiguousGate() {
+          const gate = actions.find(action => action.spec.id === 'logLifecycle.gateDecide')!;
+          const original = gate.handleAsync ?? gate.handle;
+          gates.set('gateDecide', new Set());
+          gate.handleAsync = async input => {
+            gateCalls.push({ idempotencyKey: input.idempotencyKey, roundId: input.input.roundId });
+            if (gateCalls.length === 1) {
+              await wait('gateDecide');
+              throw new DOMException('Synthetic lost action reply', 'AbortError');
+            }
+            return original(input);
+          };
+        },
+        gateCalls,
         waiting: name => (gates.get(name)?.size ?? 0) > 0,
         release(name) {
           const pending = gates.get(name);
@@ -134,7 +152,7 @@ async function installDiagnosisLayoutFixture(page: Page) {
     const response = await route.fetch();
     await route.fulfill({ response, body: await response.text() + '\nwindow.installDiagnosisLayoutFixture(MOCK_ENDPOINTS);' });
   });
-  await page.addInitScript(({ attemptId, projectId, roundId }) => {
+  await page.addInitScript(({ requestId, attemptId, projectId, roundId }) => {
     type Input = { params: Record<string, unknown> };
     type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
     const browser = window as unknown as { installDiagnosisLayoutFixture(endpoints: Endpoint[]): void };
@@ -165,10 +183,12 @@ async function installDiagnosisLayoutFixture(page: Page) {
       workspace.handle = async input => {
         const result = await readWorkspace(input) as { rounds: { id: string; latestCompletedRequiredUnchecked: number | null }[] } | null;
         if (input.params.projectId !== projectId || !result) return result;
-        return { ...result, rounds: result.rounds.map(round => round.id === roundId ? { ...round, latestCompletedRequiredUnchecked: 3 } : round) };
+        return { ...result, rounds: result.rounds.map(round => round.id === roundId ? {
+          ...round, latestCompletedRequiredUnchecked: 3, latestCompletedRequiredUncheckedSubject: { requestId, attemptId },
+        } : round) };
       };
     };
-  }, { attemptId: ATTEMPT, projectId: PROJECT, roundId: ROUND });
+  }, { requestId: REQUEST, attemptId: ATTEMPT, projectId: PROJECT, roundId: ROUND });
 }
 
 test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
@@ -451,7 +471,8 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
       await count.focus();
       await page.keyboard.press('Enter');
       await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND
-        && url.searchParams.get('view') === 'verify' && url.searchParams.get('required') === 'true' && !url.searchParams.has('rule'));
+        && url.searchParams.get('view') === 'verify' && url.searchParams.get('required') === 'true' && !url.searchParams.has('rule')
+        && url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT);
       await expect(rule).toHaveCount(0);
       const results = main.getByRole('table', { name: '규칙 결과', exact: true });
       await expect(results).toBeVisible();
@@ -863,6 +884,47 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     } finally {
       await release('gateDecide');
       await release('requestDetail');
+    }
+  });
+
+  test('preserves the same exact Gate write across Results and browser history', async ({ page }) => {
+    await installRoundScrollFixture(page);
+    await signInAs(page, 'admin');
+    await page.goto(`${projectResults}&request=${REQUEST}&attempt=${ATTEMPT}`);
+    const openGate = page.getByRole('button', { name: 'Gate 결정', exact: true });
+    await openGate.focus();
+    const resultsUrl = page.url();
+    await page.keyboard.press('Enter');
+    const gate = page.getByRole('dialog', { name: 'Gate 결정', exact: true });
+    const reason = gate.getByRole('textbox', { name: /사유/ });
+    const draft = 'Synthetic Gate draft across history';
+    await gate.locator('[role="radio"][value="rejected"]').click();
+    await reason.fill(draft);
+    const gateUrl = page.url();
+    expect(new URL(gateUrl).searchParams.get('stage')).toBe('review');
+    await page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.armAmbiguousGate());
+    const gateCalls = () => page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.gateCalls);
+    const release = () => page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.release('gateDecide'));
+    try {
+      await gate.getByRole('button', { name: 'Gate 결정 기록', exact: true }).click();
+      await page.getByRole('alertdialog', { name: 'Gate 결정 기록' }).getByRole('button', { name: '기록', exact: true }).click();
+      await expect.poll(() => page.evaluate(() => (window as unknown as { roundReads: PendingRoundReads }).roundReads.waiting('gateDecide'))).toBe(true);
+      await page.goBack();
+      await expect(page).toHaveURL(resultsUrl);
+      await expect(gate).toHaveCount(0);
+      await expect(openGate).toBeFocused();
+      await release();
+      expect(await gateCalls()).toHaveLength(1);
+      await page.goForward();
+      await expect(page).toHaveURL(gateUrl);
+      await expect(reason).toHaveValue(draft);
+      await gate.getByRole('button', { name: '같은 요청 다시 확인', exact: true }).click();
+      await expect(gate.getByText('Gate 결정을 기록했습니다.', { exact: true })).toBeVisible();
+      const [original, retried] = await gateCalls();
+      expect(original).toMatchObject({ idempotencyKey: expect.any(String), roundId: ROUND });
+      expect(retried).toEqual(original);
+    } finally {
+      await release();
     }
   });
 

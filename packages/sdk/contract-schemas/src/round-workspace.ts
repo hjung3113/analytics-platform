@@ -45,6 +45,7 @@ export const roundWorkspaceSchema = z.strictObject({
     latestRequestCreatedAt: instant.nullable(),
     latestCompletedVerdict: nullableText.optional(),
     latestCompletedRequiredUnchecked: natural.nullable().optional(),
+    latestCompletedRequiredUncheckedSubject: z.strictObject({ requestId: uuid, attemptId: uuid }).nullable().optional(),
     latestAttempt: z.strictObject({
       id: uuid, outcome: z.string(), verdict: nullableText, workerKind: nullableText, workerName: nullableText, executorVersion: nullableText,
       startedAt: instant, endedAt: instant.nullable(),

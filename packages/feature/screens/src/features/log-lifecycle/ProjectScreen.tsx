@@ -299,10 +299,10 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, rou
     const enteringRoundFiles = stage === 'logs' && !showUpload && !open;
     move(stage, stage === 'gate' || enteringRoundFiles ? selected?.id : addressRound);
   }
-  function openRequiredResults() {
+  function openRequiredResults({ requestId, attemptId }: NonNullable<RoundWorkspace['rounds'][number]['latestCompletedRequiredUncheckedSubject']>) {
     if (!selected) return;
     workspaceOwner.send(() => pageMove(props, {
-      ...workspaceRoundPanelAddress, round: selected.id, stage: 'validate', view: 'verify', required: 'true',
+      ...workspaceRoundPanelAddress, round: selected.id, stage: 'validate', view: 'verify', request: requestId, attempt: attemptId, required: 'true',
     }, () => setResultJump(selected.id)));
   }
   function chooseRound(id: string) {

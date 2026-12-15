@@ -131,6 +131,26 @@ it('plans a failed replay push as a traversal without restoring an origin or foc
   expect(acceptance.memos).toContainEqual({ kind: 'origin', idx: idx + 1, seg, origin: undefined });
 });
 
+it('preserves the fragment only for opted-in replacements and existing arrival rewrites', () => {
+  const optedIn = { keepFragment: true };
+  const write = (how: WriteRequest['how'], options: WriteRequest['options']) => {
+    const request: WriteRequest = { next: destination, how, options };
+    const target = prepareWrite(entry, request, destination, {
+      addressStateMode: true, hiddenKeysFor: () => [], menuFor: () => undefined,
+    });
+    const plan = planWrite(entry, request, {
+      kind: 'admitted', target, browser: { url: start, state: { apIdx: idx, apSeg: seg } },
+      here: idx, hereSeg: seg, stamping: true, newSegment: null,
+    });
+    if (plan.kind !== 'ready') throw new Error('Expected a write plan');
+    return plan.calls;
+  };
+  expect(write('replace', { ...optedIn })).toEqual([expect.objectContaining({ kind: 'replace', keepFragment: true })]);
+  expect(write('replace', {})).toEqual([expect.objectContaining({ kind: 'replace', keepFragment: false })]);
+  expect(write('replace', { kind: 'redirect' })).toEqual([expect.objectContaining({ kind: 'replace', keepFragment: true })]);
+  expect(write('push', { ...optedIn })).toEqual([expect.objectContaining({ kind: 'push', url: destination })]);
+});
+
 it('discards a rewrite from a stale arrival', () => {
   expect(planRewrite(entry, { kind: 'rewrite-arrival', arrival: { ...entry.arrival } }, state)).toEqual({ kind: 'none' });
 });
