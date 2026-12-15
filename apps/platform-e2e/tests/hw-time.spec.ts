@@ -797,6 +797,7 @@ test.describe('HW Time kept placement (#3451)', () => {
     const [current, distribution] = [await box(page, 'current'), await box(page, 'distribution')];
     expect(distribution.y).toBeGreaterThanOrEqual(current.y + current.height - 2);
     expect(Math.abs(distribution.x - current.x)).toBeLessThan(4);
+    await expect(panel(page, 'distribution').getByText('PM1 · Chuck 회차 240개 · 설비 10', { exact: true })).toBeVisible();
     await evidence(page, testInfo, 'hw-time-kept-placement');
   });
 });

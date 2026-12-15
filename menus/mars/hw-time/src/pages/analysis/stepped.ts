@@ -166,17 +166,19 @@ export function chartRows({ depth, matrices, typeOrder = Object.keys(matrices), 
     rows = categories.map(category => ({ category, levels: [category, ''] }));
   } else if (typeId !== null) {
     const { motions, motionsByModule } = projectBarData(data, selection(typeId), { depth, moduleId, motionId, allMotions });
-    const domain = data ? matrixRows(data, new Set(motionsByModule.keys())) : [];
+    const domain = data ? matrixRows(data, new Set(motionsByModule.keys())).map(row => ({
+      ...row,
+      category: depth === 4 ? row.equipmentId : rowLabel(row.equipmentId, row.moduleId),
+    })) : [];
     moduleCount = motionsByModule.size;
-    rows = domain.map(({ equipmentId, moduleId }) => ({
-      category: depth === 4 ? equipmentId : rowLabel(equipmentId, moduleId),
+    rows = domain.map(({ category, equipmentId, moduleId }) => ({
+      category,
       levels: [equipmentId, moduleId],
     }));
     series = motions.map(motion => {
       const modules = moduleType && new Set(modulesForMotion(moduleType, motion.id));
       const notApplicable = new Set<string>();
-      const points = domain.map(({ equipmentId, moduleId, observation }): ChartSeries['points'][number] => {
-        const category = depth === 4 ? equipmentId : rowLabel(equipmentId, moduleId);
+      const points = domain.map(({ category, moduleId, observation }): ChartSeries['points'][number] => {
         if (modules && !modules.has(moduleId)) {
           notApplicable.add(category);
           return [category, null];
