@@ -469,9 +469,10 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const [sort, setSort] = usePageValue(props, 'sort', 'ruleId', ['rulesPage', 'rule']);
   // Embedded views originally start their table reads on the first visit to Results. Once started,
   // the same owners keep proving labels for VF and Diagnostics while their tables are concealed.
-  const [resultsVisited, setResultsVisited] = useState(view === 'verify');
-  if (view === 'verify' && !resultsVisited) setResultsVisited(true);
-  const readsActive = !workspace || resultsVisited || view === 'verify';
+  const resultsOpen = !workspaceGate && view === 'verify';
+  const [resultsVisited, setResultsVisited] = useState(resultsOpen);
+  if (resultsOpen && !resultsVisited) setResultsVisited(true);
+  const readsActive = !workspaceGate && (!workspace || resultsVisited || resultsOpen);
   const resultsAttempt = readsActive && request.data?.id === requestId && request.data.roundId === r.id
     && attempt?.outcome === 'succeeded' ? attempt : undefined;
   const ruleRead = useRuleTableRead(props, resultsAttempt, { result, required: required === 'true', sort });
@@ -608,7 +609,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     } : {})}
     vfSummary={gateSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left"
       onClick={openGateVf}>{tx(vfText.gateSummary(gateSnapshot))}</Button> : null} />;
-  if (workspace?.mode === 'gate') {
+  if (workspaceGate) {
     const surface = props.protectedSurface;
     return <>
       {surface.announce && <HeldRegion ui={surface.ui} subject={surface.subject.subject} outcome={surface.outcome}>{() => null}</HeldRegion>}

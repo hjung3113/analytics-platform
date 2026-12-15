@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
+import { useLayoutEffect, type ComponentProps, type MouseEventHandler } from 'react';
 import { groupId, spaceId, type ApiResponse, type MenuAction, type MenuQuery, type RoundWorkspace } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
@@ -19,6 +20,46 @@ import LifecyclePage from '../LifecyclePage';
 import { actionOk, assertNoExposedSentinels, deferred, errorResponse, okResponse as ok } from './criteria-support';
 
 vi.setConfig({ testTimeout: 30_000 });
+
+// Record callbacks from committed UI props while leaving the original controls and portals in place.
+let sendOpening: ((open: boolean) => void) | undefined;
+let materialOpening: MouseEventHandler<HTMLButtonElement> | undefined;
+let retrying: MouseEventHandler<HTMLButtonElement> | undefined;
+
+vi.mock('@ap/ui', async importOriginal => {
+  const ui = await importOriginal<typeof import('@ap/ui')>();
+  return {
+    ...ui,
+    Popover: function ObservedPopover(props: ComponentProps<typeof ui.Popover>) {
+      useLayoutEffect(() => { if (props.onOpenChange) sendOpening = props.onOpenChange; }, [props.onOpenChange]);
+      return <ui.Popover {...props} />;
+    },
+    Button: function ObservedButton(props: ComponentProps<typeof ui.Button>) {
+      const { children, onClick } = props;
+      useLayoutEffect(() => { if (children === 'spec-x8.pdf 삭제') materialOpening = onClick; }, [children, onClick]);
+      return <ui.Button {...props} />;
+    },
+  };
+});
+
+vi.mock('@ap/feature-screens/operator-screens/log-lifecycle', async importOriginal => {
+  const lifecycle = await importOriginal<typeof import('@ap/feature-screens/operator-screens/log-lifecycle')>();
+  return {
+    ...lifecycle,
+    WriteError: function ObservedWriteError(props: ComponentProps<typeof lifecycle.WriteError>) {
+      const { onRetry, result } = props;
+      useLayoutEffect(() => { if (result?.retry && onRetry) retrying = onRetry; }, [onRetry, result]);
+      return <lifecycle.WriteError {...props} />;
+    },
+  };
+});
+
+function invokeSavedClick(callback: MouseEventHandler<HTMLButtonElement>) {
+  // An independent, enabled button supplies the React event even if the original control is gone.
+  const probe = render(<button type="button" onClick={callback}>Invoke saved callback</button>);
+  fireEvent.click(probe.getByRole('button', { name: 'Invoke saved callback' }));
+  probe.unmount();
+}
 
 const ID = '14470000-0000-4000-8000-000000008001';
 const MAT_ID = '14470000-0000-4000-8000-000000008002';
@@ -72,6 +113,9 @@ function DetailHost() {
 let restoreGeometry: () => void;
 
 beforeEach(() => {
+  sendOpening = undefined;
+  materialOpening = undefined;
+  retrying = undefined;
   restoreGeometry = stubCompactTableGeometry(900);
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
@@ -328,12 +372,16 @@ const retryName = '같은 요청 다시 확인';
 it('keeps the existing send draft dismissible and locks sends/retries during an independent Round hold', async () => {
   const { actions, queries, hold } = mountDraft({ failOnce: true });
   const trigger = await sendTrigger();
+  const savedOpen = sendOpening;
+  expect(savedOpen).toBeTypeOf('function');
   expect(screen.getByText(new RegExp(OLD_RECEIPT))).toBeVisible();
   fireEvent.click(trigger);
   const input = fillDraft(sendRecipient(), 'D4164 recipient');
   const submit = within(screen.getByRole('dialog')).getByRole('button', { name: /보냄.*기록/ });
   fireEvent.click(submit);
   const retry = await screen.findByRole('button', { name: retryName });
+  const savedRetry = retrying;
+  expect(savedRetry).toBeTypeOf('function');
   expect(actions).toHaveLength(1);
   input.focus();
   const parentReads = queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length;
@@ -345,7 +393,10 @@ it('keeps the existing send draft dismissible and locks sends/retries during an 
   expect(input).toHaveFocus();
   expect(input).toHaveValue('D4164 recipient');
   assertNoExposedSentinels([OLD_RECEIPT, '3차 보냄 다시 기록']);
+  expect(retry).not.toBeInTheDocument();
   fireEvent.click(retry);
+  invokeSavedClick(savedRetry!);
+  expect(actions).toHaveLength(1);
   fireEvent.submit(input.closest('form')!);
   expect(actions).toHaveLength(1);
   await releaseRound(errorResponse('error'));
@@ -360,7 +411,9 @@ it('keeps the existing send draft dismissible and locks sends/retries during an 
   expect(actions).toHaveLength(1);
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '취소' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(trigger).toBeDisabled();
   fireEvent.click(trigger);
+  act(() => savedOpen!(true));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await releaseWorkspace();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -403,12 +456,16 @@ it.each(['round first', 'workspace first'] as const)('retires a workspace send d
 it('conceals the material name and locks deletion while rechecking the selected file', async () => {
   const { actions, hold } = mountDraft({ material: true, failOnce: true });
   const opener = await materialTrigger();
+  const savedOpen = materialOpening;
+  expect(savedOpen).toBeTypeOf('function');
   opener.focus();
   fireEvent.click(opener);
   const dialog = screen.getByRole('dialog');
   const input = fillDraft(within(dialog).getByRole('textbox', { name: '사유' }), 'D4164 material reason');
   fireEvent.submit(input.closest('form')!);
   const retry = await screen.findByRole('button', { name: retryName });
+  const savedRetry = retrying;
+  expect(savedRetry).toBeTypeOf('function');
   expect(actions).toHaveLength(1);
   input.focus();
   const release = await hold('workspace');
@@ -419,7 +476,10 @@ it('conceals the material name and locks deletion while rechecking the selected 
   expect(dialog).toHaveAccessibleName('삭제');
   expect(within(dialog).getByRole('button', { name: '삭제' })).toHaveAttribute('aria-disabled', 'true');
   fireEvent.submit(input.closest('form')!);
+  expect(retry).not.toBeInTheDocument();
   fireEvent.click(retry);
+  expect(actions).toHaveLength(1);
+  invokeSavedClick(savedRetry!);
   expect(actions).toHaveLength(1);
   fireEvent.click(within(dialog).getByRole('button', { name: '닫기' }));
   const confirmation = await screen.findByRole('alertdialog');
@@ -445,6 +505,9 @@ it('conceals the material name and locks deletion while rechecking the selected 
   fireEvent.click(within(nextDialog).getByRole('button', { name: '닫기' }));
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(opener).not.toBeInTheDocument();
+  invokeSavedClick(savedOpen!);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await recheck(ok(renamed));
   await waitFor(() => expect(screen.getByRole('button', { name: 'd-current.pdf 삭제' })).toHaveFocus());
   expect(actions).toHaveLength(2);
@@ -453,6 +516,8 @@ it('conceals the material name and locks deletion while rechecking the selected 
 it.each(['file replacement', 'permission loss', 'workspace loss'] as const)('retires material deletion after file or permission loss', async loss => {
   const { actions, hold, revokeDelete } = mountDraft({ material: true });
   const opener = await materialTrigger();
+  const savedOpen = materialOpening;
+  expect(savedOpen).toBeTypeOf('function');
   fireEvent.click(opener);
   const input = fillDraft(screen.getByRole('textbox', { name: '사유' }), 'discard old material reason');
   const release = await hold('workspace');
@@ -467,6 +532,7 @@ it.each(['file replacement', 'permission loss', 'workspace loss'] as const)('ret
   await release(loss === 'workspace loss' ? errorResponse('forbidden') : ok(replacement));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   fireEvent.click(opener);
+  invokeSavedClick(savedOpen!);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   if (loss === 'file replacement') {
     const replacementOpener = await screen.findByRole('button', { name: 'replacement.pdf 삭제' });
@@ -474,4 +540,32 @@ it.each(['file replacement', 'permission loss', 'workspace loss'] as const)('ret
     expect(screen.getByRole('textbox', { name: '사유' })).toHaveValue('');
   }
   expect(actions).toHaveLength(0);
+});
+
+it.each(['Send', 'Material'] as const)('blocks a saved %s retry and opener after its owner retires', async surface => {
+  const material = surface === 'Material';
+  const { actions, hold } = mountDraft({ material, failOnce: true });
+  const opener = material ? await materialTrigger() : await sendTrigger();
+  const savedSendOpen = sendOpening;
+  const savedMaterialOpen = materialOpening;
+  expect(material ? savedMaterialOpen : savedSendOpen).toBeTypeOf('function');
+  fireEvent.click(opener);
+  const input = fillDraft(screen.getByRole('textbox', { name: material ? '사유' : '받는 사람' }), 'retired draft');
+  fireEvent.submit(input.closest('form')!);
+  const retry = await screen.findByRole('button', { name: retryName });
+  const savedRetry = retrying;
+  expect(savedRetry).toBeTypeOf('function');
+  expect(actions).toHaveLength(1);
+
+  const release = await hold(material ? 'workspace' : 'round');
+  const replacement = { ...currentWorkspace, materials: { rows: [{ ...workspace.materials.rows[0]!, id: ID, name: 'replacement.pdf' }] } };
+  await release(ok(material ? replacement : null));
+  expect(retry).not.toBeInTheDocument();
+  expect(opener).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  if (material) invokeSavedClick(savedMaterialOpen!);
+  else act(() => savedSendOpen!(true));
+  invokeSavedClick(savedRetry!);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(actions).toHaveLength(1);
 });

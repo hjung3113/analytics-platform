@@ -49,28 +49,20 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
     live.current = { canOpen, canSend: open && !disabled };
     return () => { live.current = null; };
   });
-  const restoreAfterHold = useRef(false);
-  useLayoutEffect(() => {
-    if (!canOpen || !restoreAfterHold.current) return;
-    restoreAfterHold.current = false;
-    const button = trigger.current;
-    if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus({ preventScroll: true });
-  }, [canOpen]);
-
   const releaseFocusClaim = useCallback(() => {
     sendFocus.current?.listener.abort();
     sendFocus.current = null;
   }, []);
   useLayoutEffect(() => releaseFocusClaim, [releaseFocusClaim, roundId]);
 
-  function claimFocus() {
+  function claimFocus(phase: SendFocusClaim['phase']) {
     const doc = trigger.current?.ownerDocument;
     const ownsFocus = (target: EventTarget | null) =>
       target instanceof Node && (trigger.current?.contains(target) || dialog.current?.contains(target));
     releaseFocusClaim();
     if (!doc || !ownsFocus(doc.activeElement)) return;
     const listener = new AbortController();
-    sendFocus.current = { phase: 'sending', listener };
+    sendFocus.current = { phase, listener };
     const releaseOnOutsideInteraction = (event: Event) => {
       if (!ownsFocus(event.target)) releaseFocusClaim();
     };
@@ -78,13 +70,17 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
     doc.addEventListener('pointerdown', releaseOnOutsideInteraction, { capture: true, signal: listener.signal });
   }
 
-  // The write refreshes the workspace admission read. The opener may be absent until the receipt can be shown.
+  function claimDismissal() {
+    if (suspended) claimFocus('restore');
+  }
+
+  // During reproof the opener cannot take focus. Keep the claim until it is usable again.
   useLayoutEffect(() => {
     if (!active || reason) {
       releaseFocusClaim();
       return;
     }
-    if (sendFocus.current?.phase !== 'restore' || suspended) return;
+    if (sendFocus.current?.phase !== 'restore' || suspended || open) return;
     releaseFocusClaim();
     const button = trigger.current;
     if (!button || button.ownerDocument.activeElement !== button.ownerDocument.body) return;
@@ -102,7 +98,7 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
 
   async function receive(run: () => Promise<ActionResult<Record<string, unknown>>>) {
     if (!live.current?.canSend || owner?.canSend() === false) return;
-    claimFocus();
+    claimFocus('sending');
     try {
       const result = await run();
       if (owner?.isCurrent() === false) return;
@@ -125,10 +121,10 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
         setTransportError(false);
         setServerFieldError(false);
         validation.clearErrors();
-      } else releaseFocusClaim();
+      } else if (sendFocus.current?.phase === 'sending') releaseFocusClaim();
     } catch (cause) {
       if (owner?.isCurrent() === false) return;
-      releaseFocusClaim();
+      if (sendFocus.current?.phase === 'sending') releaseFocusClaim();
       if (!(cause instanceof Error && cause.name === 'AbortError')) setTransportError(true);
     }
   }
@@ -146,15 +142,15 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
           aria-describedby={reason && !suspended ? disabledId : undefined}>{submitLabel}</Button>
       </PopoverTrigger>
       <PopoverContent ref={dialog} align="end" className="w-80" aria-label={submitLabel}
+        onEscapeKeyDown={claimDismissal}
         onCloseAutoFocus={event => {
-          if (!live.current || live.current.canOpen) return;
-          event.preventDefault();
-          restoreAfterHold.current = true;
+          if (suspended || !live.current?.canOpen) event.preventDefault();
         }}
         onOpenAutoFocus={event => {
           event.preventDefault();
           input.current?.focus();
-          if (action.pending) claimFocus();
+          if (action.pending) claimFocus('sending');
+          else releaseFocusClaim();
         }}>
         <form className="grid gap-2 break-keep" onSubmit={event => {
           if (blocked || !live.current?.canSend || owner?.canSend() === false) { event.preventDefault(); return; }
@@ -173,7 +169,10 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
           <WriteError result={suspended ? null : failure} retryDisabled={disabled} onRetry={() => {
             if (failure?.retry && !disabled) void receive(failure.retry);
           }} />
-          <Button type="button" variant="ghost" size="toolbar" className="justify-self-end" onClick={() => setOpen(false)}>{t('cancel')}</Button>
+          <Button type="button" variant="ghost" size="toolbar" className="justify-self-end" onClick={() => {
+            claimDismissal();
+            setOpen(false);
+          }}>{t('cancel')}</Button>
         </form>
       </PopoverContent>
     </Popover>

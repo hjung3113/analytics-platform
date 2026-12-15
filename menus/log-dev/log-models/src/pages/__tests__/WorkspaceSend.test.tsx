@@ -191,3 +191,37 @@ it('returns focus when the receipt read finishes after the send form is suspende
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole('button', { name: '보냄 기록' })).toHaveFocus());
 });
+
+it.each(['Cancel', 'Escape', 'outside focus then blur', 'stage navigation'] as const)(
+  'restores focus after a held Send dismiss only while its interaction is current (%s)',
+  async interaction => {
+    const user = userEvent.setup();
+    const form = ({ suspended, active = true }: { suspended: boolean; active?: boolean }) => <>
+      <button type="button">작업 공간</button>
+      <WorkspaceSendForm roundId={roundId} sentLabel="보냄" submitLabel="보냄 기록" suspended={suspended} active={active} />
+    </>;
+    const view = render(form({ suspended: false }));
+    const { dialog, recipient } = openSend();
+    fireEvent.change(recipient, { target: { value: '합성 검증팀' } });
+    view.rerender(form({ suspended: true }));
+    expect(recipient).toHaveFocus();
+    if (interaction === 'Escape') await user.keyboard('{Escape}');
+    else await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    expect(dialog).not.toBeInTheDocument();
+    if (interaction === 'outside focus then blur') {
+      const outside = screen.getByRole('button', { name: '작업 공간' });
+      outside.focus();
+      expect(outside).toHaveFocus();
+      outside.blur();
+    }
+    if (interaction === 'stage navigation') view.rerender(form({ suspended: true, active: false }));
+    expect(document.body).toHaveFocus();
+    view.rerender(form({ suspended: false }));
+    const trigger = screen.getByRole('button', { name: '보냄 기록' });
+    const expected = interaction === 'Cancel' || interaction === 'Escape' ? trigger : document.body;
+    await waitFor(() => expect(expected).toHaveFocus());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(trigger);
+    expect(screen.getByRole('textbox', { name: '받는 사람' })).toHaveValue('합성 검증팀');
+  },
+);

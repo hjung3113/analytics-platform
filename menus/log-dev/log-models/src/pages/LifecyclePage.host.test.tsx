@@ -3075,6 +3075,7 @@ it.each(['absent', 'forbidden'] as const)('retires Workspace Send on independent
   expect(within(sendDialog()).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull();
   expect(within(sendDialog()).queryByRole('alert')).toBeNull();
   change('[role="dialog"] form input', 'Fresh synthetic recipient');
+  const currentDialog = sendDialog();
   const focus = recipient();
   act(() => focus.focus());
   const retired = loss === 'absent' ? 0 : 1;
@@ -3083,7 +3084,7 @@ it.each(['absent', 'forbidden'] as const)('retires Workspace Send on independent
   await settle(retired, loss === 'absent' ? 'error' : 'ok');
   if (loss === 'forbidden') {
     expect(document.body).toHaveFocus();
-    await openWorkspaceSend();
+    await waitFor(() => expect(sendDialog()).toBe(currentDialog));
   } else {
     expect(focus).toHaveFocus();
   }
@@ -3186,8 +3187,9 @@ it('keeps a pending send and its same-key retry across stage and History switche
   expect(within(sendDialog()).getByRole('textbox')).toHaveValue('합성 검증팀');
   click(sendSubmit());
   expect(t.sent).toHaveLength(1);
+  const pendingDialog = sendDialog();
   await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
-  await openWorkspaceSend();
+  await waitFor(() => expect(sendDialog()).toBe(pendingDialog));
   expect(retrySend()).toBeEnabled();
   click(button('검수'));
   activateRoundTab('이력');
@@ -4288,6 +4290,31 @@ describe('Round owner lifetime', () => {
     click(button(name));
     await waitFor(() => expect(button(name)).toHaveAttribute('aria-pressed', 'true'));
   };
+
+  it.each(['succeeded Attempt', 'no succeeded Attempt'] as const)('reads only embedded Gate summaries with %s', async variant => {
+    const succeeded = variant === 'succeeded Attempt';
+    const roundDetail = succeeded ? gateRound : round;
+    const t = host(`&stage=gate&view=gate&request=${B}&attempt=${B}`, q => {
+      if (q.endpoint === 'logLifecycle.roundDetail') return ok(roundDetail);
+      if (q.endpoint === 'logLifecycle.requestDetail') return ok({
+        ...request(B), attempts: succeeded ? [{ ...attempt(B), opinionCount: 1 }] : [],
+      });
+      return undefined;
+    });
+    await waitFor(() => expect(element('section[aria-label="Gate 결정"]')).toBeVisible());
+    await act(settleQueries);
+    const reads = (name: string) => t.queries.filter(q => q.endpoint === `logLifecycle.${name}`).map(q => q.params);
+    expect({
+      issues: reads('validationIssues'),
+      rules: reads('ruleResults'),
+      scale: reads('opinionScale'),
+    }).toEqual({
+      issues: [expect.objectContaining({ roundId: ID, limit: 10 })],
+      rules: succeeded ? [expect.objectContaining({ attemptId: B, results: ['FAIL'], page: 0, pageSize: 25 })] : [],
+      scale: [],
+    });
+    expect(document.querySelector('section[aria-label="규칙 결과"]')).not.toBeInTheDocument();
+  });
 
   function vfHost() {
     const item = {
