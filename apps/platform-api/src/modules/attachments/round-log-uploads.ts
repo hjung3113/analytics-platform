@@ -1,5 +1,5 @@
 import {
-  LOG_ARCHIVE_MAX_BYTES, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, type LogArchiveEntry, type RoundLogInspectRow,
+  LOG_ARCHIVE_MAX_BYTES, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, type LogArchiveEntry,
 } from '@ap/contract-schemas/log-archive-inspector';
 import { sql } from 'drizzle-orm';
 
@@ -23,7 +23,7 @@ export async function readRoundLogUploads(
   actor: UploadAttachmentActor,
   ids: string[],
   options?: { lock: 'for-open' },
-): Promise<RoundLogInspectRow[]> {
+) {
   const workspace = `${actor.workspace_id}/%`;
   // Materialize the sorted locks before checking row state or the wall clock. Other uploaders' rows
   // supply only a refusal code, and their rows are never locked or used to build a manifest.
@@ -81,11 +81,11 @@ export async function readRoundLogUploads(
     `);
     for (const row of rows) manifests.set(row.id, row.archive_entries);
   }
-  return candidates.map((row, index): RoundLogInspectRow => {
+  return candidates.map((row, index) => {
     if (index >= cutoff) return roundLogRefusal(row.attachmentId, index, 'log_total_too_large');
     if (!row.ok) return row;
     const entries = manifests.get(row.attachmentId);
     if (!entries) return roundLogRefusal(row.attachmentId, index, 'not_found');
-    return { ...roundLogUpload(row.attachmentId, row.fileName, row.archiveSha256, row.totals, entries), ok: true, error: null };
+    return { ...roundLogUpload(row.attachmentId, row.fileName, row.archiveSha256, row.totals, entries), ok: true as const, error: null };
   });
 }

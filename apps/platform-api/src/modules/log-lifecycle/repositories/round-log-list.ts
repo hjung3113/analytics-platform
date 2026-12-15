@@ -38,8 +38,8 @@ export async function listRoundLogFiles(tx: Tx, viewer: Viewer, roundId: string)
     lineCount: f.lineCount, byteCount: f.byteCount, citedByFailure,
   }).from(f).where(and(eq(f.workspaceId, workspaceId), eq(f.roundId, roundId), inArray(f.attachmentId, active.map(a => a.id))))
     .orderBy(f.order);
-  const rows: RoundLogFile[] = entries.map(({ citedByFailure, ...entry }) => ({
+  const rows = entries.map(({ citedByFailure, ...entry }) => ({
     ...entry, fileRef: roundLogFileRef(entry.attachmentId, entry.entryName), result: roundLogFileResult(attempt, citedByFailure),
-  }));
+  } satisfies RoundLogFile));
   return { roundId, seq: round.seq, rows };
 }

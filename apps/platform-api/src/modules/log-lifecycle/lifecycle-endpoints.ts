@@ -117,14 +117,14 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps) {
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       return { outcome: 'ok', data: await listRounds(deps.db, actor.workspace_id, parsed.value, viewerOf(actor)) };
     })),
-    declareRead(deps, 'roundLogFiles', ROUND_PARAM_KEYS, parseRoundParams, async (actor, params) => {
+    markTypedHandler(declareRead(deps, 'roundLogFiles', ROUND_PARAM_KEYS, parseRoundParams, async (actor, params) => {
       const parsed = parseRoundParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       const data = await deps.db.transaction(tx => listRoundLogFiles(tx, viewerOf(actor), parsed.value), {
         isolationLevel: 'repeatable read', accessMode: 'read only',
       });
       return { outcome: 'ok', data };
-    }),
+    })),
     markTypedHandler(declareRead(deps, 'roundDetail', ROUND_PARAM_KEYS, judgeOf(parseRoundParams), async (actor, params) => {
       const parsed = parseRoundParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };

@@ -1,8 +1,15 @@
+import type { RoundLogFileList } from '@ap/contracts';
 import type { OpenProjectStage, ProjectKind, ProjectStage, RoundStatus } from '@ap/feature-shared/enums';
 import { expectTypeOf, it } from 'vitest';
 
-import type { GateDecision, Project, Round, RoundDetail } from '../../../../../../menus/log-dev/log-models/src/endpoints.js';
+import type {
+  GateDecision, Project, Round, RoundDetail,
+  roundLogEntryPreviewEndpoint as menuRoundLogEntryPreview,
+  roundLogInspectEndpoint as menuRoundLogInspect,
+} from '../../../../../../menus/log-dev/log-models/src/endpoints.js';
 import type { lifecycleEndpoints } from '../lifecycle-endpoints.js';
+import type { roundLogEntryPreviewEndpoint } from '../round-log-entry-preview.js';
+import type { roundLogInspectEndpoint } from '../round-log-inspect.js';
 
 type Read = ReturnType<typeof lifecycleEndpoints>[number];
 type Reply<Name extends string> =
@@ -87,4 +94,27 @@ it('round evidence produces only the manual attachment fields or null', () => {
     rows: { id: string; name: string; sizeBytes: number; mimeType: string; uploadedByActorId: string; linkedAt: string }[];
   };
   expectTypeOf<Success<'roundEvidence'>>().toEqualTypeOf<Evidence | null>();
+});
+
+it('inspects staged logs with the menu’s accepted and refused manifest rows', () => {
+  type Reply = Awaited<ReturnType<ReturnType<typeof roundLogInspectEndpoint>['handle']>>;
+  type Inspection = Extract<Reply, { outcome: 'ok' }>['data'];
+  type MenuInspection = NonNullable<(typeof menuRoundLogInspect)['_types']>['data'];
+  type Row = MenuInspection['rows'][number];
+  type Accepted = Omit<Extract<Row, { ok: true }>, never>;
+  type Refused = Extract<Row, { ok: false }>;
+  expectTypeOf<Inspection>().toEqualTypeOf<{ rows: (Accepted | Refused)[] }>();
+});
+
+it('previews the pinned log entry with the menu’s window or a missing target', () => {
+  type Reply = Awaited<ReturnType<ReturnType<typeof roundLogEntryPreviewEndpoint>['handle']>>;
+  type MenuWindow = NonNullable<(typeof menuRoundLogEntryPreview)['_types']>['data'];
+  // The refusal helper uses the shared outcome table and always carries null data.
+  expectTypeOf<Extract<Reply, { outcome: 'ok' }>['data']>().toEqualTypeOf<NonNullable<MenuWindow>>();
+  expectTypeOf<Reply['data']>().toEqualTypeOf<MenuWindow>();
+  expectTypeOf<Extract<Reply, { outcome: 'forbidden' }>['data']>().toEqualTypeOf<null>();
+});
+
+it('lists the menu’s attached-log rows or null for a missing or hidden Round', () => {
+  expectTypeOf<Success<'roundLogFiles'>>().toEqualTypeOf<RoundLogFileList | null>();
 });
