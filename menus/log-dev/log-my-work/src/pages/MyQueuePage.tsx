@@ -38,7 +38,7 @@ import { useVfItemDrawer } from './useVfItemDrawer';
 import { reviewRowLabels } from '../review-row-labels';
 
 
-const ROUND_MENU = 'log-model-round';
+const PROJECT_MENU = 'log-model-project';
 const PAGE_LIMIT = 50;
 const STACKS = ['queue'] as const;
 const linkClass = 'min-w-0 text-accent-primary hover:underline';
@@ -135,9 +135,12 @@ export default function MyQueuePage(_props: PageProps) {
     target: 'round' | 'item',
     { ariaLabel, wrap = false }: { ariaLabel?: string; wrap?: boolean } = {},
   ) => {
-    const link = resolveLink(ROUND_MENU, {
-      params: { projectId: row.projectId, roundId: row.roundId },
+    const link = resolveLink(PROJECT_MENU, {
+      params: { projectId: row.projectId },
       page: {
+        round: row.roundId,
+        stage: target === 'item' ? 'review' : 'validate',
+        view: target === 'item' ? 'vf-review' : 'verify',
         request: row.requestId,
         attempt: row.attemptId,
         ...(target === 'item' ? { vfItem: row.itemId } : {}),

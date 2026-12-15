@@ -83,3 +83,15 @@ it('preserves a Round address from favorites, share and cross-menu return', () =
   const foreignOrigin = mapLegacyRoundAddress(registry, canon + buildQuery(emptyGlobal, [['returnTo', '//outside.invalid']]));
   expect(new URL(foreignOrigin!, location.origin).searchParams.has('returnTo')).toBe(false);
 });
+
+it.each([
+  ['unregistered', '/missing?v=1'],
+  ['another Scope', '/log-dev/log-validation-requests?v=1&scopeId=PHOTO'],
+  ['an unproved short origin', '/log-dev/log-validation-requests?s=0000000000000000'],
+  ['a hidden entry', canon],
+])('drops %s return without changing the Round selection', (_case, returnTo) => {
+  const address = canon + buildQuery(emptyGlobal, [['request', request], ['attempt', attempt], ['vfItem', 'VF-002'], ['returnTo', returnTo]]);
+  const mapped = new URL(mapLegacyRoundAddress(registry, address)!, location.origin);
+  expect(Object.fromEntries(mapped.searchParams)).toMatchObject({ round, request, attempt, vfItem: 'VF-002' });
+  expect(mapped.searchParams.has('returnTo')).toBe(false);
+});

@@ -21,7 +21,7 @@ export const manifests: MenuEntry[] = [
     keywords: { ko: ['작업 시작판', '받은 로그 올리기', '새 모델 등록·검증 시작'], en: ['Start board', 'Upload received logs'] },
     path: '/log/start-board', icon: LayoutDashboard, permission: 'platform:view', requiresScope: false, pageType: 'overview',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
-    linkTargets: { optional: ['log-my-queue', 'log-models', 'log-knowledge-catalog', 'log-model-project', 'log-model-round'] },
+    linkTargets: { optional: ['log-my-queue', 'log-models', 'log-knowledge-catalog', 'log-model-project'] },
     component: lazy(() => import('./pages/StartBoardPage')),
   },
   {
@@ -43,7 +43,7 @@ export const manifests: MenuEntry[] = [
     id: 'log-model-round', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: '차수 상세', en: 'Round detail' },
     description: { ko: '샘플·검증 결과와 사람의 Gate 결정', en: 'Samples, validation results and human Gate decisions' }, path: '/log/models/:projectId/rounds/:roundId', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [...roundPageKeys, 'returnTo'],
-    component: lazy(() => import('./pages/LifecyclePage')),
+    component: lazy(() => import('./pages/LegacyRoundEntry')),
   },
   {
     id: 'log-validation-requests', group: groupId('logModels'), label: lifecycleMessages.requests, keywords: { ko: ['검증 실행 요청'] },

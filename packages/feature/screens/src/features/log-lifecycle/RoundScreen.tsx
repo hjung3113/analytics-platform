@@ -525,10 +525,10 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const [result, setResult] = usePageValue(props, 'result', 'problems', ['rulesPage', 'rule']);
   const [required, setRequired] = usePageValue(props, 'required', 'false', ['rulesPage', 'rule']);
   const [sort, setSort] = usePageValue(props, 'sort', 'ruleId', ['rulesPage', 'rule']);
-  // Embedded views originally start their table reads on the first visit to Results. Once started,
-  // the same owners keep proving labels for VF and Diagnostics while their tables are concealed.
+  // A copied Review drawer starts with the exact attempt's rule labels, like the old Round entry.
+  // Other embedded visits start reading the table when Results is first opened.
   const resultsOpen = !workspaceGate && (view === 'verify' || combinedResults);
-  const [resultsVisited, setResultsVisited] = useState(resultsOpen);
+  const [resultsVisited, setResultsVisited] = useState(resultsOpen || (view === 'vf-review' && !!vfItem));
   if (resultsOpen && !resultsVisited) setResultsVisited(true);
   const readsActive = !workspaceGate && (!workspace || resultsVisited || resultsOpen);
   const resultsAttempt = readsActive && request.data?.id === requestId && request.data.roundId === r.id
@@ -761,6 +761,12 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
               diagnosisRef.current.scrollIntoView({ block: 'start' });
             }
           }}>{tx(diagnosticMessages.jumpToDiagnostics)}</Button>
+          {props.canGate && !gateOpen && props.setState && <Button variant="secondary" size="toolbar" onClick={event => {
+            const opener = event.currentTarget;
+            sendRound(() => pageMove(props, {
+              stage: 'review', view: 'gate', vfItem: undefined, rule: undefined, issue: undefined,
+            }, () => { returnFocusRef.current = opener; }));
+          }}>{tx(roundText.gateDecision)}</Button>}
         </div>}
         {combinedResults && attempt && !attempt.manifestMatches && <p role="alert" className="text-xs text-text-warning-label">{tx(roundText.manifestMismatch)}</p>}
         {requestId ? <ReadView query={request}>{detail => !matchesRoundRequest(detail, r, requestId) ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} excerptLocator={excerptLocator} setExcerptLocator={setExcerptLocator} discussion={discussion} read={ruleRead} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => replaceDetail({ ...patch, issue: undefined }, apply, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}

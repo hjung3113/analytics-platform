@@ -174,7 +174,9 @@ describe('workspace assembly (#260)', () => {
     // #1099b: the `features` carry set; every 업무 흐름 menu is a member, no other menu is, and the space declares nothing.
     expect(registry.carrySets).toEqual([
       { id: 'features', pageKeys: ['managedSystem', 'returnTo'] },
+      { id: 'log-round-entry', pageKeys: ['returnTo'] },
     ]);
+    expect(registry.menus.filter(menu => menu.carrySet === 'log-round-entry').map(menu => menu.id).sort()).toEqual(['log-model-project', 'log-model-round']);
     // Linked HW Time panels no longer need a cross-menu carry set.
     expect(registry.menus.filter(menu => menu.carrySet === 'hwTime').map(menu => menu.id)).toEqual([]);
     expect(SPACE_DEFS[5]).not.toHaveProperty('carriedPageKeys');

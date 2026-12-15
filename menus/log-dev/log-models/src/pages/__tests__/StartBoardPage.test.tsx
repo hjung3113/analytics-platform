@@ -45,7 +45,7 @@ const restrictedRound = menuPermission('fixture:round-view');
 const restrictedRegistry = createRegistry({
   ...registryConfig,
   permissions: [...registryConfig.permissions, restrictedRound],
-  menus: registryConfig.menus.map(menu => menu.id === 'log-model-round' ? { ...menu, permission: restrictedRound } : menu),
+  menus: registryConfig.menus.map(menu => menu.id === 'log-model-project' ? { ...menu, permission: restrictedRound } : menu),
 });
 type DestinationState = 'registered' | 'absent' | 'denied';
 type Destinations = {
@@ -638,8 +638,11 @@ it('opens in place, copies the Round item link, and returns focus to the opener'
     fireEvent.click(dialog.getByRole('button', { name: 'Copy link' }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     const copy = new URL(writeText.mock.calls[0]![0]);
-    expect(copy.pathname).toContain(`/log-model-round/${projectId}/${roundId}`);
-    const itemParams = new URLSearchParams({ attempt: attemptId, request: requestId, vfItem: queueRow.itemId });
+    expect(copy.pathname).toContain(`/log-model-project/${projectId}`);
+    expect(copy.searchParams.get('round')).toBe(roundId);
+    const itemParams = new URLSearchParams({
+      attempt: attemptId, request: requestId, round: roundId, stage: 'review', vfItem: queueRow.itemId, view: 'vf-review',
+    });
     copy.searchParams.delete('v');
     copy.searchParams.sort();
     expect(copy.searchParams.toString()).toBe(itemParams.toString());

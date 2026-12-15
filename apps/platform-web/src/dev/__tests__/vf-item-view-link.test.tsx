@@ -355,12 +355,12 @@ it('copies the Round item link and opens a rule in the Round by its rule key', a
     fireEvent.click(within(drawer).getByRole('button', { name: 'Copy link' }));
     await waitFor(() => expect(clipboard).toHaveBeenCalledOnce());
     const copied = new URL(String(clipboard.mock.calls[0]?.[0]));
-    expect(registry.matchRoute(copied.pathname)?.menu.id).toBe('log-model-round');
-    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
+    expect(registry.matchRoute(copied.pathname)?.menu.id).toBe('log-model-project');
+    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ round: ROUND, stage: 'review', view: 'vf-review', request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
 
     fireEvent.click(within(drawer).getByRole('button', { name: 'Open rule result' }));
-    await waitFor(() => expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-round'));
-    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toMatchObject({ request: REQUEST, attempt: ATTEMPT, rule: RULE });
+    await waitFor(() => expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-project'));
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toMatchObject({ round: ROUND, stage: 'validate', view: 'verify', request: REQUEST, attempt: ATTEMPT, rule: RULE });
     expect(new URLSearchParams(window.location.search).has('vfItem')).toBe(false);
   } finally {
     Reflect.deleteProperty(navigator, 'clipboard');
@@ -754,7 +754,7 @@ it('copies the Round item link with the deployment base path', async () => {
     const copied = new URL(String(clipboard.mock.calls[0]?.[0]));
     expect(copied.pathname).toBe(new URL(href).pathname);
     expect(copied.pathname).toMatch(/^\/preview\//);
-    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
+    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ round: ROUND, stage: 'review', view: 'vf-review', request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
   } finally {
     Reflect.deleteProperty(navigator, 'clipboard');
   }
@@ -783,19 +783,40 @@ it('opens the linked human-reported item in the Round with the queue as its retu
     const data = answer.data as { selected: object };
     return { ...answer, data: { ...data, selected: { ...data.selected, issueLink: 'visible', validationIssueId: ISSUE } } };
   });
-  mount(QUEUE_URL, adapter);
+  const queue = mount(QUEUE_URL, adapter);
   const { drawer } = await open();
   fireEvent.click(within(drawer).getByRole('button', { name: 'Open linked item' }));
 
   const issueDrawer = await screen.findByRole('dialog', { name: /종료 이벤트 순서 확인 필요/ });
   expect(issueDrawer).toBeVisible();
-  expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-round');
+  expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-project');
   const params = new URLSearchParams(window.location.search);
-  expect(Object.fromEntries(params)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, issue: ISSUE });
+  expect(Object.fromEntries(params)).toMatchObject({ round: ROUND, stage: 'validate', view: 'verify', request: REQUEST, attempt: ATTEMPT, issue: ISSUE });
   expect(params.has('vfItem')).toBe(false);
   const back = screen.getByRole<HTMLAnchorElement>('link', { name: /Back to Review queue/i });
   expect(back.href).toBe(new URL(params.get('returnTo')!, window.location.origin).href);
   expect(registry.matchRoute(new URL(back.href).pathname)?.menu.id).toBe('log-my-queue');
+
+  const clipboard = vi.fn(async (_text: string) => undefined);
+  vi.stubGlobal('isSecureContext', true);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } });
+  try {
+    fireEvent.click(within(issueDrawer).getByRole('button', { name: 'Copy link' }));
+    await waitFor(() => expect(clipboard).toHaveBeenCalledOnce());
+    const copied = new URL(clipboard.mock.calls[0]![0]);
+    expect(copied.pathname).toBe(window.location.pathname);
+    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ round: ROUND, stage: 'validate', view: 'verify', request: REQUEST, attempt: ATTEMPT, issue: ISSUE });
+    expect(copied.searchParams.has('returnTo')).toBe(false);
+
+    fireEvent.click(back);
+    await waitFor(() => expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-my-queue'));
+    queue.unmount();
+    mount(copied.href);
+    expect(await screen.findByRole('dialog', { name: /종료 이벤트 순서 확인 필요/ })).toBeVisible();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  }
 }, 30_000);
 
 it.each([

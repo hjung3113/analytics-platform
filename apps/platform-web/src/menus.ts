@@ -182,8 +182,10 @@ export function placeGlobalGroups(menus: readonly MenuEntry[]): MenuEntry[] {
 function fail(message: string): never { throw new Error(message); }
 
 /** Page keys that follow the user between member menus (ADR-0081 decision 4 as replaced by #1099b). `features`: the feature list scope `managedSystem` and the way back `returnTo`; each operator and feature-admin menu joins with `carrySet`. */
+const LOG_ROUND_ENTRY = carrySetId('log-round-entry');
 const CARRY_SETS: readonly CarrySetDef[] = [
   { id: carrySetId('features'), pageKeys: ['managedSystem', 'returnTo'] },
+  { id: LOG_ROUND_ENTRY, pageKeys: ['returnTo'] },
 ];
 
 /** Roots the app's own screens and feature serve outside the Registry; no space may take one (ADR-0093). The Kernel reserves only its own `board`, `api` and `auth`. */
@@ -200,6 +202,9 @@ function placeLogDevelopmentMenus(menus: readonly MenuEntry[]): MenuEntry[] {
   const placed = menus.map(menu => {
     if (menu.module !== undefined) return menu;
     switch (menu.id) {
+      case 'log-model-project':
+      case 'log-model-round':
+        return { ...menu, carrySet: LOG_ROUND_ENTRY };
       case 'log-my-queue':
         return { ...menu, group: groupId('logCross'), primary: false, sidebarHidden: false, permission: menuPermission('lifecycle:item-decide'), additionalPermissions: [menu.permission] };
       case 'log-recent-models':

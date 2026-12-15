@@ -70,3 +70,28 @@ test('copies a short address from a static mock preview under its deployment bas
   await expect(page).toHaveURL(copied);
   await evidence(page, testInfo, 'base-path-state-preview');
 });
+
+test('legacy and canonical Round addresses and drawer copy keep the deployment base', async ({ page }) => {
+  await signInAs(page, 'admin');
+  const project = '14470000-0000-4000-8000-000000000101';
+  const round = '14470000-0000-4000-8000-000000000201';
+  const request = '14470000-0000-4000-8000-000000000301';
+  const attempt = '14470000-0000-4000-8000-000000000401';
+  const target = BASE + '/log-dev/log-model-project/' + project;
+  const query = new URLSearchParams({ v: '1', request, attempt, vfItem: 'VF-002', returnTo: '//outside.invalid' });
+  for (const legacy of [BASE + '/log/models/' + project + '/rounds/' + round, BASE + '/log-dev/log-model-round/' + project + '/' + round]) {
+    await page.goto(legacy + '?' + query);
+    const drawer = page.getByRole('dialog', { name: 'VF-002', exact: true });
+    await expect(drawer.getByRole('region', { name: '로그 검증 근거' })).toBeVisible();
+    await expect(page).toHaveURL(url => url.pathname === target && url.searchParams.get('round') === round && !url.searchParams.has('returnTo'));
+    await drawer.getByRole('button', { name: '링크 복사', exact: true }).click();
+    await expect.poll(async () => {
+      const href = await page.evaluate(() => navigator.clipboard.readText());
+      if (!href) return null;
+      const copied = new URL(href);
+      return { pathname: copied.pathname, ...Object.fromEntries(copied.searchParams) };
+    }).toMatchObject({ pathname: target, round, request, attempt, vfItem: 'VF-002' });
+    await page.goto(await page.evaluate(() => navigator.clipboard.readText()));
+    await expect(drawer.getByRole('region', { name: '로그 검증 근거' })).toBeVisible();
+  }
+});

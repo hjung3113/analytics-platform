@@ -5,7 +5,7 @@ import { formatNumber, isRecord, personFallbackLabel, type AuditEvent, type Text
 import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ProtectedModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProtectedPresentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
-import { isLegacyRoundView } from '../round-address';
+import { acceptsRoundReturn, isLegacyRoundView, projectRoundAddress } from '../round-address';
 import { isModelHierarchyNodeId } from '../hierarchy';
 import { lifecycleMessages } from '../messages';
 import { timeInputIn } from './timeInput';
@@ -327,9 +327,14 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     const url = new URL(to, 'https://host.invalid');
     const match = /^\/log\/models\/([^/]+)(?:\/rounds\/([^/]+))?$/.exec(url.pathname);
     const view = url.searchParams.get('view');
-    const roundView = view === 'history' || view === 'vf-review' || view === 'gate' ? view : null;
     const model = /^\/log\/knowledge\/models\/([^/]+)$/.exec(url.pathname);
-    if (match?.[1] && isUuid(match[1]) && (!match[2] || isUuid(match[2]))) navigate(linkTo(match[2] ? 'log-model-round' : 'log-model-project', { params: { projectId: match[1], ...(match[2] ? { roundId: match[2] } : {}) }, page: { node: match[1].toLowerCase() === params.projectId?.toLowerCase() ? pageParam('node') : null, ...(match[2] && roundView ? { view: roundView } : {}), ...Object.fromEntries(['request', 'attempt'].flatMap(key => { const value = url.searchParams.get(key); return value && isUuid(value) ? [[key, value]] : []; })) }, returnTo: true }));
+    if (match?.[1] && isUuid(match[1]) && (!match[2] || isUuid(match[2]))) {
+      const node = match[1].toLowerCase() === params.projectId?.toLowerCase() ? pageParam('node') : null;
+      const round = match[2] ? projectRoundAddress(match[2], view && isLegacyRoundView(view) ? view : undefined) : {};
+      navigate(linkTo('log-model-project', { params: { projectId: match[1] }, returnTo: true, page: {
+        ...Object.fromEntries(url.searchParams), ...round, node,
+      } }));
+    }
     else if (model?.[1] && isUuid(model[1])) navigate(linkTo('log-knowledge-model', { params: { modelId: model[1] }, returnTo: true }));
     else if (url.pathname === '/log/models') navigate(linkTo('log-models'));
     else if (url.pathname === '/log/validation-requests') navigate(linkTo('log-validation-requests', { page: Object.fromEntries(url.searchParams) }));
@@ -347,6 +352,12 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const [resetLogsFor, setResetLogsFor] = useState<string>();
   const clearLogsReset = useCallback(() => setResetLogsFor(undefined), []);
   const isWorkspace = !!projectId && !roundId;
+  const returnTo = isWorkspace && pageParam('round') ? pageParam('returnTo') : null;
+  const uncheckedReturn = returnTo !== null &&
+    !acceptsRoundReturn(platform.registry, returnTo, platform.global.scopeId, platform.returnOrigin());
+  useLayoutEffect(() => {
+    if (uncheckedReturn) setPage({ returnTo: null }, { replace: true });
+  }, [uncheckedReturn, setPage]);
   const logsResetKey = `${sessionGeneration}:${projectId}`;
   const recoveringLogsAddress = resetLogsFor === logsResetKey && pageParam('stage') === 'validate' && !pageParam('round');
   const selection = pageParam('request');

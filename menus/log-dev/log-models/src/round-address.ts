@@ -1,4 +1,4 @@
-import { buildQuery, ContractError, isAppRelativePath, isUuid, parseQuery, type Pair } from '@ap/contracts';
+import { ADDRESS_STATE_KEY, buildQuery, ContractError, isAppRelativePath, isUuid, parseQuery, type Pair } from '@ap/contracts';
 import { pathFor, type Registry } from '@ap/kernel';
 
 const stagesByView = {
@@ -15,8 +15,22 @@ export function isLegacyRoundView(view: string): view is keyof typeof stagesByVi
   return Object.hasOwn(stagesByView, view);
 }
 
+export function projectRoundAddress(roundId: string, view: keyof typeof stagesByView = 'verify') {
+  return { round: roundId.toLowerCase(), stage: stagesByView[view], view };
+}
+
+type ReturnOrigin = { href: string; accepted: boolean; recorded?: boolean; revertedContext: readonly string[] };
+
+export function acceptsRoundReturn(registry: Registry, value: string, scopeId: string | null, origin?: ReturnOrigin): boolean {
+  const safe = registry.safeReturnTo(value);
+  if (!safe || (origin && (!origin.accepted || origin.revertedContext.includes('scope')))) return false;
+  const search = new URL(safe, 'https://app.invalid').searchParams;
+  if (search.has(ADDRESS_STATE_KEY)) return origin?.recorded === true && origin.href === safe;
+  return search.get('scopeId') === scopeId;
+}
+
 /** Translate a resolved app-relative v1 address. Kernel resolves short addresses and the deployment base at its boundary. */
-export function mapLegacyRoundAddress(registry: Registry, href: string): string | null {
+export function mapLegacyRoundAddress(registry: Registry, href: string, origin?: ReturnOrigin): string | null {
   const hashAt = href.indexOf('#');
   const address = hashAt < 0 ? href : href.slice(0, hashAt);
   const queryAt = address.indexOf('?');
@@ -34,12 +48,14 @@ export function mapLegacyRoundAddress(registry: Registry, href: string): string 
     if (error instanceof ContractError) return null;
     throw error;
   }
-  if (parsed.extras.some(([key]) => key === 's')) return null;
+  if (parsed.extras.some(([key]) => key === ADDRESS_STATE_KEY)) return null;
   const state = new Map(parsed.page);
   const view = state.get('view') ?? (state.has('vfItem') && state.has('request') && state.has('attempt') ? 'vf-review' : 'verify');
   const page = parsed.page.filter(([key, value]) => {
-    if (key === 'tab' || key === 'page' || key === 'view') return false;
-    if (key === 'returnTo') return registry.safeReturnTo(value) !== null;
+    if (key === 'view') return false;
+    if (key === 'tab' && (value === 'rounds' || value === 'history')) return false;
+    if (key === 'page' && /^[1-9]\d{0,6}$/.test(value) && Number(value) <= 1000001) return false;
+    if (key === 'returnTo') return acceptsRoundReturn(registry, value, parsed.global.scopeId, origin);
     return destination.pageKeys?.includes(key);
   });
   page.push(['round', roundId.toLowerCase()], ['stage', isLegacyRoundView(view) ? stagesByView[view] : 'validate'], ['view', view]);

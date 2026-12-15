@@ -158,7 +158,6 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
 }) {
   const workspace = visible ? data : null;
   const { lang, tx } = useHostText();
-  const navigate = useLifecycleNavigate();
   const project = workspace?.project;
   const [kickoffResult, setKickoffResult] = useState<WriteResult | null>(null);
   const kickoffError = project?.stage === 'registered' && kickoffResult && kickoffResult.outcome !== 'ok' ? kickoffResult : null;
@@ -244,7 +243,7 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
   const setRoundState: ScreenProps['setState'] = props.setState && ((patch, options) => {
     // Navigation from an inferred step pins its owner in the same history entry.
     const stage = roundMode === 'gate' ? 'review' : roundMode ?? 'validate';
-    props.setState?.({ ...patch, round: selected?.id, ...(Object.hasOwn(patch, 'view') ? { stage } : {}) }, options);
+    props.setState?.({ ...(Object.hasOwn(patch, 'view') ? { stage } : {}), ...patch, round: selected?.id }, options);
   });
   const formatCount = files?.formatCount ?? ((value: number) => new Intl.NumberFormat(lang).format(value));
   const materialsId = useId();
@@ -283,9 +282,11 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
     if (id === 'upload') move('logs', undefined);
     else if (id !== selected?.id || showUpload) move(showUpload || selectedStage === 'gate' ? 'logs' : selectedStage, id);
   }
-  function openRoundDetails(id: string) {
-    if (recoveringLogs && props.setState) props.setState({ ...workspaceRoundPanelAddress, stage: 'validate', view: 'verify', round: id });
-    else navigate('round', props.projectId, id);
+  function openRoundDetails(id: string, gate = false) {
+    const stage = gate ? 'review' : 'validate';
+    workspaceOwner.send(() => pageMove(props, {
+      ...workspaceRoundPanelAddress, stage, view: gate ? 'gate' : 'verify', round: id,
+    }, () => setRoundAddressWarning(null), () => { setLocalRound(id); setStageValue(stage); }));
   }
   async function runKickoff(button: HTMLButtonElement, fromVersion: string, write: () => Promise<WriteResult>) {
     const cancelFocus = onKickoffStart(button);
@@ -345,11 +346,7 @@ function WorkspaceBody({ data, workspaceOwner, projectSubject, projectQuery, vis
   const kickoff = !keepUnavailable && workspace && project?.stage === 'registered' && (!project.openRound || open?.id === selected?.id && !!open)
     ? <WorkspaceKickoff workspace={workspace} allowed={props.canProject} canGate={rights.canGate} pending={kickoffAction.pending}
       error={kickoffError} onStart={startKickoff} onRetry={retryKickoff}
-      onOpenRound={id => {
-        if (!recoveringLogs) navigate('round', props.projectId, id, rights.canGate ? { view: 'gate' } : undefined);
-        else if (rights.canGate) move('gate', id);
-        else openRoundDetails(id);
-      }} />
+      onOpenRound={id => openRoundDetails(id, rights.canGate)} />
     : null;
   const actionHere = !keepUnavailable && workspace && stages && (selectedStage === stages.next || showLogs && stages.next === 'validate' && stages.action.kind === 'validate')
     ? <WorkspaceAction workspace={workspace} progress={stages} onRequest={() => {

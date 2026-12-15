@@ -38,7 +38,7 @@ import {
 import { useVfItemDrawer } from './useVfItemDrawer';
 
 
-const ROUND_MENU = 'log-model-round';
+const PROJECT_MENU = 'log-model-project';
 const PAGE_LIMIT = 50;
 const STACKS = ['defects', 'reconfirm'] as const;
 const linkClass = 'min-w-0 truncate text-accent-primary hover:underline';
@@ -154,9 +154,12 @@ export default function DefectsPage(_props: PageProps) {
     /** Which list the item link sits in, so a closed drawer returns focus within that list. */
     itemScope = 'defects',
   ) => {
-    const link = resolveLink(ROUND_MENU, {
-      params: { projectId: row.projectId, roundId: row.roundId },
+    const link = resolveLink(PROJECT_MENU, {
+      params: { projectId: row.projectId },
       page: {
+        round: row.roundId,
+        stage: target === 'item' ? 'review' : 'validate',
+        view: target === 'item' ? 'vf-review' : 'verify',
         request: row.requestId,
         attempt: row.attemptId,
         ...(target === 'item' ? { vfItem: row.itemId } : {}),

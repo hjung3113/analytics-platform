@@ -127,13 +127,18 @@ async function installRoundScrollFixture(page: Page) {
 }
 
 test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
-  test('legacy Round addresses and the project address restore the same Round selection before cutover', async ({ page }, testInfo) => {
+  test('opens legacy Round links in the project and preserves address state', async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
     const selection = `request=${REQUEST}&attempt=${ATTEMPT}&view=history&node=${encodeURIComponent(modelNode)}`;
     for (const path of [roundPath, `/log/models/${PROJECT}/rounds/${ROUND}`]) {
+      await page.goto('/log-dev/log-models?v=1');
+      await expect(page.getByRole('table', { name: '모델 목록' })).toBeVisible();
+      const before = page.url();
       await page.goto(`${path}?v=1&${selection}`);
-      await expect(page).toHaveURL(url => url.pathname === roundPath && url.searchParams.get('attempt') === ATTEMPT);
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND && url.searchParams.get('attempt') === ATTEMPT);
       await expect(page.getByRole('table', { name: '차수 검증 실행 요청' })).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(before);
     }
     await page.goto(`${projectPath}?v=1&round=${ROUND}&stage=validate&${selection}`);
     await expect(page.getByRole('tab', { name: '설정·이력' })).toHaveAttribute('aria-selected', 'true');
@@ -263,7 +268,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
       const assertDiagnostic = async () => {
         await expect(detail.getByRole('heading', { name: '시도 전체 분석 · 긴 설명', exact: true })).toBeVisible();
         await expect(detail.getByRole('table', { name: '합성 16열 표', exact: true })).toBeVisible();
-        await expect(page).toHaveURL(url => url.pathname === path.split('?')[0] &&
+        await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
           url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT &&
           url.searchParams.get('diagnostic') === DIAGNOSTIC && url.searchParams.get('view') === 'diagnostics');
       };
@@ -286,25 +291,28 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     { label: 'VF queue', pathname: '/log-dev/log-my-queue', role: 'engineer', name: '로그 검증 항목 VF-002 열기', item: 'VF-002', returns: true },
     { label: 'Defects', pathname: '/log-dev/log-defects', role: 'engineer', name: '로그 검증 항목 VF-001 열기', item: 'VF-001', returns: false },
   ] as const) {
-    test(`${label} links restore the exact item on the project address`, async ({ page }, testInfo) => {
+    test(`opens the canonical Project Round address from every producer (${label})`, async ({ page }, testInfo) => {
       await signInAs(page, role);
       await page.goto(pathname);
       const link = page.getByRole('link', { name }).first();
       await expect(link).toBeVisible();
       const produced = new URL((await link.getAttribute('href'))!, page.url());
-      expect(produced.pathname).toBe(roundPath);
-      expect(Object.fromEntries(produced.searchParams)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, vfItem: item });
-      const returnTo = produced.searchParams.get('returnTo');
+      expect(produced.pathname).toBe(projectPath);
+      expect(Object.fromEntries(produced.searchParams)).toMatchObject({
+        round: ROUND, stage: 'review', view: 'vf-review', request: REQUEST, attempt: ATTEMPT, vfItem: item,
+      });
+      await link.click();
+      const drawer = page.getByRole('dialog', { name: item, exact: true });
+      await drawer.getByRole('link', { name: item, exact: true }).click();
+      await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
+        url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT);
+      const returnTo = new URL(page.url()).searchParams.get('returnTo');
       if (returns) expect(returnTo).toContain(pathname);
       else expect(returnTo).toBeNull();
-
-      // Exercise the destination directly while the producer still opens the standalone Round.
-      produced.pathname = projectPath;
-      produced.searchParams.set('round', ROUND);
-      produced.searchParams.set('stage', 'review');
-      produced.searchParams.set('view', 'vf-review');
-      await page.goto(produced.href);
-      const drawer = page.getByRole('dialog', { name: item, exact: true });
+      if (returns) await expect(page.locator('[data-return-row]').getByRole('link')).not.toHaveText('← 이전 화면으로 돌아가기');
+      const destination = page.url();
+      await page.reload();
+      await expect(page).toHaveURL(destination);
       await expect(drawer.getByRole('region', { name: '로그 검증 근거' })).toBeVisible();
       await expect(page.getByRole('dialog')).toHaveCount(1);
       const back = page.locator('[data-return-row]').getByRole('link');
@@ -337,24 +345,12 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page).toHaveURL(url => url.pathname === projectPath);
     await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
-    await expect(page).toHaveURL(url => url.pathname === roundPath);
-    const modelRound = new URL(page.url());
-    modelRound.pathname = projectPath;
-    modelRound.searchParams.set('round', ROUND);
-    modelRound.searchParams.set('stage', 'validate');
-    modelRound.searchParams.set('view', 'verify');
-    await page.goto(modelRound.href);
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND && url.searchParams.get('view') === 'verify');
     await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
 
     await page.goto(`/log-dev/log-validation-requests?request=${REQUEST}`);
     await page.getByRole('button', { name: '차수 결과 열기' }).click();
-    await expect(page).toHaveURL(url => url.pathname === roundPath && url.searchParams.get('request') === REQUEST);
-    const requestedRound = new URL(page.url());
-    requestedRound.pathname = projectPath;
-    requestedRound.searchParams.set('round', ROUND);
-    requestedRound.searchParams.set('stage', 'validate');
-    requestedRound.searchParams.set('view', 'verify');
-    await page.goto(requestedRound.href);
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND && url.searchParams.get('request') === REQUEST);
     await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
     await expect(page).toHaveURL(url => url.searchParams.get('request') === REQUEST && url.searchParams.get('attempt') === ATTEMPT);
     await evidence(page, testInfo, 'project-round-from-validation-request');
@@ -363,7 +359,9 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
   test('standalone Round keeps its Main scroll range during a protected re-read', async ({ page }, testInfo) => {
     await installRoundScrollFixture(page);
     await signInAs(page, 'admin');
+    // Keep the old inbound address and all frame checks while testing the new scroll owner.
     await page.goto(`${roundPath}?request=${REQUEST}&attempt=${ATTEMPT}&view=history`);
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND);
     const main = page.getByRole('main');
     const workbench = main.getByTestId('result-first-workbench');
     const history = main.getByRole('tab', { name: '설정·이력' });
@@ -487,7 +485,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-current', 'location');
     await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(roundPath));
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND);
     expect(new URL(page.url()).searchParams.get('node')).toBe(modelNode);
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-current', 'location');
     await evidence(page, testInfo, 'model-hierarchy-project');
@@ -565,7 +563,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page).toHaveURL(new RegExp(`/log-dev/log-model-project/${PROJECT}`));
     await page.getByRole('button', { name: '로그', exact: true }).click();
     await page.getByRole('button', { name: '차수 상세', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(roundPath));
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND);
     await expect(page.getByRole('table', { name: '규칙 결과', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Gate 결정', exact: true }).click();
     const gate = page.getByRole('dialog', { name: 'Gate 결정' });
@@ -685,7 +683,8 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page).toHaveURL(/sourceTab=sequence/);
     await page.getByRole('tab', { name: '결과·결함' }).click();
     await expect(page.getByRole('button', { name: 'Gate 결정', exact: true })).toBeVisible();
-    await expect(page).not.toHaveURL(/view=/);
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND &&
+      url.searchParams.get('view') === 'verify');
   });
 
   test('request drawer restores from URL and opens its Round result', async ({ page }, testInfo) => {
@@ -694,7 +693,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await expect(page.getByRole('heading', { name: '검증 실행 요청 상세' })).toBeVisible();
     await expect(page.getByRole('region', { name: '시도 이력', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '차수 결과 열기' }).click();
-    await expect(page).toHaveURL(new RegExp(roundPath));
+    await expect(page).toHaveURL(url => url.pathname === projectPath && url.searchParams.get('round') === ROUND);
     await evidence(page, testInfo, 'request-round-route');
   });
 

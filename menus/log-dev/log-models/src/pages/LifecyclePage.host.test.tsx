@@ -633,7 +633,8 @@ describe('lifecycle interactions with the real Kernel host', () => {
     click(button('로그'));
     await waitFor(() => expect(button('차수 상세')).toBeTruthy());
     click(button('차수 상세'));
-    await waitFor(() => expect(window.location.pathname).toBe(`/logDev/log-model-round/${ID}/${ID}`));
+    await waitFor(() => expect(window.location.pathname).toBe(`/logDev/log-model-project/${ID}`));
+    expect(query().get('round')).toBe(ID);
     expect(query().get('node')).toBe(node);
   });
   it('keeps the one request and its results mounted on rule page two and returns with Previous', async () => {
@@ -919,7 +920,8 @@ describe('result-first selection (#1809)', () => {
     mount(`&request=${ID}`, 1, 'requests');
     await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('차수 결과 열기'));
     click(button('차수 결과 열기', element('[role="dialog"]')));
-    await waitFor(() => expect(window.location.pathname).toBe(`/logDev/log-model-round/${ID}/${ID}`));
+    await waitFor(() => expect(window.location.pathname).toBe(`/logDev/log-model-project/${ID}`));
+    expect(query().get('round')).toBe(ID);
     expect(query().get('request')).toBe(ID);
     expect(query().get('attempt')).toBe(ID);
   });

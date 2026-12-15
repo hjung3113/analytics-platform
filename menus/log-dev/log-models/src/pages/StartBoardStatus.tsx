@@ -5,6 +5,7 @@ import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, evaluateSubje
 import { PlatformLink, useI18n, useMenuFetch, usePlatform, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
 import { Button, Callout, EmptyState, Input, StatusBadge, useImeEnterGuard } from '@ap/ui';
 import { GATE_DECIDE, ITEM_DECIDE, PROJECT_ACTIVITY_INVALIDATED_BY, ROUND_MANAGE, isVfItemId } from '../endpoints';
+import { projectRoundAddress } from '../round-address';
 import { startBoardText as text } from '../messages';
 import { startBoardReviewSource, type StartBoardReviewRow, type StartBoardReviewSource } from '../start-board-review-slot';
 import { protectedLifecycleApi } from './lifecycleApi';
@@ -22,7 +23,6 @@ export const MODEL_PICKER_PAGE_SIZE = 10;
 const PREVIEW_LIMIT = 4;
 const MODEL_MENU = 'log-models';
 const PROJECT_MENU = 'log-model-project';
-const ROUND_MENU = 'log-model-round';
 const REVIEW_MENU = 'log-my-queue';
 const LINK_CLASS = 'text-accent-primary hover:underline';
 const DASH = '—';
@@ -104,7 +104,7 @@ function useProjectColumns(canUpload: boolean): PlatformColumn<ProjectModel>[] {
       ? resolveLink(PROJECT_MENU, { params: { projectId }, page: stage ? { stage } : undefined, returnTo: true }) : undefined;
     const roundLink = ({ projectId, latestRound }: ProjectModel['project'], view?: 'gate') =>
       latestRound && isUuid(projectId) && isUuid(latestRound.id)
-        ? resolveLink(ROUND_MENU, { params: { projectId, roundId: latestRound.id }, page: view ? { view } : undefined, returnTo: true })
+        ? resolveLink(PROJECT_MENU, { params: { projectId }, page: projectRoundAddress(latestRound.id, view), returnTo: true })
         : undefined;
     const stageLabel = (stage: string) => Object.hasOwn(STAGE_TEXT, stage) ? tx(STAGE_TEXT[stage]) : DASH;
     const labelForRound = (project: ProjectModel['project']) => {
@@ -183,9 +183,9 @@ function ReviewItemCell({ row, control, itemContext }: {
   const wrapClass = itemText !== plainItem || requestSuffix ? 'whitespace-normal wrap-anywhere' : undefined;
   const { projectId, roundId, requestId, attemptId, itemId } = row;
   const validTarget = [projectId, roundId, requestId, attemptId].every(isUuid) && isVfItemId(itemId);
-  const link = validTarget && resolveLink(ROUND_MENU, {
-    params: { projectId, roundId },
-    page: { request: requestId, attempt: attemptId, vfItem: itemId },
+  const link = validTarget && resolveLink(PROJECT_MENU, {
+    params: { projectId },
+    page: { ...projectRoundAddress(roundId, 'vf-review'), request: requestId, attempt: attemptId, vfItem: itemId },
     returnTo: true,
   });
   return link && link.allowed

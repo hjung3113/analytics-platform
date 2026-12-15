@@ -165,7 +165,7 @@ function VfItemContent({
   onOpenIssue, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, query, blocked, drawer, issueOffer, decisionSend, receiptRetry,
 }: Props & { query: ReadState<VfReview>; blocked: VfBlock | null; drawer: DrawerBinding; issueOffer: ReturnType<typeof useVfIssueOffer>; decisionSend: DrawerBinding['send']; receiptRetry?: (() => void) | undefined }) {
   const { tx } = useI18n();
-  const { absoluteUrl, route, toast } = usePlatform();
+  const { absoluteUrl, pageParam, route, toast } = usePlatform();
   const { observeRead } = writes;
   const [authorized, setAuthorized] = useState(false);
   function decideWhenHeld(run: () => void) {
@@ -260,7 +260,8 @@ function VfItemContent({
     titleLines: 2,
     subtitle: authorized ? tx(vfText.item) : undefined,
     onClose, returnFocusRef,
-    copyPage: authorized && route?.menu.id === 'log-model-round' ? {} : null,
+    copyPage: authorized && (route?.menu.id === 'log-model-round' ||
+      (route?.menu.id === 'log-model-project' && pageParam('vfItem')?.toLowerCase() === itemId.toLowerCase())) ? {} : null,
     ...(authorized && fullPageHref ? { fullPageHref } : {}),
     headerActions: authorized && copyHref ? <DetailPanelHeaderActions copyUrl={absoluteUrl(copyHref)}
       messages={{ copy: tx(vfItemText.copyLink), success: tx(vfItemText.linkCopied), error: tx(vfItemText.copyFailed) }}

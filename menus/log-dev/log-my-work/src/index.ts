@@ -25,7 +25,7 @@ export const manifests: MenuEntry[] = [
       },
     },
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
-    linkTargets: { optional: ['log-model-round'] },
+    linkTargets: { optional: ['log-model-project'] },
     component: lazy(() => import('./pages/MyQueuePage')),
   },
   {
