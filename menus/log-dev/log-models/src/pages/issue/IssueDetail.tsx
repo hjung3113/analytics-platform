@@ -1,12 +1,13 @@
 import { LifecycleDetailDrawer } from '../LifecycleDetailDrawer';
-import { FileAttachmentRegion, LoadingBlock, OutcomeView, RowReferenceChip, StateMessage, useCursorWalk, useDetailPartLoading, useDetailReading, useFileAttachments, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
+import { FileAttachmentRegion, LoadingBlock, OutcomeView, RowReferenceChip, StateMessage, useCursorWalk, useDetailPartLoading, useDetailReading, useFileAttachmentPreview, type DetailDrawerRegions, type FileAttachmentsOptions } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatSummaryTime, useActorLabels, useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, FieldList, FieldRow, StatusBadge, TransientOverlayScope } from '@ap/ui';
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleAlert } from 'lucide-react';
 import { ISSUE_STATE_TEXT, evaluateSubject, proveRead, requireRight, useSubject, type Action, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { isUuid, issueAttachmentPreviewEndpoint, validationIssueAttachFiles, validationIssueDeleteFile, type IssueActivityPage, type Round, type ValidationIssueDetail } from '../../endpoints';
+import { isUuid, issueAttachmentPreviewEndpoint, validationIssueDeleteFile, type IssueActivityPage, type Round, type ValidationIssueDetail } from '../../endpoints';
 import { fileMessages, issueText } from '../../messages';
+import { IssueAttachmentContext, IssueAttachmentOwner, type IssueLinkAdmission } from './IssueAttachmentOwner';
 import { IssueActivity, type IssueFilter } from './IssueActivity';
 import { IssueComposer, type IssueComments } from './IssueComposer';
 import { IssueOccurrences } from './IssueOccurrences';
@@ -29,7 +30,9 @@ type Props = IssueDetailParts & {
  * the detail joins it.
  */
 export function IssueDetail(props: Props) {
-  return <PeopleNamesScope><IssueDetailBody {...props} /></PeopleNamesScope>;
+  const owner = useContext(IssueAttachmentContext);
+  const detail = <PeopleNamesScope><IssueDetailBody {...props} /></PeopleNamesScope>;
+  return owner !== undefined && props.hostRoundId ? detail : <IssueAttachmentOwner key={props.issueId} issueId={props.issueId}>{detail}</IssueAttachmentOwner>;
 }
 
 function IssueDetailLoading({ loading }: { loading: boolean }) {
@@ -86,25 +89,29 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     useNext: cursor => api.useRead<IssueActivityPage>('validationIssueActivity', { ...filesParams, cursor }, cursor !== undefined && !!readable, binding),
     select: page => ({ rows: page.rows, cursor: page.olderCursor }),
   });
-  const { send: sendLink } = useSubject(evaluateSubject(identity, exactIssue, requireRight(!pages.blocked && !filePages.blocked && canContribute)));
-  const admitLink = useCallback(() => {
-    const decision = sendLink();
-    return decision === 'send' && parentReading.current ? 'wait' : decision;
-  }, [sendLink]);
+  const bindingOwner = useContext(IssueAttachmentContext);
+  const attachmentOwner = bindingOwner?.issueId === issueId ? bindingOwner : null;
+  const publish = attachmentOwner?.publish;
+  const fileProof = proveRead(firstFiles, page => page);
+  const linkSubject = evaluateSubject(identity, exactIssue, fileProof,
+    requireRight(!pages.blocked && !filePages.blocked && canContribute));
+  let linkAdmission: IssueLinkAdmission = 'wait';
+  if (linkSubject.isLost || linkSubject.gateClosed) linkAdmission = 'discard';
+  else if (linkSubject.isHeld && !outerReading) linkAdmission = 'send';
+  useLayoutEffect(() => () => publish?.('wait'), [publish]);
+  useLayoutEffect(() => { publish?.(linkAdmission); }, [linkAdmission, publish]);
   const files = filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.action === 'attached' && entry.fileName !== null
     ? [{ id: entry.attachmentId, fileName: entry.fileName, sizeBytes: entry.sizeBytes, uploadedBy: entry.actorId, uploadedAt: entry.at }] : []);
   const archivedAttachmentIds = new Set(filePages.rows.flatMap(entry => entry.kind === 'attachment' && entry.fileName === null
     ? [entry.attachmentId] : []));
   const send = comments.state(issueId);
   const commentLocked = comments.busy || send?.status === 'unconfirmed';
-  const attach = useMenuAction(validationIssueAttachFiles);
   const remove = useMenuAction(validationIssueDeleteFile);
   const { fetch } = useMenuFetch(issueAttachmentPreviewEndpoint);
-  const preview = useFileAttachments({
+  const preview = useFileAttachmentPreview({
     files: filePages.blocked ? [] : files, canCite: !!citations && canContribute && !commentLocked,
     archivedAttachmentIds, citationCheckPending: loadingFiles,
     draft: citations?.draft ?? null, updateDraft: update => citations?.updateDraft(update),
-    linkFile: id => attach.run({ issueId, attachmentIds: [id] }), linkPending: attach.pending, admitLink,
     fetchPreview: (request, signal) => {
       if (!livePreview.current) return Promise.reject(new DOMException('Issue preview retired', 'AbortError'));
       return fetch({ ...request, issueId }, signal);
@@ -144,6 +151,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     more: pages.cursor && !pages.error ? pages.load : undefined,
   };
 
+  const link = attachmentOwner?.link ?? { attach: () => {}, pending: false, failures: [] };
   const showFiles = !!readable && !filePages.blocked;
   const uploader = useActorLabels(showFiles ? files.map(file => file.uploadedBy) : []);
   let regions: DetailDrawerRegions;
@@ -169,8 +177,8 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           : null}
         {pages.cursor && !pages.error ? <Button className="justify-self-start" size="sm" variant="outline" disabled={pages.loading} onClick={pages.load}>{tx(issueText.moreOccurrences)}</Button> : null}
         <IssueDetailLoading loading={loadingFiles || roundNamesLoading} />
-        {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute} canDelete={canDelete}
-          onPreview={openFile} link={preview.link} attachmentQueryPending={loadingFiles} status={fileStatus}
+        {showFiles && <FileAttachmentRegion generation={issueId} files={files} canAttach={canContribute && !!attachmentOwner} canDelete={canDelete}
+          onPreview={openFile} link={link} attachmentQueryPending={loadingFiles} status={fileStatus}
           linkFailed={fileMessages.linkFailed} deleteHint={outerReading ? fileMessages.reading : fileMessages.removeHint} deletePending={remove.pending}
           disabledReason={outerReading ? tx(fileMessages.reading) : undefined}
           deleteFile={(attachmentId, reason) => dispatch(() => remove.run({ issueId, attachmentId, reason }))}

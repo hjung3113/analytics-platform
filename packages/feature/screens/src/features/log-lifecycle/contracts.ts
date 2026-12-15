@@ -1,4 +1,4 @@
-import type { ProtectedRead, SubjectHandle } from './readAdmission';
+import type { NextStepDecision, ProtectedRead, SubjectHandle } from './readAdmission';
 import type { ComponentType, ReactNode, RefObject } from 'react';
 import type { VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
 import type { VfBlock, VfReference, VfReview, VfTarget } from './VfReview.types';
@@ -268,7 +268,7 @@ export type ProjectSoftwarePickerProps = {
   disabled: boolean;
   error: string | undefined;
 };
-export type Presentation = { useReading?(): boolean; issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string, rounds: readonly Pick<RoundWorkspace['rounds'][number], 'id' | 'seq'>[]): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
+export type Presentation = { useReading?(): boolean; issueDetail?(parts: IssueDetailParts): ReactNode; /** Owns attachment writes for the selected Issue across recoverable Round errors. */ issueAttachmentOwner?(parts: { issueId: string; admitRound(): NextStepDecision; children: ReactNode }): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string, rounds: readonly Pick<RoundWorkspace['rounds'][number], 'id' | 'seq'>[]): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
 export type ProtectedRegionParts = {
   identity: string;
   reading: boolean;

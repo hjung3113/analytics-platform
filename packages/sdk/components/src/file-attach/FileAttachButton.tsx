@@ -32,7 +32,10 @@ type DropZoneIntake = {
 };
 
 /** Stored file reference. A recovered receipt may only have its ID and display name. */
-export type FileAttachBatchReceipt = Pick<UploadedFile, 'id' | 'name'> & Partial<Omit<UploadedFile, 'id' | 'name'>>;
+export type FileAttachBatchReceipt = Pick<UploadedFile, 'id' | 'name'> & Partial<Omit<UploadedFile, 'id' | 'name'>> & {
+  /** Filename from the local pick, for display. The stored name remains canonical. */
+  selectedName?: string;
+};
 
 /** The consumer decides whether the SDK can release the uploaded receipts. */
 export type FileAttachBatchDecision =
@@ -65,6 +68,8 @@ export type FileAttachStagedBatch = {
 export type FileAttachHandoffDropZoneOptions = BatchOptions & {
   /** Optional staged inspection request, consumed once by the current upload owner. */
   stagedBatch?: FileAttachStagedBatch;
+  /** Include the locally selected filename with newly uploaded handoff receipts. */
+  includeSelection?: boolean;
   onBatchUploaded?: never;
   /**
    * Receives stored files in selection order. Return void or accepted to release them, refused to
@@ -111,7 +116,7 @@ type UploadRow = PickedFile & (
 ) | { id: string; name: string; state: 'unreadable' }
   | { id: string; state: 'declined'; receipt: FileAttachBatchReceipt; reason: Text };
 
-type StoredReceipt = { state: 'stored'; receipt: UploadedFile } | { state: 'staged'; receipt: FileAttachBatchReceipt };
+type StoredReceipt = { state: 'stored'; receipt: UploadedFile & Pick<FileAttachBatchReceipt, 'selectedName'> } | { state: 'staged'; receipt: FileAttachBatchReceipt };
 type BatchFile = StoredReceipt | { state: 'rejected' | 'pending' | 'failed' } | { state: 'declined'; receipt: FileAttachBatchReceipt };
 const isStored = (file: BatchFile): file is StoredReceipt => file.state === 'stored' || file.state === 'staged';
 type StagedClaim = { owner: object; attempted: boolean };
@@ -194,7 +199,7 @@ export function FileAttachButton(props: FileAttachButtonProps) {
   const { adapter, isCurrentGeneration } = useHostPlatform();
   const screen = useScreenIdentity();
   const [stagedClaims] = useState(() => new WeakMap<object, StagedClaim>());
-  const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone, !!props.dropZone?.onBatchUploaded, !!props.dropZone?.onBatchHandoff, !!props.dropZone?.waitStatus, props.dropZone?.sortPending]);
+  const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone, !!props.dropZone?.onBatchUploaded, !!props.dropZone?.onBatchHandoff, !!props.dropZone?.waitStatus, props.dropZone?.sortPending, props.dropZone && 'includeSelection' in props.dropZone && props.dropZone.includeSelection === true]);
   return <FileUploadSession key={key} {...props} adapter={adapter} isCurrentGeneration={isCurrentGeneration} stagedClaims={stagedClaims} />;
 }
 
@@ -479,7 +484,7 @@ function FileUploadSession({
     removeRow(row.id);
   }
 
-  function receiveFile(id: string, stored: UploadedFile) {
+  function receiveFile({ id, file }: PickedFile, stored: UploadedFile) {
     uncertain.current.delete(id);
     removeRow(id);
     if (atomic || waitStatus) setSuccessful(count => count + 1);
@@ -489,7 +494,11 @@ function FileUploadSession({
     }
     const current = receipts.current;
     if (!current?.has(id)) return;
-    current.set(id, { state: 'stored', receipt: copyReceipt(stored) });
+    const receipt = copyReceipt(stored);
+    const includeSelection = dropZone && 'includeSelection' in dropZone && dropZone.includeSelection;
+    current.set(id, { state: 'stored', receipt: includeSelection
+      ? { ...receipt, selectedName: file.name }
+      : receipt });
     finishBatch(current);
   }
 
@@ -552,7 +561,7 @@ function FileUploadSession({
       putRow(refusal ? { ...picked, state: 'refused', refusal: { reason: refusal } } : { ...picked, state: 'failed', reason: failureReason, code });
       return;
     }
-    receiveFile(id, stored);
+    receiveFile(picked, stored);
     return 'uploaded';
   }
 

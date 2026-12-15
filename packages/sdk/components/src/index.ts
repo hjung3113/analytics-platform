@@ -23,7 +23,7 @@ export { ActivityStream, type ActivityStreamEntry, type ActivityStreamProps } fr
 export { RichCommentComposer, useCommentFieldErrorText, type RichCommentComposerProps } from './activity/RichCommentComposer';
 export { FileAttachButton, type FileAttachBatchDecision, type FileAttachBatchReceipt, type FileAttachBatchDropZoneOptions, type FileAttachHandoffDropZoneOptions, type FileAttachStagedBatch, type FileAttachButtonProps, type FileAttachDropZoneOptions, type FileAttachRejection } from './file-attach/FileAttachButton';
 export { FileAttachmentRegion, FileAttachmentEntry, type FileAttachmentRegionProps } from './file-attach/FileAttachmentRegion';
-export { useFileAttachments, attachmentReferenceError, type AttachmentFileRow, type FileAttachmentsOptions, type FileCitationDraft } from './file-attach/useFileAttachments';
+export { useFileAttachments, useFileAttachmentPreview, useFileLinkQueue, attachmentReferenceError, type AttachmentFileRow, type FileAttachmentsOptions, type FileCitationDraft } from './file-attach/useFileAttachments';
 export { FileLink, type FileLinkProps } from './file-attach/FileLink';
 export { FilePreview, type FilePreviewProps } from './file-preview/FilePreview';
 export { RowReferenceChip, type RowReferenceChipProps } from './file-preview/RowReferenceChip';

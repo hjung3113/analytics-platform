@@ -55,8 +55,9 @@ function RefreshModels() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, budgetInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen, writeRefusal, proofFixture }: {
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, budgetInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen, writeRefusal, proofFixture, fileDownloadHref }: {
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
+  fileDownloadHref?: (id: string) => string;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
   beforeUpload?: Promise<void>;
   uploadOverride?: (name: string, key: string) => UploadFileResponse | void | Promise<UploadFileResponse | void>;
@@ -96,6 +97,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   let expireLogs = false;
   const refusalCode = typeof refused === 'string' ? refused : 'not_unlinked';
   const adapter = testAdapter({
+    ...(fileDownloadHref && { fileDownloadHref }),
     session: () => session,
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     validateScope: async () => {
@@ -318,6 +320,46 @@ it.each(['resume', 'blocked', 'lost', 'retired', 'retarget'] as const)('holds a 
   } else {
     expect(beforeInspection).not.toHaveBeenCalled();
   }
+  expect(uploadOverride).toHaveBeenCalledOnce();
+});
+
+it('restores the selected archive name when the receipt name is normalized', async () => {
+  const selected = 'station\\west.zip';
+  const normalized = 'stationwest.zip';
+  let finishUpload!: () => void;
+  let revealModel!: () => void;
+  const uploadHold = new Promise<void>(resolve => { finishUpload = resolve; });
+  const modelHold = new Promise<void>(resolve => { revealModel = resolve; });
+  let holding = false;
+  const holdRefresh = vi.fn(async () => { if (holding) await modelHold; });
+  const beforeInspection = vi.fn();
+  const size = new Blob([syntheticFileContents]).size;
+  const uploadOverride = vi.fn(async (): Promise<UploadFileResponse> => {
+    await uploadHold;
+    return { ...saved(null), data: { id: logIds[0]!, name: normalized, size, mimeType: 'application/zip' } };
+  });
+  mount({ beforeInspection, uploadOverride, proofFixture: { holdRefresh }, fileDownloadHref: id => `/api/files/${id}` });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', [selected]);
+  await waitFor(() => expect(uploadOverride).toHaveBeenCalledExactlyOnceWith(selected, expect.any(String)));
+  holding = true;
+  const previousReads = holdRefresh.mock.calls.length;
+  click('Refresh Models fixture');
+  await waitFor(() => expect(holdRefresh).toHaveBeenCalledTimes(previousReads + 1));
+  expect(screen.queryByText(model.code, { exact: false })).toBeNull();
+  await act(async () => finishUpload());
+  expect(beforeInspection).not.toHaveBeenCalled();
+  await act(async () => revealModel());
+  const row = within(within(await screen.findByRole('list', { name: '선택한 파일 1개' })).getByRole('listitem'));
+  const download = row.getByRole('link', { name: selected });
+  expect(download).toBeVisible();
+  expect(download).toHaveAttribute('href', `/api/files/${logIds[0]}`);
+  expect(download).toHaveAttribute('download', normalized);
+  expect(row.queryByText(normalized)).toBeNull();
+  expect(row.getByText(`${size} B`)).toBeVisible();
+  expect(row.getByRole('button', { name: `${selected} 선택에서 제거` })).toBeEnabled();
+  expect(beforeInspection).toHaveBeenCalledExactlyOnceWith(logIds.slice(0, 1));
   expect(uploadOverride).toHaveBeenCalledOnce();
 });
 

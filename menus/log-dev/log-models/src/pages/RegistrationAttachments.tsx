@@ -139,7 +139,7 @@ export function useRegistrationBatch(
   if (status === 'failed') inspectionReason = tx(filesText.batchFailed);
 
   return {
-    label, size: (index: number) => lookup(ids[index] ?? '')?.size, remove, reset, onCancel, onReady, onHandoff, generation, inspectionReason,
+    label, lookup, remove, reset, onCancel, onReady, onHandoff, generation, inspectionReason,
     uploading: status === 'uploading' || status === 'repairing',
     count: state.status === 'ready' ? state.count : 0, checking,
     stagedBatch: state.status === 'staged' ? state.request : undefined,
@@ -175,7 +175,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
   const upload = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef(false);
   const displayedRows = batch.stagedBatch?.receipts ?? batch.checkingRows ?? ids.map((id, index) => ({
-    id, name: batch.label(index), size: batch.size(index),
+    ...batch.lookup(id), id, name: batch.label(index),
   }));
   const stagedCount = batch.notice || batch.ownsStagedRows ? 0 : displayedRows.length;
   const { checking } = batch;
@@ -198,7 +198,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
         label={logs ? filesText.logDrop : filesText.materialDrop}
         limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
         {...(!logs ? { hint: filesText.materialHint } : {})} pending={false} disabled={locked} reason={reason}
-        {...(logs ? { onBatchHandoff: batch.onHandoff,
+        {...(logs ? { onBatchHandoff: batch.onHandoff, includeSelection: true,
           ...(batch.stagedBatch && { stagedBatch: batch.stagedBatch }), waitStatus: {
           pendingBatchHint: text.confirmAfterLogs, ...(onWaitingReasonChange ? { onWaitingReasonChange } : {}),
         } } : { onBatchUploaded: batch.onReady })}
@@ -210,9 +210,9 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
       <div className="grid gap-1">
         <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(stagedCount, lang)))}</p>
         <ul aria-labelledby={listLabelId} tabIndex={0} className="grid max-h-40 gap-1 overflow-y-auto text-sm">
-          {displayedRows.map(({ id, name, size }) =>
-            <WorkspaceFileRow key={id} id={id} name={name} size={size}
-              action={<Button type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(name))}
+          {displayedRows.map(({ id, name, size, selectedName }) =>
+            <WorkspaceFileRow key={id} id={id} name={name} displayName={selectedName} size={size}
+              action={<Button type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(selectedName ?? name))}
                 disabled={locked || batch.checking} onClick={event => {
                   const button = event.currentTarget;
                   if (button.ownerDocument.activeElement === button) {
