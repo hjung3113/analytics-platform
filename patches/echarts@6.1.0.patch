@@ -1,114 +1,204 @@
 diff --git a/lib/animation/customGraphicTransition.js b/lib/animation/customGraphicTransition.js
 --- a/lib/animation/customGraphicTransition.js
 +++ b/lib/animation/customGraphicTransition.js
-@@ -42,7 +42,7 @@
- * under the License.
- */
- import { makeInner, normalizeToArray } from '../util/model.js';
--import { assert, bind, each, eqNaN, extend, hasOwn, indexOf, isArrayLike, keys, reduce } from 'zrender/lib/core/util.js';
-+import { assert, bind, each, eqNaN, extend, hasOwn, indexOf, isArrayLike, keys, merge, reduce } from 'zrender/lib/core/util.js';
- import { cloneValue } from 'zrender/lib/animation/Animator.js';
- import Displayable from 'zrender/lib/graphic/Displayable.js';
- import { getAnimationConfig } from './basicTransition.js';
-@@ -161,23 +161,59 @@
+@@ -180,6 +180,91 @@
      }
    }
  }
--export function applyLeaveTransition(el, elOption, animatableModel, onRemove) {
-+export function applyLeaveTransition(el, elOption, animatableModel, onRemove, scope) {
-   if (el) {
-     var parent_1 = el.parent;
-+    var remove = function () {
-+      if (parent_1 && (!scope || el.parent === parent_1)) {
-+        parent_1.remove(el);
-+      }
-+      onRemove && onRemove();
-+    };
-     var leaveToProps = transitionInnerStore(el).leaveToProps;
-     if (leaveToProps) {
-       // TODO TODO use leave after leaveAnimation in series is introduced
-       // TODO Data index?
-       var config = getElementAnimationConfig('update', el, elOption, animatableModel, 0);
--      config.done = function () {
--        parent_1 && parent_1.remove(el);
--        onRemove && onRemove();
--      };
-+      config.done = remove;
-+      if (scope) {
-+        config.scope = scope;
-+        config.aborted = function () {
-+          if (el.parent === parent_1) {
-+            el.hide();
-+            // A state change can abort during group traversal. Keep that iteration stable.
-+            Promise.resolve().then(remove);
-+          }
-+        };
-+      }
-       el.animateTo(leaveToProps, config);
-     } else {
--      parent_1 && parent_1.remove(el);
--      onRemove && onRemove();
--    }
-+      remove();
++var CUSTOM_LEAVE_SCOPE = 'custom-leave';
++export function rememberCustomLeaveAnimation(el, updateAnimation) {
++  var store = transitionInnerStore(el);
++  if (store.leaveToProps && updateAnimation !== undefined) {
++    store.customLeaveAnimation = updateAnimation;
++  }
++}
++export function hasCustomLeaveTransition(el) {
++  return !!transitionInnerStore(el).leaveToProps;
++}
++export function isCustomLeaving(el) {
++  return !!transitionInnerStore(el).customExit;
++}
++export function cancelCustomLeaveTransition(el) {
++  var store = transitionInnerStore(el);
++  var exit = store.customExit;
++  if (exit) {
++    // Revoke ownership before stopAnimation can call the old abort callback.
++    store.customExit = null;
++    el.stopAnimation(CUSTOM_LEAVE_SCOPE);
++    exit.onEnd && exit.onEnd();
++    return exit.normal;
++  }
++}
++function captureCustomLeaveState(el, leaveToProps) {
++  var normal = { ignore: el.ignore };
++  var rootKeys = [];
++  each(leaveToProps, function (value, key) {
++    if (key === 'style' || key === 'shape' || key === 'extra') {
++      normal[key] = {};
++      captureTarget(key, keys(value), normal[key]);
++    } else {
++      rootKeys.push(key);
++    }
++  });
++  captureTarget('', rootKeys, normal);
++  return normal;
++  function captureTarget(targetName, names, saved) {
++    var target = targetName ? el[targetName] : el;
++    each(names, function (name) {
++      saved[name] = target && cloneValue(target[name]);
++    });
++    if (names.length) {
++      each(el.animators, function (animator) {
++        // Finish an in-flight option transition at its normal destination.
++        if (animator.targetName === targetName && (animator.scope === 'enter' || animator.scope === 'update')) {
++          animator.saveTo(saved, names);
++        }
++      });
 +    }
 +  }
 +}
-+var CUSTOM_LEAVE_SCOPE = 'custom-leave';
-+export function rememberCustomLeaveOption(el, option) {
++export function applyCustomLeaveTransition(el, model, onEnd) {
 +  var store = transitionInnerStore(el);
-+  if (store.leaveToProps) {
-+    // An indexed child can be updated with a partial option and no type.
-+    store.customLeaveOption = option.type == null && store.customLeaveOption
-+      ? merge(merge({}, store.customLeaveOption, true), option, true)
-+      : option;
++  var parent = el.parent;
++  if (!parent || store.customExit) {
++    return;
 +  }
++  var leaveToProps = store.leaveToProps;
++  if (!leaveToProps) {
++    parent.remove(el);
++    return;
++  }
++  var exit = store.customExit = { normal: captureCustomLeaveState(el, leaveToProps), onEnd: onEnd };
++  var remove = function () {
++    if (store.customExit === exit) {
++      store.customExit = null;
++      if (el.parent === parent) {
++        parent.remove(el);
++      }
++      onEnd && onEnd();
++    }
++  };
++  var config = getElementAnimationConfig('update', el, { updateAnimation: store.customLeaveAnimation }, model, 0);
++  config.scope = CUSTOM_LEAVE_SCOPE;
++  config.done = remove;
++  config.aborted = function () {
++    if (store.customExit === exit && el.parent === parent) {
++      el.hide();
++      // State changes can interrupt an exit during group traversal.
++      Promise.resolve().then(remove);
++    }
++  };
++  el.animateTo(leaveToProps, config);
 +}
-+export function getLeavingCustomOption(el) {
-+  var store = transitionInnerStore(el);
-+  return store.customLeaving ? store.customLeaveOption : null;
-+}
-+export function stopCustomLeaveTransition(el) {
-+  el.stopAnimation(CUSTOM_LEAVE_SCOPE);
-+}
-+export function applyCustomLeaveTransition(el, model) {
-+  var store = transitionInnerStore(el);
-+  if (el.parent && !store.customLeaving) {
-+    store.customLeaving = !!store.leaveToProps;
-+    applyLeaveTransition(el, store.customLeaveOption, model, null, CUSTOM_LEAVE_SCOPE);
-   }
- }
  export function isTransitionAll(transition) {
+   return transition === 'all';
+ }
 diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
 --- a/lib/chart/custom/CustomView.js
 +++ b/lib/chart/custom/CustomView.js
-@@ -42,7 +42,7 @@
- * under the License.
- */
- import { __extends } from "tslib";
--import { hasOwn, assert, isString, retrieve2, retrieve3, defaults, each, indexOf, map } from 'zrender/lib/core/util.js';
-+import { hasOwn, assert, isString, retrieve2, retrieve3, defaults, each, indexOf, map, merge } from 'zrender/lib/core/util.js';
- import * as graphicUtil from '../../util/graphic.js';
- import { setDefaultStateProxy, toggleHoverEmphasis } from '../../util/states.js';
- import * as labelStyleHelper from '../../label/labelStyle.js';
 @@ -62,7 +62,7 @@
  import { throwError } from '../../util/log.js';
  import { createOrUpdatePatternFromDecal } from '../../util/decal.js';
  import { STYLE_VISUAL_TYPE, NON_STYLE_VISUAL_PROPS, customInnerStore } from './CustomSeries.js';
 -import { applyLeaveTransition, applyUpdateTransition } from '../../animation/customGraphicTransition.js';
-+import { applyCustomLeaveTransition, applyUpdateTransition, getLeavingCustomOption, rememberCustomLeaveOption, stopCustomLeaveTransition } from '../../animation/customGraphicTransition.js';
++import { applyCustomLeaveTransition, applyUpdateTransition, cancelCustomLeaveTransition, hasCustomLeaveTransition, isCustomLeaving, rememberCustomLeaveAnimation } from '../../animation/customGraphicTransition.js';
  import { applyKeyframeAnimation, stopPreviousKeyframeAnimationAndRestore } from '../../animation/customGraphicKeyframeAnimation.js';
  import { getCustomSeries } from './customSeriesRegister.js';
  import tokens from '../../visual/tokens.js';
-@@ -158,7 +158,7 @@
-       createOrUpdateItem(api, null, newIdx, renderItem(newIdx, payload), customSeries, group, data);
+@@ -135,6 +135,39 @@
+     }
+   }
+ }
++function leaveDataItem(view, data, index, seriesModel) {
++  var el = data.getItemGraphicEl(index);
++  if (!el || el.parent !== view.group) {
++    return;
++  }
++  if (!hasCustomLeaveTransition(el)) {
++    view.group.remove(el);
++    return;
++  }
++  var pending = view._exitingItems || (view._exitingItems = new Map());
++  var id = data.getId(index);
++  var items = pending.get(id);
++  if (!items) {
++    items = new Set();
++    pending.set(id, items);
++  }
++  items.add(el);
++  applyCustomLeaveTransition(el, seriesModel, function () {
++    items.delete(el);
++    if (!items.size) {
++      pending.delete(id);
++    }
++  });
++}
++function clearExitingItems(view) {
++  var pending = view._exitingItems;
++  if (pending) {
++    view._exitingItems = null;
++    pending.forEach(function (items) {
++      items.forEach(cancelCustomLeaveTransition);
++    });
++  }
++}
+ var CustomChartView = /** @class */function (_super) {
+   __extends(CustomChartView, _super);
+   function CustomChartView() {
+@@ -143,6 +176,7 @@
+     return _this;
+   }
+   CustomChartView.prototype.render = function (customSeries, ecModel, api, payload) {
++    var view = this;
+     // Clear previously rendered progressive elements.
+     this._progressiveEls = null;
+     var oldData = this._data;
+@@ -152,13 +186,17 @@
+     if (!oldData) {
+       // Previous render is incremental render or first render.
+       // Needs remove the incremental rendered elements.
++      clearExitingItems(this);
+       group.removeAll();
+     }
+     data.diff(oldData).add(function (newIdx) {
+-      createOrUpdateItem(api, null, newIdx, renderItem(newIdx, payload), customSeries, group, data);
++      var pending = view._exitingItems;
++      var items = pending && pending.size && pending.get(data.getId(newIdx));
++      // SeriesData uses the same ID normalization in its diff. Match duplicate IDs in removal order.
++      var outgoing = items && items.values().next().value;
++      createOrUpdateItem(api, outgoing, newIdx, renderItem(newIdx, payload), customSeries, group, data);
      }).remove(function (oldIdx) {
-       var el = oldData.getItemGraphicEl(oldIdx);
+-      var el = oldData.getItemGraphicEl(oldIdx);
 -      el && applyLeaveTransition(el, customInnerStore(el).option, customSeries);
-+      el && applyCustomLeaveTransition(el, customSeries);
++      leaveDataItem(view, oldData, oldIdx, customSeries);
      }).update(function (newIdx, oldIdx) {
        var oldEl = oldData.getItemGraphicEl(oldIdx);
        createOrUpdateItem(api, oldEl, newIdx, renderItem(newIdx, payload), customSeries, group, data);
-@@ -656,12 +656,21 @@
+@@ -172,7 +210,15 @@
+     }
+     this._data = data;
+   };
++  CustomChartView.prototype.remove = function (ecModel, api) {
++    clearExitingItems(this);
++    _super.prototype.remove.call(this, ecModel, api);
++  };
++  CustomChartView.prototype.dispose = function () {
++    clearExitingItems(this);
++  };
+   CustomChartView.prototype.incrementalPrepareRender = function (customSeries, ecModel, api) {
++    clearExitingItems(this);
+     this.group.removeAll();
+     this._data = null;
+   };
+@@ -649,6 +695,7 @@
+   // If `elOption` is `null`/`undefined`/`false` (when `renderItem` returns nothing).
+   if (!elOption) {
+     group.remove(existsEl);
++    existsEl && cancelCustomLeaveTransition(existsEl);
+     return;
+   }
+   var el = doCreateOrUpdateEl(api, existsEl, dataIndex, elOption, seriesModel, group);
+@@ -656,12 +703,25 @@
    el && toggleHoverEmphasis(el, elOption.focus, elOption.blurScope, elOption.emphasisDisabled);
    return el;
  }
@@ -119,41 +209,45 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
    }
    var toBeReplacedIdx = -1;
    var oldEl = existsEl;
-+  var leavingOption = existsEl && getLeavingCustomOption(existsEl);
-+  if (leavingOption) {
-+    // A returning child owns a new element. The outgoing element still owns its exit.
-+    toBeReplacedIdx = indexOf(group.childrenRef(), existsEl);
++  var leaving = existsEl && isCustomLeaving(existsEl);
++  if (leaving) {
 +    if (elOption.type == null) {
-+      elOption = merge(merge({}, leavingOption, true), elOption, true);
++      // A partial return needs the element's regular merge behavior, including attachments and children.
++      var normal = cancelCustomLeaveTransition(existsEl);
++      existsEl.clearStates(true);
++      existsEl.attr(normal);
++    } else {
++      // A fully declared return starts fresh while the outgoing element still owns its exit.
++      toBeReplacedIdx = indexOf(group.childrenRef(), existsEl);
++      existsEl = oldEl = null;
 +    }
-+    existsEl = oldEl = null;
 +  }
    if (existsEl && doesElNeedRecreate(existsEl, elOption, seriesModel)
    // || (
    //     // PENDING: even in one-to-one mapping case, if el is marked as morph,
-@@ -701,6 +710,7 @@
+@@ -701,6 +761,7 @@
    doCreateOrUpdateAttachedTx(el, dataIndex, elOption, seriesModel, isInit, attachedTxInfoTmp);
    doCreateOrUpdateClipPath(el, dataIndex, elOption, seriesModel, isInit);
    updateElNormal(api, el, dataIndex, elOption, attachedTxInfoTmp, seriesModel, isInit);
-+  rememberCustomLeaveOption(el, elOption);
++  rememberCustomLeaveAnimation(el, elOption.updateAnimation);
    // `elOption.info` enables user to mount some info on
    // elements and use them in event handlers.
    // Update them only when user specified, otherwise, remain.
-@@ -718,7 +728,13 @@
+@@ -718,7 +779,13 @@
      mergeChildren(api, el, dataIndex, elOption, seriesModel);
    }
    if (toBeReplacedIdx >= 0) {
 +    var replacedEl = group.childAt(toBeReplacedIdx);
      group.replaceAt(el, toBeReplacedIdx);
-+    if (leavingOption) {
-+      stopCustomLeaveTransition(replacedEl);
++    if (leaving) {
++      cancelCustomLeaveTransition(replacedEl);
 +    }
 +  } else if (nextSibling) {
 +    group.addBefore(el, nextSibling);
    } else {
      group.add(el);
    }
-@@ -892,7 +908,9 @@
+@@ -892,7 +959,9 @@
    if (!newLen && !byName && !notMerge) {
      return;
    }
@@ -163,7 +257,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
      diffGroupChildren({
        api: api,
        oldChildren: el.children() || [],
-@@ -903,41 +921,38 @@
+@@ -903,41 +972,38 @@
      });
      return;
    }
@@ -231,7 +325,7 @@ diff --git a/lib/chart/custom/CustomView.js b/lib/chart/custom/CustomView.js
  }
  function diffGroupChildren(context) {
    new DataDiffer(context.oldChildren, context.newChildren, getKey, getKey, context).add(processAddUpdate).update(processAddUpdate).remove(processRemove).execute();
-@@ -955,7 +970,7 @@
+@@ -955,7 +1021,7 @@
  function processRemove(oldIndex) {
    var context = this.context;
    var child = context.oldChildren[oldIndex];

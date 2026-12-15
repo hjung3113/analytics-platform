@@ -213,8 +213,9 @@ describe('chart draw motion under motion On (#4044)', () => {
   });
 
   type ExitRenderItem = (_: unknown, api: { getWidth(): number; value(index: number): number }) => Option;
+  type ExitDataItem = number | { id: string | number; value: number };
 
-  function drawCustom(renderItem: ExitRenderItem, data = [1]) {
+  function drawCustom(renderItem: ExitRenderItem, data: ExitDataItem[] = [1]) {
     const { chart } = draw({
       dataZoom: [], animation: true, animationDuration: 0, stateAnimation: { duration: RETURN_LATE },
       series: [{ id: 'custom-exit', type: 'custom', coordinateSystem: 'none', renderItem, data }],
@@ -340,6 +341,213 @@ describe('chart draw motion under motion On (#4044)', () => {
     expectReturned(marks);
     expect(marks('#b64931')).toHaveLength(0);
     expect(marks('#253ab8')).toHaveLength(1);
+  });
+
+  const partialMergeModes = [...mergeModes, undefined] as const;
+  const PARTIAL_WIDTH = WIDTH + 1;
+  const RETURN_WIDTH = WIDTH + 2;
+  const PARTIAL_X = 30;
+  const RETURN_X = 50;
+  const LEAVE_WIDTH = 4;
+  const LATEST_OPACITY = 0.1;
+
+  it.each(partialMergeModes)('retains geometry and fill on a typeless custom return after a typed partial update (%s)', merge => {
+    const stay = { type: 'rect', name: 'stay', shape: { x: 10, y: 10, width: 10, height: 10 } };
+    const { resize, advance, marks } = drawCustom((_, api) => {
+      const width = api.getWidth();
+      const children: Option[] = [stay];
+      if (width === WIDTH) children.push(mark('exit', 0, EXIT_FILL));
+      if (width === PARTIAL_WIDTH) children.push({
+        type: 'rect', name: 'exit', x: PARTIAL_X, shape: { leaveTo: { width: LEAVE_WIDTH } },
+        updateAnimation: { duration: EXIT_DURATION, easing: 'linear' },
+      });
+      if (width === RETURN_WIDTH) children.push({ name: 'exit', x: RETURN_X, transition: [] });
+      return { type: 'group', $mergeChildren: merge, children };
+    });
+    const expectLive = (x: number) => {
+      const live = marks(EXIT_FILL);
+      expect(live).toHaveLength(1);
+      expect(live[0]?.getAttribute('transform')).toBe(`translate(${x} 0)`);
+      expect(live[0]?.getAttribute('d')).toBe('M0 10l10 0l0 10l-10 0Z');
+      expect(Number(live[0]?.getAttribute('fill-opacity') ?? 1)).toBe(1);
+    };
+    resize(PARTIAL_WIDTH);
+    advance(EXIT_DURATION);
+    expectLive(PARTIAL_X);
+    resize(NARROW);
+    advance(RETURN_EARLY);
+    expect(marks(EXIT_FILL)[0]?.getAttribute('fill-opacity')).toMatch(/^0\./);
+    resize(RETURN_WIDTH);
+    expectLive(RETURN_X);
+    advance(EXIT_DURATION + 1);
+    expectLive(RETURN_X);
+  });
+
+  it.each(partialMergeModes)('uses the latest leave target and duration after a partial custom update (%s)', merge => {
+    const stay = { type: 'rect', name: 'stay', shape: { x: 10, y: 10, width: 10, height: 10 } };
+    const { resize, advance, marks } = drawCustom((_, api) => {
+      const width = api.getWidth();
+      const children: Option[] = [stay];
+      if (width === WIDTH) children.push(mark('exit', 0, EXIT_FILL));
+      if (width === PARTIAL_WIDTH) children.push({
+        type: 'rect', name: 'exit', style: { fill: RETURNED_FILL, opacity: 1, leaveTo: { opacity: LATEST_OPACITY } },
+        shape: { leaveTo: { width: LEAVE_WIDTH } }, updateAnimation: { duration: SHORT_EXIT, easing: 'linear' },
+      });
+      if (width === RETURN_WIDTH) children.push({ name: 'exit', x: RETURN_X, transition: [] });
+      return { type: 'group', $mergeChildren: merge, children };
+    });
+    resize(PARTIAL_WIDTH);
+    resize(RETURN_WIDTH);
+    resize(NARROW);
+    advance(RETURN_EARLY);
+    expect(marks(EXIT_FILL)).toHaveLength(0);
+    expect(marks(RETURNED_FILL)).toHaveLength(1);
+    const halfway = marks(RETURNED_FILL)[0]!;
+    expect(halfway.getAttribute('transform')).toBe(`translate(${RETURN_X} 0)`);
+    expect(Number(halfway.getAttribute('fill-opacity'))).toBeCloseTo((1 + LATEST_OPACITY) / 2);
+    expect(halfway.getAttribute('d')).toBe('M0 10l7 0l0 10l-7 0Z');
+    advance(SHORT_EXIT - RETURN_EARLY + 1);
+    expect(marks(RETURNED_FILL)).toHaveLength(0);
+  });
+
+  it.each(partialMergeModes)('keeps a new exit when an older export abort settles after a typeless return (%s)', async merge => {
+    const stay = { type: 'rect', name: 'stay', shape: { x: 10, y: 10, width: 10, height: 10 } };
+    const { chart, resize, advance, marks } = drawCustom((_, api) => {
+      const width = api.getWidth();
+      const children: Option[] = [stay];
+      if (width === WIDTH) children.push(mark('exit', 0, EXIT_FILL));
+      if (width === RETURN_WIDTH) children.push({ name: 'exit', x: RETURN_X, transition: [] });
+      return { type: 'group', $mergeChildren: merge, children };
+    });
+    resize(NARROW);
+    advance(RETURN_EARLY);
+    expect(chart.getDataURL()).toMatch(/^data:image\/svg\+xml/);
+    resize(RETURN_WIDTH);
+    expect(marks(EXIT_FILL)).toHaveLength(1);
+    expect(Number(marks(EXIT_FILL)[0]?.getAttribute('fill-opacity') ?? 1)).toBe(1);
+    resize(NARROW);
+    await Promise.resolve();
+    advance(RETURN_EARLY);
+    expect(marks(EXIT_FILL)).toHaveLength(1);
+    expect(marks(EXIT_FILL)[0]?.getAttribute('transform')).toBe(`translate(${RETURN_X} 0)`);
+    expect(marks(EXIT_FILL)[0]?.getAttribute('fill-opacity')).toMatch(/^0\./);
+    advance(EXIT_DURATION + 1);
+    expect(marks(EXIT_FILL)).toHaveLength(0);
+  });
+
+  const KEYED_ID = 7;
+  const NEIGHBOR_FILL = '#b64931';
+  const PEER_FILL = '#253ab8';
+  const KEYED_STEP = 25;
+  const NEIGHBOR_DURATION = 3 * EXIT_DURATION;
+  const peerItem = { id: 'active', value: 0 };
+  const neighborItem = { id: '__proto__', value: -1 };
+  const keyedItem = (value: number, id: string | number = KEYED_ID) => ({ id, value });
+
+  function drawKeyedItems(data: ExitDataItem[]) {
+    const fixture = drawCustom((_, api) => {
+      const value = api.value(0);
+      if (value < 0) return mark('neighbor', 10, NEIGHBOR_FILL, NEIGHBOR_DURATION);
+      if (value === 0) return mark('peer', 25, PEER_FILL);
+      return mark('keyed', value * 30, value === 1 ? EXIT_FILL : RETURNED_FILL);
+    }, data);
+    return {
+      ...fixture,
+      update: (data: ExitDataItem[]) => fixture.chart.setOption({ series: [{ id: 'custom-exit', data }] }),
+    };
+  }
+
+  it('replaces a repeatedly returning data ID while its neighbor is still exiting', () => {
+    const { update, advance, marks } = drawKeyedItems([keyedItem(1), neighborItem, peerItem]);
+    const expectOnlyCurrent = (value: number) => {
+      expect(marks(EXIT_FILL)).toHaveLength(0);
+      expect(marks(RETURNED_FILL)).toHaveLength(1);
+      expect(marks(RETURNED_FILL)[0]?.getAttribute('d')).toMatch(new RegExp(`^M${value * 30} `));
+      expect(marks(RETURNED_FILL)[0]?.hasAttribute('fill-opacity')).toBe(false);
+      expect(marks(PEER_FILL)).toHaveLength(1);
+    };
+    for (const value of [2, 3, 4]) {
+      update([peerItem]);
+      advance(RETURN_EARLY);
+      expect(marks(EXIT_FILL).length + marks(RETURNED_FILL).length).toBe(1);
+      expect(marks(NEIGHBOR_FILL)).toHaveLength(1);
+      update([keyedItem(value, String(KEYED_ID)), peerItem]);
+      expectOnlyCurrent(value);
+      advance(KEYED_STEP);
+      expectOnlyCurrent(value);
+    }
+    advance(EXIT_DURATION + 1);
+    expectOnlyCurrent(4);
+    expect(marks(NEIGHBOR_FILL)).toHaveLength(1);
+    advance(NEIGHBOR_DURATION);
+    expectOnlyCurrent(4);
+    expect(marks(NEIGHBOR_FILL)).toHaveLength(0);
+  });
+
+  it('keeps DataDiffer occurrence order when duplicate data IDs return separately', () => {
+    const { update, advance, marks } = drawKeyedItems([keyedItem(1), keyedItem(2), peerItem]);
+    update([peerItem]);
+    advance(RETURN_EARLY);
+    update([keyedItem(3), peerItem]);
+    expect(marks(EXIT_FILL)).toHaveLength(0);
+    expect(Array.from(marks(RETURNED_FILL), el => el.getAttribute('d')).sort()).toEqual([
+      'M60 10l10 0l0 10l-10 0Z', 'M90 10l10 0l0 10l-10 0Z',
+    ]);
+    update([keyedItem(3), keyedItem(4), peerItem]);
+    advance(EXIT_DURATION + 1);
+    expect(Array.from(marks(RETURNED_FILL), el => el.getAttribute('d')).sort()).toEqual([
+      'M120 10l10 0l0 10l-10 0Z', 'M90 10l10 0l0 10l-10 0Z',
+    ]);
+  });
+
+  it('keeps a returning data item through SVG interruption and a later series replacement', async () => {
+    const { chart, update, advance, marks } = drawKeyedItems([keyedItem(1), peerItem]);
+    update([peerItem]);
+    advance(RETURN_EARLY);
+    expect(chart.getDataURL()).toMatch(/^data:image\/svg\+xml/);
+    update([keyedItem(2), peerItem]);
+    expect(chart.getZr().storage.getDisplayList(true, true).filter(element => element.name === 'keyed')).toHaveLength(1);
+    await Promise.resolve();
+    expect(marks(EXIT_FILL)).toHaveLength(0);
+    expect(marks(RETURNED_FILL)).toHaveLength(1);
+    update([peerItem]);
+    advance(RETURN_EARLY);
+    const series = chart.getOption().series as Option[];
+    chart.setOption({ series: [{ ...series[0], id: 'replacement', data: [keyedItem(3), peerItem] }] }, { replaceMerge: ['series'] });
+    advance(EXIT_DURATION + 1);
+    await Promise.resolve();
+    expect(marks(RETURNED_FILL)).toHaveLength(1);
+    expect(marks(RETURNED_FILL)[0]?.getAttribute('d')).toMatch(/^M90 /);
+    expect(marks(PEER_FILL)).toHaveLength(1);
+  });
+
+  it.each(['completion', 'export'] as const)('releases an exited data item before its ID is added again (%s)', async end => {
+    const { chart, advance, marks } = drawCustom((_, api) => {
+      const value = api.value(0);
+      if (value === 0) return mark('peer', 25, PEER_FILL);
+      if (value === 1) return mark('keyed', 30, EXIT_FILL);
+      return { type: 'rect', name: 'keyed', shape: { x: 60, y: 10, width: 10, height: 10 } };
+    }, [keyedItem(1), peerItem]);
+    const update = (data: ExitDataItem[]) => chart.setOption({ series: [{ id: 'custom-exit', data }] });
+    update([peerItem]);
+    advance(RETURN_EARLY);
+    if (end === 'export') expect(chart.getDataURL()).toMatch(/^data:image\/svg\+xml/);
+    else advance(EXIT_DURATION);
+    await Promise.resolve();
+    expect(chart.getZr().storage.getDisplayList(true, true).some(element => element.name === 'keyed')).toBe(false);
+    update([keyedItem(2), peerItem]);
+    expect(marks(EXIT_FILL)).toHaveLength(0);
+    expect(chart.getZr().storage.getDisplayList(true).filter(element => element.name === 'keyed')).toHaveLength(1);
+    expect(marks(PEER_FILL)).toHaveLength(1);
+  });
+
+  it.each(partialMergeModes)('keeps the existing empty-list semantics for custom child matching (%s)', merge => {
+    const { resize, advance, marks } = drawCustom((_, api) => ({
+      type: 'group', $mergeChildren: merge, children: api.getWidth() === WIDTH ? [mark('exit', 0, EXIT_FILL)] : [],
+    }));
+    resize(NARROW);
+    advance(EXIT_DURATION + 1);
+    expect(marks(EXIT_FILL)).toHaveLength(merge === 'byName' ? 0 : 1);
   });
 
   it('applies SDK UTC to explicit baseOption', async () => {
