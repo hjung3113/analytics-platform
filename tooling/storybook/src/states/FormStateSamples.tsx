@@ -127,6 +127,19 @@ function PersonExample({ invalid, disabled }: { invalid?: boolean; disabled?: bo
     disabled={disabled} error={invalid ? '점검 담당자를 선택하세요.' : undefined} />;
 }
 
+const NAMESAKE_NAME = '김민준';
+const NAMESAKES = [
+  { userId: 'opaque-user-1', displayName: `${NAMESAKE_NAME} · minjun.kim.production-inspection-shift-coordination`, affiliation: '' },
+  { userId: 'opaque-user-2', displayName: `${NAMESAKE_NAME} · mjkim.qa`, affiliation: '' },
+] as const;
+const searchNamesakes: ComponentProps<typeof PersonPicker>['search'] = async query =>
+  NAMESAKE_NAME.includes(query) ? NAMESAKES : [];
+
+function LongPersonExample() {
+  const [value, setValue] = useState<ComponentProps<typeof PersonPicker>['value']>(NAMESAKES[0]);
+  return <PersonPicker label="점검 담당자" value={value} onChange={setValue} search={searchNamesakes} clearPlacement="inside" />;
+}
+
 function EntityExample({ invalid, disabled, long }: { invalid?: boolean; disabled?: boolean; long?: boolean }) {
   const [value, setValue] = useState<ComponentProps<typeof EntityPicker>['value']>(
     long ? { id: 'inspection', label: LONG_LABEL } : null,
@@ -209,6 +222,7 @@ export const formSamples = {
   'person-picker-keyboard-focus': () => <Narrow><PersonExample /></Narrow>,
   'person-picker-invalid': () => <Narrow><PersonExample invalid /></Narrow>,
   'person-picker-disabled': () => <Narrow><PersonExample disabled /></Narrow>,
+  'person-picker-long-selection': () => <Narrow><LongPersonExample /></Narrow>,
   'entity-picker-keyboard-focus': () => <Narrow><EntityExample /></Narrow>,
   'entity-picker-invalid': () => <Narrow><EntityExample invalid /></Narrow>,
   'entity-picker-disabled': () => <Narrow><EntityExample disabled /></Narrow>,

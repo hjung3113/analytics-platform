@@ -10,6 +10,10 @@ const NARROW_COLUMN_WIDTH = 240;
 const EVIDENCE_DIR = process.env.FORM_STORYBOOK_EVIDENCE_DIR;
 const LONG_SELECTION_TEXT = '정기 점검 장비의 교대별 운영 기록과 후속 조치 내역을 확인합니다';
 const LONG_SELECTION = new RegExp(`^${LONG_SELECTION_TEXT}`);
+const LONG_PERSON_STATE = 'person-picker-long-selection';
+const PERSON_NAME = '김민준';
+const INITIAL_PERSON_LABEL = '김민준 · minjun.kim.production-inspection-shift-coordination';
+const OTHER_PERSON_LABEL = '김민준 · mjkim.qa';
 
 async function appearance(control: Locator) {
   return control.evaluate(element => {
@@ -574,6 +578,94 @@ test('form states show focus, validation, long values and pending controls', asy
       await attachCapture('entity-long-selection', sample);
       await clear.click();
       await expect(trigger).toBeFocused();
+    });
+
+    const personSample = await test.step('shows the long selected person within the field', async () => {
+      const sample = await show(LONG_PERSON_STATE);
+      const trigger = sample.getByRole('combobox', { name: '점검 담당자', exact: true });
+      const label = trigger.getByText(INITIAL_PERSON_LABEL, { exact: true });
+      const clear = sample.getByRole('button', { name: `${INITIAL_PERSON_LABEL} 선택 해제`, exact: true });
+      const column = fixtureColumn(sample);
+      expect((await measure('PersonPicker fixture column', column)).width).toBe(NARROW_COLUMN_WIDTH);
+      await measure('PersonPicker inset long selection', trigger);
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await expect(trigger).toHaveAccessibleDescription(INITIAL_PERSON_LABEL);
+      await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+      await clipsOneLine(label);
+      await contained(column);
+      await contained(trigger);
+      await fitsColumn(trigger, column, 'inset PersonPicker trigger in its fixture column');
+      const clearBounds = await paintedBounds(clear);
+      const labelBounds = await paintedBounds(label);
+      expectInside(clearBounds, await paintedBounds(trigger), 'inset PersonPicker clear button in the trigger');
+      expectInside(labelBounds, await contentBounds(trigger), 'PersonPicker label in the trigger content area');
+      expect(labelBounds.right, 'PersonPicker label ends before the clear button').toBeLessThan(clearBounds.left);
+      await attachCapture('person-long-selection', sample);
+      return sample;
+    });
+
+    const personTrigger = personSample.getByRole('combobox', { name: '점검 담당자', exact: true });
+    const personSearch = page.getByRole('textbox', { name: '점검 담당자', exact: true });
+    const clearInitialPerson = personSample.getByRole('button', { name: `${INITIAL_PERSON_LABEL} 선택 해제`, exact: true });
+    const results = page.getByRole('listbox', { name: '검색 결과', exact: true });
+    const options = results.getByRole('option');
+    const initialOption = results.getByRole('option', { name: INITIAL_PERSON_LABEL, exact: true });
+    const otherOption = results.getByRole('option', { name: OTHER_PERSON_LABEL, exact: true });
+    const searchNamesakes = async () => {
+      await personSearch.fill(PERSON_NAME);
+      await expect(personSearch).toHaveValue(PERSON_NAME);
+      await expect(initialOption).toBeVisible();
+      await expect(otherOption).toBeVisible();
+      await expect(options).toHaveCount(2);
+    };
+
+    await test.step('searches and selects the distinct namesake', async () => {
+      await clearInitialPerson.click();
+      await expect(personTrigger).toBeFocused();
+      await expect(personTrigger).toHaveText('사람 선택');
+      await expect(personTrigger).toHaveAccessibleDescription('');
+      await expect(clearInitialPerson).toHaveCount(0);
+
+      await personTrigger.click();
+      await expect(personSearch).toBeFocused();
+      await searchNamesakes();
+      await attachCapture('person-namesake-options', results);
+
+      await otherOption.click();
+      await expect(personTrigger).toHaveAttribute('aria-expanded', 'false');
+      await expect(personTrigger).toHaveText(OTHER_PERSON_LABEL);
+      await expect(personTrigger).toHaveAccessibleDescription(OTHER_PERSON_LABEL);
+      await expect(personSample.getByRole('button', { name: `${OTHER_PERSON_LABEL} 선택 해제`, exact: true })).toBeVisible();
+      await expect(clearInitialPerson).toHaveCount(0);
+    });
+
+    await test.step('reopens the person picker from its fixture', async () => {
+      await personTrigger.click();
+      await searchNamesakes();
+      await expect(initialOption).toHaveAttribute('aria-selected', 'false');
+      await expect(otherOption).toHaveAttribute('aria-selected', 'true');
+      await show('person-picker-disabled');
+      await expect(personSample).toHaveCount(0);
+      await expect(personSearch).toHaveCount(0);
+
+      await show(LONG_PERSON_STATE);
+      await expect(personTrigger).toHaveText(INITIAL_PERSON_LABEL);
+      await personTrigger.click();
+      await expect(personSearch).toHaveValue('');
+      await expect(options).toHaveCount(0);
+      await personSearch.press('Escape');
+
+      await clearInitialPerson.click();
+      await expect(personTrigger).toHaveText('사람 선택');
+      await personTrigger.click();
+      await searchNamesakes();
+      await show(LONG_PERSON_STATE);
+      await expect(personTrigger).toHaveText(INITIAL_PERSON_LABEL);
+      await expect(personTrigger).toHaveAccessibleDescription(INITIAL_PERSON_LABEL);
+      await personTrigger.click();
+      await expect(personSearch).toHaveValue('');
+      await expect(options).toHaveCount(0);
+      await personSearch.press('Escape');
     });
 
     await test.step('checks bulk and inline form states', async () => {

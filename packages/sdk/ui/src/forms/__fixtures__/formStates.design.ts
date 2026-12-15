@@ -115,6 +115,11 @@ export const formStates = {
   'person-picker-invalid': state('PersonPicker', 'The trigger associates the field error.',
     component('people/', 'PersonPicker', 'connects its label, required state and validation error')),
   'person-picker-disabled': state('PersonPicker', 'The disabled trigger is dimmed.'),
+  'person-picker-long-selection': state('PersonPicker',
+    'The long Name · login ID selection stays on one line beside its inset clear button. Search distinguishes namesakes and each launch restores the initial selection.',
+    component('people/', 'PersonPicker', 'forwards the inset clear placement for a selected person'),
+    component('people/', 'PersonPicker', 'clears the selection by Backspace and with its clear button'),
+    personSearch),
   'entity-picker-keyboard-focus': state('EntityPicker', 'Tab focuses the closed trigger.',
     related(entitySearch, 'Keyboard selection returns focus to the closed trigger.')),
   'entity-picker-invalid': state('EntityPicker', 'The trigger associates the field error.',
@@ -142,5 +147,4 @@ export const formStateExceptions = {
   'choice-invalid-border': 'Checkbox, radio and toggle have no dedicated invalid border. Validation text belongs to the field.',
   'date-picker-readonly-compact': 'DatePicker has no compact size or picker-wide read-only mode. The inherited input attribute only applies to the text box.',
   'rich-editor-invalid': 'Caller validation belongs to the surrounding form.',
-  'person-picker-long-selection': 'Defer long selection and people/chip label and wrapping expectations until #4198 PR 3 merges.',
 } as const;
