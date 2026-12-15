@@ -76,12 +76,18 @@ export function toEngineLayout(
     return branch(node.children, path, size);
   }
   function branch(children: FreeNode[], path: number[], size: number): EngineBranch {
-    const tracks = splits.get(path.join('/'))!;
-    return { type: 'branch', size, data: children.map((child, index) => serialize(child, [...path, index], tracks[index]!)) };
+    const tracks = splits.get(path.join('/'));
+    if (!tracks) throw new RangeError('dock: missing drawn split');
+    const data = children.map((child, index) => {
+      const track = tracks[index];
+      if (track === undefined) throw new RangeError('dock: missing drawn track');
+      return serialize(child, [...path, index], track);
+    });
+    return { type: 'branch', size, data };
   }
 
-  const stack = layout.mode === 'stack';
-  const first = stack ? layout.rows[0]!.node : layout.root;
+  const first = layout.mode === 'stack' ? layout.rows[0]?.node : layout.root;
+  if (!first) throw new RangeError('dock: cannot serialize an empty stack');
   const multiRow = layout.mode === 'stack' && layout.rows.length > 1;
   const vertical = multiRow || (first.type === 'branch' && first.dir === 'column');
   const orthogonal = vertical ? box.width : box.height;
@@ -112,14 +118,22 @@ export function readEngineStructure(grid: EngineLayout['grid'], previous: FreeNo
     node.children.forEach(collect);
   }
   collect(previous);
-  function read(node: EngineNode, dir: 'row' | 'column'): FreeNode {
+  function read(node: EngineNode, dir: 'row' | 'column'): FreeNode | undefined {
     if (node.type === 'leaf') {
       const panels = node.data.views;
-      return { type: 'group', panels, active: panels.includes(node.data.activeView) ? node.data.activeView : panels[0]! };
+      const first = panels[0];
+      if (first === undefined) return undefined;
+      return { type: 'group', panels, active: panels.includes(node.data.activeView) ? node.data.activeView : first };
     }
-    const children = node.data.map(child => read(child, dir === 'row' ? 'column' : 'row'));
-    if (children.length === 1) return children[0]!;
+    const children: FreeNode[] = [];
+    for (const child of node.data) {
+      const next = read(child, dir === 'row' ? 'column' : 'row');
+      if (!next) return undefined;
+      children.push(next);
+    }
+    const first = children[0];
+    if (children.length === 1) return first;
     return { type: 'branch', dir, sizes: weights.get(keyOf(dir, children)) ?? children.map(() => 1), children };
   }
-  return read(grid.root, grid.orientation === 'HORIZONTAL' ? 'row' : 'column');
+  return read(grid.root, grid.orientation === 'HORIZONTAL' ? 'row' : 'column') ?? previous;
 }

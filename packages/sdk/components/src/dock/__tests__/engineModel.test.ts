@@ -1,7 +1,9 @@
+import { createDockview } from 'dockview-react';
 import { describe, expect, it } from 'vitest';
-import { readEngineStructure, toEngineLayout } from '../engineModel';
+import { readEngineStructure, toEngineLayout, type EngineLayout } from '../engineModel';
 import { decodeV1Tree } from '../percent';
 import type { DockNode } from '../schema';
+import { installResizeObserver } from './harness';
 
 const group = (panels: string[], active = panels[0]!): DockNode => ({ type: 'group', panels, active });
 const row = (sizes: number[], ...children: DockNode[]): DockNode => ({ type: 'branch', dir: 'row', sizes, children });
@@ -20,6 +22,38 @@ describe('engine layout round trip', () => {
   ])('%s survives to the engine shape and back', (_name, tree) => {
     const engine = toEngineLayout(fit(tree), PANELS, MIN, { width: 1200, height: 800 });
     expect(readEngineStructure(engine.grid, fit(tree).root)).toEqual(fit(tree).root);
+  });
+
+  it('refuses a native readback with an empty leaf and a changed sibling', () => {
+    const tree = row([60, 40], group(['a', 'b'], 'a'), group(['c']));
+    const previous = fit(tree).root;
+    const bounds = { width: 800, height: 600 };
+    const incomplete = toEngineLayout({
+      mode: 'fit', root: row([60, 40], group(['a', 'b'], 'b'), group([], '')),
+    }, PANELS.slice(0, 2), MIN, bounds);
+    const observer = installResizeObserver();
+    const host = document.body.appendChild(document.createElement('div'));
+    const createComponent = () => ({ element: document.createElement('div'), init() {} });
+    const api = createDockview(host, {
+      disableAutoResizing: true,
+      createComponent,
+      createTabComponent: createComponent,
+    });
+    try {
+      api.layout(bounds.width, bounds.height);
+      api.fromJSON(incomplete as ReturnType<typeof api.toJSON>);
+      const { grid } = api.toJSON() as unknown as EngineLayout;
+      expect(grid.root.data).toMatchObject([
+        { type: 'leaf', data: { views: ['a', 'b'], activeView: 'b' } },
+        { type: 'leaf', data: { views: [], activeView: undefined } },
+      ]);
+      expect(readEngineStructure(grid, previous)).toBe(previous);
+      expect(previous).toEqual(fit(tree).root);
+    } finally {
+      api.dispose();
+      host.remove();
+      observer.restore();
+    }
   });
 
   it('keeps matching split weights and ignores native sizes for a new split', () => {

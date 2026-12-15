@@ -28,14 +28,19 @@ export function validSizes(sizes: unknown, count: number): sizes is number[] {
 export type FlattenShares = { k: number; before: number[] };
 
 export function flattenChild(parent: FreeBranch, index: number, child: FreeBranch) {
-  const slot = parent.sizes[index]!;
-  const k = Math.ceil(sumWeights(child.sizes) / slot);
+  const slot = parent.sizes[index];
+  if (slot === undefined || slot <= 0) return { branch: parent, k: 1, rebased: false };
+  const total = sumWeights(child.sizes);
+  if (total <= 0) return { branch: parent, k: 1, rebased: false };
+  const k = Math.ceil(total / slot);
   const rebased = sumWeights(parent.sizes) * k > CAP;
-  const reserved = parent.sizes.map((_, at) => at === index ? child.children.length : 1);
+  const reserve = (at: number) => at === index ? child.children.length : 1;
+  const reserved = parent.sizes.map((_, at) => reserve(at));
   const outer = rebased
-    ? allot(FULL - sumWeights(reserved), parent.sizes).map((weight, at) => weight + reserved[at]!)
+    ? allot(FULL - sumWeights(reserved), parent.sizes).map((weight, at) => weight + reserve(at))
     : refine(parent.sizes, k);
-  const weight = outer[index]!;
+  const weight = outer[index];
+  if (weight === undefined) return { branch: parent, k: 1, rebased: false };
   const inner = rebased
     ? allot(weight - child.children.length, child.sizes).map((entry) => entry + 1)
     : allot(weight, child.sizes);
@@ -142,7 +147,9 @@ export function readingOrder(root: FreeNode): FreeGroup[] {
     const along = node.dir === 'row' ? x : y;
     let offset = along.offset * total;
     for (const [index, child] of node.children.entries()) {
-      const span = along.span * BigInt(node.sizes[index]!);
+      const weight = node.sizes[index];
+      if (weight === undefined || weight <= 0) throw new RangeError('dock: missing or invalid track weight');
+      const span = along.span * BigInt(weight);
       const coordinate = { offset, span, denominator: along.denominator * total };
       if (node.dir === 'row') walk(child, coordinate, y);
       else walk(child, x, coordinate);

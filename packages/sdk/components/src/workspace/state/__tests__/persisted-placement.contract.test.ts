@@ -1,8 +1,12 @@
 import { expect, it } from 'vitest';
 import { CAP } from '../../../dock/engine/shares';
 import { migrate } from '../migrate';
+import { placementTarget, restorePlacement } from '../placement';
+import { parseStoredWorkspace, restoreWorkspace } from '../read';
+import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import type { Ctx, WorkspaceState } from '../types';
 
-const group = (id: string) => ({ type: 'group', panels: [id], active: id });
+const group = (id: string) => ({ type: 'group' as const, panels: [id], active: id });
 const base = { version: 2, preset: 'base', layout: { mode: 'fit', root: group('a') } };
 const box = { x: -10, y: 25, width: 320, height: 240 };
 const float = (value: unknown) => ({ place: { at: 'float', box: value } });
@@ -73,5 +77,38 @@ it('keeps departure witnesses only for the panel actually owned by its slot', ()
     departures: [good, mismatched, null, { panelId: 1, slot }, { ...good, outside: [5] }],
   } })?.memory).toEqual({
     marked: ['b'], receivers: { b: ['a'] }, departures: [good, { panelId: 'b', slot }],
+  });
+});
+
+it('refuses a persisted replay window that starts at the last child and overruns the split', () => {
+  const live = { type: 'branch' as const, dir: 'row' as const, sizes: [60, 40], children: [group('a'), group('b')] };
+  const sibling = { ...live, sizes: [1, 3], children: [group('b'), group('c')] };
+  const collapsed = { type: 'branch' as const, dir: 'column' as const, sizes: [3, 7], children: [group('d'), sibling] };
+  const departure = {
+    panelId: 'd', slot: {
+      panels: ['d'], path: [1], index: 0, remaining: live, branch: collapsed, collapsed,
+      share: { w: 3, of: 10 }, flatten: { k: 1, before: [60, 40, 3, 7] }, after: [60, 10, 30], flattenAt: 1,
+    },
+  };
+  const stored: WorkspaceState = {
+    version: 2, preset: 'base', layout: { mode: 'fit', root: live }, memory: { departures: [departure] },
+  };
+  const ctx: Ctx = { viewport: null, spec: {
+    primaryId: 'a', panelIds: ['a', 'b', 'd'], initialPreset: 'base', presets: [], features: { returnTo: 'slot' },
+  } };
+  const keys = standaloneWorkspaceKeys('partial-replay');
+  writeWorkspacePreference(keys, stored);
+  const preference = readWorkspacePreference(keys);
+  const saved = parseStoredWorkspace(preference, ctx);
+  const record = saved?.memory?.departures?.[0];
+  if (!saved || !record) throw new Error('Expected the v2 departure record to survive migration');
+  expect(saved.layout).toEqual(stored.layout);
+  expect(record).toEqual(departure);
+  expect(placementTarget(saved.layout, record)).toMatchObject({ row: 0, path: [] });
+  expect(restorePlacement(saved.layout, record)).toBeUndefined();
+  const restored = restoreWorkspace(preference, ctx);
+  expect(restored.hasStoredState).toBe(true);
+  expect(restored.state.layout).toEqual({
+    mode: 'fit', root: { ...live, children: [{ ...group('a'), panels: ['a', 'd'] }, group('b')] },
   });
 });
