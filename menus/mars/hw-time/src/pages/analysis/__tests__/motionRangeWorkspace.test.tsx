@@ -167,30 +167,58 @@ it.each([
   for (const header of headers) expect(header.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
 });
 
-it.each(['Module time', 'one equipment', 'all equipment'])('describes the answer basis only when %s changes the trend', async setting => {
-  await renderOverview(moduleStep, respond);
+it.each(['Module time', 'one equipment', 'all equipment'])('tracks the distribution query basis when the trend uses %s', async setting => {
+  await renderOverview(moduleStep + '&trendRange=09-20/09-20', respond);
   const trend = within(screen.getByTestId('hw-overview-trend'));
-  const populations = screen.getAllByRole('group', { name: '전체 기간' });
-  expect(populations).toHaveLength(3);
-  for (const population of populations) expect(population.getAttribute('aria-describedby')).toBeNull();
-  fireEvent.click(trend.getByRole('button', { name: '패널 표시 설정' }));
-  const settings = within(screen.getByRole('dialog', { name: '패널 표시 설정' }));
-  if (setting === 'Module time') {
-    fireEvent.keyDown(settings.getByRole('combobox', { name: '값' }), { key: 'ArrowDown' });
-    fireEvent.click(await screen.findByRole('option', { name: 'Module 시간' }));
-  } else {
-    fireEvent.click(settings.getByRole('button', { name: '필터 추가' }));
-    fireEvent.click(await screen.findByRole('button', { name: '설비' }));
-    const equipment = within(await screen.findByRole('dialog', { name: '설비' }));
-    fireEvent.click(equipment.getByRole('checkbox', { name: equipmentId }));
-    if (setting === 'all equipment') fireEvent.click(equipment.getByRole('checkbox', { name: 'PHOTO0105' }));
-    fireEvent.click(equipment.getByRole('button', { name: '적용' }));
+  const distribution = within(screen.getByRole('region', { name: 'panel motion-distribution' }));
+  const settingsTrigger = trend.getByRole('button', { name: '패널 표시 설정' });
+  const basis = '조회 조건 · 동작 시간';
+  const usesOwnConditions = setting !== 'all equipment';
+
+  async function changeSettings(active: boolean) {
+    fireEvent.click(settingsTrigger);
+    const settings = within(screen.getByRole('dialog', { name: '패널 표시 설정' }));
+    if (setting === 'Module time') {
+      fireEvent.keyDown(settings.getByRole('combobox', { name: '값' }), { key: 'ArrowDown' });
+      fireEvent.click(await screen.findByRole('option', { name: active ? 'Module 시간' : '고른 Motion 회차 시간' }));
+    } else if (active) {
+      fireEvent.click(settings.getByRole('button', { name: '필터 추가' }));
+      fireEvent.click(await screen.findByRole('button', { name: '설비' }));
+      const equipment = within(await screen.findByRole('dialog', { name: '설비' }));
+      fireEvent.click(equipment.getByRole('checkbox', { name: equipmentId }));
+      if (setting === 'all equipment') fireEvent.click(equipment.getByRole('checkbox', { name: 'PHOTO0105' }));
+      fireEvent.click(equipment.getByRole('button', { name: '적용' }));
+    } else {
+      fireEvent.click(settings.getByRole('button', { name: '모두 지우기' }));
+    }
+    fireEvent.click(settingsTrigger);
   }
-  for (const population of populations) {
-    expect(within(population).getByText('PM1 · Chuck · 설비 1대 · 3건', { exact: true })).toBeTruthy();
-    const description = population.getAttribute('aria-describedby');
-    expect(description && document.getElementById(description)?.textContent)
-      .toBe(setting === 'all equipment' ? null : '조회 조건 · 동작 시간');
+
+  function expectAnswer(panel: typeof distribution, linked: boolean, note: boolean, phase: string) {
+    const label = linked ? '선택 구간' : '전체 기간';
+    const population = panel.getByRole('group', { name: label });
+    const count = `PM1 · Chuck · 설비 1대 · ${linked ? 2 : 3}건`;
+    const caption = within(population).getByText(count);
+    expect.soft(caption.getAttribute('title'), `${phase} tooltip`).toBe(note ? `${count}\n${basis}` : count);
+    expect.soft(panel.queryByRole('group', { name: label, description: note ? basis : '' }) === population,
+      `${phase} accessible description`).toBe(true);
+  }
+
+  expectAnswer(distribution, true, false, 'initially linked');
+  await changeSettings(true);
+  expectAnswer(distribution, true, usesOwnConditions, 'changed while linked');
+  fireEvent.click(trend.getByRole('button', { name: '구간 분포 연결됨' }));
+  expectAnswer(distribution, false, usesOwnConditions, 'just detached');
+  expect(JSON.parse(distribution.getByTestId('hw-motion-distribution').textContent!).bins).toEqual(data.bins);
+  const siblings = ['motion-breakdown', 'motion-equipment'].map(id => within(screen.getByRole('region', { name: `panel ${id}` })));
+  for (const sibling of siblings) expectAnswer(sibling, true, usesOwnConditions, 'sibling after detachment');
+  await changeSettings(false);
+  expectAnswer(distribution, false, false, 'reset while detached');
+  if (setting === 'Module time') {
+    await changeSettings(true);
+    expectAnswer(distribution, false, true, 'changed while detached');
+    await changeSettings(false);
+    expectAnswer(distribution, false, false, 'cleared while detached');
   }
 });
 

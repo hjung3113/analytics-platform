@@ -30,10 +30,14 @@ const initial: RangeSnapshot = { local: null, projected: null, trendUsesOwnCondi
 
 export function createMotionRangeSelection() {
   let snapshot = initial;
+  let distributionLinked = true;
   const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
   const update = (next: RangeSnapshot) => {
     snapshot = next;
-    for (const listener of listeners) listener();
+    notify();
   };
   return {
     subscribe(listener: () => void) {
@@ -41,6 +45,12 @@ export function createMotionRangeSelection() {
       return () => { listeners.delete(listener); };
     },
     read: () => snapshot,
+    readDistributionLinked: () => distributionLinked,
+    readTrendUsesOwnConditions: () => snapshot.trendUsesOwnConditions,
+    toggleDistributionLink() {
+      distributionLinked = !distributionLinked;
+      notify();
+    },
     setLocal(local: MotionDateRange | null, source?: 'drag') {
       if (local?.from === snapshot.local?.from && local?.to === snapshot.local?.to) return;
       update({ ...snapshot, local, dragUpdate: source === 'drag' ? local ?? undefined : undefined });
@@ -63,6 +73,14 @@ export type MotionRangeLink = {
   target: { module: string; motion: string };
 };
 
+export function useMotionDistributionLinked(link?: MotionRangeLink) {
+  return useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.readDistributionLinked ?? initiallyLinked, initiallyLinked);
+}
+
+export function useMotionTrendUsesOwnConditions(link?: MotionRangeLink) {
+  return useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.readTrendUsesOwnConditions ?? initiallySameConditions, initiallySameConditions);
+}
+
 export function useMotionRangeSelection(link?: MotionRangeLink) {
   const { local, dragUpdate, projected, trendUsesOwnConditions } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
   if (!link?.brush) return { range: local, dragUpdate, waiting: false, trendUsesOwnConditions };
@@ -76,3 +94,5 @@ export function useMotionRangeSelection(link?: MotionRangeLink) {
 
 const fallbackSubscribe = () => () => {};
 const fallbackRead = () => initial;
+const initiallyLinked = () => true;
+const initiallySameConditions = () => initial.trendUsesOwnConditions;

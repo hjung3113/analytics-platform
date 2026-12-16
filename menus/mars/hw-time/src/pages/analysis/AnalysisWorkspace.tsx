@@ -27,7 +27,7 @@ import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
 import { EquipmentComparisonPanel, comparisonSubjectId, type EquipmentComparisonMark, type EquipmentComparisonSource } from './EquipmentComparisonPanel';
-import { FullPeriodTab, MOTION_ANSWERS, MotionAnswer, motionLayout } from './MotionRangePanels';
+import { FullPeriodTab, MOTION_ANSWERS, MOTION_ANSWER_PANELS, MotionAnswer, motionLayout } from './MotionRangePanels';
 import { createMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { useStableCallback } from '../../shared/useStableCallback';
@@ -1122,15 +1122,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const fullPeriod = (content: ReactNode) => <FullPeriodTab linked={linked}>{content}</FullPeriodTab>;
   const color = sourceResponse?.data?.motions.find(motion => motion.id === motionId)?.color ?? HW_TIME_MOTION_COLORS[0];
   const titles = HW_TIME_RANGE_MESSAGES;
-  const [breakdownId, distributionId, equipmentId] = MOTION_ANSWERS;
-  const answers = {
-    [breakdownId]: { title: titles.breakdown, minWidth: 165 },
-    [distributionId]: { title: titles.linkedDistribution, minWidth: 145 },
-    [equipmentId]: { title: titles.equipmentList, minWidth: 180 },
-  };
   // While linked, the answer the layout puts in front is the primary panel; the step bars sit behind it.
   const motionPanels: PanelWorkspacePanel[] = motionLink ? MOTION_ANSWERS.map((id, index) => ({
-    id, primary: index === 0, icon: ChartNoAxesCombined, ...answers[id], preferredHeight: 390, placement: { row: 'motion-answers' },
+    id, primary: index === 0, icon: ChartNoAxesCombined, ...MOTION_ANSWER_PANELS[id], preferredHeight: 390, placement: { row: 'motion-answers' },
     render: () => <MotionAnswer id={id} link={motionLink} query={motionQuery} color={color} focus={focus} onOpen={openEquipment} />,
   })) : [];
   const stepPanelHeight = linkedTableStack ? RAW_TABLE_STACK_HEIGHTS.step : 640;

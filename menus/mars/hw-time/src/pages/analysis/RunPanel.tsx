@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnalysisChart, AnalysisChartFrame, FilterLine, SegmentedRadio, SmallMultiplesGrid, type AnalysisChartFrameProps, type AnalysisChartProps, type ScatterSpec, type SmallMultiplesGridProps } from '@ap/components';
 import type { ColumnFilter } from '@ap/contracts';
 import { parseAnalysisSelection, useAnalysisSelectionOutput, useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
-import { Button, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
 import { HW_TIME_UNIT, type HtmJudgement, type HwTimeRunObservation, type HwTimeRuns } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
 import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
@@ -13,7 +13,7 @@ import { runValue, shapeRunScatter, type RunScatterSettings } from './runScatter
 import { DEFAULT_RUN_TREND_SETTINGS, shapeRunTrend } from './runTrendData';
 import { ConditionsPanelNotice, EmptyPanelNotice, PanelNotice } from './PanelNotice';
 import { RunTrendChart } from './RunTrendChart';
-import { MotionRangeControl } from './MotionRangePanels';
+import { MotionDistributionLinkControl, MotionRangeControl } from './MotionRangePanels';
 import type { MotionRangeLink } from './motionRangeSelection';
 
 // The scatter starts in one colour (24 equipment colours and a 24-entry legend were the noise); the trend keeps one line per equipment.
@@ -182,8 +182,9 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
     <PopoverTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={m('panelSettings')} title={m('panelSettings')}>{settingsIcon}</Button></PopoverTrigger>
     <PopoverContent align="start" aria-label={m('panelSettings')}><div className="flex max-h-96 flex-col gap-2 overflow-auto break-keep">{settingsContent}</div></PopoverContent>
   </Popover>;
-  const splitActions = <>{viewToggle}{settingsPopover}{rangeControl}</>;
-  const panelHeader = <div className={joinTrendHeader ? 'flex min-w-0 flex-1 items-center gap-2 break-keep' : 'relative flex shrink-0 items-center gap-2 px-2 py-0.5'}>
+  const distributionLinkControl = motionLink && !selectionDisabled && <MotionDistributionLinkControl link={motionLink} />;
+  const splitActions = <>{viewToggle}{settingsPopover}{rangeControl}{distributionLinkControl}</>;
+  const panelHeader = <div className={cn(joinTrendHeader ? 'flex min-w-0 flex-1 items-center gap-2 break-keep' : 'relative flex shrink-0 items-center gap-2 px-2 py-0.5', distributionLinkControl && 'flex-wrap')}>
     <h3 className="t-caption min-w-0 flex-1 truncate" title={subtitle}>{subtitle}</h3>
     {viewToggle}
     {joinTrendHeader || motionLink ? settingsPopover : <details>
@@ -191,6 +192,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
       <div className="absolute inset-x-0 top-full z-10 flex max-h-96 flex-col gap-2 overflow-auto rounded-md border border-border-subtle bg-surface-popover p-3 shadow-md">{settingsContent}</div>
     </details>}
     {rangeControl}
+    {distributionLinkControl}
   </div>;
   return <section aria-label={m('runs', { module: moduleId, motion: motionId })} data-testid={`hw-overview-${kind}`} className="flex h-full min-h-0 flex-col">
     <p className="sr-only">{contextNote}</p>

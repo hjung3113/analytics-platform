@@ -1,5 +1,5 @@
 import { useCallback, useId, useMemo, type ReactNode } from 'react';
-import { ArrowDown, Link2, PanelRight, X } from 'lucide-react';
+import { ArrowDown, Link2, Link2Off, PanelRight, X } from 'lucide-react';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages, type MenuQueryState } from '@ap/kernel';
 import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, type ChartSeries, type HistogramSpec, type PanelWorkspaceLayout, useRowOrderMotion } from '@ap/components';
@@ -9,12 +9,18 @@ import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_ST
 import { formatSeconds } from '../../shared/format';
 import { EmptyPanelNotice } from './PanelNotice';
 import { isHwTimeMotionDays, summarizeMotionRange, type MotionDateRange } from './motionRangeData';
-import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
+import { useMotionDistributionLinked, useMotionRangeSelection, useMotionTrendUsesOwnConditions, type MotionRangeLink } from './motionRangeSelection';
 import { DEFAULT_TREND_SHARE, DEFAULT_TREND_SLOT } from './stepped';
 
 export const MOTION_ANSWERS = ['motion-breakdown', 'motion-distribution', 'motion-equipment'] as const;
 const [BREAKDOWN, DISTRIBUTION, EQUIPMENT] = MOTION_ANSWERS;
 type AnswerId = typeof MOTION_ANSWERS[number];
+
+export const MOTION_ANSWER_PANELS = {
+  [BREAKDOWN]: { title: R.breakdown, minWidth: 165 },
+  [DISTRIBUTION]: { title: R.linkedDistribution, minWidth: 145 },
+  [EQUIPMENT]: { title: R.equipmentList, minWidth: 180 },
+};
 
 export function motionLayout(extras: readonly string[], { compact }: { compact: boolean }): PanelWorkspaceLayout {
   const tabs = extras.filter(id => id !== 'trend');
@@ -50,6 +56,21 @@ export function MotionRangeControl({ link }: { link: MotionRangeLink }) {
       link.store.setLocal(null);
       if (link.brush) link.clearBrush();
     }}><X className="size-3" aria-hidden /></Button>
+  </div>;
+}
+
+export function MotionDistributionLinkControl({ link }: { link: MotionRangeLink }) {
+  const m = useMessages(R);
+  const { tx } = useI18n();
+  const linked = useMotionDistributionLinked(link);
+  const LinkIcon = linked ? Link2 : Link2Off;
+  const panel = tx(MOTION_ANSWER_PANELS[DISTRIBUTION].title);
+  return <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+    <span className="t-caption text-text-secondary">{m('nextAnalysis')}</span>
+    <Button type="button" variant="toggle" size="toolbar" aria-pressed={linked} onClick={link.store.toggleDistributionLink}>
+      <LinkIcon className="size-3.5" aria-hidden />
+      <span className="t-chart-tool">{m(linked ? 'distributionLinked' : 'distributionUnlinked', { panel })}</span>
+    </Button>
   </div>;
 }
 
@@ -96,7 +117,11 @@ function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
 }) {
   const m = useMessages(R);
   const { lang } = useI18n();
-  const { range, dragUpdate, waiting, trendUsesOwnConditions } = useMotionRangeSelection(link);
+  const linked = useMotionDistributionLinked(id === DISTRIBUTION ? link : undefined);
+  const { range, dragUpdate, waiting, trendUsesOwnConditions } = useMotionRangeSelection(linked ? link : undefined);
+  // A detached distribution still explains the trend basis without observing range updates.
+  const detachedTrendUsesOwnConditions = useMotionTrendUsesOwnConditions(linked ? undefined : link);
+  const LinkIcon = linked ? Link2 : Link2Off;
   const basisId = useId();
   const full = useMemo(() => summarizeMotionRange(data, null), [data]);
   const { from, to } = range ?? {};
@@ -113,12 +138,12 @@ function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
   }
   const label = m(range ? 'linkedRange' : 'entirePeriod');
   const population = m('population', { ...link.target, equipment: count(result.rows.length), runs: count(result.runs) });
-  const basis = trendUsesOwnConditions ? m('queryBasis') : null;
+  const basis = (linked ? trendUsesOwnConditions : detachedTrendUsesOwnConditions) ? m('queryBasis') : null;
   return <div className="flex h-full min-h-0 flex-col">
     <div data-motion-population="" role="group" aria-label={label} aria-describedby={basis ? basisId : undefined}
       className="flex min-h-6 shrink-0 items-center gap-1.5 border-b border-border-subtle px-2 t-caption text-text-secondary">
       <strong className="flex shrink-0 items-center gap-1 whitespace-nowrap text-text-primary">
-        <Link2 className="size-3 text-accent-primary" aria-hidden />{label}
+        <LinkIcon className={linked ? 'size-3 text-accent-primary' : 'size-3'} aria-hidden />{label}
       </strong>
       <span className="truncate" title={basis ? `${population}\n${basis}` : population}>{population}</span>
       {basis && <span id={basisId} className="sr-only">{basis}</span>}
@@ -146,9 +171,8 @@ function EquipmentMeans({ rows, color }: { rows: Summary['rows']; color: ChartSe
 }
 
 function RangeDistribution({ bins, full, bounds }: { bins: Summary['bins']; full: Summary['bins']; bounds: HwTimeMotionDays['bounds'] }) {
-  const m = useMessages(R);
   const s = useMessages(S);
-  const { lang } = useI18n();
+  const { lang, tx } = useI18n();
   const unit = HW_TIME_UNIT[lang];
   const spec: HistogramSpec = {
     kind: 'histogram', bins, xUnit: unit, xLabel: s('distributionX'), markContinuity: true,
@@ -158,7 +182,7 @@ function RangeDistribution({ bins, full, bounds }: { bins: Summary['bins']; full
       ...(bounds.upper === null ? [] : [{ id: 'htm-upper', value: bounds.upper, label: s('distributionUpper', { value: String(bounds.upper) }), tone: 'danger' as const }]),
     ],
   };
-  return <AnalysisChart chartId="hw-motion-distribution" title={m('linkedDistribution')} unit={s('distributionCount')}
+  return <AnalysisChart chartId="hw-motion-distribution" title={tx(MOTION_ANSWER_PANELS[DISTRIBUTION].title)} unit={s('distributionCount')}
     spec={spec} size="fill" toolsReveal="always" />;
 }
 
