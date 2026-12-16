@@ -1,5 +1,5 @@
 import type { TipTapDoc } from '@ap/feature-shared';
-import { expectTypeOf, it } from 'vitest';
+import { expect, expectTypeOf, it } from 'vitest';
 import type {
   CursorPage,
   DiscussionComment,
@@ -9,14 +9,35 @@ import type {
   ValidationIssueRow,
   issueAttachmentPreviewEndpoint as menuIssueAttachmentPreview,
 } from '../../../../../../menus/log-dev/log-models/src/endpoints.js';
-import type { validationIssueEndpoints } from '../validation-issue-endpoints.js';
+import { hasTypedHandler } from '../../menu-dispatch/types.js';
+import type { LogLifecycleContributionDeps } from '../deps.js';
+import { type buildLogLifecycleContribution, logLifecycleContribution } from '../index.js';
 import type { issueAttachmentPreviewEndpoint } from '../validation-issue-preview.js';
 
-type Declaration = ReturnType<typeof validationIssueEndpoints>[number];
-type Success<Name extends string> = Extract<
-  Awaited<ReturnType<Extract<Declaration, { spec: { id: `logLifecycle.${Name}` } }>['handle']>>,
-  { outcome: 'ok' }
->['data'];
+type Declaration = ReturnType<typeof buildLogLifecycleContribution>['endpoints'][number];
+type IssueRead = 'validationIssues' | 'validationIssueDetail' | 'validationIssueActivity' | 'roundDiscussion';
+type Reply<Name extends IssueRead> =
+  Awaited<ReturnType<Extract<Declaration, { spec: { id: `logLifecycle.${Name}` } }>['handle']>>;
+type Success<Name extends IssueRead> = Extract<Reply<Name>, { outcome: 'ok' }>['data'];
+
+it.each(['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'])(
+  'registers the typed logLifecycle.%s handler',
+  name => {
+    const { endpoints } = logLifecycleContribution({} as LogLifecycleContributionDeps);
+    const registered = endpoints?.filter(endpoint => endpoint.spec.id === `logLifecycle.${name}`);
+    expect(registered?.map(hasTypedHandler)).toEqual([true]);
+  },
+);
+
+it('retains the session refusal and both validation errors for issue reads', () => {
+  type Failure =
+    | { outcome: 'forbidden'; data: null }
+    | { outcome: 'error'; data: null; message: 'invalid validation issue params' }
+    | { outcome: 'error'; data: null; message: 'cursor_invalid' };
+  type Failures = { [Name in IssueRead]: Exclude<Reply<Name>, { outcome: 'ok' }> };
+  expectTypeOf<Failures>().toExtend<Record<IssueRead, Failure>>();
+  expectTypeOf<Record<IssueRead, Failure>>().toExtend<Failures>();
+});
 
 it('returns a visible issue list with the screen rows and counts', () => {
   type List = Success<'validationIssues'>;
