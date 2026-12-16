@@ -20,6 +20,10 @@ import { parseSubjects } from './item-subject-input.js';
 export const ASSESSMENT_DIMENSIONS = ['verification', 'processing'] as const;
 export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other', 'attachment'] as const;
 
+export type Assessment =
+  | { dimension: 'verification'; newState: (typeof VERIFICATION_STATES)[number]; rationale: string }
+  | { dimension: 'processing'; newState: (typeof PROCESSING_STATES)[number]; rationale: string };
+
 export const TITLE_MAX = 200;
 export const BODY_MAX = 20000;
 export const EVIDENCE_MAX = 20;
@@ -183,12 +187,12 @@ export const ITEM_INPUT_SCHEMAS = {
       newState: z.string(REQUIRED),
       rationale: requiredText(RATIONALE_MAX),
     })
-    .superRefine((value, ctx) => {
+    .superRefine((value, ctx): value is typeof value & Assessment => {
       const allowed: readonly string[] =
         value.dimension === 'verification' ? VERIFICATION_STATES : PROCESSING_STATES;
-      if (!allowed.includes(value.newState)) {
-        ctx.addIssue({ code: 'custom', path: ['newState'], message: 'invalid_state' });
-      }
+      if (allowed.includes(value.newState)) return true;
+      ctx.addIssue({ code: 'custom', path: ['newState'], message: 'invalid_state' });
+      return false;
     }),
   derive: z
     .object({

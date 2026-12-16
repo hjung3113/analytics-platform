@@ -14,6 +14,8 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { defined } from '../../../test-support/defined.js';
+import { afterLockWait } from '../../../test-support/lock-wait.js';
 import { toCodeKey } from '../domain/code-key.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -380,6 +382,78 @@ describe.skipIf(!runIntegration)('log knowledge item write actions (#1197 w)', (
   });
 
   describe('itemAssess', () => {
+    it.each([
+      ['verification', 'not_checked', 'observed', 'verified'],
+      ['processing', 'open', 'under_investigation', 'resolved'],
+    ] as const)('stores consecutive %s states and orders current and historical detail', async (dimension, initial, first, second) => {
+      const who = await person('admin');
+      const created = await act('itemCreate', { ownerModelId: ids.model, ...body('assess-history') }, { who });
+      const { id, itemNo } = defined(created.data);
+      if (typeof id !== 'string') throw new Error('create did not return an Item ID');
+      expect(created).toMatchObject({ outcome: 'ok', version: '1' });
+      expect(created.data).toEqual({ id, itemNo: expect.any(Number) });
+      const observed = await act('itemAssess', { id, dimension, newState: first, rationale: 'first' }, { who, expectedVersion: '1' });
+      expect(observed).toMatchObject({ outcome: 'ok', version: '2' });
+      const revised = await act('itemRevise', { id, ...body('assess-history-v2', { typeCode: 'behavior_note' }), changeNote: 'c' }, { who, expectedVersion: '2' });
+      expect(revised).toMatchObject({ outcome: 'ok', version: '3' });
+      expect(revised.data).toEqual({ id, itemNo, revisionNo: 2 });
+      const assessed = await act('itemAssess', { id, dimension, newState: second, rationale: 'second' }, { who, expectedVersion: '3' });
+      expect(assessed).toMatchObject({ outcome: 'ok', version: '4' });
+      expect(assessed.data).toEqual({ id, itemNo });
+      const verificationState = dimension === 'verification' ? second : 'not_checked';
+      const processingState = dimension === 'processing' ? second : 'open';
+      expect(await itemRow(id)).toMatchObject({
+        verification_state: verificationState, processing_state: processingState, publication_state: 'published', row_version: 4,
+      });
+      const repeated = await act('itemAssess', { id, dimension, newState: second, rationale: 'repeat' }, { who, expectedVersion: '4' });
+      expect(repeated).toMatchObject({ outcome: 'invalid', data: null, version: null });
+      expect(fe(repeated)).toEqual(['newState:unchanged']);
+      expect(await events(id)).toMatchObject([
+        { dimension, prior_state: initial, new_state: first, based_on_revision_no: 1 },
+        { dimension, prior_state: first, new_state: second, based_on_revision_no: 2 },
+      ]);
+      expect((await audit(id)).map(({ event_type }) => event_type)).toEqual([
+        'knowledge.item.created', 'knowledge.item.assessed', 'knowledge.item.revised', 'knowledge.item.assessed',
+      ]);
+      for (const [revisionNo, typeCode] of [[undefined, 'behavior_note'], [1, 'anomaly']] as const) {
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/v1/menu-query',
+          headers: { 'content-type': 'application/json', ...cookieHeader(who.cookie) },
+          payload: { endpoint: 'logKnowledge.itemDetail', context: {}, params: { itemId: id, revisionNo } },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({
+          outcome: 'ok',
+          data: {
+            item: { typeCode: 'behavior_note', latestRevisionNo: 2, version: '4', verificationState, processingState },
+            revision: { typeCode },
+            assessments: [
+              { dimension, priorState: first, newState: second, basedOnRevisionNo: 2 },
+              { dimension, priorState: initial, newState: first, basedOnRevisionNo: 1 },
+            ],
+          },
+        });
+      }
+    });
+
+    it('checks the expected version after the item row lock is released', async () => {
+      const item = await newItem('assess-lock');
+      const answer = await afterLockWait(
+        dbHandle.pool,
+        ['update knowledge.knowledge_item set row_version = row_version + 1 where id = $1', [item.id]],
+        () => act('itemAssess', {
+          id: item.id, dimension: 'verification', newState: 'verified', rationale: 'based on the old version',
+        }, { expectedVersion: item.version }),
+        async () => undefined,
+        { holder: 'commit' },
+      );
+      expect(answer).toMatchObject({ outcome: 'conflict', data: null, version: '2' });
+      expect(await events(item.id)).toEqual([]);
+      expect((await audit(item.id)).map(({ event_type }) => event_type)).toEqual(['knowledge.item.created']);
+      expect(await itemRow(item.id)).toMatchObject({ verification_state: 'not_checked', row_version: 2 });
+    });
+
     it('writes the event, moves the projection and bumps the version in one go', async () => {
       const item = await newItem('assess');
       const a = await act(
@@ -527,6 +601,44 @@ describe.skipIf(!runIntegration)('log knowledge item write actions (#1197 w)', (
       expect(await revisions(item.id)).toHaveLength(1);
       expect(await itemRow(item.id)).toBeDefined();
     });
+  });
+
+  it('keeps Item receipts private while the owner is restricted', async () => {
+    const who = await person('admin');
+    const owner = { ownerSoftwareId: ids.sw };
+    const created = await act('itemCreate', { ...owner, ...body('private-item') }, { who });
+    const { id, itemNo } = defined(created.data);
+    if (typeof id !== 'string') throw new Error('create did not return an Item ID');
+    const archived = await act('itemSetArchived', { id, archived: true }, { who, expectedVersion: '1' });
+    expect(archived).toMatchObject({ outcome: 'ok', version: '2' });
+    expect(archived.data).toEqual({ id, itemNo });
+
+    await sql("update knowledge.software_version set access_mode = 'restricted' where id = $1", [ids.sw]);
+    try {
+      const hiddenCreate = await act('itemCreate', { ...owner, ...body('private-owner') }, { who });
+      expect(hiddenCreate).toMatchObject({
+        outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['ownerSoftwareId'], code: 'not_found' }],
+      });
+      for (const [action, input] of [
+        ['itemRevise', { ...body('private-edit'), changeNote: 'c' }],
+        ['itemAssess', { dimension: 'processing', newState: 'resolved', rationale: 'r' }],
+        ['itemSetArchived', { archived: true }],
+        ['itemSetArchived', { archived: false }],
+      ] as const) {
+        const refused = await act(action, { id, ...input }, { who, expectedVersion: '2' });
+        expect(refused).toMatchObject({ outcome: 'not_found', data: null, version: null });
+      }
+      expect(await countItems('private-owner')).toBe(0);
+      expect(await events(id)).toEqual([]);
+      expect((await audit(id)).map(({ event_type }) => event_type)).toEqual(['knowledge.item.created', 'knowledge.item.archived']);
+      expect(await itemRow(id)).toMatchObject({ publication_state: 'archived', row_version: 2 });
+    } finally {
+      await sql("update knowledge.software_version set access_mode = 'internal' where id = $1", [ids.sw]);
+    }
+
+    const restored = await act('itemSetArchived', { id, archived: false }, { who, expectedVersion: '2' });
+    expect(restored).toMatchObject({ outcome: 'ok', version: '3' });
+    expect(restored.data).toEqual({ id, itemNo });
   });
 
   describe('permission', () => {

@@ -19,8 +19,6 @@ const missingNamedEnum = 'missing enumValues for a state name';
 const existingViolations: Readonly<Record<string, string>> = {
   'common_concept.kind': missingCheckEnum,
   'idempotency_keys.response_status': missingNamedEnum,
-  'item_assessment_event.new_state': missingCheckEnum,
-  'item_assessment_event.prior_state': missingCheckEnum,
   'item_comment_reference.delimiter': missingCheckEnum,
   'item_event_relation_record.kind': missingCheckEnum,
   'item_link.link_kind': missingCheckEnum,

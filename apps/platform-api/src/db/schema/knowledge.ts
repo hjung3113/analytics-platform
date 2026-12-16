@@ -474,6 +474,8 @@ export const itemRevisionEvidence = knowledgeSchema.table(
   }),
 );
 
+const ASSESSMENT_STATES = [...VERIFICATION_STATES, ...PROCESSING_STATES] as const;
+
 export const itemAssessmentEvents = knowledgeSchema.table(
   'item_assessment_event',
   {
@@ -484,8 +486,8 @@ export const itemAssessmentEvents = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     basedOnRevisionNo: integer('based_on_revision_no').notNull(),
     dimension: text('dimension').notNull(),
-    priorState: text('prior_state').notNull(),
-    newState: text('new_state').notNull(),
+    priorState: text('prior_state', { enum: ASSESSMENT_STATES }).notNull(),
+    newState: text('new_state', { enum: ASSESSMENT_STATES }).notNull(),
     rationale: text('rationale').notNull(),
     actorId: uuid('actor_id')
       .notNull()

@@ -406,7 +406,7 @@ export async function seedKnowledgeItems(
         })
         .from(itemAssessmentEvents)
         .where(and(eq(itemAssessmentEvents.workspaceId, workspaceId), eq(itemAssessmentEvents.itemId, id)));
-      const prior = { verification: 'not_checked', processing: 'open' } as Record<Axis, string>;
+      const prior: AssessmentStates = { verification: 'not_checked', processing: 'open' };
       for (const e of item.events ?? []) {
         const present = haveEvents.some(
           (h) => h.dimension === e.axis && h.newState === e.to && h.basedOn === e.basedOn && h.rationale === e.rationale,
@@ -424,7 +424,8 @@ export async function seedKnowledgeItems(
           });
           rowsInserted += 1;
         }
-        prior[e.axis] = e.to;
+        if (e.axis === 'verification') prior.verification = e.to;
+        else prior.processing = e.to;
       }
       return id;
     });

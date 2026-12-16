@@ -10,7 +10,6 @@
 import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   MenuActionInvalidError,
@@ -20,7 +19,7 @@ import type { PlatformActor } from '../platform-port/permissions.js';
 import { viewerOf } from './repositories/access-visibility.js';
 import { ITEM_ACTIVITY_ID } from './item-endpoints.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
-import { type ItemInput, parseItemInput, validateItemInput } from './domain/item-input.js';
+import { type ItemInput, type ItemOp, parseItemInput, validateItemInput } from './domain/item-input.js';
 import { type ItemAuditType, ownerErrors, publishCreate, publishRevise, recordItemAudit } from './repositories/item-publish.js';
 import {
   type ItemRow,
@@ -49,11 +48,11 @@ const ownerFields = ['ownerModelId', 'ownerSoftwareId'] as const;
 const contentKeys = ['typeCode', 'title', 'observation', 'expected', 'analysisOpinion', 'improvement'] as const;
 
 const INPUT_KEYS = {
-  create: [...ownerFields, ...contentKeys, 'evidence', 'subjects', 'relations'],
-  revise: ['id', ...contentKeys, 'evidence', 'subjects', 'relations', 'changeNote'],
-  assess: ['id', 'dimension', 'newState', 'rationale'],
-  derive: ['sourceItemId', 'sourceRevisionNo', ...ownerFields, ...contentKeys],
-  setArchived: ['id', 'archived'],
+  itemCreate: [...ownerFields, ...contentKeys, 'evidence', 'subjects', 'relations'],
+  itemRevise: ['id', ...contentKeys, 'evidence', 'subjects', 'relations', 'changeNote'],
+  itemAssess: ['id', 'dimension', 'newState', 'rationale'],
+  itemDerive: ['sourceItemId', 'sourceRevisionNo', ...ownerFields, ...contentKeys],
+  itemSetArchived: ['id', 'archived'],
 } as const;
 
 export interface ItemActionDeps {
@@ -75,7 +74,7 @@ export const authorizeItemPublish = (deps: ItemActionDeps) => async (actor: Plat
     ),
   ).allow;
 
-export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
+export function itemActions(deps: ItemActionDeps) {
   const authorize = authorizeItemPublish(deps);
 
   const record = (
@@ -88,7 +87,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   ) => recordItemAudit(tx, actor, type, item, title, extra);
 
   /** The parsed, normalised input; `validate` ran before the handler, so a failure here is a bug. */
-  function parsed<Op extends keyof typeof INPUT_KEYS>(op: Op, input: Record<string, unknown>): ItemInput<Op> {
+  function parsed<Op extends ItemOp>(op: Op, input: Record<string, unknown>): ItemInput<Op> {
     const result = parseItemInput(op, input);
     if (!result.ok) throw new Error(`action item ${op}: validate passed but parse failed`);
     return result.value;
@@ -105,17 +104,17 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
     return item;
   }
 
-  const base = (op: keyof typeof INPUT_KEYS, concurrency: 'none' | 'version') => ({
-    id: `logKnowledge.item${op[0]?.toUpperCase()}${op.slice(1)}`,
+  const base = <Name extends keyof typeof INPUT_KEYS>(name: Name, concurrency: 'none' | 'version') => ({
+    id: `logKnowledge.${name}` as const,
     menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
-    inputKeys: INPUT_KEYS[op],
+    inputKeys: INPUT_KEYS[name],
     permission: ITEM_MENU_PERMISSION,
     requiresScope: false,
     concurrency,
-    invalidates: op === 'setArchived' ? INVALIDATES : [...INVALIDATES, ITEM_ACTIVITY_ID],
+    invalidates: name === 'itemSetArchived' ? INVALIDATES : [...INVALIDATES, ITEM_ACTIVITY_ID],
   });
 
-  const create: MenuActionDeclaration = {
+  const create = {
     receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.ownerModelId],
@@ -123,29 +122,29 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       ...replayList(input.subjects).map(subject => ['knowledge.model', replayField(subject, 'modelId')] as const),
       ['knowledge.item', replayField(receipt, 'id')],
     ),
-    spec: base('create', 'none'),
+    spec: base('itemCreate', 'none'),
     authorize,
     validate: (input) => validateItemInput('create', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const value = parsed('create', input);
       const { evidence, subjects, relations, ownerModelId, ownerSoftwareId, ...content } = value;
       const item = await publishCreate(tx, actor, { ownerModelId, ownerSoftwareId, content, evidence, subjects, relations });
       return { data: { id: item.id, itemNo: item.itemNo }, version: String(item.rowVersion) };
     },
-  };
+  } satisfies MenuActionDeclaration;
 
-  const revise: MenuActionDeclaration = {
+  const revise = {
     receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.item', input.id],
       ...replayList(input.subjects).map(subject => ['knowledge.model', replayField(subject, 'modelId')] as const),
       ['knowledge.item', replayField(receipt, 'id')],
     ),
-    spec: base('revise', 'version'),
+    spec: base('itemRevise', 'version'),
     authorize,
     validate: (input) => validateItemInput('revise', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const value = parsed('revise', input);
       const before = await lockExisting(tx, actor, value.id, 'itemRevise');
       if (before.publicationState === 'archived') throw invalid('id', 'archived');
@@ -156,23 +155,23 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
         version: String(item.rowVersion),
       };
     },
-  };
+  } satisfies MenuActionDeclaration;
 
-  const assess: MenuActionDeclaration = {
+  const assess = {
     receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'id')]),
-    spec: base('assess', 'version'),
+    spec: base('itemAssess', 'version'),
     authorize,
     validate: (input) => validateItemInput('assess', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('assess', input);
       const before = await lockExisting(tx, actor, value.id, 'itemAssess');
       if (before.publicationState === 'archived') throw invalid('id', 'archived');
       const prior = value.dimension === 'verification' ? before.verificationState : before.processingState;
       if (prior === value.newState) throw invalid('newState', 'unchanged');
-      const item = await appendAssessment(tx, ws, actor.actor_id, before, value.dimension, value.newState, value.rationale);
+      const item = await appendAssessment(tx, ws, actor.actor_id, before, value);
       await record(tx, actor, 'assessed', item, await latestTitle(tx, ws, item), {
         revisionNo: item.latestRevisionNo,
         dimension: value.dimension,
@@ -181,9 +180,9 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       });
       return { data: { id: item.id, itemNo: item.itemNo }, version: String(item.rowVersion) };
     },
-  };
+  } satisfies MenuActionDeclaration;
 
-  const derive: MenuActionDeclaration = {
+  const derive = {
     receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.item', input.sourceItemId],
@@ -191,10 +190,10 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       ['knowledge.software', input.ownerSoftwareId],
       ['knowledge.item', replayField(receipt, 'id')],
     ),
-    spec: base('derive', 'none'),
+    spec: base('itemDerive', 'none'),
     authorize,
     validate: (input) => validateItemInput('derive', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('derive', input);
       const errors: FieldError[] = [];
@@ -218,16 +217,16 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       await record(tx, actor, 'derived', item, content.title, { revisionNo: 1, sourceItemId, sourceRevisionNo });
       return { data: { id: item.id, itemNo: item.itemNo }, version: String(item.rowVersion) };
     },
-  };
+  } satisfies MenuActionDeclaration;
 
-  const setArchived: MenuActionDeclaration = {
+  const setArchived = {
     receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'id')]),
-    spec: base('setArchived', 'version'),
+    spec: base('itemSetArchived', 'version'),
     authorize,
     validate: (input) => validateItemInput('setArchived', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('setArchived', input);
       const before = await lockExisting(tx, actor, value.id, 'itemSetArchived');
@@ -240,7 +239,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       await record(tx, actor, value.archived ? 'archived' : 'restored', item, await latestTitle(tx, ws, item));
       return { data: { id: item.id, itemNo: item.itemNo }, version: String(item.rowVersion) };
     },
-  };
+  } satisfies MenuActionDeclaration;
 
   return [create, revise, assess, derive, setArchived];
 }
