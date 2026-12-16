@@ -302,6 +302,7 @@ describe.skipIf(!runIntegration)('log knowledge draft actions and reads (#1198 a
       });
       const revs = await draftRevs(id);
       expect(revs).toHaveLength(1);
+      expect(a.data).toEqual({ id, status: 'draft', latestDraftRev: 1, payloadDigest: revs[0]?.payload_digest });
       expect(revs[0]).toMatchObject({ draft_rev_no: 1, payload_digest: a.data.payloadDigest, author_actor_id: author.id, author_auth: 'session', schema_version: 1 });
       expect(revs[0]?.proposal_json).toMatchObject({ title: title('create-1'), ownerModelId: ids.model, evidence: [{ sourceRef: 'run-1' }] });
       expect(proposalDigest(revs[0]?.proposal_json as never)).toBe(a.data.payloadDigest);
@@ -369,6 +370,7 @@ describe.skipIf(!runIntegration)('log knowledge draft actions and reads (#1198 a
       expect(a).toMatchObject({ outcome: 'ok', version: '2', data: { status: 'draft', latestDraftRev: 2 } });
       expect(a.data.payloadDigest).not.toBe(d.digest);
       const revs = await draftRevs(d.id);
+      expect(a.data).toEqual({ id: d.id, status: 'draft', latestDraftRev: 2, payloadDigest: revs[1]?.payload_digest });
       expect(revs.map((r) => r.draft_rev_no)).toEqual([1, 2]);
       expect(revs[0]).toMatchObject({ payload_digest: d.digest });
       expect(revs[1]).toMatchObject({ payload_digest: a.data.payloadDigest, author_actor_id: author.id });
@@ -467,6 +469,7 @@ describe.skipIf(!runIntegration)('log knowledge draft actions and reads (#1198 a
       const d = await newDraft('submit');
       const a = await act('draftSubmit', { id: d.id }, { expectedVersion: d.version });
       expect(a).toMatchObject({ outcome: 'ok', version: '2', data: { status: 'submitted', latestDraftRev: 1, payloadDigest: d.digest } });
+      expect(a.data).toEqual({ id: d.id, status: 'submitted', latestDraftRev: 1, payloadDigest: d.digest });
       expect(await draftRow(d.id)).toMatchObject({ status: 'submitted', row_version: 2 });
       expect((await draftRow(d.id))?.submitted_at).toBeInstanceOf(Date);
       const log = await audit(d.id);
@@ -501,6 +504,8 @@ describe.skipIf(!runIntegration)('log knowledge draft actions and reads (#1198 a
       const d = await newDraft('withdraw');
       const a = await act('draftWithdraw', { id: d.id, reason: `${TAG} secret reason` }, { expectedVersion: d.version });
       expect(a).toMatchObject({ outcome: 'ok', data: { status: 'withdrawn' } });
+      expect(a.version).toBe('2');
+      expect(a.data).toEqual({ id: d.id, status: 'withdrawn', latestDraftRev: 1, payloadDigest: d.digest });
       expect(await draftRow(d.id)).toMatchObject({ status: 'withdrawn', close_reason: `${TAG} secret reason`, closed_by: author.id });
       expect((await draftRow(d.id))?.closed_at).toBeInstanceOf(Date);
       const log = await audit(d.id);

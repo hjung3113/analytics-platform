@@ -268,6 +268,7 @@ describe.skipIf(!runIntegration)('log knowledge draft review (#1198 b)', () => {
       const { reviewId, itemId } = a.data as { reviewId: string; itemId: string };
 
       const item = await one('select * from knowledge.knowledge_item where id = $1', [itemId]);
+      expect(a.data).toEqual({ draftId: d.id, reviewId, itemId, itemNo: item?.item_no, revisionNo: 1 });
       expect(item).toMatchObject({ publication_state: 'published', latest_revision_no: 1, row_version: 1, owner_model_id: ids.model, created_by: reviewer.id });
       const rev = await one('select * from knowledge.knowledge_item_revision where item_id = $1 and revision_no = 1', [itemId]);
       expect(rev).toMatchObject({ title: title('approve-create'), type_code: 'anomaly', published_by: reviewer.id });
@@ -501,6 +502,8 @@ describe.skipIf(!runIntegration)('log knowledge draft review (#1198 b)', () => {
       const before = await itemTableCounts();
       const r = await act('draftReject', { id: d.id, rationale: 'secret reason' }, { who: reviewer, expectedVersion: d.version });
       expect(r).toMatchObject({ outcome: 'ok', data: { draftId: d.id, status: 'rejected' } });
+      expect(r.version).toBe('3');
+      expect(r.data).toEqual({ draftId: d.id, reviewId: (await reviews(d.id))[0]?.id, status: 'rejected' });
       const after = await itemTableCounts();
       expect({ ...after, reviews: 0, audits: 0 }).toEqual({ ...before, reviews: 0, audits: 0 });
       expect(await draftRow(d.id)).toMatchObject({ status: 'rejected', closed_by: reviewer.id });
@@ -515,6 +518,8 @@ describe.skipIf(!runIntegration)('log knowledge draft review (#1198 b)', () => {
       const d = await submitted('changes');
       const rc = await act('draftRequestChanges', { id: d.id, rationale: 'please clarify' }, { who: reviewer, expectedVersion: d.version });
       expect(rc).toMatchObject({ outcome: 'ok', data: { status: 'changes_requested' } });
+      expect(rc.version).toBe('3');
+      expect(rc.data).toEqual({ draftId: d.id, reviewId: (await reviews(d.id))[0]?.id, status: 'changes_requested' });
       expect(await draftRow(d.id)).toMatchObject({ status: 'changes_requested', closed_at: null });
       // the item tables are untouched by the decision
       expect((await sql('select 1 from knowledge.knowledge_item_revision where title = $1', [title('changes')])).rows).toHaveLength(0);

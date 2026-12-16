@@ -269,6 +269,7 @@ describe.skipIf(!runIntegration)('knowledge draft submission over API tokens (#1
       const second = await tokenAct(t, 'draftCreate', { proposalType: 'create', proposal: proposal('val-replay'), validatorRef: r });
       expect(second.outcome).toBe('ok');
       expect(second.data).toEqual(first.data);
+      expect(second.version).toBe('1');
       expect(await counts()).toEqual(before);
       expect(await draftRevs(first.data.id)).toHaveLength(1);
       expect((await audit(first.data.id)).filter((e) => e.event_type === 'knowledge.draft.created')).toHaveLength(1);

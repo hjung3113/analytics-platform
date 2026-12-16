@@ -14,9 +14,9 @@ import { createAuditService } from '../core/audit/audit-service.js';
 import { sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
@@ -62,7 +62,7 @@ function isUniqueViolation(error: unknown): boolean {
   return code(error) === '23505' || code(cause) === '23505';
 }
 
-export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
+export function reviewActions(deps: ReviewActionDeps) {
   const audit = createAuditService();
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
@@ -98,8 +98,8 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
     return row;
   }
 
-  const base = (op: ReviewOp, invalidates: readonly string[]) => ({
-    id: `logKnowledge.${op}`,
+  const base = <Op extends ReviewOp>(op: Op, invalidates: readonly string[]) => ({
+    id: `logKnowledge.${op}` as const,
     menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
     inputKeys: REVIEW_INPUT_KEYS[op],
     permission: ITEM_MENU_PERMISSION,
@@ -126,7 +126,7 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
     });
 
   // ---- approve ------------------------------------------------------------------------------------------------
-  const draftApprove: MenuActionDeclaration = {
+  const draftApprove = markTypedHandler({
     receiptPaths: {
       targets: ['draftId', 'itemId'],
       metadata: { reviewId: 'Append-only review record visible through its checked Draft.' },
@@ -140,7 +140,7 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
     authorize,
     validate: (input) => validateReviewInput('draftApprove', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('draftApprove', input);
       const draft = await lockSubmitted(tx, actor, value.id, 'draftApprove');
@@ -219,11 +219,11 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
       });
       return { data: { draftId: draft.id, reviewId, itemId, itemNo, revisionNo }, version: String(after.rowVersion) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // ---- reject / request changes -----------------------------------------------------------------------------
-  function decision(op: 'draftReject' | 'draftRequestChanges', type: 'rejected' | 'changes_requested'): MenuActionDeclaration {
-    return {
+  function decision<Op extends 'draftReject' | 'draftRequestChanges'>(op: Op, type: 'rejected' | 'changes_requested') {
+    return markTypedHandler({
       receiptPaths: {
         targets: ['draftId'],
         fixed: ['status'],
@@ -234,7 +234,7 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
       authorize,
       validate: (input) => validateReviewInput(op, input),
       currentVersion,
-      async handle(tx, actor, input): Promise<ActionHandlerResult> {
+      async handle(tx, actor, input) {
         const ws = actor.workspace_id;
         const value = parsed(op, input);
         const draft = await lockSubmitted(tx, actor, value.id, op);
@@ -272,7 +272,7 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
         });
         return { data: { draftId: draft.id, reviewId, status: after.status }, version: String(after.rowVersion) };
       },
-    };
+    } satisfies MenuActionDeclaration);
   }
 
   return [draftApprove, decision('draftReject', 'rejected'), decision('draftRequestChanges', 'changes_requested')];
