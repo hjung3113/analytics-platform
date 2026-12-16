@@ -2,6 +2,12 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.4.1 — 2026-12-17
+
+- (#3933) 검수 대기 목록의 차수 열에서 번호를 «N차»로 표시한다.
+- (#4133) Open the exact Round and review item in the development project from Review queue links.
+- (#4133) Show the verification item title in the Review queue when available.
+
 ## 0.4.0 — 2026-12-13
 
 - (#3933) 플랫폼 앱에서 «검수 대기»를 항목 결정 권한에 따라 대기열과 개발 작업에 표시. 옛 검색어·즐겨찾기·최근 방문으로 다시 열 수 있음

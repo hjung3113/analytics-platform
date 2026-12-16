@@ -26,7 +26,7 @@ Live 기간 preset은 `1일 / 7일 / 사용자 지정`; Apply 조회 바의 달�
 
 ### Page condition layer — Candidate (#2339)
 
-선언형 페이지 조건은 기존 요약 자리에 범주당 칩 하나(`라벨: 값`)를 두고 항목 단위로 줄바꿈한다. 생략·`+n`·말줄임을 쓰지 않는다. 칩의 ×와 「모두 지우기」를 구별한다. 본문 시작 가장자리의 레이어는 `--page-condition-layer-width: 360px`(공유 layout 값 파일 `tokens.css`)이며 좁은 보드 칸에서는 칸 폭 이하로 제한한다. `surface-card`·`border-subtle`·공유 `shadow-xl`로 콘텐츠 위의 떠 있는 표면을 표시하고 scrim은 두지 않는다. 제목/읽기 전용 Context 요약과 footer는 고정하고 범주 편집기 안에 스크롤 하나를 둔다. 포커스 링·명시적 닫기·비활성 사유는 기존 primitive를 따른다. 배치/쌓임과 키보드 규칙의 원본은 [Layout §8](../../../../../docs/contract/layout/08-00-shell-slots.md#8-shell-slots)·[Components §13](../../../../../docs/contract/components/13-01-page-condition-layer.md#13-shared-component-layers)이다. 소유자가 캡처로 확인하기 전 Candidate다.
+선언형 페이지 조건은 기존 요약 자리에 범주당 칩 하나(`라벨: 값`)를 두고 항목 단위로 줄바꿈한다. 생략·`+n`·말줄임을 쓰지 않는다. 칩의 ×와 「모두 지우기」를 구별한다. 본문 시작 가장자리의 레이어는 [`--page-condition-layer-width`](../../../ui/src/styles/tokens.css) 너비를 쓰며 좁은 보드 칸에서는 칸 폭 이하로 제한한다. `surface-card`·`border-subtle`·공유 `shadow-xl`로 콘텐츠 위의 떠 있는 표면을 표시하고 scrim은 두지 않는다. 제목/읽기 전용 Context 요약과 footer는 고정하고 범주 편집기 안에 스크롤 하나를 둔다. 포커스 링·명시적 닫기·비활성 사유는 기존 primitive를 따른다. 배치/쌓임과 키보드 규칙의 원본은 [Layout §8](../../../../../docs/contract/layout/08-00-shell-slots.md#8-shell-slots)·[Components §13](../../../../../docs/contract/components/13-01-page-condition-layer.md#13-shared-component-layers)이다. 소유자가 캡처로 확인하기 전 Candidate다.
 
 [Page condition layer width](../../../ui/src/styles/tokens.css)
 [Management table filters](../table/DESIGN.md#tables) · [Shell Context chrome](../../../shell/DESIGN.md#shell-visual-rules)

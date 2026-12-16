@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-analytics",
   "private": true,
-  "version": "0.7.2",
+  "version": "0.7.3",
   "ap": {
-    "sdk": ">=0.62.0 <0.63.0"
+    "sdk": ">=0.63.0 <0.64.0"
   },
   "type": "module",
   "exports": {

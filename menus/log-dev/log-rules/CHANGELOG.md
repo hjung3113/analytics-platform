@@ -2,6 +2,10 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.6.1 — 2026-12-17
+
+- (#4198) Use the same person labels in the dataset list and details, Baseline history, and the owner column’s export value. Baseline history shows the person label on its own.
+
 ## 0.6.0 — 2026-12-13
 
 - (#3933) 검증 규칙의 모델 검색 결과가 없으면 개발 건 등록을 안내

@@ -2,6 +2,13 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.2.12 — 2026-12-17
+
+- (#4037) 변경 감사의 시각 끝자리가 가려지던 문제와 안내 문구, 작업 필터 이름, «이력» 메뉴 검색 수정
+- (#4198) Show an unavailable name for unresolved audit actors and person targets. Use the existing IDs to distinguish unnamed filter choices and show the actor ID in audit detail.
+- (#4198) Display a verified audit login when it matches the actor key.
+- (#4242) 감사 목록의 원본 열이 1440px 화면에서 고정된 동작 열 옆에 보이게 조정
+
 ## 0.2.11 — 2026-12-13
 
 - (#4035) 변경 감사 목록의 이름 없는 대상 ID와 상세 링크에 대상 유형 대신 짧은 ID(`shortId`, hover 시 전체 ID)를 표시하고, 짧은 ID가 겹치면 전체 ID를 표시해 대상을 구분한다.
