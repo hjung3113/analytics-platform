@@ -32,6 +32,7 @@ interface Answer {
   outcome: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- wire JSON read by path in assertions
   data: any;
+  version: string | null;
   fieldErrors: { path: string[]; code: string }[];
 }
 type Row = Record<string, unknown>;
@@ -370,6 +371,8 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
       expect(after.row_version).toBe(before.row_version + 1);
       const [row] = await decisions(round.roundId);
       expect(row).toMatchObject({ decision: 'approved', target_stage: 'kickoff', from_stage: 'registered', reason: 'all rules pass', actor_id: decider.id, exception: null });
+      expect(a.version).toBe(String(after.row_version));
+      expect(a.data).toEqual({ gateDecisionId: row?.id, stage: 'kickoff', selfApproved: false, version: a.version });
       const basis = row?.basis as { attempts: Row[]; decisiveAttemptId: string; decisiveVerdict: string; requestDigest: string; sampleManifestDigest: string };
       expect(basis.decisiveAttemptId).toBe(attemptId);
       expect(basis.decisiveVerdict).toBe('pass');
@@ -417,6 +420,8 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
       expect((await projectRow(round.projectId)).stage).toBe('kickoff');
       const [row] = await decisions(round.roundId);
       expect(row).toMatchObject({ decision: 'exception', exception });
+      expect(a.version).toBe(await version(round.projectId));
+      expect(a.data).toEqual({ gateDecisionId: row?.id, stage: 'kickoff', selfApproved: false, version: a.version });
       const detail = await read('roundDetail', { roundId: round.roundId }, plain);
       expect(detail.outcome).toBe('ok');
       expect(detail.data.gateDecisions[0].exception).toEqual(exception);
@@ -468,6 +473,9 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
       expect(after.stage).toBe('registered');
       expect(after.row_version).toBe(before.row_version + 1);
       expect((await decisions(round.roundId))[0]).toMatchObject({ decision: 'rejected', reason: 'not yet' });
+      const [row] = await decisions(round.roundId);
+      expect(a.version).toBe(String(after.row_version));
+      expect(a.data).toEqual({ gateDecisionId: row?.id, stage: 'registered', selfApproved: false, version: a.version });
       expect((await events(round.projectId)).at(-1)).toMatchObject({ kind: 'gate_decided', after: expect.objectContaining({ stage: 'registered', decision: 'rejected' }) });
     });
   });

@@ -323,11 +323,14 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const created = await act('projectCreate', input, opts);
       expect(created.outcome, JSON.stringify(created)).toBe('ok');
       const projectId = created.data.projectId as string;
+      expect(created.version).toBeNull();
       expect((await read('projectDetail', { projectId }, developerGranted)).data).toMatchObject({ stage: 'kickoff', version: '2' });
       expect(created.data).toEqual({ projectId, version: '2' });
 
       const replay = await act('projectCreate', input, opts);
       expect(replay).toMatchObject({ outcome: 'ok', replayed: true, data: created.data });
+      expect(replay.data).toEqual(created.data);
+      expect(replay.version).toBeNull();
       expect(await events(projectId)).toHaveLength(2);
       expect(await audit(projectId)).toHaveLength(2);
     });
@@ -391,6 +394,11 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const a = await act('projectCreate', { modelId, kind: 'new', ownerActorId: owner.id }, { key });
       const b = await act('projectCreate', { modelId, kind: 'new', ownerActorId: owner.id }, { key });
       expect(b.data.projectId).toBe(a.data.projectId);
+      const { rows } = await sql('select id from log_lifecycle.development_project where model_id = $1', [modelId]);
+      expect(a).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+      expect(a.data).toEqual({ projectId: defined(rows[0]).id, version: '1' });
+      expect(b).toMatchObject({ outcome: 'ok', version: null, replayed: true });
+      expect(b.data).toEqual(a.data);
       expect((await sql('select count(*)::int as n from log_lifecycle.development_project where model_id = $1', [modelId])).rows[0].n).toBe(1);
       const c = await act('projectCreate', { modelId, kind: 'redevelopment', ownerActorId: owner.id }, { key });
       expect(c.outcome).toBe('error');
@@ -447,6 +455,8 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       v = await setStage(project.id, v, 'cancelled', 'budget');
       const reopened = await act('projectReopen', { id: project.id, reason: 'funded again' }, { expectedVersion: v });
       expect(reopened.outcome, JSON.stringify(reopened)).toBe('ok');
+      expect(reopened.version).toBe('5');
+      expect(reopened.data).toEqual({ version: '5' });
       expect((await projectRow(project.id)).stage).toBe('alpha');
       v = await setStage(project.id, reopened.version as string, 'beta');
       const ev = await events(project.id);
@@ -470,6 +480,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       );
       expect(moved.outcome, JSON.stringify(moved)).toBe('ok');
       expect(moved.version).toBe('2');
+      expect(moved.data).toEqual({ version: '2' });
 
       const replayed = await act(
         'projectSetStage',
@@ -479,6 +490,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       expect(replayed.outcome).toBe('ok');
       expect(replayed.replayed).toBe(true);
       expect(replayed.version).toBe('2');
+      expect(replayed.data).toEqual(moved.data);
 
       const opened = await openRound(project.id, {}, developerGranted);
       expect(opened.outcome, JSON.stringify(opened)).toBe('ok');
@@ -632,6 +644,9 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const row = await projectRow(project.id);
       const a = await act('projectReopen', { id: project.id, reason: 'regression' }, { expectedVersion: String(row.row_version) });
       expect(a.outcome, JSON.stringify(a)).toBe('ok');
+      const reopenedVersion = String(Number(row.row_version) + 1);
+      expect(a.version).toBe(reopenedVersion);
+      expect(a.data).toEqual({ version: reopenedVersion });
       expect((await projectRow(project.id)).stage).toBe('beta');
     });
 
@@ -673,6 +688,8 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const newOwner = await person('developer');
       const a = await act('projectUpdate', { id: project.id, ownerActorId: newOwner.id, targetDate: '2027-05-05', softwareId: sw }, { expectedVersion: project.version });
       expect(a.outcome, JSON.stringify(a)).toBe('ok');
+      expect(a.version).toBe('2');
+      expect(a.data).toEqual({ version: '2' });
       const ev = await events(project.id);
       expect(ev.map((e) => [e.seq, e.kind])).toEqual([[1, 'created'], [2, 'owner_changed'], [3, 'target_changed']]);
       expect(ev[1]).toMatchObject({ before: { ownerActorId: owner.id }, after: { ownerActorId: newOwner.id } });
@@ -681,6 +698,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const noop = await act('projectUpdate', { id: project.id, ownerActorId: newOwner.id, targetDate: '2027-05-05' }, { expectedVersion: a.version as string });
       expect(noop.outcome).toBe('ok');
       expect(noop.version).toBe(a.version);
+      expect(noop.data).toEqual(a.data);
       expect(await events(project.id)).toHaveLength(3);
       const cleared = await act('projectUpdate', { id: project.id, targetDate: null, softwareId: null }, { expectedVersion: a.version as string });
       expect(cleared.outcome).toBe('ok');
