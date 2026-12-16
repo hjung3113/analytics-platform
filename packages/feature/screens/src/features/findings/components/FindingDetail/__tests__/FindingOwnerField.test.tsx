@@ -35,12 +35,23 @@ const finding: FindingDto = {
 };
 const originalFetch = globalThis.fetch;
 
+function mockOwnerFetch(
+  handleWrite = originalFetch,
+  actors = [{ id: ACTOR, display_name: '분석가' }],
+): void {
+  globalThis.fetch = vi.fn(async (input, init) => {
+    if (String(input).endsWith('/owner-candidates')) return Response.json({ actors });
+    return handleWrite(input, init);
+  });
+}
+
 function renderField(
   options: {
-    eligibleOwners?: Array<{ id: string; name: string }>;
+    candidates?: Array<{ id: string; display_name: string }>;
     actorsById?: Map<string, string>;
   } = {},
 ): void {
+  mockOwnerFetch(globalThis.fetch, options.candidates);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -48,7 +59,6 @@ function renderField(
         finding={finding}
         canManage
         actorsById={options.actorsById ?? new Map([[ACTOR, '분석가']])}
-        eligibleOwners={options.eligibleOwners ?? [{ id: ACTOR, name: '분석가' }]}
       />
     </QueryClientProvider>,
   );
@@ -68,7 +78,7 @@ it.each([false, true])(
   'clears the real owner pair; failed=%s keeps the editor and performs no retry',
   async (failed) => {
     const bodies: unknown[] = [];
-    globalThis.fetch = vi.fn(async (_input, init) => {
+    mockOwnerFetch(async (_input, init) => {
       bodies.push(JSON.parse(String(init?.body)));
       return new Response(
         JSON.stringify(
@@ -86,7 +96,6 @@ it.each([false, true])(
           finding={finding}
           canManage
           actorsById={new Map([[ACTOR, '분석가']])}
-          eligibleOwners={[{ id: ACTOR, name: '분석가' }]}
         />
       </QueryClientProvider>,
     );
@@ -123,7 +132,6 @@ it('readers see the persisted owner without a mutation control', () => {
         finding={finding}
         canManage={false}
         actorsById={new Map([[ACTOR, '분석가']])}
-        eligibleOwners={[]}
       />
     </QueryClientProvider>,
   );
@@ -138,9 +146,9 @@ it('offers only the eligible owners it is handed, not other known actors', async
       [ADMIN, 'Mock Admin'],
       [DEVELOPER, 'Mock Developer Two'],
     ]),
-    eligibleOwners: [
-      { id: ADMIN, name: 'Mock Admin' },
-      { id: DEVELOPER, name: 'Mock Developer Two' },
+    candidates: [
+      { id: ADMIN, display_name: 'Mock Admin' },
+      { id: DEVELOPER, display_name: 'Mock Developer Two' },
     ],
   });
   const user = userEvent.setup();
@@ -223,6 +231,7 @@ it('maps an ineligible_actor 422 to the specific owner copy', async () => {
   renderField();
   const user = userEvent.setup();
   await openEditor(user);
+  await waitFor(() => expect(screen.getByRole('button', { name: '저장' })).toBeEnabled());
   await user.click(screen.getByRole('button', { name: '저장' }));
 
   expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -232,12 +241,13 @@ it('maps an ineligible_actor 422 to the specific owner copy', async () => {
 });
 
 it('accepts metadata-only owner mutation success without replacing detail cache', async () => {
-  globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ id: finding.id, updated_at: finding.updated_at }), { status: 200 }));
+  mockOwnerFetch(async () => Response.json({ id: finding.id, updated_at: finding.updated_at }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(['finding', finding.id], finding);
-  render(<QueryClientProvider client={client}><FindingOwnerField finding={finding} canManage actorsById={new Map([[ACTOR, '분석가']])} eligibleOwners={[{ id: ACTOR, name: '분석가' }]} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><FindingOwnerField finding={finding} canManage actorsById={new Map([[ACTOR, '분석가']])} /></QueryClientProvider>);
   const user = userEvent.setup();
   await openEditor(user);
+  await waitFor(() => expect(screen.getByRole('button', { name: '저장' })).toBeEnabled());
   await user.click(screen.getByRole('button', { name: '저장' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument());
   expect(client.getQueryData(['finding', finding.id])).toEqual(finding);

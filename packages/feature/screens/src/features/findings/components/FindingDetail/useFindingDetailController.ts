@@ -1,5 +1,4 @@
 import { readableActorLabel } from '../../../../lib/cross-system/actor-labels';
-import { personFallbackLabel } from '@ap/ui';
 // useFindingDetailController — state machine behind FullFindingDetail.
 // Owns modal open/close state, the detail queries (managed systems, analytics
 // areas, linked task, linked VOC, actors, permission check), derived lookups,
@@ -17,7 +16,6 @@ import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyti
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
 import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
-import { filterEligibleResponsibilityActors } from '../../../../lib/cross-system/eligibleResponsibilityActors';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
@@ -38,8 +36,6 @@ export interface FindingDetailController {
   actorsById: Map<string, string>;
   actorsError: unknown;
   actorsPending: boolean;
-  /** Owner-picker candidates: Admin/Developer actors only, never User-level or the System audit actor. */
-  eligibleOwners: Array<{ id: string; name: string }>;
   managedSystemsById: Map<string, string>;
   analyticsAreasById: Map<string, string>;
   linkedVocTitle: string | null;
@@ -75,14 +71,6 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
   const { actors, error: actorsError, isPending: actorsPending } = useWorkspaceActors();
   const actorsById = React.useMemo(
     () => new Map((actors ?? []).map((actor) => [actor.id, readableActorLabel(actor)])),
-    [actors],
-  );
-  const eligibleOwners = React.useMemo(
-    () =>
-      filterEligibleResponsibilityActors(actors).map((actor) => ({
-        id: actor.id,
-        name: readableActorLabel(actor) || personFallbackLabel({}),
-      })),
     [actors],
   );
   const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
@@ -205,7 +193,6 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     actorsById,
     actorsError,
     actorsPending,
-    eligibleOwners,
     managedSystemsById,
     analyticsAreasById,
     linkedVocTitle,

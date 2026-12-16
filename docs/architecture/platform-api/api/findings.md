@@ -7,6 +7,7 @@ Index and global rules: [03-api-contracts.md](../03-api-contracts.md). This file
 ```text
 GET /findings
 GET /findings/:id
+GET /findings/:id/owner-candidates
 GET /findings/:id/evidence-highlights
 GET /findings/:id/comments
 POST /findings/:id/comments
@@ -46,10 +47,25 @@ requests are `200` no-ops returning the same read-filtered response. At least a 
 is required. Owner-only edits preserve status and use current destination `finding.manage`
 (Admin always bypasses even explicit deny), internal Actor/same-workspace active-team and
 XOR validation. Omitted PATCH owner keys preserve their current value; both null clears.
-A changed pair emits `finding_owner_assigned` with from/to Actor/team and Managed System.
+Submitting an existing owner pair still validates eligibility. A valid unchanged
+pair emits no owner audit. A changed pair emits `finding_owner_assigned` with from/to Actor/team and Managed System.
 Owner/status changes, audits and replay are atomic; invalid combined status rolls back all.
 All Finding list/detail/create DTOs include required nullable `owner_actor_id` / `owner_team_id`;
 `created_by` remains provenance.
+
+### GET /findings/:id/owner-candidates
+
+Resolves the UUID in the session workspace and applies the Finding detail read
+decision, followed by the PATCH `finding.manage` decision for the Finding's
+Primary Managed System. Missing or foreign Findings return `404 not_found.record`.
+A caller who fails either capability decision receives `403 permission.denied`.
+An invalid UUID returns `422 validation.failed`.
+
+The advisory response is `{ actors: [{ id: uuid, display_name: string }] }`, ordered
+by display name then ID and served with `Cache-Control: no-store`. It includes only
+workspace internal members who could be assigned by PATCH on that system. A User with
+an effective explicit grant can qualify. An ineligible existing owner is omitted.
+The read acquires no Actor row lock. PATCH rechecks eligibility at write time.
 
 `POST /findings/:id/link-task` accepts strict body `{ task_id: uuid }`, requires
 `Idempotency-Key`, and returns the updated `FindingDto`. Authz is Admin or

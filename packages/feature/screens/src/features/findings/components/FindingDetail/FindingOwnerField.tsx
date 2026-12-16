@@ -10,7 +10,11 @@ import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { shortId } from '../../../../lib/identity';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
-import { type FindingDto, patchFindingResponseSchema } from '@ap/feature-shared';
+import {
+  type FindingDto,
+  findingOwnerCandidatesSchema,
+  patchFindingResponseSchema,
+} from '@ap/feature-shared';
 import {
   Button,
   Callout,
@@ -45,14 +49,12 @@ export function FindingOwnerField({
   actorsById,
   actorsError,
   actorsPending = false,
-  eligibleOwners,
 }: {
   finding: FindingDto;
   canManage: boolean;
   actorsById: Map<string, string>;
   actorsError?: unknown;
   actorsPending?: boolean;
-  eligibleOwners: ReadonlyArray<{ id: string; name: string }>;
 }) {
   const [editing, setEditing] = React.useState(false);
   const [value, setValue] = React.useState('none');
@@ -72,6 +74,26 @@ export function FindingOwnerField({
   }, [editing]);
   const { key, markConsumed } = useIdempotencyKey();
   const client = useQueryClient();
+  // The FeatureBridge clears its QueryClient when the session changes.
+  const candidates = useQuery({
+    queryKey: ['finding-owner-candidates', finding.workspace_id, finding.id],
+    queryFn: async ({ signal }) => {
+      const response = await apiRequest(
+        'GET',
+        apiPath`/findings/${finding.id}/owner-candidates`,
+        findingOwnerCandidatesSchema,
+        { signal },
+      );
+      return response.data;
+    },
+    enabled: editing && canManage,
+    staleTime: 0,
+    retry: false,
+  });
+  const candidatesLoading = candidates.fetchStatus !== 'idle' || candidates.isPending;
+  const eligibleOwners = !candidatesLoading && candidates.isSuccess ? candidates.data.actors : [];
+  const actorSelectionUnavailable =
+    value.startsWith('actor:') && !eligibleOwners.some(({ id }) => value === `actor:${id}`);
   const teamId = finding.owner_team_id;
   const team = useQuery({
     queryKey: ['actors-resolve', [], teamId ? [teamId] : []],
@@ -151,7 +173,7 @@ export function FindingOwnerField({
           </span>
         </FieldRow>
       </FieldList>
-      {editing && (
+      {editing && canManage && (
         // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape bubbles from the focusable owner Select and buttons inside; the wrapper has no role because it is not itself interactive
         <div
           className="flex flex-col gap-2"
@@ -166,29 +188,40 @@ export function FindingOwnerField({
           }}
         >
           <Select
-            value={value}
+            value={actorSelectionUnavailable ? '' : value}
             onValueChange={setValue}
             onOpenChange={setListOpen}
             disabled={mutation.isPending}
           >
             <SelectTrigger ref={selectTriggerRef} aria-label={GLOSSARY.owner}>
-              <SelectValue />
+              <SelectValue
+                placeholder={value === `actor:${finding.owner_actor_id}` ? label : COPY.selectOwner}
+              />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="none">{GLOSSARY.unassigned}</SelectItem>
-              {eligibleOwners.map(({ id, name }) => (
+              {eligibleOwners.map(({ id, display_name }) => (
                 <SelectItem key={id} value={`actor:${id}`}>
-                  {name}
+                  {actorsById.get(id) || personFallbackLabel({ id, displayName: display_name })}
                 </SelectItem>
               ))}
-              {finding.owner_actor_id && !actorsById.has(finding.owner_actor_id) && (
-                <SelectItem value={`actor:${finding.owner_actor_id}`}>
-                  {label}
-                </SelectItem>
-              )}
               {teamId && <SelectItem value={`team:${teamId}`}>{teamLabel}</SelectItem>}
             </SelectContent>
           </Select>
+          {candidatesLoading ? (
+            <output className="text-xs text-text-muted">{COPY.candidatesLoading}</output>
+          ) : candidates.isError ? (
+            <div className="flex items-center gap-2">
+              <p role="alert" className="text-xs text-accent-danger">
+                {readErrorMessage(candidates.error, COPY.candidatesLoadFailed)}
+              </p>
+              <Button type="button" size="sm" onClick={() => { void candidates.refetch(); }}>
+                {COPY.retry}
+              </Button>
+            </div>
+          ) : eligibleOwners.length === 0 ? (
+            <output className="text-xs text-text-muted">{COPY.candidatesEmpty}</output>
+          ) : null}
           {mutation.isError && (
             <div role="alert">
               <Callout tone="red">
@@ -199,7 +232,15 @@ export function FindingOwnerField({
             </div>
           )}
           <div className="flex gap-2">
-            <Button size="sm" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+            <Button
+              size="sm"
+              disabled={mutation.isPending || actorSelectionUnavailable}
+              onClick={() => mutation.mutate(undefined, {
+                onError: (error) => {
+                  if (isIneligibleOwnerError(error)) void candidates.refetch();
+                },
+              })}
+            >
               {COPY.save}
             </Button>
             <Button variant="ghost" size="sm" disabled={mutation.isPending} onClick={cancelEditing}>

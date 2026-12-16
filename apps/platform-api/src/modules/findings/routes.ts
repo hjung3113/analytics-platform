@@ -156,6 +156,32 @@ export const findingsRoutes: FastifyPluginAsync<FindingsRoutesOptions> = async (
 
   app.route({
     method: 'GET',
+    url: '/findings/:id/owner-candidates',
+    preHandler: [requireSession(sessionService), requireWorkspace(workspaceId)],
+    ...(rateLimitConfig?.read ? { config: { rateLimit: rateLimitConfig.read as never } } : {}),
+    handler: async (req, reply) => {
+      const sess = req.session;
+      if (!sess) throw new Error('session missing after middleware');
+      const { id } = req.params as { id: string };
+      if (!UUID_REGEX.test(id)) {
+        return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
+          fields: [{ path: ['id'], code: 'invalid' }],
+        });
+      }
+      const result = await findingsService.getFindingOwnerCandidates({
+        actor: {
+          actor_id: sess.actor_id,
+          workspace_id: sess.workspace_id,
+          role_level: sess.role_level,
+        },
+        findingId: id,
+      });
+      return reply.header('cache-control', 'no-store').code(200).send(result);
+    },
+  });
+
+  app.route({
+    method: 'GET',
     url: '/findings/:id/comments',
     preHandler: [requireSession(sessionService), requireWorkspace(workspaceId)],
     ...(rateLimitConfig?.read ? { config: { rateLimit: rateLimitConfig.read as never } } : {}),
