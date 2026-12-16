@@ -367,6 +367,13 @@ describe.skipIf(!runIntegration)('knowledge Item comments and activity', () => {
     expect((await activity(id, { categories: ['attachment'] })).data).toEqual({ rows: [] });
   });
 
+  it('distinguishes a missing Item from an empty activity page', async () => {
+    const id = await seedItem();
+    const params = { categories: ['comment'] };
+    expect(await activity(id, params)).toMatchObject({ outcome: 'ok', data: { rows: [] } });
+    expect(await activity(randomUUID(), params)).toMatchObject({ outcome: 'ok', data: null });
+  });
+
   it('rejudges visibility on older pages', async () => {
     const id = await seedItem();
     await seedComment(id);

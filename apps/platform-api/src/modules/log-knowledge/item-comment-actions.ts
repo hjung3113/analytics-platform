@@ -10,7 +10,7 @@ import { commentSecretField } from '../../lib/rich-content/comment-secret.js';
 import { uuid } from '../../lib/input/fields.js';
 import { rowReferenceIssueCode, rowReferenceList } from '../../lib/input/row-references.js';
 import { createAuditService } from '../core/audit/audit-service.js';
-import { MenuActionInvalidError, type FieldError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, MenuActionInvalidError, type FieldError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
@@ -53,7 +53,7 @@ function validate(input: Record<string, unknown>): readonly FieldError[] {
   }
 }
 
-export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>): MenuActionDeclaration {
+export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>) {
   const authorize: MenuActionDeclaration['authorize'] = async (actor, tx) => {
     if (currentAuthContext().kind !== 'session') return false;
     if (!(await holdsPlatformPermission(deps.checkService, actor, 'platform:view', { tx }))) return false;
@@ -65,11 +65,11 @@ export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>):
     return member !== undefined;
   };
 
-  return {
+  return markTypedHandler({
     receiptPaths: { metadata: { commentId: 'Append-only comment visible through its checked Item.' } },
     replayTargets: (input) => replayTargetsOf(['knowledge.item', input.id]),
     spec: {
-      id: 'logKnowledge.itemComment',
+      id: 'logKnowledge.itemComment' as const,
       menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
       inputKeys: ['id', 'bodyRichContent', 'correctsCommentId', 'references'],
       permission: 'platform:view',
@@ -104,5 +104,5 @@ export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>):
       });
       return { data: { commentId } satisfies KnowledgeItemCommentResult, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 }

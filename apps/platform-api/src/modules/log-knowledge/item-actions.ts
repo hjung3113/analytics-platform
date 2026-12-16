@@ -242,5 +242,5 @@ export function itemActions(deps: ItemActionDeps) {
     },
   } satisfies MenuActionDeclaration;
 
-  return [create, revise, assess, markTypedHandler(derive), setArchived];
+  return [markTypedHandler(create), markTypedHandler(revise), markTypedHandler(assess), markTypedHandler(derive), markTypedHandler(setArchived)];
 }

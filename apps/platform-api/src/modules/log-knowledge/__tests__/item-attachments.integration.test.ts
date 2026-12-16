@@ -545,6 +545,26 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
       expect(JSON.stringify(rows)).not.toContain(FILE_NAME);
     });
 
+    it('returns the same deletion event receipt on replay', async () => {
+      const itemId = await seedItem();
+      const attachmentId = await attached(itemId);
+      const key = randomUUID();
+      const removeFile = () => act(admin, 'itemDeleteFile', { id: itemId, attachmentId, reason }, undefined, key);
+      const first = await removeFile();
+      const { rows } = await sql(
+        "select id from knowledge.item_attachment_event where item_id = $1 and attachment_id = $2 and action = 'deleted'",
+        [itemId, attachmentId],
+      );
+      expect(rows).toHaveLength(1);
+      const deleted = defined(rows[0]);
+      const data = { id: deleted.id, itemId };
+      expect(first).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+      expect(first.data).toEqual(data);
+      const replayed = await removeFile();
+      expect(replayed).toMatchObject({ outcome: 'ok', version: null, replayed: true });
+      expect(replayed.data).toEqual(data);
+    });
+
     it('hides an archived attachment even without a delete event', async () => {
       const item = await seedItem();
       const file = await attached(item);

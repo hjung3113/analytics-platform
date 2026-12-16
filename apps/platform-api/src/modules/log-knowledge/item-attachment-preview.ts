@@ -4,7 +4,7 @@ import { z } from 'zod/v4';
 
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
-import type { EndpointResult, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
@@ -15,24 +15,24 @@ export const ITEM_ATTACHMENT_PREVIEW_ENDPOINT_ID = 'logKnowledge.itemAttachmentP
 const paramsSchema = attachmentPreviewRequestSchema.extend({ itemId: z.guid(), attachmentId: z.guid() });
 const PARAM_KEYS = Object.keys(paramsSchema.shape);
 
-const REFUSAL: Record<AttachmentPreviewErrorCode, EndpointResult> = {
+const REFUSAL = {
   'preview.not_found': { outcome: 'ok', data: null, message: 'preview.not_found' },
   'preview.unsupported': { outcome: 'error', data: null, message: 'preview.unsupported' },
   'preview.too_large': { outcome: 'too_large', data: null, message: 'preview.too_large' },
   'preview.timeout': { outcome: 'timeout', data: null, message: 'preview.timeout' },
-};
-const FORBIDDEN: EndpointResult = { outcome: 'forbidden', data: null };
+} as const satisfies Record<AttachmentPreviewErrorCode, EndpointResult>;
+const FORBIDDEN = { outcome: 'forbidden', data: null } as const;
 const INVALID_MESSAGE = 'invalid attachment preview params';
 
-export function itemAttachmentPreviewEndpoint(deps: Pick<LogKnowledgeDeps, 'checkService' | 'attachmentPreview'>): MenuEndpointDeclaration {
-  return {
-    spec: { id: ITEM_ATTACHMENT_PREVIEW_ENDPOINT_ID, menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID, paramKeys: PARAM_KEYS, permission: 'platform:view', requiresScope: false, context: {}, mergeTimeDomain: false },
+export function itemAttachmentPreviewEndpoint(deps: Pick<LogKnowledgeDeps, 'checkService' | 'attachmentPreview'>) {
+  return markTypedHandler({
+    spec: { id: ITEM_ATTACHMENT_PREVIEW_ENDPOINT_ID, menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID, paramKeys: PARAM_KEYS, permission: 'platform:view', requiresScope: false, context: {}, mergeTimeDomain: false } as const,
     authorize: async (actor, tx) => currentAuthContext().kind === 'session' && holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
     validate: params => paramsSchema.safeParse(params).success ? { ok: true } : { ok: false, message: INVALID_MESSAGE },
     async handle({ actor, params, signal }) {
       if (currentAuthContext().kind !== 'session') return FORBIDDEN;
       const parsed = paramsSchema.safeParse(params);
-      if (!parsed.success) return { outcome: 'error', data: null, message: INVALID_MESSAGE };
+      if (!parsed.success) return { outcome: 'error', data: null, message: INVALID_MESSAGE } as const;
       // The session's role level is one of the closed set; anything else is not an actor the read gate can judge.
       const roleLevel = ROLE_LEVEL_VALUES.find(level => level === actor.role_level);
       if (!roleLevel) return FORBIDDEN;
@@ -54,5 +54,5 @@ export function itemAttachmentPreviewEndpoint(deps: Pick<LogKnowledgeDeps, 'chec
         throw err;
       }
     },
-  };
+  } satisfies MenuEndpointDeclaration);
 }

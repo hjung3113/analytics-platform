@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { RowReference as SdkRowReference, RowReferenceRead as SdkRowReferenceRead } from '@ap/contracts';
 import { ROW_REFERENCE_RULES, rowReferenceShapeErrors } from '../../../../../../packages/host/mock-server/src/row-references.js';
+import type { itemCommentReferences } from '../../../db/schema/knowledge.js';
+import type { ParsedRowReference } from '../../../lib/input/row-references.js';
 import { itemCommentAction } from '../item-comment-actions.js';
 
 // #3808 f: compare the SDK citation types and shared mock rule against the knowledge Item server input.
@@ -12,6 +14,7 @@ type Identical<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends
 const assertIdentical = <A, B>(_ok: Identical<A, B>) => undefined;
 assertIdentical<SdkRowReference, RowReference>(true);
 assertIdentical<SdkRowReferenceRead, RowReferenceRead>(true);
+assertIdentical<(typeof itemCommentReferences.$inferInsert)['delimiter'], ParsedRowReference['delimiter'] | undefined>(true);
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const BODY = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Synthetic' }] }] };

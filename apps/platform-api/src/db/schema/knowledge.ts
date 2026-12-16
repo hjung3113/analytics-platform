@@ -1,3 +1,4 @@
+import { ATTACHMENT_PREVIEW_DELIMITERS } from '@ap/contract-schemas';
 import {
   ACCESS_EFFECTS,
   ACCESS_MODES,
@@ -588,7 +589,7 @@ export const itemCommentReferences = knowledgeSchema.table(
     sheet: text('sheet'),
     rowFrom: integer('row_from').notNull(),
     rowTo: integer('row_to').notNull(),
-    delimiter: text('delimiter'),
+    delimiter: text('delimiter', { enum: ATTACHMENT_PREVIEW_DELIMITERS }),
   },
   (t) => ({
     pk: primaryKey({ name: 'item_comment_reference_pk', columns: [t.commentId, t.ordinal] }),
