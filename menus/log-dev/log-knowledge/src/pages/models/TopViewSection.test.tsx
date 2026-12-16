@@ -166,6 +166,14 @@ describe('Studio link', () => {
 });
 
 describe('manager controls', () => {
+  it('renders the row unlink action as a bordered button', async () => {
+    answer = () => linked();
+    mount();
+    const row = await screen.findByRole('listitem');
+    const unlink = within(row).getByRole('button', { name: '해제' });
+    expect(unlink.classList.contains('border-border-subtle')).toBe(true);
+  });
+
   it('are absent for a reader', async () => {
     answer = () => linked();
     mount({ canEdit: false });

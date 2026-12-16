@@ -148,7 +148,7 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
     {links.length === 0 ? <p className="break-keep py-1 text-xs text-text-muted">{tx(m.noLinks)}</p> : <ul>
       {links.map(l => <li key={l.linkId} className="flex min-h-8 items-center justify-between gap-3 border-b border-border-subtle py-1 last:border-b-0">
         <span className="min-w-0 break-keep text-xs text-text-secondary"><span className="font-medium text-text-primary">{startLabel(l.fromSoftwareVersion, lang)}</span>{' · Layout '}<span className="font-mono break-all" title={l.layoutId}>{shortId(l.layoutId)}</span>{' · '}<span className="font-mono" title={l.revision}>{shortRevision(l.revision)}</span></span>
-        <Button ref={node => { if (node) buttons.current.set(l.linkId, node); else buttons.current.delete(l.linkId); }} type="button" size="toolbar" variant="ghost" className="shrink-0" onClick={() => setUnlinking(l)}>{tx(m.unlink)}</Button>
+        <Button ref={node => { if (node) buttons.current.set(l.linkId, node); else buttons.current.delete(l.linkId); }} type="button" size="toolbar" variant="secondary" className="shrink-0" onClick={() => setUnlinking(l)}>{tx(m.unlink)}</Button>
       </li>)}
     </ul>}
     {linking && <LinkDialog modelId={modelId} software={software} links={links} onClose={() => setLinking(false)} onDone={onDone} />}
