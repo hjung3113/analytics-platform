@@ -38,6 +38,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { CONCEPT_KINDS, CONCEPT_ORIGINS, CONCEPT_RELATIONS, CONCEPT_REVIEW_STATES } from '../../modules/log-knowledge/domain/concept-vocabulary.js';
 import {
   EVIDENCE_SOURCE_KINDS,
   LINK_KINDS,
@@ -1096,10 +1097,6 @@ export const specSwChanges = knowledgeSchema.table(
 // A concept row alone asserts nothing; equivalence exists only as a HUMAN-CONFIRMED `equivalent` mapping row. Targets are
 // pointed to by stable key (`domain/spec-target-key.ts`), never by a spec row id, so a mapping survives new revisions.
 
-const CONCEPT_KINDS = "('module','event')";
-const CONCEPT_RELATIONS = "('equivalent','related')";
-const CONCEPT_REVIEW_STATES = "('proposed','confirmed','rejected')";
-
 export const commonConcepts = knowledgeSchema.table(
   'common_concept',
   {
@@ -1107,7 +1104,7 @@ export const commonConcepts = knowledgeSchema.table(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: CONCEPT_KINDS }).notNull(),
     canonicalLabel: text('canonical_label').notNull(),
     // `toCodeKey(canonicalLabel)`: the concept's identity inside (workspace, kind).
     labelKey: text('label_key').notNull(),
@@ -1123,7 +1120,7 @@ export const commonConcepts = knowledgeSchema.table(
     // Target of the mapping's composite FK: a mapping's target kind must be its concept's kind.
     workspaceKindUq: unique('common_concept_workspace_id_kind_uq').on(t.workspaceId, t.id, t.kind),
     labelUq: unique('common_concept_workspace_kind_label_key_uq').on(t.workspaceId, t.kind, t.labelKey),
-    kindCheck: check('common_concept_kind_check', sql`${t.kind} in ${sql.raw(CONCEPT_KINDS)}`),
+    kindCheck: check('common_concept_kind_check', sql`${t.kind} in ${checkValues(CONCEPT_KINDS)}`),
     labelCheck: check(
       'common_concept_label_check',
       sql`char_length(${t.canonicalLabel}) between 1 and 200 and char_length(${t.labelKey}) between 1 and 200`,
@@ -1142,12 +1139,12 @@ export const specConceptMappings = knowledgeSchema.table(
       .references(() => workspaces.id),
     conceptId: uuid('concept_id').notNull(),
     modelId: uuid('model_id').notNull(),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: CONCEPT_KINDS }).notNull(),
     // Escaped stable key (`module_key` or `module_key/event_key`), grammar in `domain/spec-target-key.ts`.
     targetKey: text('target_key').notNull(),
-    relationKind: text('relation_kind').notNull(),
-    reviewState: text('review_state').notNull().default('proposed'),
-    origin: text('origin').notNull(),
+    relationKind: text('relation_kind', { enum: CONCEPT_RELATIONS }).notNull(),
+    reviewState: text('review_state', { enum: CONCEPT_REVIEW_STATES }).notNull().default('proposed'),
+    origin: text('origin', { enum: CONCEPT_ORIGINS }).notNull(),
     // Only a `similarity` origin carries a score / basis (a proposal's evidence, never a verdict).
     similarityScore: doublePrecision('similarity_score'),
     // closed v1: { name_trgm?: number, field_overlap?: number }.
@@ -1186,11 +1183,11 @@ export const specConceptMappings = knowledgeSchema.table(
       .where(sql`${t.reviewState} = 'confirmed' and ${t.relationKind} = 'equivalent'`),
     modelIdx: index('spec_concept_mapping_model_idx').on(t.workspaceId, t.modelId, t.targetKey),
     conceptIdx: index('spec_concept_mapping_concept_idx').on(t.workspaceId, t.conceptId, t.reviewState),
-    targetKindCheck: check('spec_concept_mapping_target_kind_check', sql`${t.targetKind} in ${sql.raw(CONCEPT_KINDS)}`),
+    targetKindCheck: check('spec_concept_mapping_target_kind_check', sql`${t.targetKind} in ${checkValues(CONCEPT_KINDS)}`),
     targetKeyCheck: check('spec_concept_mapping_target_key_check', sql`char_length(${t.targetKey}) between 1 and 1200`),
-    relationCheck: check('spec_concept_mapping_relation_kind_check', sql`${t.relationKind} in ${sql.raw(CONCEPT_RELATIONS)}`),
-    stateCheck: check('spec_concept_mapping_review_state_check', sql`${t.reviewState} in ${sql.raw(CONCEPT_REVIEW_STATES)}`),
-    originCheck: check('spec_concept_mapping_origin_check', sql`${t.origin} in ('human','similarity')`),
+    relationCheck: check('spec_concept_mapping_relation_kind_check', sql`${t.relationKind} in ${checkValues(CONCEPT_RELATIONS)}`),
+    stateCheck: check('spec_concept_mapping_review_state_check', sql`${t.reviewState} in ${checkValues(CONCEPT_REVIEW_STATES)}`),
+    originCheck: check('spec_concept_mapping_origin_check', sql`${t.origin} in ${checkValues(CONCEPT_ORIGINS)}`),
     similarityCheck: check(
       'spec_concept_mapping_similarity_check',
       sql`((${t.origin} = 'similarity' and ${t.similarityScore} is not null and ${t.similarityBasis} is not null) or (${t.origin} = 'human' and ${t.similarityScore} is null and ${t.similarityBasis} is null)) and (${t.similarityScore} is null or ${t.similarityScore} between 0 and 1) and (${t.similarityBasis} is null or jsonb_typeof(${t.similarityBasis}) = 'object')`,

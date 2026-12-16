@@ -47,6 +47,7 @@ import {
   type modelSpecEndpoint, type modelSpecRevisionsEndpoint, type specDraftEndpoint, type specChangesEndpoint, type specCoverageEndpoint,
   type specDraftCreate, type specDraftSave, type specPublish, type specReject,
   type specChangeAdd, type specChangeRetire, type specChangeConfirm,
+  conceptMappingsEndpoint, conceptSuggestionsEndpoint, conceptPropose, conceptConfirm, conceptReject,
   type specSubjectItemsEndpoint,
   type EvidenceSourceKind,
   importActionSpecs,
@@ -108,6 +109,7 @@ import { ITEM_SORT_IDS } from '../repositories/item-read.js';
 import { hasTypedHandler } from '../../menu-dispatch/types.js';
 import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
 import type { WireDrift } from '../../menu-dispatch/wire-shape.js';
+import { defined } from '../../../test-support/defined.js';
 
 // The server declares the catalog reads and writes (it may not import the menu package at runtime) and the menu
 // declares the same ids, keys and filter fields for the client and the mock. This test imports the menu's client-safe
@@ -138,6 +140,35 @@ type ReplyDrift<Expected, Actual> = ShapeDrift<SplitData<Expected>, SplitData<Ac
 type QueryReply<Data> = { outcome: 'ok'; data: Data } | { outcome: 'error'; data: null; message: string };
 type Receipt<Spec extends { readonly _types?: { data: unknown } }, Version = string> =
   { data: MenuData<Spec>; version: Version };
+
+type ConceptReadReplies = {
+  conceptMappings: QueryReply<MenuData<typeof conceptMappingsEndpoint>>;
+  conceptSuggestions: QueryReply<MenuData<typeof conceptSuggestionsEndpoint>>;
+};
+type ConceptActionReplies = {
+  conceptPropose: Receipt<typeof conceptPropose, null>;
+  conceptConfirm: Receipt<typeof conceptConfirm>;
+  conceptReject: Receipt<typeof conceptReject>;
+};
+
+it('matches the registered Concept reply and receipt shapes to the menu DTOs', () => {
+  type ReadDrift = { [Name in keyof ConceptReadReplies]: ReplyDrift<ConceptReadReplies[Name], Reply<Name>> };
+  type ActionDrift = { [Name in keyof ConceptActionReplies]: ReplyDrift<ConceptActionReplies[Name], ActionReply<Name>> };
+  expectTypeOf<ReadDrift>().toEqualTypeOf<Record<keyof ConceptReadReplies, never>>();
+  expectTypeOf<ActionDrift>().toEqualTypeOf<Record<keyof ConceptActionReplies, never>>();
+});
+
+it('marks the same Concept handlers that Menu Dispatch registers', () => {
+  const registry = createMenuDispatchRegistry([server]);
+  for (const spec of [conceptMappingsEndpoint, conceptSuggestionsEndpoint]) {
+    expect(registry.endpoint(spec.id), spec.id).toBe(server.endpoints.find(entry => entry.spec.id === spec.id));
+    expect(hasTypedHandler(defined(registry.endpoint(spec.id), spec.id)), spec.id).toBe(true);
+  }
+  for (const spec of [conceptPropose, conceptConfirm, conceptReject]) {
+    expect(registry.action(spec.id), spec.id).toBe(server.actions.find(entry => entry.spec.id === spec.id));
+    expect(hasTypedHandler(defined(registry.action(spec.id), spec.id)), spec.id).toBe(true);
+  }
+});
 
 type SpecReadReplies = {
   modelSpec: QueryReply<MenuData<typeof modelSpecEndpoint>>;

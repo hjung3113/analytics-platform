@@ -9,14 +9,11 @@ import { z } from 'zod';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { NAME_MAX } from './code-key.js';
 import { MODULE_EVENT_TARGET_SCHEMAS as TARGET_SCHEMAS, bounded, canonical, isRecord, kindEnum, nameText, optionalText, under, uuidText } from './input-kit.js';
-import { MODULE_EVENT_KINDS } from './item-vocabulary.js';
+import { CONCEPT_KINDS, CONCEPT_RELATIONS } from './concept-vocabulary.js';
 import { fieldErrors } from './spec-input.js';
 import { type SpecTargetKind, type SpecTargetRef, TARGET_KEY_MAX, buildTargetKey } from './spec-target-key.js';
 
-export const CONCEPT_KINDS = MODULE_EVENT_KINDS;
 export type ConceptKind = (typeof CONCEPT_KINDS)[number];
-export const CONCEPT_RELATIONS = ['equivalent', 'related'] as const;
-export const CONCEPT_REVIEW_STATES = ['proposed', 'confirmed', 'rejected'] as const;
 export const CONCEPT_DESCRIPTION_MAX = 1000;
 export const CONCEPT_REJECT_REASON_MAX = 500;
 
