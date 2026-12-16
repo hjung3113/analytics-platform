@@ -1,7 +1,7 @@
 import { GATE_DECISIONS } from '@ap/feature-shared/enums';
 import { viewerOf } from '../log-knowledge/index.js';
 // Screen hint only. gateDecide rechecks under locks; this read never reserves a decision or writes a verdict.
-import type { Tx } from '../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
@@ -15,8 +15,9 @@ import { type RoundDetail } from './repositories/lifecycle-read.js';
 import { readRoundEvidenceLinks } from './round-evidence-links.js';
 
 type GateRound = Pick<RoundDetail, 'id' | 'projectId' | 'stage'>;
+type GateCheckDeps = Pick<LogLifecycleDeps, 'checkService'>;
 
-async function readGateContext(deps: LogLifecycleDeps, tx: Tx, actor: PlatformActor, round: GateRound) {
+async function readGateContext(deps: GateCheckDeps, tx: Tx, actor: PlatformActor, round: GateRound) {
   const ws = actor.workspace_id;
   const viewer = viewerOf(actor);
   const project = await gateProject(tx, ws, round.id, viewer);
@@ -59,15 +60,13 @@ export async function readWorkspaceGateAvailability(deps: LogLifecycleDeps, tx: 
   return { allowed, reasons: reasons.length || allowed ? reasons : [...new Set(options.flatMap(option => option.reasons))] };
 }
 
-export async function gateAvailability(deps: LogLifecycleDeps, actor: PlatformActor, round: RoundDetail) {
+export async function gateAvailability(deps: GateCheckDeps, tx: DrizzleTx, actor: PlatformActor, round: RoundDetail) {
   const viewer = viewerOf(actor);
   const ws = actor.workspace_id;
-  const [context, attempts, request, links] = await Promise.all([
-    readGateContext(deps, deps.db, actor, round),
-    succeededAttempts(deps.db, ws, round.id, viewer),
-    latestRequest(deps.db, ws, round.id, viewer),
-    readRoundEvidenceLinks(deps, actor, round.id),
-  ]);
+  const context = await readGateContext(deps, tx, actor, round);
+  const attempts = await succeededAttempts(tx, ws, round.id, viewer);
+  const request = await latestRequest(tx, ws, round.id, viewer);
+  const links = await readRoundEvidenceLinks({ db: tx, checkService: deps.checkService }, actor, round.id);
   const decisive = decisiveAttempt(attempts);
   return {
     ...gateOptions(context, decisive?.verdict ?? null),

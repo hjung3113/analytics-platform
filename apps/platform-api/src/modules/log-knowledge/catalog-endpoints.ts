@@ -124,7 +124,8 @@ export function buildLogKnowledgeContribution(deps: LogKnowledgeDeps) {
     endpoints: [
       declare(deps, 'vendors', VENDOR_SORT_IDS, (_a, q, v) => listVendors(deps.db, q, v)),
       declare(deps, 'processes', PROCESS_SORT_IDS, (_a, q, v) => listProcesses(deps.db, q, v)),
-      declare(deps, 'models', MODEL_SORT_IDS, (_a, q, v) => listModels(deps.db, q, v)),
+      declare(deps, 'models', MODEL_SORT_IDS, (_a, q, v) => deps.db.transaction(tx => listModels(tx, q, v),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' })),
       declare(deps, 'softwareVersions', SOFTWARE_SORT_IDS, (_a, q, v) => listSoftwareVersions(deps.db, q, v)),
       ...itemEndpoints(deps),
       itemActivityEndpoint(deps),

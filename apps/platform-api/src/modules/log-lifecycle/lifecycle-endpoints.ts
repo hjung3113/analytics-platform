@@ -80,7 +80,9 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps) {
     markTypedHandler(declareRead(deps, 'models', MODEL_PARAM_KEYS, judgeOf(parseModelParams), async (actor, params) => {
       const parsed = parseModelParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      return { outcome: 'ok', data: await listModels(deps.db, { ...parsed.value, workspaceId: actor.workspace_id }, viewerOf(actor)) };
+      const data = await deps.db.transaction(tx => listModels(tx, { ...parsed.value, workspaceId: actor.workspace_id }, viewerOf(actor)),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      return { outcome: 'ok', data };
     })),
     markTypedHandler(declareRead(deps, 'projectDetail', PROJECT_PARAM_KEYS, judgeOf(parseProjectParams), async (actor, params) => {
       const parsed = parseProjectParams(params);
@@ -129,10 +131,15 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps) {
     markTypedHandler(declareRead(deps, 'roundDetail', ROUND_PARAM_KEYS, judgeOf(parseRoundParams), async (actor, params) => {
       const parsed = parseRoundParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      const detail = await getRoundDetail(deps.db, actor.workspace_id, parsed.value, viewerOf(actor));
-      if (!detail) return { outcome: 'ok', data: null };
-      // The Gate decision history of the Round, oldest first. Readers of the Round read every decider's reason text.
-      return { outcome: 'ok', data: { ...detail, gateDecisions: await gateHistoryOfRound(deps.db, actor.workspace_id, detail.id, viewerOf(actor)), gateAvailability: await gateAvailability(deps, actor, detail) } };
+      const viewer = viewerOf(actor);
+      const data = await deps.db.transaction(async tx => {
+        const detail = await getRoundDetail(tx, actor.workspace_id, parsed.value, viewer);
+        if (!detail) return null;
+        // The Gate decision history of the Round, oldest first. Readers of the Round read every decider's reason text.
+        const gateDecisions = await gateHistoryOfRound(tx, actor.workspace_id, detail.id, viewer);
+        return { ...detail, gateDecisions, gateAvailability: await gateAvailability(deps, tx, actor, detail) };
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      return { outcome: 'ok', data };
     })),
     // Manual validation attachment of a round (#1451): the attachments linked to it. Same read right and visibility as the round
     // itself; an unknown or other-workspace round answers `ok` with `data: null`. The bytes go through
@@ -140,19 +147,19 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps) {
     markTypedHandler(declareRead(deps, 'roundEvidence', EVIDENCE_PARAM_KEYS, judgeOf(parseEvidenceParams), async (actor, params) => {
       const parsed = parseEvidenceParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      if (!(await roundInWorkspace(deps.db, actor.workspace_id, parsed.value, viewerOf(actor)))) return { outcome: 'ok', data: null };
-      const rows = await listAttachmentsByParent(deps.db, {
-        workspaceId: actor.workspace_id,
-        parentKind: 'validation_round',
-        parentId: parsed.value,
-      });
-      // The documented wire fields only (LLC-16): storage fields such as `sha256` stay inside the attachments module.
-      return {
-        outcome: 'ok',
-        data: {
+      const data = await deps.db.transaction(async tx => {
+        if (!(await roundInWorkspace(tx, actor.workspace_id, parsed.value, viewerOf(actor)))) return null;
+        const rows = await listAttachmentsByParent(tx, {
+          workspaceId: actor.workspace_id,
+          parentKind: 'validation_round',
+          parentId: parsed.value,
+        });
+        // The documented wire fields only (LLC-16): storage fields such as `sha256` stay inside the attachments module.
+        return {
           rows: rows.map(({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }) => ({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt })),
-        },
-      };
+        };
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      return { outcome: 'ok', data };
     })),
   ];
 }

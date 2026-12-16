@@ -141,7 +141,8 @@ export function itemEndpoints(deps: LogKnowledgeDeps) {
       const { workspaceId } = viewer;
       const parsed = parseListParams(params, MODEL_SORT_IDS, CATALOG_FILTER_SPECS.models);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      const page = await listModels(deps.db, { ...parsed.value, workspaceId }, viewer, { withItemCount: true });
+      const page = await deps.db.transaction(tx => listModels(tx, { ...parsed.value, workspaceId }, viewer, { withItemCount: true }),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' });
       return { outcome: 'ok', data: page };
     }),
     declareRead(deps, 'logKnowledge.modelProfile', LOG_KNOWLEDGE_MODELS_MENU_ID, ['modelId'], modelProfileJudge, async (viewer, params) => {
