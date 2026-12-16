@@ -67,3 +67,42 @@ it('extends a UUID only as far as needed against all visible item IDs', () => {
     '12345678-000…', '12345678-1…', '12345678-00-extra',
   ]);
 });
+
+it('uses review titles and keeps repeated titles and requests distinguishable', () => {
+  const rows = [
+    { ...row(requestA, 'VF-001'), title: 'Review valve timing' },
+    { ...row(requestB, 'VF-001'), title: 'Review valve timing' },
+    { ...row(requestA, 'VF-002'), title: 'Review valve timing' },
+    { ...row(requestA, 'VF-003'), title: 'Review cycle count' },
+    row(requestA, 'VF-004'),
+  ];
+  const labels = reviewRowLabels(rows, { lang: 'en' });
+  expect(rows.map(row => labels.get(row))).toEqual([
+    { itemText: 'Review valve timing · VF-001', requestSuffix: ' · request aaaaaaaa-0' },
+    { itemText: 'Review valve timing · VF-001', requestSuffix: ' · request aaaaaaaa-1' },
+    { itemText: 'Review valve timing · VF-002', requestSuffix: '' },
+    { itemText: 'Review cycle count', requestSuffix: '' },
+    { itemText: 'VF-004', requestSuffix: '' },
+  ]);
+});
+
+
+it.each(['label', 'accessible'] as const)('allocates against the final Board %s projection in stable identity order', projection => {
+  const first = { ...row(requestA, 'signal-a'), title: 'Seal  check' };
+  const second = { ...row(requestA, 'signal-b'), title: 'Seal check' };
+  const third = { ...row(requestA, 'signal-c'), title: 'Seal check · signal-a · Check A' };
+  const fourth = { ...row(requestA, 'signal-d'), title: 'Seal check · signal-a · Check A · 2' };
+  const projectNames = (row: typeof first, { itemText, requestSuffix, collisionSuffix = '' }: { itemText: string; requestSuffix: string; collisionSuffix?: string }) => {
+    const composed = itemText + (row === first || row === second ? ' · Check A' : '') + requestSuffix + collisionSuffix;
+    return projection === 'label'
+      ? { label: composed, accessible: row.itemId + composed }
+      : { label: row.itemId + composed, accessible: composed };
+  };
+  for (const rows of [[first, second, third, fourth], [fourth, third, second, first]]) {
+    const labels = reviewRowLabels(rows, { lang: 'en', projectNames });
+    expect(labels.get(first)).toEqual({ itemText: 'Seal  check · signal-a', requestSuffix: '', collisionSuffix: ' · 3' });
+    expect(labels.get(second)).toEqual({ itemText: 'Seal check · signal-b', requestSuffix: '' });
+    expect(labels.get(third)).toEqual({ itemText: third.title, requestSuffix: '' });
+    expect(labels.get(fourth)).toEqual({ itemText: fourth.title, requestSuffix: '' });
+  }
+});

@@ -490,6 +490,79 @@ describe('DefectsPage', () => {
     expect(host.queries.at(-1)?.params.reconfirmCursor).toBeUndefined();
   });
 
+  it('distinguishes repeated titles in Defects, Reconfirm, and the summary while preserving link targets', async () => {
+    const otherRequest = '14470000-0000-4000-8000-000000000302';
+    const title = '합성 공정 검수';
+    const defects = [makeDefect({ itemId: 'signal-a', title }), makeDefect({ itemId: 'signal-b', title })];
+    const reconfirm = [
+      makeReconfirm({ itemId: 'signal-a', title }),
+      makeReconfirm({ itemId: 'signal-a', title, requestId: otherRequest }),
+    ];
+    mount(() => ok(makeResponse({
+      rows: defects, total: defects.length,
+      reconfirm: { rows: reconfirm, total: reconfirm.length, nextCursor: null, closedTotal: 0 },
+    })));
+
+    const links = (parent: ParentNode, scope = '') => Array.from(
+      parent.querySelectorAll<HTMLAnchorElement>(`${scope}a[aria-label*="합성 공정 검수"]`),
+    );
+    await waitFor(() => {
+      const confirmed = links(element('[data-testid="vf-defects-table"]'), '[data-column="item"] ');
+      const awaiting = links(element('[data-testid="vf-defects-reconfirm"]'), '[data-column="item"] ');
+      const summary = links(element('[role="group"][aria-label="결함 목록"] > span'));
+      for (const [found, rows] of [[confirmed, defects], [awaiting, reconfirm], [summary, reconfirm]] as const) {
+        expect(found).toHaveLength(2);
+        expect(new Set(found.map(link => link.getAttribute('aria-label'))).size).toBe(2);
+        expect(new Set(found.map(link => link.textContent)).size).toBe(2);
+        expect(found.map(link => {
+          const url = new URL(link.href);
+          return [url.searchParams.get('request'), url.searchParams.get('vfItem')];
+        })).toEqual(rows.map(row => [row.requestId, row.itemId]));
+      }
+    });
+  });
+
+  it('reserves authored Defects and Reconfirm names while preserving exact destinations', async () => {
+    const otherRequest = '14470000-0000-4000-8000-000000000302';
+    const base = 'Seal check';
+    const repeated = `${base} · signal-a · ${REQUEST_1}`;
+    const fixtures = [
+      { itemId: 'signal-a', requestId: REQUEST_1, title: 'Seal  check' },
+      { itemId: 'signal-b', requestId: REQUEST_1, title: base },
+      { itemId: 'signal-c', requestId: REQUEST_1, title: `${base} · signal-a` },
+      { itemId: 'signal-d', requestId: REQUEST_1, title: `${base} · signal-a · 2` },
+      { itemId: 'legacy-item', requestId: REQUEST_1 },
+    ];
+    const reconfirm = [
+      { ...fixtures[0]! },
+      { ...fixtures[0]!, requestId: otherRequest, title: base },
+      { ...fixtures[2]!, title: repeated },
+      { ...fixtures[3]!, title: `${repeated} · 2` },
+      fixtures[4]!,
+    ];
+    mount(() => ok(makeResponse({
+      rows: fixtures.map(row => makeDefect(row)), total: fixtures.length,
+      reconfirm: { rows: reconfirm.map(row => makeReconfirm(row)), total: reconfirm.length, nextCursor: null, closedTotal: 0 },
+    })));
+
+    const assertLabels = (parent: ParentNode, selector: string, rows: typeof fixtures, names: string[]) => {
+      const links = Array.from(parent.querySelectorAll<HTMLAnchorElement>(selector));
+      expect(links.map(link => link.textContent?.replace(/ +/g, ' '))).toEqual(names);
+      expect(links.map(link => link.getAttribute('aria-label')?.replace(/ +/g, ' '))).toEqual(names.map(name => `로그 검증 항목 ${name} 열기`));
+      expect(links.map(link => {
+        const url = new URL(link.href);
+        return [url.searchParams.get('request'), url.searchParams.get('vfItem')];
+      })).toEqual(rows.map(row => [row.requestId, row.itemId]));
+    };
+    await waitFor(() => {
+      const expected = [`${repeated} · 3`, `${base} · signal-a · ${otherRequest}`, repeated, `${repeated} · 2`, 'legacy-item'];
+      assertLabels(element('[data-testid="vf-defects-table"]'), '[data-column="item"] a', fixtures,
+        ['Seal check · signal-a · 3', 'Seal check · signal-b', 'Seal check · signal-a', 'Seal check · signal-a · 2', 'legacy-item']);
+      assertLabels(element('[data-testid="vf-defects-reconfirm"]'), '[data-column="item"] a', reconfirm, expected);
+      assertLabels(element('[role="group"][aria-label="결함 목록"] > span'), 'a', reconfirm, expected);
+    });
+  });
+
   it('renders reconfirm section with total, closedTotal, read-only closed-Round rows, and independent reconfirmCursor paging', async () => {
     const openRow = makeReconfirm({ itemId: 'VF-004', roundClosed: false });
     const closedRow = makeReconfirm({

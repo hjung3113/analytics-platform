@@ -174,11 +174,12 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => {
         const plainItem = shortId(row.itemId);
-        const { itemText, requestSuffix } = itemLabels.get(row) ?? { itemText: plainItem, requestSuffix: '' };
-        const wrap = itemText !== plainItem || Boolean(requestSuffix);
+        const { itemText, requestSuffix, collisionSuffix = '' } = itemLabels.get(row) ?? { itemText: row.title ?? plainItem, requestSuffix: '' };
+        const suffix = requestSuffix + collisionSuffix;
+        const wrap = itemText !== plainItem || Boolean(suffix);
         return <span className={wrap ? 'min-w-0 whitespace-normal wrap-anywhere' : 'min-w-0'}>
-          {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{itemText}</span>{requestSuffix}</>, 'item', {
-            ariaLabel: m('openItem', { itemId: itemText + requestSuffix }), wrap,
+          {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{itemText}</span>{suffix}</>, 'item', {
+            ariaLabel: m('openItem', { itemId: itemText + suffix }), wrap,
           })}
         </span>;
       },

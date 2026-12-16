@@ -9,6 +9,7 @@ import { followupBlockedReasons, VfFollowupSection } from './VfFollowupSection';
 import { postSaveItemId, type VfPostSave, type VfWriteController } from './VfWriteController';
 import { sharedText } from './messages';
 import { vfText } from './VfReview.messages';
+import { vfItemLabels } from './vf-item-labels';
 import { VF_EXCEPTIONS, type VfBlock, type VfException, type VfFilter, type VfOverview, type VfReview, type VfRow, type VfTarget } from './VfReview.types';
 import { useHostText } from '../../lib/host/host-text';
 
@@ -181,9 +182,9 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
   const handler = useRef(openItem);
   useLayoutEffect(() => { handler.current = openItem; });
 
-  const columns = useMemo<TableParts<VfRow & { id: string }>['columns']>(() => [
+  const columns = useMemo<TableParts<VfRow & { id: string; label: string }>['columns']>(() => [
     // Reserved column slot: roundState (차수 상태), #3933 k8.
-    { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs" title={row.itemId}>{shortUuidsIn(row.itemId)}</span></Button> },
+    { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs" title={row.itemId}>{row.label}</span></Button> },
     { id: 'decision', header: vfText.decision[lang], size: VF_REVIEW_COL_SIZE[lang].decision, sortable: false, cell: row => <VfDecisionBadges item={row} /> },
     { id: 'kind', header: vfText.kind[lang], size: VF_REVIEW_COL_SIZE[lang].kind, sortable: false, cell: row => vfText.kindLabel[row.reviewKind][lang] },
     { id: 'actor', header: vfText.decidedBy[lang], size: VF_REVIEW_COL_SIZE[lang].actor, sortable: false, cell: row => {
@@ -196,7 +197,7 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
       });
     } },
     { id: 'at', header: vfText.decidedAt[lang], size: VF_REVIEW_COL_SIZE[lang].at, sortable: false, cell: row => <FeatureTimestamp at={(row.currentDecision ?? row.previousDecision)?.recordedAt} notation="list" /> },
-  ], [lang, shortUuidsIn]);
+  ], [lang]);
 
   const scanning = writes.postSave?.kind === 'scanning' ? writes.postSave : null;
   const linked = !!itemId && drawerAvailable;
@@ -232,8 +233,9 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
           </Button>)}
         </div>
       </div>;
+      const labels = vfItemLabels(data.rows, shortUuidsIn);
       return <>
-        {ui.table({ title: tx(vfText.title), rows: data.rows.map(row => ({ ...row, id: row.itemId })), columns, activeRowId: itemId, pageControls,
+        {ui.table({ title: tx(vfText.title), rows: data.rows.map(row => ({ ...row, id: row.itemId, label: labels.get(row.itemId) ?? row.itemId })), columns, activeRowId: itemId, pageControls,
           emptyAction: filtered ? <Button size="toolbar" variant="secondary" onClick={() => step({ filter: 'all', exceptions: [], cursors: [] })}>{tx(vfText.filters.all)}</Button> : null,
           pagination: <div className="flex items-center justify-end gap-2 text-xs">
             <span>{tx(vfText.page(cursors.length + 1))}</span>

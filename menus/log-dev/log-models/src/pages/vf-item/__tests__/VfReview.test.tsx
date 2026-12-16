@@ -55,6 +55,46 @@ function setup(initial: Record<string, string> = {}, read: (params: Record<strin
 beforeEach(() => installVfDom());
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+it('shows the item title in the Round and drawer with the full ID in their tooltips', () => {
+  const titled = { ...held, title: '합성 공정 검수' };
+  setup(initialLink, params => done({ ...base, rows: [titled], selected: params.itemId ? titled : null }));
+
+  expect(panel().getByRole('button', { name: titled.title })).toBeVisible();
+  const drawer = within(vfDialog() as HTMLElement);
+  expect(drawer.getByText(titled.title)).toHaveAttribute('title', held.itemId);
+});
+
+it('distinguishes repeated titles and opens each exact Round item', () => {
+  const rows = ['signal-a', 'signal-b'].map(itemId => ({ ...held, itemId, title: '합성 공정 검수' }));
+  const read = setup({ view: 'vf-review' }, params => done({ ...base, rows, selected: rows.find(row => row.itemId === params.itemId) ?? null }));
+
+  for (const { itemId, title } of rows) {
+    fireEvent.click(panel().getByRole('button', { name: `${title} · ${itemId}` }));
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ itemId }));
+    expect(within(vfDialog() as HTMLElement).getByText(title)).toHaveAttribute('title', itemId);
+  }
+});
+
+it('reserves authored Round names and numbered names before opening each exact item', () => {
+  const fixtures = [
+    ['signal-a', 'Seal  check', 'Seal check · signal-a · 3'],
+    ['signal-b', 'Seal check', 'Seal check · signal-b'],
+    ['signal-c', 'Seal check · signal-a', 'Seal check · signal-a'],
+    ['signal-d', 'Seal check · signal-a · 2', 'Seal check · signal-a · 2'],
+  ] as const;
+  const rows = fixtures.map(([itemId, title]) => ({ ...held, itemId, title }));
+  const read = setup({ view: 'vf-review' }, params => done({ ...base, rows, selected: rows.find(row => row.itemId === params.itemId) ?? null }));
+
+  for (const [itemId, title, name] of fixtures) {
+    const button = panel().getByRole('button', { name });
+    expect(button.querySelector('[title]')).toHaveTextContent(/^Seal/);
+    if (itemId === 'signal-a') expect(button.textContent).toBe('Seal  check · signal-a · 3');
+    fireEvent.click(button);
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ itemId }));
+    expect(within(vfDialog() as HTMLElement).getByText(title, { normalizer: value => value })).toHaveAttribute('title', itemId);
+  }
+});
+
 it('opens a linked hold outside the pending list and displays its reason and rule link', () => {
   const read = setup(initialLink, params => done({ ...base, selected: params.itemId ? held : null }));
   expect(tab()).toHaveAttribute('aria-selected', 'true');

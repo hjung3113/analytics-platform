@@ -176,6 +176,52 @@ it('shows header starts, bounded lists, server totals, and review evidence witho
     .toMatchObject({ order: 'oldest', limit: 4 });
 });
 
+it('uses the review title with the original item route and tooltip', async () => {
+  mount({ respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows: [{ ...queueRow, title: '합성 공정 검수' }, { ...queueRow, itemId: 'legacy-id' }], total: 2 })
+    : answer({ rows: [model], total: 1 }) });
+
+  const link = await screen.findByRole('link', { name: /^합성 공정 검수 · 결함 후보/ });
+  expect(link).toHaveAttribute('title', expect.stringContaining('VF-001'));
+  expect(link).toHaveAttribute('href', expect.stringContaining('vfItem=VF-001'));
+  expect(screen.getByRole('link', { name: /^legacy-id · 결함 후보/ })).toBeVisible();
+});
+
+it('passes both rendered preview names to the label source and shows the resolved destinations', async () => {
+  const rows = [
+    { ...queueRow, itemId: 'signal-a', title: 'Seal check' },
+    { ...queueRow, itemId: 'signal-b', title: 'Seal check' },
+    { ...queueRow, itemId: 'signal-c', title: 'Seal check · signal-a' },
+  ];
+  const itemLabels: NonNullable<StartBoardReviewSource['itemLabels']> = (shown, options) => {
+    const projections = options.projectNames?.(shown[0]!, { itemText: rows[2]!.title, requestSuffix: '' });
+    const collides = projections?.label === 'Seal check · signal-a · Defect candidate · Check check-a +2 more'
+      && projections.accessible === 'Seal check · signal-a · Defect candidate · Check check-a, check-b, check-c';
+    return new Map(shown.map((row, index) => [
+      row, {
+        itemText: index === 0 ? rows[2]!.title : index === 1 ? 'Seal check · signal-b' : row.title!,
+        requestSuffix: '',
+        ...(index === 0 && collides ? { collisionSuffix: ' · 2' } : {}),
+      },
+    ]));
+  };
+  mount({ lang: 'en', itemLabels, respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows, total: rows.length }) : answer({ rows: [model], total: 1 }) });
+
+  const table = within(await screen.findByRole('table', { name: 'Review queue' }));
+  const links = await table.findAllByRole<HTMLAnchorElement>('link', { name: /^Seal check/ });
+  const names = ['Seal check · signal-a', 'Seal check · signal-b', 'Seal check · signal-a'];
+  for (const [index, row] of rows.entries()) {
+    const ending = index === 0 ? ' · 2' : '';
+    const link = links[index]!;
+    expect(link.textContent).toBe(`${names[index]} · Defect candidate · Check check-a +2 more${ending}`);
+    expect(link).toHaveAccessibleName(`${names[index]} · Defect candidate · Check check-a, check-b, check-c${ending}`);
+    const url = new URL(link.href);
+    expect(url.searchParams.get('vfItem')).toBe(row.itemId);
+    expect(url.searchParams.get('request')).toBe(row.requestId);
+  }
+});
+
 const firstReviewItemId = '12345678-0000-4000-8000-000000000001';
 const secondReviewItemId = '12345678-0000-4000-8000-000000000002';
 
@@ -195,7 +241,7 @@ it.each(['ko', 'en'] as const)('uses both slot label parts for the displayed pre
   const table = within(await screen.findByRole('table', { name: lang === 'ko' ? reviewTitle : 'Review queue' }));
   const links = await table.findAllByRole('link', { name: /12345678/ });
   expect(links).toHaveLength(2);
-  expect(itemLabels).toHaveBeenCalledWith(rows.slice(0, 4), { lang });
+  expect(itemLabels).toHaveBeenCalledWith(rows.slice(0, 4), { lang, projectNames: expect.any(Function) });
   const evidence = lang === 'ko' ? '결함 후보 · 검사' : 'Defect candidate · Check';
   const more = lang === 'ko' ? '외 1' : '+1 more';
   for (const [index, row] of [first, second].entries()) {

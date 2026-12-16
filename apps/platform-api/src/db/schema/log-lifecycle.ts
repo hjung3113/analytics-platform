@@ -1084,6 +1084,7 @@ export const vfReviewItems = logLifecycleSchema.table('vf_review_item', {
   requestId: uuid('request_id').notNull(),
   verdictRevision: text('verdict_revision').notNull(),
   itemId: text('item_id').notNull(),
+  title: text('title'),
   ordinal: integer('ordinal').notNull(),
   itemKind: text('item_kind').$type<VfReviewItem['itemKind']>().notNull(),
   reviewKind: text('review_kind', { enum: VF_REVIEW_KINDS }).notNull(),

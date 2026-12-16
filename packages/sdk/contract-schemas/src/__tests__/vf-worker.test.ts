@@ -92,6 +92,7 @@ describe('VF worker request artifacts', () => {
               },
             ],
             properties: {
+              title: { type: 'string', minLength: 1, maxLength: 160, pattern: expect.stringContaining('\\ufeff') },
               checkIds: { minItems: 1, maxItems: 100, uniqueItems: true },
               reviewKind: { enum: ['defect_candidate', 'review_candidate'] },
               recommendation: {
@@ -140,7 +141,12 @@ describe('VF worker request artifacts', () => {
     const logRef = { fileRef: 'run#20261208_14.txt', lineRange: { start: 48211, end: 48213 }, role: 'defect' };
     expect(matches({ stableKey: { checkId: 'EQ-0123', target: 'Module3/LotChange' }, logRefs: [logRef], recommendation: { recommendedClass: 'practice' } })).toBe(true);
     expect(matches({ reviewKind: 'defect_candidate' })).toBe(true);
-    // Lone UTF-16 surrogates are not expressible in JSON Schema: the runtime refuses them alone.
+    expect(matches({ title: '검수 항목  Δ' })).toBe(true);
+    expect(matches({ title: '😀'.repeat(160) })).toBe(true);
+    for (const title of [null, 1, '', ' ', ' leading', 'trailing\u00a0', '\ufeffleading', 'trailing\ufeff', 'a\nb', 'a\u2028b', 'a\ud800b', '😀'.repeat(161)]) {
+      expect(matches({ title }), JSON.stringify(title)).toBe(false);
+    }
+    // Legacy excerpt and log reference rules refuse lone UTF-16 surrogates in the runtime.
     const body = (items: unknown[]) => ({ schemaVersion: 1, verdictRevision: 'rev:1', snapshotDigest: 'a'.repeat(64), items });
     expect(vfReviewSnapshotInputSchema.safeParse(body([{ ...base, recommendation: { recommendedClass: 'defect', rationale: 'a\ud800b' } }])).success).toBe(false);
     expect(vfReviewSnapshotInputSchema.safeParse(body([{ ...base, logRefs: [{ ...logRef, fileRef: 'a\ud800b' }] }])).success).toBe(false);

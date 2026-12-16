@@ -79,6 +79,13 @@
             "maxLength": 200,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
           },
+          "title": {
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029])(?=(?:[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^\\uD800-\\uDFFF])+(?![\\s\\S]))[^\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff](?:[\\s\\S]*[^\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff])?(?![\\s\\S])",
+            "description": "Optional curated item label, trimmed and preserved exactly. Raw logs, excerpts, artifact text, unapproved content, and secrets are forbidden. The server checks for secrets.",
+            "type": "string"
+          },
           "itemKind": {
             "type": "string",
             "enum": [
