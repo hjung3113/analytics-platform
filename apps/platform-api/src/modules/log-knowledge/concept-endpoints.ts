@@ -8,8 +8,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 
 import { equipmentModels } from '../../db/schema/knowledge.js';
 import { PAGE_SIZE_MAX } from '../../lib/list-params/list-params.js';
-import type { EndpointResult } from '../menu-dispatch/handler-results.js';
-import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import { SUGGESTION_CAP, type ScanTarget, type Suggestion, scanSuggestions } from './domain/concept-suggest.js';
@@ -43,7 +42,7 @@ function judgeEnum<Value extends string>(params: Record<string, unknown>, key: s
   return value === undefined ? { ok: false, message: `${key} must be one of ${allowed.join(', ')}` } : { ok: true, value };
 }
 
-function declare<Id extends string, Q, Result extends EndpointResult<unknown, 'ok'>>(
+function declare<Id extends string, Q, Result extends EndpointResult & { outcome: 'ok' }>(
   deps: LogKnowledgeDeps,
   id: Id,
   paramKeys: readonly string[],
