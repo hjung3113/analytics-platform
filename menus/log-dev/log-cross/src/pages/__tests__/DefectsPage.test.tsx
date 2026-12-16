@@ -525,7 +525,7 @@ describe('DefectsPage', () => {
   it('reserves authored Defects and Reconfirm names while preserving exact destinations', async () => {
     const otherRequest = '14470000-0000-4000-8000-000000000302';
     const base = 'Seal check';
-    const repeated = `${base} · signal-a · ${REQUEST_1}`;
+    const repeated = `${base} · ${REQUEST_1}`;
     const fixtures = [
       { itemId: 'signal-a', requestId: REQUEST_1, title: 'Seal  check' },
       { itemId: 'signal-b', requestId: REQUEST_1, title: base },
@@ -556,11 +556,47 @@ describe('DefectsPage', () => {
     };
     await waitFor(() => {
       // Same-item rows use their request qualifier; the shared item suffix is reserved for distinct VF identities.
-      const expected = [`${base} · ${REQUEST_1}`, `${base} · ${otherRequest}`, repeated, `${repeated} · 2`, 'legacy-item'];
+      const expected = [`${repeated} · 3`, `${base} · ${otherRequest}`, repeated, `${repeated} · 2`, 'legacy-item'];
       assertLabels(element('[data-testid="vf-defects-table"]'), '[data-column="item"] a', fixtures,
         ['Seal check · signal-a · 3', 'Seal check · signal-b', 'Seal check · signal-a', 'Seal check · signal-a · 2', 'legacy-item']);
       assertLabels(element('[data-testid="vf-defects-reconfirm"]'), '[data-column="item"] a', reconfirm, expected);
       assertLabels(element('[role="group"][aria-label="결함 목록"] > span'), 'a', reconfirm, expected);
+    });
+  });
+
+  it('reserves the shared item label before adding request counters in Defects', async () => {
+    const firstRequest = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const secondRequest = 'bbbbbbbb-0000-4000-8000-000000000002';
+    const sharedTitle = 'Seal · aaaaaaaa…';
+    const rows = [
+      makeDefect({ itemId: '0', requestId: firstRequest, title: 'Seal' }),
+      makeDefect({ itemId: '0', requestId: secondRequest, title: 'Seal' }),
+      makeDefect({ itemId: '2', requestId: firstRequest, title: sharedTitle }),
+      makeDefect({ itemId: 'z', requestId: firstRequest, title: sharedTitle }),
+    ];
+    mount(() => ok(makeResponse({
+      rows, total: rows.length,
+      reconfirm: {
+        rows: rows.map(({ itemId, requestId, title }) => makeReconfirm({ itemId, requestId, title })),
+        total: rows.length, nextCursor: null, closedTotal: 0,
+      },
+    })));
+    await waitFor(() => {
+      const selectors = [
+        '[data-testid="vf-defects-table"] [data-column="item"] a',
+        '[data-testid="vf-defects-reconfirm"] [data-column="item"] a',
+        '[role="group"][aria-label="결함 목록"] > span a',
+      ];
+      const names = [`${sharedTitle} · 3`, 'Seal · bbbbbbbb…', `${sharedTitle} · 2`, `${sharedTitle} · z`];
+      for (const selector of selectors) {
+        const links = [...document.querySelectorAll<HTMLAnchorElement>(selector)];
+        expect(links.map(link => link.textContent)).toEqual(names);
+        expect(links.map(link => link.getAttribute('aria-label'))).toEqual(names.map(name => `로그 검증 항목 ${name} 열기`));
+        expect(links.map(link => {
+          const params = new URL(link.href).searchParams;
+          return [params.get('request'), params.get('vfItem')];
+        })).toEqual(rows.map(row => [row.requestId, row.itemId]));
+      }
     });
   });
 

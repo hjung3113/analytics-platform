@@ -123,3 +123,29 @@ it.each(['label', 'accessible'] as const)('qualifies different raw titles when t
   const shown = [first, second, peer].map(item => projectNames(item, labels.get(item)!)[projection]);
   expect(shown).toEqual(['Seal check · signal-a · Check A', 'Seal check · Check A · signal-b', 'Flow check']);
 });
+
+it('keeps a legacy label when a titled row for the same item collides', () => {
+  const legacy = row(requestA, 'legacy-item');
+  const titled = { ...row(requestB, 'legacy-item'), title: 'legacy-item' };
+  const other = { ...row(requestA, 'signal-b'), title: 'legacy-item' };
+  const labels = reviewRowLabels([legacy, titled, other], { lang: 'en' });
+  expect(labels.get(legacy)).toEqual({ itemText: 'legacy-item', requestSuffix: ' · request aaaaaaaa-0' });
+  expect(labels.get(titled)).toEqual({ itemText: 'legacy-item · legacy-item', requestSuffix: ' · request aaaaaaaa-1' });
+  expect(labels.get(other)).toEqual({ itemText: 'legacy-item · signal-b', requestSuffix: '' });
+});
+
+it('keeps request-qualified names when Board context already distinguishes them', () => {
+  const first = { ...row(requestA, 'signal-a'), title: 'Seal' };
+  const second = { ...row(requestC, 'signal-a'), title: 'Seal' };
+  const authored = { ...row(requestA, 'signal-b'), title: 'Seal · request aaaaaaaa' };
+  const projectNames = (_item: typeof first, { itemText, requestSuffix, collisionSuffix = '' }: {
+    itemText: string; requestSuffix: string; collisionSuffix?: string;
+  }) => ({
+    label: itemText + ' · Defect candidate · Check A +1 more' + requestSuffix + collisionSuffix,
+    accessible: itemText + ' · Defect candidate · Check A, B' + requestSuffix + collisionSuffix,
+  });
+  const labels = reviewRowLabels([first, second, authored], { lang: 'en', projectNames });
+  expect(labels.get(first)).toEqual({ itemText: 'Seal', requestSuffix: ' · request aaaaaaaa' });
+  expect(labels.get(second)).toEqual({ itemText: 'Seal', requestSuffix: ' · request aaaaaaab' });
+  expect(labels.get(authored)).toEqual({ itemText: authored.title, requestSuffix: '' });
+});

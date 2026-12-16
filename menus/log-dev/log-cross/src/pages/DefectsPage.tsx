@@ -132,24 +132,28 @@ function duplicateItemLabels(rows: readonly VfQueueRowBase[]) {
     },
   );
 
-  const candidates = new Map<string, { row: VfQueueRowBase; label: string }>();
+  const labels = new Map<string, string>();
+  const occupied = new Set(byLabel.keys());
+  const requestLabels = new Map<string, { row: VfQueueRowBase; label: string }>();
   rows.forEach((row, index) => {
     const group = byLabel.get(labelComparisonKey(row.title ?? shortId(row.itemId)));
     if (row.title === undefined || !group || group.length < 2) return;
 
+    const itemLabel = itemLabels[index] ?? row.title;
     const repeatedItem = group.some(other => other.itemId === row.itemId && other.requestId !== row.requestId);
+    if (!repeatedItem) {
+      occupied.add(labelComparisonKey(itemLabel));
+      labels.set(rowId(row), itemLabel);
+      return;
+    }
     const requestIds = new Set(group.map(other => other.requestId));
     const distinctShortRequests = new Set([...requestIds].map(id => shortId(id))).size === requestIds.size;
     const request = distinctShortRequests ? shortId(row.requestId) : row.requestId;
-    const itemLabel = itemLabels[index] ?? row.title;
-    const label = repeatedItem ? `${itemLabel} · ${request}` : itemLabel;
-    candidates.set(`${row.itemId}:${row.requestId}`, { row, label });
+    requestLabels.set(`${row.itemId}:${row.requestId}`, { row, label: `${itemLabel} · ${request}` });
   });
 
-  // Request qualifiers are view-local; reserve every raw title and legacy fallback before allocating them.
-  const occupied = new Set(byLabel.keys());
-  const labels = new Map<string, string>();
-  const sorted = [...candidates].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  // View-local request qualifiers must leave the shared item labels available.
+  const sorted = [...requestLabels].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
   for (const [, { row, label: candidate }] of sorted) {
     let label = candidate;
     for (let counter = 2; occupied.has(labelComparisonKey(label)); counter++) {

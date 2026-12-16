@@ -65,7 +65,9 @@ export function reviewRowLabels<Row extends ReviewRow>(
         shouldSuffix: entry => titlePairs.has(JSON.stringify([entry.id, entry.text])),
       },
     );
-    group.forEach((row, index) => itemLabels.set(row, labels[index] ?? row.title ?? displayedId(row.itemId)));
+    group.forEach((row, index) => {
+      if (row.title !== undefined) itemLabels.set(row, labels[index] ?? row.title);
+    });
   }
   const groups = new Map<string, Row[]>();
   for (const row of rows) {
@@ -93,36 +95,16 @@ export function reviewRowLabels<Row extends ReviewRow>(
     }
   }
 
-  for (const group of scopeGroups.values()) {
-    const composed = group.map(row => {
-      const parts = labels.get(row);
-      return (parts?.itemText ?? row.title ?? displayedId(row.itemId)) + (parts?.requestSuffix ?? '');
-    });
-    const disambiguated = disambiguateLabels(
-      group.map((row, index) => ({ id: row.itemId, text: composed[index] ?? '' })),
-      {
-        suffix: shortestUniqueIdSuffix,
-        shouldSuffix: entry => group.some((row, index) =>
-          row.itemId === entry.id && row.title !== undefined && composed[index] === entry.text),
-      },
-    );
-    group.forEach((row, index) => {
-      const parts = labels.get(row);
-      const original = composed[index];
-      const resolved = disambiguated[index];
-      if (!parts || original === undefined || resolved === undefined || original === resolved) return;
-      labels.set(row, { ...parts, collisionSuffix: resolved.slice(original.length) });
-    });
-  }
-
   const occupied = new Set<string>();
-  const baseCounts = new Map<string, number>();
+  const rowsByProjectedName = new Map<string, Row[]>();
   const unqualifiedIdsByName = new Map<string, Set<string>>();
   for (const [row, parts] of labels) {
     for (const key of scopedNameKeys(row, projectNames(row, parts))) {
       occupied.add(key);
-      baseCounts.set(key, (baseCounts.get(key) ?? 0) + 1);
-      if (row.title === undefined || (row.title === parts.itemText && parts.collisionSuffix === undefined)) {
+      const peers = rowsByProjectedName.get(key) ?? [];
+      peers.push(row);
+      rowsByProjectedName.set(key, peers);
+      if (row.title === undefined || (row.title === parts.itemText && !parts.requestSuffix)) {
         const ids = unqualifiedIdsByName.get(key) ?? new Set<string>();
         ids.add(row.itemId);
         unqualifiedIdsByName.set(key, ids);
@@ -141,13 +123,14 @@ export function reviewRowLabels<Row extends ReviewRow>(
   for (const [row, parts] of sortedRows) {
     if (row.title === undefined) continue;
     const baseKeys = scopedNameKeys(row, projectNames(row, parts));
-    if (!baseKeys.some(key => (baseCounts.get(key) ?? 0) > 1)) continue;
+    if (!baseKeys.some(key => (rowsByProjectedName.get(key)?.length ?? 0) > 1)) continue;
 
     let candidate = parts;
-    if (parts.itemText === row.title && parts.collisionSuffix === undefined) {
-      // An untouched title keeps its name when only the generated peer conflicts.
-      const otherIds = baseKeys.flatMap(key => [...(unqualifiedIdsByName.get(key) ?? [])])
-        .filter(id => id !== row.itemId);
+    if (parts.itemText === row.title) {
+      // An untouched title keeps its name when only a generated peer conflicts.
+      const otherIds = baseKeys.flatMap(key => parts.requestSuffix
+        ? (rowsByProjectedName.get(key) ?? []).map(peer => peer.itemId)
+        : [...(unqualifiedIdsByName.get(key) ?? [])]).filter(id => id !== row.itemId);
       if (otherIds.length === 0) continue;
       const suffix = shortestUniqueIdSuffix(row.itemId, otherIds);
       candidate = { ...parts, itemText: `${row.title} · ${suffix}` };
@@ -155,7 +138,7 @@ export function reviewRowLabels<Row extends ReviewRow>(
     let label: ReviewItemLabel = candidate;
     let keys = scopedNameKeys(row, projectNames(row, label));
     for (let counter = 2; keys.some(key => occupied.has(key)); counter++) {
-      label = { ...candidate, collisionSuffix: `${candidate.collisionSuffix ?? ''} · ${counter}` };
+      label = { ...candidate, collisionSuffix: ` · ${counter}` };
       keys = scopedNameKeys(row, projectNames(row, label));
     }
     for (const key of keys) occupied.add(key);

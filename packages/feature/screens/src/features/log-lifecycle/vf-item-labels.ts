@@ -1,4 +1,4 @@
-import { disambiguateLabels, shortestUniqueIdSuffix } from '@ap/contracts';
+import { disambiguateLabels, shortestUniqueIdSuffix } from '@ap/ui';
 import type { VfRow } from './VfReview.types';
 
 /** Distinguish titled items in this visible Round list, leaving legacy ID labels unchanged. */
