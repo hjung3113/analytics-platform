@@ -1,17 +1,9 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 
 import { builtInMenuContributions } from '../menu-contributions.js';
-import { hasTypedHandler } from '../modules/menu-dispatch/types.js';
-
-// These modules are held by their owning lanes. Surveys currently has no built-in contribution.
-vi.mock(import('../modules/log-knowledge/index.js'), async importOriginal => ({
-  ...await importOriginal(),
-  logKnowledgeContribution: () => ({}),
-}));
-vi.mock(import('../modules/log-lifecycle/index.js'), async importOriginal => ({
-  ...await importOriginal(),
-  logLifecycleContribution: () => ({}),
-}));
+import { createMenuDispatchRegistry } from '../modules/menu-dispatch/registry.js';
+import { hasTypedHandler, type MenuActionDeclaration, type MenuEndpointDeclaration } from '../modules/menu-dispatch/types.js';
+import { defined } from '../test-support/defined.js';
 
 // Remove an ID when its handler is typed or retired.
 const legacy = {
@@ -58,14 +50,30 @@ const legacy = {
   ],
 } satisfies Record<'endpoint' | 'action', readonly string[]>;
 
+// The built-in factories capture their dependencies. Registration needs neither HTTP nor a database.
+const contributions = builtInMenuContributions({
+  logExplorer: { db: {}, checkService: {}, lifecycleEvidence: {} },
+} as never);
+const registry = createMenuDispatchRegistry(contributions);
+
+it.each([
+  ['endpoint', 'logKnowledge.vendors'],
+  ['action', 'logKnowledge.accessModeSet'],
+  ['endpoint', 'logLifecycle.vfReviewItems'],
+  ['action', 'logLifecycle.roundOpen'],
+] as const)('registers the typed built-in %s %s', (kind, id) => {
+  const declarations = contributions.flatMap<MenuEndpointDeclaration | MenuActionDeclaration>(
+    contribution => contribution[`${kind}s`] ?? [],
+  );
+  const declaration = defined(declarations.find(({ spec }) => spec.id === id), `built-in ${kind} ${id}`);
+  const registered = defined(registry[kind](id), `registered ${kind} ${id}`);
+  expect(registered, id).toBe(declaration);
+  expect(hasTypedHandler(registered), id).toBe(true);
+});
+
 it('every built-in endpoint and action has a typed handler or a current exception by ID', () => {
-  const contributions = builtInMenuContributions({
-    logExplorer: { db: {}, checkService: {}, lifecycleEvidence: {} },
-  } as never);
-  const untypedEndpoints = contributions.flatMap(c => c.endpoints ?? []).filter(d => !hasTypedHandler(d));
-  const untypedActions = contributions.flatMap(c => c.actions ?? []).filter(d => !hasTypedHandler(d));
   expect({
-    endpoint: untypedEndpoints.map(declaration => declaration.spec.id).sort(),
-    action: untypedActions.map(declaration => declaration.spec.id).sort(),
+    endpoint: registry.endpointIds.filter(id => !hasTypedHandler(defined(registry.endpoint(id), id))).sort(),
+    action: registry.actionIds.filter(id => !hasTypedHandler(defined(registry.action(id), id))).sort(),
   }, 'Mark new handlers and remove obsolete legacy IDs.').toEqual(legacy);
 });
