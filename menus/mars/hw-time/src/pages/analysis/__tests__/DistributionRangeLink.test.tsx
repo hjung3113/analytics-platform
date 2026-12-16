@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import type { MenuQuery } from '@ap/contracts';
+import { memoryStorage } from '@ap/kernel/testing';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { HwTimeMotionDays, HwTimeRuns } from '../../../endpoints';
+import { answer, renderOverview, requests, settle } from '../test-support';
+
+await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
+
+const drill = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
+const address = drill + '&pins=distribution&pins=table&motionEquipment=PHOTO0105';
+const chartId = 'hw-overview-runs-trend';
+const days = ['19', '20', '21', '22', '23', '24', '25'];
+const binCounts = [[30, 0], [20, 10], [10, 20], [0, 30], [30, 0], [30, 0], [0, 60]];
+const aggregates: HwTimeMotionDays = {
+  bounds: { lower: null, upper: null },
+  bins: [{ start: 2, end: 3, count: 120 }, { start: 3, end: 4, count: 120 }],
+  days: days.map((day, index) => ({
+    date: `2026-09-${day}`,
+    binCounts: binCounts[index]!,
+    equipment: [{ equipmentId: 'PHOTO0105', count: index === 6 ? 60 : 30, sumSeconds: index === 6 ? 180 : 90 }],
+  })),
+};
+
+function respond(request: MenuQuery) {
+  const response = answer(request);
+  if (request.endpoint === 'hwTime.motionDays') return { ...response, outcome: 'ok' as const, data: aggregates };
+  if (request.endpoint !== 'hwTime.runs') return response;
+  const runs = response.data as HwTimeRuns;
+  return { ...response, data: {
+    ...runs, daily: days.flatMap(day => runs.daily.map(row => ({ ...row, at: `2026-09-${day}T12:00:00` }))),
+  } };
+}
+
+beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView ??= vi.fn();
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  requests.length = 0;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+const panel = (id: string) => screen.getByRole('region', { name: `panel ${id}` });
+const trend = () => within(screen.getByTestId('hw-overview-trend'));
+const linked = '구간 분포 연결됨';
+const detached = '구간 분포 연결 해제됨';
+const linkButton = (name: string, group = '다음 분석') => within(trend().getByRole('group', { name: group }))
+  .getByRole('button', { name });
+
+function expectDistribution(label: string, count: number, bins: number[]) {
+  const distribution = within(panel('motion-distribution'));
+  expect(distribution.getByRole('group', { name: label }).textContent).toContain(`${count}건`);
+  expect(JSON.parse(distribution.getByTestId('hw-motion-distribution').textContent!).bins.map(
+    (bin: { count: number }) => bin.count,
+  )).toEqual(bins);
+}
+
+it.each([
+  { lang: 'ko', group: '다음 분석', title: '구간 분포', linkedState: '연결됨', detachedState: '연결 해제됨' },
+  { lang: 'en', group: 'Next analysis', title: 'Range distribution', linkedState: 'linked', detachedState: 'unlinked' },
+])('names the rendered receiver and both states in the $lang toolbar without moving focus', async ({ lang, group, title, linkedState, detachedState }) => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', storage);
+  await renderOverview(address, respond);
+  const receiver = within(panel('motion-distribution')).getByRole('region', { name: title });
+  const renderedTitle = receiver.getAttribute('aria-label');
+  const on = `${renderedTitle} ${linkedState}`;
+  const off = `${renderedTitle} ${detachedState}`;
+  const button = linkButton(on, group);
+  expect(button.textContent).toBe(on);
+  expect(button.getAttribute('aria-pressed')).toBe('true');
+  button.focus();
+  fireEvent.click(button);
+  expect(linkButton(off, group)).toBe(button);
+  expect(button.textContent).toBe(off);
+  expect(button.getAttribute('aria-pressed')).toBe('false');
+  expect(document.activeElement).toBe(button);
+});
+
+it('reuses the scoped distribution while applying, detaching, clearing and relinking the live trend range', async () => {
+  await renderOverview(address, respond, { realChart: chartId });
+  const source = screen.getByTestId('hw-overview-trend');
+  const start = await trend().findByRole('slider', { name: '구간 시작' });
+  const end = trend().getByRole('slider', { name: '구간 끝' });
+  const clear = trend().getByRole('button', { name: '구간 지우기' });
+  const range = source.querySelector('[data-motion-range]');
+  const tabs = screen.getAllByRole('tab');
+  const panels = ['motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', 'table'].map(panel);
+  const originalUrl = window.location.href;
+  const baseline = requests.length;
+  expect(requests.filter(request => request.endpoint === 'hwTime.motionDays')).toEqual([
+    expect.objectContaining({ params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' },
+      context: expect.objectContaining({ from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }) }),
+  ]);
+  expectDistribution('전체 기간', 240, [120, 120]);
+
+  fireEvent.keyDown(start, { key: 'ArrowRight' });
+  for (let day = 0; day < 3; day++) fireEvent.keyDown(end, { key: 'ArrowLeft' });
+  expect(range?.textContent).toBe('09-20 → 09-22');
+  expectDistribution('선택 구간', 90, [30, 60]);
+
+  fireEvent.click(linkButton(linked));
+  expect(range?.textContent).toBe('09-20 → 09-22');
+  expectDistribution('전체 기간', 240, [120, 120]);
+  fireEvent.keyDown(start, { key: 'ArrowRight' });
+  expect(range?.textContent).toBe('09-21 → 09-22');
+  expectDistribution('전체 기간', 240, [120, 120]);
+  for (const id of ['motion-breakdown', 'motion-equipment']) {
+    expect(within(panel(id)).getByRole('group', { name: '선택 구간' }).textContent).toContain('60건');
+  }
+
+  fireEvent.click(clear);
+  expect(range?.textContent).toBe('전체 기간');
+  expectDistribution('전체 기간', 240, [120, 120]);
+  for (let day = 0; day < 2; day++) fireEvent.keyDown(start, { key: 'ArrowRight' });
+  for (let day = 0; day < 3; day++) fireEvent.keyDown(end, { key: 'ArrowLeft' });
+  expect(range?.textContent).toBe('09-21 → 09-22');
+  expectDistribution('전체 기간', 240, [120, 120]);
+
+  fireEvent.click(trend().getByRole('radio', { name: '나눠 보기' }));
+  expect(trend().getByRole('grid')).toBeTruthy();
+  fireEvent.click(linkButton(detached));
+  expectDistribution('선택 구간', 60, [10, 50]);
+  expect(window.location.href).toBe(originalUrl);
+  expect(new URLSearchParams(location.search).get('motionEquipment')).toBe('PHOTO0105');
+  screen.getAllByRole('tab').forEach((tab, index) => expect(tab).toBe(tabs[index]));
+  ['motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', 'table']
+    .forEach((id, index) => expect(panel(id)).toBe(panels[index]));
+  await settle();
+  expect(requests).toHaveLength(baseline);
+});
+
+it('isolates the receiver from a shared Brush while detached and relinks to the cleared source', async () => {
+  await renderOverview(address + '&trendRange=09-20/09-22', respond);
+  expectDistribution('선택 구간', 90, [30, 60]);
+  fireEvent.click(linkButton(linked));
+  expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-22');
+  expectDistribution('전체 기간', 240, [120, 120]);
+  fireEvent.click(trend().getByRole('button', { name: '구간 지우기' }));
+  expect(new URLSearchParams(location.search).has('trendRange')).toBe(false);
+  fireEvent.click(linkButton(detached));
+  expectDistribution('전체 기간', 240, [120, 120]);
+});
