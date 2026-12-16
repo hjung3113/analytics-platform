@@ -10,9 +10,9 @@
 import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
@@ -98,7 +98,7 @@ function summary(row: CatalogRow, rowVersion = row.rowVersion) {
   };
 }
 
-export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[] {
+export function catalogActions(deps: CatalogActionDeps) {
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(
       actor.role_level,
@@ -165,13 +165,13 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
     [`knowledge.${kind}`, replayField(receipt, 'id')],
   );
 
-  function create(kind: CatalogKind): MenuActionDeclaration {
+  function create<Kind extends CatalogKind>(kind: Kind) {
     const parent = PARENT[kind];
-    return {
+    return markTypedHandler({
       receiptPaths: catalogReceiptPaths,
       replayTargets: replayTargets(kind),
       spec: {
-        id: `logKnowledge.${kind}Create`,
+        id: `logKnowledge.${kind}Create` as const,
         menuId: LOG_KNOWLEDGE_MENU_ID,
         inputKeys: INPUT_KEYS[kind].create,
         permission: CATALOG_MENU_PERMISSION,
@@ -181,7 +181,7 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
       },
       authorize,
       validate: (input) => validateCatalogInput(kind, 'create', input, { deriveCode: true }),
-      async handle(tx, actor, input): Promise<ActionHandlerResult> {
+      async handle(tx, actor, input) {
         const ws = actor.workspace_id;
         const code = (kind === 'software' ? input.versionLabel : createCodeOf(input)) as string;
         const parentId = parent ? (input[parent.field] as string) : null;
@@ -210,7 +210,7 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
         await record(tx, actor, kind, 'created', row, undefined);
         return { data: summary(row), version: String(row.rowVersion) };
       },
-    };
+    } satisfies MenuActionDeclaration);
   }
 
   const currentVersion = (kind: CatalogKind) => async (tx: Tx, actor: PlatformActor, input: Record<string, unknown>) => {
@@ -218,12 +218,12 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
     return row ? String(row.rowVersion) : null;
   };
 
-  function update(kind: CatalogKind): MenuActionDeclaration {
-    return {
+  function update<Kind extends CatalogKind>(kind: Kind) {
+    return markTypedHandler({
       receiptPaths: catalogReceiptPaths,
       replayTargets: replayTargets(kind),
       spec: {
-        id: `logKnowledge.${kind}Update`,
+        id: `logKnowledge.${kind}Update` as const,
         menuId: LOG_KNOWLEDGE_MENU_ID,
         inputKeys: INPUT_KEYS[kind].update,
         permission: CATALOG_MENU_PERMISSION,
@@ -234,7 +234,7 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
       authorize,
       validate: (input) => validateCatalogInput(kind, 'update', input),
       currentVersion: currentVersion(kind),
-      async handle(tx, actor, input): Promise<ActionHandlerResult> {
+      async handle(tx, actor, input) {
         const ws = actor.workspace_id;
         const before = await lockRow(tx, kind, viewerOf(actor), input.id as string);
         if (!before) throw new Error(`action ${kind}Update: currentVersion judged not_found first`);
@@ -276,15 +276,15 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
         await record(tx, actor, kind, 'updated', row, Object.keys(changes).length > 0 ? changes : undefined);
         return { data: summary(row), version: String(row.rowVersion) };
       },
-    };
+    } satisfies MenuActionDeclaration);
   }
 
-  function setActive(kind: CatalogKind): MenuActionDeclaration {
-    return {
+  function setActive<Kind extends CatalogKind>(kind: Kind) {
+    return markTypedHandler({
       receiptPaths: catalogReceiptPaths,
       replayTargets: replayTargets(kind),
       spec: {
-        id: `logKnowledge.${kind}SetActive`,
+        id: `logKnowledge.${kind}SetActive` as const,
         menuId: LOG_KNOWLEDGE_MENU_ID,
         inputKeys: INPUT_KEYS[kind].setActive,
         permission: CATALOG_MENU_PERMISSION,
@@ -295,7 +295,7 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
       authorize,
       validate: (input) => validateCatalogInput(kind, 'setActive', input),
       currentVersion: currentVersion(kind),
-      async handle(tx, actor, input): Promise<ActionHandlerResult> {
+      async handle(tx, actor, input) {
         const before = await lockRow(tx, kind, viewerOf(actor), input.id as string);
         if (!before) throw new Error(`action ${kind}SetActive: currentVersion judged not_found first`);
         const active = input.active as boolean;
@@ -307,12 +307,13 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
         await record(tx, actor, kind, active ? 'reactivated' : 'deactivated', row);
         return { data: summary(row), version: String(row.rowVersion) };
       },
-    };
+    } satisfies MenuActionDeclaration);
   }
 
-  return (['vendor', 'process', 'model', 'software'] as const).flatMap((kind) => [
-    create(kind),
-    update(kind),
-    setActive(kind),
-  ]);
+  return [
+    create('vendor'), update('vendor'), setActive('vendor'),
+    create('process'), update('process'), setActive('process'),
+    create('model'), update('model'), setActive('model'),
+    create('software'), update('software'), setActive('software'),
+  ];
 }

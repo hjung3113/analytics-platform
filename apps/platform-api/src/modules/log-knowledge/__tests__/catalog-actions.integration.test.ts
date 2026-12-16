@@ -394,6 +394,7 @@ describe.skipIf(!runIntegration)('log knowledge catalog write actions (#1194 a)'
       const events = (await audit(ids.pe)).length;
       const a = await act('processSetActive', { id: ids.pe, active: true }, { expectedVersion: v });
       expect(a).toMatchObject({ outcome: 'ok', version: v });
+      expect(a.data).toStrictEqual({ id: ids.pe, code: code('pe'), name: 'Etch 2', active: true, version: v });
       expect(await rowOf('process_category', ids.pe)).toMatchObject({ row_version: Number(v) });
       expect((await audit(ids.pe)).length).toBe(events);
     });
@@ -441,6 +442,9 @@ describe.skipIf(!runIntegration)('log knowledge catalog write actions (#1194 a)'
       const second = await act('vendorCreate', { code: code('rep'), name: 'Rep' }, { key });
       expect(first).toMatchObject({ outcome: 'ok', replayed: false });
       expect(second).toMatchObject({ outcome: 'ok', replayed: true, data: first.data });
+      expect(first.data).toStrictEqual({ id: expect.any(String), code: code('rep'), name: 'Rep', active: true, version: '1' });
+      expect(second.data).toStrictEqual(first.data);
+      expect([first.version, second.version]).toStrictEqual(['1', '1']);
       expect(await count('vendor', 'code_key', toCodeKey(code('rep')))).toBe(1);
       expect(await audit(first.data?.id as string)).toHaveLength(1);
     });

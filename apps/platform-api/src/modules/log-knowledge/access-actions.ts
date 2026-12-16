@@ -10,9 +10,9 @@ import { noReplayTargets } from '../menu-dispatch/replay-targets.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionInvalidError,
   type MenuEndpointDeclaration,
 } from '../menu-dispatch/types.js';
@@ -48,7 +48,7 @@ export const accessMenuAuthorize = (checkService: CheckService): MenuEndpointDec
   (await holdsPlatformPermission(checkService, actor, 'platform:view', tx ? { tx } : {})) &&
   (await holdsMenuPermission(checkService, actor, ACCESS_PERMISSION, tx ? { tx } : {}));
 
-export function accessActions(deps: { checkService: CheckService }): MenuActionDeclaration[] {
+export function accessActions(deps: { checkService: CheckService }) {
   const audit = createAuditService();
 
   const authorize = accessManageAuthorize(deps.checkService);
@@ -64,8 +64,8 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
       detail,
     });
 
-  const base = (op: AccessOp, concurrency: 'none' | 'version') => ({
-    id: `logKnowledge.${op}`,
+  const base = <Op extends AccessOp>(op: Op, concurrency: 'none' | 'version') => ({
+    id: `logKnowledge.${op}` as const,
     menuId: LOG_KNOWLEDGE_ACCESS_MENU_ID,
     inputKeys: ACCESS_INPUT_KEYS[op],
     permission: ACCESS_MENU_PERMISSION,
@@ -81,7 +81,7 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
     return result.value;
   }
 
-  const accessModeSet: MenuActionDeclaration = {
+  const accessModeSet = markTypedHandler({
     receiptPaths: {
       fixed: ['mode', 'targetKind'],
       metadata: { targetId: 'Same target ID available from the admin metadata read.' },
@@ -95,7 +95,7 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
       const target = await lockTarget(tx, actor.workspace_id, value.targetKind, value.targetId);
       return target ? String(target.rowVersion) : null;
     },
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('accessModeSet', input);
       const target = await lockTarget(tx, ws, value.targetKind, value.targetId);
@@ -113,15 +113,15 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
       });
       return { data: { targetKind: value.targetKind, targetId: target.id, mode: value.mode }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const accessRuleAdd: MenuActionDeclaration = {
+  const accessRuleAdd = markTypedHandler({
     receiptPaths: { metadata: { ruleId: 'Rule available from the admin metadata read.' } },
     replayTargets: noReplayTargets('Access management receipts are protected by the management capability even when the target is hidden.'),
     spec: base('accessRuleAdd', 'none'),
     authorize,
     validate: (input) => validateAccessInput('accessRuleAdd', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('accessRuleAdd', input);
       // The target row lock serialises two adds of one target, so the duplicate check below cannot race.
@@ -153,15 +153,15 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
       });
       return { data: { ruleId: rule.ruleId }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const accessRuleRevoke: MenuActionDeclaration = {
+  const accessRuleRevoke = markTypedHandler({
     receiptPaths: { metadata: { ruleId: 'Revoked rule remains in the admin metadata read.' } },
     replayTargets: noReplayTargets('Access management receipts are protected by the management capability even when the target is hidden.'),
     spec: base('accessRuleRevoke', 'none'),
     authorize,
     validate: (input) => validateAccessInput('accessRuleRevoke', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('accessRuleRevoke', input);
       const rule = await lockRule(tx, ws, value.ruleId);
@@ -178,7 +178,7 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
       });
       return { data: { ruleId: rule.ruleId }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [accessModeSet, accessRuleAdd, accessRuleRevoke];
 }

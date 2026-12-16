@@ -74,7 +74,7 @@ describe.skipIf(!runIntegration)('log knowledge object access (#1504 S-a)', () =
     return res.json<Answer>();
   }
 
-  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; expectedVersion?: string } = {}): Promise<Answer> {
+  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; expectedVersion?: string; key?: string } = {}): Promise<Answer> {
     const who = opts.who ?? viewer;
     const res = await app.inject({
       method: 'POST',
@@ -84,7 +84,7 @@ describe.skipIf(!runIntegration)('log knowledge object access (#1504 S-a)', () =
         action: `logKnowledge.${action}`,
         context: {},
         input,
-        idempotencyKey: randomUUID(),
+        idempotencyKey: opts.key ?? randomUUID(),
         ...(opts.expectedVersion === undefined ? {} : { expectedVersion: opts.expectedVersion }),
       }),
     });
@@ -443,6 +443,14 @@ describe.skipIf(!runIntegration)('log knowledge object access (#1504 S-a)', () =
       expect(before.data.target).toMatchObject({ accessMode: 'internal' });
       const done = await act('accessModeSet', { targetKind: 'model', targetId: ids.open, mode: 'restricted' }, { who: manager, expectedVersion: before.data.target.version });
       expect(done.outcome).toBe('ok');
+      const receipt = { targetKind: 'model', targetId: ids.open, mode: 'restricted' };
+      const version = String(Number(before.data.target.version) + 1);
+      expect(done.data).toStrictEqual(receipt);
+      expect(done.version).toBe(version);
+      const same = await act('accessModeSet', receipt, { who: manager, expectedVersion: version });
+      expect(same.outcome).toBe('ok');
+      expect(same.data).toStrictEqual(receipt);
+      expect(same.version).toBe(version);
       expect(await listTitles()).toEqual([]);
       const audit = (await sql(`select event_type, subject_type, detail from core.audit_log where subject_id = $1 and event_type = 'knowledge.access.mode_changed'`, [ids.open])).rows as Row[];
       expect(audit).toHaveLength(1);
@@ -467,13 +475,24 @@ describe.skipIf(!runIntegration)('log knowledge object access (#1504 S-a)', () =
       expect((await act('accessRuleAdd', { ...base, targetId: missing() }, { who: manager })).fieldErrors).toEqual([{ path: ['targetId'], code: 'not_found' }]);
       expect((await act('accessRuleAdd', { ...base, granteeId: missing() }, { who: manager })).fieldErrors).toEqual([{ path: ['granteeId'], code: 'not_found' }]);
       expect((await act('accessRuleAdd', { ...base, validUntil: '2020-01-01T00:00:00Z' }, { who: manager })).fieldErrors).toEqual([{ path: ['validUntil'], code: 'past' }]);
-      const added = await act('accessRuleAdd', base, { who: manager });
+      const key = randomUUID();
+      const added = await act('accessRuleAdd', base, { who: manager, key });
       expect(added.outcome).toBe('ok');
+      expect(added.data).toStrictEqual({ ruleId: expect.any(String) });
+      expect(added.version).toBeNull();
+      const replay = await act('accessRuleAdd', base, { who: manager, key });
+      expect(replay).toMatchObject({ outcome: 'ok', replayed: true, version: null });
+      expect(replay.data).toStrictEqual(added.data);
       expect((await act('accessRuleAdd', base, { who: manager })).fieldErrors).toEqual([{ path: ['granteeId'], code: 'duplicate' }]);
       expect(await listTitles()).toContain(T('restricted item'));
       const ruleId = added.data.ruleId as string;
-      expect((await act('accessRuleRevoke', { ruleId }, { who: manager })).outcome).toBe('ok');
-      expect((await act('accessRuleRevoke', { ruleId }, { who: manager })).outcome).toBe('ok');
+      const revoked = await act('accessRuleRevoke', { ruleId }, { who: manager });
+      const alreadyRevoked = await act('accessRuleRevoke', { ruleId }, { who: manager });
+      expect(revoked.outcome).toBe('ok');
+      expect(alreadyRevoked.outcome).toBe('ok');
+      expect(revoked.data).toStrictEqual({ ruleId });
+      expect(alreadyRevoked.data).toStrictEqual({ ruleId });
+      expect([revoked.version, alreadyRevoked.version]).toStrictEqual([null, null]);
       expect(await listTitles()).not.toContain(T('restricted item'));
       const events = (await sql(`select event_type from core.audit_log where subject_id = $1 order by created_at`, [ruleId])).rows.map((r: Row) => r.event_type);
       expect(events).toEqual(['knowledge.access.rule_added', 'knowledge.access.rule_revoked']);
