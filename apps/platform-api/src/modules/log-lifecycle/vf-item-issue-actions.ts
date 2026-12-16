@@ -11,7 +11,7 @@ import { currentAuthContext } from '../../lib/auth-context.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf, type Viewer } from '../log-knowledge/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { MenuActionForbiddenError, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { vfRowId } from './domain/vf-human-input.js';
@@ -46,11 +46,11 @@ const rights: Record<Name, { permission: string; capability: Capability }> = {
 const PROJECT_HIDDEN = Symbol('project hidden');
 const fieldErrors = (issues: z.ZodIssue[]) => issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
 
-export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
+export function vfItemIssueActions(deps: LogLifecycleDeps) {
   const audit = createAuditService();
   const issues = createValidationIssueService(deps);
 
-  return (Object.keys(schemas) as Name[]).map((name): MenuActionDeclaration => {
+  return (Object.keys(schemas) as Name[]).map(name => {
     const schema = schemas[name];
     const { permission, capability } = rights[name];
     const allowed = async (actor: PlatformActor, tx: Tx) =>
@@ -80,7 +80,7 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
       return found;
     }
 
-    return withNotFoundTranslation({
+    return markTypedHandler(withNotFoundTranslation({
       receiptPaths: { targets: ['issueId'] },
       replayTargets: (input, receipt) => {
         const issueIds = [input.issueId, replayField(receipt, 'issueId')].filter(id => typeof id === 'string');
@@ -161,8 +161,8 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
           subject_type: 'validation_issue', subject_id: issueId, summary: 'VF review item linked to a validation issue',
           detail: { requestId: v.requestId, itemId: v.itemId },
         });
-        return { data: { issueId }, version: issueId };
+        return { data: { issueId }, version: issueId } satisfies { data: { issueId: string }; version: string };
       },
-    });
+    }));
   });
 }

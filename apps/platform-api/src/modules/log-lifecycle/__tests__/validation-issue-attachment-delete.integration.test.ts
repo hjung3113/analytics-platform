@@ -90,12 +90,12 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file d
     const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` } });
     return { id, cookie: session, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
-  async function act(name: string, input: Record<string, unknown>, who: Person): Promise<Reply> {
+  async function act(name: string, input: Record<string, unknown>, who: Person, key = randomUUID()): Promise<Reply> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
       headers: { ...cookie(who), 'x-csrf-token': who.csrf },
-      payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey: randomUUID() },
+      payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey: key },
     });
     return { status: res.statusCode, answer: res.statusCode === 200 ? res.json<Answer>() : null };
   }
@@ -220,11 +220,19 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file d
     it('archives the row, writes one deleted event with actor and reason and one body-free audit row', async () => {
       const issueId = await newIssue();
       const id = await attached(issueId);
-      const reply = await remove(issueId, id, `  ${REASON}  `);
+      const key = randomUUID();
+      const input = { issueId, attachmentId: id, reason: `  ${REASON}  ` };
+      const reply = await act(DELETE_ACTION, input, admin, key);
       expect(reply.answer, JSON.stringify(reply)).toMatchObject({ outcome: 'ok', data: { issueId } });
       const events = await deletedEvents(id);
       expect(events).toEqual([{ id: expect.any(String), issue_id: issueId, attachment_id: id, reason: REASON, actor_id: admin.id }]);
       expect((reply.answer?.data as { id: string }).id).toBe(defined(events[0]).id);
+      expect(reply.answer).toEqual({
+        outcome: 'ok', data: { id: defined(events[0]).id, issueId }, version: null,
+        fieldErrors: [], replayed: false, correlationId: expect.any(String),
+      });
+      const replay = await act(DELETE_ACTION, input, admin, key);
+      expect(replay.answer).toEqual({ ...reply.answer, replayed: true, correlationId: expect.any(String) });
       expect(await rowOf(id)).toEqual({ archived: true, archived_by_actor_id: admin.id, erase_requested: true, bytes_erased: false });
       const audits = await deleteAudits(issueId);
       expect(audits).toEqual([{ actor_id: admin.id, subject_type: 'validation_issue', detail: { attachmentId: id, eventId: defined(events[0]).id } }]);
