@@ -39,6 +39,7 @@
     "src/modules/log-lifecycle/__tests__/project-round-read-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/request-read-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/vf-review-read-drift.test.ts",
+    "src/modules/log-lifecycle/__tests__/vf-workspace-queue-read-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/validation-issue-read-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/issue-state-menu-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/validation-issue-references-menu-drift.test.ts",

@@ -196,6 +196,13 @@ describe('VF queue SQL/TS predicate invariant (#3725)', () => {
       requestCounts: [{ requestId, pendingCount: 1 }],
     },
     {
+      name: 'a visible pending row has no matching Round count',
+      expectedRequestId: requestId,
+      expectedItemId: 'uncounted-pending',
+      rows: [{ item: { ...baseItem, itemId: 'uncounted-pending' }, waitingSince: recordedAt, decision: null }],
+      requestCounts: [],
+    },
+    {
       name: 'pending requestCounts references a requestId missing from visible tips',
       expectedRequestId: foreignRequestId,
       expectedItemId: '*',

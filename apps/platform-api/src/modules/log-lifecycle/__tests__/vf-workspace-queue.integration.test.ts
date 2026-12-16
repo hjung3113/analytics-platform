@@ -510,6 +510,44 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF Workspace queues via
     expect(await query('vfMyQueue', {}, noDecide.headers)).toMatchObject(forbidden);
   });
 
+  it('returns the visible request in all three lists when the hidden request has matching counts', async () => {
+    const visible = await owner();
+    const hidden = await owner();
+    for (const target of [visible, hidden]) {
+      await publish(target, [{ itemId: 'confirmed' }, { itemId: 'stale' }, { itemId: 'pending' }]);
+      await decide(target, 'confirmed');
+      await decide(target, 'stale');
+      await publish(target, [
+        { itemId: 'confirmed' }, { itemId: 'stale', ruleDigest: changed }, { itemId: 'pending' },
+      ], { revision: 'second', predecessor: initial });
+    }
+    await deny('model', hidden.modelId);
+
+    const defects = page(await query('vfDefects'));
+    const pending = page(await query('vfMyQueue'));
+    const requestIds = (rows: Row[]) => rows.map(row => row.requestId);
+    expect({
+      confirmed: requestIds(defects.rows),
+      reconfirm: requestIds(defects.reconfirm.rows),
+      pending: requestIds(pending.rows),
+    }).toEqual({
+      confirmed: [visible.requestId],
+      reconfirm: [visible.requestId],
+      pending: [visible.requestId, visible.requestId],
+    });
+    expect(defects).toMatchObject({
+      rows: [{ confirmation: { classification: 'defect' }, issueLink: 'none', validationIssueId: null }],
+      nextCursor: null,
+      total: 1,
+      modelCounts: [{ modelId: visible.modelId, modelCode: visible.modelCode, count: 1 }],
+      reconfirm: {
+        rows: [{ previousDecision: { classification: 'defect' }, roundClosed: false }],
+        nextCursor: null, total: 1, closedTotal: 0,
+      },
+    });
+    expect(pending).toMatchObject({ total: 2, nextCursor: null });
+  });
+
   it('binds the personal queue cursor to its Actor, page size and first-page expiry', async () => {
     const target = await owner();
     await publish(target, ['waiting-a', 'waiting-b', 'waiting-c'].map(itemId => ({ itemId })));
