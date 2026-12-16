@@ -262,6 +262,10 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     const created = await act('vfItemCreateIssue', { requestId: f.requestId, itemId: 'item-1', title: '  VF discussion  ' });
     expect(created).toMatchObject({ outcome: 'ok', data: { issueId: expect.any(String) }, replayed: false });
     const { issueId } = created.data as { issueId: string };
+    expect(created).toEqual({
+      outcome: 'ok', data: { issueId }, version: issueId,
+      fieldErrors: [], replayed: false, correlationId: expect.any(String),
+    });
     expect(created.version).toBe(issueId);
     expect(await issuesOf(f)).toEqual([{ id: issueId, first_round_id: f.roundId, title: 'VF discussion', body: 'VF discussion', reporter_actor_id: writer.id }]);
     expect(await links(f)).toEqual([{ item_id: 'item-1', issue_id: issueId, linker_actor_id: writer.id }]);
@@ -297,6 +301,10 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('VF item ↔ validation 
     const target = await issue(f, f.roundId);
     const linked = await act('vfItemLinkIssue', { requestId: f.requestId, itemId: 'item-1', issueId: target }, linker.headers);
     expect(linked).toMatchObject({ outcome: 'ok', data: { issueId: target }, version: target });
+    expect(linked).toEqual({
+      outcome: 'ok', data: { issueId: target }, version: target,
+      fieldErrors: [], replayed: false, correlationId: expect.any(String),
+    });
     expect(await links(f)).toEqual([{ item_id: 'item-1', issue_id: target, linker_actor_id: linker.id }]);
     expect((await sql("select detail from core.audit_log where subject_id = $1 and event_type = 'lifecycle.validation_issue.vf_item_linked'", [target])).rows)
       .toEqual([{ detail: { requestId: f.requestId, itemId: 'item-1' } }]);

@@ -242,6 +242,13 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     const [a, b] = await Promise.all([change(first, '0', who, key), change(first, '0', who, key)]);
     expect([a.outcome, b.outcome]).toEqual(['ok', 'ok']);
     expect([a.replayed ?? false, b.replayed ?? false].filter(Boolean)).toHaveLength(1);
+    for (const answer of [a, b]) {
+      expect(answer).toEqual({
+        outcome: 'ok', data: { id: expect.any(String), issueId, seq: 1, state: 'investigating' },
+        version: '1', fieldErrors: [], replayed: expect.any(Boolean), correlationId: expect.any(String),
+      });
+    }
+    expect(b.data).toEqual(a.data);
     expect(await change(first, '0', who)).toMatchObject({ outcome: 'conflict', version: '1' });
     expect((await change({ issueId, toState: 'on_hold', assigneeActorId: who.id, reason: 'r', basisCommentId: await comment(issueId) }, '1', who)).outcome).toBe('ok');
     expect((await change({ issueId, toState: 'investigating', assigneeActorId: who.id, reason: 'back' }, '2', who)).outcome).toBe('ok');

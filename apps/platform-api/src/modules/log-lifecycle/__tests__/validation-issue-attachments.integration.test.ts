@@ -86,12 +86,12 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
     const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` } });
     return { id, cookie: session, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
-  async function act(name: string, input: Record<string, unknown>, who: Person = writer): Promise<Reply> {
+  async function act(name: string, input: Record<string, unknown>, who: Person = writer, key = randomUUID()): Promise<Reply> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
       headers: { ...cookie(who), 'x-csrf-token': who.csrf },
-      payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey: randomUUID() },
+      payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey: key },
     });
     return { status: res.statusCode, answer: res.statusCode === 200 ? res.json<Answer>() : null };
   }
@@ -207,8 +207,16 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file e
     it('links the caller’s data-file uploads and writes one attached event per file, audited by ids only', async () => {
       const issueId = await newIssue();
       const files = [await upload(writer), await upload(writer)];
-      const reply = await attach(issueId, files);
+      const key = randomUUID();
+      const input = { issueId, attachmentIds: files };
+      const reply = await act('validationIssueAttachFiles', input, writer, key);
       expect(reply.answer, JSON.stringify(reply)).toMatchObject({ outcome: 'ok', data: { id: issueId, issueId, count: 2 } });
+      expect(reply.answer).toEqual({
+        outcome: 'ok', data: { id: issueId, issueId, count: 2 }, version: null,
+        fieldErrors: [], replayed: false, correlationId: expect.any(String),
+      });
+      const replay = await act('validationIssueAttachFiles', input, writer, key);
+      expect(replay.answer).toEqual({ ...reply.answer, replayed: true, correlationId: expect.any(String) });
       for (const id of files) expect(await parentOf(id)).toEqual({ parent_kind: 'validation_issue', parent_id: issueId });
       expect(await eventsOf(files)).toEqual(files.map(id => ({ issue_id: issueId, attachment_id: id, action: 'attached', reason: null, actor_id: writer.id })));
       const { rows } = await sql("select detail from core.audit_log where event_type = 'lifecycle.validation_issue.files_attached' and subject_id = $1", [issueId]);
