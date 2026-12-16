@@ -9,7 +9,7 @@ import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_ST
 import { formatSeconds } from '../../shared/format';
 import { EmptyPanelNotice } from './PanelNotice';
 import { isHwTimeMotionDays, summarizeMotionRange, type MotionDateRange } from './motionRangeData';
-import { useMotionDistributionLinked, useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
+import { useMotionDistributionLinked, useMotionRangeSelection, useMotionTrendUsesOwnConditions, type MotionRangeLink } from './motionRangeSelection';
 import { DEFAULT_TREND_SHARE, DEFAULT_TREND_SLOT } from './stepped';
 
 export const MOTION_ANSWERS = ['motion-breakdown', 'motion-distribution', 'motion-equipment'] as const;
@@ -119,6 +119,8 @@ function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
   const { lang } = useI18n();
   const linked = useMotionDistributionLinked(id === DISTRIBUTION ? link : undefined);
   const { range, dragUpdate, waiting, trendUsesOwnConditions } = useMotionRangeSelection(linked ? link : undefined);
+  // A detached distribution still explains the trend basis without observing range updates.
+  const detachedTrendUsesOwnConditions = useMotionTrendUsesOwnConditions(linked ? undefined : link);
   const LinkIcon = linked ? Link2 : Link2Off;
   const basisId = useId();
   const full = useMemo(() => summarizeMotionRange(data, null), [data]);
@@ -136,7 +138,7 @@ function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
   }
   const label = m(range ? 'linkedRange' : 'entirePeriod');
   const population = m('population', { ...link.target, equipment: count(result.rows.length), runs: count(result.runs) });
-  const basis = trendUsesOwnConditions ? m('queryBasis') : null;
+  const basis = (linked ? trendUsesOwnConditions : detachedTrendUsesOwnConditions) ? m('queryBasis') : null;
   return <div className="flex h-full min-h-0 flex-col">
     <div data-motion-population="" role="group" aria-label={label} aria-describedby={basis ? basisId : undefined}
       className="flex min-h-6 shrink-0 items-center gap-1.5 border-b border-border-subtle px-2 t-caption text-text-secondary">

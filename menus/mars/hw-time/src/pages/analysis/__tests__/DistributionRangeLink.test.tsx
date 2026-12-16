@@ -42,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
 });
@@ -84,6 +85,10 @@ it.each([
 });
 
 it('reuses the scoped distribution while applying, detaching, clearing and relinking the live trend range', async () => {
+  const components = await import('@ap/components');
+  const chart = vi.spyOn(components, 'AnalysisChart');
+  const workspace = vi.spyOn(components, 'PanelWorkspace');
+  const distributionRenders = () => chart.mock.calls.filter(([props]) => props.chartId === 'hw-motion-distribution').length;
   await renderOverview(address, respond, { realChart: chartId });
   const source = screen.getByTestId('hw-overview-trend');
   const start = await trend().findByRole('slider', { name: '구간 시작' });
@@ -108,16 +113,28 @@ it('reuses the scoped distribution while applying, detaching, clearing and relin
   fireEvent.click(linkButton(linked));
   expect(range?.textContent).toBe('09-20 → 09-22');
   expectDistribution('전체 기간', 240, [120, 120]);
+  await settle();
+  const detachedRenders = distributionRenders();
+  const workspaceRenders = workspace.mock.calls.length;
+  expect(detachedRenders).toBeGreaterThan(0);
+  expect(workspaceRenders).toBeGreaterThan(0);
+
   fireEvent.keyDown(start, { key: 'ArrowRight' });
   expect(range?.textContent).toBe('09-21 → 09-22');
   expectDistribution('전체 기간', 240, [120, 120]);
   for (const id of ['motion-breakdown', 'motion-equipment']) {
     expect(within(panel(id)).getByRole('group', { name: '선택 구간' }).textContent).toContain('60건');
   }
+  await settle();
+  expect(workspace.mock.calls).toHaveLength(workspaceRenders);
+  expect.soft(distributionRenders(), 'detached renders after a direct range move').toBe(detachedRenders);
 
   fireEvent.click(clear);
   expect(range?.textContent).toBe('전체 기간');
   expectDistribution('전체 기간', 240, [120, 120]);
+  await settle();
+  expect(workspace.mock.calls).toHaveLength(workspaceRenders);
+  expect.soft(distributionRenders(), 'detached renders after a direct range clear').toBe(detachedRenders);
   for (let day = 0; day < 2; day++) fireEvent.keyDown(start, { key: 'ArrowRight' });
   for (let day = 0; day < 3; day++) fireEvent.keyDown(end, { key: 'ArrowLeft' });
   expect(range?.textContent).toBe('09-21 → 09-22');

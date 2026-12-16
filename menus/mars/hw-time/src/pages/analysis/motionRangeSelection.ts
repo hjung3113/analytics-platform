@@ -46,6 +46,7 @@ export function createMotionRangeSelection() {
     },
     read: () => snapshot,
     readDistributionLinked: () => distributionLinked,
+    readTrendUsesOwnConditions: () => snapshot.trendUsesOwnConditions,
     toggleDistributionLink() {
       distributionLinked = !distributionLinked;
       notify();
@@ -76,6 +77,10 @@ export function useMotionDistributionLinked(link?: MotionRangeLink) {
   return useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.readDistributionLinked ?? initiallyLinked, initiallyLinked);
 }
 
+export function useMotionTrendUsesOwnConditions(link?: MotionRangeLink) {
+  return useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.readTrendUsesOwnConditions ?? initiallySameConditions, initiallySameConditions);
+}
+
 export function useMotionRangeSelection(link?: MotionRangeLink) {
   const { local, dragUpdate, projected, trendUsesOwnConditions } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
   if (!link?.brush) return { range: local, dragUpdate, waiting: false, trendUsesOwnConditions };
@@ -90,3 +95,4 @@ export function useMotionRangeSelection(link?: MotionRangeLink) {
 const fallbackSubscribe = () => () => {};
 const fallbackRead = () => initial;
 const initiallyLinked = () => true;
+const initiallySameConditions = () => initial.trendUsesOwnConditions;
