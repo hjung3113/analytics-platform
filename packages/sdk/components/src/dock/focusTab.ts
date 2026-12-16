@@ -1,4 +1,3 @@
-import { prefersReducedMotion } from '@ap/ui';
 import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT } from '../visibleArea';
 import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
 
@@ -87,7 +86,7 @@ export function focusRevealedTab(root: HTMLElement, panelId: string, done: () =>
     tab.focus({ preventScroll: true });
     const row = tab.closest<HTMLElement>('.dv-groupview');
     if (row && root.dataset.workspaceMode === 'stack') {
-      alignUnderChrome(row, root, prefersReducedMotion() ? 'instant' : 'smooth');
+      alignUnderChrome(row, root, 'motion');
     }
   }, () => root.isConnected, stop);
   return stop;

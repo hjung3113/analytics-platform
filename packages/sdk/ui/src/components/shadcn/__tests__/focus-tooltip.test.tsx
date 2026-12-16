@@ -1,10 +1,13 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { flushSync } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import { FocusTooltip } from '../tooltip';
+import { FocusTooltip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../tooltip';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 function mount(onEscapeKeyDown?: (event: KeyboardEvent) => void) {
   render(<FocusTooltip label="편집기 고정" onEscapeKeyDown={onEscapeKeyDown}><button type="button">pin</button></FocusTooltip>);
@@ -21,6 +24,52 @@ it('opens on keyboard focus only, not on pointer focus', () => {
   act(() => { button.blur(); });
   act(() => { button.focus(); });
   expect(screen.getByRole('tooltip')).toHaveTextContent('편집기 고정');
+});
+
+it('opens the focus tooltip without an entrance animation on Tab', async () => {
+  const user = userEvent.setup();
+  mount();
+  await user.tab();
+
+  const content = screen.getByRole('tooltip').closest('[data-state]');
+  expect(content).toHaveAttribute('data-state', 'instant-open');
+  expect(content).not.toHaveClass('data-[state=instant-open]:animate-in');
+});
+
+it('fades in on delayed hover and skips the entrance within the provider skip delay', () => {
+  vi.useFakeTimers();
+  render(
+    <TooltipProvider delayDuration={100} skipDelayDuration={300} disableHoverableContent>
+      <Tooltip>
+        <TooltipTrigger>First</TooltipTrigger>
+        <TooltipContent data-testid="first-content">First tooltip</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger>Second</TooltipTrigger>
+        <TooltipContent data-testid="second-content">Second tooltip</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>,
+  );
+
+  const first = screen.getByRole('button', { name: 'First' });
+  fireEvent.pointerMove(first);
+  expect(screen.queryByTestId('first-content')).toBeNull();
+  act(() => vi.advanceTimersByTime(100));
+  const delayed = screen.getByTestId('first-content');
+  expect(delayed).toHaveAttribute('data-state', 'delayed-open');
+  expect(delayed).toHaveClass(
+    'data-[state=delayed-open]:animate-in',
+    'data-[state=delayed-open]:fade-in-0',
+    'data-[state=delayed-open]:animation-duration-base',
+    'data-[state=delayed-open]:ease-enter',
+  );
+
+  fireEvent.pointerLeave(first);
+  expect(screen.queryByTestId('first-content')).toBeNull();
+  fireEvent.pointerMove(screen.getByRole('button', { name: 'Second' }));
+  const instant = screen.getByTestId('second-content');
+  expect(instant).toHaveAttribute('data-state', 'instant-open');
+  expect(instant).not.toHaveClass('data-[state=instant-open]:animate-in');
 });
 
 it('closes on blur', () => {

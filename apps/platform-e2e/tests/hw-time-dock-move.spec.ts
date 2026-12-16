@@ -300,6 +300,204 @@ test.describe('fit workspace dock move', () => {
     });
   }
 
+  for (const action of ['click', 'inactive click', 'drop', 'Escape', 'Reduce'] as const) {
+    test(`regrab during a dock settle: ${action}`, async ({ page }, testInfo) => {
+      await signInAs(page, 'admin');
+      await page.addInitScript(pref => localStorage.setItem('platform:motion', pref), action === 'Reduce' ? 'reduce' : 'on');
+      await openTabbedFitWorkspace(page, `${drillScreen}&view=steps`);
+      const first = tab(page, 'previous');
+      const second = tab(page, 'default-trend');
+      const pressedTab = action === 'inactive click' ? 'motion-distribution' : 'default-trend';
+      const chart = dock(page).locator('[data-dock-panel="default-trend"] canvas').first();
+      await first.click();
+      await expect(dock(page).locator('[data-dock-panel="previous"] canvas').first()).toBeVisible();
+      await expect(chart).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => {}));
+      const grid = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+      const tree = (await group(page, 'tree').boundingBox())!;
+      const treeTab = (await tab(page, 'tree').boundingBox())!;
+      const probe = await dock(page).evaluateHandle(root => {
+        const title = (id: string) => root.querySelector<HTMLElement>(`[data-tab-panel-id="${id}"] [data-dock-title]`)!;
+        const canvas = root.querySelector('[data-dock-panel="default-trend"] canvas');
+        const group = (id: string) => title(id).closest('.dv-groupview')!;
+        const box = (element: Element): Bounds => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return { x, y, width, height };
+        };
+        const sample = () => {
+          const ghost = root.querySelector('[data-dock-lifted-tab]');
+          const currentCanvas = root.querySelector<HTMLCanvasElement>('[data-dock-panel="default-trend"] canvas')!;
+          return {
+            phase: root.getAttribute('data-dock-gesturing'),
+            neighbor: box(group('tree')),
+            source: box(group('default-trend')),
+            canvas: box(currentCanvas),
+            canvasReady: currentCanvas.width > 0 && currentCanvas.height > 0,
+            retained: currentCanvas === canvas,
+            unscaled: [group('default-trend'), currentCanvas.closest('.dv-render-overlay')!].every(element => {
+              const transform = getComputedStyle(element).transform;
+              if (transform === 'none') return true;
+              const matrix = new DOMMatrixReadOnly(transform);
+              return matrix.a === 1 && matrix.d === 1;
+            }),
+            ghost: ghost && { ...box(ghost), opacity: Number(getComputedStyle(ghost).opacity) },
+            firstGroup: Array.from(group('previous').querySelectorAll('[data-tab-panel-id]'), tab => tab.getAttribute('data-tab-panel-id')),
+          };
+        };
+        let oldSettle: Animation[] = [];
+        let hit: string | null | undefined;
+        let frames: ReturnType<typeof sample>[] = [];
+        let release: ReturnType<typeof sample> | undefined;
+        // This callback precedes settle playback, which is queued by the dock's release handler.
+        window.addEventListener('pointerup', () => {
+          requestAnimationFrame(() => { release = sample(); });
+        }, { capture: true, once: true });
+        return {
+          sample,
+          release: () => release,
+          pin() {
+            oldSettle = root.getAnimations({ subtree: true }).filter(animation =>
+              !(animation instanceof CSSAnimation) && animation.effect?.getTiming().duration === 440);
+            for (const animation of oldSettle) {
+              animation.pause();
+              animation.currentTime = 90;
+            }
+          },
+          resume() {
+            for (const animation of root.getAnimations({ subtree: true })) {
+              if (animation.playState === 'paused' && animation.effect?.getTiming().duration === 440) animation.play();
+            }
+          },
+          pressPoint(id: string) {
+            const target = title(id);
+            window.addEventListener('pointerdown', event => {
+              hit = (event.target as Element).closest('[data-tab-panel-id]')?.getAttribute('data-tab-panel-id');
+            }, { capture: true, once: true });
+            for (const time of [90, 120, 150, 180]) {
+              for (const animation of oldSettle) animation.currentTime = time;
+              const { x, y, width, height } = box(target);
+              for (const inset of [0.5, 0.2, 0.8]) {
+                const press = { x: Math.round(x + width / 2), y: Math.round(y + height * inset) };
+                if (target.contains(document.elementFromPoint(press.x, press.y))) return press;
+              }
+            }
+            throw new Error(`The ${id} title must be a real pointer hit`);
+          },
+          hit: () => hit,
+          recordHandoff(x: number) {
+            frames = [];
+            const listener = new AbortController();
+            window.addEventListener('pointermove', event => {
+              if (event.clientX !== x || event.buttons !== 1) return;
+              frames.push(sample());
+            }, { capture: true, signal: listener.signal });
+            window.addEventListener('pointermove', event => {
+              if (event.clientX !== x || event.buttons !== 1) return;
+              listener.abort();
+              // At bubble time the dock has already scheduled its first paint.
+              requestAnimationFrame(() => {
+                frames.push(sample());
+                requestAnimationFrame(() => { frames.push(sample()); });
+              });
+            }, { signal: listener.signal });
+          },
+          frames: () => frames,
+        };
+      });
+      const from = (await first.locator('[data-dock-title]').boundingBox())!;
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(grid.x + grid.width / 2, grid.y + 4, { steps: 10 });
+      await expect(landing(page)).toBeVisible({ timeout: 3000 });
+      await page.mouse.up();
+      await nextFrames(page);
+      const release = await probe.evaluate(probe => probe.release());
+      await probe.evaluate(probe => probe.pin());
+      const press = await probe.evaluate((probe, id) => probe.pressPoint(id), pressedTab);
+      const before = await probe.evaluate(probe => probe.sample());
+      expect(before.firstGroup).toEqual(['previous', 'motion-distribution', 'table']);
+      expect(before.phase).toBe(action === 'Reduce' ? null : 'settling');
+      expect(release?.firstGroup).toEqual(before.firstGroup);
+      expect(release?.phase).toBe(before.phase);
+      if (action === 'Reduce') expect(before.ghost).toBeNull();
+      else {
+        expect(release?.ghost?.opacity).toBeCloseTo(0.8, 2);
+        expect(before.ghost?.opacity).toBeGreaterThan(0);
+        expect(Math.abs(before.neighbor.y - tree.y)).toBeGreaterThan(10);
+      }
+
+      await page.mouse.move(press.x, press.y);
+      if (action === 'drop' || action === 'Escape') await probe.evaluate((probe, x) => probe.recordHandoff(x), press.x + 6);
+      if (action === 'inactive click') await expect(tab(page, pressedTab)).toHaveAttribute('aria-selected', 'false');
+      await page.mouse.down();
+      await nextFrames(page);
+      const pressed = await probe.evaluate(probe => probe.sample());
+      // The production threshold is 5px. A 2px excursion still belongs to the ordinary press.
+      await page.mouse.move(press.x + 2, press.y);
+      await nextFrames(page);
+      const pending = await probe.evaluate(probe => probe.sample());
+      expect(await probe.evaluate(probe => probe.hit())).toBe(pressedTab);
+      console.log(JSON.stringify({ action, release, before, pressed, pending }));
+      for (const pose of [pressed, pending]) {
+        expectSameBox(pose.neighbor, before.neighbor);
+        expectSameBox(pose.source, before.source);
+        expect(pose.ghost).toEqual(before.ghost);
+        expect(pose.phase).toBe(before.phase);
+      }
+
+      let projected: Bounds | undefined;
+      if (action === 'click' || action === 'inactive click' || action === 'Reduce') {
+        await page.mouse.up();
+        const clicked = await probe.evaluate(probe => probe.sample());
+        expectSameBox(clicked.neighbor, before.neighbor);
+        expect(clicked.ghost).toEqual(before.ghost);
+        expect(clicked.phase).toBe(before.phase);
+        await probe.evaluate(probe => probe.resume());
+        await expect(page.locator('[data-platform-page-content]')).toBeFocused();
+        await expect(tab(page, pressedTab)).toHaveAttribute('aria-selected', 'true');
+      } else {
+        await page.mouse.move(press.x + 6, press.y);
+        await nextFrames(page);
+        const frames = await probe.evaluate(probe => probe.frames());
+        console.log(JSON.stringify({ action, handoff: frames }));
+        expect(frames).toHaveLength(3);
+        expect(frames[0]!.phase).toBe('settling');
+        expect(frames[1]!.phase).toBe('held');
+        const firstHeld = frames[1]!;
+        expectSameBox(firstHeld.neighbor, before.neighbor);
+        expectSameBox(firstHeld.source, { ...before.source, x: before.source.x + 6 });
+        expectSameBox(firstHeld.canvas, { ...before.canvas, x: before.canvas.x + 6 });
+        expect(firstHeld.ghost).toEqual(before.ghost);
+        for (const frame of frames) {
+          expect(frame.canvasReady && frame.retained && frame.unscaled).toBe(true);
+        }
+        await probe.evaluate(probe => probe.resume());
+        const drop = { x: treeTab.x + treeTab.width * 0.75, y: treeTab.y + 6 };
+        expect(drop.y).toBeLessThan(firstHeld.neighbor.y);
+        await page.mouse.move(drop.x, drop.y);
+        await expect(landing(page)).toBeVisible({ timeout: 3000 });
+        projected = (await landing(page).boundingBox())!;
+        expect(projected.x).toBe(tree.x);
+        expect(projected.y).toBe(tree.y);
+        expect(projected.width).toBe(before.neighbor.width);
+        await expect(dock(page).locator('[data-dock-lifted-tab]')).toHaveCount(0, { timeout: 2000 });
+        await expect(dock(page)).toHaveAttribute('data-dock-gesturing', 'held');
+        if (action === 'Escape') await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await expect(action === 'Escape' ? second : page.locator('[data-platform-page-content]')).toBeFocused();
+      }
+
+      await expect(dock(page)).not.toHaveAttribute('data-dock-gesturing', /.+/);
+      await expect(dock(page).locator('[data-dock-lifted-tab]')).toHaveCount(0);
+      await expect(group(page, 'previous').locator('[data-tab-panel-id="motion-distribution"]')).toBeVisible();
+      await expect(group(page, 'tree').locator('[data-tab-panel-id="default-trend"]')).toHaveCount(action === 'drop' ? 1 : 0);
+      if (action === 'drop') expectSameBox((await group(page, 'default-trend').boundingBox())!, projected!);
+      await expect(chart).toBeVisible();
+      expect((await probe.evaluate(probe => probe.sample())).retained).toBe(true);
+      await evidence(page, testInfo, `dock-regrab-${action}`);
+    });
+  }
+
   for (const position of ['center', 'left', 'right', 'top', 'bottom', 'outer left', 'outer right', 'outer top', 'outer bottom'] as const) {
     test(`T2 previews the committed bounds for ${position}`, async ({ page }, testInfo) => {
       await pickUp(page);

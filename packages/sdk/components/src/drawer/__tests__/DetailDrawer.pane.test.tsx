@@ -4,7 +4,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { PaneScreenProvider, type PaneScreen } from '@ap/kernel/host';
-import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { applyMotionPreference, DetailPanelSlotProvider, SurfacePauseScope, useDetailPanelSlotHost } from '@ap/ui';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { DetailDrawer } from '../DetailDrawer';
 import { groupId, spaceId } from '@ap/contracts';
@@ -124,6 +124,60 @@ function SavedPane({ id, initiallyOpen = false, closed }: { id: string; initiall
     </PaneScreenProvider>
   </div>;
 }
+
+describe('DetailDrawer entrance motion', () => {
+  beforeEach(() => applyMotionPreference('on'));
+  afterEach(() => applyMotionPreference('follow'));
+
+  const detail = (paused: boolean) => tree(
+    <SurfacePauseScope paused={paused}><SavedPane id="p1" initiallyOpen closed={() => {}} /></SurfacePauseScope>,
+  );
+
+  it('resumes the same drawer body without replaying its entrance', () => {
+    const { rerender } = render(detail(false));
+    const dialog = screen.getByRole('dialog');
+    const body = screen.getByRole('region');
+    expect(dialog).toHaveClass('detail-drawer-enter');
+
+    rerender(detail(true));
+    expect(body).toBeInTheDocument();
+    expect(dialog).not.toHaveClass('detail-drawer-enter');
+
+    rerender(detail(false));
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(screen.getByRole('region')).toBe(body);
+    expect(dialog).not.toHaveClass('detail-drawer-enter');
+  });
+
+  it('plays the first entrance for a drawer mounted while paused', () => {
+    const { rerender } = render(detail(true));
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    const body = screen.getByRole('region', { hidden: true });
+    expect(dialog).not.toHaveClass('detail-drawer-enter');
+
+    rerender(detail(false));
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(screen.getByRole('region')).toBe(body);
+    expect(dialog).toHaveClass('detail-drawer-enter');
+  });
+
+  it('plays a new entrance after closing and reopening the drawer', () => {
+    const { rerender } = render(detail(false));
+    const dialog = screen.getByRole('dialog');
+    const body = screen.getByRole('region');
+    rerender(detail(true));
+    rerender(detail(false));
+
+    fireEvent.click(screen.getByRole('button', { name: '상세 닫기' }));
+    expect(body).not.toBeInTheDocument();
+    expect(dialog).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'open p1' }));
+    expect(screen.getByRole('region')).not.toBe(body);
+    const reopened = screen.getByRole('dialog');
+    expect(reopened).not.toBe(dialog);
+    expect(reopened).toHaveClass('detail-drawer-enter');
+  });
+});
 
 it.each([false, true])('takeover never focuses the outgoing opener or fallback (reversed=%s); one close empties saved details', reversed => {
   const first = vi.fn();

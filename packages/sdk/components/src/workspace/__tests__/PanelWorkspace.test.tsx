@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { defineEndpoint, type PlatformAdapter, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { applyMotionPreference, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { WorkspaceCommandsHost, useWorkspaceCommands, type WorkspaceCommand } from '../../dock';
 import { dropDockGroup, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { encodeV1Tree, movePanel } from '../../dock/percent';
@@ -1942,7 +1942,7 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
       const scrollport = document.querySelector<HTMLElement>('[data-test-scrollport]')!;
       expect(document.querySelector('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
       const scrollTo = vi.fn(({ top }: ScrollToOptions) => { scrollport.scrollTop = top!; });
-      Object.defineProperty(scrollport, 'scrollTo', { value: scrollTo });
+      Object.defineProperty(scrollport, 'scrollTo', { configurable: true, value: scrollTo });
       const measure = HTMLElement.prototype.getBoundingClientRect;
       const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
       rect.mockImplementation(function (this: HTMLElement) {
@@ -1951,15 +1951,20 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
         if (this.matches('.dv-groupview') && this.contains(tab('selector'))) return new DOMRect(0, 460 - scrollport.scrollTop, 1200, 300);
         return measure.call(this);
       });
-      return { scrollport, scrollTo, restore: () => rect.mockRestore() };
+      return { scrollport, scrollTo, restore: () => {
+        scrollport.dispatchEvent(new Event('scrollend'));
+        Reflect.deleteProperty(scrollport, 'scrollTo');
+        rect.mockRestore();
+      } };
     }
 
-    it.each([['on', 'smooth'], ['reduce', 'instant']] as const)('leaves the focused row as the final scroll destination with motion %s', async (motion, behavior) => {
+    it.each([['on', 'smooth'], ['reduce', 'auto']] as const)('leaves the focused row as the final scroll destination with motion %s', async (motion, behavior) => {
       const view = render(content(null));
       await ready();
-      document.documentElement.dataset.motion = motion;
       const scroll = scrollHarness();
+      const motionBefore = document.documentElement.getAttribute('data-motion');
       try {
+        applyMotionPreference(motion);
         scroll.scrollport.scrollTop = 40;
         fireEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
         scroll.scrollport.scrollTop = 0; // Mimic the browser clamping the scrollport around the short maximized layout.
@@ -1970,7 +1975,8 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
         expect(scroll.scrollport.scrollTop).toBe(460);
       } finally {
         scroll.restore();
-        delete document.documentElement.dataset.motion;
+        if (motionBefore === null) document.documentElement.removeAttribute('data-motion');
+        else document.documentElement.setAttribute('data-motion', motionBefore);
       }
     });
 
@@ -2128,10 +2134,12 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
           initialMode={layoutCase.mode} compactBelow={0} revealRequest={request} />
       </div>)
     );
-    const matrixScrollHarness = (targetId: string) => {
+    const matrixScrollHarness = (targetId: string, { holdSmooth = false } = {}) => {
       const scrollport = document.querySelector<HTMLElement>('[data-test-scrollport]')!;
-      const scrollTo = vi.fn(({ top }: ScrollToOptions) => { scrollport.scrollTop = top!; });
-      Object.defineProperty(scrollport, 'scrollTo', { value: scrollTo });
+      const scrollTo = vi.fn(({ top, behavior }: ScrollToOptions) => {
+        if (top !== undefined && !(holdSmooth && behavior === 'smooth')) scrollport.scrollTop = top;
+      });
+      Object.defineProperty(scrollport, 'scrollTo', { configurable: true, value: scrollTo });
       const measure = HTMLElement.prototype.getBoundingClientRect;
       const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
       rect.mockImplementation(function (this: HTMLElement) {
@@ -2142,7 +2150,11 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
         }
         return measure.call(this);
       });
-      return { scrollport, scrollTo, restore: () => rect.mockRestore() };
+      return { scrollport, scrollTo, restore: () => {
+        scrollport.dispatchEvent(new Event('scrollend'));
+        Reflect.deleteProperty(scrollport, 'scrollTo');
+        rect.mockRestore();
+      } };
     };
 
     it.each(cases)('Load ($id): moves neither focus nor scroll on initial render', async layoutCase => {
@@ -2180,6 +2192,78 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
           expect(scroll.scrollTo).not.toHaveBeenCalled();
         }
       } finally { scroll.restore(); }
+    });
+
+    describe('motion preference during a focused reveal', () => {
+      const root = document.documentElement;
+      let previousMotion: string | null;
+      beforeEach(() => { previousMotion = root.getAttribute('data-motion'); });
+      afterEach(() => {
+        if (previousMotion === null) root.removeAttribute('data-motion');
+        else root.setAttribute('data-motion', previousMotion);
+      });
+
+      const openFocused = async (layoutCase: LayoutCase) => {
+        seedCase(layoutCase, 'row');
+        const view = render(renderMatrix(layoutCase, 'row'));
+        await ready();
+        const scroll = matrixScrollHarness('detail', { holdSmooth: true });
+        return { ...scroll, reveal: () => {
+          view.rerender(renderMatrix(layoutCase, 'row', { panelId: 'detail', seq: 1, focus: true }));
+          return waitFor(() => expect(tab('detail')).toHaveFocus());
+        } };
+      };
+
+      it('finishes an in-flight stacked reveal immediately at the original destination when Reduce is chosen', async () => {
+        applyMotionPreference('on');
+        const scroll = await openFocused(cases[0]!);
+        try {
+          await scroll.reveal();
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+          expect(scroll.scrollport.scrollTop).toBe(0);
+          scroll.scrollport.scrollTop = 150; // Partway through the browser's smooth scroll.
+          act(() => applyMotionPreference('reduce'));
+          expect(scroll.scrollTo).toHaveBeenCalledTimes(2);
+          expect(scroll.scrollTo).toHaveBeenLastCalledWith({ top: 460, behavior: 'auto' });
+          expect(scroll.scrollport.scrollTop).toBe(460);
+          expect(tab('detail')).toHaveFocus();
+        } finally { scroll.restore(); }
+      });
+
+      it('reveals immediately in stack mode when Reduce is already selected', async () => {
+        applyMotionPreference('reduce');
+        const scroll = await openFocused(cases[0]!);
+        try {
+          await scroll.reveal();
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'auto' });
+          expect(scroll.scrollport.scrollTop).toBe(460);
+        } finally { scroll.restore(); }
+      });
+
+      it('focuses without scrolling in fit mode with Reduce selected', async () => {
+        applyMotionPreference('reduce');
+        const scroll = await openFocused(cases[1]!);
+        try {
+          await scroll.reveal();
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+          expect(scroll.scrollport.scrollTop).toBe(0);
+        } finally { scroll.restore(); }
+      });
+
+      it('does not replay a completed stacked reveal when Reduce is chosen', async () => {
+        applyMotionPreference('on');
+        const scroll = await openFocused(cases[0]!);
+        try {
+          await scroll.reveal();
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+          scroll.scrollport.scrollTop = 460;
+          scroll.scrollport.dispatchEvent(new Event('scrollend'));
+          scroll.scrollport.scrollTop = 150;
+          act(() => applyMotionPreference('reduce'));
+          expect(scroll.scrollTo).toHaveBeenCalledTimes(1);
+          expect(scroll.scrollport.scrollTop).toBe(150);
+        } finally { scroll.restore(); }
+      });
     });
 
     const reopenMatrix = cases.flatMap(layoutCase =>

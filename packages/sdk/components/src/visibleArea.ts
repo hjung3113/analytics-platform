@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
+import { motionScroll } from '@ap/ui';
 
 /** Whether `element` scrolls on its own vertically (its computed `overflow-y`). */
 export function isScrollable(element: Element): boolean {
@@ -231,12 +232,12 @@ export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOM
 }
 
 /** Scrolls the workspace's scroll container so `element` sits directly under the sticky page chrome (a new row's header, the workspace top on maximize). Reads layout. */
-export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElement, behavior?: ScrollBehavior): void {
+export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElement, behavior?: 'motion'): void {
   const container = scrollContainerOf(workspaceRoot);
   if (!container) return;
   const top = container.getBoundingClientRect().top + stickyChromeHeight(workspaceRoot.closest('[data-platform-page]'));
   const next = container.scrollTop + element.getBoundingClientRect().top - top;
-  if (behavior) container.scrollTo({ top: next, behavior });
+  if (behavior === 'motion') motionScroll(container, 'scrollTo', { top: next });
   else container.scrollTop = next;
 }
 

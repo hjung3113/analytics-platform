@@ -114,9 +114,7 @@ export function ListTabs({
       const destination = Math.max(0, Math.min(maxScrollLeft, viewport.scrollLeft + left));
       const scrollDelta = destination - viewport.scrollLeft;
       if (scrollDelta !== 0)
-        motionScroll(viewport, 'scrollBy', {
-          left: scrollDelta,
-        });
+        viewport.scrollBy({ left: scrollDelta, behavior: 'instant' });
     }
   }, []);
 
