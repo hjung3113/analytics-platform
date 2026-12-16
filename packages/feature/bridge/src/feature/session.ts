@@ -94,7 +94,8 @@ export function useFeatureSession(): FeatureSession {
       // A new generation binds kept form drafts to this user; another user's drafts and expired ones are deleted unread (#1887).
       beginSessionDraftOwner(userId);
     }
-    const epoch = lastReady.epoch;
+    const ready = lastReady;
+    const { epoch } = ready;
     const { onSessionLost } = api;
     const assemblyRetires = 'retiresFeatureSession' in onSessionLost && onSessionLost.retiresFeatureSession === true;
     const fire = () => {
@@ -103,8 +104,13 @@ export function useFeatureSession(): FeatureSession {
       api.onSessionLost();
     };
     active = { epoch, fire };
-    configureApiClient({ basePath: api.basePath, onUnauthorized: fire });
-    setReady(lastReady);
+    configureApiClient({
+      basePath: api.basePath,
+      onUnauthorized: fire,
+      // Page and slot mounts share this Ready object for the life of the generation.
+      isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch,
+    });
+    setReady(ready);
   }, [api, adapter, revision, userId]);
 
   if (api === null) return { status: 'no-api' };

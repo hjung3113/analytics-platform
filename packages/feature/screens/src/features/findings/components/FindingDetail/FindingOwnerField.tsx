@@ -1,7 +1,7 @@
 import { personFallbackLabel } from '@ap/ui';
 import { apiPath } from '../../../../lib/api/path';
 import { resolveActors } from '../../../../lib/api/actors';
-import { apiRequest } from '../../../../lib/api/client';
+import { apiRequest, captureApiSession } from '../../../../lib/api/client';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
@@ -139,6 +139,7 @@ export function FindingOwnerField({
     : teamId
       ? teamLabel
       : GLOSSARY.unassigned;
+  const isSessionCurrent = captureApiSession();
   const mutation = useMutation({
     mutationFn: async ({ owner }: {
       owner: Pick<FindingDto, 'owner_actor_id' | 'owner_team_id'>;
@@ -148,9 +149,11 @@ export function FindingOwnerField({
         await apiRequest('PATCH', apiPath`/findings/${finding.id}`, patchFindingResponseSchema, {
           idempotencyKey: key,
           body: owner,
+          isSessionCurrent,
         })
       ).data,
     onSuccess: (updated, { owner, displayName }) => {
+      if (!isSessionCurrent()) return;
       markConsumed();
       setSavedOwner(owner.owner_actor_id && displayName
         ? { id: owner.owner_actor_id, displayName }
@@ -164,7 +167,7 @@ export function FindingOwnerField({
       setEditing(false);
     },
     onError: (error) => {
-      if (isIneligibleOwnerError(error)) {
+      if (isSessionCurrent() && isIneligibleOwnerError(error)) {
         void candidates.refetch();
       }
     },
@@ -173,7 +176,7 @@ export function FindingOwnerField({
 
   // Run as a per-save callback so only the initiating editor's subscribed observer handles the denial.
   function recoverDeniedSave(error: unknown): void {
-    if (!(error instanceof ApiError) || error.status !== 403) return;
+    if (!isSessionCurrent() || !(error instanceof ApiError) || error.status !== 403) return;
     setDeniedAtUpdate(client.getQueryState(manageOptions.queryKey)?.dataUpdateCount ?? 0);
     void client.cancelQueries({ queryKey: candidatesKey, exact: true });
     // Query cancels synchronously. Start the fresh check before this callback returns.

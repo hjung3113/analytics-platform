@@ -1,6 +1,6 @@
 import { progressNotesQueryKey } from '../../cross-system/progress-notes/useProgressNotes';
 import { apiPath } from '../../../lib/api/path';
-import { apiRequest } from '../../../lib/api/client';
+import { apiRequest, captureApiSession } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
@@ -19,16 +19,19 @@ export function useFindingStatusMutation(
 ): UseMutationResult<PatchFindingResponse, ApiError, PatchFindingRequest> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
+  const isSessionCurrent = captureApiSession();
 
   return useMutation<PatchFindingResponse, ApiError, PatchFindingRequest>({
     mutationFn: async (body) => {
       const res = await apiRequest('PATCH', apiPath`/findings/${findingId}`, patchFindingResponseSchema, {
         body,
         idempotencyKey,
+        isSessionCurrent,
       });
       return res.data;
     },
     onSuccess: (data) => {
+      if (!isSessionCurrent()) return;
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
       if ('source_type' in data) queryClient.setQueryData(['finding', findingId], data);
@@ -37,6 +40,8 @@ export function useFindingStatusMutation(
       void queryClient.invalidateQueries({ queryKey: progressNotesQueryKey({ kind: 'finding', id: findingId }) });
       onSuccess?.(data);
     },
-    ...(onError ? { onError } : {}),
+    onError: (error) => {
+      if (isSessionCurrent()) onError?.(error);
+    },
   });
 }

@@ -1,10 +1,11 @@
 import { personStates } from '../../../../../test/person-states';
 import type { FindingDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { configureApiClient } from '../../../../../lib/api/client';
 import { FindingOwnerField } from '../FindingOwnerField';
 
 const ACTOR = '40000000-0000-4000-8000-000000000004';
@@ -281,4 +282,89 @@ it.each(['name', 'blank', 'uuid', 'failed'] as const)('renders finding detail ow
   const { displayName, label } = personStates[state];
   renderField({ actorsById: displayName === undefined ? new Map() : new Map([[ACTOR, displayName]]) });
   expect(screen.getByText(label, { exact: true })).toBeTruthy();
+});
+
+it.each([
+  { status: 200, sameSession: false },
+  { status: 401, sameSession: false },
+  { status: 403, sameSession: false },
+  { status: 422, sameSession: false },
+  { status: 200, sameSession: true },
+  { status: 422, sameSession: true },
+])('settles an owner save with $status (same session: $sameSession)', async ({ status, sameSession }) => {
+  let completeWrite!: (response: Response) => void;
+  const write = new Promise<Response>(resolve => { completeWrite = resolve; });
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'PATCH') return write;
+    if (String(input).endsWith('/owner-candidates')) {
+      return Response.json({ actors: [{ id: ACTOR, display_name: '분석가' }] });
+    }
+    throw new Error('Unexpected request');
+  });
+  globalThis.fetch = fetch;
+  let current = true;
+  const onUnauthorized = vi.fn();
+  configureApiClient({ basePath: '/api/features', isSessionCurrent: () => current, onUnauthorized });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const detailKey = ['finding', finding.id];
+  const refreshKeys = [['findings'], ['home'], ['nav-counts']];
+  const mount = () => render(
+    <QueryClientProvider client={client}>
+      <FindingOwnerField finding={finding} canManage actorsById={new Map([[ACTOR, '분석가']])} />
+    </QueryClientProvider>,
+  );
+  const original = mount();
+  try {
+    const user = userEvent.setup();
+    await openEditor(user);
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '담당자' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: '미배정' }));
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1));
+
+    // Exercise the denial before React unsubscribes the editor on retirement.
+    const retiring = status === 403;
+    if (!retiring) original.unmount();
+    if (!sameSession) {
+      current = false;
+      client.clear();
+    }
+    if (!retiring) {
+      configureApiClient({ basePath: '/api/features', isSessionCurrent: sameSession ? () => current : () => true, onUnauthorized });
+      mount();
+    }
+    client.setQueryData(detailKey, finding);
+    for (const key of refreshKeys) client.setQueryData(key, []);
+
+    const settled = new Promise<void>(resolve => {
+      const unsubscribe = client.getMutationCache().subscribe(event => {
+        if (event.type === 'updated' && (event.action.type === 'success' || event.action.type === 'error')) {
+          unsubscribe();
+          resolve();
+        }
+      });
+    });
+    const updated = { ...finding, owner_actor_id: null };
+    await act(async () => {
+      completeWrite(status === 200 ? Response.json(updated) : Response.json({
+        code: status === 422 ? 'validation.failed' : 'permission.denied',
+        message: 'Synthetic denial',
+        ...(status === 422 ? { detail: { fields: [{ path: ['owner_actor_id'], code: 'ineligible_actor' }] } } : {}),
+      }, { status }));
+      await settled;
+    });
+
+    const refreshed = sameSession && status === 200;
+    expect(client.getQueryData(detailKey)).toEqual(refreshed ? updated : finding);
+    for (const key of [detailKey, ...refreshKeys]) {
+      expect(client.getQueryState(key)?.isInvalidated, key.join('/')).toBe(refreshed);
+    }
+    const candidateReads = fetch.mock.calls.filter(([input]) => String(input).endsWith('/owner-candidates'));
+    expect(candidateReads).toHaveLength(sameSession && status === 422 ? 2 : 1);
+    expect(fetch.mock.calls.filter(([input]) => String(input).includes('/permissions/check'))).toHaveLength(0);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1);
+  } finally {
+    configureApiClient({ basePath: '' });
+  }
 });
