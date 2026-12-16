@@ -1,4 +1,4 @@
-import { isUuid, shortId } from '@ap/contracts';
+import { disambiguateLabels, isUuid, labelComparisonKey, shortestUniqueIdSuffix, shortId } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
 import type { VfMyQueueRow } from './endpoints';
 import { messages } from './messages';
@@ -12,12 +12,10 @@ function plainNames(_row: ReviewRow, { itemText, requestSuffix, collisionSuffix 
   return { label: name, accessible: name };
 }
 
-const nameKey = (name: string) => name.trim().replace(/\s{2,}/g, ' ');
-
 function scopedNameKeys(row: ReviewRow, names: ReviewNames) {
   return [
-    JSON.stringify([row.modelCode, row.roundSeq, 'label', nameKey(names.label)]),
-    JSON.stringify([row.modelCode, row.roundSeq, 'accessible', nameKey(names.accessible)]),
+    JSON.stringify([row.modelCode, row.roundSeq, 'label', labelComparisonKey(names.label)]),
+    JSON.stringify([row.modelCode, row.roundSeq, 'accessible', labelComparisonKey(names.accessible)]),
   ];
 }
 
@@ -46,17 +44,31 @@ export function reviewRowLabels<Row extends ReviewRow>(
   },
 ): ReadonlyMap<Row, ReviewItemLabel> {
   const itemPrefixes = distinguishingPrefixes(rows.map(row => row.itemId));
-  const groups = new Map<string, Row[]>();
-  const itemIdsByLabel = new Map<string, Set<string>>();
   const displayedId = (itemId: string) => {
     const prefix = itemPrefixes.get(itemId) ?? itemId;
     return isUuid(itemId) && prefix !== itemId ? `${prefix}…` : itemId;
   };
+  const scopeGroups = new Map<string, Row[]>();
   for (const row of rows) {
-    const labelKey = JSON.stringify([row.modelCode, row.roundSeq, nameKey(row.title ?? displayedId(row.itemId))]);
-    const itemIds = itemIdsByLabel.get(labelKey) ?? new Set<string>();
-    itemIds.add(row.itemId);
-    itemIdsByLabel.set(labelKey, itemIds);
+    const key = JSON.stringify([row.modelCode, row.roundSeq]);
+    const group = scopeGroups.get(key);
+    if (group) group.push(row);
+    else scopeGroups.set(key, [row]);
+  }
+  const itemLabels = new Map<Row, string>();
+  for (const group of scopeGroups.values()) {
+    const titlePairs = new Set(group.flatMap(row => row.title === undefined ? [] : [JSON.stringify([row.itemId, row.title])]));
+    const labels = disambiguateLabels(
+      group.map(row => ({ id: row.itemId, text: row.title ?? displayedId(row.itemId) })),
+      {
+        suffix: shortestUniqueIdSuffix,
+        shouldSuffix: entry => titlePairs.has(JSON.stringify([entry.id, entry.text])),
+      },
+    );
+    group.forEach((row, index) => itemLabels.set(row, labels[index] ?? row.title ?? displayedId(row.itemId)));
+  }
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
     const key = JSON.stringify([row.modelCode, row.roundSeq, row.itemId]);
     const group = groups.get(key);
     if (group) group.push(row);
@@ -69,7 +81,6 @@ export function reviewRowLabels<Row extends ReviewRow>(
     const [first] = group;
     if (!first) continue;
     const { itemId, requestId } = first;
-    const idLabel = displayedId(itemId);
     const shared = group.some(row => row.requestId !== requestId);
     if (shared) requestPrefixes ??= distinguishingPrefixes(rows.map(row => row.requestId));
     for (const row of group) {
@@ -78,19 +89,48 @@ export function reviewRowLabels<Row extends ReviewRow>(
         const prefix = requestPrefixes?.get(row.requestId) ?? row.requestId;
         requestSuffix = ` · ${formatText(messages.requestDiscriminator, lang, { prefix })}`;
       }
-      labels.set(row, { itemText: row.title ?? idLabel, requestSuffix });
+      labels.set(row, { itemText: itemLabels.get(row) ?? row.title ?? displayedId(itemId), requestSuffix });
     }
   }
+
+  for (const group of scopeGroups.values()) {
+    const composed = group.map(row => {
+      const parts = labels.get(row);
+      return (parts?.itemText ?? row.title ?? displayedId(row.itemId)) + (parts?.requestSuffix ?? '');
+    });
+    const disambiguated = disambiguateLabels(
+      group.map((row, index) => ({ id: row.itemId, text: composed[index] ?? '' })),
+      {
+        suffix: shortestUniqueIdSuffix,
+        shouldSuffix: entry => group.some((row, index) =>
+          row.itemId === entry.id && row.title !== undefined && composed[index] === entry.text),
+      },
+    );
+    group.forEach((row, index) => {
+      const parts = labels.get(row);
+      const original = composed[index];
+      const resolved = disambiguated[index];
+      if (!parts || original === undefined || resolved === undefined || original === resolved) return;
+      labels.set(row, { ...parts, collisionSuffix: resolved.slice(original.length) });
+    });
+  }
+
   const occupied = new Set<string>();
   const baseCounts = new Map<string, number>();
+  const unqualifiedIdsByName = new Map<string, Set<string>>();
   for (const [row, parts] of labels) {
     for (const key of scopedNameKeys(row, projectNames(row, parts))) {
       occupied.add(key);
       baseCounts.set(key, (baseCounts.get(key) ?? 0) + 1);
+      if (row.title === undefined || (row.title === parts.itemText && parts.collisionSuffix === undefined)) {
+        const ids = unqualifiedIdsByName.get(key) ?? new Set<string>();
+        ids.add(row.itemId);
+        unqualifiedIdsByName.set(key, ids);
+      }
     }
-    for (const key of scopedNameKeys(row, projectNames(row, { ...parts, requestSuffix: '' }))) {
-      occupied.add(key);
-    }
+    const unqualifiedParts = { itemText: row.title ?? parts.itemText, requestSuffix: parts.requestSuffix };
+    for (const key of scopedNameKeys(row, projectNames(row, unqualifiedParts))) occupied.add(key);
+    for (const key of scopedNameKeys(row, projectNames(row, { ...unqualifiedParts, requestSuffix: '' }))) occupied.add(key);
   }
 
   const sortedRows = [...labels].sort(([left], [right]) => {
@@ -100,15 +140,22 @@ export function reviewRowLabels<Row extends ReviewRow>(
   });
   for (const [row, parts] of sortedRows) {
     if (row.title === undefined) continue;
-    const sameTitle = (itemIdsByLabel.get(JSON.stringify([row.modelCode, row.roundSeq, nameKey(row.title)]))?.size ?? 0) > 1;
-    const sameName = scopedNameKeys(row, projectNames(row, parts)).some(key => (baseCounts.get(key) ?? 0) > 1);
-    if (!sameTitle && !sameName) continue;
+    const baseKeys = scopedNameKeys(row, projectNames(row, parts));
+    if (!baseKeys.some(key => (baseCounts.get(key) ?? 0) > 1)) continue;
 
-    const candidate = { ...parts, itemText: `${row.title} · ${displayedId(row.itemId)}` };
+    let candidate = parts;
+    if (parts.itemText === row.title && parts.collisionSuffix === undefined) {
+      // An untouched title keeps its name when only the generated peer conflicts.
+      const otherIds = baseKeys.flatMap(key => [...(unqualifiedIdsByName.get(key) ?? [])])
+        .filter(id => id !== row.itemId);
+      if (otherIds.length === 0) continue;
+      const suffix = shortestUniqueIdSuffix(row.itemId, otherIds);
+      candidate = { ...parts, itemText: `${row.title} · ${suffix}` };
+    }
     let label: ReviewItemLabel = candidate;
     let keys = scopedNameKeys(row, projectNames(row, label));
     for (let counter = 2; keys.some(key => occupied.has(key)); counter++) {
-      label = { ...candidate, collisionSuffix: ` · ${counter}` };
+      label = { ...candidate, collisionSuffix: `${candidate.collisionSuffix ?? ''} · ${counter}` };
       keys = scopedNameKeys(row, projectNames(row, label));
     }
     for (const key of keys) occupied.add(key);

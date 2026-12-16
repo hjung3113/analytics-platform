@@ -10,6 +10,18 @@ export function labelComparisonKey(text: string): string {
   return text.normalize('NFC').replace(/\s+/g, ' ').trim();
 }
 
+/** A UUID prefix long enough to distinguish it from the other IDs in a label collision. */
+export function shortestUniqueIdSuffix(id: string, groupIds: readonly string[]): string {
+  if (!isUuid(id)) return id;
+
+  const peers = groupIds.filter(other => other !== id);
+  let length = Math.min(8, id.length);
+  while (length < id.length && peers.some(other => other.startsWith(id.slice(0, length)))) {
+    length += 1;
+  }
+  return length < id.length ? `${id.slice(0, length)}…` : id;
+}
+
 /**
  * Uses a supplied alternate label only where distinct IDs share the same shown label.
  * Alternates must themselves distinguish the ID from every other label in the collection.
@@ -57,14 +69,25 @@ export function personLabelAlternate(name: string, rest: string, value: string |
  * belong to different IDs.
  *
  * Callers must supply non-empty IDs containing no whitespace and no `·` (U+00B7) that stay
- * distinct under the comparison key. In each round over the whole list, every pair in a colliding
- * group that does not already carry its ID gets ` · <id>` appended at most once; the loop repeats
- * until no two different IDs share a key, bounded at `n` rounds.
+ * distinct under the comparison key. By default, a colliding pair gets ` · <full id>` appended,
+ * preserving the existing people-label behavior. With `suffix`, the callback receives the ID and
+ * the sorted distinct IDs in that label collision. `shouldSuffix` may leave selected colliding
+ * entries at their authored text; those texts still reserve their comparison keys while the other
+ * entries receive suffixes. Candidate and numeric-counter labels are allocated in stable identity
+ * order without changing the authored text bytes.
  */
 export function disambiguateLabels(
   entries: readonly { readonly id: string; readonly text: string }[],
+  options?: {
+    readonly suffix?: ((id: string, groupIds: readonly string[]) => string) | undefined;
+    readonly shouldSuffix?: ((entry: { readonly id: string; readonly text: string }) => boolean) | undefined;
+  } | undefined,
 ): string[] {
   if (entries.length === 0) return [];
+
+  if (options?.suffix !== undefined || options?.shouldSuffix !== undefined) {
+    return disambiguateWithSuffix(entries, options);
+  }
 
   type PairItem = {
     readonly id: string;
@@ -124,6 +147,112 @@ export function disambiguateLabels(
   }
 
   return entryItems.map((item) => item.text);
+}
+
+type SuffixPairItem = {
+  readonly id: string;
+  readonly originalText: string;
+  readonly key: string;
+  shouldSuffix: boolean;
+  text: string;
+};
+
+type LabelOwners = Map<string, string | typeof COLLIDED>;
+
+function addLabelOwner(owners: LabelOwners, key: string, id: string): void {
+  const owner = owners.get(key);
+  if (owner === undefined) owners.set(key, id);
+  else if (owner !== id) owners.set(key, COLLIDED);
+}
+
+function labelOwnedByAnother(owners: LabelOwners, key: string, id: string): boolean {
+  const owner = owners.get(key);
+  return owner !== undefined && owner !== id;
+}
+
+function disambiguateWithSuffix(
+  entries: readonly { readonly id: string; readonly text: string }[],
+  options: {
+    readonly suffix?: ((id: string, groupIds: readonly string[]) => string) | undefined;
+    readonly shouldSuffix?: ((entry: { readonly id: string; readonly text: string }) => boolean) | undefined;
+  },
+): string[] {
+  const pairsById = new Map<string, Map<string, SuffixPairItem>>();
+  const items: SuffixPairItem[] = [];
+  const entryItems: SuffixPairItem[] = [];
+
+  for (const entry of entries) {
+    let byText = pairsById.get(entry.id);
+    if (byText === undefined) {
+      byText = new Map<string, SuffixPairItem>();
+      pairsById.set(entry.id, byText);
+    }
+    let item = byText.get(entry.text);
+    if (item === undefined) {
+      item = {
+        id: entry.id,
+        originalText: entry.text,
+        text: entry.text,
+        key: labelComparisonKey(entry.text),
+        shouldSuffix: options.shouldSuffix?.(entry) ?? true,
+      };
+      byText.set(entry.text, item);
+      items.push(item);
+    } else if (options.shouldSuffix?.(entry) === true) {
+      item.shouldSuffix = true;
+    }
+    entryItems.push(item);
+  }
+
+  const groups = new Map<string, SuffixPairItem[]>();
+  for (const item of items) {
+    const group = groups.get(item.key);
+    if (group) group.push(item);
+    else groups.set(item.key, [item]);
+  }
+
+  const suffix = options.suffix ?? ((id: string) => id);
+  const candidates: Array<{ item: SuffixPairItem; text: string; key: string }> = [];
+  for (const group of groups.values()) {
+    const groupIds = [...new Set(group.map(item => item.id))].sort();
+    if (groupIds.length < 2) continue;
+    for (const item of group) {
+      if (!item.shouldSuffix) continue;
+      const text = `${item.originalText}${LABEL_SEPARATOR}${suffix(item.id, groupIds)}`;
+      candidates.push({ item, text, key: labelComparisonKey(text) });
+    }
+  }
+
+  const compareText = (left: string, right: string) => left < right ? -1 : left > right ? 1 : 0;
+  candidates.sort((left, right) =>
+    compareText(left.key, right.key) ||
+    compareText(left.item.id, right.item.id) ||
+    compareText(left.item.originalText, right.item.originalText),
+  );
+
+  const authoredOwners: LabelOwners = new Map();
+  for (const item of items) addLabelOwner(authoredOwners, item.key, item.id);
+  const candidateOwners: LabelOwners = new Map();
+  for (const candidate of candidates) addLabelOwner(candidateOwners, candidate.key, candidate.item.id);
+  const assignedOwners: LabelOwners = new Map();
+  for (const candidate of candidates) {
+    let text = candidate.text;
+    let key = candidate.key;
+    let counter = 1;
+    while (
+      labelOwnedByAnother(authoredOwners, key, candidate.item.id) ||
+      labelOwnedByAnother(assignedOwners, key, candidate.item.id) ||
+      (counter > 1 && labelOwnedByAnother(candidateOwners, key, candidate.item.id))
+    ) {
+      counter += 1;
+      text = `${candidate.text}${LABEL_SEPARATOR}${counter}`;
+      key = labelComparisonKey(text);
+    }
+    candidate.item.text = text;
+    addLabelOwner(assignedOwners, key, candidate.item.id);
+  }
+
+  return entryItems.map(item => item.text);
 }
 
 /**

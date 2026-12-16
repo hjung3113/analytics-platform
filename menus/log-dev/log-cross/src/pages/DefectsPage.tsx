@@ -1,4 +1,4 @@
-import { personFallbackLabel, shortId } from '@ap/contracts';
+import { disambiguateLabels, labelComparisonKey, personFallbackLabel, shortId, shortestUniqueIdSuffix } from '@ap/contracts';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Inbox, Minus } from 'lucide-react';
 import { OutcomeView, PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
@@ -114,42 +114,48 @@ const RECONFIRM_SIZE: Record<Lang, { item: number; status: number; reason: numbe
 
 const rowId = (row: Pick<VfQueueRowBase, 'requestId' | 'itemId'>) => `${row.requestId}:${row.itemId}`;
 
-const itemNameKey = (label: string) => label.trim().replace(/\s{2,}/g, ' ');
-
 function duplicateItemLabels(rows: readonly VfQueueRowBase[]) {
   const byLabel = new Map<string, VfQueueRowBase[]>();
   for (const row of rows) {
-    const label = itemNameKey(row.title ?? shortId(row.itemId));
+    const label = labelComparisonKey(row.title ?? shortId(row.itemId));
     const group = byLabel.get(label) ?? [];
     group.push(row);
     byLabel.set(label, group);
   }
 
+  const titlePairs = new Set(rows.flatMap(row => row.title === undefined ? [] : [JSON.stringify([row.itemId, row.title])]));
+  const itemLabels = disambiguateLabels(
+    rows.map(row => ({ id: row.itemId, text: row.title ?? shortId(row.itemId) })),
+    {
+      suffix: shortestUniqueIdSuffix,
+      shouldSuffix: entry => titlePairs.has(JSON.stringify([entry.id, entry.text])),
+    },
+  );
+
   const candidates = new Map<string, { row: VfQueueRowBase; label: string }>();
-  for (const group of byLabel.values()) {
-    if (group.length < 2) continue;
-    const itemIds = new Set(group.map(row => row.itemId));
-    const distinctShortItems = new Set([...itemIds].map(id => shortId(id))).size === itemIds.size;
-    const requestIds = new Set(group.map(row => row.requestId));
+  rows.forEach((row, index) => {
+    const group = byLabel.get(labelComparisonKey(row.title ?? shortId(row.itemId)));
+    if (row.title === undefined || !group || group.length < 2) return;
+
+    const repeatedItem = group.some(other => other.itemId === row.itemId && other.requestId !== row.requestId);
+    const requestIds = new Set(group.map(other => other.requestId));
     const distinctShortRequests = new Set([...requestIds].map(id => shortId(id))).size === requestIds.size;
-    for (const row of group) {
-      if (row.title === undefined) continue;
-      const item = distinctShortItems ? shortId(row.itemId) : row.itemId;
-      const repeatedItem = group.some(other => other.itemId === row.itemId && other.requestId !== row.requestId);
-      const request = distinctShortRequests ? shortId(row.requestId) : row.requestId;
-      const label = repeatedItem ? `${row.title} · ${item} · ${request}` : `${row.title} · ${item}`;
-      candidates.set(`${row.itemId}:${row.requestId}`, { row, label });
-    }
-  }
+    const request = distinctShortRequests ? shortId(row.requestId) : row.requestId;
+    const itemLabel = itemLabels[index] ?? row.title;
+    const label = repeatedItem ? `${itemLabel} · ${request}` : itemLabel;
+    candidates.set(`${row.itemId}:${row.requestId}`, { row, label });
+  });
+
+  // Request qualifiers are view-local; reserve every raw title and legacy fallback before allocating them.
   const occupied = new Set(byLabel.keys());
   const labels = new Map<string, string>();
   const sorted = [...candidates].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
   for (const [, { row, label: candidate }] of sorted) {
     let label = candidate;
-    for (let counter = 2; occupied.has(itemNameKey(label)); counter++) {
+    for (let counter = 2; occupied.has(labelComparisonKey(label)); counter++) {
       label = `${candidate} · ${counter}`;
     }
-    occupied.add(itemNameKey(label));
+    occupied.add(labelComparisonKey(label));
     labels.set(rowId(row), label);
   }
   return labels;

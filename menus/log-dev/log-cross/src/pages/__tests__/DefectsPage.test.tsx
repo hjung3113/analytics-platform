@@ -555,7 +555,8 @@ describe('DefectsPage', () => {
       })).toEqual(rows.map(row => [row.requestId, row.itemId]));
     };
     await waitFor(() => {
-      const expected = [`${repeated} · 3`, `${base} · signal-a · ${otherRequest}`, repeated, `${repeated} · 2`, 'legacy-item'];
+      // Same-item rows use their request qualifier; the shared item suffix is reserved for distinct VF identities.
+      const expected = [`${base} · ${REQUEST_1}`, `${base} · ${otherRequest}`, repeated, `${repeated} · 2`, 'legacy-item'];
       assertLabels(element('[data-testid="vf-defects-table"]'), '[data-column="item"] a', fixtures,
         ['Seal check · signal-a · 3', 'Seal check · signal-b', 'Seal check · signal-a', 'Seal check · signal-a · 2', 'legacy-item']);
       assertLabels(element('[data-testid="vf-defects-reconfirm"]'), '[data-column="item"] a', reconfirm, expected);

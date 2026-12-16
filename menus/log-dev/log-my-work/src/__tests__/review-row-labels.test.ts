@@ -106,3 +106,20 @@ it.each(['label', 'accessible'] as const)('allocates against the final Board %s 
     expect(labels.get(fourth)).toEqual({ itemText: fourth.title, requestSuffix: '' });
   }
 });
+
+it.each(['label', 'accessible'] as const)('qualifies different raw titles when their Board %s names collide', projection => {
+  const first = { ...row(requestA, 'signal-a'), title: 'Seal check' };
+  const second = { ...row(requestA, 'signal-b'), title: 'Seal check · Check A' };
+  const peer = { ...row(requestA, 'signal-c'), title: 'Flow check' };
+  const projectNames = (item: typeof first, { itemText, requestSuffix, collisionSuffix = '' }: {
+    itemText: string; requestSuffix: string; collisionSuffix?: string;
+  }) => {
+    const name = itemText + (item === first ? ' · Check A' : '') + requestSuffix + collisionSuffix;
+    return projection === 'label'
+      ? { label: name, accessible: item.itemId + name }
+      : { label: item.itemId + name, accessible: name };
+  };
+  const labels = reviewRowLabels([first, second, peer], { lang: 'en', projectNames });
+  const shown = [first, second, peer].map(item => projectNames(item, labels.get(item)!)[projection]);
+  expect(shown).toEqual(['Seal check · signal-a · Check A', 'Seal check · Check A · signal-b', 'Flow check']);
+});
