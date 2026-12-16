@@ -482,6 +482,22 @@ describe.skipIf(!runIntegration)('knowledge items schema and reads (#1197 a)', (
   });
 
   describe('logKnowledge.exploreModels and modelProfile', () => {
+    it('keeps the Explore total across pages and includes explicit null on a populated row', async () => {
+      const params = { q: TAG, pageSize: 1, sorting: [{ id: 'code', desc: false }] };
+      expect(await read('logKnowledge.exploreModels', { ...params, page: 0 })).toMatchObject({
+        outcome: 'ok',
+        data: { total: 3, rows: [{ id: ids.m1, modelItemCount: 2, softwareCount: 2 }] },
+      });
+      expect(await read('logKnowledge.exploreModels', { ...params, page: 1 })).toMatchObject({
+        outcome: 'ok',
+        data: { total: 3, rows: [{ id: ids.m2, modelItemCount: 1, softwareCount: 0, latestSoftwareLabel: null }] },
+      });
+      expect(await read('logKnowledge.exploreModels', { ...params, page: 3 })).toMatchObject({
+        outcome: 'ok',
+        data: { total: 3, rows: [] },
+      });
+    });
+
     it('adds modelItemCount (published, model-owned) to the models rows only on explore', async () => {
       const explore = await read('logKnowledge.exploreModels', { q: TAG });
       const m1 = explore.data.rows.find((r: { id: string }) => r.id === ids.m1);
