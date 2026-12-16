@@ -1,8 +1,8 @@
 {
   "name": "@ap/menu-voc",
   "private": true,
-  "version": "0.2.4",
-  "ap": { "sdk": ">=0.62.0 <0.63.0" },
+  "version": "0.2.5",
+  "ap": { "sdk": ">=0.63.0 <0.64.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

@@ -33,11 +33,11 @@ label 행은 #210(공유 원본 값), 나머지 행은 #193/#194 UI/UX 리뷰의
 
 ### Reference chart recipe
 
-reference quality recipe는 coverage→blue, traceability→teal, consistency→green, missing/untraced→이름 있는 remainder, inconsistent→cat-amber다. 분자·분모를 detail/table에서 제공하며 donut/gauge의 기본 허용 범위는 [06 §24](../contract/platform-ui-contract/24-visual-anti-patterns.md#decorative-visualization)를 따른다. defect bar는 zero baseline·정수 ticks·날짜·단위를 갖고 max는 데이터로 산정한다. queue/progress는 완료율과 성공률을 분리하고 분모 없는 회색 remainder를 만들어내지 않는다. pipeline/queue/lifecycle의 도메인 의미는 Consumer 후보이며 반복 확인 전 범용 플랫폼 컴포넌트로 승격하지 않는다.
+reference quality recipe는 coverage→blue, traceability→teal, consistency→green, missing/untraced→이름 있는 remainder, inconsistent→cat-amber다. 분자·분모를 detail/table에서 제공하며 donut/gauge의 기본 허용 범위는 [06 §24](../contract/platform-ui-contract/24-visual-anti-patterns.md#decorative-visualization)를 따른다. 결함 건수와 대기열·진행률의 표시 규칙은 [차트 참고 설계](../../packages/sdk/components/src/chart/DESIGN.md#차트-참고-설계)에 있다. pipeline/queue/lifecycle의 도메인 의미는 Consumer 후보이며 반복 확인 전 범용 플랫폼 컴포넌트로 승격하지 않는다.
 
 ### Other reference recipes
 
-scheduler recipe는 queue+processing-window 두 보조 영역과 전체 폭 alert list다. alert는 icon/message/time/action을 읽을 수 있게 배치하며 장식 full-row tint로 모든 항목을 강조하지 않는다. queue total/running/pending/remainder의 일관된 분모와 processing-window의 원천 시각이 필요하다. lifecycle complete/pending/unknown은 checked/hollow/label을 병행하며 제품 milestone의 의미는 도메인 소유다.
+scheduler recipe는 queue+processing-window 두 보조 영역과 전체 폭 alert list다. 경고, 대기열, 수명주기 표식의 규칙은 [공유 화면 참고 설계](../../DESIGN.md#공유-화면-참고-설계)에 있다.
 
 ## Sources
 

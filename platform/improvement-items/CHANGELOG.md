@@ -2,6 +2,11 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.1.18 — 2026-12-17
+
+- (#4061) 분석 출처나 전후 비교를 열 때 적용 설비 선택이 바뀌는 경우 이동 전에 안내.
+- (#4198) Use the same person labels in improvement item lists, detail, history and CSV export.
+
 ## 0.1.17 — 2026-12-13
 
 - (#4064) 나란한 입력 칸의 높이가 어긋나는 문제 수정

@@ -134,7 +134,7 @@ shell structure and behavior remain owned by the platform UI contract.
 
 v3 표면·선·그림자 역할과 값은 [tokens.css](packages/sdk/ui/src/styles/tokens.css)·[compat.css](packages/sdk/ui/src/styles/compat.css)에 있다. [#2722 적용 당시 값과 대비](docs/design/design-system-history.md#표면선그림자-v3--decided-2722)
 
-**강조색 테마 (#2723).** 기본은 파랑이다. 루트에 `data-theme="violet"`을 달면 `accent-primary`가 `#635bce`로 바뀐다. hover·soft, `text-link`, 선택 행·선택 경계·focus도 강조색 테마를 따르며 표면·상태·차트 계열 색은 그대로다. 정의는 `@ap/ui/styles/themes.css`. 캔버스에 토큰 색을 직접 그리는 부품은 `useThemeRevision()`(`@ap/ui/theme`)을 다시 그리는 의존성에 넣는다.
+**강조색 테마 (#2723).** 기본은 파랑이다. 루트에 `data-theme="violet"`을 달면 [`themes.css`](packages/sdk/ui/src/styles/themes.css)가 정한 `accent-primary`를 쓴다. hover·soft, `text-link`, 선택 행·선택 경계·focus도 강조색 테마를 따르며 표면·상태·차트 계열 색은 그대로다. 캔버스에 토큰 색을 직접 그리는 부품은 `useThemeRevision()`(`@ap/ui/theme`)을 다시 그리는 의존성에 넣는다.
 
 ## Status & Badges
 
@@ -184,6 +184,10 @@ Empty/error는 원인 설명·허용된 다음 행동·추적 번호를 읽을 �
 그룹 위젯은 sunken 표면에 이름, 안내 한 줄(문구는 [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)), 접힌 「기술 정보」를 표시하며 `aria-describedby`로 띠와 연결한다. 기술 정보에서 위젯별 추적 번호와 서버 원문을 읽을 수 있다. 안내는 secondary 글자를 쓰고 opacity로 흐리게 하지 않는다. 위젯이 하나면 인라인 카드를 쓴다. 오류 카드(`StateMessage tone="danger"`)는 danger-soft 배경과 danger-label 경계선·제목, danger 아이콘, secondary 본문·추적 번호를 쓴다.
 
 마운트된 페이지의 렌더 오류는 머리와 기간·대상을 보존하고 본문과 같은 여백에 오류 카드를 둔다. 추적 번호·다시 시도·홈을 제공하며, 사용 가능한 VOC 목적지가 있을 때 「이 오류 신고」를 제공한다. 예정 메뉴는 공통 `Panel` 한 곳에서 준비 중인 메뉴 이름과 현재 열 수 있는 화면 링크를 보여 준다.
+
+### 공유 화면 참고 설계
+
+스케줄러 경고는 아이콘·메시지·시각·동작으로 읽을 수 있게 하고 장식용 전체 행 강조를 피한다. 대기열의 건수는 같은 분모를 쓰고 처리 구간은 원천 시각을 쓴다. 수명주기의 완료·대기·미확인은 체크·빈 표식·라벨을 병행한다. 제품 단계의 의미와 배치는 해당 화면에서 정한다.
 
 ## Do's and Don'ts
 

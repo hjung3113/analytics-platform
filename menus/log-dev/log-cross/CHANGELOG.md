@@ -2,6 +2,13 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.3.2 — 2026-12-17
+
+- (#3933) 결함 목록과 재확인 요약에서 차수 번호를 «N차»로, 차수를 가리키는 열과 집계를 «차수»로 표시한다.
+- (#4133) Open the exact Round and review item in the development project from Defects links.
+- (#4133) Show the verification item title in Defects and Reconfirm when available.
+- (#4198) Show an unavailable name when a defect verifier or previous decider has an unusable name.
+
 ## 0.3.1 — 2026-12-13
 
 - (#3933) 대기열 메뉴 이름을 «검증 요청»과 «결함 목록»으로 변경. 이전 이름으로 계속 검색할 수 있음

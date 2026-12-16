@@ -2,6 +2,41 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.11.1 — 2026-12-17
+
+- (#3933) 차수 상세의 제목과 탭, 요청과 항목 서랍에서 번호는 «N차», 일반 이름은 «차수»로 표시한다.
+- (#3933) 응답을 받지 못한 결정이 내 계정으로 기록되었으면 이미 기록됐다고 알린다. 같은 요청으로 결과를 다시 확인할 수 있다.
+- (#4085) 개발 건 작업 공간의 «결과 정리» 제목 줄에 XLSX 내려받기, 메일 요약 복사, 보냄 기록을 모은다. «보냄 기록»을 누르면 받는 사람을 입력하는 작은 창이 열리고, 닫았다 열어도 입력값과 오류가 남는다.
+- (#4085) 개발 건 이력 스냅샷의 담당자 ID(`ownerActorId`)를 내부 ID 앞자리 대신 사람 이름(조회 중 «…», 미확인 시 «이름 확인 불가»)으로 표시하고, 전체 ID는 툴팁(`title`)에만 남긴다.
+- (#4126) 개발 건 작업 공간에서 접근을 다시 확인하는 동안 차수 «설정·이력»의 요청 등록 초안과 차수 종료 확인을 유지하고 입력·제출을 잠근다.
+- (#4126) 접근을 다시 확인하는 동안 설비 자료 연결(개발 건 단위)과 규칙 결과 근거 위치 연결(차수 단위)의 다음 단계를 보내지 않고 대기했다가 확인이 끝나면 이어서 보낸다. 같은 읽을 수 있는 개발 건 안에서 다른 차수를 골라도 대기 중인 설비 자료 연결은 유지된다. 소유 대상·세션·Scope가 바뀌거나 접근·권한·열린 차수를 잃으면 대기 단계와 이전 권한 세대의 재시도를 버리고, 화면이 계속 보이면 저장된 단계(저장된 파일 또는 연결된 규칙 결과), 건너뛴 단계, 실제 사유(권한 상실, 차수 종료 등)를 표시한다.
+- (#4126) 개발 건 관리와 차수 종료 서랍에서 접근 확인이나 일시 읽기 오류가 이어지는 동안에도 «닫기»로 서랍을 닫을 수 있다.
+- (#4126) 접근 재확인 뒤 복원된 로그 발췌 서랍을 닫으면 원래 파일 행으로 초점이 돌아간다.
+- (#4133) 개발 작업 첫 화면의 «진행 중인 개발 건»을 최근 프로젝트 활동순(동점·활동 없음은 모델 코드·ID순)으로 정렬한다.
+- (#4133) 개발 건과 차수 화면을 불러오거나 접근을 다시 확인하는 동안 이전 모델 코드를 남기지 않고 «모델 확인 불가» 대신 중립 제목(«개발 건», «차수»)을 표시한다.
+- (#4133) Gate 결정 없이 종료된 차수의 작업 진행 «Gate» 단계에 «미결정» 상태를 표시한다.
+- (#4133) 개발 건 주소에서 지정한 차수를 읽을 수 없으면 다른 차수를 자동으로 열지 않고, 읽을 수 있는 주소는 연결된 상세를 연다.
+- (#4133) 검수 주소에 요청만 지정하면 해당 요청의 완료 시도를 열고, 연결된 Gate 결정은 같은 요청·시도의 접근을 다시 확인하는 동안 작성 내용을 보존한다.
+- (#4133) 개발 건의 «결과·결함»에서 같은 검증 시도의 규칙, 사람 등록 항목, 진단을 한 화면에 표시한다. 진단 주소는 해당 영역으로 이동한다.
+- (#4133) «단계»의 «자동 검증»에서 완료 시도 판정과 함께 서버가 확인한 필수 오류·미검증·건너뜀 건수를 표시한다. 확인된 0건과 «확인 불가»를 구분한다.
+- (#4133) 이전 차수 주소와 공유 링크를 같은 개발 건의 차수로 연결한다. 요청·시도·상세 선택을 복원하고 새 브라우저 이력 항목을 만들지 않는다.
+- (#4133) 개발 작업, 모델, 검증 실행 요청과 사람 등록 항목의 차수 링크 및 상세 주소 복사가 개발 건의 해당 차수를 연다.
+- (#4133) 같은 요청·시도의 «결과·결함»과 Gate 결정을 브라우저 이력으로 오가도 작성 내용과 같은 요청 재확인을 유지한다. 서버가 허용하면 종료된 최신 차수의 결과에서도 Gate 결정을 열 수 있다.
+- (#4133) 자동 검증 단계의 필수 규칙 건수는 집계 대상 요청과 시도를 주소에 지정해 해당 결과를 연다. 이전 차수 주소의 fragment도 개발 건 주소로 이어진다.
+- (#4133) 개발 작업 첫 화면과 차수의 검수 목록·상세에서 검수 항목에 제목이 있으면 제목을 표시한다.
+- (#4164) Hide Models, Start Board results and standalone VF detail while their access is rechecked. Keep Registration input and resume each acknowledged step once its exact target is verified.
+- (#4164) Withhold protected Requests, development projects, Rounds and nested details during a recheck. Preserve the current draft and suspend writes until its exact target is verified.
+- (#4164) Recheck the current target before linking Issue files, saving an Issue state or VF link after lookup, retrying a VF decision, or inspecting Registration uploads. Keep same-target drafts and upload receipts during rechecks.
+- (#4164) Resume queued Issue file links and original retries after a recoverable reread of the same Round. Attachment selection follows the current attachment list state. Queued links expire when access to the list ends. Show the selected archive name after Registration inspection and keep the stored name for downloads.
+- (#4164) Refresh derived Registration, rule and Issue labels with their current reads. Keep open Workspace Send and material deletion drafts available during rechecks, and resume actions after the target is verified.
+- (#4201) 사람 등록 항목의 댓글·상태 변경 등 상세·활동을 무효화하는 액션이 `not_found`로 거절되면 상세와 활동을 다시 읽어 사라진 항목의 본문·첨부를 비우고 안내를 표시한다(댓글 입력 초안은 항목이 보일 때 유지).
+- (#4201) `IssueStateControl`의 재조회·포커스 복귀 판단을 `endpoints.ts`의 `invalidatesOnRefusal` 선언에서 파생해 `not_found` 재조회 뒤 포커스를 복귀한다.
+- (#4207) 모델 사이드바는 마지막 조회 완료 후 30초가 지난 탭 복귀와 관련 쓰기·명시적 화면 다시 읽기·연결 복구 때 목록을 유지하며 갱신한다. 모델 화면에 조회 거부 안내가 표시되면 이전 이름은 이미 가려져 있다. 계층 분기 조회가 거부되면 그 아래의 검색 결과와 현재 위치도 지운다.
+- (#4211) Show definite refusals when creating or linking a discussion issue for a log validation item, and reread the item while retaining the submitted text.
+- (#4256) Open Round links with uppercase or mixed-case UUIDs when the Round belongs to the linked development project.
+- (#4276) Keep focus where the user moved it when a Workspace Send receipt arrives during an access recheck.
+- (#4276) Limit the Workspace Gate to its summary reads.
+
 ## 0.11.0 — 2026-12-13
 
 - (#3933) 개발 건 등록에서 담당자와 SW 버전 선택 칸을 같은 너비로 맞추고, 파일 거절 사유 아래에 올리지 않은 파일 수 표시

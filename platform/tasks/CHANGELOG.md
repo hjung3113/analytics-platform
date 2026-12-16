@@ -2,6 +2,11 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.2.3 — 2026-12-17
+
+- (#4037) Task 전환 화면에서 배정 가능한 기본 담당자를 미리 보여 줍니다. 후보 자격을 확인할 수 없으면 전환할 때 담당자가 결정된다고 안내합니다.
+- (#4198) Show pending and unavailable assignee labels consistently in Task and Milestone views.
+
 ## 0.2.2 — 2026-12-10
 
 - (#3764) 마일스톤 페이지 머리의 생성 버튼을 32px 기본 여백으로 표시.

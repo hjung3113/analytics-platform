@@ -2,6 +2,11 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.2.6 — 2026-12-17
+
+- (#4131) 즐겨찾기 목록이 비었을 때 포커스가 이동하는 안내의 포커스 링 모서리를 둥글게 표시한다.
+- (#4198) Omit unavailable actor labels from inbox summaries and use the login ID when available.
+
 ## 0.2.5 — 2026-12-10
 
 - (#3772) 플랫폼 홈의 공지 조회 결과가 0건일 때 «새 공지가 없습니다.» 한 줄 표시(일반 0건 문구·기술 정보 없음).

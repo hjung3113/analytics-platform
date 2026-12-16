@@ -2,6 +2,15 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.7.3 — 2026-12-17
+
+- (#4036) Find Productivity overview using everyday terms such as “가동” or “utilization”.
+- (#4036) Show three decimal places for dwell per job in the attention rankings.
+- (#4036) Open Cycle time detail from an equipment row with its process, equipment and the equipment preset applied.
+- (#4036) 물리 점유율 카드의 «변화 없음»에 ±2%p 범위를 함께 표시한다.
+- (#4036) 차트 아래의 원천·갱신 시각·커버리지 줄은 Data Trust 버튼의 상세로 옮겨 간다. 확인된 문제가 있으면 차트에도 주황 아이콘과 문제명이 보인다.
+- (#4061) 생산성 개요의 설비별 사이클타임 링크에서 적용 설비 선택이 바뀌는 경우 이동 전에 안내.
+
 ## 0.7.2 — 2026-12-10
 
 - (#3764) 생산성 개요의 점유 구성 표와 드릴 표(StGroup·EquipmentID)에서 공정·StGroup·설비 ID가 낱말 안에서 줄이 끊기지 않습니다.

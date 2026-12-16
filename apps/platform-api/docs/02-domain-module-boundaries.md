@@ -208,6 +208,10 @@ The checker has these limits.
 - Actor row and column policy is outside the boundary rule. `auth/__tests__/oidc-flow.integration.test.ts` pins the Role Level for first-login provisioning.
 - A non-SQL string spelling a foreign write also fails. Reword the string or use a reasoned exception. Current modules contain no such string.
 
+### State write paths (#4031)
+
+Route guarded state transitions through the approved writer for that transition so its checks run on every write. The [state write boundary test](../src/__tests__/state-write-boundary.test.ts) lists the covered columns, approved writer files and exceptions. [#4185](https://github.com/hjung3113/analytics-platform/issues/4185) tracks deferred coverage and reopening conditions.
+
 ### VOC detail follow-up read (#1225)
 
 VOC owns `read-projections.ts:vocFollowUpRootsSql`, the canonical presence-root
