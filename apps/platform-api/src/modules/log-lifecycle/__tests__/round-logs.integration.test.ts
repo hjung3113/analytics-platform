@@ -159,6 +159,26 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     return project();
   }
 
+  it('returns and replays the exact receipt when opening a Round from a sample set', async () => {
+    const projectId = await freshProject();
+    const input = {
+      projectId,
+      sampleSet: { files: [{ fileRef: 'sample.log', order: 1, sha256: hash(log) }], sourceOwner: 'test-team' },
+    };
+    const key = randomUUID();
+    const opened = await act('roundOpen', input, undefined, key);
+    const { rows: [round] } = await sql('select id from log_lifecycle.validation_round where project_id = $1', [projectId]);
+    const roundId = defined(round, 'sampled Round').id as string;
+    const data = { roundId, seq: 1, version: '1' };
+    expect(opened.data).toEqual(data);
+    expect(opened).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+    const replay = await act('roundOpen', input, undefined, key);
+    expect(replay.data).toEqual(data);
+    expect(replay).toMatchObject({ outcome: 'ok', version: null, replayed: true });
+    expect((await sql("select subject_id from core.audit_log where subject_id = $1 and event_type = 'lifecycle.round.opened'", [roundId])).rows)
+      .toEqual([{ subject_id: roundId }]);
+  });
+
   it('refuses the wizard Round after an Alpha move and leaves the staged log available', async () => {
     const created = await act('projectCreate', { modelId: await freshModel(), kind: 'new', ownerActorId: actorId, kickoff: { reason: 'Registration start' } });
     expect(created).toMatchObject({ outcome: 'ok', data: { version: '2' } });
@@ -209,8 +229,15 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     const opened = await act('roundOpen', updatedInput, undefined, key);
     expect(opened).toMatchObject({ outcome: 'ok', data: { seq: 2 } });
     const { roundId, version } = opened.data as { roundId: string; version: string };
+    const { rows: [round] } = await sql('select round_id from log_lifecycle.round_log_file where attachment_id = $1', [file]);
+    const data = { roundId: defined(round, 'linked Round log').round_id, seq: 2, version: '1' };
+    expect(opened.data).toEqual(data);
+    expect(opened).toMatchObject({ version: null, replayed: false });
     expect(await act('roundClose', { id: roundId }, version)).toMatchObject({ outcome: 'ok' });
-    expect(await act('roundOpen', updatedInput, undefined, key)).toMatchObject({ outcome: 'ok', data: opened.data, replayed: true });
+    const replay = await act('roundOpen', updatedInput, undefined, key);
+    expect(replay).toMatchObject({ outcome: 'ok', data: opened.data, replayed: true });
+    expect(replay.data).toEqual(data);
+    expect(replay.version).toBeNull();
   });
 
   it('resolves only a pinned entry and returns the window from its cited physical line through HTTP', async () => {

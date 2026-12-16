@@ -16,7 +16,6 @@ import { currentAuthContext } from '../../lib/auth-context.js';
 import { isUuid } from '../../lib/input/fields.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   markTypedHandler,
@@ -69,8 +68,10 @@ export function roundActions(deps: RoundActionDeps) {
       await deps.checkService.checkCapability(actor, LIFECYCLE_ROUND_PERMISSION, { workspace_id: actor.workspace_id }, { tx }),
     ).allow;
 
-  const base = (op: 'roundOpen' | 'roundClose' | 'roundResultSend' | 'roundEvidenceAttach', concurrency: 'none' | 'version') => ({
-    id: `logLifecycle.${op}`,
+  const base = <Op extends 'roundOpen' | 'roundClose' | 'roundResultSend' | 'roundEvidenceAttach'>(
+    op: Op, concurrency: 'none' | 'version',
+  ) => ({
+    id: `logLifecycle.${op}` as const,
     menuId: LOG_MODELS_MENU_ID,
     inputKeys: LIFECYCLE_INPUT_KEYS[op],
     permission: LIFECYCLE_ROUND_MENU_PERMISSION,
@@ -79,9 +80,7 @@ export function roundActions(deps: RoundActionDeps) {
     invalidates: INVALIDATES,
   });
 
-  async function writeRound(
-    tx: Tx, actor: PlatformActor, value: RoundOpenInput,
-  ): Promise<ActionHandlerResult> {
+  async function writeRound(tx: Tx, actor: PlatformActor, value: RoundOpenInput) {
     const ws = actor.workspace_id;
     // The project row lock orders concurrent opens of one project: the second waits, then sees the first's open round.
     const project = await lockProject(tx, ws, value.projectId, viewerOf(actor));
@@ -159,7 +158,7 @@ export function roundActions(deps: RoundActionDeps) {
     return { data: { roundId: round.id, seq: round.seq, version: String(round.rowVersion) }, version: null };
   }
 
-  const roundOpen: MenuActionDeclaration = {
+  const roundOpen = markTypedHandler({
     receiptPaths: { targets: ['roundId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.project', input.projectId],
@@ -173,9 +172,9 @@ export function roundActions(deps: RoundActionDeps) {
       if (!parsed.ok) throw new Error('action roundOpen: validate passed but parse failed');
       return writeRound(tx, actor, parsed.value);
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const roundClose: MenuActionDeclaration = {
+  const roundClose = markTypedHandler({
     receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['lifecycle.round', input.id]),
     spec: base('roundClose', 'version'),
@@ -185,7 +184,7 @@ export function roundActions(deps: RoundActionDeps) {
       const row = await lockRound(tx, actor.workspace_id, input.id as string, viewerOf(actor));
       return row ? String(row.rowVersion) : null;
     },
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseLifecycleInput('roundClose', input);
       if (!parsed.ok) throw new Error('action roundClose: validate passed but parse failed');
@@ -205,7 +204,7 @@ export function roundActions(deps: RoundActionDeps) {
       });
       return { data: { version: String(version) }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   const authorizeResultSend = async (actor: PlatformActor, tx: Tx) =>
     currentAuthContext().kind === 'session' && authorize(actor, tx);
@@ -258,13 +257,13 @@ export function roundActions(deps: RoundActionDeps) {
   // round takes Evidence (a closed round is final). The link guard (unlinked, not archived, uploaded by the caller)
   // is the attachments module's; any miss rolls the whole call back. Each attachment also gets its Entity Link
   // (attachment -> round, `evidence_of`, ADR-0123) in the same transaction: a failed link write rolls the attach back.
-  const roundEvidenceAttach: MenuActionDeclaration = {
+  const roundEvidenceAttach = markTypedHandler({
     receiptPaths: { targets: ['roundId'] },
     replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.round', input.roundId], ['lifecycle.round', replayField(receipt, 'roundId')]),
     spec: base('roundEvidenceAttach', 'none'),
     authorize,
     validate: (input) => validateLifecycleInput('roundEvidenceAttach', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseLifecycleInput('roundEvidenceAttach', input);
       if (!parsed.ok) throw new Error('action roundEvidenceAttach: validate passed but parse failed');
@@ -309,7 +308,7 @@ export function roundActions(deps: RoundActionDeps) {
       });
       return { data: { roundId: round.id, count: attachmentIds.length }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [roundOpen, roundClose, roundResultSend, roundEvidenceAttach] as const;
 }
