@@ -4,9 +4,8 @@ import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import type { ActionHandlerResult } from '../menu-dispatch/handler-results.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError, MenuActionNotFoundError, type ActionHandlerResult, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { parseValidationIssueInput, type ValidationIssueAction } from './domain/validation-issue-input.js';
@@ -87,11 +86,11 @@ async function translateNotFound<T>(fn: () => Promise<T>): Promise<T> {
     throw e;
   }
 }
-type TranslatedAction<Result extends ActionHandlerResult<unknown>> = Omit<MenuActionDeclaration, 'handle'> & {
+type TranslatedAction<Result extends ActionHandlerResult> = Omit<MenuActionDeclaration, 'handle'> & {
   handle(...args: Parameters<MenuActionDeclaration['handle']>): Promise<Result>;
 };
 
-export function withNotFoundTranslation<Result extends ActionHandlerResult<unknown>>(
+export function withNotFoundTranslation<Result extends ActionHandlerResult>(
   declaration: TranslatedAction<Result>,
 ): TranslatedAction<Result> {
   const { authorizeKeyMismatch } = declaration;
