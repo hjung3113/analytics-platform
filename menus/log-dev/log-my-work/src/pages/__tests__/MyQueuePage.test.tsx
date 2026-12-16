@@ -236,6 +236,32 @@ async function selectOption(ariaLabel: string, optionText: string) {
 
 describe('MyQueuePage', () => {
 
+  it('reserves authored and legacy request labels for each exact queue destination', async () => {
+    const first = makeRow({ itemId: 'signal-a', title: 'Seal  check' });
+    const legacy = makeRow({ itemId: 'legacy-item' });
+    const otherRequest = '24470000-0000-4000-8000-000000000302';
+    const rows = [
+      first,
+      makeRow({ itemId: 'signal-b', title: 'Seal check' }),
+      makeRow({ itemId: 'signal-c', title: 'Seal check · signal-a' }),
+      makeRow({ itemId: 'signal-d', title: 'Seal check · signal-a · 2' }),
+      makeRow({ itemId: 'signal-e', title: 'legacy-item · 요청 14470000' }),
+      legacy,
+      { ...legacy, requestId: otherRequest },
+    ];
+    createHarness(() => ok(makeResponse({ rows })));
+    const links = () => [...container.querySelectorAll<HTMLAnchorElement>('a[href*="vfItem="]')];
+    await waitFor(() => expect(links().map(link => link.textContent)).toEqual([
+      'Seal  check · signal-a · 3', 'Seal check · signal-b', 'Seal check · signal-a', 'Seal check · signal-a · 2',
+      'legacy-item · 요청 14470000 · signal-e', 'legacy-item · 요청 14470000', 'legacy-item · 요청 24470000',
+    ]));
+    expect(new Set(links().map(link => link.getAttribute('aria-label')?.replace(/ +/g, ' '))).size).toBe(rows.length);
+    expect(links().map(link => {
+      const url = new URL(link.href);
+      return [url.searchParams.get('request'), url.searchParams.get('vfItem')];
+    })).toEqual(rows.map(row => [row.requestId, row.itemId]));
+  });
+
   const itemLabelCases = [
     { scenario: 'same item at different minutes', changes: {}, tagged: true },
     { scenario: 'different item IDs', changes: { itemId: 'VF-004' }, tagged: false },

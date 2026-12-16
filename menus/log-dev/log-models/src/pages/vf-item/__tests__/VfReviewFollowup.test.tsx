@@ -587,6 +587,16 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
     }
   });
 
+  it('keeps authored names reserved when disambiguating the missing-item preview', async () => {
+    const rows = [
+      ['signal-a', 'Seal check'], ['signal-b', 'Seal check'], ['signal-c', 'Seal check · signal-a'],
+    ].map(([itemId, title]) => makeRow(itemId!, { title, reviewState: 'missing', pending: false, waitingReason: null }));
+    setup({ read: params => done(makeReview({ rows: isMissingRead(params) ? rows : [], apply: missingApply(3) })) });
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    expect(await dialog().findByText('Seal check · signal-a · 2')).toHaveAttribute('title', 'signal-a');
+    expect(dialog().getByText('Seal check · signal-a')).toHaveAttribute('title', 'signal-c');
+  });
+
   it('R5: opening the apply confirm from the completion banner clears an earlier «결정이 바뀌었습니다» notice', async () => {
     let phase: 'v1' | 'v2' = 'v1';
     let saved = false;

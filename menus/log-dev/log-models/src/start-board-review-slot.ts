@@ -20,13 +20,19 @@ export type StartBoardReviewRow = {
 
 type ReviewPage = { rows: StartBoardReviewRow[]; total?: number };
 
+export type StartBoardReviewItemLabel = { itemText: string; requestSuffix: string; collisionSuffix?: string };
+export type StartBoardReviewItemNames = (
+  row: StartBoardReviewRow,
+  parts: StartBoardReviewItemLabel,
+) => { label: string; accessible: string };
+
 export type StartBoardReviewSource = {
   endpoint: EndpointSpec<{ order?: string; limit?: number; cursor?: string }, ReviewPage>;
   alsoInvalidatedBy: readonly string[];
   itemLabels?: (
     rows: readonly StartBoardReviewRow[],
-    options: { lang: Lang },
-  ) => ReadonlyMap<StartBoardReviewRow, { itemText: string; requestSuffix: string }>;
+    options: { lang: Lang; projectNames?: StartBoardReviewItemNames },
+  ) => ReadonlyMap<StartBoardReviewRow, StartBoardReviewItemLabel>;
   reviewKindText: (kind: string) => Text | undefined;
   waitingText: (reason: string) => Text | undefined;
   ItemView?: VfItemViewComponent;

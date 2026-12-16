@@ -85,3 +85,24 @@ it('uses review titles and keeps repeated titles and requests distinguishable', 
     { itemText: 'VF-004', requestSuffix: '' },
   ]);
 });
+
+
+it.each(['label', 'accessible'] as const)('allocates against the final Board %s projection in stable identity order', projection => {
+  const first = { ...row(requestA, 'signal-a'), title: 'Seal  check' };
+  const second = { ...row(requestA, 'signal-b'), title: 'Seal check' };
+  const third = { ...row(requestA, 'signal-c'), title: 'Seal check · signal-a · Check A' };
+  const fourth = { ...row(requestA, 'signal-d'), title: 'Seal check · signal-a · Check A · 2' };
+  const projectNames = (row: typeof first, { itemText, requestSuffix, collisionSuffix = '' }: { itemText: string; requestSuffix: string; collisionSuffix?: string }) => {
+    const composed = itemText + (row === first || row === second ? ' · Check A' : '') + requestSuffix + collisionSuffix;
+    return projection === 'label'
+      ? { label: composed, accessible: row.itemId + composed }
+      : { label: row.itemId + composed, accessible: composed };
+  };
+  for (const rows of [[first, second, third, fourth], [fourth, third, second, first]]) {
+    const labels = reviewRowLabels(rows, { lang: 'en', projectNames });
+    expect(labels.get(first)).toEqual({ itemText: 'Seal  check · signal-a', requestSuffix: '', collisionSuffix: ' · 3' });
+    expect(labels.get(second)).toEqual({ itemText: 'Seal check · signal-b', requestSuffix: '' });
+    expect(labels.get(third)).toEqual({ itemText: third.title, requestSuffix: '' });
+    expect(labels.get(fourth)).toEqual({ itemText: fourth.title, requestSuffix: '' });
+  }
+});
