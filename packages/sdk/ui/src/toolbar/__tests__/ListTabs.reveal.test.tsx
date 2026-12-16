@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { applyMotionPreference } from '../../utils/motionPreference.js';
 import { ListTabs } from '../ListTabs.js';
 
 const tabs = [
@@ -104,6 +105,32 @@ it.each(preferences)('uses $behavior for the chevrons with $choice and OS reduce
     expect(scrollBy).toHaveBeenLastCalledWith({ left: -120, behavior });
     expect(viewport.scrollLeft).toBe(behavior === 'smooth' ? 90 : 0);
     expect(alpha).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    fireEvent(viewport, new Event('scrollend'));
+  }
+});
+
+it('keeps the focused tab revealed when Reduce follows an interrupted chevron scroll', async () => {
+  applyMotionPreference('on');
+  const { alpha, beta, viewport, scrollBy } = renderOverflowingTabs();
+  const scrollTo = vi.fn(({ left }: ScrollToOptions) => {
+    if (left !== undefined) viewport.scrollLeft = Math.min(contentWidth - viewportWidth, left);
+  });
+  Object.defineProperty(viewport, 'scrollTo', { value: scrollTo });
+
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Next tabs' }));
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 120, behavior: 'smooth' });
+    act(() => alpha.focus());
+    fireEvent.keyDown(alpha, { key: 'ArrowRight' });
+    await waitFor(() => expect(beta).toHaveFocus());
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 16, behavior: 'instant' });
+    expect(viewport.scrollLeft).toBe(16);
+
+    act(() => applyMotionPreference('reduce'));
+    expect(viewport.scrollLeft).toBe(16);
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(beta).toHaveFocus();
   } finally {
     fireEvent(viewport, new Event('scrollend'));
   }

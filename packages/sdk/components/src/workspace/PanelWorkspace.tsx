@@ -571,12 +571,14 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [readViewport]);
   const savedScroll = useRef<number | null>(null);
   const cancelRestore = useRef<(() => void) | null>(null);
+  const rowAlignment = useRef(0);
   const revealWatch = useRef<{ panelId: string; stop: () => void } | null>(null);
   const focusReveal = useCallback((panelId: string) => {
     const element = root.current;
     if (!element) return;
     revealWatch.current?.stop();
     cancelRestore.current?.();
+    rowAlignment.current += 1;
     const stop = focusRevealedTab(element, panelId, () => { revealWatch.current = null; });
     revealWatch.current = { panelId, stop };
   }, []);
@@ -833,10 +835,11 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   };
   /** The new row's header goes under the sticky chrome once the engine has laid the row out (it grows the box over a few frames, so the alignment is repeated). */
   const revealRow = (panelId: string) => {
+    const alignment = ++rowAlignment.current;
     for (const delay of [0, 40, 120, 300]) {
       setTimeout(() => {
         const element = root.current;
-        if (!element?.isConnected || !live.current.stackActive) return;
+        if (rowAlignment.current !== alignment || !element?.isConnected || !live.current.stackActive) return;
         const tab = Array.from(element.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]')).find(item => item.dataset.tabPanelId === panelId);
         const header = tab?.closest<HTMLElement>('.dv-groupview');
         if (header) alignUnderChrome(header, element);
@@ -892,6 +895,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const element = root.current;
     const container = element ? scrollContainerOf(element) : null;
     if (maximizing && !was && element) {
+      rowAlignment.current += 1;
       const toolbar = element.querySelector<HTMLElement>('[data-workspace-toolbar]');
       setMaximizeChrome(toolbar ? toolbar.getBoundingClientRect().height + (parseFloat(getComputedStyle(element).rowGap) || 0) : 0);
       alignUnderChrome(element, element);

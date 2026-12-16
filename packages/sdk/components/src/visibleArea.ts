@@ -105,8 +105,9 @@ export function revealInScrollContainer(element: HTMLElement, workspaceRoot: HTM
   const bottom = box.top + container.clientHeight;
   // A target larger than the visible area that spans it already shows as much as it can: nearest means no scroll.
   if (rectTop < top && rectBottom > bottom) return;
-  if (rectTop < top) container.scrollTop += rectTop - top;
-  else if (rectBottom > bottom) container.scrollTop += Math.min(rectBottom - bottom, rectTop - top);
+  if (rectTop >= top && rectBottom <= bottom) return;
+  const delta = rectTop < top ? rectTop - top : Math.min(rectBottom - bottom, rectTop - top);
+  motionScroll(container, () => { container.scrollTop += delta; });
 }
 
 /**
@@ -210,7 +211,7 @@ export function revealFocused(element: HTMLElement, options?: {
     const band = visibleBand(container, container === pageContainer ? chrome : 0, scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
     // Read again at each ancestor because the inner scroll may have moved the field.
     const delta = nearestRevealDelta(getRect(), band);
-    if (delta !== 0) scroller.scrollTop += delta;
+    if (delta !== 0) motionScroll(scroller, () => { scroller.scrollTop += delta; });
     if (!container) break;
   }
   revealHorizontally(element, getRect);
@@ -238,7 +239,7 @@ export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElemen
   const top = container.getBoundingClientRect().top + stickyChromeHeight(workspaceRoot.closest('[data-platform-page]'));
   const next = container.scrollTop + element.getBoundingClientRect().top - top;
   if (behavior === 'motion') motionScroll(container, 'scrollTo', { top: next });
-  else container.scrollTop = next;
+  else motionScroll(container, () => { container.scrollTop = next; });
 }
 
 /** The presses that mean the user has taken over a scroll area: a scroll follow ends on any of them inside the area. */
@@ -334,7 +335,7 @@ export function startScrollFollow(element: HTMLElement, offset: number, { until,
   };
   /** Writes the offset; when the place the browser lands on hides the focused element entirely, moves to show it. True when it did. */
   const write = () => {
-    element.scrollTop = offset;
+    motionScroll(element, () => { element.scrollTop = offset; });
     const focused = keepInView?.();
     const delta = focused ? hiddenFocusDelta(element, focused) : 0;
     if (delta !== 0) element.scrollTop += delta;

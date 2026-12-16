@@ -120,7 +120,7 @@ describe('ListToolbar — tabs mode', () => {
           rect(200, 260),
         );
         rerender(<ListToolbar tabs={tabs} activeTab="unassigned" />);
-        expect(track.scrollBy).toHaveBeenCalledWith({ left: 176, behavior: 'auto' });
+        expect(track.scrollBy).toHaveBeenCalledWith({ left: 176, behavior: 'instant' });
       } else {
         fireEvent.click(
           screen.getByRole('button', {
@@ -355,7 +355,7 @@ describe('ListToolbar — tabs mode', () => {
       rerender(<ListToolbar tabs={nextTabs} activeTab={nextActiveTab} />);
 
       expect(screen.getByRole('button', { name: '다음 탭 보기' })).toBeVisible();
-      expect(scrollBy).toHaveBeenCalledWith({ left: 156, behavior: 'smooth' });
+      expect(scrollBy).toHaveBeenCalledWith({ left: 156, behavior: 'instant' });
     },
   );
 
@@ -662,7 +662,7 @@ describe('ListTabs — edge fade', () => {
 
       act(() => window.dispatchEvent(new Event('resize')));
 
-      expect(scrollBy).toHaveBeenCalledWith({ left: expectedLeft, behavior: 'smooth' });
+      expect(scrollBy).toHaveBeenCalledWith({ left: expectedLeft, behavior: 'instant' });
     },
   );
 });

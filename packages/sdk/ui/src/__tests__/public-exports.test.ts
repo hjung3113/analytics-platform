@@ -34,7 +34,7 @@ const PUBLIC_EXPORTS = [
   'cn',
   'copyText',
   'isDevelopment', 'isMacPlatform', 'isProductionEnv',
-  'applyMotionPreference', 'parseMotionPreference', 'prefersReducedMotion', 'readBrowserMotionPreference',
+  'applyMotionPreference', 'motionScroll', 'parseMotionPreference', 'prefersReducedMotion', 'readBrowserMotionPreference',
   'setBrowserMotionPreference', 'subscribeMotion', 'useMotionPreference',
   'readLocalStorage', 'writeLocalStorage',
   'shortcutLabel',

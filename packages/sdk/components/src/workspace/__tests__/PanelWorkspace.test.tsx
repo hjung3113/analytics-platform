@@ -2134,7 +2134,10 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
           initialMode={layoutCase.mode} compactBelow={0} revealRequest={request} />
       </div>)
     );
-    const matrixScrollHarness = (targetId: string, { holdSmooth = false } = {}) => {
+    const matrixScrollHarness = (targetId: string, { holdSmooth = false, otherRow }: {
+      holdSmooth?: boolean;
+      otherRow?: { id: string; top: number };
+    } = {}) => {
       const scrollport = document.querySelector<HTMLElement>('[data-test-scrollport]')!;
       const scrollTo = vi.fn(({ top, behavior }: ScrollToOptions) => {
         if (top !== undefined && !(holdSmooth && behavior === 'smooth')) scrollport.scrollTop = top;
@@ -2147,6 +2150,9 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
         if (this.hasAttribute('data-panel-workspace')) return new DOMRect(0, -scrollport.scrollTop, 1200, 600);
         if (this.matches('.dv-groupview') && document.querySelector(`[data-tab-panel-id="${targetId}"]`) && this.contains(document.querySelector(`[data-tab-panel-id="${targetId}"]`))) {
           return new DOMRect(0, 460 - scrollport.scrollTop, 1200, 300);
+        }
+        if (otherRow && this.matches('.dv-groupview') && this.querySelector(`[data-tab-panel-id="${otherRow.id}"]`)) {
+          return new DOMRect(0, otherRow.top - scrollport.scrollTop, 1200, 300);
         }
         return measure.call(this);
       });
@@ -2237,6 +2243,45 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
           await scroll.reveal();
           expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'auto' });
           expect(scroll.scrollport.scrollTop).toBe(460);
+        } finally { scroll.restore(); }
+      });
+
+      it('does not replay an in-flight stacked reveal after maximizing a different panel', async () => {
+        applyMotionPreference('on');
+        const scroll = await openFocused(cases[0]!);
+        try {
+          await scroll.reveal();
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+          scroll.scrollport.scrollTop = 150;
+
+          fireEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
+          expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument();
+          expect(scroll.scrollport.scrollTop).toBe(0);
+
+          // Reduce can arrive before the browser reports completion of the superseded scroll.
+          act(() => applyMotionPreference('reduce'));
+          expect(scroll.scrollport.scrollTop).toBe(0);
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'smooth' });
+        } finally { scroll.restore(); }
+      });
+
+      it('keeps a newer focused reveal after an earlier move-below alignment retries', async () => {
+        applyMotionPreference('reduce');
+        const layoutCase = cases[0]!;
+        seedCase(layoutCase, 'row');
+        const view = render(renderMatrix(layoutCase, 'row'));
+        await ready();
+        const scroll = matrixScrollHarness('detail', { otherRow: { id: 'trend', top: 820 } });
+        try {
+          await chooseFromMenu('추세 동작', '아래 새 줄로 옮기기');
+          await waitFor(() => expect(scroll.scrollport.scrollTop).toBe(820));
+          view.rerender(renderMatrix(layoutCase, 'row', { panelId: 'detail', seq: 1, focus: true }));
+          await waitFor(() => expect(tab('detail')).toHaveFocus());
+          expect(scroll.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 460, behavior: 'auto' });
+
+          await sleep(350); // Past the final 300 ms move-below alignment.
+          expect(scroll.scrollport.scrollTop).toBe(460);
+          expect(tab('detail')).toHaveFocus();
         } finally { scroll.restore(); }
       });
 

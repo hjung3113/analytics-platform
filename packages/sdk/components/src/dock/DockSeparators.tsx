@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { cn, prefersReducedMotion } from '@ap/ui';
+import { cn, motionScroll, prefersReducedMotion } from '@ap/ui';
 import { scrollContainerOf, stickyChromeHeight } from '../visibleArea';
 import { panelOrder } from './percent';
 import { dockBoundaries, pairBounds, topLevelRows, type DockBoundary, type PanelMinimums } from './displayModel';
@@ -99,7 +99,7 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
     // The row grows first (the page gets taller), then the page scrolls into the room it made; a page that stops short is followed again.
     d.applied = resize(d.index, d.startPx + (d.lastY - d.startY) + (c.scrollTop + dy - d.startScroll), d.startPx);
     const before = c.scrollTop;
-    c.scrollTop = before + dy;
+    motionScroll(c, () => { c.scrollTop = before + dy; });
     if (c.scrollTop !== before + dy) follow(d);
   };
   return <>
