@@ -43,7 +43,7 @@ export interface QueueSettings {
   engineProfiles: string[];
   defaultEngineProfile: string | null;
 }
-export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
+export const DEFAULT_QUEUE_SETTINGS = {
   runWindow: DEFAULT_RUN_WINDOW,
   leaseSeconds: 300,
   immediateLimit: 5,
@@ -51,10 +51,10 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   opinionScale: EMPTY_OPINION_SCALE,
   engineProfiles: [],
   defaultEngineProfile: null,
-};
+} satisfies QueueSettings;
 
 /** The workspace's queue settings; a missing row (or an unreadable stored window) resolves to the defaults. */
-export async function getQueueSettings(tx: Tx, workspaceId: string, lock = false): Promise<QueueSettings> {
+export async function getQueueSettings(tx: Tx, workspaceId: string, lock = false) {
   const query = tx.select().from(queueSettings).where(eq(queueSettings.workspaceId, workspaceId));
   const [row] = await (lock ? query.for('update') : query);
   if (!row) return DEFAULT_QUEUE_SETTINGS;
@@ -66,7 +66,7 @@ export async function getQueueSettings(tx: Tx, workspaceId: string, lock = false
     opinionScale: readOpinionScale(row.opinionScale),
     engineProfiles: row.engineProfiles,
     defaultEngineProfile: row.defaultEngineProfile,
-  };
+  } satisfies QueueSettings;
 }
 
 /**

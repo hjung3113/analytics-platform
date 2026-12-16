@@ -9,6 +9,10 @@ export * from './errors/codes.js';
 export * from './entity-links.js';
 export * from './permissions/index.js';
 export { isClosedProjectStage, VALIDATION_ISSUE_STATES } from './audit/log-lifecycle.js';
+export type {
+  DiagnosticBodyState, DiagnosticIdentity, DiagnosticItem, DiagnosticList, DiagnosticListRow, DiagnosticTable,
+  EvidenceStateRow, ExcerptState, OpinionEvidence, OpinionScale, SourceState,
+} from './lifecycle-request-reads.js';
 export * from './audit/voc.js';
 export * from './audit/attachments.js';
 export * from './audit/survey.js';

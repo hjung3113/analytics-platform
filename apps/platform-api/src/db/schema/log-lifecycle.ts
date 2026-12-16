@@ -5,7 +5,7 @@ import {
   PROJECT_STAGES, REQUEST_CANCELLED_FROM_STATES, REQUEST_STATES, ROUND_STATUSES, RULE_RESULTS, VALIDATION_ISSUE_FIELDS, VALIDATION_ISSUE_STATES, VERDICTS,
   VF_ITEM_DECISION_CHOICES, VF_REVIEW_KINDS, VF_REVIEW_STATES,
 } from '@ap/feature-shared/enums';
-import type { VfDecisionClass } from '@ap/feature-shared';
+import type { OpinionEvidence, VfDecisionClass } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -932,7 +932,7 @@ export const attemptDiagnostics = logLifecycleSchema.table('attempt_diagnostic',
   attemptId: uuid('attempt_id').notNull(),
   producer: text('producer').notNull(),
   producerVersion: text('producer_version').notNull(),
-  schemaVersion: integer('schema_version').notNull(),
+  schemaVersion: integer('schema_version').$type<1>().notNull(),
   digest: text('digest').notNull(),
   byteCount: integer('byte_count').notNull(),
   itemCount: integer('item_count').notNull(),
@@ -955,7 +955,7 @@ export const attemptDiagnosticItems = logLifecycleSchema.table('attempt_diagnost
   ordinal: integer('ordinal').notNull(),
   origin: text('origin', { enum: DIAGNOSTIC_ITEM_ORIGINS }).notNull(),
   ruleResultId: uuid('rule_result_id'),
-  evidence: jsonb('evidence').notNull(),
+  evidence: jsonb('evidence').$type<OpinionEvidence[]>().notNull(),
   title: text('title'),
   explanation: text('explanation'),
   tables: jsonb('tables').notNull(),
