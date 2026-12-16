@@ -19,7 +19,7 @@ import { pgTimestampText } from '../../lib/pg-timestamp.js';
 import { parseListParams } from '../../lib/list-params/list-params.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import type { Viewer } from './repositories/access-visibility.js';
-import { MODEL_SORT_IDS, listModels } from './repositories/catalog-read.js';
+import { MODEL_SORT_IDS, listExploreModels } from './repositories/catalog-read.js';
 import { readItemActivity, type ItemActivityPosition } from './repositories/item-activity-read.js';
 import { ITEM_SORT_IDS, getItemDetail, getModelProfile, listItems } from './repositories/item-read.js';
 
@@ -137,27 +137,27 @@ export function itemActivityEndpoint(deps: LogKnowledgeDeps): MenuEndpointDeclar
 
 export function itemEndpoints(deps: LogKnowledgeDeps) {
   return [
-    declareRead(deps, 'logKnowledge.exploreModels', LOG_KNOWLEDGE_MODELS_MENU_ID, LIST_PARAM_KEYS, exploreJudge, async (viewer, params) => {
+    markTypedHandler(declareRead(deps, 'logKnowledge.exploreModels', LOG_KNOWLEDGE_MODELS_MENU_ID, LIST_PARAM_KEYS, exploreJudge, async (viewer, params) => {
       const { workspaceId } = viewer;
       const parsed = parseListParams(params, MODEL_SORT_IDS, CATALOG_FILTER_SPECS.models);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      const page = await deps.db.transaction(tx => listModels(tx, { ...parsed.value, workspaceId }, viewer, { withItemCount: true }),
+      const page = await deps.db.transaction(tx => listExploreModels(tx, { ...parsed.value, workspaceId }, viewer),
         { isolationLevel: 'repeatable read', accessMode: 'read only' });
       return { outcome: 'ok', data: page };
-    }),
-    declareRead(deps, 'logKnowledge.modelProfile', LOG_KNOWLEDGE_MODELS_MENU_ID, ['modelId'], modelProfileJudge, async (viewer, params) => {
+    })),
+    markTypedHandler(declareRead(deps, 'logKnowledge.modelProfile', LOG_KNOWLEDGE_MODELS_MENU_ID, ['modelId'], modelProfileJudge, async (viewer, params) => {
       const modelId = uuidParam(params, 'modelId') as string;
       const profile = await deps.db.transaction(tx => getModelProfile(tx, viewer, viewer.workspaceId, modelId),
         { isolationLevel: 'repeatable read', accessMode: 'read only' });
       return { outcome: 'ok', data: profile };
-    }),
-    declareRead(deps, 'logKnowledge.items', LOG_KNOWLEDGE_ITEMS_MENU_ID, LIST_PARAM_KEYS, itemsJudge, async (viewer, params) => {
+    })),
+    markTypedHandler(declareRead(deps, 'logKnowledge.items', LOG_KNOWLEDGE_ITEMS_MENU_ID, LIST_PARAM_KEYS, itemsJudge, async (viewer, params) => {
       const { workspaceId } = viewer;
       const parsed = parseListParams(params, ITEM_SORT_IDS, ITEM_FILTER_SPECS, ITEM_DEFAULT_SORT);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       const page = await listItems(deps.db, { ...parsed.value, workspaceId }, viewer);
       return { outcome: 'ok', data: page };
-    }),
+    })),
     markTypedHandler(declareRead(deps, 'logKnowledge.itemDetail', LOG_KNOWLEDGE_ITEMS_MENU_ID, ['itemId', 'revisionNo'], itemDetailJudge, async (viewer, params) => {
       const revisionNo = revisionNoOf(params);
       const detail = await getItemDetail(

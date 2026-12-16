@@ -2,7 +2,13 @@
 // version, the Revision document through the eqv read service, and the model's links) and `logKnowledge.topViewRevisionOptions`
 // (the published Revisions a catalog manager may link). Read right `platform:view`; the Hub model ACL decides, never `eqv:view`.
 import { holdsMenuPermission } from '../platform-port/permissions.js';
-import type { MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import {
+  markTypedHandler,
+  type EndpointDeclarationSpec,
+  type EndpointHandlerArgs,
+  type EndpointResult,
+  type MenuEndpointDeclaration,
+} from '../menu-dispatch/types.js';
 import { CATALOG_PERMISSION } from './catalog-actions.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
@@ -21,10 +27,10 @@ const modelTopViewJudge: Judge = (params) => {
   return { ok: true };
 };
 
-export function topViewEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+export function topViewEndpoints(deps: LogKnowledgeDeps) {
   const eqv = deps.eqvRead ?? eqvReadService;
   return [
-    declareRead(deps, 'logKnowledge.modelTopView', LOG_KNOWLEDGE_MODELS_MENU_ID, ['modelId', 'softwareId'], modelTopViewJudge, async (viewer, params) => {
+    markTypedHandler(declareRead(deps, 'logKnowledge.modelTopView', LOG_KNOWLEDGE_MODELS_MENU_ID, ['modelId', 'softwareId'], modelTopViewJudge, async (viewer, params) => {
       const modelId = (params.modelId as string).toLowerCase();
       // A hidden or missing model answers like a missing one.
       if (!(await canSeeModel(deps.db, viewer, modelId))) return { outcome: 'ok', data: null };
@@ -77,19 +83,25 @@ export function topViewEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaratio
           softwareOptions: software.map((s) => ({ softwareId: s.id, version: s.version, releaseOrder: s.releaseOrder })),
         },
       };
-    }),
-    guardManageOnly(
+    })),
+    markTypedHandler(guardManageOnly(
       deps,
       declareRead(deps, 'logKnowledge.topViewRevisionOptions', LOG_KNOWLEDGE_MODELS_MENU_ID, [], () => ({ ok: true }), async (viewer) => {
         const rows = await eqv.listPublishedRevisions(deps.db, viewer.workspaceId);
         return { outcome: 'ok', data: { rows } };
       }),
-    ),
+    )),
   ];
 }
 
 /** Layout ids are invisible to Hub readers, so the picker read is for catalog managers only (judged in the handler, as the other manage-only reads). */
-export function guardManageOnly(deps: LogKnowledgeDeps, declaration: MenuEndpointDeclaration): MenuEndpointDeclaration {
+function guardManageOnly<Spec extends EndpointDeclarationSpec, Result extends EndpointResult>(
+  deps: LogKnowledgeDeps,
+  declaration: Omit<MenuEndpointDeclaration, 'spec' | 'handle'> & {
+    spec: Spec;
+    handle(args: EndpointHandlerArgs): Promise<Result>;
+  },
+) {
   return {
     ...declaration,
     async handle(args) {
@@ -98,5 +110,5 @@ export function guardManageOnly(deps: LogKnowledgeDeps, declaration: MenuEndpoin
       }
       return declaration.handle(args);
     },
-  };
+  } satisfies MenuEndpointDeclaration;
 }

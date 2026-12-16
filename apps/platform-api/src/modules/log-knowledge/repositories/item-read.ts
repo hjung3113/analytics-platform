@@ -129,7 +129,7 @@ function textFilter(q: string | null): SQL | undefined {
   return no ? or(eq(i.itemNo, Number(no[1])), byTitle) : byTitle;
 }
 
-export async function listItems(tx: Tx, q: ListQuery, viewer: Viewer): Promise<Page<ItemRow>> {
+export async function listItems(tx: Tx, q: ListQuery, viewer: Viewer) {
   const c = q.conditions;
   const includeSoftware = c.includeSoftware?.values[0] === 'true';
   const where = and(
@@ -163,7 +163,7 @@ export async function listItems(tx: Tx, q: ListQuery, viewer: Viewer): Promise<P
       and(eq(md.workspaceId, i.workspaceId), eq(md.id, sql`coalesce(${i.ownerModelId}, ${sw.modelId})`)),
     )
     .where(where);
-  return { total: Number(totalRow?.n ?? 0), rows: rows.map(toRow) };
+  return { total: Number(totalRow?.n ?? 0), rows: rows.map(toRow) } satisfies Page<ItemRow>;
 }
 
 /** One item with one revision (`revisionNo`, default the latest); null when the item or the revision does not exist in the workspace. */
@@ -374,7 +374,7 @@ export interface ModelProfile {
  */
 const publishedItemsOfSoftware = (viewer: Viewer) => sql<number>`(select count(*)::int from ${i} ki where ki.workspace_id = "knowledge"."software_version"."workspace_id" and ki.owner_software_id = "knowledge"."software_version"."id" and ki.publication_state = 'published' and ${visibleItemSql(viewer, sql`ki.id`)})`;
 
-export async function getModelProfile(tx: DrizzleTx, viewer: Viewer, workspaceId: string, modelId: string): Promise<ModelProfile | null> {
+export async function getModelProfile(tx: DrizzleTx, viewer: Viewer, workspaceId: string, modelId: string) {
   const [row] = await tx
     .select({ model: equipmentModels, vendor: vendors })
     .from(equipmentModels)
@@ -423,5 +423,5 @@ export async function getModelProfile(tx: DrizzleTx, viewer: Viewer, workspaceId
     })),
     truncated: versions.length > SOFTWARE_LIST_CAP,
     modelItems: { total: Number(own?.n ?? 0) },
-  };
+  } satisfies ModelProfile;
 }
