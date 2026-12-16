@@ -164,18 +164,22 @@ export function FindingOwnerField({
       setEditing(false);
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.status === 403) {
-        setDeniedAtUpdate(client.getQueryState(manageOptions.queryKey)?.dataUpdateCount ?? 0);
-        void client.cancelQueries({ queryKey: candidatesKey, exact: true });
-        // Restart any in-flight check so the recovery check starts after the PATCH denial.
-        void client.cancelQueries({ queryKey: manageOptions.queryKey, exact: true })
-          .then(() => managePermission.refetch());
-      } else if (isIneligibleOwnerError(error)) {
+      if (isIneligibleOwnerError(error)) {
         void candidates.refetch();
       }
     },
     retry: false,
   });
+
+  // Run as a per-save callback so only the initiating editor's subscribed observer handles the denial.
+  function recoverDeniedSave(error: unknown): void {
+    if (!(error instanceof ApiError) || error.status !== 403) return;
+    setDeniedAtUpdate(client.getQueryState(manageOptions.queryKey)?.dataUpdateCount ?? 0);
+    void client.cancelQueries({ queryKey: candidatesKey, exact: true });
+    // Query cancels synchronously. Start the fresh check before this callback returns.
+    void client.cancelQueries({ queryKey: manageOptions.queryKey, exact: true });
+    void managePermission.refetch();
+  }
 
   function cancelEditing(): void {
     if (mutation.isPending) return;
@@ -282,7 +286,7 @@ export function FindingOwnerField({
                     owner_team_id: value.startsWith('team:') ? value.slice(5) : null,
                   },
                   displayName: eligibleOwners.find(({ id }) => id === actorId)?.display_name,
-                });
+                }, { onError: recoverDeniedSave });
               }}
             >
               {COPY.save}

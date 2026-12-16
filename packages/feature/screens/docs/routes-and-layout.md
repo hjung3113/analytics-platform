@@ -733,8 +733,9 @@ The editor reads selectable people from [Finding owner candidates](../../../../d
 During loading or a failed refresh, the editor offers no people and preserves the current
 owner label, the existing team choice, and unassignment. A failed read offers retry.
 An empty result explains that no person can be assigned. If an owner save returns
-403, the editor withdraws people and disables saving until a fresh
-`finding.manage` check for the Finding's Managed System allows editing again.
+403 while the initiating editor is open, that editor withdraws people and disables
+saving until a fresh `finding.manage` check for the Finding's Managed System allows
+editing again. An editor opened later keeps its own candidate and permission reads.
 When the workspace directory cannot supply the saved person's name, the detail
 can retain the name from that successful selection for display.
 

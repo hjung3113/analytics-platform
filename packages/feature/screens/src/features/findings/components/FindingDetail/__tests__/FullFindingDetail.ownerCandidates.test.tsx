@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type * as React from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { permissionCheckQueryOptions } from '../../../../../lib/cross-system/usePermissionCheckBridge';
 import { findingActors, populatedFinding } from '../../../../../test/fixtures/finding-detail';
 import { FullFindingDetail } from '../FullFindingDetail';
 
@@ -121,6 +122,157 @@ function openOptions() {
   const picker = screen.getByRole('combobox', { name: '담당자' });
   fireEvent.keyDown(picker, { key: 'ArrowDown' });
 }
+
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  const response = new Promise<Response>((finish) => { resolve = finish; });
+  return { response, resolve };
+}
+
+it('keeps Save disabled when a manage check that started before the 403 returns allow', async () => {
+  const user = userEvent.setup();
+  const write = deferredResponse();
+  const oldCheck = deferredResponse();
+  const freshCheck = deferredResponse();
+  const denied = () => Response.json({ code: 'permission.denied', message: 'denied' }, { status: 403 });
+  const approved = () => Response.json({ state: 'approved', decision: { allow: true } });
+  const patchOwner = vi.fn(() => write.response);
+  const check = vi.fn()
+    .mockImplementationOnce(() => oldCheck.response)
+    .mockImplementationOnce(() => freshCheck.response);
+  const managedSystemId = finding.primary_managed_system_id;
+  const manageOptions = permissionCheckQueryOptions({ capability: 'finding.manage', managedSystemId });
+  const client = renderDetail(() => Response.json({
+    actors: [{ id: eligible.id, display_name: eligible.display_name }],
+  }), (url, init) => {
+    if (url.pathname === `/findings/${finding.id}` && init?.method === 'PATCH') return patchOwner();
+    if (url.pathname === '/me/permissions/check' &&
+        url.searchParams.get('capability') === 'finding.manage' &&
+        url.searchParams.get('managed_system_id') === managedSystemId) return check();
+  });
+
+  try {
+    await waitFor(() => expect(check).toHaveBeenCalledOnce());
+    // Join the pending read so the test can wait for Query to handle its outcome.
+    const oldResult = Promise.allSettled([client.fetchQuery(manageOptions)]);
+    const field = within(screen.getByTestId('finding-owner-field'));
+    await user.click(field.getByRole('button', { name: '담당자 변경' }));
+    openOptions();
+    await user.click(await screen.findByRole('option', { name: '미배정' }));
+    const save = field.getByRole('button', { name: '저장' });
+    expect(save).toBeEnabled();
+    await user.click(save);
+    await waitFor(() => expect(patchOwner).toHaveBeenCalledOnce());
+    expect(check).toHaveBeenCalledOnce();
+
+    write.resolve(denied());
+    expect(await field.findByRole('alert')).toBeVisible();
+    expect(save).toBeDisabled();
+
+    await act(async () => {
+      oldCheck.resolve(approved());
+      await oldResult;
+      // Query delivers its batched observer notifications on the next task.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    expect(save).toBeDisabled();
+    expect(check).toHaveBeenCalledTimes(2);
+
+    await act(async () => { freshCheck.resolve(approved()); });
+    await waitFor(() => expect(save).toBeEnabled());
+  } finally {
+    cleanup();
+    write.resolve(denied());
+    oldCheck.resolve(approved());
+    freshCheck.resolve(approved());
+  }
+});
+
+it.each(['same session', 'replacement session'])(
+  'leaves the reopened editor’s pending reads alone after a late 403 in the %s',
+  async (session) => {
+    const user = userEvent.setup();
+    const save = deferredResponse();
+    const candidates = deferredResponse();
+    const permission = deferredResponse();
+    const approved = { state: 'approved', decision: { allow: true } };
+    const candidateSignals: AbortSignal[] = [];
+    const permissionSignals: AbortSignal[] = [];
+    const write = vi.fn(() => save.response);
+    let reopened = false;
+    const client = renderDetail(() => Response.json({
+      actors: [{ id: eligible.id, display_name: eligible.display_name }],
+    }), (url, init) => {
+      if (url.pathname === `/findings/${finding.id}` && init?.method === 'PATCH') return write();
+      if (url.pathname === '/me/permissions/check' &&
+          url.searchParams.get('capability') === 'finding.manage' &&
+          url.searchParams.get('managed_system_id') === finding.primary_managed_system_id) {
+        if (!reopened) return Response.json(approved);
+        if (!init?.signal) throw new Error('Expected an abortable permission request');
+        permissionSignals.push(init.signal);
+        return permission.response;
+      }
+      if (url.pathname === endpoint && reopened) {
+        if (!init?.signal) throw new Error('Expected an abortable candidate request');
+        candidateSignals.push(init.signal);
+        return candidates.response;
+      }
+    });
+
+    await user.click(screen.getByRole('button', { name: '담당자 변경' }));
+    openOptions();
+    await user.click(await screen.findByRole('option', { name: eligible.display_name }));
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+
+    cleanup();
+    if (session === 'replacement session') {
+      // FeatureBridge clears the shared client before mounting the next session.
+      client.clear();
+    } else {
+      await client.invalidateQueries({ queryKey: ['permission-check', 'finding.manage'] });
+    }
+    reopened = true;
+    render(
+      <QueryClientProvider client={client}>
+        <FullFindingDetail finding={finding} />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: '담당자 변경' }));
+    expect(await screen.findByText('담당자 후보를 불러오는 중…')).toBeVisible();
+    await waitFor(() => expect(permissionSignals).toHaveLength(1));
+    expect(candidateSignals).toHaveLength(1);
+
+    const denialHandled = new Promise<void>((resolve) => {
+      const unsubscribe = client.getMutationCache().subscribe((event) => {
+        if (event.type === 'updated' && event.action.type === 'error') {
+          unsubscribe();
+          resolve();
+        }
+      });
+    });
+    await act(async () => {
+      save.resolve(Response.json({ code: 'permission.denied', message: 'denied' }, { status: 403 }));
+      await denialHandled;
+    });
+    expect({
+      candidatesAborted: candidateSignals.map((signal) => signal.aborted),
+      permissionsAborted: permissionSignals.map((signal) => signal.aborted),
+    }).toEqual({ candidatesAborted: [false], permissionsAborted: [false] });
+    expect(screen.getByText('담당자 후보를 불러오는 중…')).toBeVisible();
+
+    openOptions();
+    expect(await screen.findByRole('option', { name: '미배정' })).toBeVisible();
+    expect(screen.queryByRole('option', { name: eligible.display_name })).not.toBeInTheDocument();
+    await act(async () => {
+      permission.resolve(Response.json(approved));
+      candidates.resolve(Response.json({
+        actors: [{ id: grantedUser.id, display_name: grantedUser.display_name }],
+      }));
+    });
+    expect(await screen.findByRole('option', { name: grantedUser.display_name })).toBeVisible();
+  },
+);
 
 it('offers the scoped candidates and keeps the ineligible persisted owner visible as a label', async () => {
   renderDetail(() =>
