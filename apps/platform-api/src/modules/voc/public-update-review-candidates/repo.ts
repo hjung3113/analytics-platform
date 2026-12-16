@@ -1,7 +1,11 @@
 import { sql } from "drizzle-orm";
 
 import type { Db } from "../../../db/client.js";
+import { stateLiteral } from "../../../db/schema/check-values.js";
+import type { publicUpdateReviewCandidates } from "../../../db/schema/voc.js";
 import type { Tx } from "../../../db/tx.js";
+
+type PublicUpdateReviewCandidateStatus = typeof publicUpdateReviewCandidates.$inferSelect["status"];
 
 export interface PublicUpdateReviewCandidateInsert {
   workspace_id: string;
@@ -59,7 +63,7 @@ export async function actionPublicUpdateReviewCandidate(
 ) {
   return tx.execute<{ id: string }>(sql`
         UPDATE voc.public_update_review_candidates
-           SET status = 'actioned',
+           SET status = ${stateLiteral<PublicUpdateReviewCandidateStatus>('actioned')},
                resolved_by_actor_id = ${args.actorId},
                resolved_at = now(),
                actioned_public_update_id = ${args.publicUpdateId},
@@ -67,7 +71,7 @@ export async function actionPublicUpdateReviewCandidate(
          WHERE id = ${args.candidateId}
            AND workspace_id = ${args.workspaceId}
            AND voc_id = ${args.vocId}
-           AND status = 'pending'
+           AND status = ${stateLiteral<PublicUpdateReviewCandidateStatus>('pending')}
         RETURNING id
       `);
 }
@@ -78,7 +82,7 @@ export async function dismissPublicUpdateReviewCandidate(
 ) {
   return tx.execute<{ id: string }>(sql`
       UPDATE voc.public_update_review_candidates
-         SET status = 'dismissed',
+         SET status = ${stateLiteral<PublicUpdateReviewCandidateStatus>('dismissed')},
              resolved_by_actor_id = ${args.actorId},
              resolved_at = now(),
              dismissal_reason = ${args.dismissalReason},
@@ -86,7 +90,7 @@ export async function dismissPublicUpdateReviewCandidate(
        WHERE id = ${args.candidateId}
          AND workspace_id = ${args.workspaceId}
          AND voc_id = ${args.vocId}
-         AND status = 'pending'
+         AND status = ${stateLiteral<PublicUpdateReviewCandidateStatus>('pending')}
       RETURNING id
     `);
 }

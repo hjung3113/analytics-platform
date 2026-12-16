@@ -11,6 +11,7 @@ import * as schema from '../db/schema/index.js';
 import type { VfFollowupState } from '../modules/log-lifecycle/domain/vf-followup.js';
 import type { VfDecisionInput } from '../modules/log-lifecycle/domain/vf-item-decision.js';
 import type { VfReviewItem } from '../modules/log-lifecycle/domain/vf-review-snapshot.js';
+import { defined } from '../test-support/defined.js';
 
 const missingCheckEnum = 'missing enumValues for a bounded CHECK domain';
 const missingNamedEnum = 'missing enumValues for a state name';
@@ -18,7 +19,6 @@ const missingNamedEnum = 'missing enumValues for a state name';
 // Grandfathered at #4032 T0. Remove each entry when its column complies or is removed.
 const existingViolations: Readonly<Record<string, string>> = {
   'idempotency_keys.response_status': missingNamedEnum,
-  'public_update_review_candidates.status': missingCheckEnum,
   // #4185: smallint .$type narrows writes but does not expose runtime enumValues.
   'survey_questions.branch_depth': missingCheckEnum,
   'usage_events.via': missingCheckEnum,
@@ -259,6 +259,25 @@ it('matches VF storage enum metadata to the existing domain contracts', () => {
   expect(vfItemDecisions.choice.enumValues).toEqual(VF_ITEM_DECISION_CHOICES);
   expect(vfReviewItems.reviewKind.enumValues).toEqual(VF_REVIEW_KINDS);
   expect(vfReviewItems.reviewState.enumValues).toEqual(VF_REVIEW_STATES);
+});
+
+it('matches the Public Update review candidate status metadata and CHECK to migration 0032', () => {
+  const table = schema.publicUpdateReviewCandidates;
+  const constraint = 'public_update_review_candidates_status_check';
+  const migration = readFileSync(
+    new URL('../../migrations/0032_task_released_review_candidates.sql', import.meta.url),
+    'utf8',
+  );
+  const predicate = defined(
+    /CONSTRAINT public_update_review_candidates_status_check\s+CHECK \((.+)\),/.exec(migration)?.[1],
+    constraint,
+  );
+  const statusCheck = defined(getTableConfig(table).checks.find(({ name }) => name === constraint), constraint);
+  const query = new PgDialect().sqlToQuery(statusCheck.value);
+
+  expect(query.sql.replace('"voc"."public_update_review_candidates"."status"', 'status')).toBe(predicate);
+  expect(query.params).toEqual([]);
+  expect(table.status.enumValues).toEqual(['pending', 'dismissed', 'actioned']);
 });
 
 function displayCounterCheck(migrationsSql: readonly string[]): string | undefined {

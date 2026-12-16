@@ -447,6 +447,33 @@ describe.skipIf(!runIntegration)('released Task review-candidate routes (#180)',
     expect(state.rows[0]).toEqual({ status: 'pending', reporter_facing_status: 'received' });
   });
 
+  it('rolls back the public update when an apply references a missing candidate', async () => {
+    const seeded = await seedReleasedCandidate();
+    const applied = await resolve(adminCookie, seeded.vocId, {
+      action: 'apply',
+      candidate_id: randomUUID(),
+      public_update: {
+        skip_public_update: false,
+        body_rich_content: paragraphDoc('This update has no matching review candidate.'),
+        next_reporter_facing_status: 'reviewing',
+      },
+    });
+    expect(applied.statusCode).toBe(409);
+    expect(applied.json<{ code: string }>().code).toBe('conflict.stale_write');
+
+    const updates = await dbHandle.pool.query(
+      'select id from voc.voc_public_updates where voc_id = $1',
+      [seeded.vocId],
+    );
+    expect(updates.rows).toEqual([]);
+    const audit = await migrateHandle.pool.query(
+      `select event_type from core.audit_log
+        where subject_id = $1 and event_type in ('public_update_created', 'reporter_facing_status_changed')`,
+      [seeded.vocId],
+    );
+    expect(audit.rows).toEqual([]);
+  });
+
   it('terminal candidates reject apply replays, the terminal trigger blocks direct mutation, and concurrent apply fails cleanly', async () => {
     const dismissedTerminal = await seedReleasedCandidate();
     const dismiss = {
