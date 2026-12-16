@@ -182,6 +182,17 @@ export const HW_TIME_PANEL_MESSAGES = {
   noHtm: { ko: '판정 가능한 HTM 없음', en: 'No judgeable HTM results' },
 } satisfies Record<string, Text>;
 
+export const HW_TIME_EQUIPMENT_COMPARISON_MESSAGES = {
+  action: { ko: '다른 설비와 비교', en: 'Compare with other equipment' },
+  chart: { ko: '설비별 실행 시간 분포', en: 'Run duration by equipment' },
+  duration: { ko: '실행 시간', en: 'Run duration' },
+  source: { ko: '선택 설비의 실행', en: 'Runs on selected equipment' },
+  peers: { ko: '다른 설비의 실행', en: 'Runs on other equipment' },
+  reference: { ko: '선택값 {value} {unit}', en: 'Selected value {value} {unit}' },
+  coverage: { ko: '다른 설비 {peers}대 · 표시 {shown}/{total}회', en: '{peers} other equipment · {shown}/{total} runs shown' },
+  close: { ko: '설비 비교 닫기', en: 'Close equipment comparison' },
+} as const;
+
 export const HW_TIME_STEPPED_MESSAGES = {
   tree: { ko: '계층', en: 'Hierarchy' },
   treeHint: { ko: '이름: 단계 이동 · 체크: 포함/제외', en: 'Name: drill · Check: include/exclude' },

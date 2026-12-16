@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { AnalysisSelectionChipZone } from '@ap/components';
-import { groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery } from '@ap/contracts';
+import { groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -123,9 +123,9 @@ function DetailSlot() {
   const { ref } = useDetailPanelSlotHost();
   return <aside ref={ref} />;
 }
-export async function renderOverview(search = '', respond: (request: MenuQuery) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode } = {}) {
+export async function renderOverview(search = '', respond: (request: MenuQuery) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children, listEquipmentFacts }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode; listEquipmentFacts?: PlatformAdapter['listEquipmentFacts'] } = {}) {
   const { default: HwTimePage } = await import('../../HwTimePage');
-  const adapter = testAdapter({ session: () => session, menuQuery: async request => { requests.push(request); return respond(request); } });
+  const adapter = testAdapter({ session: () => session, ...(listEquipmentFacts && { listEquipmentFacts }), menuQuery: async request => { requests.push(request); return respond(request); } });
   const conditions = `${applied ? '&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00' : ''}${targeted ? '&roomNames=PHOTO' : ''}`;
   window.history.replaceState(null, '', `/mars/hw-time?view=overview&v=1&scopeId=MEM${conditions}${search}`);
   const page = showDetail ? <DetailPanelSlotProvider><HwTimePage params={{}} /><DetailSlot /></DetailPanelSlotProvider> : <HwTimePage params={{}} />;

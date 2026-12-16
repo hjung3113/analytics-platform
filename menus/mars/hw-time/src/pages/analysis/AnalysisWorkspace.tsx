@@ -1,13 +1,14 @@
 import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChartBar, ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
-import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
+import { isAnswered, panelOutputRef, projectContext, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
 import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
   getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel, type PanelWorkspaceProps,
 } from '@ap/components';
+import { Button } from '@ap/ui';
 import { HW_TIME_MOTION_COLORS, HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
-import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_RANGE_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
+import { HW_TIME_EQUIPMENT_COMPARISON_MESSAGES, HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_RANGE_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { TREND_RANGE_OUTPUT } from '../../panels';
 import { formatSeconds } from '../../shared/format';
 import { useHwTimeLevel } from '../../shared/data';
@@ -25,8 +26,9 @@ import { drillParams, levelOf, levelRowsOf } from '../table/tableData';
 import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
+import { EquipmentComparisonPanel, comparisonSubjectId, type EquipmentComparisonMark, type EquipmentComparisonSource } from './EquipmentComparisonPanel';
 import { FullPeriodTab, MOTION_ANSWERS, MotionAnswer, motionLayout } from './MotionRangePanels';
-import { createMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
+import { createMotionRangeSelection, useMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { useStableCallback } from '../../shared/useStableCallback';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
@@ -137,6 +139,7 @@ type BarsProps = {
   depth: Step; queries: MatrixQueries; typeId: string | null; motionId: string | null; moduleId: string | null; filter: HwTimeFilter;
   values: PanelOptionValues;
   onOpenTrend: (target: string, row: string) => void;
+  onCompareEquipment?: (mark: EquipmentComparisonMark) => void;
   previous?: boolean; allMotions?: boolean;
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
   highlightedValues?: readonly string[];
@@ -187,21 +190,23 @@ function useMatrices(queries: MatrixQueries) {
 }
 
 /** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
-function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
+function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
   const { pageParam, setPage } = usePlatform();
   const matrices = useMatrices(queries);
   const row = pageParam('row');
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const revealTrend = useStableCallback(onOpenTrend);
+  const compareEquipment = useStableCallback((mark: EquipmentComparisonMark) => onCompareEquipment?.(mark));
   const write = useStableCallback(setPage);
   const markSelection = useFrameMarks(markTarget ?? frameTarget(previous ? 'previous' : 'current'), retainMarkedPanel);
-  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} setPage={write}
+  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} setPage={write}
     previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} markSelection={markSelection} />;
 }
 
-const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
+const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
   const m = useMessages(S);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
+  const compare = useMessages(HW_TIME_EQUIPMENT_COMPARISON_MESSAGES);
   const { lang } = useI18n();
   const data = typeId ? matrices[typeId] : undefined;
   const moduleType = filter.types.find(type => type.id === typeId);
@@ -256,11 +261,28 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     ? cell.moduleId === moduleId && cell.equipmentId === selected
     : rowLabel(cell.equipmentId, cell.moduleId) === selected));
   const activeCategory = hasObservation && shaped.series.some(series => series.points.some(([x]) => x === selected)) ? selected : null;
+  const canCompareEquipment = onCompareEquipment !== undefined && depth > 1;
+  const comparisonMark = ({ x, seriesId, value }: ChartPoint): EquipmentComparisonMark | undefined => {
+    if (!canCompareEquipment || !typeId || value === null || !Number.isFinite(value)) return;
+    const [equipmentId, module] = depth === 4 ? [x, moduleId] : x.split(' · ');
+    if (!equipmentId || !module || !data?.equipment.includes(equipmentId)) return;
+    return { equipmentId, value, params: { moduleType: typeId, drillModule: module, drillMotion: seriesId } };
+  };
+  const markedPointKey = markSelection?.range == null && markSelection?.pointKeys?.length === 1 ? markSelection.pointKeys[0] : undefined;
+  const selectedComparison = (category: string) => {
+    if (markedPointKey === undefined) return;
+    // Display bindings identify a point by series and category, including when bars are stacked.
+    const series = shaped.series.find(item => shaped.visibleSeriesIds.includes(item.id) && JSON.stringify([item.id, category]) === markedPointKey);
+    const point = series?.points.find(([x]) => x === category);
+    return series && point ? comparisonMark({ x: category, seriesId: series.id, value: point[1] }) : undefined;
+  };
   const pointActions = (point: ChartPoint) => {
     const actions: ChartPointAction[] = [];
     const value = drillValue(point);
     if (drillLevel && value !== undefined) actions.push({ id: 'drill', label: m('drillTo', { value }), onSelect: drill });
     if (depth > 1) actions.push({ id: 'trend', label: m('openTrend'), onSelect: openTrend });
+    const source = comparisonMark(point);
+    if (source) actions.push({ id: 'equipment-comparison', label: compare('action'), onSelect: () => onCompareEquipment?.(source), keepsFocus: true });
     return actions;
   };
   let chartId = previous ? 'hw-previous' : 'hw-current';
@@ -285,7 +307,11 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"
       highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput} markSelection={markSelection}
-      nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
+      nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill || canCompareEquipment} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
+      selectionActions={canCompareEquipment ? ({ from, to }) => {
+        const source = from === to && selectedComparison(from);
+        return source && <Button type="button" size="toolbar" onClick={() => onCompareEquipment?.(source)}>{compare('action')}</Button>;
+      } : undefined}
       series={shaped.series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} description={<>{overview('synthetic')}<br />{scaleText}</>}
       legend={legend} visibleSeriesIds={shaped.visibleSeriesIds} onVisibleSeriesChange={legend ? onVisibleSeriesChange : undefined}
       legendPlacement="bottom" toolsReveal="always" xType="category" orientation="horizontal" stacked
@@ -675,11 +701,18 @@ export function AnalysisWorkspace() {
   </HwTimeFilterContext>;
 }
 /** Keep the hover subscription inside the chart assigned to the selection source. */
-function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highlightedValues'> & { instanceId?: string }) {
+function SelectionSourceBars({ instanceId, motionLink, ...props }: Omit<BarsProps, 'highlightedValues'> & {
+  instanceId?: string;
+  motionLink?: MotionRangeLink;
+}) {
   const panelId = panelDeclarations.moduleMotions.id;
   const { highlighted, selection } = useAnalysisSelectionOutput(panelId, MOTION_EQUIPMENT_KEY, { instanceId, subscribeHighlight: instanceId !== undefined });
+  const { range, waiting } = useMotionRangeSelection(instanceId ? motionLink : undefined);
+  // Keep the published equipment inputs while a mark is chosen in the scoped workspace.
+  const preservePublished = selection?.shape === 'set' && (range !== null || waiting);
   const showingPrevious = props.typeId ? props.queries[props.typeId]?.showingPrevious : false;
-  const output = useMemo(() => showingPrevious ? null : { panelId, key: MOTION_EQUIPMENT_KEY, instanceId }, [showingPrevious, instanceId, panelId]);
+  const suspendOutput = showingPrevious || preservePublished;
+  const output = useMemo(() => suspendOutput ? null : { panelId, key: MOTION_EQUIPMENT_KEY, instanceId }, [suspendOutput, instanceId, panelId]);
   const highlightedValues = highlighted && selection?.shape === 'set' ? selection.values : noHighlightedEquipment;
   return <Bars {...props} highlightedValues={instanceId ? highlightedValues : undefined} analysisSelectionOutput={instanceId ? output : undefined} />;
 }
@@ -844,7 +877,7 @@ function selectionPublisher(config: PanelConfiguration, catalog: ReturnType<type
   };
 }
 
-function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onOpenTrend' | 'analysisSelectionOutput' | 'highlightedValues'> & {
+function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onOpenTrend' | 'onCompareEquipment' | 'analysisSelectionOutput' | 'highlightedValues'> & {
   owner: string;
   options: readonly PanelOption[]; onChange: (id: string, value: string | boolean) => void;
   step: Step; trend: string | null; pins: ReturnType<typeof usePinnedPanels>; onDrill: (id: string) => void;
@@ -912,6 +945,20 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const { pageParam, pageParams, setPage, toast, can } = usePlatform();
   const context = useQueryContext();
   const { scopeId } = context;
+  const comparisonOwner = JSON.stringify([owner, currentViewId, projectContext(hwTimeOverview.runs, context)]);
+  const [comparison, setComparison] = useState<{ owner: string; subjects: EquipmentComparisonSource[]; active: string } | null>(null);
+  if (comparison && comparison.owner !== comparisonOwner) setComparison(null);
+  const compareEquipment = ({ equipmentId, params, value }: EquipmentComparisonMark) => {
+    const { from, to } = context;
+    if (!from || !to) return;
+    const source = { equipmentId, params, value, from, to };
+    const active = comparisonSubjectId(source);
+    setComparison(current => {
+      const subjects = current?.owner === comparisonOwner ? current.subjects : [];
+      return { owner: comparisonOwner, active, subjects: subjects.some(subject => comparisonSubjectId(subject) === active)
+        ? subjects.map(subject => comparisonSubjectId(subject) === active ? source : subject) : [...subjects, source] };
+    });
+  };
   const { added, extras, automatic, extraPanels: placedPanels, dayPanel, followingTable } = publisher.work;
   // A shared highlight can reopen its known catalog chart. Custom definitions and other panel inputs are untouched.
   const addressPanels = catalog.flatMap(item => {
@@ -1071,7 +1118,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     <RecipePanel id={panel} open={explained === slot} context={panelContext} primary={primary} canPin={canPin} onClose={() => setExplained(null)}>{front}</RecipePanel>;
   const restoredPrimary = added.find(panel => panel.slot === 'current')?.instance;
   const currentDeclaration = step === 4 && restoredPrimary ? declaredPanelId(restoredPrimary) : undefined;
-  const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend };
+  const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend, onCompareEquipment: compareEquipment };
   const fullPeriod = (content: ReactNode) => <FullPeriodTab linked={linked}>{content}</FullPeriodTab>;
   const color = sourceResponse?.data?.motions.find(motion => motion.id === motionId)?.color ?? HW_TIME_MOTION_COLORS[0];
   const titles = HW_TIME_RANGE_MESSAGES;
@@ -1096,7 +1143,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       render: () => {
         const front = dayPanel
           ? renderEquipmentDays(marksFor(CHART_MARK_KEYS.dayDrill), currentTitle)
-          : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} />;
+          : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} motionLink={motionLink} />;
         return fullPeriod(currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: !linked }) : front);
       } },
     ...motionPanels,
@@ -1434,5 +1481,13 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       } }}
       persistenceScope={JSON.stringify([scopeId, savedPanels.config.viewId])}
       persistKey={HW_TIME_WORKSPACE_KEY} label={HW_TIME_WORKSPACE_MESSAGES.workspace} /></FilterNoticeScope>
+    {comparison?.owner === comparisonOwner && <EquipmentComparisonPanel subjects={comparison.subjects} active={comparison.active}
+      onSelect={active => setComparison({ ...comparison, active })}
+      onClose={() => {
+        const index = comparison.subjects.findIndex(subject => comparisonSubjectId(subject) === comparison.active);
+        const subjects = comparison.subjects.filter((_, subjectIndex) => subjectIndex !== index);
+        const next = subjects[index] ?? subjects.at(-1);
+        setComparison(next ? { ...comparison, subjects, active: comparisonSubjectId(next) } : null);
+      }} />}
   </div>;
 }

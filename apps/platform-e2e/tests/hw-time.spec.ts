@@ -639,6 +639,90 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     expect(query(page).get('drillModule')).toBeNull();
   });
 
+  test('equipment comparison opens in two actions and uses the pointer and keyboard targets', async ({ page }, testInfo) => {
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM`);
+    const label = '다른 설비와 비교';
+    const current = panel(page, 'current');
+    const plot = current.getByRole('group', { name: '차트 지점', exact: true });
+    const moveToBar = async (row: string) => {
+      const tools = await selectPoint(page, row);
+      await tools.getByRole('button', { name: '선택 지점 실행' }).click();
+      const basis = page.getByRole('menu', { name: '나누기 기준', exact: true });
+      await expect(basis).toBeVisible();
+      const mark = await plot.locator('[aria-haspopup="menu"][style*="--basis-left"]').boundingBox();
+      if (!mark) throw new Error(`No Motion bar target for ${row}`);
+      await page.keyboard.press('Escape');
+      await expect(basis).toBeHidden();
+      if (await tools.isVisible()) await page.keyboard.press('Escape');
+      return { x: mark.x + mark.width / 2, y: mark.y + mark.height / 2 };
+    };
+
+    const first = await moveToBar(MOTION_ROW);
+    const comparison = page.getByRole('region', { name: label, exact: true });
+    await page.mouse.click(first.x, first.y);
+    await expect(comparison).toHaveCount(0);
+    await current.getByRole('group', { name: '다음 분석', exact: true }).getByRole('button', { name: label, exact: true }).click();
+    const tab = (equipment: string) => comparison.getByRole('tab', { name: `${equipment} · PM1 · Chuck`, exact: true });
+    await expect(tab('PHOTO0103')).toHaveAttribute('aria-selected', 'true');
+    const prior = query(page).getAll('markFrame');
+    expect(prior).toHaveLength(1);
+
+    const target = await moveToBar('PHOTO0105 · PM1');
+    await page.mouse.click(target.x, target.y, { button: 'right' });
+    await page.getByRole('menuitem', { name: label, exact: true }).click();
+    await expect(tab('PHOTO0105')).toHaveAttribute('aria-selected', 'true');
+    expect(query(page).getAll('markFrame')).toEqual(prior);
+
+    await tab('PHOTO0103').click();
+    const tools = await selectPoint(page, 'PHOTO0105 · PM1');
+    if (await tools.isVisible()) await page.keyboard.press('Escape');
+    await plot.press('Shift+F10');
+    const keyboardAction = page.getByRole('menuitem', { name: label, exact: true });
+    await keyboardAction.press('Enter');
+    await expect(tab('PHOTO0105')).toHaveAttribute('aria-selected', 'true');
+    await tab('PHOTO0103').click();
+    await expect(tab('PHOTO0103')).toHaveAttribute('aria-selected', 'true');
+    await expect(tab('PHOTO0105')).toBeVisible();
+    expect(query(page).getAll('markFrame')).toEqual(prior);
+    await evidence(page, testInfo, 'equipment-comparison-targets');
+  });
+
+  test('equipment comparison coexists with the scoped distribution and restores an earlier subject', async ({ page }, testInfo) => {
+    await signInAs(page, 'admin');
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=12-05/12-06&motionEquipment=PHOTO0105`);
+    const label = '다른 설비와 비교';
+    const original = panel(page, 'motion-distribution');
+    const population = original.getByRole('group', { name: '선택 구간', exact: true });
+    await expect(population).toHaveText(/^선택 구간PM1 · Pump · 설비 [\d,]+대 · [\d,]+건$/);
+    const originalPopulation = await population.textContent();
+    const priorChip = page.locator('[data-context-chip-lane]').getByRole('button', { name: '설비 PHOTO0105', exact: true });
+    await expect(priorChip).toBeVisible();
+    await workspace(page).locator('[data-tab-panel-id="current"]').click();
+
+    const comparison = page.getByRole('region', { name: label, exact: true });
+    const subject = (equipment: string) => comparison.getByRole('tab', { name: `${equipment} · PM1 · Pump`, exact: true });
+    for (const equipment of ['PHOTO0103', 'PHOTO0105']) {
+      const tools = await selectPoint(page, equipment);
+      await tools.getByRole('button', { name: '이 지점만 선택', exact: true }).click();
+      if (await tools.isVisible()) await page.keyboard.press('Escape');
+      await expect(priorChip).toBeVisible();
+      await panel(page, 'current').getByRole('group', { name: '다음 분석', exact: true }).getByRole('button', { name: label, exact: true }).click();
+      await expect(subject(equipment)).toHaveAttribute('aria-selected', 'true');
+      await expect(comparison.getByRole('img', { name: '설비별 실행 시간 분포', exact: true })).toBeVisible();
+      await expect(comparison.getByText('다른 설비 9대 · 표시 240/240회', { exact: true })).toBeVisible();
+      await expect(population).toHaveText(originalPopulation!);
+      expect(query(page).get('trendRange')).toBe('12-05/12-06');
+      expect(query(page).getAll('motionEquipment')).toEqual(['PHOTO0105']);
+    }
+    await subject('PHOTO0103').click();
+    await expect(comparison.getByText('선택값 3.16 초', { exact: true })).toBeVisible();
+    await expect(subject('PHOTO0103')).toHaveAttribute('aria-selected', 'true');
+    await expect(subject('PHOTO0105')).toBeVisible();
+    await expect(population).toHaveText(originalPopulation!);
+    await expect(population).toBeInViewport();
+    await evidence(page, testInfo, 'equipment-comparison-and-scoped-distribution');
+  });
+
   test('an added panel stays a tab of the main chart group through drill and reload', async ({ page }) => {
     // A trend target gives the scatter its run, so «분포» can be added before any drill.
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&trend=PM1/Chuck`);

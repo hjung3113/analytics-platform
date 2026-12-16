@@ -1307,6 +1307,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }
   const nextSelectionCount = urlSet?.values.length ?? (p.nextAnalysisPointDrill ? chosenPoints.length : 0);
   const singleChosenPoint = chosenPoints.length === 1 ? chosenPoints[0]?.point : undefined;
+  const pointSelectionActions = !selection && !brushMode && xType === 'category' && singleChosenPoint && typeof selectionActions === 'function'
+    ? () => selectionActions({ from: singleChosenPoint.x, to: singleChosenPoint.x })
+    : undefined;
   const equipmentAction: DirectNextAnalysisAction | null = equipmentSet ? {
     id: 'apply-equipment',
     label: m('chartApplySelection'),
@@ -1340,7 +1343,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         <span className="font-semibold">{m('chartNextAnalysis')}</span>
         {items}
         {rowsAction && <NextAnalysisActionButton action={rowsAction} buttonRef={rowsButton} quiet />}
-        {annotateRange}{extraSelectionActions}{applyRange}
+        {annotateRange}{extraSelectionActions}{pointSelectionActions?.()}{applyRange}
         {equipmentAction && <NextAnalysisActionButton action={equipmentAction} announceReason />}
         {nextSelectionCount > 0 && <span aria-live="polite" className="tabular text-text-secondary">{m('chartSetCount', { count: nextSelectionCount })}</span>}
         {urlSet?.values.length === ANALYSIS_SELECTION_MAX_VALUES && <span role="status" className="text-text-secondary">{m('chartSetLimit', { limit: ANALYSIS_SELECTION_MAX_VALUES })}</span>}
@@ -1562,7 +1565,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
     <ChartTrustFooter trust={p.trust} assessments={p.assessments} metricVersion={docked ? p.metricVersion : undefined} singleLine={docked} />
     </AnalysisChartPart>
-    {!priorResult && nextAnalysis && !outputSuspended && (selection || urlSet || selectedPointKeys.length > 0) &&
+    {!priorResult && nextAnalysis && (pointSelectionActions || (!outputSuspended && (selection || urlSet || selectedPointKeys.length > 0))) &&
       <NextAnalysisItems chartId={p.chartId} output={output} selection={selectionOutput.selection}
         pointDrill={!setOutput && !selection && chosenPoints.length > 0 && p.nextAnalysisPointDrill ? {
           level: p.nextAnalysisPointDrill.level,
