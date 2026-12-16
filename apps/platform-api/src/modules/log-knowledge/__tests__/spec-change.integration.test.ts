@@ -307,6 +307,18 @@ describe.skipIf(!runIntegration)('SW change rows (#1196 c)', () => {
       expect((await sql('select count(*)::int as n from knowledge.spec_sw_change where model_id = $1', [f.model])).rows[0].n).toBe(1);
     });
 
+    it('concurrent adds with one key return the same receipt and audit once', async () => {
+      const f = await fixture('concurrent-receipt');
+      const key = randomUUID();
+      const submit = () => act('specChangeAdd', addInput(f.model, f.sw1), { key });
+      const answers = await Promise.all([submit(), submit()]);
+      const id = answers[0]?.data?.changeId;
+      expect(id).toEqual(expect.any(String));
+      expect(answers.map(({ outcome, data, version }) => ({ outcome, data, version })))
+        .toEqual(Array.from({ length: 2 }, () => ({ outcome: 'ok', data: { changeId: id }, version: null })));
+      expect(await audit(id)).toHaveLength(1);
+    });
+
     it('refuses a model with no published revision', async () => {
       const model = await newModel('nopub');
       const sw = await newSoftware(model, 'nopub-1');

@@ -294,6 +294,15 @@ describe.skipIf(!runIntegration)('model spec write actions (#1196 b1)', () => {
   });
 
   describe('specDraftCreate', () => {
+    it('reads a stored source reference without applying current write normalization', async () => {
+      const draft = await newDraft(await newModel('legacy-ref'));
+      const sourceDocRef = { ...DOC(), link: '  legacy document reference  ' };
+      await sql('update knowledge.model_spec_revision set source_doc_ref = $2, row_version = row_version + 1 where id = $1', [draft.id, sourceDocRef]);
+      const result = await read('specDraft', { revisionId: draft.id });
+      expect(result.outcome).toBe('ok');
+      expect(result.data.revision.sourceDocRef).toEqual(sourceDocRef);
+    });
+
     it('creates revision 1 as a draft at row_version 1 with the source ref, and audits it', async () => {
       const model = await newModel('create');
       const a = await act('specDraftCreate', { modelId: model, sourceDocRef: { ...DOC(), link: 'https://example.invalid/spec' } });

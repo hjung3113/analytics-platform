@@ -15,16 +15,17 @@ import {
   specEvents,
   specModules,
 } from '../../../db/schema/knowledge.js';
+import type { SourceDocRef } from '../../../db/schema/knowledge-spec-values.js';
 import type { Tx } from '../../../db/tx.js';
 import { type Viewer, canSeeModel } from './access-visibility.js';
-import { type DraftIndex, type PlannedEvent, type PlannedModule, type PlannedRelation, type SourceDocRef, SPEC_SCHEMA_VERSION, qualifiedKey, relationEdgeKey } from '../domain/spec-input.js';
+import { type DraftIndex, type PlannedEvent, type PlannedModule, type PlannedRelation, SPEC_SCHEMA_VERSION, qualifiedKey, relationEdgeKey } from '../domain/spec-input.js';
 import { type HashEvent, type HashModule, type HashRelation, specContentHash } from '../domain/spec-hash.js';
 
 export interface RevisionRow {
   id: string;
   modelId: string;
   revisionNo: number;
-  state: string;
+  state: (typeof modelSpecRevisions.$inferSelect)['state'];
   rowVersion: number;
   schemaVersion: number;
   sourceDocRef: SourceDocRef;
@@ -51,7 +52,7 @@ export async function lockRevision(tx: Tx, viewer: Viewer, id: string): Promise<
     .where(and(eq(modelSpecRevisions.workspaceId, workspaceId), eq(modelSpecRevisions.id, id)))
     .for('update');
   if (!row || !(await canSeeModel(tx, viewer, row.modelId))) return null;
-  return row as RevisionRow;
+  return row;
 }
 
 export type CreateDraftResult = { ok: true; revision: RevisionRow } | { ok: false; code: 'not_found' | 'draft_exists' };
@@ -101,7 +102,7 @@ async function insertDraft(
       })
       .returning(revisionColumns);
     if (!row) throw new Error('spec draft insert returned no row');
-    return { ok: true, revision: row as RevisionRow };
+    return { ok: true, revision: row };
   } catch (error) {
     // A draft inserted outside the advisory lock (the open-draft index): the caller rolls the transaction back.
     if (isUniqueViolation(error)) return { ok: false, code: 'draft_exists' };

@@ -48,6 +48,7 @@ import {
 } from '../../modules/log-knowledge/domain/item-vocabulary.js';
 import { checkValues, stateLiteral } from './check-values.js';
 import { actors, workspaces } from './core.js';
+import { SPEC_CHANGE_KINDS, SPEC_STATES, SPEC_TARGET_KINDS, type SourceDocRef, type SpecChangeDocument } from './knowledge-spec-values.js';
 import { rowReferenceChecks } from './row-reference-checks.js';
 import { vocAttachments } from './voc.js';
 
@@ -810,7 +811,6 @@ export const catalogImportResolutions = knowledgeSchema.table(
 
 // Model spec (design v0.6 §15, #1196 a): the model's spec revision is the source of truth. A published revision and
 // its modules/events/relations never change (the runtime role holds SELECT and INSERT only, see migration 0091).
-const SPEC_STATES = "('draft','published','rejected')";
 
 export const modelSpecRevisions = knowledgeSchema.table(
   'model_spec_revision',
@@ -821,9 +821,9 @@ export const modelSpecRevisions = knowledgeSchema.table(
       .references(() => workspaces.id),
     modelId: uuid('model_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
-    state: text('state').notNull(),
+    state: text('state', { enum: SPEC_STATES }).notNull(),
     // `{ docLabel, docVersion, link? }` (§15.5): where the content was read from, never a file.
-    sourceDocRef: jsonb('source_doc_ref').notNull(),
+    sourceDocRef: jsonb('source_doc_ref').$type<SourceDocRef>().notNull(),
     // SHA-256 of the normalised submitted content; null until published.
     contentSha256: text('content_sha256'),
     schemaVersion: integer('schema_version').notNull(),
@@ -860,7 +860,7 @@ export const modelSpecRevisions = knowledgeSchema.table(
     ),
     stateIdx: index('model_spec_revision_model_state_idx').on(t.workspaceId, t.modelId, t.state, t.revisionNo),
     revisionNoCheck: check('model_spec_revision_no_check', sql`${t.revisionNo} >= 1`),
-    stateCheck: check('model_spec_revision_state_check', sql`${t.state} in ${sql.raw(SPEC_STATES)}`),
+    stateCheck: check('model_spec_revision_state_check', sql`${t.state} in ${checkValues(SPEC_STATES)}`),
     schemaVersionCheck: check('model_spec_revision_schema_version_check', sql`${t.schemaVersion} >= 1`),
     sourceDocCheck: check(
       'model_spec_revision_source_doc_ref_check',
@@ -1006,8 +1006,6 @@ export const specEventRelations = knowledgeSchema.table(
 // SW change rows (design v0.6 §15.2, #1196 c): what differs for a software version from the published model spec.
 // Append-only for the runtime role: INSERT, and UPDATE of the flag / retire / version columns only (migration 0096
 // grant + `spec_sw_change_guard`); no DELETE. `release_order` is mutable, so the range is judged when read.
-const SPEC_CHANGE_TARGET_KINDS = "('module','event','field','relation')";
-const SPEC_CHANGE_KINDS = "('added','removed','changed','behavior')";
 
 export const specSwChanges = knowledgeSchema.table(
   'spec_sw_change',
@@ -1020,12 +1018,12 @@ export const specSwChanges = knowledgeSchema.table(
     // The change applies FROM this software version (by release_order) up to, not including, `endsBeforeSoftwareId`.
     softwareId: uuid('software_id').notNull(),
     endsBeforeSoftwareId: uuid('ends_before_software_id'),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: SPEC_TARGET_KINDS }).notNull(),
     // Escaped stable key, grammar in `domain/spec-target-key.ts` (design §15.2).
     targetKey: text('target_key').notNull(),
-    changeKind: text('change_kind').notNull(),
+    changeKind: text('change_kind', { enum: SPEC_CHANGE_KINDS }).notNull(),
     // closed v1: added {after}, removed {before}, changed {before, after}, behavior {}.
-    changeJson: jsonb('change_json').notNull(),
+    changeJson: jsonb('change_json').$type<SpecChangeDocument>().notNull(),
     note: text('note'),
     // The published revision number the change was written against (server-set).
     basedOnRevNo: integer('based_on_rev_no').notNull(),
@@ -1070,8 +1068,8 @@ export const specSwChanges = knowledgeSchema.table(
       .on(t.workspaceId, t.modelId, t.targetKey)
       .where(sql`${t.retiredAt} is null`),
     listIdx: index('spec_sw_change_model_created_idx').on(t.workspaceId, t.modelId, t.createdAt, t.id),
-    targetKindCheck: check('spec_sw_change_target_kind_check', sql`${t.targetKind} in ${sql.raw(SPEC_CHANGE_TARGET_KINDS)}`),
-    changeKindCheck: check('spec_sw_change_change_kind_check', sql`${t.changeKind} in ${sql.raw(SPEC_CHANGE_KINDS)}`),
+    targetKindCheck: check('spec_sw_change_target_kind_check', sql`${t.targetKind} in ${checkValues(SPEC_TARGET_KINDS)}`),
+    changeKindCheck: check('spec_sw_change_change_kind_check', sql`${t.changeKind} in ${checkValues(SPEC_CHANGE_KINDS)}`),
     targetKeyCheck: check('spec_sw_change_target_key_check', sql`char_length(${t.targetKey}) between 1 and 1200`),
     // 17408 = the app's 16 KiB compact cap (SPEC_CHANGE_JSON_MAX_BYTES) plus headroom for jsonb ::text separator
     // spaces (≤ ~420 bytes over the closed v1 shapes); see migration 0096 for the bound.

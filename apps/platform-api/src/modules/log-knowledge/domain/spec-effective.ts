@@ -12,10 +12,9 @@
 // changes of the same call. An added event needs its module, an added field its event, an added relation both events
 // (else stale `parent_missing`).
 
+import type { SpecChangeKind, SpecTargetKind } from '../../../db/schema/knowledge-spec-values.js';
 import { canonicalJson } from './spec-hash.js';
-import { buildTargetKey, parseTargetKey, type SpecTargetKind } from './spec-target-key.js';
-
-export type SpecChangeKind = 'added' | 'removed' | 'changed' | 'behavior';
+import { buildTargetKey, parseTargetKey } from './spec-target-key.js';
 
 export interface EffectiveChange {
   id: string;

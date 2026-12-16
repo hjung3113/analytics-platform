@@ -44,6 +44,9 @@ import {
   type itemRevise,
   type itemSetArchived,
   type itemsEndpoint,
+  type modelSpecEndpoint, type modelSpecRevisionsEndpoint, type specDraftEndpoint, type specChangesEndpoint, type specCoverageEndpoint,
+  type specDraftCreate, type specDraftSave, type specPublish, type specReject,
+  type specChangeAdd, type specChangeRetire, type specChangeConfirm,
   type specSubjectItemsEndpoint,
   type EvidenceSourceKind,
   importActionSpecs,
@@ -103,6 +106,7 @@ import { EVIDENCE_SOURCE_KINDS } from '../domain/item-vocabulary.js';
 import { MODEL_SORT_IDS, PROCESS_SORT_IDS, SOFTWARE_SORT_IDS, VENDOR_SORT_IDS, type Page } from '../repositories/catalog-read.js';
 import { ITEM_SORT_IDS } from '../repositories/item-read.js';
 import { hasTypedHandler } from '../../menu-dispatch/types.js';
+import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
 import type { WireDrift } from '../../menu-dispatch/wire-shape.js';
 
 // The server declares the catalog reads and writes (it may not import the menu package at runtime) and the menu
@@ -119,6 +123,76 @@ type MenuData<Spec extends { readonly _types?: { data: unknown } }> = NonNullabl
 type ActionReply<Name extends string> = Awaited<ReturnType<
   Extract<typeof server.actions[number], { spec: { id: `logKnowledge.${Name}` } }>['handle']
 >>;
+
+type UnsafeWire<Value> =
+  0 extends 1 & Value ? 'any'
+    : [Value] extends [never] ? 'never'
+      : Value extends readonly (infer Element)[] ? UnsafeWire<Element>
+        : Value extends object ? { [Key in keyof Value]-?: UnsafeWire<Value[Key]> }[keyof Value]
+          : never;
+type ShapeDrift<Expected, Actual> = WireDrift<Expected, Actual> | WireDrift<Actual, Expected> | UnsafeWire<Actual>;
+// TypeScript can infer a union of envelopes where the menu declares one envelope with union data.
+type WithData<Envelope, Data> = Data extends unknown ? Envelope & { data: Data } : never;
+type SplitData<Reply> = Reply extends { data: infer Data } ? WithData<Omit<Reply, 'data'>, Data> : Reply;
+type ReplyDrift<Expected, Actual> = ShapeDrift<SplitData<Expected>, SplitData<Actual>> | UnsafeWire<Actual>;
+type QueryReply<Data> = { outcome: 'ok'; data: Data } | { outcome: 'error'; data: null; message: string };
+type Receipt<Spec extends { readonly _types?: { data: unknown } }, Version = string> =
+  { data: MenuData<Spec>; version: Version };
+
+type SpecReadReplies = {
+  modelSpec: QueryReply<MenuData<typeof modelSpecEndpoint>>;
+  modelSpecRevisions: QueryReply<MenuData<typeof modelSpecRevisionsEndpoint>>;
+  specDraft: QueryReply<MenuData<typeof specDraftEndpoint>>;
+  specChanges: QueryReply<MenuData<typeof specChangesEndpoint>>;
+  specCoverage: QueryReply<MenuData<typeof specCoverageEndpoint>>;
+};
+type SpecActionReplies = {
+  specDraftCreate: Receipt<typeof specDraftCreate>;
+  specDraftSave: Receipt<typeof specDraftSave>;
+  specPublish: Receipt<typeof specPublish>;
+  specReject: Receipt<typeof specReject>;
+  specChangeAdd: Receipt<typeof specChangeAdd, null>;
+  specChangeRetire: Receipt<typeof specChangeRetire>;
+  specChangeConfirm: Receipt<typeof specChangeConfirm>;
+};
+
+it('matches each registered Spec query reply and action receipt to the menu DTO', () => {
+  type ReadDrift = { [Name in keyof SpecReadReplies]: ReplyDrift<SpecReadReplies[Name], Reply<Name>> };
+  type ActionDrift = { [Name in keyof SpecActionReplies]: ReplyDrift<SpecActionReplies[Name], ActionReply<Name>> };
+  expectTypeOf<ReadDrift>().toEqualTypeOf<Record<keyof SpecReadReplies, never>>();
+  expectTypeOf<ActionDrift>().toEqualTypeOf<Record<keyof SpecActionReplies, never>>();
+
+  // The plain DTO structurally admits the unchanged DTO. Compare each branch independently as well.
+  type Actual = Success<'modelSpec'>;
+  type Expected = NonNullable<MenuData<typeof modelSpecEndpoint>>;
+  type Effective = { effective: boolean };
+  expectTypeOf<ShapeDrift<Exclude<Expected, Effective>, Exclude<NonNullable<Actual>, Effective>>>().toBeNever();
+  expectTypeOf<ShapeDrift<Extract<Expected, { effective: false }>, Extract<Actual, { effective: false }>>>().toBeNever();
+  expectTypeOf<ShapeDrift<Extract<Expected, { effective: true }>, Extract<Actual, { effective: true }>>>().toBeNever();
+});
+
+it('rejects missing and extra fields, nested any and never, and non-array collections in Spec replies', () => {
+  type Row = { fields: unknown; id: string };
+  type Page = { rows: Row[] };
+  expectTypeOf<ShapeDrift<Page, { rows: { fields: unknown }[] }>>().not.toBeNever();
+  expectTypeOf<ShapeDrift<Page, { rows: (Row & { extra: boolean })[] }>>().not.toBeNever();
+  expectTypeOf<ShapeDrift<Page, { rows: { fields: ReturnType<typeof JSON.parse>; id: string }[] }>>().not.toBeNever();
+  expectTypeOf<ShapeDrift<Page, { rows: { fields: never; id: string }[] }>>().not.toBeNever();
+  expectTypeOf<ShapeDrift<Page, { rows: never[] }>>().not.toBeNever();
+  expectTypeOf<ShapeDrift<Page, { rows: Record<string, Row> }>>().not.toBeNever();
+});
+
+it('marks the same Spec handlers that Menu Dispatch registers', () => {
+  const registry = createMenuDispatchRegistry([server]);
+  for (const [declared, registered] of [
+    [server.endpoints, registry.endpoint], [server.actions, registry.action],
+  ] as const) {
+    for (const entry of declared.filter(({ spec }) => /^logKnowledge\.(modelSpec|spec)(?!SubjectItems)/.test(spec.id))) {
+      expect(registered(entry.spec.id), entry.spec.id).toBe(entry);
+      expect(hasTypedHandler(entry), entry.spec.id).toBe(true);
+    }
+  }
+});
 
 it('registered item reads preserve the list, current and historical detail wire fields', () => {
   type List = Success<'items'>;

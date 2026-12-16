@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { modelSpecRevisions, specSwChanges } from '../../../db/schema/knowledge.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -333,6 +334,22 @@ describe.skipIf(!runIntegration)('model spec schema and reads (#1196 a)', () => 
   });
 
   describe('logKnowledge.modelSpec', () => {
+    it('matches Drizzle enums to the deployed Spec CHECK values', async () => {
+      const expected = {
+        model_spec_revision_state_check: modelSpecRevisions.state.enumValues,
+        spec_sw_change_target_kind_check: specSwChanges.targetKind.enumValues,
+        spec_sw_change_change_kind_check: specSwChanges.changeKind.enumValues,
+      };
+      const { rows } = await appSql(
+        'select conname, pg_get_constraintdef(oid) as definition from pg_constraint where connamespace = \'knowledge\'::regnamespace and conname = any($1)',
+        [Object.keys(expected)],
+      );
+      const deployed = Object.fromEntries(rows.map(({ conname, definition }: { conname: string; definition: string }) =>
+        [conname, [...definition.matchAll(/'([^']+)'::text/g)].map(([, value]) => value)],
+      ));
+      expect(deployed).toEqual(expected);
+    });
+
     it('answers ok with null data when the model has no published revision (none, or only drafts)', async () => {
       await revision(WORKSPACE_ID, ids.m2 as string, 1, { publish: false, modules: ['draft-only'], events: [['draft-only', 'D1']] });
       for (const modelId of [ids.m3, ids.m2, randomUUID()]) {
