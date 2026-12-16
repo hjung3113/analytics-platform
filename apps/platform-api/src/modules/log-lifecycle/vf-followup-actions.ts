@@ -1,12 +1,12 @@
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { createAuditService, type AuditService } from '../core/audit/audit-service.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import { MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { canonicalJson } from '../platform-port/index.js';
 import {
   applicableVfDecisions, canTransitionVfFollowup, parseVfFollowupCancel, parseVfFollowupCreate, vfDecisionSetDigest,
-  VF_FOLLOWUP_CANCEL_INPUT_KEYS, VF_FOLLOWUP_CREATE_INPUT_KEYS, type VfFrozenDecision,
+  VF_FOLLOWUP_CANCEL_INPUT_KEYS, VF_FOLLOWUP_CREATE_INPUT_KEYS, type VfFollowupKind, type VfFrozenDecision,
 } from './domain/vf-followup.js';
 import { vfReasonNeedsReentry } from './domain/vf-human-input.js';
 import { vfRequestVisible } from './repositories/access-visibility.js';
@@ -25,9 +25,26 @@ export const VF_FOLLOWUP_REQUEST_PERMISSION = {
 
 const invalid = (field: string, code: string) => new MenuActionInvalidError([{ path: [field], code }]);
 
-function creationData(row: VfFollowupRow) {
+type VfFollowupCreateResult = {
+  data: {
+    followupId: string;
+    requestId: string;
+    kind: VfFollowupKind;
+    state: 'queued';
+    verdictRevision: string;
+    decisionSetDigest: string | null;
+  };
+  version: null;
+};
+
+type VfFollowupCancelResult = {
+  data: { followupId: string; state: 'cancelled' };
+  version: null;
+};
+
+function creationData(row: VfFollowupRow): VfFollowupCreateResult['data'] {
   return {
-    followupId: row.id, requestId: row.requestId, kind: row.kind, state: 'queued' as const,
+    followupId: row.id, requestId: row.requestId, kind: row.kind, state: 'queued',
     verdictRevision: row.verdictRevision, decisionSetDigest: row.decisionSetDigest,
   };
 }
@@ -47,7 +64,7 @@ function followupAudit(row: VfFollowupRow, actorId: string, event: 'requested' |
   };
 }
 
-export function vfFollowupActions({ checkService }: { checkService: CheckService }): MenuActionDeclaration[] {
+export function vfFollowupActions({ checkService }: { checkService: CheckService }) {
   const audit = createAuditService();
   const permission = VF_FOLLOWUP_REQUEST_PERMISSION;
   const createAccess = vfHumanAccess(checkService, permission.capability, { idKey: 'requestId', visible: vfRequestVisible });
@@ -57,7 +74,7 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
     idempotencyKeyFormat: 'uuid-v4', invalidates: ['logLifecycle.vfReviewItems'],
   } as const;
 
-  return [{
+  const create = markTypedHandler({
     receiptPaths: {
       targets: ['followupId', 'requestId'],
       fixed: ['decisionSetDigest', 'kind', 'state'],
@@ -68,14 +85,14 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
       ['lifecycle.request', replayField(receipt, 'requestId')],
       ['lifecycle.followup', replayField(receipt, 'followupId')],
     ),
-    spec: { ...commonSpec, id: 'logLifecycle.vfFollowupCreate', inputKeys: VF_FOLLOWUP_CREATE_INPUT_KEYS },
+    spec: { ...commonSpec, id: 'logLifecycle.vfFollowupCreate' as const, inputKeys: VF_FOLLOWUP_CREATE_INPUT_KEYS },
     authorize: createAccess.authorize,
     authorizeAtCommit: (actor, tx) => createAccess.canAct(tx, actor),
     validate(input) {
       const parsed = parseVfFollowupCreate(input);
       return parsed.success ? [] : parsed.fields;
     },
-    async handle(tx, actor, raw, { idempotencyKey: creationCommandId }) {
+    async handle(tx, actor, raw, { idempotencyKey: creationCommandId }): Promise<VfFollowupCreateResult> {
       const parsed = parseVfFollowupCreate(raw);
       if (!parsed.success) throw new MenuActionInvalidError(parsed.fields);
       const input = parsed.data;
@@ -128,20 +145,22 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
       await audit.record(tx, followupAudit(created, actorId, 'requested'));
       return { data: creationData(created), version: null };
     },
-  }, {
+  } satisfies MenuActionDeclaration);
+
+  const cancel = markTypedHandler({
     receiptPaths: { targets: ['followupId'], fixed: ['state'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.followup', input.followupId],
       ['lifecycle.followup', replayField(receipt, 'followupId')],
     ),
-    spec: { ...commonSpec, id: 'logLifecycle.vfFollowupCancel', inputKeys: VF_FOLLOWUP_CANCEL_INPUT_KEYS },
+    spec: { ...commonSpec, id: 'logLifecycle.vfFollowupCancel' as const, inputKeys: VF_FOLLOWUP_CANCEL_INPUT_KEYS },
     authorize: cancelAccess.authorize,
     authorizeAtCommit: (actor, tx) => cancelAccess.canAct(tx, actor),
     validate(input) {
       const parsed = parseVfFollowupCancel(input);
       return parsed.success ? [] : parsed.fields;
     },
-    async handle(tx, actor, raw) {
+    async handle(tx, actor, raw): Promise<VfFollowupCancelResult> {
       const parsed = parseVfFollowupCancel(raw);
       if (!parsed.success) throw new MenuActionInvalidError(parsed.fields);
       const { followupId, reason } = parsed.data;
@@ -155,5 +174,7 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
       await audit.record(tx, followupAudit(row, actor.actor_id, 'cancelled'));
       return { data: { followupId, state: 'cancelled' }, version: null };
     },
-  }];
+  } satisfies MenuActionDeclaration);
+
+  return [create, cancel];
 }
