@@ -15,9 +15,9 @@ import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/repla
 import type { Tx } from '../../db/tx.js';
 import { findWorkspaceActor } from '../auth/index.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
@@ -47,7 +47,7 @@ export interface DraftActionDeps {
 
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
-export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
+export function draftActions(deps: DraftActionDeps) {
   const core = draftCores(deps);
   const { lockOwn, replayOwn, record } = core;
 
@@ -76,8 +76,8 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
     return row;
   }
 
-  const base = (op: DraftOp, concurrency: 'none' | 'version') => ({
-    id: `logKnowledge.${op}`,
+  const base = <Op extends DraftOp>(op: Op, concurrency: 'none' | 'version') => ({
+    id: `logKnowledge.${op}` as const,
     menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
     inputKeys: DRAFT_INPUT_KEYS[op],
     permission: DRAFT_MENU_PERMISSION,
@@ -89,7 +89,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
   const answer = draftAnswer;
 
   // ---- create -------------------------------------------------------------------------------------------------
-  const draftCreate: MenuActionDeclaration = {
+  const draftCreate = markTypedHandler({
     receiptPaths: { targets: ['id'], fixed: ['payloadDigest', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.item', input.targetItemId],
@@ -101,7 +101,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
     spec: base('draftCreate', 'none'),
     authorize,
     validate: (input) => validateDraftInput('draftCreate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = head('draftCreate', input);
       const authKind = authorAuthNow();
@@ -126,10 +126,10 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
         validatorRef: ref,
       });
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // ---- update -------------------------------------------------------------------------------------------------
-  const draftUpdate: MenuActionDeclaration = {
+  const draftUpdate = markTypedHandler({
     receiptPaths: { targets: ['id'], fixed: ['payloadDigest', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.draft', input.id],
@@ -142,7 +142,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
     authorize,
     validate: (input) => validateDraftInput('draftUpdate', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const value = head('draftUpdate', input);
       const before = await lockExisting(tx, actor, value.id, 'draftUpdate');
       // The answer does not depend on the version the caller holds: a final draft is `illegal_transition`.
@@ -151,17 +151,17 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
       if (!parsed.ok) throw new MenuActionInvalidError(parsed.errors);
       return core.updateDraft(tx, actor, before, parsed.value);
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // ---- submit -------------------------------------------------------------------------------------------------
-  const draftSubmit: MenuActionDeclaration = {
+  const draftSubmit = markTypedHandler({
     receiptPaths: { targets: ['id'], fixed: ['payloadDigest', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.draft', input.id], ['knowledge.draft', replayField(receipt, 'id')]),
     spec: base('draftSubmit', 'version'),
     authorize,
     validate: (input) => validateDraftInput('draftSubmit', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = head('draftSubmit', input);
       const before = await lockExisting(tx, actor, value.id, 'draftSubmit');
@@ -171,17 +171,17 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
       await record(tx, actor, 'submitted', after, digest, before.status);
       return answer(after, digest);
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // ---- withdraw -----------------------------------------------------------------------------------------------
-  const draftWithdraw: MenuActionDeclaration = {
+  const draftWithdraw = markTypedHandler({
     receiptPaths: { targets: ['id'], fixed: ['payloadDigest', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.draft', input.id], ['knowledge.draft', replayField(receipt, 'id')]),
     spec: base('draftWithdraw', 'version'),
     authorize,
     validate: (input) => validateDraftInput('draftWithdraw', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = head('draftWithdraw', input);
       const before = await lockExisting(tx, actor, value.id, 'draftWithdraw');
@@ -197,7 +197,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
       await record(tx, actor, 'withdrawn', after, digest, before.status);
       return answer(after, digest);
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [draftCreate, draftUpdate, draftSubmit, draftWithdraw];
 }
