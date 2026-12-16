@@ -16,7 +16,7 @@ import {
   softwareVersions,
 } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
-import type { EvidencePointer } from '../domain/item-input.js';
+import type { Assessment, EvidencePointer } from '../domain/item-input.js';
 import { type Viewer, canSeeItem, canSeeModel, canSeeSoftware, lockOwnerAccess } from './access-visibility.js';
 import { allocateItemNo } from './item-number.js';
 import { enqueueItems } from './search-outbox.js';
@@ -227,9 +227,7 @@ export async function appendAssessment(
   workspaceId: string,
   actorId: string,
   item: ItemRow,
-  dimension: 'verification' | 'processing',
-  newState: string,
-  rationale: string,
+  { dimension, newState, rationale }: Assessment,
 ): Promise<ItemRow> {
   const priorState = dimension === 'verification' ? item.verificationState : item.processingState;
   await tx.insert(itemAssessmentEvents).values({
@@ -242,15 +240,14 @@ export async function appendAssessment(
     rationale,
     actorId,
   });
-  // The action parser checks newState against the selected dimension before calling this writer.
   return bump(
     tx,
     workspaceId,
     item.id,
     actorId,
     dimension === 'verification'
-      ? { verificationState: newState as ItemRow['verificationState'] }
-      : { processingState: newState as ItemRow['processingState'] },
+      ? { verificationState: newState }
+      : { processingState: newState },
   );
 }
 

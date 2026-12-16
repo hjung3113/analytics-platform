@@ -37,7 +37,12 @@ import {
   type importPaste,
   type importResolve,
   type importValidate,
+  type itemAssess,
+  type itemCreate,
+  type itemDerive,
   type itemDetailEndpoint,
+  type itemRevise,
+  type itemSetArchived,
   type itemsEndpoint,
   importActionSpecs,
   importEndpointSpecs,
@@ -108,7 +113,7 @@ type Reply<Name extends string> =
 type Success<Name extends string> = Extract<Reply<Name>, { outcome: 'ok' }>['data'];
 
 type MenuData<Spec extends { readonly _types?: { data: unknown } }> = NonNullable<Spec['_types']>['data'];
-type ImportActionReply<Name extends string> = Awaited<ReturnType<
+type ActionReply<Name extends string> = Awaited<ReturnType<
   Extract<typeof server.actions[number], { spec: { id: `logKnowledge.${Name}` } }>['handle']
 >>;
 
@@ -133,10 +138,14 @@ it('registered item reads preserve the list, current and historical detail wire 
   expectTypeOf<Detail>().not.toBeAny();
   expectTypeOf<Detail>().not.toBeNever();
   expectTypeOf<keyof Detail>().toEqualTypeOf<keyof MenuDetail>();
-  // The deferred or grandfathered columns still project text.
+  type AssessmentState = MenuList['rows'][number]['verificationState' | 'processingState'];
+  // The grandfathered columns still project text.
   type TextFields<Row, Fields extends keyof Row> = { [K in keyof Row]: K extends Fields ? string : Row[K] };
   type Collections = {
-    assessments: TextFields<MenuDetail['assessments'][number], 'priorState' | 'newState'>[];
+    assessments: (Omit<MenuDetail['assessments'][number], 'priorState' | 'newState'> & {
+      priorState: AssessmentState;
+      newState: AssessmentState;
+    })[];
     links: TextFields<WithOwner<MenuDetail['links'][number]>, 'kind'>[];
     subjects: TextFields<MenuDetail['subjects'][number], 'targetKind' | 'subjectRelation'>[];
     relations: TextFields<MenuDetail['relations'][number], 'kind' | 'predicate'>[];
@@ -151,6 +160,19 @@ it('registered item reads preserve the list, current and historical detail wire 
   expectTypeOf<Detail['revision']['evidence'][number]['fileName']>().toEqualTypeOf<string | null | undefined>();
   expectTypeOf<Detail['revision']['evidence'][number]['deleted']>().toEqualTypeOf<boolean | undefined>();
   expectTypeOf<Detail['archivedAttachmentIds']>().toEqualTypeOf<string[]>();
+});
+
+it('registered item writes return the menu receipts and a version', () => {
+  type Expected = {
+    itemCreate: { data: MenuData<typeof itemCreate>; version: string };
+    itemRevise: { data: MenuData<typeof itemRevise>; version: string };
+    itemAssess: { data: MenuData<typeof itemAssess>; version: string };
+    itemDerive: { data: MenuData<typeof itemDerive>; version: string };
+    itemSetArchived: { data: MenuData<typeof itemSetArchived>; version: string };
+  };
+  type Registered = { [Name in keyof Expected]: ActionReply<Name> };
+  expectTypeOf<WireDrift<Expected, Registered>>().toBeNever();
+  expectTypeOf<WireDrift<Registered, Expected>>().toBeNever();
 });
 
 it('the registered import detail returns the full page and required null data on refusal', () => {
@@ -179,7 +201,7 @@ it('the registered staging actions return the declared step fields and versions'
     importResolve: { data: Resolved; version: string };
     importCancel: { data: Step; version: string };
   };
-  type RegisteredSteps = { [Name in keyof StepReplies]: ImportActionReply<Name> };
+  type RegisteredSteps = { [Name in keyof StepReplies]: ActionReply<Name> };
   expectTypeOf<MenuData<typeof importMap>>().toEqualTypeOf<ImportStepResult>();
   expectTypeOf<MenuData<typeof importValidate>>().toEqualTypeOf<ImportStepResult>();
   expectTypeOf<MenuData<typeof importCancel>>().toEqualTypeOf<ImportStepResult>();
@@ -189,7 +211,7 @@ it('the registered staging actions return the declared step fields and versions'
 });
 
 it('the registered paste action returns the complete menu receipt with a null version', () => {
-  type Paste = ImportActionReply<'importPaste'>;
+  type Paste = ActionReply<'importPaste'>;
   type Expected = { data: MenuData<typeof importPaste>; version: null };
   expectTypeOf<MenuData<typeof importPaste>>().toEqualTypeOf<ImportPasteResult>();
   expectTypeOf<WireDrift<Expected, Paste>>().toBeNever();
@@ -197,7 +219,7 @@ it('the registered paste action returns the complete menu receipt with a null ve
 });
 
 it('the registered apply action returns progress and every refusal with a null version', () => {
-  type Apply = ImportActionReply<'importApply'>;
+  type Apply = ActionReply<'importApply'>;
   expectTypeOf<MenuData<typeof importApply>>().branded.toEqualTypeOf<ImportApplyResult>();
   expectTypeOf<WireDrift<{ data: ImportApplyResult; version: null }, Apply>>().toBeNever();
   expectTypeOf<WireDrift<Apply['data'], ImportApplyResult>>().toBeNever();
