@@ -1,4 +1,4 @@
-import type { RoundLogFileDeleteInput, RoundLogFileDeleteReceipt } from '@ap/contract-schemas/log-archive-inspector';
+import type { RoundLogFileDeleteInput } from '@ap/contract-schemas/log-archive-inspector';
 import { projectMaterialDeleteReason } from '@ap/feature-shared';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -10,7 +10,7 @@ import { uuid } from '../../lib/input/fields.js';
 import { deleteParentFile } from '../attachments/index.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
@@ -33,10 +33,10 @@ export async function lockArchiveOwner(tx: Tx, actor: PlatformActor, attachmentI
   return { projectId, ...file };
 }
 
-export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDeclaration {
+export function roundLogFileDeleteAction(deps: LogLifecycleDeps) {
   const allowed: MenuActionDeclaration['authorize'] = async (actor, tx) =>
     currentAuthContext().kind === 'session' && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx });
-  return {
+  return markTypedHandler({
     spec: {
       id: 'logLifecycle.roundLogFileDelete', menuId: LOG_MODELS_MENU_ID, permission: 'console:access',
       inputKeys: ['attachmentId', 'reason'], requiresScope: false, concurrency: 'none',
@@ -62,7 +62,7 @@ export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDecl
       const { roundId, projectId, ownerSoftwareId } = target;
       const workspaceId = actor.workspace_id;
       const actorId = actor.actor_id;
-      const deleted: RoundLogFileDeleteReceipt | null = await deleteParentFile(tx, {
+      const deleted = await deleteParentFile(tx, {
         attachmentId, parentKind: 'validation_round_log', parentId: roundId, workspaceId, actorId, reason,
       }, async (id) => {
         const [tombstone] = await tx.insert(roundLogFileDeletions).values({ workspaceId, roundId, attachmentId: id, actorId, reason })
@@ -78,5 +78,5 @@ export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDecl
       if (!deleted) throw new MenuActionNotFoundError();
       return { data: deleted, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 }

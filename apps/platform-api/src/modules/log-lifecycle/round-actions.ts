@@ -1,4 +1,4 @@
-import { ROUND_RESULT_SEND_ID, type RoundResultSendReceipt } from '@ap/contract-schemas';
+import { ROUND_RESULT_SEND_ID } from '@ap/contract-schemas';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { roundLogFiles, roundLogSampleSet } from '@ap/contract-schemas/log-archive-inspector';
 import { roundLogFiles as roundLogFileTable } from '../../db/schema/log-lifecycle.js';
@@ -19,6 +19,7 @@ import {
   type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionInvalidError,
   MenuActionNotFoundError,
 } from '../menu-dispatch/types.js';
@@ -58,7 +59,7 @@ export interface RoundActionDeps {
 
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
-export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
+export function roundActions(deps: RoundActionDeps) {
   const audit = createAuditService();
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
@@ -208,7 +209,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
 
   const authorizeResultSend = async (actor: PlatformActor, tx: Tx) =>
     currentAuthContext().kind === 'session' && authorize(actor, tx);
-  const roundResultSend: MenuActionDeclaration = {
+  const roundResultSend = markTypedHandler({
     receiptPaths: { targets: ['roundId'], metadata: { eventId: 'Result send event visible through its checked Round.' } },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.round', input.roundId], ['lifecycle.round', replayField(receipt, 'roundId')],
@@ -223,7 +224,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     },
     authorizeAtCommit: authorizeResultSend,
     validate: (input) => validateLifecycleInput('roundResultSend', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const parsed = parseLifecycleInput('roundResultSend', input);
       if (!parsed.ok) throw new Error('action roundResultSend: validate passed but parse failed');
       const { roundId, recipient } = parsed.value;
@@ -248,9 +249,9 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
         subject_type: 'validation_round', subject_id: round.id, summary: 'validation round result sent',
         detail: { projectId: project.id, eventId },
       });
-      return { data: { roundId: round.id, eventId } satisfies RoundResultSendReceipt, version: null };
+      return { data: { roundId: round.id, eventId }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration & { spec: { id: typeof ROUND_RESULT_SEND_ID } });
 
   // Manual validation attachment (#1451, D6): link pre-uploaded attachments (`POST /attachments`, uploaded by the caller) to a round
   // as parent kind `validation_round`. Write right = `lifecycle.round.manage` like the other round writes; only an open
@@ -310,5 +311,5 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     },
   };
 
-  return [roundOpen, roundClose, roundResultSend, roundEvidenceAttach];
+  return [roundOpen, roundClose, roundResultSend, roundEvidenceAttach] as const;
 }
