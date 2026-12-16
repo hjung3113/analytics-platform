@@ -10,7 +10,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { createAuditService } from '../core/audit/audit-service.js';
-import type { EndpointHandlerArgs, EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointHandlerArgs, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { withAttemptRuleSets } from './attempt-rule-set.js';
 import type { LogLifecycleDeps } from './deps.js';
@@ -71,15 +71,15 @@ function declare<const Name extends string, T, Result extends EndpointResult>(
 export function requestEndpoints(deps: LogLifecycleDeps) {
   const audit = createAuditService();
   return [
-    declare(deps, 'queueStatus', [], () => ({ ok: true, value: null }), async (actor) => ({
+    markTypedHandler(declare(deps, 'queueStatus', [], () => ({ ok: true, value: null }), async (actor) => ({
       outcome: 'ok',
       data: await deps.db.transaction(tx => readQueueStatus(tx, viewerOf(actor))),
-    })),
-    declare(deps, 'requests', REQUEST_PARAM_KEYS, parseRequestListParams, async (actor, query) => ({
+    }))),
+    markTypedHandler(declare(deps, 'requests', REQUEST_PARAM_KEYS, parseRequestListParams, async (actor, query) => ({
       outcome: 'ok',
       data: await listRequests(deps.db, actor.workspace_id, query, viewerOf(actor)),
-    })),
-    declare(deps, 'requestDetail', REQUEST_DETAIL_PARAM_KEYS, parseRequestDetailParams, async (actor, requestId) => {
+    }))),
+    markTypedHandler(declare(deps, 'requestDetail', REQUEST_DETAIL_PARAM_KEYS, parseRequestDetailParams, async (actor, requestId) => {
       // The core read first, in its own transaction; the RuleSet link lookups (#1496) run after it on the pool, outside that
       // transaction (a failed statement aborts its transaction) and a rejected lookup only marks the attempts `unavailable`.
       const detail = await deps.db.transaction((tx) => getRequestDetail(tx, actor.workspace_id, requestId, viewerOf(actor)));
@@ -89,24 +89,24 @@ export function requestEndpoints(deps: LogLifecycleDeps) {
           })
         : null;
       return { outcome: 'ok', data };
-    }),
-    declare(deps, 'ruleResults', RULE_RESULT_PARAM_KEYS, parseRuleResultParams, async (actor, query) => ({
+    })),
+    markTypedHandler(declare(deps, 'ruleResults', RULE_RESULT_PARAM_KEYS, parseRuleResultParams, async (actor, query) => ({
       outcome: 'ok',
       data: await listRuleResults(deps.db, actor.workspace_id, query, viewerOf(actor)),
-    })),
+    }))),
     // The in-house grade / mark declaration (#1778), for the columns and filters of the rule results and the opinion list.
-    declare(deps, 'opinionScale', OPINION_SCALE_PARAM_KEYS, () => ({ ok: true, value: null }), async (actor) => ({
+    markTypedHandler(declare(deps, 'opinionScale', OPINION_SCALE_PARAM_KEYS, () => ({ ok: true, value: null }), async (actor) => ({
       outcome: 'ok',
       data: (await getQueueSettings(deps.db, actor.workspace_id)).opinionScale,
-    })),
+    }))),
     // The opinions of one attempt, newest first, with the note text (the only read that returns it). Same visibility as `ruleResults`.
-    declare(deps, 'opinions', OPINION_PARAM_KEYS, parseOpinionListParams, async (actor, query) =>
+    markTypedHandler(declare(deps, 'opinions', OPINION_PARAM_KEYS, parseOpinionListParams, async (actor, query) =>
       deps.db.transaction(async (tx) => {
         const scale = (await getQueueSettings(tx, actor.workspace_id)).opinionScale;
         return { outcome: 'ok' as const, data: await listOpinions(tx, actor.workspace_id, query, scale, viewerOf(actor)) };
       }),
-    ),
-    declare(deps, 'diagnostics', DIAGNOSTIC_LIST_KEYS, parseDiagnosticListParams, async (actor, query) => {
+    )),
+    markTypedHandler(declare(deps, 'diagnostics', DIAGNOSTIC_LIST_KEYS, parseDiagnosticListParams, async (actor, query) => {
       if (currentAuthContext().kind === 'token') return { outcome: 'forbidden', data: null, message: 'diagnostic reads need a login session' };
       return deps.db.transaction(async (tx) => {
         const target = await diagnosticTarget(tx, actor.workspace_id, query.attemptId, viewerOf(actor));
@@ -119,8 +119,8 @@ export function requestEndpoints(deps: LogLifecycleDeps) {
         });
         return { outcome: 'ok' as const, data };
       });
-    }),
-    declare(deps, 'diagnosticItem', DIAGNOSTIC_ITEM_KEYS, parseDiagnosticItemParams, async (actor, query) => {
+    })),
+    markTypedHandler(declare(deps, 'diagnosticItem', DIAGNOSTIC_ITEM_KEYS, parseDiagnosticItemParams, async (actor, query) => {
       if (currentAuthContext().kind === 'token') return { outcome: 'forbidden', data: null, message: 'diagnostic reads need a login session' };
       return deps.db.transaction(async (tx) => {
         const target = await diagnosticTarget(tx, actor.workspace_id, query.attemptId, viewerOf(actor));
@@ -133,8 +133,8 @@ export function requestEndpoints(deps: LogLifecycleDeps) {
         });
         return { outcome: 'ok' as const, data };
       });
-    }),
-    declare(deps, 'evidenceStates', EVIDENCE_STATES_PARAM_KEYS, parseEvidenceStatesParams, async (actor, ruleResultId) => {
+    })),
+    markTypedHandler(declare(deps, 'evidenceStates', EVIDENCE_STATES_PARAM_KEYS, parseEvidenceStatesParams, async (actor, ruleResultId) => {
       if (currentAuthContext().kind === 'token') return { outcome: 'forbidden', data: null, message: 'evidence state reads need a login session' };
       return deps.db.transaction(async (tx) => {
         const viewer = viewerOf(actor);
@@ -143,8 +143,8 @@ export function requestEndpoints(deps: LogLifecycleDeps) {
         const allowed = await holdsExcerptRead(tx, actor.workspace_id, target.sourceOwner, actor.actor_id);
         return { outcome: 'ok' as const, data: await readEvidenceStates(tx, actor.workspace_id, ruleResultId, viewer, allowed) };
       });
-    }),
-    declare(deps, 'excerpt', EXCERPT_PARAM_KEYS, parseExcerptParams, async (actor, q) => {
+    })),
+    markTypedHandler(declare(deps, 'excerpt', EXCERPT_PARAM_KEYS, parseExcerptParams, async (actor, q) => {
       // Human sessions only: no token can hold the per-source right, and a token read would have no person to audit.
       if (currentAuthContext().kind === 'token') return { outcome: 'forbidden', data: null, message: 'excerpt reads need a login session' };
       return deps.db.transaction(async (tx) => {
@@ -167,6 +167,6 @@ export function requestEndpoints(deps: LogLifecycleDeps) {
         });
         return { outcome: 'ok' as const, data: { ruleResultId: q.ruleResultId, evidenceIndex: q.evidenceIndex, deleted: read.deleted, excerpt: read.excerpt } };
       });
-    }),
+    })),
   ];
 }
