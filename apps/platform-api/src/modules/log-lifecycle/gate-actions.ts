@@ -19,8 +19,8 @@ import { createAuditService } from '../core/audit/audit-service.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
+  markTypedHandler,
   type MenuActionDeclaration,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
@@ -60,7 +60,7 @@ export interface GateActionDeps {
 
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
-export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
+export function gateActions(deps: GateActionDeps) {
   const audit = createAuditService();
 
   const authorize = async (actor: PlatformActor, tx: Tx): Promise<boolean> => {
@@ -74,14 +74,14 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
     return actorIsHuman(tx, actor.workspace_id, actor.actor_id);
   };
 
-  const gateDecide: MenuActionDeclaration = {
+  const gateDecide = markTypedHandler({
     receiptPaths: {
       fixed: ['stage', 'version'],
       metadata: { gateDecisionId: 'Append-only Gate decision visible through its checked Round.' },
     },
     replayTargets: (input) => replayTargetsOf(['lifecycle.round', input.roundId]),
     spec: {
-      id: 'logLifecycle.gateDecide',
+      id: 'logLifecycle.gateDecide' as const,
       menuId: LOG_MODELS_MENU_ID,
       inputKeys: GATE_INPUT_KEYS,
       permission: LIFECYCLE_GATE_MENU_PERMISSION,
@@ -99,7 +99,7 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
       const project = await lockRoundProject(tx, ws, projectId, input.roundId as string, viewerOf(actor));
       return project ? String(project.rowVersion) : null;
     },
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseGateInput(input);
       if (!parsed.ok) throw new Error('action gateDecide: validate passed but parse failed');
@@ -200,7 +200,7 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
       });
       return { data: { gateDecisionId, stage: to, selfApproved, version: String(version) }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [gateDecide];
 }

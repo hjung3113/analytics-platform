@@ -206,11 +206,22 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('development project mat
     const remove = () => act(admin, 'projectMaterialDelete', { attachmentId, reason: 'Replaced' }, deleteKey);
     const added = (await attach()).json();
     expect(added).toMatchObject({ outcome: 'ok', data: { attachmentIds: [attachmentId] } });
-    expect((await attach()).json()).toMatchObject({ outcome: 'ok', data: added.data, replayed: true });
+    expect(added).toMatchObject({ version: null, replayed: false });
+    expect(added.data).toEqual({ attachmentIds: [attachmentId] });
+    const attachReplay = (await attach()).json();
+    expect(attachReplay).toMatchObject({ outcome: 'ok', data: added.data, replayed: true });
+    expect(attachReplay.version).toBeNull();
+    expect(attachReplay.data).toEqual(added.data);
     const deleted = (await remove()).json();
     expect(deleted.outcome).toBe('ok');
+    expect(deleted).toMatchObject({ version: null, replayed: false });
+    const { rows } = await sql('select id from log_lifecycle.project_material_deletion where project_id = $1 and attachment_id = $2', [projectId, attachmentId]);
+    expect(deleted.data).toEqual({ attachmentId, eventId: defined(rows[0]).id });
     expect((await attach()).json()).toMatchObject({ outcome: 'not_found', data: null });
-    expect((await remove()).json()).toMatchObject({ outcome: 'ok', data: deleted.data, replayed: true });
+    const deleteReplay = (await remove()).json();
+    expect(deleteReplay).toMatchObject({ outcome: 'ok', data: deleted.data, replayed: true });
+    expect(deleteReplay.version).toBeNull();
+    expect(deleteReplay.data).toEqual(deleted.data);
   });
 
   it('keeps the list on the snapshot that admitted the viewer', async () => {
