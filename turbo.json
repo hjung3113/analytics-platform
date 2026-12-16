@@ -116,6 +116,29 @@
         "@ap/contract-schemas#build"
       ]
     },
+    "@ap/components#test": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts"]
+    },
+    "@ap/components#typecheck": {
+      "dependsOn": ["transit"],
+      "env": ["AP_TSC"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts"]
+    },
+    "@ap/menu-hw-time#test": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts"]
+    },
+    "@ap/menu-hw-time#typecheck": {
+      "dependsOn": ["transit"],
+      "env": ["AP_TSC"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts"]
+    },
+    "@ap/platform-e2e#typecheck": {
+      "dependsOn": ["transit"],
+      "env": ["AP_TSC"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts"]
+    },
     "@eqv/core#test": {
       "dependsOn": [
         "transit"
