@@ -1,0 +1,1 @@
+ALTER TABLE "log_lifecycle"."vf_review_item" ADD COLUMN "title" text;

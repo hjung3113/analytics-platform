@@ -76,9 +76,9 @@ function slicePage<Row extends RowKey>(
 
 function rowFields(tip: WorkspaceVfTip, item: WorkspaceVfItemClassification) {
   const { requestId, projectId, roundId, attemptId, modelId, modelCode, softwareId, softwareLabel, roundSeq } = tip;
-  const { itemId, itemKind, reviewKind, reviewState } = item;
+  const { itemId, title, itemKind, reviewKind, reviewState } = item;
   return { requestId, projectId, roundId, attemptId, modelId, modelCode, softwareId, softwareLabel, roundSeq,
-    itemId, itemKind, reviewKind, reviewState };
+    itemId, ...(title === undefined ? {} : { title }), itemKind, reviewKind, reviewState };
 }
 
 function decisionSummary(decision: WorkspaceVfDecisionRow, displayName: string | null) {

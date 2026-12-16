@@ -176,6 +176,17 @@ it('shows header starts, bounded lists, server totals, and review evidence witho
     .toMatchObject({ order: 'oldest', limit: 4 });
 });
 
+it('uses the review title with the original item route and tooltip', async () => {
+  mount({ respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows: [{ ...queueRow, title: '합성 공정 검수' }, { ...queueRow, itemId: 'legacy-id' }], total: 2 })
+    : answer({ rows: [model], total: 1 }) });
+
+  const link = await screen.findByRole('link', { name: /^합성 공정 검수 · 결함 후보/ });
+  expect(link).toHaveAttribute('title', expect.stringContaining('VF-001'));
+  expect(link).toHaveAttribute('href', expect.stringContaining('vfItem=VF-001'));
+  expect(screen.getByRole('link', { name: /^legacy-id · 결함 후보/ })).toBeVisible();
+});
+
 const firstReviewItemId = '12345678-0000-4000-8000-000000000001';
 const secondReviewItemId = '12345678-0000-4000-8000-000000000002';
 

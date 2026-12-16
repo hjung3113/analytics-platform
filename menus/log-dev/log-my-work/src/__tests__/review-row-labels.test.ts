@@ -67,3 +67,21 @@ it('extends a UUID only as far as needed against all visible item IDs', () => {
     '12345678-000…', '12345678-1…', '12345678-00-extra',
   ]);
 });
+
+it('uses review titles and keeps repeated titles and requests distinguishable', () => {
+  const rows = [
+    { ...row(requestA, 'VF-001'), title: 'Review valve timing' },
+    { ...row(requestB, 'VF-001'), title: 'Review valve timing' },
+    { ...row(requestA, 'VF-002'), title: 'Review valve timing' },
+    { ...row(requestA, 'VF-003'), title: 'Review cycle count' },
+    row(requestA, 'VF-004'),
+  ];
+  const labels = reviewRowLabels(rows, { lang: 'en' });
+  expect(rows.map(row => labels.get(row))).toEqual([
+    { itemText: 'Review valve timing · VF-001', requestSuffix: ' · request aaaaaaaa-0' },
+    { itemText: 'Review valve timing · VF-001', requestSuffix: ' · request aaaaaaaa-1' },
+    { itemText: 'Review valve timing · VF-002', requestSuffix: '' },
+    { itemText: 'Review cycle count', requestSuffix: '' },
+    { itemText: 'VF-004', requestSuffix: '' },
+  ]);
+});

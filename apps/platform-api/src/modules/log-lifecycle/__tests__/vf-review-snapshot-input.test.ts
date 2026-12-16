@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { canonicalJson } from '../../platform-port/index.js';
@@ -9,6 +11,10 @@ const item = {
   itemId: 'item:1', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
   checkIds: ['R1', 'R2'], memberCount: 1, claimDigest: hash, membershipDigest: hash,
   evidenceDigest: hash, ruleDigest: hash, contentRef: ref, membersRef: ref, evidenceRefs: [ref],
+};
+// Copied from VF's contracts/test-vectors/ap-review-item-title-payload-digest.json.
+const { vectors } = JSON.parse(readFileSync(new URL('./fixtures/ap-review-item-title-payload-digest.json', import.meta.url), 'utf8')) as {
+  vectors: { name: string; input: { requestId: string; attemptNo: number; body: unknown }; payloadDigest: string }[];
 };
 const body = { schemaVersion: 1, verdictRevision: 'rev:1', snapshotDigest: hash, items: [item] };
 
@@ -53,6 +59,27 @@ describe('VF snapshot input', () => {
     [{ ...body, items: [{ ...item, evidenceRefs: Array.from({ length: 21 }, () => ({})) }] }, ['items', 0, 'evidenceRefs']],
   ])('refuses oversized arrays before validating their entries', (input, path) => {
     expect(parseVfReviewSnapshot(input)).toEqual({ success: false, fields: [{ path, code: 'too_many' }] });
+  });
+
+  it('keeps the exact title in the payload hash and keeps the untitled legacy hash', () => {
+    const requestId = '5f56a27f-3f14-44e1-9a2a-7839445a4728';
+    const title = '검수 항목  Cafe\u0301 😀';
+    const named = { ...body, items: [{ ...item, title }] };
+    const legacy = parseVfReviewSnapshot(body);
+    const parsed = parseVfReviewSnapshot(named);
+    const renamed = parseVfReviewSnapshot({ ...body, items: [{ ...item, title: title.normalize() }] });
+    if (!legacy.success || !parsed.success || !renamed.success) throw new Error('expected valid snapshots');
+    expect(parsed.data).toEqual(named);
+    expect(legacy.data.items[0]).not.toHaveProperty('title');
+    expect(vfSnapshotPayloadDigest(requestId, 1, legacy.data)).toBe('fca26eaeb1c0b23a9041f7498a910ffa01ab56640e96cb80213819b2c3940aa4');
+    expect(vfSnapshotPayloadDigest(requestId, 1, parsed.data)).not.toBe(vfSnapshotPayloadDigest(requestId, 1, legacy.data));
+    expect(vfSnapshotPayloadDigest(requestId, 1, parsed.data)).not.toBe(vfSnapshotPayloadDigest(requestId, 1, renamed.data));
+  });
+
+  it.each(vectors)('matches the VF title payload hash for $name', ({ input, payloadDigest }) => {
+    const parsed = parseVfReviewSnapshot(input.body);
+    if (!parsed.success) throw new Error('expected a valid VF fixture');
+    expect(vfSnapshotPayloadDigest(input.requestId, input.attemptNo, parsed.data)).toBe(payloadDigest);
   });
 
   it('hashes canonical UTF-8 JSON over the request, attempt and ordered body', () => {
@@ -114,7 +141,7 @@ it('fits 500 items at the field maxima including four-byte UTF-8 text', () => {
   const uuid = (index: number) => `5f56a27f-3f14-44e1-9a2a-7839445a${String(index).padStart(4, '0')}`;
   const items = Array.from({ length: 500 }, (_, index) => ({
     ...item, itemId: String(index).padStart(200, 'i'), itemKind: 'group', memberCount: Number.MAX_SAFE_INTEGER,
-    reviewKind: 'review_candidate', reviewState: 'hold', candidateReasonCode: id, holdReasonCode: id,
+    title: wide(160), reviewKind: 'review_candidate', reviewState: 'hold', candidateReasonCode: id, holdReasonCode: id,
     checkIds: Array.from({ length: 100 }, (_, i) => String(i).padStart(200, 'c')),
     ruleResultIds: Array.from({ length: 20 }, (_, i) => uuid(i)),
     contentRef: artifact, membersRef: artifact, evidenceRefs: Array(20).fill(artifact),
@@ -128,7 +155,7 @@ it('fits 500 items at the field maxima including four-byte UTF-8 text', () => {
   }));
   const input = { ...body, verdictRevision: id, items, remerge: { followupId: uuid(42), attemptNo: Number.MAX_SAFE_INTEGER, baseVerdictRevision: id } };
   const bytes = Buffer.byteLength(JSON.stringify(input));
-  expect(bytes).toBeGreaterThan(512 * 1024);
+  expect(bytes).toBe(48_527_652);
   expect(bytes).toBeLessThan(VF_SNAPSHOT_BODY_LIMIT);
   const parsed = parseVfReviewSnapshot(input);
   expect(parsed.success, JSON.stringify({ bytes, fields: parsed.success ? [] : parsed.fields.slice(0, 3) })).toBe(true);

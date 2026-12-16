@@ -5,7 +5,7 @@ import { vfReasonNeedsReentry } from './vf-human-input.js';
 import { isVfDefectDecision, type VfDecisionInput } from './vf-item-decision.js';
 import type { VfReviewItem } from './vf-review-snapshot.js';
 
-type Item = Parameters<typeof applicableVfDecision>[0] & Pick<VfReviewItem, 'itemKind'> & { reviewKind: VfReviewKind };
+type Item = Parameters<typeof applicableVfDecision>[0] & Pick<VfReviewItem, 'itemKind'> & { reviewKind: VfReviewKind; title?: string | null | undefined };
 type ReviewState = Item['reviewState'] | 'missing';
 type ClassifiedItem = Item | (Omit<Item, 'reviewState'> & { reviewState: 'missing' });
 /**
@@ -32,7 +32,7 @@ function itemApplyState(frozen: VfFrozenDecision | undefined, applicable: VfFroz
 export function deriveVfReviewItem<D extends Decision & { reason?: string }>(
   item: ClassifiedItem, pointer: D | null, roundStatus: RoundState, frozen?: VfFrozenDecision,
 ) {
-  const { itemId, itemKind, reviewKind, reviewState } = item;
+  const { itemId, title, itemKind, reviewKind, reviewState } = item;
   const stale = reviewState !== 'missing' && pointer !== null &&
     !sameVfReviewBinding(item, pointer);
   const currentDecision = reviewState !== 'missing' && !stale ? pointer : null;
@@ -60,7 +60,7 @@ export function deriveVfReviewItem<D extends Decision & { reason?: string }>(
   const decidableDefect = reviewState === 'decidable' && pointer !== null &&
     isVfDefectDecision(pointer, pointer.decidedReviewKind === undefined ? reviewKind : pointer.decidedReviewKind);
   return {
-    itemId, itemKind, reviewKind, reviewState, stale, pending, waitingReason, currentDecision, previousDecision,
+    itemId, ...(title == null ? {} : { title }), itemKind, reviewKind, reviewState, stale, pending, waitingReason, currentDecision, previousDecision,
     decisionVersion: pointer?.decisionVersion ?? 0, canDecide: roundStatus === 'open' && reviewState === 'decidable',
     confirmedDefect: decidableDefect && currentDecision !== null,
     staleReconfirmEligible: decidableDefect && stale,

@@ -192,7 +192,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }))}
+          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{row.title ?? shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: row.title ?? shortId(row.itemId) }))}
         </span>
       ),
     },
@@ -259,7 +259,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }), 'reconfirm')}
+          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{row.title ?? shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: row.title ?? shortId(row.itemId) }), 'reconfirm')}
         </span>
       ),
     },
@@ -355,7 +355,7 @@ export default function DefectsPage(_props: PageProps) {
             {m('reconfirmHeading', { total: data.reconfirm.total })}
             {data.reconfirm.rows.map(row => (
               <span key={rowId(row)}>
-                {roundLink(row, <span title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }), 'reconfirmSummary')}
+                {roundLink(row, <span title={row.itemId}>{row.title ?? shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: row.title ?? shortId(row.itemId) }), 'reconfirmSummary')}
               </span>
             ))}
           </span>

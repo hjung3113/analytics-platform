@@ -507,17 +507,19 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
 
   it('keeps a visible page when the requested detail is absent, then withdraws it when the target is hidden', async () => {
     const t = await target();
-    await publish(t, openRev, [{ itemId: 'visible' }]);
+    const title = '검수 항목  Δ';
+    await publish(t, openRev, [{ itemId: 'visible', title }, { itemId: 'legacy' }]);
 
     const selected = await query(t, { itemId: 'visible' });
     expect(selected).toMatchObject({
-      outcome: 'ok', data: { selected: { itemId: 'visible', binding: { verdictRevision: openRev, evidenceDigest: binding.evidenceDigest } } },
+      outcome: 'ok', data: { selected: { itemId: 'visible', title, binding: { verdictRevision: openRev, evidenceDigest: binding.evidenceDigest } } },
     });
     const absent = await query(t, { itemId: 'absent' });
     expect(absent).toMatchObject({
-      outcome: 'ok', data: { verdictRevision: openRev, rows: [{ itemId: 'visible' }], selected: null, nextCursor: null },
+      outcome: 'ok', data: { verdictRevision: openRev, rows: [{ itemId: 'legacy' }, { itemId: 'visible', title }], selected: null, nextCursor: null },
     });
 
+    expect(page(absent).rows[0]).not.toHaveProperty('title');
     await deny('model', t.modelId);
     expect(await query(t, { itemId: 'visible' })).toMatchObject({ outcome: 'ok', data: null });
   });

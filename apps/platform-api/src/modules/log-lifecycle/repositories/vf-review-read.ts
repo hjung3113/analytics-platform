@@ -38,7 +38,7 @@ export async function readVfAttemptTarget(tx: Tx, viewer: Viewer, target: VfAtte
 }
 
 const classification = {
-  itemId: items.itemId, itemKind: items.itemKind, reviewKind: items.reviewKind, reviewState: items.reviewState,
+  itemId: items.itemId, title: items.title, itemKind: items.itemKind, reviewKind: items.reviewKind, reviewState: items.reviewState,
   claimDigest: items.claimDigest, membershipDigest: items.membershipDigest,
   evidenceDigest: items.evidenceDigest, ruleDigest: items.ruleDigest,
   verdictRevision: items.verdictRevision,
@@ -188,6 +188,7 @@ export class VfQueueScopeError extends Error {
 export interface WorkspaceVfItemClassification {
   requestId: string;
   itemId: string;
+  title?: string;
   itemKind: VfReviewItem['itemKind'];
   reviewKind: VfReviewKind;
   reviewState: VfReviewItem['reviewState'];
@@ -285,6 +286,7 @@ function toDate(value: Date | string): Date {
 const queueItemDecisionColumnsSql = sql`
   i.request_id as "requestId",
   i.item_id as "itemId",
+  i.title,
   i.item_kind as "itemKind",
   i.review_kind as "reviewKind",
   i.review_state as "reviewState",
@@ -315,6 +317,7 @@ const queueItemDecisionColumnsSql = sql`
 interface RawQueueRowJson {
   requestId: string;
   itemId: string;
+  title: string | null;
   itemKind: VfReviewItem['itemKind'];
   reviewKind: VfReviewKind;
   reviewState: VfReviewItem['reviewState'];
@@ -351,6 +354,7 @@ function mapRawQueueRow(raw: RawQueueRowJson): {
     item: {
       requestId: raw.requestId,
       itemId: raw.itemId,
+      ...(raw.title == null ? {} : { title: raw.title }),
       itemKind: raw.itemKind,
       reviewKind: raw.reviewKind,
       reviewState: raw.reviewState,

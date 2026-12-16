@@ -256,7 +256,7 @@ function VfItemContent({
   const fallbackTitle = tx(vfText.drawerTitle);
   const drawerProps: LifecycleDrawerProps = {
     identity: itemId,
-    title: authorized ? <span className="break-all font-mono" title={itemId}>{shortId(itemId)}</span> : fallbackTitle,
+    title: authorized ? <span className="break-all font-mono" title={itemId}>{selected?.title ?? shortId(itemId)}</span> : fallbackTitle,
     titleLines: 2,
     subtitle: authorized ? tx(vfText.item) : undefined,
     onClose, returnFocusRef,

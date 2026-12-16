@@ -175,7 +175,7 @@ function ReviewItemCell({ row, control, itemContext }: {
   const { resolveLink } = usePlatform();
   const itemLabels = useContext(ReviewItemLabelsContext);
   const plainItem = shortId(row.itemId);
-  const { itemText, requestSuffix } = itemLabels?.get(row) ?? { itemText: plainItem, requestSuffix: '' };
+  const { itemText, requestSuffix } = itemLabels?.get(row) ?? { itemText: row.title ?? plainItem, requestSuffix: '' };
   const context = itemContext(row);
   const label = itemText + context.label + requestSuffix;
   const accessible = itemText + context.accessible + requestSuffix;

@@ -38,6 +38,7 @@ export type VfQueueRowBase = {
   softwareLabel: string | null;
   roundSeq: number;
   itemId: string;
+  title?: string;
   itemKind: string;
   reviewKind: VfReviewKind;
   reviewState: VfReviewState;

@@ -184,7 +184,8 @@ describe.skipIf(!runIntegration)('VF first snapshot worker REST (#3422)', { time
   it('records and replays after Round close, binds explicit rule links and audits once', async () => {
     const { requestId, roundId, ruleResultId } = await fixture();
     await sql("update log_lifecycle.validation_round set status = 'closed', closed_at = now(), closed_by = $1, row_version = row_version + 1 where id = $2", [adminId, roundId]);
-    const payload = { ...body, items: [{ ...item, ruleResultIds: [ruleResultId] }] };
+    const title = '검수 항목  Cafe\u0301 😀';
+    const payload = { ...body, items: [{ ...item, title, ruleResultIds: [ruleResultId] }] };
     const first = await post(requestId, payload);
     expect(first.statusCode, first.body).toBe(200);
     const receipt = first.json();
@@ -193,7 +194,9 @@ describe.skipIf(!runIntegration)('VF first snapshot worker REST (#3422)', { time
     expect(replay.statusCode, replay.body).toBe(200);
     expect(replay.json()).toEqual(receipt);
     expect((await auditRows(requestId)).rows).toEqual([{ actor_id: workerId, subject_type: 'execution_request', detail: { attemptNo: 1, verdictRevision: 'rev-1', itemCount: 1, followupId: null, api_token_id: issuedTokenIds[0] } }]);
-    expect((await sql('select rule_result_ids from log_lifecycle.vf_review_item where request_id = $1', [requestId])).rows).toEqual([{ rule_result_ids: [ruleResultId] }]);
+    expect((await sql('select rule_result_ids, title from log_lifecycle.vf_review_item where request_id = $1', [requestId])).rows).toEqual([{ rule_result_ids: [ruleResultId], title }]);
+    const renamed = await post(requestId, { ...payload, items: [{ ...payload.items[0], title: 'Changed title' }] });
+    expect(renamed.statusCode, renamed.body).toBe(409);
   });
 
   it('rejects altered replay, remerge on a first submission and an unaccompanied second revision', async () => {
@@ -202,6 +205,7 @@ describe.skipIf(!runIntegration)('VF first snapshot worker REST (#3422)', { time
     expect(remerge.statusCode, remerge.body).toBe(409);
     expect(remerge.json().code).toBe('conflict.stale_write');
     expect((await post(requestId)).statusCode).toBe(200);
+    expect((await sql('select title from log_lifecycle.vf_review_item where request_id = $1', [requestId])).rows).toEqual([{ title: null }]);
     for (const payload of [{ ...body, items: [] }, { ...body, verdictRevision: 'rev-2' }]) {
       const refused = await post(requestId, payload);
       expect(refused.statusCode, refused.body).toBe(409);

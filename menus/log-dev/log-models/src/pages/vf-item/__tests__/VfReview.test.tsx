@@ -55,6 +55,15 @@ function setup(initial: Record<string, string> = {}, read: (params: Record<strin
 beforeEach(() => installVfDom());
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+it('shows the item title in the Round and drawer with the full ID in their tooltips', () => {
+  const titled = { ...held, title: '합성 공정 검수' };
+  setup(initialLink, params => done({ ...base, rows: [titled], selected: params.itemId ? titled : null }));
+
+  expect(panel().getByRole('button', { name: titled.title })).toBeVisible();
+  const drawer = within(vfDialog() as HTMLElement);
+  expect(drawer.getByText(titled.title)).toHaveAttribute('title', held.itemId);
+});
+
 it('opens a linked hold outside the pending list and displays its reason and rule link', () => {
   const read = setup(initialLink, params => done({ ...base, selected: params.itemId ? held : null }));
   expect(tab()).toHaveAttribute('aria-selected', 'true');

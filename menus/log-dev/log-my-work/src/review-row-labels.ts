@@ -3,7 +3,7 @@ import { formatText, type Lang } from '@ap/kernel';
 import type { VfMyQueueRow } from './endpoints';
 import { messages } from './messages';
 
-type ReviewRow = Pick<VfMyQueueRow, 'requestId' | 'itemId' | 'modelCode' | 'roundSeq'>;
+type ReviewRow = Pick<VfMyQueueRow, 'requestId' | 'itemId' | 'title' | 'modelCode' | 'roundSeq'>;
 type ReviewItemLabel = { itemText: string; requestSuffix: string };
 
 function distinguishingPrefixes(ids: Iterable<string>): Map<string, string> {
@@ -29,7 +29,16 @@ export function reviewRowLabels<Row extends ReviewRow>(
 ): ReadonlyMap<Row, ReviewItemLabel> {
   const itemPrefixes = distinguishingPrefixes(rows.map(row => row.itemId));
   const groups = new Map<string, Row[]>();
+  const itemIdsByLabel = new Map<string, Set<string>>();
+  const displayedId = (itemId: string) => {
+    const prefix = itemPrefixes.get(itemId) ?? itemId;
+    return isUuid(itemId) && prefix !== itemId ? `${prefix}…` : itemId;
+  };
   for (const row of rows) {
+    const labelKey = JSON.stringify([row.modelCode, row.roundSeq, row.title ?? displayedId(row.itemId)]);
+    const itemIds = itemIdsByLabel.get(labelKey) ?? new Set<string>();
+    itemIds.add(row.itemId);
+    itemIdsByLabel.set(labelKey, itemIds);
     const key = JSON.stringify([row.modelCode, row.roundSeq, row.itemId]);
     const group = groups.get(key);
     if (group) group.push(row);
@@ -42,8 +51,7 @@ export function reviewRowLabels<Row extends ReviewRow>(
     const [first] = group;
     if (!first) continue;
     const { itemId, requestId } = first;
-    const itemPrefix = itemPrefixes.get(itemId) ?? itemId;
-    const itemText = isUuid(itemId) && itemPrefix !== itemId ? `${itemPrefix}…` : itemId;
+    const idLabel = displayedId(itemId);
     const shared = group.some(row => row.requestId !== requestId);
     if (shared) requestPrefixes ??= distinguishingPrefixes(rows.map(row => row.requestId));
     for (const row of group) {
@@ -52,6 +60,9 @@ export function reviewRowLabels<Row extends ReviewRow>(
         const prefix = requestPrefixes?.get(row.requestId) ?? row.requestId;
         requestSuffix = ` · ${formatText(messages.requestDiscriminator, lang, { prefix })}`;
       }
+      const key = JSON.stringify([row.modelCode, row.roundSeq, row.title ?? idLabel]);
+      const sharedLabel = (itemIdsByLabel.get(key)?.size ?? 0) > 1;
+      const itemText = row.title === undefined ? idLabel : sharedLabel ? `${row.title} · ${idLabel}` : row.title;
       labels.set(row, { itemText, requestSuffix });
     }
   }

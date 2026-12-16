@@ -8,6 +8,7 @@ export type StartBoardReviewRow = {
   roundId: string;
   attemptId: string;
   itemId: string;
+  title?: string;
   modelCode: string;
   softwareLabel: string | null;
   roundSeq: number;

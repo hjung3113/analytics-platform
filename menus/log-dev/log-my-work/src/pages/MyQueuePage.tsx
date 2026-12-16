@@ -174,7 +174,7 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => {
         const plainItem = shortId(row.itemId);
-        const { itemText, requestSuffix } = itemLabels.get(row) ?? { itemText: plainItem, requestSuffix: '' };
+        const { itemText, requestSuffix } = itemLabels.get(row) ?? { itemText: row.title ?? plainItem, requestSuffix: '' };
         const wrap = itemText !== plainItem || Boolean(requestSuffix);
         return <span className={wrap ? 'min-w-0 whitespace-normal wrap-anywhere' : 'min-w-0'}>
           {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{itemText}</span>{requestSuffix}</>, 'item', {

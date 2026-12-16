@@ -92,6 +92,7 @@ export const vfArtifactRefField = z.object({
   lineRange: lineRange.optional(),
 }).strict();
 
+const TITLE_LIMIT = 160;
 const STABLE_TARGET_LIMIT = 200;
 const RATIONALE_LIMIT = 600;
 const CHECK_EXCERPT_LIMIT = 120;
@@ -109,6 +110,13 @@ function oneLineText(limit: number, { stableTarget = false, excerpt = false } = 
     else if ([...value].length > limit) issue(ctx, [], 'too_long');
   });
 }
+
+const titleField = z.string().superRefine((value, ctx) => {
+  if (looksVfClaimSecret(value)) issue(ctx, [], 'secret_detected');
+  else if (unsafeText(value) || LINE_BREAK_OR_CONTROL.test(value) || value.length === 0 || value !== value.trim()) {
+    issue(ctx, [], 'malformed');
+  } else if ([...value].length > TITLE_LIMIT) issue(ctx, [], 'too_long');
+});
 
 const stableKeyField = z.object({ checkId: identifier, target: oneLineText(STABLE_TARGET_LIMIT, { stableTarget: true }) }).strict();
 
@@ -141,6 +149,7 @@ const logRefField = z.object({
 
 const reviewItem = z.object({
   itemId: vfItemIdField,
+  title: titleField.optional(),
   itemKind: z.enum(['single', 'group']),
   reviewKind: z.enum(VF_REVIEW_KINDS).optional(),
   recommendation: recommendationField.optional(),

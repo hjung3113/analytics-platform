@@ -1,0 +1,115 @@
+{
+  "vectors": [
+    {
+      "name": "first publication",
+      "input": {
+        "requestId": "aabbccdd-0000-0000-0000-000000000001",
+        "attemptNo": 1,
+        "body": {
+          "schemaVersion": 1,
+          "verdictRevision": "synthetic-v1",
+          "snapshotDigest": "0d5884c50a081ee307aedbb79ae8cd071c07dda40f33581c51ca7ba32deefcfb",
+          "items": [
+            {
+              "itemId": "item-001",
+              "itemKind": "single",
+              "reviewKind": "defect_candidate",
+              "reviewState": "decidable",
+              "checkIds": [
+                "SYN-CHECK-01"
+              ],
+              "memberCount": 1,
+              "claimDigest": "e0172c75817a7e6845eb19c731d4d46daf7319896e32da2e02d2a68e64831ce8",
+              "membershipDigest": "d5a2e4d0bc3a10310bb77f45f2b0e1c64ebfe5eead4409fc3687807de7b6620c",
+              "evidenceDigest": "cc3457d1d8e1e39cfdb98ccaf64ab244506b03a440e43a0b1758d775d26eac06",
+              "ruleDigest": "8ac6c12bc5cf3c22196582bc93d2e2e0022e8c152af2bc85eb19716d20d7790a",
+              "contentRef": {
+                "artifactId": "synthetic-finding-001",
+                "sha256": "0c9eff7797b2601cd2e4a405da25bcfffcfa07faab3a6e7821a5f32030424afb",
+                "mediaType": "application/json",
+                "locator": "artifact:synthetic-finding-001",
+                "contentClass": "synthetic"
+              },
+              "membersRef": {
+                "artifactId": "synthetic-members-001",
+                "sha256": "504f8a51d856e4ed2cb1dea2ba06ebdd3aa72cfa726d080fb6e13a63075db247",
+                "mediaType": "application/json",
+                "locator": "artifact:synthetic-members-001",
+                "contentClass": "synthetic"
+              },
+              "evidenceRefs": [
+                {
+                  "artifactId": "synthetic-source-001",
+                  "sha256": "cc3457d1d8e1e39cfdb98ccaf64ab244506b03a440e43a0b1758d775d26eac06",
+                  "mediaType": "application/json",
+                  "locator": "artifact:synthetic-source-001",
+                  "contentClass": "synthetic"
+                }
+              ],
+              "title": "합성 문서 검수 Café"
+            }
+          ]
+        }
+      },
+      "payloadDigest": "e417df6e6e1398b9088f2f33072ef9b4f2c9df07a7611b2f2ba5d61fc3fd0212"
+    },
+    {
+      "name": "remerge",
+      "input": {
+        "requestId": "aabbccdd-0000-0000-0000-000000000001",
+        "attemptNo": 1,
+        "body": {
+          "schemaVersion": 1,
+          "verdictRevision": "synthetic-v1",
+          "snapshotDigest": "0d5884c50a081ee307aedbb79ae8cd071c07dda40f33581c51ca7ba32deefcfb",
+          "items": [
+            {
+              "itemId": "item-001",
+              "itemKind": "single",
+              "reviewKind": "defect_candidate",
+              "reviewState": "decidable",
+              "checkIds": [
+                "SYN-CHECK-01"
+              ],
+              "memberCount": 1,
+              "claimDigest": "e0172c75817a7e6845eb19c731d4d46daf7319896e32da2e02d2a68e64831ce8",
+              "membershipDigest": "d5a2e4d0bc3a10310bb77f45f2b0e1c64ebfe5eead4409fc3687807de7b6620c",
+              "evidenceDigest": "cc3457d1d8e1e39cfdb98ccaf64ab244506b03a440e43a0b1758d775d26eac06",
+              "ruleDigest": "8ac6c12bc5cf3c22196582bc93d2e2e0022e8c152af2bc85eb19716d20d7790a",
+              "contentRef": {
+                "artifactId": "synthetic-finding-001",
+                "sha256": "0c9eff7797b2601cd2e4a405da25bcfffcfa07faab3a6e7821a5f32030424afb",
+                "mediaType": "application/json",
+                "locator": "artifact:synthetic-finding-001",
+                "contentClass": "synthetic"
+              },
+              "membersRef": {
+                "artifactId": "synthetic-members-001",
+                "sha256": "504f8a51d856e4ed2cb1dea2ba06ebdd3aa72cfa726d080fb6e13a63075db247",
+                "mediaType": "application/json",
+                "locator": "artifact:synthetic-members-001",
+                "contentClass": "synthetic"
+              },
+              "evidenceRefs": [
+                {
+                  "artifactId": "synthetic-source-001",
+                  "sha256": "cc3457d1d8e1e39cfdb98ccaf64ab244506b03a440e43a0b1758d775d26eac06",
+                  "mediaType": "application/json",
+                  "locator": "artifact:synthetic-source-001",
+                  "contentClass": "synthetic"
+                }
+              ],
+              "title": "합성 문서 검수 Café"
+            }
+          ],
+          "remerge": {
+            "followupId": "aabbccdd-0000-0000-0000-000000000002",
+            "attemptNo": 2,
+            "baseVerdictRevision": "rev-synthetic-base"
+          }
+        }
+      },
+      "payloadDigest": "829cfbfc691f41b3e9739adc572aa6bd35dc248ba9580cf8ab890cd8a767aee0"
+    }
+  ]
+}
