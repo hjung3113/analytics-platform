@@ -143,7 +143,7 @@ export interface WorkspaceMember {
 
 /** Internal members of a workspace (system actors are not people), for directory-style reads. */
 export async function listWorkspaceInternalMembers(
-  db: Db,
+  db: Db | Tx,
   workspaceId: string,
 ): Promise<WorkspaceMember[]> {
   const rows = await db

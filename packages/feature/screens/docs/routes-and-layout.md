@@ -729,6 +729,15 @@ Finding responsibility (#1090): the source-owned list uses persisted owner field
 owner display and `assignment=assigned|unassigned` URL filter. Owner-only detail edits preserve
 workflow status, refetch detail/list/Home/navigation counts after success, and keep the editor
 open on failure without retrying a mutation. The creator is displayed separately as provenance.
+The editor reads selectable people from [Finding owner candidates](../../../../docs/architecture/platform-api/api/findings.md#get-findingsidowner-candidates).
+During loading or a failed refresh, the editor offers no people and preserves the current
+owner label, the existing team choice, and unassignment. A failed read offers retry.
+An empty result explains that no person can be assigned. If an owner save returns
+403 while the initiating editor is open, that editor withdraws people and disables
+saving until a fresh `finding.manage` check for the Finding's Managed System allows
+editing again. An editor opened later keeps its own candidate and permission reads.
+When the workspace directory cannot supply the saved person's name, the detail
+can retain the name from that successful selection for display.
 
 Task responsibility UI (#1091) keeps assigned reviewers distinct from actual decision Actors.
 Task Request properties and Task detail edit the source Actor/team/null pair through their

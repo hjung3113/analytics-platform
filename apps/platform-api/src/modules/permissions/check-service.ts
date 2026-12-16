@@ -26,7 +26,7 @@
 //   - Admin satisfies workspace.read AND workspace.admin via role.
 //   - User satisfies workspace.read via role; workspace.admin falls through.
 
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import { type CapabilityName, type RoleLevel, isCapability, roleLevelMayHold } from '@ap/feature-shared';
 import type { Db } from '../../db/client.js';
@@ -454,7 +454,8 @@ export async function loadDenyAndGrantRows(
 
 /**
  * The same rows as `loadDenyAndGrantRows` for every (actor, capability) pair, in one statement per table
- * (`actor_id = any(...)`, `capability = any(...)`), keyed by `snapshotKey`. A pair without rows maps to empty rows.
+ * Actor IDs bind as one UUID array so a large directory cannot exhaust bind parameters.
+ * A pair without rows maps to empty rows in the result keyed by `snapshotKey`.
  */
 export async function loadDenyAndGrantRowsBatch(
   db: Tx,
@@ -479,7 +480,7 @@ export async function loadDenyAndGrantRowsBatch(
       .where(
         and(
           inArray(permissionDenies.workspaceId, workspaceIds),
-          inArray(permissionDenies.actorId, actorIds),
+          sql`${permissionDenies.actorId} = ANY(${sql.param(actorIds)}::uuid[])`,
           inArray(permissionDenies.capability, capabilityList),
           isNull(permissionDenies.revokedAt),
         ),
@@ -496,7 +497,7 @@ export async function loadDenyAndGrantRowsBatch(
         and(
           eq(permissionGrants.scopeKind, 'managed_system'),
           inArray(permissionGrants.workspaceId, workspaceIds),
-          inArray(permissionGrants.actorId, actorIds),
+          sql`${permissionGrants.actorId} = ANY(${sql.param(actorIds)}::uuid[])`,
           inArray(permissionGrants.capability, capabilityList),
           isNull(permissionGrants.supersededAt),
         ),

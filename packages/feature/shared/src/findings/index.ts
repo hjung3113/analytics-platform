@@ -24,6 +24,12 @@ export type {
 export { findingStatusSchema } from './status.js';
 export type { FindingStatus } from './status.js';
 
+export const findingOwnerCandidatesSchema = z.strictObject({
+  actors: z.array(z.strictObject({ id: z.string().uuid(), display_name: z.string() })),
+});
+
+export type FindingOwnerCandidates = z.infer<typeof findingOwnerCandidatesSchema>;
+
 export const findingSeveritySchema = z.enum(FINDING_SEVERITIES);
 
 export const findingConfidenceSchema = z.enum(FINDING_CONFIDENCES);

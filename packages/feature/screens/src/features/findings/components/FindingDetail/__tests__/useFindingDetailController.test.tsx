@@ -14,8 +14,6 @@ import { useMe } from '../../../../../lib/auth/useMe';
 import { usePermissionCheck } from '../../../../../lib/cross-system/usePermissionCheck';
 import type { VocDetailResult } from '../../../../../lib/cross-system/useVocDetail';
 import { useVocDetail } from '../../../../../lib/cross-system/useVocDetail';
-import { useWorkspaceActors } from '../../../../../lib/cross-system/useWorkspaceActors';
-import type { UseWorkspaceActorsResult } from '../../../../../lib/cross-system/useWorkspaceActors';
 import type { FindingDto, TaskDetailDto, VocClusterDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { UseQueryResult } from '@tanstack/react-query';
@@ -319,47 +317,5 @@ describe('useFindingDetailController', () => {
       ]);
     });
     expect(noticeHost.dismiss).toHaveBeenCalledWith('notice-id');
-  });
-
-  it('eligibleOwners keeps Admin/Developer actors and drops User-level and the System audit actor', () => {
-    const adminId = '41000000-0000-4000-8000-000000000001';
-    const developerId = '41000000-0000-4000-8000-000000000002';
-    const userId = '41000000-0000-4000-8000-000000000003';
-    const systemId = '41000000-0000-4000-8000-000000000004';
-    vi.mocked(useWorkspaceActors).mockReturnValue({
-      actors: [
-        {
-          id: adminId,
-          display_name: 'Mock Admin',
-          email: 'admin@platform.local',
-          role_level: 'admin',
-        },
-        {
-          id: developerId,
-          display_name: 'Mock Developer',
-          email: 'dev@platform.local',
-          role_level: 'developer',
-        },
-        {
-          id: userId,
-          display_name: 'Mock User',
-          email: 'user@platform.local',
-          role_level: 'user',
-        },
-        {
-          id: systemId,
-          display_name: 'System',
-          email: 'system@platform.local',
-          role_level: 'admin',
-        },
-      ],
-    } as UseWorkspaceActorsResult);
-
-    const { result } = renderController(FINDING_LINKED);
-
-    expect(result.current.eligibleOwners).toEqual([
-      { id: adminId, name: 'Mock Admin' },
-      { id: developerId, name: 'Mock Developer' },
-    ]);
   });
 });

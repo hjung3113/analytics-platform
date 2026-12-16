@@ -2,6 +2,7 @@ import type { CapabilityRowsReader } from '../permissions/check-service.js';
 import type { ListFindingsResponse } from '@ap/feature-shared';
 import {
   type FindingDto,
+  type FindingOwnerCandidates,
   type FindingStatus,
   LIST_DEFAULT_LIMIT,
   type LinkTaskRequest,
@@ -10,8 +11,10 @@ import {
   registeredEntityLinkPairSchema,
 } from '@ap/feature-shared';
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
+import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { decodeListCursor, encodeListCursor } from '../../lib/list-cursor.js';
+import { findWorkspaceActor } from '../auth/index.js';
 import { createEntityLink as insertActiveEntityLink } from '../entity-links/index.js';
 import { lockTaskById } from '../tasks/index.js';
 import { decideFindingOwnerPatch } from './domain/owner.js';
@@ -37,7 +40,7 @@ import { canManageFinding, canReadFinding, sanitizeCommentBody, toDto } from './
 import { checkFindingManage } from './authorization.js';
 import type { FindingsActor, FindingsServiceDeps } from './service.js';
 
-import { validateOwner } from './responsibility.js';
+import { listEligibleFindingOwnerActors, validateOwner } from './responsibility.js';
 
 function statusChangeBody(reason: string | undefined): unknown {
   if (reason === undefined) return { type: 'doc', content: [{ type: 'paragraph' }] };
@@ -48,22 +51,54 @@ function statusChangeBody(reason: string | undefined): unknown {
 }
 
 export function createFindingRecord(deps: FindingsServiceDeps) {
+  async function requireReadableFinding(actor: FindingsActor, findingId: string, tx?: Tx) {
+    const row = await findFindingById(tx ?? deps.db, { workspaceId: actor.workspace_id, findingId });
+    if (!row) throw new HttpError('not_found.record', 'finding not found');
+    const readable = await canReadFinding(
+      deps, actor, row.primary_managed_system_id, tx ? { tx } : undefined,
+    );
+    if (!readable) throw new HttpError('permission.denied', 'finding.read capability required');
+    return row;
+  }
+
   async function getFinding(args: {
     actor: FindingsActor;
     findingId: string;
   }): Promise<FindingDto> {
-    const row = await findFindingById(deps.db, {
-      workspaceId: args.actor.workspace_id,
-      findingId: args.findingId,
-    });
-    if (!row) throw new HttpError('not_found.record', 'finding not found');
-    const readable = await canReadFinding(deps, args.actor, row.primary_managed_system_id);
-    if (!readable) throw new HttpError('permission.denied', 'finding.read capability required');
+    const row = await requireReadableFinding(args.actor, args.findingId);
     const source = await findCreatedFindingSourceLink(deps.db, {
       workspaceId: args.actor.workspace_id,
       findingId: row.id,
     });
     return toDto(row, source);
+  }
+
+  async function getFindingOwnerCandidates(args: {
+    actor: Pick<FindingsActor, 'actor_id' | 'workspace_id'>;
+    findingId: string;
+  }): Promise<FindingOwnerCandidates> {
+    return deps.db.transaction(
+      async (tx) => {
+        const sessionActor = await findWorkspaceActor(tx, {
+          workspaceId: args.actor.workspace_id,
+          actorId: args.actor.actor_id,
+        });
+        if (sessionActor?.actor_type !== 'internal_member') {
+          throw new HttpError('auth.session_invalid', 'session actor not active');
+        }
+        const actor = { ...args.actor, role_level: sessionActor.role_level };
+        const finding = await requireReadableFinding(actor, args.findingId, tx);
+        const managedSystemId = finding.primary_managed_system_id;
+        if (!(await canManageFinding(deps, actor, managedSystemId, { tx }))) {
+          throw new HttpError('permission.denied', 'finding.manage capability required');
+        }
+        const actors = await listEligibleFindingOwnerActors(
+          tx, deps.checkService, actor.workspace_id, managedSystemId,
+        );
+        return { actors };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
   }
 
   // Display id → id for /nav/resolve (#731). Same read authority as getFinding
@@ -511,6 +546,7 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
 
   return {
     getFinding,
+    getFindingOwnerCandidates,
     listFindings,
     countFindings,
     patchFinding,
