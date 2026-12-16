@@ -389,6 +389,33 @@ describe.skipIf(!runIntegration)('knowledge items schema and reads (#1197 a)', (
   });
 
   describe('logKnowledge.itemDetail', () => {
+    it('keeps the current item and exact nullable revision fields when requesting history', async () => {
+      const current = await read('logKnowledge.itemDetail', { itemId: ids.i1 });
+      const history = await read('logKnowledge.itemDetail', { itemId: ids.i1, revisionNo: 1 });
+      expect(current.data.item).toMatchObject({
+        title: `${TAG} model item one`,
+        owner: { kind: 'model', modelId: ids.m1, modelName: `${TAG}-m1` },
+        typeCode: 'guideline',
+        latestRevisionNo: 2,
+        version: '1',
+      });
+      expect(history.data.item).toEqual(current.data.item);
+      expect(history.data.revision).toEqual({
+        revisionNo: 1,
+        title: `${TAG} model item one (old)`,
+        typeCode: 'guideline',
+        observation: 'observation 1',
+        expected: null,
+        analysisOpinion: null,
+        improvement: null,
+        changeNote: null,
+        publishedBy: actorId,
+        publishedAt: expect.any(String),
+        evidence: [],
+      });
+      expect(history.data.assessments).toEqual(current.data.assessments);
+    });
+
     it('answers the latest revision with evidence, revisions, assessments and links', async () => {
       const res = await read('logKnowledge.itemDetail', { itemId: ids.i1 });
       expect(res.outcome).toBe('ok');

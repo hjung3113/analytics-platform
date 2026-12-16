@@ -29,7 +29,7 @@ export async function lockTarget(tx: Tx, workspaceId: string, kind: AccessTarget
     .from(t)
     .where(and(eq(t.workspaceId, workspaceId), eq(t.id, id)))
     .for('update');
-  return row ? { id: row.id, accessMode: row.accessMode as AccessMode, rowVersion: row.rowVersion } : null;
+  return row ?? null;
 }
 
 /** The target without a lock (a read). */
@@ -39,7 +39,7 @@ export async function readTarget(tx: Tx, workspaceId: string, kind: AccessTarget
     .select({ id: t.id, accessMode: t.accessMode, rowVersion: t.rowVersion })
     .from(t)
     .where(and(eq(t.workspaceId, workspaceId), eq(t.id, id)));
-  return row ? { id: row.id, accessMode: row.accessMode as AccessMode, rowVersion: row.rowVersion } : null;
+  return row ?? null;
 }
 
 /** Sets the mode and bumps `row_version`; returns the new version. */

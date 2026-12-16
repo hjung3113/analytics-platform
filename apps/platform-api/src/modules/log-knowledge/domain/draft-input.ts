@@ -13,7 +13,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { DRAFT_PROPOSAL_TYPES, type DraftAuthorAuth, type DraftOrigin, type DraftProposalType } from '@ap/feature-shared/enums';
+import { DRAFT_PROPOSAL_TYPES, type DraftAuthorAuth, type DraftOrigin, type DraftProposalType, type ItemTypeCode } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 
 import { bounded, requiredText, uuid } from '../../../lib/input/fields.js';
@@ -70,10 +70,10 @@ function unknownKeyErrors(raw: Record<string, unknown>, type: DraftProposalType)
   return errors;
 }
 
-export interface NormalizedProposal {
+export interface NormalizedProposal<TypeCode extends string = ItemTypeCode> {
   ownerModelId?: string;
   ownerSoftwareId?: string;
-  typeCode: string;
+  typeCode: TypeCode;
   title: string;
   observation: string | null;
   expected: string | null;
@@ -99,10 +99,10 @@ export function parseProposal(type: DraftProposalType, raw: unknown): ProposalPa
 }
 
 /** The stored form: unset owner fields and an omitted `subjects` are absent, never `null`. */
-export function normalizeProposal(parsed: {
+export function normalizeProposal<TypeCode extends string>(parsed: {
   ownerModelId?: string | null | undefined;
   ownerSoftwareId?: string | null | undefined;
-  typeCode: string;
+  typeCode: TypeCode;
   title: string;
   observation: string | null;
   expected: string | null;
@@ -111,8 +111,8 @@ export function normalizeProposal(parsed: {
   evidence: EvidencePointer[];
   subjects?: ItemSubjectValue[] | undefined;
   changeNote?: string | undefined;
-}): NormalizedProposal {
-  const out: NormalizedProposal = {
+}): NormalizedProposal<TypeCode> {
+  const out: NormalizedProposal<TypeCode> = {
     typeCode: parsed.typeCode,
     title: parsed.title,
     observation: parsed.observation,
@@ -129,7 +129,7 @@ export function normalizeProposal(parsed: {
 }
 
 /** SHA-256 (lower-case hex) of the canonical JSON of the normalized proposal. */
-export function proposalDigest(proposal: NormalizedProposal): string {
+export function proposalDigest(proposal: NormalizedProposal<string>): string {
   return createHash('sha256').update(canonicalJson(proposal)).digest('hex');
 }
 

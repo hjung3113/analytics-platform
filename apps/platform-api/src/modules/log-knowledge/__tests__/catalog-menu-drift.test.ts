@@ -37,6 +37,8 @@ import {
   type importPaste,
   type importResolve,
   type importValidate,
+  type itemDetailEndpoint,
+  type itemsEndpoint,
   importActionSpecs,
   importEndpointSpecs,
   importRowFilterSpecs,
@@ -109,6 +111,47 @@ type MenuData<Spec extends { readonly _types?: { data: unknown } }> = NonNullabl
 type ImportActionReply<Name extends string> = Awaited<ReturnType<
   Extract<typeof server.actions[number], { spec: { id: `logKnowledge.${Name}` } }>['handle']
 >>;
+
+it('registered item reads preserve the list, current and historical detail wire fields', () => {
+  type List = Success<'items'>;
+  type Detail = NonNullable<Success<'itemDetail'>>;
+  type MenuList = MenuData<typeof itemsEndpoint>;
+  type MenuDetail = NonNullable<MenuData<typeof itemDetailEndpoint>>;
+  type MenuOwner = MenuList['rows'][number]['owner'];
+  // Both producers carry the model identity. Only the software owner carries the SW fields.
+  type Owner = Pick<MenuOwner, 'modelId' | 'modelName'> & (
+    | { kind: 'model' }
+    | ({ kind: 'software' } & Required<Pick<MenuOwner, 'softwareId' | 'versionLabel'>>)
+  );
+  type WithOwner<Row> = Omit<Row, 'owner'> & { owner: Owner };
+  type ExpectedList = Omit<MenuList, 'rows'> & { rows: WithOwner<MenuList['rows'][number]>[] };
+  expectTypeOf<List>().not.toBeAny();
+  expectTypeOf<List>().not.toBeNever();
+  expectTypeOf<WireDrift<ExpectedList, List>>().toBeNever();
+  expectTypeOf<WireDrift<List, ExpectedList>>().toBeNever();
+  expectTypeOf<Success<'itemDetail'>>().toEqualTypeOf<Detail | null>();
+  expectTypeOf<Detail>().not.toBeAny();
+  expectTypeOf<Detail>().not.toBeNever();
+  expectTypeOf<keyof Detail>().toEqualTypeOf<keyof MenuDetail>();
+  // The deferred or grandfathered columns still project text.
+  type TextFields<Row, Fields extends keyof Row> = { [K in keyof Row]: K extends Fields ? string : Row[K] };
+  type Collections = {
+    assessments: TextFields<MenuDetail['assessments'][number], 'priorState' | 'newState'>[];
+    links: TextFields<WithOwner<MenuDetail['links'][number]>, 'kind'>[];
+    subjects: TextFields<MenuDetail['subjects'][number], 'targetKind' | 'subjectRelation'>[];
+    relations: TextFields<MenuDetail['relations'][number], 'kind' | 'predicate'>[];
+  };
+  type ExpectedDetail = Omit<MenuDetail, 'item' | 'archivedAttachmentIds' | keyof Collections> & Collections & {
+    item: WithOwner<MenuDetail['item']>;
+    archivedAttachmentIds: string[];
+  };
+  expectTypeOf<WireDrift<ExpectedDetail, Detail>>().toBeNever();
+  expectTypeOf<WireDrift<Detail, ExpectedDetail>>().toBeNever();
+  // The attachment metadata is optional on evidence, and older servers could omit the archive list.
+  expectTypeOf<Detail['revision']['evidence'][number]['fileName']>().toEqualTypeOf<string | null | undefined>();
+  expectTypeOf<Detail['revision']['evidence'][number]['deleted']>().toEqualTypeOf<boolean | undefined>();
+  expectTypeOf<Detail['archivedAttachmentIds']>().toEqualTypeOf<string[]>();
+});
 
 it('the registered import detail returns the full page and required null data on refusal', () => {
   expect(logKnowledgeContribution).toBe(buildLogKnowledgeContribution);

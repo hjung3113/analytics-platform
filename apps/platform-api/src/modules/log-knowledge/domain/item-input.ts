@@ -9,6 +9,7 @@
 
 import { ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
 import { ROW_REFERENCE_LIMITS } from '@ap/contract-schemas/row-reference';
+import { ITEM_TYPE_CODES, PROCESSING_STATES, VERIFICATION_STATES } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 
 import { REQUIRED, bounded, isUuid, requiredText, uuid } from '../../../lib/input/fields.js';
@@ -16,9 +17,6 @@ import type { FieldError } from '../../menu-dispatch/types.js';
 import { parseRelations } from './item-relation-input.js';
 import { parseSubjects } from './item-subject-input.js';
 
-export const ITEM_TYPE_CODES = ['anomaly', 'needs_check', 'behavior_note', 'guideline'] as const;
-export const VERIFICATION_STATES = ['not_checked', 'observed', 'verified', 'disputed'] as const;
-export const PROCESSING_STATES = ['open', 'under_investigation', 'resolved'] as const;
 export const ASSESSMENT_DIMENSIONS = ['verification', 'processing'] as const;
 export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other', 'attachment'] as const;
 
