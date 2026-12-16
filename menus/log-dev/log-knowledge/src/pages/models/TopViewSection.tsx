@@ -136,7 +136,9 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
   const [focusAfter, setFocusAfter] = useState<{ removed: string; to: string | null } | null>(null);
   useEffect(() => {
     if (!focusAfter || links.some(l => l.linkId === focusAfter.removed)) return;
-    ((focusAfter.to ? buttons.current.get(focusAfter.to) : null) ?? addButton.current)?.focus();
+    const target = (focusAfter.to ? buttons.current.get(focusAfter.to) : null) ?? addButton.current;
+    // The refresh may finish after the user has focused another control.
+    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
     setFocusAfter(null);
   }, [links, focusAfter]);
   const afterUnlink = (item: TopViewLinkItem) => {
