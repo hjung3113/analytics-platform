@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformAdapter } from '@ap/contracts';
 import { setFeatureApi } from '../../feature-api';
 
-const platform = { adapter: {} as PlatformAdapter, revision: 1, user: { id: 'u1' } as { id: string } | null };
-vi.mock('@ap/kernel', () => ({ usePlatform: () => platform }));
+const platform = { adapter: {} as PlatformAdapter, revision: 1, user: { id: 'u1' } as { id: string } | null, isCurrentGeneration: () => true };
+vi.mock('@ap/kernel/host', () => ({ useHostPlatform: () => platform }));
 
 const { featureQueryClient, retireFeatureSession, unauthorizedReporter, useFeatureSession, resetFeatureSessionForTests } = await import('../session');
 const core = await import('@ap/feature-screens/global-screens/core');

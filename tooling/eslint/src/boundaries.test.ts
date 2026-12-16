@@ -994,6 +994,8 @@ rows.push(
 
 rows.push(
   { file: `${FEATURE_PKG}/feature/FeatureBridge.tsx`, code: `import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';`, rule: '' },
+  { file: `${FEATURE_PKG}/feature/session.ts`, code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: '' },
+  { file: `${FEATURE_PKG}/feature/__tests__/session.test.tsx`, code: `vi.mock('@ap/kernel/host', () => ({}));`, rule: '' },
   { file: `${FEATURE_PKG}/feature/FeatureScreenPage.tsx`, code: `import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';`, rule: 'no-restricted-imports', token: 'ADR-0076' },
 );
 

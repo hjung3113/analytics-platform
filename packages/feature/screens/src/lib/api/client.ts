@@ -118,12 +118,14 @@ async function sendRequest(
     headers,
     credentials: 'include',
   };
-  if (opts.signal != null) fetchInit.signal = opts.signal;
+  const { signal } = opts;
+  if (signal != null) fetchInit.signal = signal;
   if (opts.formData !== undefined) {
     fetchInit.body = opts.formData;
   } else if (opts.body !== undefined) {
     fetchInit.body = JSON.stringify(opts.body);
   }
+  const isRequestSessionCurrent = captureApiSession();
   const res = await fetch(basePath + path, fetchInit);
 
   const etag = res.headers.get('etag') ?? undefined;
@@ -153,7 +155,9 @@ async function sendRequest(
   const text = await res.text();
 
   if (!res.ok) {
-    if (res.status === 401 && (opts.isSessionCurrent?.() ?? true)) onUnauthorized?.();
+    if (res.status === 401 && !signal?.aborted && isRequestSessionCurrent() && (opts.isSessionCurrent?.() ?? true)) {
+      onUnauthorized?.();
+    }
     // Error envelopes are decoded here. A non-JSON error body (a proxy's HTML
     // or plain-text page) falls back to the generic envelope below, so the
     // ApiError keeps the real status instead of a status-less SyntaxError.

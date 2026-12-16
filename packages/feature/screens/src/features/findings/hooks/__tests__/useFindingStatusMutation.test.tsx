@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { PropsWithChildren } from 'react';
 import { configureApiClient } from '../../../../lib/api/client';
 import { populatedFinding } from '../../../../test/fixtures/finding-detail';
+import { useFindingDetail } from '../useFindingDetail';
 import { useFindingStatusMutation } from '../useFindingStatusMutation';
 
 const id = '00000000-0000-4000-8000-000000000001';
@@ -104,6 +105,45 @@ it.each([
     expect(replacementLost).not.toHaveBeenCalled();
     expect(onSessionLost).toHaveBeenCalledTimes(sameSession && status === 401 ? 1 : 0);
     expect(onError).toHaveBeenCalledTimes(sameSession ? 1 : 0);
+  } finally {
+    configureApiClient({ basePath: '' });
+  }
+});
+
+it.each([true, false])('reports a 401 from a status-save detail refresh only while its session is current (%s)', async sameSession => {
+  let current = true;
+  const onSessionLost = vi.fn();
+  configureApiClient({ basePath: '/api/features', onUnauthorized: onSessionLost, isSessionCurrent: () => current });
+  const refresh = deferResponse();
+  const findingId = populatedFinding.id;
+  const metadata = { id: findingId, updated_at: '2026-11-15T00:00:00.000Z' };
+  const request = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === 'PATCH' ? Promise.resolve(Response.json(metadata)) : refresh.promise,
+  );
+  vi.stubGlobal('fetch', request);
+  const client = new QueryClient();
+  client.setQueryData(['finding', findingId], populatedFinding);
+  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { result } = renderHook(() => ({
+    save: useFindingStatusMutation({ findingId, idempotencyKey: id }),
+    detail: useFindingDetail(findingId),
+  }), { wrapper });
+
+  try {
+    await act(async () => {
+      await result.current.save.mutateAsync({ status: 'not_actionable' });
+      expect(request.mock.calls.map(([path, init]) => [path, init?.method])).toEqual([
+        [`/api/features/findings/${findingId}`, 'PATCH'],
+        [`/api/features/findings/${findingId}`, 'GET'],
+      ]);
+      expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
+      // Join the existing refetch to observe its settlement without starting another GET.
+      const settled = result.current.detail.refetch({ cancelRefetch: false });
+      current = sameSession;
+      refresh.resolve(Response.json({ code: 'auth.session_invalid', message: 'Synthetic session expired' }, { status: 401 }));
+      expect((await settled).error).toMatchObject({ status: 401, code: 'auth.session_invalid' });
+      expect(onSessionLost).toHaveBeenCalledTimes(sameSession ? 1 : 0);
+    });
   } finally {
     configureApiClient({ basePath: '' });
   }

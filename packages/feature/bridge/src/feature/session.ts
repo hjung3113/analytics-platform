@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { usePlatform } from '@ap/kernel';
+import { useHostPlatform } from '@ap/kernel/host';
 import type { PlatformAdapter } from '@ap/contracts';
 import { beginSessionDraftOwner, configureApiClient, createFeatureQueryClient, snapshotSessionDrafts } from '@ap/feature-screens/global-screens/core';
 import { featureApi } from '../feature-api';
@@ -79,7 +79,7 @@ export type FeatureSession = { status: 'no-api' } | { status: 'pending' } | { st
  * mounted instance at once. Without a feature API (mock preview) it is `no-api` and nothing is requested.
  */
 export function useFeatureSession(): FeatureSession {
-  const { adapter, revision, user } = usePlatform();
+  const { adapter, revision, user, isCurrentGeneration } = useHostPlatform();
   const api = featureApi();
   const userId = user?.id ?? null;
   const [ready, setReady] = useState<Ready | null>(null);
@@ -107,11 +107,11 @@ export function useFeatureSession(): FeatureSession {
     configureApiClient({
       basePath: api.basePath,
       onUnauthorized: fire,
-      // Page and slot mounts share this Ready object for the life of the generation.
-      isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch,
+      // The host can publish a new generation before the bridge clears the shared cache.
+      isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration(),
     });
     setReady(ready);
-  }, [api, adapter, revision, userId]);
+  }, [api, adapter, revision, userId, isCurrentGeneration]);
 
   if (api === null) return { status: 'no-api' };
   if (ready === null || !sameGeneration(ready, { adapter, revision, userId })) return { status: 'pending' };
