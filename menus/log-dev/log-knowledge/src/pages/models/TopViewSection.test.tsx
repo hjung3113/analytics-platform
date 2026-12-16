@@ -52,7 +52,7 @@ function mount(opts: { perms?: string[]; studio?: boolean; canEdit?: boolean; mo
     session: () => session,
     menuQuery: async (req: MenuQuery) => {
       queries.push(req);
-      if (req.endpoint === 'logKnowledge.modelTopView') return ok(answer(req.params as { softwareId?: string }));
+      if (req.endpoint === 'logKnowledge.modelTopView') return ok(await answer(req.params as { softwareId?: string }));
       if (req.endpoint === 'logKnowledge.topViewRevisionOptions') return optionsAnswer() as never;
       return ok({ rows: [], total: 0 });
     },
@@ -387,6 +387,28 @@ describe('focus after a successful unlink', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('button', { name: '해제' })[0]), slow);
     await unlinkRow(0, []);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Top View 연결' })), slow);
+  });
+
+  it('keeps focus where the user moved it while the list refreshes after unlink', async () => {
+    answer = () => linked({ links: three });
+    mount();
+    const unlinkButtons = await screen.findAllByRole('button', { name: '해제' }, slow);
+    fireEvent.click(unlinkButtons[1]!);
+    const dialog = await screen.findByRole('alertdialog');
+    let finishRefresh!: (data: ReturnType<typeof linked>) => void;
+    const refresh = new Promise<ReturnType<typeof linked>>(resolve => { finishRefresh = resolve; });
+    answer = () => refresh;
+    fireEvent.click(within(dialog).getByRole('button', { name: '해제' }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull(), slow);
+    expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(3);
+    const softwarePicker = screen.getByRole('combobox', { name: '기준 SW' });
+    softwarePicker.focus();
+    expect(document.activeElement).toBe(softwarePicker);
+
+    finishRefresh(linked({ links: [three[0]!, three[2]!] }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(2), slow);
+    expect(document.activeElement).toBe(softwarePicker);
   });
 });
 
