@@ -3,7 +3,7 @@ import type pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createDb } from '../db/client.js';
-import { equipmentModels } from '../db/schema/knowledge.js';
+import { equipmentModels, softwareVersions, vendors } from '../db/schema/knowledge.js';
 import { developmentProjects, validationRounds } from '../db/schema/log-lifecycle.js';
 import { buildLogKnowledgeContribution } from '../modules/log-knowledge/catalog-endpoints.js';
 import { knowledgeLookup } from '../modules/log-knowledge/knowledge-lookup.js';
@@ -20,6 +20,7 @@ const modelId = '55555555-5555-4555-8555-555555555555';
 const vendorId = '66666666-6666-4666-8666-666666666666';
 const processId = '77777777-7777-4777-8777-777777777777';
 const attachmentId = '88888888-8888-4888-8888-888888888888';
+const softwareId = '99999999-9999-4999-8999-999999999999';
 const at = '2026-01-01T00:00:00.000Z';
 const model = {
   id: modelId, workspaceId, vendorId, code: 'M1', codeKey: 'm1', name: 'Model 1',
@@ -31,6 +32,8 @@ const round = {
 } satisfies Partial<Record<keyof typeof validationRounds.$inferSelect, unknown>>;
 const attachment = { id: attachmentId, name: 'sample.txt', sizeBytes: 12, mimeType: 'text/plain', uploadedByActorId: actorId, linkedAt: at };
 const link = { source_id: attachmentId, source_type: 'manual_validation_attachment', relation_type: 'evidence_of', created_by: actorId, created_at: at };
+const vendor = { id: vendorId, code: 'V1', name: 'Vendor 1', active: true };
+const software = { id: softwareId, modelId, versionLabel: '1.2', name: 'Release 1.2', active: true, updatedAt: at };
 
 function columnValues(columns: Record<string, unknown>, row: Record<string, unknown>) {
   return Object.keys(columns).map((key) => row[key] ?? null);
@@ -45,15 +48,34 @@ function sampleQuery(sql: string) {
     }] };
   }
   if (sql.includes('from core.entity_links_app')) return { stage: 'links', rows: [link] };
-  if (sql.includes('from "knowledge"."model_process"')) return { stage: 'processes', rows: [[modelId, processId, 'Process 1']] };
+  const projection = sql.split(' from ', 1)[0];
+  if (sql.includes('from "knowledge"."model_process"')) {
+    return projection?.includes('"process_category"."code"')
+      ? { stage: 'profile processes', rows: [[processId, 'P1', 'Process 1']] }
+      : { stage: 'processes', rows: [[modelId, processId, 'Process 1']] };
+  }
   if (sql.includes('from "knowledge"."equipment_model"')) {
     if (sql.startsWith('select count(')) return { stage: 'total', rows: [[1]] };
     const columns = columnValues(getTableColumns(equipmentModels), model);
+    if (projection?.includes('"vendor"."name"') && !projection.includes('"workspace_id"')) {
+      return { stage: 'picker', rows: [[modelId, model.code, model.name, model.active, vendor.name]] };
+    }
+    if (projection?.includes('"vendor"."code"')) {
+      return { stage: 'profile model', rows: [[...columns, ...columnValues(getTableColumns(vendors), vendor)]] };
+    }
     const row = sql.includes('left join "log_lifecycle"."development_project"')
       ? [...columns, 'none', 0, null, 'Vendor 1', ...columnValues(getTableColumns(developmentProjects), {}), null, null, null]
       : [...columns, 'Vendor 1', 2, '1.2', 3];
     return { stage: 'models', rows: [row] };
   }
+  if (sql.includes('from "knowledge"."software_version"')) {
+    if (sql.startsWith('select count(')) return { stage: 'software total', rows: [[1]] };
+    const row = columnValues(getTableColumns(softwareVersions), { ...software, rowVersion: 2, releaseOrder: 3, createdAt: at });
+    return sql.includes('::int from "knowledge"."knowledge_item"')
+      ? { stage: 'profile software', rows: [[...row, 4]] }
+      : { stage: 'software page', rows: [row] };
+  }
+  if (sql.includes('from "knowledge"."knowledge_item"')) return { stage: 'model item count', rows: [[3]] };
   if (sql.includes('from "log_lifecycle"."validation_round"')) {
     if (sql.startsWith('select "id" ')) return { stage: 'round visibility', rows: [[roundId]] };
     if (sql.startsWith('select (select newest.id')) return { stage: 'latest round', rows: [[roundId]] };
@@ -97,10 +119,14 @@ function fixture() {
   });
   const knowledge = buildLogKnowledgeContribution({ db, checkService });
   return {
+    db,
     close,
     async read(id: string, params: Record<string, unknown>) {
       const endpoint = defined([...lifecycle, ...knowledge.endpoints].find((entry) => entry.spec.id === id));
       return endpoint.handle({ ...args, params });
+    },
+    expectReadOrder(stages: string[]) {
+      expect([...pooledReads, ...transactionReads].filter(stage => !stage.startsWith('begin') && stage !== 'commit')).toEqual(stages);
     },
     expectSnapshot(stages: string[]) {
       expect(transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), {
@@ -115,6 +141,55 @@ function fixture() {
 }
 
 describe('read snapshots', () => {
+  it.each(['pool', 'caller transaction'] as const)('reads the picker page and total together from %s', async (source) => {
+    const { db, close, expectReadOrder, expectSnapshot } = fixture();
+    const read = (tx: Parameters<typeof knowledgeLookup.listModels>[0]) =>
+      knowledgeLookup.listModels(tx, workspaceId, { q: 'M', page: 0, pageSize: 10, modelId }, actorId);
+    try {
+      const result = source === 'pool' ? await read(db) : await db.transaction(read, {
+        isolationLevel: 'repeatable read', accessMode: 'read only',
+      });
+      expect(result).toStrictEqual({ total: 1, rows: [{ id: modelId, code: model.code, name: model.name, active: true, vendorName: vendor.name }] });
+      expectReadOrder(['picker', 'total']);
+      expectSnapshot(['picker', 'total']);
+    } finally {
+      await close();
+    }
+  });
+
+  it('reads the Model Profile projections together', async () => {
+    const { read, close, expectReadOrder, expectSnapshot } = fixture();
+    try {
+      expect(await read('logKnowledge.modelProfile', { modelId })).toStrictEqual({ outcome: 'ok', data: {
+        model: {
+          id: modelId, code: model.code, name: model.name, active: true, vendor,
+          processes: [{ id: processId, code: 'P1', name: 'Process 1' }], createdAt: at, updatedAt: at,
+        },
+        softwareVersions: [{ id: softwareId, versionLabel: '1.2', name: 'Release 1.2', active: true, updatedAt: at, itemCount: 4 }],
+        truncated: false, modelItems: { total: 3 },
+      } });
+      const stages = ['profile model', 'profile processes', 'profile software', 'model item count'];
+      expectReadOrder(stages);
+      expectSnapshot(stages);
+    } finally {
+      await close();
+    }
+  });
+
+  it('reads the Software Versions page and total together', async () => {
+    const { read, close, expectReadOrder, expectSnapshot } = fixture();
+    try {
+      expect(await read('logKnowledge.softwareVersions', { page: 0, pageSize: 10 })).toStrictEqual({ outcome: 'ok', data: {
+        rows: [{ ...software, code: software.versionLabel, version: '2', releaseOrder: 3, createdAt: at }],
+        total: 1,
+      } });
+      expectReadOrder(['software page', 'software total']);
+      expectSnapshot(['software page', 'software total']);
+    } finally {
+      await close();
+    }
+  });
+
   it.each([
     ['logLifecycle.models', { pendingRequests: 0, project: null }],
     ['logKnowledge.models', { softwareCount: 2, latestSoftwareLabel: '1.2' }],

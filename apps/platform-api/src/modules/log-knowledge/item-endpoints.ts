@@ -146,7 +146,9 @@ export function itemEndpoints(deps: LogKnowledgeDeps) {
       return { outcome: 'ok', data: page };
     }),
     declareRead(deps, 'logKnowledge.modelProfile', LOG_KNOWLEDGE_MODELS_MENU_ID, ['modelId'], modelProfileJudge, async (viewer, params) => {
-      const profile = await getModelProfile(deps.db, viewer, viewer.workspaceId, uuidParam(params, 'modelId') as string);
+      const modelId = uuidParam(params, 'modelId') as string;
+      const profile = await deps.db.transaction(tx => getModelProfile(tx, viewer, viewer.workspaceId, modelId),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' });
       return { outcome: 'ok', data: profile };
     }),
     declareRead(deps, 'logKnowledge.items', LOG_KNOWLEDGE_ITEMS_MENU_ID, LIST_PARAM_KEYS, itemsJudge, async (viewer, params) => {

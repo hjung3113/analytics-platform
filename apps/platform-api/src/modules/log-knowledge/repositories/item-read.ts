@@ -18,7 +18,7 @@ import {
   softwareVersions,
   vendors,
 } from '../../../db/schema/knowledge.js';
-import type { Tx } from '../../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import type { SubjectRelation } from '../domain/item-subject-input.js';
 import { type Viewer, ref, visibleItemSql, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
@@ -374,7 +374,7 @@ export interface ModelProfile {
  */
 const publishedItemsOfSoftware = (viewer: Viewer) => sql<number>`(select count(*)::int from ${i} ki where ki.workspace_id = "knowledge"."software_version"."workspace_id" and ki.owner_software_id = "knowledge"."software_version"."id" and ki.publication_state = 'published' and ${visibleItemSql(viewer, sql`ki.id`)})`;
 
-export async function getModelProfile(tx: Tx, viewer: Viewer, workspaceId: string, modelId: string): Promise<ModelProfile | null> {
+export async function getModelProfile(tx: DrizzleTx, viewer: Viewer, workspaceId: string, modelId: string): Promise<ModelProfile | null> {
   const [row] = await tx
     .select({ model: equipmentModels, vendor: vendors })
     .from(equipmentModels)

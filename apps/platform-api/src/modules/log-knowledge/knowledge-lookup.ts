@@ -2,7 +2,8 @@
 // surfaces). Existence and activity of a model / software version, and the spec pin of the effective spec. Reads
 // `knowledge.*` only, every statement scoped to the workspace; it writes nothing.
 
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, is, sql } from 'drizzle-orm';
+import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { equipmentModels, softwareVersions, vendors } from '../../db/schema/knowledge.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';
@@ -73,6 +74,7 @@ export interface KnowledgeLookup {
   /**
    * Models of the workspace for a picker, searchable (`q`: code key prefix or name contains) and paged, ordered by code then id.
    * Like `getModel`, hidden models are excluded before paging and counting (#1504).
+   * Reuses a caller transaction or opens a read-only snapshot for the page and count.
    */
   listModels(tx: Tx, workspaceId: string, query: { q: string | null; page: number; pageSize: number; modelId?: string }, viewerActorId: string): Promise<{ rows: KnowledgeModelOption[]; total: number }>;
   /** Exact model choice for a preselection, projected with visibility and active status in one statement. */
@@ -110,19 +112,24 @@ export const knowledgeLookup: KnowledgeLookup = {
       .where(and(eq(s.workspaceId, workspaceId), eq(s.modelId, modelId), eq(s.id, softwareId)));
     return row ?? null;
   },
-  async listModels(tx, workspaceId, { q, page, pageSize, modelId }, viewerActorId) {
+  async listModels(db, workspaceId, { q, page, pageSize, modelId }, viewerActorId) {
     const t = equipmentModels;
     const where = and(eq(t.workspaceId, workspaceId), modelId === undefined ? undefined : eq(t.id, modelId), textFilter(t.codeKey, t.name, q), visibleModelSql({ workspaceId, actorId: viewerActorId }, ref(t.id)));
-    const rows = await tx
-      .select({ id: t.id, code: t.code, name: t.name, active: t.active, vendorName: vendors.name })
-      .from(t)
-      .innerJoin(vendors, and(eq(vendors.workspaceId, t.workspaceId), eq(vendors.id, t.vendorId)))
-      .where(where)
-      .orderBy(asc(t.codeKey), asc(t.id))
-      .limit(pageSize)
-      .offset(page * pageSize);
-    const [total] = await tx.select({ n: sql<number>`count(*)::int` }).from(t).where(where);
-    return { rows, total: total?.n ?? 0 };
+    const read = async (tx: Tx) => {
+      const rows = await tx
+        .select({ id: t.id, code: t.code, name: t.name, active: t.active, vendorName: vendors.name })
+        .from(t)
+        .innerJoin(vendors, and(eq(vendors.workspaceId, t.workspaceId), eq(vendors.id, t.vendorId)))
+        .where(where)
+        .orderBy(asc(t.codeKey), asc(t.id))
+        .limit(pageSize)
+        .offset(page * pageSize);
+      const [total] = await tx.select({ n: sql<number>`count(*)::int` }).from(t).where(where);
+      return { rows, total: total?.n ?? 0 };
+    };
+    return is(db, NodePgDatabase)
+      ? db.transaction(read, { isolationLevel: 'repeatable read', accessMode: 'read only' })
+      : read(db);
   },
   async getActiveModelChoice(tx, workspaceId, modelId, viewerActorId) {
     const t = equipmentModels;

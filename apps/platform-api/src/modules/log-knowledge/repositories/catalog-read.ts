@@ -278,7 +278,7 @@ export async function listModels(
   };
 }
 
-export async function listSoftwareVersions(tx: Tx, q: ListQuery, viewer: Viewer): Promise<Page<SoftwareRow>> {
+export async function listSoftwareVersions(tx: DrizzleTx, q: ListQuery, viewer: Viewer): Promise<Page<SoftwareRow>> {
   const t = softwareVersions;
   const where = and(
     eq(t.workspaceId, q.workspaceId),
