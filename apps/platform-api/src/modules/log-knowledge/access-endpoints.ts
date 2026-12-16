@@ -4,7 +4,7 @@
 // `data: null`. Managing is judged by the capability, not by the visibility rule (see `access-actions.ts`).
 
 import { PAGE_SIZE_MAX } from '../../lib/list-params/list-params.js';
-import type { MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { ACCESS_MENU_PERMISSION, accessMenuAuthorize } from './access-actions.js';
 import { LOG_KNOWLEDGE_ACCESS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
@@ -34,7 +34,7 @@ function judge(params: Record<string, unknown>): Judged {
 
 export function accessEndpoints(deps: LogKnowledgeDeps) {
   return [
-    {
+    markTypedHandler({
       spec: {
         id: 'logKnowledge.accessRules' as const,
         menuId: LOG_KNOWLEDGE_ACCESS_MENU_ID,
@@ -81,6 +81,6 @@ export function accessEndpoints(deps: LogKnowledgeDeps) {
           },
         };
       },
-    },
-  ] satisfies MenuEndpointDeclaration[];
+    } satisfies MenuEndpointDeclaration),
+  ];
 }
