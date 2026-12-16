@@ -1,6 +1,6 @@
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
-import type { EndpointHandlerArgs, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointHandlerArgs, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { VALIDATION_ISSUE_PARAM_KEYS, parseValidationIssueParams, type ValidationIssueParams, type ValidationIssueRead } from './domain/validation-issue-params.js';
@@ -57,11 +57,11 @@ function declare<Name extends ValidationIssueRead, Data>(
     async handle({ actor, params }: EndpointHandlerArgs) {
       if (currentAuthContext().kind !== 'session') return { outcome: 'forbidden' as const, data: null };
       const parsed = parseValidationIssueParams(name, params);
-      if (!parsed.success) return { outcome: 'error' as const, data: null, message: 'invalid validation issue params' };
+      if (!parsed.success) return { outcome: 'error' as const, data: null, message: 'invalid validation issue params' as const };
       try {
         return { outcome: 'ok' as const, data: await read(actor, parsed.data) };
       } catch (e) {
-        if (e instanceof HttpError && e.code === 'validation.failed') return { outcome: 'error' as const, data: null, message: 'cursor_invalid' };
+        if (e instanceof HttpError && e.code === 'validation.failed') return { outcome: 'error' as const, data: null, message: 'cursor_invalid' as const };
         throw e;
       }
     },
@@ -75,9 +75,9 @@ function pageOptions({ limit, cursor }: { limit: number; cursor?: string | undef
 export function validationIssueEndpoints(deps: LogLifecycleDeps) {
   const reader = createValidationIssueReader(deps);
   return [
-    declare(deps, 'validationIssues', (actor, q) =>
-      reader.list(actor, { projectId: q.projectId, roundId: q.roundId, states: q.states }, pageOptions(q))),
-    declare(deps, 'validationIssueDetail', async (actor, q) => {
+    markTypedHandler(declare(deps, 'validationIssues', (actor, q) =>
+      reader.list(actor, { projectId: q.projectId, roundId: q.roundId, states: q.states }, pageOptions(q)))),
+    markTypedHandler(declare(deps, 'validationIssueDetail', async (actor, q) => {
       const detail = await reader.detail(actor, q.issueId);
       if (!detail) return null;
       const occurrences = await reader.occurrences(actor, q.issueId, pageOptions(q));
@@ -94,10 +94,10 @@ export function validationIssueEndpoints(deps: LogLifecycleDeps) {
       const lastTransition = detail.lastTransition && { ...detail.lastTransition, occurrenceId: rejudged.occurrenceId, duplicateOfIssueId: rejudged.duplicateOfIssueId };
       const allowedTransitions = allowedTransitionsFor(current, detail.lastTransition?.seq ?? 0, rights);
       return { ...detail, lastTransition, occurrences: { ...occurrences, rows: occurrences.rows.filter(row => stillVisible.has(row.id)) }, allowedTransitions };
-    }),
-    declare(deps, 'validationIssueActivity', (actor, q) =>
-      reader.activity(actor, q.issueId, pageOptions(q), q.categories)),
-    declare(deps, 'roundDiscussion', (actor, q) =>
-      reader.roundComments(actor, q.roundId, pageOptions(q))),
+    })),
+    markTypedHandler(declare(deps, 'validationIssueActivity', (actor, q) =>
+      reader.activity(actor, q.issueId, pageOptions(q), q.categories))),
+    markTypedHandler(declare(deps, 'roundDiscussion', (actor, q) =>
+      reader.roundComments(actor, q.roundId, pageOptions(q)))),
   ];
 }

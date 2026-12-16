@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import type { MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { readVfDecisionClass } from './domain/vf-item-decision.js';
@@ -55,9 +55,9 @@ async function permissionFlags(deps: LogLifecycleDeps, tx: Tx, actor: PlatformAc
 
 export function vfReviewEndpoint(deps: LogLifecycleDeps) {
   const cursors = createSealedCursor(vfReviewCursorSchema);
-  return {
+  return markTypedHandler({
     spec: {
-      id: 'logLifecycle.vfReviewItems', menuId: 'log-model-round', paramKeys: Object.keys(querySchema.shape),
+      id: 'logLifecycle.vfReviewItems' as const, menuId: 'log-model-round', paramKeys: Object.keys(querySchema.shape),
       permission: 'platform:view', requiresScope: false, context: {}, mergeTimeDomain: false,
     },
     authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
@@ -143,7 +143,7 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps) {
             claimDigest: detail.item.claimDigest, membershipDigest: detail.item.membershipDigest,
             evidenceDigest: detail.item.evidenceDigest, ruleDigest: detail.item.ruleDigest,
           },
-          reason: history.entries[0]?.reason ?? null,
+          reason: history.entries.at(0)?.reason ?? null,
           holdReasonCode: detail.item.holdReasonCode, candidateReasonCode: detail.item.candidateReasonCode,
           contentRef: detail.item.contentRef, membersRef: detail.item.membersRef, evidenceRefs: detail.item.evidenceRefs,
           ruleResultIds: await readVfVisibleRuleLinks(tx, viewer, detail.attemptId, detail.item.ruleResultIds ?? []),
@@ -165,5 +165,5 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps) {
         } };
       }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
     },
-  } satisfies MenuEndpointDeclaration;
+  } satisfies MenuEndpointDeclaration);
 }
