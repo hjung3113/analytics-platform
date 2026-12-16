@@ -20,9 +20,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'idempotency_keys.response_status': missingNamedEnum,
   'item_comment_reference.delimiter': missingCheckEnum,
   'public_update_review_candidates.status': missingCheckEnum,
-  'search_backfill_progress.state': missingCheckEnum,
-  'search_outbox.reason': missingCheckEnum,
-  'search_outbox.state': missingCheckEnum,
   // #4185: smallint .$type narrows writes but does not expose runtime enumValues.
   'survey_questions.branch_depth': missingCheckEnum,
   'usage_events.via': missingCheckEnum,

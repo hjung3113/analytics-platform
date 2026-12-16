@@ -4,18 +4,18 @@
 // admin-style knowledge capability, so no new capability or menu. Counts only, never an Item id. The requeue is not audited: it changes derived index state only, no source data (a new audit event type would need the cross-package audit registry).
 
 import { noReplayTargets } from '../menu-dispatch/replay-targets.js';
-import type { ActionHandlerResult, MenuActionDeclaration, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuActionDeclaration, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { ACCESS_MENU_PERMISSION, accessManageAuthorize, accessMenuAuthorize } from './access-actions.js';
 import { LOG_KNOWLEDGE_ACCESS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { requeueDead, searchIndexStatus } from './repositories/search-index.js';
 
-export function searchIndexEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+export function searchIndexEndpoints(deps: LogKnowledgeDeps) {
   return [
-    {
+    markTypedHandler({
       spec: {
-        id: 'logKnowledge.searchIndexStatus',
+        id: 'logKnowledge.searchIndexStatus' as const,
         menuId: LOG_KNOWLEDGE_ACCESS_MENU_ID,
         paramKeys: [],
         permission: ACCESS_MENU_PERMISSION,
@@ -26,18 +26,18 @@ export function searchIndexEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclar
       authorize: accessMenuAuthorize(deps.checkService),
       validate: () => ({ ok: true }),
       async handle(args) {
-        return { outcome: 'ok', data: await searchIndexStatus(deps.db, args.actor.workspace_id) };
+        return { outcome: 'ok' as const, data: await searchIndexStatus(deps.db, args.actor.workspace_id) };
       },
-    },
+    } satisfies MenuEndpointDeclaration),
   ];
 }
 
-export function searchIndexActions(deps: { checkService: CheckService }): MenuActionDeclaration[] {
-  const requeue: MenuActionDeclaration = {
+export function searchIndexActions(deps: { checkService: CheckService }) {
+  const requeue = markTypedHandler({
     receiptPaths: {},
     replayTargets: noReplayTargets('Search index maintenance returns only a workspace-wide count.'),
     spec: {
-      id: 'logKnowledge.searchIndexRequeue',
+      id: 'logKnowledge.searchIndexRequeue' as const,
       menuId: LOG_KNOWLEDGE_ACCESS_MENU_ID,
       inputKeys: [],
       permission: ACCESS_MENU_PERMISSION,
@@ -47,10 +47,10 @@ export function searchIndexActions(deps: { checkService: CheckService }): MenuAc
     },
     authorize: accessManageAuthorize(deps.checkService),
     validate: () => [],
-    async handle(tx, actor): Promise<ActionHandlerResult> {
+    async handle(tx, actor) {
       const requeued = await requeueDead(tx, actor.workspace_id);
       return { data: { requeued }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
   return [requeue];
 }

@@ -4,7 +4,7 @@
 //   «관련 Item n건» counting visible targets only. Nothing here caches: a revoked right is gone with the next request.
 // There is no exact total anywhere: `capped` only says «more than 100 visible matches» (ADR-0124).
 
-import { KNOWLEDGE_SEARCH_CAP, KNOWLEDGE_SEARCH_OPPOSITE_LIMIT, KNOWLEDGE_SUGGEST_LIMIT_MAX } from '@ap/contract-schemas';
+import { KNOWLEDGE_SEARCH_CAP, KNOWLEDGE_SEARCH_OPPOSITE_LIMIT, KNOWLEDGE_SEARCH_VERSION, KNOWLEDGE_SUGGEST_LIMIT_MAX } from '@ap/contract-schemas';
 import { sql } from 'drizzle-orm';
 
 import type { Tx } from '../../../db/tx.js';
@@ -13,7 +13,7 @@ import { type ExplicitRelation, type Interpretation, type RelationKind, eventTok
 import { type Viewer, visibleItemIdsSql, visibleItemSql, visibleModelSql } from './access-visibility.js';
 import { pgSearchPort } from './search-pg-adapter.js';
 import { eventPartSql, rowsOf, textArray, uuidArray } from './search-sql.js';
-import type { Candidate, CandidateGuard, ConceptKey, KeyMatcher, RelationRecordKind, SearchPlan, SearchPort, SearchReason } from './search-port.js';
+import type { Candidate, CandidateGuard, ConceptKey, KeyMatcher, RelationRecordKind, SearchPlan, SearchPort } from './search-port.js';
 
 const EXCERPT_MAX = 160;
 
@@ -27,37 +27,8 @@ export interface SearchInput {
   limit: number;
 }
 
-export interface SearchItem {
-  itemId: string;
-  itemNo: number;
-  title: string;
-  excerpt: string;
-  typeCode: string;
-  revisionNo: number;
-  publicationState: string;
-  verificationState: string;
-  processingState: string;
-  publishedAt: string;
-  owner: { modelId: string; modelCode: string; modelName: string; softwareId: string | null; softwareLabel: string | null };
-  reasons: SearchReason[];
-  stage: number;
-  expectedOnly: boolean;
-  relatedCount: number;
-}
-
-export interface SearchResponse {
-  version: 'v0';
-  interpretation: { original: string; tokens: string[]; direction: Interpretation['direction'] };
-  items: SearchItem[];
-  opposite: SearchItem[] | null;
-  oppositeHasMore: boolean;
-  hasMore: boolean;
-  nextCursor: string | null;
-  capped: boolean;
-  indexLag: { lagSeconds: number | null; backfill: { state: 'running' | 'done' | 'none'; percent: number } };
-}
-
-export type SearchOutcome = { ok: true; response: SearchResponse } | { ok: false; message: string };
+type SearchItem = ReturnType<typeof displayItem>;
+export type SearchResponse = Extract<Awaited<ReturnType<typeof runSearch>>, { ok: true }>['response'];
 
 const guardOf = (viewer: Viewer): CandidateGuard => (itemId) => visibleItemSql(viewer, itemId);
 
@@ -127,6 +98,27 @@ export function excerptOf(fields: readonly (string | null)[]): string {
   return points.length <= EXCERPT_MAX ? flat : `${points.slice(0, EXCERPT_MAX).join('')}…`;
 }
 
+function displayItem(row: DisplayRow, candidate: Candidate, opposite: boolean, relatedCount: number) {
+  return {
+    itemId: row.id,
+    itemNo: row.item_no,
+    title: row.title,
+    excerpt: excerptOf([row.observation, row.expected, row.analysis_opinion, row.improvement]),
+    typeCode: row.type_code,
+    revisionNo: row.latest_revision_no,
+    publicationState: row.publication_state,
+    verificationState: row.verification_state,
+    processingState: row.processing_state,
+    publishedAt: new Date(row.published_at).toISOString(),
+    owner: { modelId: row.model_id, modelCode: row.model_code, modelName: row.model_name, softwareId: row.software_id, softwareLabel: row.version_label },
+    // The opposite section is its own section: no stage claims a same-direction reason there.
+    reasons: opposite ? [] : candidate.reasons,
+    stage: candidate.stage,
+    expectedOnly: !opposite && candidate.expectedOnly,
+    relatedCount,
+  };
+}
+
 /** Display values for these candidates, read LIVE from the Item row and its latest Revision. An Item gone private or unpublished since the candidate statement is dropped. */
 async function display(tx: Tx, viewer: Viewer, candidates: readonly Candidate[], opposite: boolean): Promise<SearchItem[]> {
   if (candidates.length === 0) return [];
@@ -148,24 +140,7 @@ async function display(tx: Tx, viewer: Viewer, candidates: readonly Candidate[],
   for (const c of candidates) {
     const r = byId.get(c.itemId);
     if (!r) continue;
-    out.push({
-      itemId: r.id,
-      itemNo: r.item_no,
-      title: r.title,
-      excerpt: excerptOf([r.observation, r.expected, r.analysis_opinion, r.improvement]),
-      typeCode: r.type_code,
-      revisionNo: r.latest_revision_no,
-      publicationState: r.publication_state,
-      verificationState: r.verification_state,
-      processingState: r.processing_state,
-      publishedAt: new Date(r.published_at).toISOString(),
-      owner: { modelId: r.model_id, modelCode: r.model_code, modelName: r.model_name, softwareId: r.software_id, softwareLabel: r.version_label },
-      // The opposite section is its own section: no stage claims a same-direction reason there.
-      reasons: opposite ? [] : c.reasons,
-      stage: c.stage,
-      expectedOnly: !opposite && c.expectedOnly,
-      relatedCount: related.get(r.id) ?? 0,
-    });
+    out.push(displayItem(r, c, opposite, related.get(r.id) ?? 0));
   }
   return out;
 }
@@ -188,7 +163,7 @@ async function relatedCounts(tx: Tx, viewer: Viewer, ids: readonly string[]): Pr
  * each other, so stale statistics cannot turn the hint into a scan per Item (#3416). A document and a pending outbox row are
  * unique per Item (`search_document_pk`, `search_outbox_pending_uq`).
  */
-export async function indexLagOf(tx: Tx, viewer: Viewer): Promise<SearchResponse['indexLag']> {
+export async function indexLagOf(tx: Tx, viewer: Viewer) {
   const [hint] = rowsOf<{ total: number; done: number; lag: number | null }>(await tx.execute(sql`
     WITH generation AS (
       SELECT coalesce((SELECT coalesce(p.building_generation, p.active_generation)
@@ -215,16 +190,16 @@ export async function indexLagOf(tx: Tx, viewer: Viewer): Promise<SearchResponse
   const done = hint?.done ?? 0;
   const state = total === 0 ? 'none' : done === total ? 'done' : 'running';
   const percent = total === 0 ? 0 : Math.floor((done * 100) / total);
-  return { lagSeconds: hint?.lag ?? null, backfill: { state, percent } };
+  return { lagSeconds: hint?.lag ?? null, backfill: { state, percent } } as const;
 }
 
-export async function runSearch(tx: Tx, viewer: Viewer, input: SearchInput, port: SearchPort = pgSearchPort): Promise<SearchOutcome> {
+export async function runSearch(tx: Tx, viewer: Viewer, input: SearchInput, port: SearchPort = pgSearchPort) {
   const interp = interpretQuery(input.q, input.relation, input.kind);
   const digest = queryDigest({ workspaceId: viewer.workspaceId, actorId: viewer.actorId, n: interp.normalized, w: interp.words, d: interp.direction, o: input.owner, op: input.includeOpposite });
   let after = null;
   if (input.cursor !== null) {
     after = decodeSearchCursor(input.cursor, digest);
-    if (after === null) return { ok: false, message: 'cursor does not belong to this query' };
+    if (after === null) return { ok: false as const, message: 'cursor does not belong to this query' };
   }
   const plan = await planOf(tx, viewer, input, interp);
   const guard = guardOf(viewer);
@@ -242,9 +217,9 @@ export async function runSearch(tx: Tx, viewer: Viewer, input: SearchInput, port
     opposite = await display(tx, viewer, o.slice(0, KNOWLEDGE_SEARCH_OPPOSITE_LIMIT), true);
   }
   return {
-    ok: true,
+    ok: true as const,
     response: {
-      version: 'v0',
+      version: KNOWLEDGE_SEARCH_VERSION,
       interpretation: { original: interp.original, tokens: interp.tokens, direction: interp.direction },
       items,
       opposite,
@@ -253,12 +228,12 @@ export async function runSearch(tx: Tx, viewer: Viewer, input: SearchInput, port
       nextCursor: hasMore && last ? encodeSearchCursor({ stage: last.stage, scoreMicro: last.scoreMicro, publishedAtMicro: last.publishedAtMicro, itemId: last.itemId }, digest) : null,
       capped,
       indexLag: await indexLagOf(tx, viewer),
-    },
+    } as const,
   };
 }
 
 /** Prefix suggestions through the same guard, at most 12. */
 export async function runSuggest(tx: Tx, viewer: Viewer, q: string, owner: SearchInput['owner'], port: SearchPort = pgSearchPort) {
   const suggestions = await port.suggest(tx, { workspaceId: viewer.workspaceId, owner }, guardOf(viewer), q.trim(), KNOWLEDGE_SUGGEST_LIMIT_MAX);
-  return { version: 'v0' as const, suggestions };
+  return { version: KNOWLEDGE_SEARCH_VERSION, suggestions } as const;
 }
