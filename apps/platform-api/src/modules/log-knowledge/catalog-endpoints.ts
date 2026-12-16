@@ -5,11 +5,12 @@
 // refusal (`error`), not an empty page. Filters are the table's `filters` param (ADR-0105); with no `active`
 // condition every row answers (the client pins its own default).
 
-import type {
-  EndpointHandlerArgs,
-  MenuDispatchContribution,
-  MenuEndpointDeclaration,
-  ParamsJudgment,
+import {
+  markTypedHandler,
+  type EndpointHandlerArgs,
+  type MenuDispatchContribution,
+  type MenuEndpointDeclaration,
+  type ParamsJudgment,
 } from '../menu-dispatch/types.js';
 import { knowledgeReplayJudges } from './replay-judges.js';
 import type { LogKnowledgeDeps } from './deps.js';
@@ -122,12 +123,12 @@ export function buildLogKnowledgeContribution(deps: LogKnowledgeDeps) {
       { permission: ACCESS_MENU_PERMISSION, capability: ACCESS_PERMISSION },
     ],
     endpoints: [
-      declare(deps, 'vendors', VENDOR_SORT_IDS, (_a, q, v) => listVendors(deps.db, q, v)),
-      declare(deps, 'processes', PROCESS_SORT_IDS, (_a, q, v) => listProcesses(deps.db, q, v)),
-      declare(deps, 'models', MODEL_SORT_IDS, (_a, q, v) => deps.db.transaction(tx => listModels(tx, q, v),
-        { isolationLevel: 'repeatable read', accessMode: 'read only' })),
-      declare(deps, 'softwareVersions', SOFTWARE_SORT_IDS, (_a, q, v) => deps.db.transaction(tx => listSoftwareVersions(tx, q, v),
-        { isolationLevel: 'repeatable read', accessMode: 'read only' })),
+      markTypedHandler(declare(deps, 'vendors', VENDOR_SORT_IDS, (_a, q, v) => listVendors(deps.db, q, v))),
+      markTypedHandler(declare(deps, 'processes', PROCESS_SORT_IDS, (_a, q, v) => listProcesses(deps.db, q, v))),
+      markTypedHandler(declare(deps, 'models', MODEL_SORT_IDS, (_a, q, v) => deps.db.transaction(tx => listModels(tx, q, v),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' }))),
+      markTypedHandler(declare(deps, 'softwareVersions', SOFTWARE_SORT_IDS, (_a, q, v) => deps.db.transaction(tx => listSoftwareVersions(tx, q, v),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' }))),
       ...itemEndpoints(deps),
       itemActivityEndpoint(deps),
       itemAttachmentPreviewEndpoint(deps),
