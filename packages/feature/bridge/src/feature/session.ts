@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { usePlatform } from '@ap/kernel';
+import { useHostPlatform } from '@ap/kernel/host';
 import type { PlatformAdapter } from '@ap/contracts';
 import { beginSessionDraftOwner, configureApiClient, createFeatureQueryClient, snapshotSessionDrafts } from '@ap/feature-screens/global-screens/core';
 import { featureApi } from '../feature-api';
@@ -79,7 +79,7 @@ export type FeatureSession = { status: 'no-api' } | { status: 'pending' } | { st
  * mounted instance at once. Without a feature API (mock preview) it is `no-api` and nothing is requested.
  */
 export function useFeatureSession(): FeatureSession {
-  const { adapter, revision, user } = usePlatform();
+  const { adapter, revision, user, isCurrentGeneration } = useHostPlatform();
   const api = featureApi();
   const userId = user?.id ?? null;
   const [ready, setReady] = useState<Ready | null>(null);
@@ -94,7 +94,8 @@ export function useFeatureSession(): FeatureSession {
       // A new generation binds kept form drafts to this user; another user's drafts and expired ones are deleted unread (#1887).
       beginSessionDraftOwner(userId);
     }
-    const epoch = lastReady.epoch;
+    const ready = lastReady;
+    const { epoch } = ready;
     const { onSessionLost } = api;
     const assemblyRetires = 'retiresFeatureSession' in onSessionLost && onSessionLost.retiresFeatureSession === true;
     const fire = () => {
@@ -103,9 +104,14 @@ export function useFeatureSession(): FeatureSession {
       api.onSessionLost();
     };
     active = { epoch, fire };
-    configureApiClient({ basePath: api.basePath, onUnauthorized: fire });
-    setReady(lastReady);
-  }, [api, adapter, revision, userId]);
+    configureApiClient({
+      basePath: api.basePath,
+      onUnauthorized: fire,
+      // The host can publish a new generation before the bridge clears the shared cache.
+      isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration(),
+    });
+    setReady(ready);
+  }, [api, adapter, revision, userId, isCurrentGeneration]);
 
   if (api === null) return { status: 'no-api' };
   if (ready === null || !sameGeneration(ready, { adapter, revision, userId })) return { status: 'pending' };

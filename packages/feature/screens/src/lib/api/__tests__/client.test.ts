@@ -179,6 +179,48 @@ describe('apiClient', () => {
 describe('configureApiClient', () => {
   const parseAny = (data: unknown): unknown => data;
 
+  it.each([
+    ['replacement session', 0, 0],
+    ['aborted request', 0, 0],
+    ['current session', 1, 0],
+    ['legacy configuration replaced during the request', 0, 1],
+    ['unconfigured client', 0, 0],
+  ] as const)('handles a 401 after reading its body for %s', async (scenario, firstCalls, replacementCalls) => {
+    const error = { code: 'auth.session_invalid', message: 'Synthetic session expired' };
+    let finishBody!: (text: string) => void;
+    const body = new Promise<string>(resolve => { finishBody = resolve; });
+    const response = Response.json(error, { status: 401 });
+    const readBody = vi.spyOn(response, 'text').mockReturnValue(body);
+    global.fetch = vi.fn(async () => response);
+
+    const first = vi.fn();
+    const replacement = vi.fn();
+    let current = true;
+    if (scenario === 'legacy configuration replaced during the request') {
+      configureApiClient({ basePath: '/api/features', onUnauthorized: first });
+    } else if (scenario !== 'unconfigured client') {
+      configureApiClient({ basePath: '/api/features', onUnauthorized: first, isSessionCurrent: () => current });
+    }
+    const controller = new AbortController();
+    const request = apiClient('GET', '/notifications', { signal: controller.signal });
+    await Promise.resolve();
+    expect(readBody).toHaveBeenCalledOnce();
+
+    if (scenario === 'replacement session') {
+      current = false;
+      configureApiClient({ basePath: '/api/features', onUnauthorized: replacement, isSessionCurrent: () => true });
+    } else if (scenario === 'aborted request') {
+      controller.abort();
+    } else if (scenario === 'legacy configuration replaced during the request') {
+      configureApiClient({ basePath: '/api/features', onUnauthorized: replacement });
+    }
+
+    finishBody(JSON.stringify(error));
+    await expect(request).rejects.toMatchObject({ name: 'ApiError', status: 401, code: error.code, message: error.message });
+    expect(first).toHaveBeenCalledTimes(firstCalls);
+    expect(replacement).toHaveBeenCalledTimes(replacementCalls);
+  });
+
   it('prefixes every request path with the base path', async () => {
     const fetchMock = mockFetch({ status: 200, jsonBody: { ok: true } });
     global.fetch = fetchMock;

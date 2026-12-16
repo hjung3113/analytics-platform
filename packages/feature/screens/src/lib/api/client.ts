@@ -21,6 +21,8 @@ export interface ApiClientOptions {
   ifNoneMatch?: string;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /** Suppress unauthorized handling if this operation's originating session ended. */
+  isSessionCurrent?: () => boolean;
 }
 
 export interface ApiResponse<T> {
@@ -36,17 +38,23 @@ export interface ApiResponse<T> {
 // only for POST/PATCH/DELETE. Include PUT explicitly if a future endpoint opts in.
 let basePath = '';
 let onUnauthorized: (() => void) | undefined;
+const unboundSession = () => true;
+let isConfiguredSessionCurrent = unboundSession;
 
-/**
- * Hosts that mount feature screens behind a path prefix (the platform
- * bridge, `/api/features`) set it once; the standalone app never calls this.
- */
+/** Bind a save's completion effects to the session hosting its screen. */
+export function captureApiSession(): () => boolean {
+  return isConfiguredSessionCurrent;
+}
+
+/** The bridge configures the transport for the mounted feature session. */
 export function configureApiClient(config: {
   basePath: string;
   onUnauthorized?: () => void;
+  isSessionCurrent?: () => boolean;
 }): void {
   basePath = config.basePath;
   onUnauthorized = config.onUnauthorized;
+  isConfiguredSessionCurrent = config.isSessionCurrent ?? unboundSession;
 }
 
 /** An API path prefixed with the configured base path, for links the browser follows itself (e.g. downloads). */
@@ -110,12 +118,14 @@ async function sendRequest(
     headers,
     credentials: 'include',
   };
-  if (opts.signal != null) fetchInit.signal = opts.signal;
+  const { signal } = opts;
+  if (signal != null) fetchInit.signal = signal;
   if (opts.formData !== undefined) {
     fetchInit.body = opts.formData;
   } else if (opts.body !== undefined) {
     fetchInit.body = JSON.stringify(opts.body);
   }
+  const isRequestSessionCurrent = captureApiSession();
   const res = await fetch(basePath + path, fetchInit);
 
   const etag = res.headers.get('etag') ?? undefined;
@@ -145,7 +155,9 @@ async function sendRequest(
   const text = await res.text();
 
   if (!res.ok) {
-    if (res.status === 401) onUnauthorized?.();
+    if (res.status === 401 && !signal?.aborted && isRequestSessionCurrent() && (opts.isSessionCurrent?.() ?? true)) {
+      onUnauthorized?.();
+    }
     // Error envelopes are decoded here. A non-JSON error body (a proxy's HTML
     // or plain-text page) falls back to the generic envelope below, so the
     // ApiError keeps the real status instead of a status-less SyntaxError.

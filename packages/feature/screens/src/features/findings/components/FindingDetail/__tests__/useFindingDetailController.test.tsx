@@ -9,6 +9,7 @@ import { useVocClusterDetail } from '../../../../voc-cluster/hooks/useVocCluster
 import * as api from '../../../../../lib/api';
 import type { PermissionCheckResponse } from '../../../../../lib/api';
 import { apiClient, getTask } from '../../../../../lib/api';
+import { configureApiClient } from '../../../../../lib/api/client';
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import { useMe } from '../../../../../lib/auth/useMe';
 import { usePermissionCheck } from '../../../../../lib/cross-system/usePermissionCheck';
@@ -317,5 +318,40 @@ describe('useFindingDetailController', () => {
       ]);
     });
     expect(noticeHost.dismiss).toHaveBeenCalledWith('notice-id');
+  });
+
+  it.each(['mark', 'restore'])('suppresses a late %s confirmation when the initiating session retires', async (command) => {
+    let current = true;
+    configureApiClient({ basePath: '/api/features', isSessionCurrent: () => current });
+    const { result } = renderController(FINDING_LINKED);
+    let completeWrite!: (response: { data: FindingDto }) => void;
+    const write = new Promise<{ data: FindingDto }>(resolve => { completeWrite = resolve; });
+    const holdWrite = () => {
+      vi.mocked(apiClient).mockImplementation((method) =>
+        (method === 'PATCH' ? write : Promise.resolve({ data: FINDING_LINKED })) as ReturnType<typeof apiClient>,
+      );
+    };
+    try {
+      if (command === 'mark') holdWrite();
+      act(() => result.current.handleMarkNotActionable());
+      if (command === 'restore') {
+        await waitFor(() => expect(noticeHost.notify).toHaveBeenCalledOnce());
+        const notice = noticeHost.notify.mock.calls[0]?.[0];
+        noticeHost.notify.mockClear();
+        holdWrite();
+        act(() => notice?.action?.onAction());
+      }
+      await waitFor(() => expect(result.current.markNotActionableDisabled).toBe(true));
+
+      current = false;
+      await act(async () => {
+        completeWrite({ data: FINDING_LINKED });
+      });
+      await waitFor(() => expect(result.current.markNotActionableDisabled).toBe(false));
+      expect(noticeHost.notify).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+    } finally {
+      configureApiClient({ basePath: '' });
+    }
   });
 });

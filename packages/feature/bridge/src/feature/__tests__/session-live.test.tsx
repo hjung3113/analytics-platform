@@ -1,0 +1,102 @@
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { Suspense, use, type PropsWithChildren } from 'react';
+import { House } from 'lucide-react';
+import { groupId, spaceId } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
+import * as core from '@ap/feature-screens/global-screens/core';
+import { setFeatureApi } from '../../feature-api';
+import { featureQueryClient, resetFeatureSessionForTests, useFeatureSession } from '../session';
+
+const registry = createRegistry({
+  spaces: [testSpace()],
+  groups: [{ id: groupId('overview'), space: spaceId('mars'), icon: House, label: { ko: '개요', en: 'Overview' } }],
+  menus: [testMenu()],
+});
+
+afterEach(() => {
+  cleanup();
+  setFeatureApi(null);
+  resetFeatureSessionForTests();
+  featureQueryClient.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  core.configureApiClient({ basePath: '' });
+});
+
+function mountHost(replacementCommit?: Promise<void>) {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  let session = testSession(['platform:view'], { user: { id: 'synthetic-first' } });
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({
+    session: () => session,
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  });
+  const onSessionLost = vi.fn(() => session.user.id);
+  setFeatureApi({ basePath: '/api/features', onSessionLost });
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Suspense>{children}</Suspense></PlatformProvider></I18nProvider>
+  );
+  const { result } = renderHook(() => {
+    const { user } = usePlatform();
+    // Hold the replacement layout effect while letting the real store publish.
+    if (replacementCommit && user?.id === 'synthetic-replacement') use(replacementCommit);
+    return useFeatureSession();
+  }, { wrapper });
+  expect(result.current.status).toBe('ready');
+  return {
+    result,
+    onSessionLost,
+    replaceSession() {
+      session = testSession(['platform:view'], { user: { id: 'synthetic-replacement' } });
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+it('retires the captured save guard as soon as the host publishes a replacement session', () => {
+  const configure = vi.spyOn(core, 'configureApiClient');
+  const { result, replaceSession } = mountHost();
+  const initiatingSession = result.current;
+  const isCurrent = configure.mock.lastCall?.[0].isSessionCurrent;
+  expect(isCurrent?.()).toBe(true);
+  let currentDuringNotice: boolean | undefined;
+  act(() => {
+    replaceSession();
+    expect(result.current).toBe(initiatingSession);
+    currentDuringNotice = isCurrent?.();
+  });
+  expect(currentDuringNotice).toBe(false);
+  expect(result.current).toEqual({ status: 'ready', epoch: 2 });
+  expect(configure.mock.lastCall?.[0].isSessionCurrent?.()).toBe(true);
+});
+
+it.each([false, true])('reports a 401 before the bridge layout effect only for the live host (replacement published: %s)', async replace => {
+  let allowCommit!: () => void;
+  const replacementCommit = new Promise<void>(resolve => { allowCommit = resolve; });
+  const { result, onSessionLost, replaceSession } = mountHost(replacementCommit);
+  const initiatingSession = result.current;
+  let finishBody!: (text: string) => void;
+  const body = new Promise<string>(resolve => { finishBody = resolve; });
+  const response = new Response(null, { status: 401 });
+  const readBody = vi.spyOn(response, 'text').mockReturnValue(body);
+  vi.stubGlobal('fetch', vi.fn(async () => response));
+
+  await act(async () => {
+    const request = core.fetchNavCounts();
+    await Promise.resolve();
+    expect(readBody).toHaveBeenCalledOnce();
+    if (replace) replaceSession();
+    finishBody(JSON.stringify({ code: 'auth.session_invalid', message: 'Synthetic session expired' }));
+    await expect(request).rejects.toThrow('unauthenticated');
+    if (replace) expect(result.current).toBe(initiatingSession);
+    allowCommit();
+  });
+  expect(onSessionLost.mock.results.map(({ value }) => value)).toEqual(replace ? [] : ['synthetic-first']);
+  expect(result.current.status).toBe(replace ? 'ready' : 'retired');
+});

@@ -6,6 +6,7 @@ import { readableActorLabel } from '../../../../lib/cross-system/actor-labels';
 // useFindingExecutionSection; rendering lives in FullFindingDetail.
 
 import { useVocClusterDetail } from '../../../voc-cluster/hooks/useVocClusterDetail';
+import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { FINDING_DECISION_RULES_COPY } from '../../../../lib/copy/finding-decisions';
 import { useMeBridge } from '../../../../lib/api/me';
@@ -123,6 +124,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
   // finding.manage gates both CTAs (display hint only — backend is authoritative).
   const canManage =
     me?.actor.role_level === 'admin' || managePermissionQuery.data?.state === 'approved';
+  const isSessionCurrent = captureApiSession();
   const statusMutation = useFindingStatusMutation({
     findingId: finding.id,
     idempotencyKey: statusIdempotencyKey,
@@ -137,6 +139,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
       { status: 'not_actionable' },
       {
         onSuccess: () => {
+          if (!isSessionCurrent()) return;
           markStatusKeyConsumed();
           setNotActionableHistory(FINDING_DECISION_RULES_COPY.markedHistory);
           if (!notify) {
@@ -160,6 +163,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
                   { status: previousStatus },
                   {
                     onSuccess: () => {
+                      if (!isSessionCurrent()) return;
                       markStatusKeyConsumed();
                       setNotActionableHistory(FINDING_DECISION_RULES_COPY.restoredHistory);
                       notifySuccess(FINDING_DECISION_RULES_COPY.restoredSuccess);
