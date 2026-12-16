@@ -9,6 +9,7 @@ import type { Tx } from '../../db/tx.js';
 import {
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
@@ -108,7 +109,7 @@ export function importActions(deps: ImportActionDeps) {
     return job ? String(job.rowVersion) : null;
   };
 
-  const importMap = {
+  const importMap = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
@@ -140,9 +141,9 @@ export function importActions(deps: ImportActionDeps) {
         version: String(saved.rowVersion),
       };
     },
-  } satisfies MenuActionDeclaration;
+  } satisfies MenuActionDeclaration);
 
-  const importValidate = {
+  const importValidate = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
@@ -197,9 +198,9 @@ export function importActions(deps: ImportActionDeps) {
         version: String(saved.rowVersion),
       };
     },
-  } satisfies MenuActionDeclaration;
+  } satisfies MenuActionDeclaration);
 
-  const importResolve = {
+  const importResolve = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importResolution', JSON.stringify([input.jobId, replayList(input.resolutions)
@@ -275,9 +276,9 @@ export function importActions(deps: ImportActionDeps) {
         version: String(saved.rowVersion),
       };
     },
-  } satisfies MenuActionDeclaration;
+  } satisfies MenuActionDeclaration);
 
-  const importCancel = {
+  const importCancel = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
@@ -306,7 +307,7 @@ export function importActions(deps: ImportActionDeps) {
         version: String(saved.rowVersion),
       };
     },
-  } satisfies MenuActionDeclaration;
+  } satisfies MenuActionDeclaration);
 
   return [importMap, importValidate, importResolve, importCancel];
 }
