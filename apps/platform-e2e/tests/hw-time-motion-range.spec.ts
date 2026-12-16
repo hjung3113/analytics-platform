@@ -174,6 +174,7 @@ test.describe('overwriting an undrawable Brush', () => {
       const label = plot.locator('[data-motion-range]');
       if (hiddenByFilter) {
         await expect(next).toBeVisible();
+        await expect(plot.getByRole('button', { name: '구간 분포 연결됨', exact: true })).toBeVisible();
         await plot.getByRole('button', { name: '패널 표시 설정' }).click();
         const settings = page.getByRole('dialog', { name: '패널 표시 설정' });
         await settings.getByRole('button', { name: '필터 추가' }).click();

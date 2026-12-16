@@ -65,7 +65,7 @@ export function MotionDistributionLinkControl({ link }: { link: MotionRangeLink 
   const linked = useMotionDistributionLinked(link);
   const LinkIcon = linked ? Link2 : Link2Off;
   const panel = tx(MOTION_ANSWER_PANELS[DISTRIBUTION].title);
-  return <div role="group" aria-label={m('nextAnalysis')} className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+  return <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
     <span className="t-caption text-text-secondary">{m('nextAnalysis')}</span>
     <Button type="button" variant="toggle" size="toolbar" aria-pressed={linked} onClick={link.store.toggleDistributionLink}>
       <LinkIcon className="size-3.5" aria-hidden />

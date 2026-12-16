@@ -50,8 +50,7 @@ const panel = (id: string) => screen.getByRole('region', { name: `panel ${id}` }
 const trend = () => within(screen.getByTestId('hw-overview-trend'));
 const linked = '구간 분포 연결됨';
 const detached = '구간 분포 연결 해제됨';
-const linkButton = (name: string, group = '다음 분석') => within(trend().getByRole('group', { name: group }))
-  .getByRole('button', { name });
+const linkButton = (name: string) => trend().getByRole('button', { name });
 
 function expectDistribution(label: string, count: number, bins: number[]) {
   const distribution = within(panel('motion-distribution'));
@@ -62,9 +61,9 @@ function expectDistribution(label: string, count: number, bins: number[]) {
 }
 
 it.each([
-  { lang: 'ko', group: '다음 분석', title: '구간 분포', linkedState: '연결됨', detachedState: '연결 해제됨' },
-  { lang: 'en', group: 'Next analysis', title: 'Range distribution', linkedState: 'linked', detachedState: 'unlinked' },
-])('names the rendered receiver and both states in the $lang toolbar without moving focus', async ({ lang, group, title, linkedState, detachedState }) => {
+  { lang: 'ko', title: '구간 분포', linkedState: '연결됨', detachedState: '연결 해제됨' },
+  { lang: 'en', title: 'Range distribution', linkedState: 'linked', detachedState: 'unlinked' },
+])('names the rendered receiver and both states in the $lang toolbar without moving focus', async ({ lang, title, linkedState, detachedState }) => {
   const storage = memoryStorage();
   storage.setItem('platform:lang', lang);
   vi.stubGlobal('localStorage', storage);
@@ -73,12 +72,12 @@ it.each([
   const renderedTitle = receiver.getAttribute('aria-label');
   const on = `${renderedTitle} ${linkedState}`;
   const off = `${renderedTitle} ${detachedState}`;
-  const button = linkButton(on, group);
+  const button = linkButton(on);
   expect(button.textContent).toBe(on);
   expect(button.getAttribute('aria-pressed')).toBe('true');
   button.focus();
   fireEvent.click(button);
-  expect(linkButton(off, group)).toBe(button);
+  expect(linkButton(off)).toBe(button);
   expect(button.textContent).toBe(off);
   expect(button.getAttribute('aria-pressed')).toBe('false');
   expect(document.activeElement).toBe(button);
