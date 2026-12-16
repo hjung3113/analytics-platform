@@ -20,19 +20,6 @@ export interface RelationOwner {
   softwareId: string | null;
 }
 
-export interface ItemRelationRow {
-  ordinal: number;
-  kind: string;
-  source: string;
-  predicate: string;
-  target: string;
-  /** Whether the owner's effective spec held both keys when the record was written. */
-  resolved: boolean;
-  /** The event's name in the owner's current effective spec; null when it is not there now. */
-  sourceLabel: string | null;
-  targetLabel: string | null;
-}
-
 /** The owner model and SW version of an item (SW-owned: the SW version's model). Null when the item is not in the workspace. */
 export async function relationOwnerOf(tx: Tx, workspaceId: string, itemId: string): Promise<RelationOwner | null> {
   const [row] = await tx
@@ -102,7 +89,7 @@ export async function carryRelations(tx: Tx, workspaceId: string, itemId: string
 }
 
 /** The records of one item revision, labelled from the owner's current effective spec where the key is there. */
-export async function itemRelations(tx: Tx, workspaceId: string, itemId: string, revisionNo: number): Promise<ItemRelationRow[]> {
+export async function itemRelations(tx: Tx, workspaceId: string, itemId: string, revisionNo: number) {
   const rows = await tx
     .select()
     .from(t)

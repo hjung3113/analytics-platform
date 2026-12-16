@@ -6,7 +6,7 @@
 import { KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS } from '@ap/feature-shared';
 import { z } from 'zod';
 
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import {
   LOG_KNOWLEDGE_ITEMS_MENU_ID,
@@ -155,7 +155,7 @@ export function itemEndpoints(deps: LogKnowledgeDeps) {
       const page = await listItems(deps.db, { ...parsed.value, workspaceId }, viewer);
       return { outcome: 'ok', data: page };
     }),
-    declareRead(deps, 'logKnowledge.itemDetail', LOG_KNOWLEDGE_ITEMS_MENU_ID, ['itemId', 'revisionNo'], itemDetailJudge, async (viewer, params) => {
+    markTypedHandler(declareRead(deps, 'logKnowledge.itemDetail', LOG_KNOWLEDGE_ITEMS_MENU_ID, ['itemId', 'revisionNo'], itemDetailJudge, async (viewer, params) => {
       const revisionNo = revisionNoOf(params);
       const detail = await getItemDetail(
         deps.db,
@@ -165,6 +165,6 @@ export function itemEndpoints(deps: LogKnowledgeDeps) {
         revisionNo === 'invalid' ? null : revisionNo,
       );
       return { outcome: 'ok', data: detail };
-    }),
+    })),
   ];
 }

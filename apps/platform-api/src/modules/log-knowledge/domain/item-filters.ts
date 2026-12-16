@@ -5,7 +5,6 @@ import { ITEM_TYPE_CODES, PROCESSING_STATES, PUBLICATION_STATES, VERIFICATION_ST
 
 import type { CatalogFilterFieldSpec } from '../../../lib/list-params/catalog-filters.js';
 export const OWNER_KINDS = ['model', 'software'] as const;
-export const LINK_KINDS = ['derived_from', 'related'] as const;
 
 const SCALAR_OPS = ['in', 'notIn'] as const;
 const uuidField: CatalogFilterFieldSpec = { ops: SCALAR_OPS, multiple: true, cell: 'scalar', values: 'uuid' };

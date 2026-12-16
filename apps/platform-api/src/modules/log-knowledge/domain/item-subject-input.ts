@@ -7,15 +7,15 @@
 
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { uuidText } from './input-kit.js';
-import { parseModuleEventTarget } from './concept-input.js';
+import { type ConceptKind, parseModuleEventTarget } from './concept-input.js';
+import { SUBJECT_RELATIONS } from './item-vocabulary.js';
 
 export const ITEM_SUBJECTS_MAX = 20;
-export const SUBJECT_RELATIONS = ['about', 'context'] as const;
 export type SubjectRelation = (typeof SUBJECT_RELATIONS)[number];
 
 export interface ItemSubjectValue {
   modelId: string;
-  targetKind: 'module' | 'event';
+  targetKind: ConceptKind;
   targetKey: string;
   subjectRelation: SubjectRelation;
 }

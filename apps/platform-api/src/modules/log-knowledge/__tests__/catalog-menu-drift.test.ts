@@ -44,6 +44,8 @@ import {
   type itemRevise,
   type itemSetArchived,
   type itemsEndpoint,
+  type specSubjectItemsEndpoint,
+  type EvidenceSourceKind,
   importActionSpecs,
   importEndpointSpecs,
   importRowFilterSpecs,
@@ -94,12 +96,13 @@ import {
   EVIDENCE_FIELD_MAX,
   EVIDENCE_MAX,
   EVIDENCE_NOTE_MAX,
-  EVIDENCE_SOURCE_KINDS,
   RATIONALE_MAX,
   TITLE_MAX,
 } from '../domain/item-input.js';
+import { EVIDENCE_SOURCE_KINDS } from '../domain/item-vocabulary.js';
 import { MODEL_SORT_IDS, PROCESS_SORT_IDS, SOFTWARE_SORT_IDS, VENDOR_SORT_IDS, type Page } from '../repositories/catalog-read.js';
 import { ITEM_SORT_IDS } from '../repositories/item-read.js';
+import { hasTypedHandler } from '../../menu-dispatch/types.js';
 import type { WireDrift } from '../../menu-dispatch/wire-shape.js';
 
 // The server declares the catalog reads and writes (it may not import the menu package at runtime) and the menu
@@ -135,23 +138,27 @@ it('registered item reads preserve the list, current and historical detail wire 
   expectTypeOf<WireDrift<ExpectedList, List>>().toBeNever();
   expectTypeOf<WireDrift<List, ExpectedList>>().toBeNever();
   expectTypeOf<Success<'itemDetail'>>().toEqualTypeOf<Detail | null>();
+  expectTypeOf<Extract<Reply<'itemDetail'>, { outcome: 'error' }>>()
+    .toEqualTypeOf<{ outcome: 'error'; data: null; message: string }>();
   expectTypeOf<Detail>().not.toBeAny();
   expectTypeOf<Detail>().not.toBeNever();
   expectTypeOf<keyof Detail>().toEqualTypeOf<keyof MenuDetail>();
   type AssessmentState = MenuList['rows'][number]['verificationState' | 'processingState'];
-  // The grandfathered columns still project text.
-  type TextFields<Row, Fields extends keyof Row> = { [K in keyof Row]: K extends Fields ? string : Row[K] };
   type Collections = {
     assessments: (Omit<MenuDetail['assessments'][number], 'priorState' | 'newState'> & {
       priorState: AssessmentState;
       newState: AssessmentState;
     })[];
-    links: TextFields<WithOwner<MenuDetail['links'][number]>, 'kind'>[];
-    subjects: TextFields<MenuDetail['subjects'][number], 'targetKind' | 'subjectRelation'>[];
-    relations: TextFields<MenuDetail['relations'][number], 'kind' | 'predicate'>[];
+    links: WithOwner<MenuDetail['links'][number]>[];
   };
-  type ExpectedDetail = Omit<MenuDetail, 'item' | 'archivedAttachmentIds' | keyof Collections> & Collections & {
+  type Evidence = MenuDetail['revision']['evidence'][number];
+  // The menu declares a string here. The server projects the writer's closed set.
+  type ExpectedRevision = Omit<MenuDetail['revision'], 'evidence'> & {
+    evidence: (Omit<Evidence, 'sourceKind'> & { sourceKind: EvidenceSourceKind })[];
+  };
+  type ExpectedDetail = Omit<MenuDetail, 'item' | 'revision' | 'archivedAttachmentIds' | keyof Collections> & Collections & {
     item: WithOwner<MenuDetail['item']>;
+    revision: ExpectedRevision;
     archivedAttachmentIds: string[];
   };
   expectTypeOf<WireDrift<ExpectedDetail, Detail>>().toBeNever();
@@ -159,7 +166,35 @@ it('registered item reads preserve the list, current and historical detail wire 
   // The attachment metadata is optional on evidence, and older servers could omit the archive list.
   expectTypeOf<Detail['revision']['evidence'][number]['fileName']>().toEqualTypeOf<string | null | undefined>();
   expectTypeOf<Detail['revision']['evidence'][number]['deleted']>().toEqualTypeOf<boolean | undefined>();
+  expectTypeOf<Detail['revision']['evidence'][number]['sourceKind']>().toEqualTypeOf<EvidenceSourceKind>();
+  expectTypeOf<Detail['links']>().toEqualTypeOf<Detail['links'][number][]>();
+  expectTypeOf<Detail['subjects']>().toEqualTypeOf<Detail['subjects'][number][]>();
+  expectTypeOf<Detail['relations']>().toEqualTypeOf<Detail['relations'][number][]>();
+  expectTypeOf<Detail['revision']['evidence']>().toEqualTypeOf<Detail['revision']['evidence'][number][]>();
+  expectTypeOf<Detail['relations'][number]>().not.toBeAny();
+  expectTypeOf<Detail['relations'][number]>().not.toBeNever();
+  expectTypeOf<Detail['relations'][number]['targetLabel']>().toEqualTypeOf<string | null>();
   expectTypeOf<Detail['archivedAttachmentIds']>().toEqualTypeOf<string[]>();
+});
+
+it('the registered spec subject read preserves the page and the parameter refusal', () => {
+  type MenuPage = MenuData<typeof specSubjectItemsEndpoint>;
+  type Owner = NonNullable<Success<'itemDetail'>>['item']['owner'];
+  type Page = Omit<MenuPage, 'rows'> & {
+    rows: (Omit<MenuPage['rows'][number], 'owner'> & { owner: Owner })[];
+  };
+  type Expected = { outcome: 'ok'; data: Page } | { outcome: 'error'; data: null; message: string };
+  expectTypeOf<WireDrift<Expected, Reply<'specSubjectItems'>>>().toBeNever();
+  expectTypeOf<WireDrift<Reply<'specSubjectItems'>, Expected>>().toBeNever();
+  type Rows = Success<'specSubjectItems'>['rows'];
+  expectTypeOf<Rows>().toEqualTypeOf<Rows[number][]>();
+  expectTypeOf<Rows[number]['subjectRelation']>().toEqualTypeOf<MenuPage['rows'][number]['subjectRelation']>();
+});
+
+it.each(['itemDetail', 'specSubjectItems', 'itemDerive'])('marks the registered %s handler', (name) => {
+  const registrations = [...server.endpoints, ...server.actions];
+  const registration = registrations.find(entry => entry.spec.id === `logKnowledge.${name}`);
+  expect(registration && hasTypedHandler(registration)).toBe(true);
 });
 
 it('registered item writes return the menu receipts and a version', () => {

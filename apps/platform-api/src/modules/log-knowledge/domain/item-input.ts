@@ -16,9 +16,9 @@ import { REQUIRED, bounded, isUuid, requiredText, uuid } from '../../../lib/inpu
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { parseRelations } from './item-relation-input.js';
 import { parseSubjects } from './item-subject-input.js';
+import { EVIDENCE_SOURCE_KINDS } from './item-vocabulary.js';
 
 export const ASSESSMENT_DIMENSIONS = ['verification', 'processing'] as const;
-export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other', 'attachment'] as const;
 
 export type Assessment =
   | { dimension: 'verification'; newState: (typeof VERIFICATION_STATES)[number]; rationale: string }

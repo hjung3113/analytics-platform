@@ -4,7 +4,7 @@
 // revision names the target. `targetKey` is the escaped stable key (`module_key` or `module_key/event_key`).
 
 import { PAGE_SIZE_MAX } from '../../lib/list-params/list-params.js';
-import type { MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
@@ -33,11 +33,13 @@ function judge(params: Record<string, unknown>): Judged {
   return { ok: true, modelId: modelId.toLowerCase(), targetKey, page, pageSize };
 }
 
-export function subjectEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+const SPEC_SUBJECT_ITEMS_ID = 'logKnowledge.specSubjectItems';
+
+export function subjectEndpoints(deps: LogKnowledgeDeps) {
   return [
-    {
+    markTypedHandler({
       spec: {
-        id: 'logKnowledge.specSubjectItems',
+        id: SPEC_SUBJECT_ITEMS_ID,
         menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,
         paramKeys: ['modelId', 'targetKey', 'page', 'pageSize'],
         permission: 'platform:view',
@@ -56,6 +58,6 @@ export function subjectEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaratio
         const { modelId, targetKey, page, pageSize } = judged;
         return { outcome: 'ok', data: await listSubjectItems(deps.db, { workspaceId: args.actor.workspace_id, actorId: args.actor.actor_id }, args.actor.workspace_id, modelId, targetKey, { page, pageSize }) };
       },
-    },
+    } satisfies MenuEndpointDeclaration & { spec: { id: typeof SPEC_SUBJECT_ITEMS_ID } }),
   ];
 }

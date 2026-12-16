@@ -38,7 +38,15 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { checkValues } from './check-values.js';
+import {
+  EVIDENCE_SOURCE_KINDS,
+  LINK_KINDS,
+  MODULE_EVENT_KINDS,
+  RELATION_KINDS,
+  RELATION_PREDICATES,
+  SUBJECT_RELATIONS,
+} from '../../modules/log-knowledge/domain/item-vocabulary.js';
+import { checkValues, stateLiteral } from './check-values.js';
 import { actors, workspaces } from './core.js';
 import { rowReferenceChecks } from './row-reference-checks.js';
 import { vocAttachments } from './voc.js';
@@ -439,7 +447,7 @@ export const itemRevisionEvidence = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
     ordinal: integer('ordinal').notNull(),
-    sourceKind: text('source_kind').notNull(),
+    sourceKind: text('source_kind', { enum: EVIDENCE_SOURCE_KINDS }).notNull(),
     sourceOwner: text('source_owner').notNull(),
     sourceRef: text('source_ref').notNull(),
     sourceVersion: text('source_version'),
@@ -464,7 +472,7 @@ export const itemRevisionEvidence = knowledgeSchema.table(
     ordinalCheck: check('item_revision_evidence_ordinal_check', sql`${t.ordinal} >= 1`),
     kindCheck: check(
       'item_revision_evidence_source_kind_check',
-      sql`${t.sourceKind} in ('log_file','spec','image','validation_run','other','attachment')`,
+      sql`${t.sourceKind} in ${checkValues(EVIDENCE_SOURCE_KINDS)}`,
     ),
     sourceCheck: check(
       'item_revision_evidence_source_check',
@@ -633,7 +641,7 @@ export const itemLinks = knowledgeSchema.table(
       .references(() => workspaces.id),
     sourceItemId: uuid('source_item_id').notNull(),
     targetItemId: uuid('target_item_id').notNull(),
-    linkKind: text('link_kind').notNull(),
+    linkKind: text('link_kind', { enum: LINK_KINDS }).notNull(),
     // `derived_from`: the revision of the target (the original) the new item was derived from.
     sourceRevisionNo: integer('source_revision_no'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -664,7 +672,7 @@ export const itemLinks = knowledgeSchema.table(
         knowledgeItemRevisions.revisionNo,
       ],
     }).onDelete('restrict'),
-    kindCheck: check('item_link_kind_check', sql`${t.linkKind} in ('derived_from','related')`),
+    kindCheck: check('item_link_kind_check', sql`${t.linkKind} in ${checkValues(LINK_KINDS)}`),
     selfCheck: check('item_link_not_self_check', sql`${t.sourceItemId} <> ${t.targetItemId}`),
     revisionCheck: check(
       'item_link_revision_check',
@@ -1208,9 +1216,9 @@ export const itemRevisionSubjects = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
     modelId: uuid('model_id').notNull(),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: MODULE_EVENT_KINDS }).notNull(),
     targetKey: text('target_key').notNull(),
-    subjectRelation: text('subject_relation').notNull(),
+    subjectRelation: text('subject_relation', { enum: SUBJECT_RELATIONS }).notNull(),
     // The published spec revision the key was checked against at link time; null when the model had none yet.
     specRevNoAtLink: integer('spec_rev_no_at_link'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1231,9 +1239,9 @@ export const itemRevisionSubjects = knowledgeSchema.table(
       foreignColumns: [equipmentModels.workspaceId, equipmentModels.id],
     }).onDelete('restrict'),
     keyIdx: index('item_revision_subject_key_idx').on(t.workspaceId, t.modelId, t.targetKey),
-    targetKindCheck: check('item_revision_subject_target_kind_check', sql`${t.targetKind} in ('module','event')`),
+    targetKindCheck: check('item_revision_subject_target_kind_check', sql`${t.targetKind} in ${checkValues(MODULE_EVENT_KINDS)}`),
     targetKeyCheck: check('item_revision_subject_target_key_check', sql`char_length(${t.targetKey}) between 1 and 1200`),
-    relationCheck: check('item_revision_subject_relation_check', sql`${t.subjectRelation} in ('about','context')`),
+    relationCheck: check('item_revision_subject_relation_check', sql`${t.subjectRelation} in ${checkValues(SUBJECT_RELATIONS)}`),
     specRevCheck: check('item_revision_subject_spec_rev_check', sql`${t.specRevNoAtLink} is null or ${t.specRevNoAtLink} >= 1`),
   }),
 );
@@ -1251,9 +1259,9 @@ export const itemEventRelationRecords = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
     ordinal: integer('ordinal').notNull(),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: RELATION_KINDS }).notNull(),
     sourceKey: text('source_key').notNull(),
-    predicate: text('predicate').notNull(),
+    predicate: text('predicate', { enum: RELATION_PREDICATES }).notNull(),
     targetKey: text('target_key').notNull(),
     resolved: boolean('resolved').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1275,8 +1283,8 @@ export const itemEventRelationRecords = knowledgeSchema.table(
       t.workspaceId, sql`md5(${t.sourceKey})`, t.predicate, sql`md5(${t.targetKey})`, t.kind,
     ),
     ordinalCheck: check('item_event_relation_record_ordinal_check', sql`${t.ordinal} between 1 and 20`),
-    kindCheck: check('item_event_relation_record_kind_check', sql`${t.kind} in ('observed','expected')`),
-    predicateCheck: check('item_event_relation_record_predicate_check', sql`${t.predicate} = 'before'`),
+    kindCheck: check('item_event_relation_record_kind_check', sql`${t.kind} in ${checkValues(RELATION_KINDS)}`),
+    predicateCheck: check('item_event_relation_record_predicate_check', sql`${t.predicate} = ${stateLiteral(RELATION_PREDICATES[0])}`),
     keyCheck: check(
       'item_event_relation_record_key_check',
       sql`char_length(${t.sourceKey}) between 1 and 1200 and char_length(${t.targetKey}) between 1 and 1200`,

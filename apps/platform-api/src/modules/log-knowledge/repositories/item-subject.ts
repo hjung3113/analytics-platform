@@ -16,18 +16,6 @@ const s = itemRevisionSubjects;
 
 export type SubjectState = 'resolved' | 'gone' | 'no_spec';
 
-export interface ResolvedSubject {
-  modelId: string;
-  modelName: string;
-  targetKind: string;
-  targetKey: string;
-  subjectRelation: string;
-  specRevNoAtLink: number | null;
-  state: SubjectState;
-  /** The target's display name in the current published revision; null unless `resolved`. */
-  targetName: string | null;
-}
-
 /** The model an item belongs to: its owner model, or the model of its owner SW version. Null when the item is not in the workspace. */
 export async function ownerModelOf(tx: Tx, workspaceId: string, itemId: string): Promise<string | null> {
   const [row] = await tx
@@ -113,7 +101,7 @@ export async function carrySubjects(tx: Tx, workspaceId: string, itemId: string,
 }
 
 /** The subjects of one item revision, resolved against each model's current published spec. */
-export async function resolvedSubjects(tx: Tx, workspaceId: string, itemId: string, revisionNo: number): Promise<ResolvedSubject[]> {
+export async function resolvedSubjects(tx: Tx, workspaceId: string, itemId: string, revisionNo: number) {
   const rows = await tx
     .select({ row: s, modelName: equipmentModels.name })
     .from(s)
