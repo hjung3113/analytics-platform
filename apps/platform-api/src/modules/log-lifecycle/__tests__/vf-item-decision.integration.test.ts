@@ -465,6 +465,11 @@ describe.skipIf(!runIntegration)('VF item decision through menuAction (#3423)', 
     ]));
     expect(exchanges.map(({ status }) => status)).toEqual([200, 200, 200, 200, 200]);
     expect(exchanges[0]?.responseBody).toMatchObject({ outcome: 'ok', replayed: false });
+    const { rows } = await runtime.pool.query<{ receipt: unknown }>(
+      'select receipt from log_lifecycle.vf_item_decision where workspace_id = $1 and decision_id = $2',
+      [workspaceId, first.idempotencyKey],
+    );
+    expect(exchanges[0]?.responseBody.data).toEqual(defined(rows[0]).receipt);
     expect(exchanges[1]?.responseBody).toMatchObject({ outcome: 'ok', replayed: true, data: exchanges[0]?.responseBody.data });
     expect(exchanges[2]?.responseBody).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['verdictRevision'], code: 'binding_stale' }] });
     expect(exchanges.slice(3).map(({ responseBody }) => responseBody.outcome).sort()).toEqual(['invalid', 'ok']);
