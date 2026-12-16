@@ -16,11 +16,13 @@
 
 `directRange`와 선택의 관계는 [직접 범위](16-05-chart-type-options.md)를 따른다.
 
-패널이 같은 prop으로 `set` 출력을 연결하면 지점의 X값을 값 묶음으로 쓴다. 클릭은 한 값으로 바꾸고, Ctrl(⌘)/Shift+클릭은 값을 추가하거나 이미 고른 값을 뺀다. 지점 선택기의 «이 지점만 선택», «선택에 지점 추가»·«선택에서 지점 빼기»도 같은 동작을 한다. 공유 URL의 집합과 X값이 일치하는 지점은 처음부터 강조한다. 같은 X값은 시리즈가 달라도 한 값이다. 포인터로 활성 행도 바꾸면 행을 먼저 교체하고 집합을 마지막에 기록한다. 화면 표시만 바꾸는 행 교체에 `setPage({ row }, { replace: true, preserveSelectionUndo: true })`를 쓰면 연속 선택을 하나씩 되돌릴 수 있다. `ANALYSIS_SELECTION_MAX_VALUES`에 도달하면 한도를 알리고 추가를 막는다. 마지막 값을 빼면 페이지 키를 지운다.
+`set` 출력은 시리즈가 달라도 같은 X값을 하나로 묶고 공유 URL에 든 값을 강조한다. 일반 클릭은 집합을 한 값으로 바꾸고, Ctrl(⌘)/Shift+클릭은 값을 넣거나 뺀다. 지점 선택기의 선택·추가·빼기도 집합에 쓴다. 한도(`ANALYSIS_SELECTION_MAX_VALUES`)에 도달하면 안내하고 추가를 막는다. 빈 집합은 페이지 키를 지운다.
 
-`markSelection.publishOnPointClick: false`를 주면 일반 클릭은 지점의 표시 키만 갱신하고 기존 `set` 출력을 유지한다. Ctrl(⌘)/Shift+클릭, 지점 선택기의 선택·추가·빼기, 표의 지점 선택은 출력에 계속 쓴다. «원본 행»과 출력 기반 동작은 게시된 집합을 사용하고, 지점에 대한 메뉴의 `selectionActions`는 표시한 지점을 받는다. 생략하면 일반 클릭도 위 규칙에 따라 출력에 쓴다.
+`markSelection.publishOnPointClick: false`면 일반 클릭은 지점 표시만 갱신한다. Ctrl(⌘)/Shift+클릭, 지점 선택기와 표의 선택은 출력을 쓴다. «원본 행» 등 출력 기반 동작은 집합을, 지점의 `selectionActions`는 표시한 지점을 받는다.
 
-`AnalysisChartFrame.nextAnalysis?: boolean`을 켜면 범위나 지점 선택 시 선택 요약 밖에 «다음 분석» 행을 표시한다. Tab 순서상 차트 뒤에 놓는다. 여러 차트의 마지막 뒤 요소는 `nextAnalysisTarget`으로 넘긴다(마운트 전 `null`). 행에는 `selectionActions`, 범위 주석, «지우기»가 있다. Esc는 행의 메뉴를 닫고 열었던 버튼에 포커스를 돌려준다. 기본값은 꺼짐이며 범위 동작은 선택 요약에 남는다.
+포인터가 활성 행과 집합을 모두 바꾸면 행을 먼저 쓴다. 표시용 행 교체에 `setPage({ row }, { replace: true, preserveSelectionUndo: true })`를 쓰면 선택을 하나씩 되돌릴 수 있다.
+
+`AnalysisChartFrame.nextAnalysis`를 켜면 선택 요약 밖, 차트 뒤 Tab 순서에 «다음 분석» 행을 둔다. 여러 차트의 마지막 뒤 요소는 `nextAnalysisTarget`으로 넘긴다(마운트 전 `null`). 행에 `selectionActions`, 범위 주석, «지우기»를 둔다. Esc는 메뉴를 닫고 열었던 버튼으로 돌아간다. 기본값은 꺼짐이며 범위 동작은 선택 요약에 남는다.
 
 범위·Brush 없이 범주축 지점 하나를 고르면, 행의 함수형 `selectionActions`는 양 끝(`from`, `to`)에 그 범주를 받는다. 이 동작은 칩에 등록하지 않는다. 지점 메뉴는 `pointActions`를 쓴다.
 
