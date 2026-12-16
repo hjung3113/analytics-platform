@@ -147,7 +147,7 @@ test.describe('HW Time saved views and shared conditions', () => {
     await expect(trend.getByRole('button', { name: '구간 분포 연결됨', exact: true })).toBeVisible();
     await savePrivate(page, 'E2E HW Time base');
     await page.goto(`${legacy}&${workbench}`);
-    await expect(comparison.getByRole('tab', { selected: true })).toHaveText('PHOTO0103 · PM1 · Pump');
+    await expect(comparison.getByRole('tab', { selected: true })).toHaveAccessibleName('PHOTO0103 · PM1 · Pump');
     await savePrivate(page, 'E2E HW Time comparison');
 
     await pickView(page, 'E2E HW Time base');

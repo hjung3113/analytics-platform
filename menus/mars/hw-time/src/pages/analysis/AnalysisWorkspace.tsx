@@ -1120,14 +1120,16 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const currentTitle = barsTitle({ ...props, depth: step, dayBasis: dayPanel !== null });
   const marksFor = (key: string, retainPanel?: () => void): NonNullable<AnalysisChartProps['markSelection']> => {
     const write = (keys: readonly string[], filters: { date?: string | null } = {}) => {
+      const dateWrite = 'date' in filters;
+      const pageFilters = dateWrite ? { ...filters, [DISTRIBUTION_LINK_KEY]: null } : filters;
       if (keys.length > ANALYSIS_SELECTION_MAX_VALUES) {
         toast(formatText(N.markLimit, lang, { limit: ANALYSIS_SELECTION_MAX_VALUES }), { tone: 'warning' });
-        if ('date' in filters) setPage({ ...filters, [DISTRIBUTION_LINK_KEY]: null });
+        if (dateWrite) setPage(pageFilters);
         return;
       }
       const emptyMark = key === CHART_MARK_KEYS.donut && verdict ? NO_DONUT_MARK : null;
       const value = keys.length ? analysisSelectionParam({ shape: 'set', values: keys }) : emptyMark;
-      setPage({ ...filters, [key]: value }, { onWritten: value === null ? retainPanel : undefined });
+      setPage({ ...pageFilters, [key]: value }, { onWritten: value === null ? retainPanel : undefined });
     };
     const daily = key === CHART_MARK_KEYS.equipmentDays || key === CHART_MARK_KEYS.dayDrill;
     return {
