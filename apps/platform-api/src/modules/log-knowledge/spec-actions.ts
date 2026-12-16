@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
+  markTypedHandler,
   type MenuActionDeclaration,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
@@ -65,7 +65,7 @@ export interface SpecActionDeps {
 
 type AuditType = 'draft_saved' | 'published' | 'rejected';
 
-export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
+export function specActions(deps: SpecActionDeps) {
   const audit = createAuditService();
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
@@ -119,8 +119,8 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
     return revision;
   }
 
-  const base = (op: keyof typeof INPUT_KEYS, concurrency: 'none' | 'version') => ({
-    id: `logKnowledge.spec${op[0]?.toUpperCase()}${op.slice(1)}`,
+  const base = <Id extends string>(id: Id, op: keyof typeof INPUT_KEYS, concurrency: 'none' | 'version') => ({
+    id,
     menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,
     inputKeys: INPUT_KEYS[op],
     permission: SPEC_MENU_PERMISSION,
@@ -129,16 +129,16 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
     invalidates: INVALIDATES,
   });
 
-  const draftCreate: MenuActionDeclaration = {
+  const draftCreate = markTypedHandler({
     receiptPaths: { targets: ['revisionId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
       ['knowledge.specRevision', replayField(receipt, 'revisionId')],
     ),
-    spec: base('draftCreate', 'none'),
+    spec: base('logKnowledge.specDraftCreate', 'draftCreate', 'none'),
     authorize,
     validate: (input) => validateSpecInput('draftCreate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const value = parsed('draftCreate', input);
       const result = await createDraft(tx, {
         workspaceId: actor.workspace_id,
@@ -156,15 +156,15 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
       });
       return { data: { revisionId: revision.id, version: String(revision.rowVersion) }, version: String(revision.rowVersion) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const draftSave: MenuActionDeclaration = {
+  const draftSave = markTypedHandler({
     receiptPaths: { targets: ['revisionId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specRevision', input.revisionId],
       ['knowledge.specRevision', replayField(receipt, 'revisionId')],
     ),
-    spec: base('draftSave', 'version'),
+    spec: base('logKnowledge.specDraftSave', 'draftSave', 'version'),
     authorize,
     // The envelope/contract/cap checks gate the TSV parser: a refused input is not parsed (#1196 fix C1).
     validate: (input) => {
@@ -172,7 +172,7 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
       return envelope.length > 0 ? envelope : specTsvFieldErrors(input);
     },
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('draftSave', input);
       const draft = await lockDraft(tx, actor, value.revisionId);
@@ -224,19 +224,19 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
       });
       return { data: { revisionId: target.id, version: String(version), counts: added }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const publish: MenuActionDeclaration = {
+  const publish = markTypedHandler({
     receiptPaths: { targets: ['revisionId'], fixed: ['contentSha256', 'outcome'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specRevision', input.revisionId],
       ['knowledge.specRevision', replayField(receipt, 'revisionId')],
     ),
-    spec: base('publish', 'version'),
+    spec: base('logKnowledge.specPublish', 'publish', 'version'),
     authorize,
     validate: (input) => validateSpecInput('publish', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('publish', input);
       const draft = await lockDraft(tx, actor, value.revisionId);
@@ -259,7 +259,7 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
           counts,
           existingRevisionId: latest.id,
         });
-        return { data: { outcome: 'unchanged', revisionId: latest.id }, version: String(version) };
+        return { data: { outcome: 'unchanged' as const, revisionId: latest.id }, version: String(version) };
       }
       const version = await sealDraft(tx, ws, actor.actor_id, draft, sha256);
       // #1196 c: every open SW change on a key this revision adds, removes or changes is flagged for re-validation.
@@ -278,23 +278,23 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
         flagged,
       });
       return {
-        data: { outcome: 'published', revisionId: draft.id, contentSha256: sha256 },
+        data: { outcome: 'published' as const, revisionId: draft.id, contentSha256: sha256 },
         version: String(version),
       };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const reject: MenuActionDeclaration = {
+  const reject = markTypedHandler({
     receiptPaths: { targets: ['revisionId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specRevision', input.revisionId],
       ['knowledge.specRevision', replayField(receipt, 'revisionId')],
     ),
-    spec: base('reject', 'version'),
+    spec: base('logKnowledge.specReject', 'reject', 'version'),
     authorize,
     validate: (input) => validateSpecInput('reject', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const value = parsed('reject', input);
       const draft = await lockDraft(tx, actor, value.revisionId);
       const version = await rejectDraft(tx, actor.workspace_id, draft, value.reason);
@@ -305,7 +305,7 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
       });
       return { data: { revisionId: draft.id }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [draftCreate, draftSave, publish, reject];
 }

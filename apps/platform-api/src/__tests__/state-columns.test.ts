@@ -20,7 +20,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'common_concept.kind': missingCheckEnum,
   'idempotency_keys.response_status': missingNamedEnum,
   'item_comment_reference.delimiter': missingCheckEnum,
-  'model_spec_revision.state': missingCheckEnum,
   'public_update_review_candidates.status': missingCheckEnum,
   'search_backfill_progress.state': missingCheckEnum,
   'search_outbox.reason': missingCheckEnum,
@@ -29,8 +28,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'spec_concept_mapping.relation_kind': missingCheckEnum,
   'spec_concept_mapping.review_state': missingCheckEnum,
   'spec_concept_mapping.target_kind': missingCheckEnum,
-  'spec_sw_change.change_kind': missingCheckEnum,
-  'spec_sw_change.target_kind': missingCheckEnum,
   // #4185: smallint .$type narrows writes but does not expose runtime enumValues.
   'survey_questions.branch_depth': missingCheckEnum,
   'usage_events.via': missingCheckEnum,

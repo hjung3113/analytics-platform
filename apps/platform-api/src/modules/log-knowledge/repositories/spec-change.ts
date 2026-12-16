@@ -8,6 +8,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import { modelSpecRevisions, softwareVersions, specSwChanges } from '../../../db/schema/knowledge.js';
+import type { SpecChangeDocument, SpecChangeKind, SpecTargetKind } from '../../../db/schema/knowledge-spec-values.js';
 import type { Tx } from '../../../db/tx.js';
 import { type Viewer, canSeeModel, canSeeSoftware, lockOwnerAccess, ref, visibleSoftwareSql } from './access-visibility.js';
 import type { OrderRange } from '../domain/spec-range.js';
@@ -19,9 +20,9 @@ export interface ChangeRow {
   modelId: string;
   softwareId: string;
   endsBeforeSoftwareId: string | null;
-  targetKind: string;
+  targetKind: SpecTargetKind;
   targetKey: string;
-  changeKind: string;
+  changeKind: SpecChangeKind;
   changeJson: unknown;
   note: string | null;
   basedOnRevNo: number;
@@ -73,7 +74,7 @@ export async function changeModelId(tx: Tx, viewer: Viewer, id: string): Promise
 export async function lockChange(tx: Tx, viewer: Viewer, id: string): Promise<ChangeRow | null> {
   const [row] = await tx.select(changeColumns).from(c).where(and(eq(c.workspaceId, viewer.workspaceId), eq(c.id, id))).for('update');
   if (!row || !(await lockOwnerAccess(tx, viewer, { ownerModelId: null, ownerSoftwareId: row.softwareId })) || !(await canSeeSoftware(tx, viewer, row.softwareId)) || (row.endsBeforeSoftwareId !== null && !(await lockOwnerAccess(tx, viewer, { ownerModelId: null, ownerSoftwareId: row.endsBeforeSoftwareId })))) return null;
-  return row as ChangeRow;
+  return row;
 }
 
 /** The model exists in the workspace AND the viewer may see it (a hidden model is «not found», #1504). */
@@ -138,10 +139,10 @@ export async function insertChange(
     modelId: string;
     softwareId: string;
     endsBeforeSoftwareId: string | null;
-    targetKind: string;
+    targetKind: SpecTargetKind;
     targetKey: string;
-    changeKind: string;
-    change: Record<string, unknown>;
+    changeKind: SpecChangeKind;
+    change: SpecChangeDocument;
     note: string | null;
     basedOnRevNo: number;
     evidenceRef: string | null;

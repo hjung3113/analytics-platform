@@ -5,7 +5,7 @@
 // with `knowledge:spec-publish` and also needs `platform:view`; a revision that is not a draft answers `data: null`.
 // An unknown or other-workspace model answers `ok` with `data: null` (modelSpec) or an empty page (revisions).
 
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
@@ -46,13 +46,13 @@ function judgeParams(params: Record<string, unknown>, paged: boolean): Judged {
   return { ok: true, modelId, softwareId, page, pageSize };
 }
 
-function declareSpecRead(
+function declareSpecRead<Id extends string, Result extends EndpointResult>(
   deps: LogKnowledgeDeps,
-  id: string,
+  id: Id,
   paramKeys: readonly string[],
   paged: boolean,
-  run: (viewer: Viewer, judged: Extract<Judged, { ok: true }>) => Promise<EndpointResult>,
-): MenuEndpointDeclaration {
+  run: (viewer: Viewer, judged: Extract<Judged, { ok: true }>) => Promise<Result>,
+) {
   return {
     spec: {
       id,
@@ -73,17 +73,17 @@ function declareSpecRead(
       if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
       return run({ workspaceId: args.actor.workspace_id, actorId: args.actor.actor_id }, judged);
     },
-  };
+  } satisfies MenuEndpointDeclaration;
 }
 
-function declareSpecDraft(deps: LogKnowledgeDeps): MenuEndpointDeclaration {
+function declareSpecDraft(deps: LogKnowledgeDeps) {
   const judge = (params: Record<string, unknown>) =>
     typeof params.revisionId === 'string' && UUID.test(params.revisionId)
       ? ({ ok: true, revisionId: params.revisionId } as const)
-      : ({ ok: false, message: 'revisionId must be a uuid string' } as const);
-  return {
+      : ({ ok: false as const, message: 'revisionId must be a uuid string' });
+  return markTypedHandler({
     spec: {
-      id: 'logKnowledge.specDraft',
+      id: 'logKnowledge.specDraft' as const,
       menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,
       paramKeys: ['revisionId'],
       permission: SPEC_MENU_PERMISSION,
@@ -104,13 +104,13 @@ function declareSpecDraft(deps: LogKnowledgeDeps): MenuEndpointDeclaration {
       const viewer = { workspaceId: args.actor.workspace_id, actorId: args.actor.actor_id };
       return { outcome: 'ok', data: await getSpecDraft(deps.db, viewer, judged.revisionId) };
     },
-  };
+  } satisfies MenuEndpointDeclaration);
 }
 
 const CHANGE_STATUSES = ['open', 'retired', 'all'] as const;
 
 /** `logKnowledge.specChanges` (#1196 c): the SW change rows of one model, filtered, newest first. */
-function declareSpecChanges(deps: LogKnowledgeDeps): MenuEndpointDeclaration {
+function declareSpecChanges(deps: LogKnowledgeDeps) {
   type Query = { modelId: string; softwareId?: string; needsRevalidation?: boolean; status: (typeof CHANGE_STATUSES)[number]; page: number; pageSize: number };
   const judge = (params: Record<string, unknown>): { ok: true; value: Query } | { ok: false; message: string } => {
     const base = judgeParams(params, true);
@@ -133,9 +133,9 @@ function declareSpecChanges(deps: LogKnowledgeDeps): MenuEndpointDeclaration {
       },
     };
   };
-  return {
+  return markTypedHandler({
     spec: {
-      id: 'logKnowledge.specChanges',
+      id: 'logKnowledge.specChanges' as const,
       menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,
       paramKeys: ['modelId', 'softwareId', 'needsRevalidation', 'status', 'page', 'pageSize'],
       permission: 'platform:view',
@@ -157,12 +157,12 @@ function declareSpecChanges(deps: LogKnowledgeDeps): MenuEndpointDeclaration {
       if (!(await canSeeModel(deps.db, viewer, modelId))) return { outcome: 'ok', data: { total: 0, rows: [] } };
       return { outcome: 'ok', data: await listSpecChanges(deps.db, viewer, modelId, filters, { page, pageSize }) };
     },
-  };
+  } satisfies MenuEndpointDeclaration);
 }
 
-export function specEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+export function specEndpoints(deps: LogKnowledgeDeps) {
   return [
-    declareSpecRead(deps, 'logKnowledge.modelSpec', ['modelId', 'softwareId'], false, async (viewer, { modelId, softwareId }) => {
+    markTypedHandler(declareSpecRead(deps, 'logKnowledge.modelSpec', ['modelId', 'softwareId'], false, async (viewer, { modelId, softwareId }) => {
       const { workspaceId } = viewer;
       // Hidden model or SW version: `null`, exactly like an id that does not exist.
       if (!(await canSeeModel(deps.db, viewer, modelId))) return { outcome: 'ok', data: null };
@@ -174,8 +174,8 @@ export function specEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[]
             ? await getModelSpec(deps.db, workspaceId, modelId)
             : await getEffectiveModelSpec(deps.db, viewer, modelId, softwareId),
       };
-    }),
-    declareSpecRead(
+    })),
+    markTypedHandler(declareSpecRead(
       deps,
       'logKnowledge.modelSpecRevisions',
       ['modelId', 'page', 'pageSize'],
@@ -186,7 +186,7 @@ export function specEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[]
           ? await listModelSpecRevisions(deps.db, viewer.workspaceId, modelId, { page, pageSize })
           : { total: 0, rows: [] },
       }),
-    ),
+    )),
     declareSpecDraft(deps),
     declareSpecChanges(deps),
   ];
