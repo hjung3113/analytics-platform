@@ -14,6 +14,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { defined } from '../../../test-support/defined.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { afterLockWait } from './vf-test-locks.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
@@ -943,6 +944,16 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
         await sql('delete from knowledge.model_process where model_id = $1', [model]);
         await sql('delete from knowledge.process_category where id = any($1)', [[processA, processB]]);
       });
+      it('projects the full SQL node for a search page and an ancestor', async () => {
+        const node = { id: v, parentId: null, kind: 'vendor', label: `${TAG}-hierarchy`, hasChildren: true,
+          target: { menuId: 'log-models', page: { vendorId: vendor } } };
+        const result = await read('hierarchy', { op: 'search', query: `${TAG}-hierarchy` });
+        expect(result.outcome).toBe('ok');
+        expect(result.data).toEqual({ nodes: [node] });
+        const ancestors = await read('hierarchy', { op: 'ancestors', nodeId: a });
+        expect(ancestors.outcome).toBe('ok');
+        expect(ancestors.data).toEqual([node]);
+      });
       it('reads all four levels with exact leaf flags and stable Registry targets', async () => {
         const root = await read('hierarchy', { op: 'children', limit: 999 });
         expect(root.outcome).toBe('ok');
@@ -1070,6 +1081,22 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       expect((await read('models', { sorting: [{ id: 'nope', desc: false }] })).outcome).toBe('error');
       const page = await read('models', { filters: [{ id: 'id', op: 'in', value: [foreignModel] }] });
       expect(page.data.total).toBe(0);
+    });
+
+    it('projects the complete SQL history item and its actor through the menu query', async () => {
+      const project = await makeProject();
+      const { rows: [event] } = await sql(
+        'select id, at, after from log_lifecycle.development_event where project_id = $1 and kind = $2',
+        [project.id, 'created'],
+      );
+      const stored = defined(event);
+      const actor = defined((await sql('select display_name from core.actors where id = $1', [admin.id])).rows[0]);
+      const history = await read('projectEvents', { projectId: project.id, page: 0, pageSize: 1 });
+      expect(history.outcome).toBe('ok');
+      expect(history.data).toEqual({ total: 1, rows: [{
+        id: stored.id, seq: 1, kind: 'created', actor: { id: admin.id, displayName: actor.display_name },
+        at: new Date(stored.at).toISOString(), before: {}, after: stored.after, reason: null,
+      }] });
     });
 
     it('projectDetail, projectEvents, rounds and roundDetail answer the project, newest-first history, rounds and the ordered sample list', async () => {

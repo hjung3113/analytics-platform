@@ -629,6 +629,22 @@ describe.skipIf(!runIntegration)('logLifecycle.models projectActivity sorting (#
     }
   });
 
+  it('projects a complete model row on an activity-sorted page before any Round exists', async () => {
+    const project = await createProject(`${TAG}-projection`);
+    const vendor = defined((await sql('select name from knowledge.vendor where id = $1', [vendorId])).rows[0]);
+    const page = await queryModels({
+      filters: [{ id: 'id', op: 'in', value: [project.modelId] }],
+      sorting: [{ id: 'projectActivity', desc: true }],
+    });
+    expect(page.outcome).toBe('ok');
+    expect(page.data).toEqual({ total: 1, rows: [{
+      id: project.modelId, code: project.code, name: project.code, active: true, version: '1',
+      vendorId, vendorName: vendor.name, processes: [], createdAt: expect.any(String), updatedAt: expect.any(String),
+      validation: 'none', pendingRequests: 0, gateDecision: null,
+      project: { projectId: project.projectId, stage: 'registered', kind: 'new', ownerActorId: admin.id, latestRound: null },
+    }] });
+  });
+
   it('orders open projects by recent activity across write categories before limiting, ignoring model edits, reads, no-op updates, and foreign workspace rows', async () => {
     // Create 5 projects with alphabetical codes A..E so code order is A, B, C, D, E.
     const a = await createProject(`${TAG}-A-01`, { kickoff: true });

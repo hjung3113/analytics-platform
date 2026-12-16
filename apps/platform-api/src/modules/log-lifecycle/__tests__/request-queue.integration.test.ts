@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 
+import { roundWorkspaceSchema } from '@ap/contract-schemas';
 import { sql as sqlExpr } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -364,6 +365,37 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     } });
     expect(await requestRow(id)).toMatchObject({ state: 'queued', attempt_count: 0 });
     expect(await attempts(id)).toEqual([]);
+  });
+
+  it('returns the published workspace for a running attempt with no completed result yet', async () => {
+    const { projectId, roundId } = await makeRound();
+    await makeRequest(roundId);
+    const claimed = await claim();
+    expect(claimed.statusCode, claimed.body).toBe(200);
+    const workspace = await read('roundWorkspace', { projectId }, user);
+    expect(workspace.outcome).toBe('ok');
+    expect(roundWorkspaceSchema.parse(workspace.data)).toMatchObject({
+      project: { id: projectId, nextRoundSeq: null }, materials: { rows: [] },
+      rounds: [{
+        id: roundId, latestRequestCreatedAt: expect.any(String), latestAttempt: {
+          id: claimed.json().attempt.id, outcome: 'running', endedAt: null, verdict: null,
+        },
+        latestCompletedVerdict: null, latestCompletedRequiredUnchecked: null,
+        latestCompletedRequiredUncheckedSubject: null, vfSnapshot: null,
+      }],
+    });
+  });
+
+  it('denies the Lifecycle reads to a token without workspace.read', async () => {
+    const { projectId, roundId } = await makeRound();
+    const targets = {
+      hierarchy: { op: 'children' }, models: {}, projectMaterials: { projectId },
+      projectEvents: { projectId }, roundWorkspace: { projectId }, roundEvidence: { roundId },
+    };
+    for (const [name, params] of Object.entries(targets)) {
+      expect(await read(name, params, user), name).toMatchObject({ outcome: 'ok' });
+      expect(await read(name, params, user, workerA), name).toMatchObject({ outcome: 'forbidden', data: null });
+    }
   });
 
   it('stores cleaned worker identity and displays it alongside the accepted result', async () => {
