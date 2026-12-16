@@ -9,6 +9,18 @@ import { spaceSystems } from '../../space-systems';
 
 const platform = { adapter: {} as PlatformAdapter, revision: 1, user: { id: 'u1' } as { id: string } | null };
 vi.mock('@ap/kernel', async (original) => ({ ...(await original<typeof import('@ap/kernel')>()), usePlatform: () => platform }));
+vi.mock('@ap/kernel/host', async (original) => ({
+  ...(await original<typeof import('@ap/kernel/host')>()),
+  useHostPlatform: () => {
+    const { adapter, revision, user } = platform;
+    return {
+      adapter,
+      revision,
+      user,
+      isCurrentGeneration: () => platform.adapter === adapter && platform.revision === revision && platform.user === user,
+    };
+  },
+}));
 
 const onSessionLost = vi.fn();
 const api = { basePath: '/api/features', onSessionLost };
