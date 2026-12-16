@@ -20,6 +20,7 @@ import {
 } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
+import type { SubjectRelation } from '../domain/item-subject-input.js';
 import { type Viewer, ref, visibleItemSql, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
 import { escapeLike, type ListQuery, type Page } from './catalog-read.js';
 import { type EvidenceFile, readItemFiles } from './item-attachments.js';
@@ -300,10 +301,6 @@ export async function getItemDetail(
 
 export type ItemDetail = NonNullable<Awaited<ReturnType<typeof getItemDetail>>>;
 
-export interface SubjectItemRow extends ItemRow {
-  subjectRelation: string;
-}
-
 /**
  * `specSubjectItems` (#1196 f): the published items whose LATEST revision is about this model target. Same visibility as
  * the item list (published only; an archived item is not listed). The key is the escaped target key of the model.
@@ -315,7 +312,7 @@ export async function listSubjectItems(
   modelId: string,
   targetKey: string,
   paging: { page: number; pageSize: number },
-): Promise<Page<SubjectItemRow>> {
+) {
   const match = sql`exists (select 1 from knowledge.item_revision_subject sub where sub.workspace_id = ${i.workspaceId} and sub.item_id = ${i.id} and sub.revision_no = ${i.latestRevisionNo} and sub.model_id = ${modelId} and sub.target_key = ${targetKey})`;
   const where = and(eq(i.workspaceId, workspaceId), eq(i.publicationState, 'published'), visibleItemSql(viewer, ref(i.id)), match);
   const rows = await itemSelect(tx)
@@ -328,7 +325,7 @@ export async function listSubjectItems(
     .from(i)
     .innerJoin(r, and(eq(r.workspaceId, i.workspaceId), eq(r.itemId, i.id), eq(r.revisionNo, i.latestRevisionNo)))
     .where(where);
-  const relations = new Map<string, string>();
+  const relations = new Map<string, SubjectRelation>();
   if (rows.length > 0) {
     const found = await tx
       .select({ itemId: itemRevisionSubjects.itemId, relation: itemRevisionSubjects.subjectRelation, revisionNo: itemRevisionSubjects.revisionNo })

@@ -12,6 +12,7 @@ import type { Tx } from '../../db/tx.js';
 import {
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
@@ -241,5 +242,5 @@ export function itemActions(deps: ItemActionDeps) {
     },
   } satisfies MenuActionDeclaration;
 
-  return [create, revise, assess, derive, setArchived];
+  return [create, revise, assess, markTypedHandler(derive), setArchived];
 }
