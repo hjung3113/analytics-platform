@@ -87,7 +87,7 @@ describe.skipIf(!runIntegration)('log lifecycle manual validation attachment (#1
     const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: cookieHeader(cookie) });
     return { id, cookie, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
-  async function act(action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string): Promise<Answer> {
+  async function act(action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string, key = randomUUID()): Promise<Answer> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
@@ -96,7 +96,7 @@ describe.skipIf(!runIntegration)('log lifecycle manual validation attachment (#1
         action: `logLifecycle.${action}`,
         context: {},
         input,
-        idempotencyKey: randomUUID(),
+        idempotencyKey: key,
         ...(expectedVersion === undefined ? {} : { expectedVersion }),
       }),
     });
@@ -244,8 +244,16 @@ describe.skipIf(!runIntegration)('log lifecycle manual validation attachment (#1
   it('attaches uploaded files to an open round under lifecycle.round.manage; linked as parent kind validation_round and audited body-free', async () => {
     const round = await makeRound();
     const [a, b] = [await upload(grantee), await upload(grantee)];
-    const res = await act('roundEvidenceAttach', { roundId: round.roundId, attachmentIds: [a, b] }, grantee);
+    const input = { roundId: round.roundId, attachmentIds: [a, b] };
+    const key = randomUUID();
+    const res = await act('roundEvidenceAttach', input, grantee, undefined, key);
     expect(res.outcome, JSON.stringify(res)).toBe('ok');
+    const data = { roundId: round.roundId, count: 2 };
+    expect(res.data).toEqual(data);
+    expect(res).toMatchObject({ version: null, replayed: false });
+    const replay = await act('roundEvidenceAttach', input, grantee, undefined, key);
+    expect(replay.data).toEqual(data);
+    expect(replay).toMatchObject({ outcome: 'ok', version: null, replayed: true });
     for (const id of [a, b]) {
       expect(await attachmentRow(id)).toMatchObject({ voc_id: null, comment_id: null, parent_kind: 'validation_round', parent_id: round.roundId });
     }
@@ -253,6 +261,29 @@ describe.skipIf(!runIntegration)('log lifecycle manual validation attachment (#1
     expect(rows).toEqual([
       { event_type: 'lifecycle.round.evidence_attached', subject_type: 'validation_round', actor_id: grantee.id, detail: { projectId: round.projectId, seq: round.seq, count: 2 } },
     ]);
+  });
+
+  it('returns and replays the exact version receipt for a close, then refuses a fresh close', async () => {
+    const round = await makeRound();
+    const input = { id: round.roundId };
+    const stale = await act('roundClose', input, admin, '9');
+    expect(stale).toMatchObject({ outcome: 'conflict', data: null, version: '1', replayed: false });
+
+    const key = randomUUID();
+    const closed = await act('roundClose', input, admin, round.version, key);
+    const data = { version: '2' };
+    expect(closed.data).toEqual(data);
+    expect(closed).toMatchObject({ outcome: 'ok', version: '2', replayed: false });
+
+    const replay = await act('roundClose', input, admin, round.version, key);
+    expect(replay.data).toEqual(data);
+    expect(replay).toMatchObject({ outcome: 'ok', version: '2', replayed: true });
+
+    const twice = await act('roundClose', input, admin, '2');
+    expect(twice.outcome).toBe('invalid');
+    expect(fe(twice)).toEqual(['id:illegal_transition']);
+    const { rows } = await sql("select subject_id from core.audit_log where subject_id = $1 and event_type = 'lifecycle.round.closed'", [round.roundId]);
+    expect(rows).toEqual([{ subject_id: round.roundId }]);
   });
 
   it('refuses a User and a Developer without the round right; an Admin may attach', async () => {
