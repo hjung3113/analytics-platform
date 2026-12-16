@@ -142,6 +142,7 @@ type BarsProps = {
   onCompareEquipment?: (mark: EquipmentComparisonMark) => void;
   previous?: boolean; allMotions?: boolean;
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
+  preservePublishedSelection?: boolean;
   highlightedValues?: readonly string[];
   markTarget?: string;
   retainMarkedPanel?: () => void;
@@ -190,7 +191,7 @@ function useMatrices(queries: MatrixQueries) {
 }
 
 /** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
-function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
+function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
   const { pageParam, setPage } = usePlatform();
   const matrices = useMatrices(queries);
   const row = pageParam('row');
@@ -200,10 +201,10 @@ function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, value
   const write = useStableCallback(setPage);
   const markSelection = useFrameMarks(markTarget ?? frameTarget(previous ? 'previous' : 'current'), retainMarkedPanel);
   return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} setPage={write}
-    previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} markSelection={markSelection} />;
+    previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} preservePublishedSelection={preservePublishedSelection} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} markSelection={markSelection} />;
 }
 
-const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
+const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
   const m = useMessages(S);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const compare = useMessages(HW_TIME_EQUIPMENT_COMPARISON_MESSAGES);
@@ -307,7 +308,7 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"
       highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
-      markSelection={markSelection && canCompareEquipment && analysisSelectionOutput
+      markSelection={markSelection && canCompareEquipment && analysisSelectionOutput && preservePublishedSelection
         ? { ...markSelection, publishOnPointClick: false } : markSelection}
       nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill || canCompareEquipment} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
       selectionActions={canCompareEquipment ? ({ from, to }) => {
@@ -703,7 +704,7 @@ export function AnalysisWorkspace() {
   </HwTimeFilterContext>;
 }
 /** Keep the hover subscription inside the chart assigned to the selection source. */
-function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highlightedValues'> & {
+function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highlightedValues' | 'preservePublishedSelection'> & {
   instanceId?: string;
 }) {
   const panelId = panelDeclarations.moduleMotions.id;
@@ -711,7 +712,9 @@ function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highligh
   const showingPrevious = props.typeId ? props.queries[props.typeId]?.showingPrevious : false;
   const output = useMemo(() => showingPrevious ? null : { panelId, key: MOTION_EQUIPMENT_KEY, instanceId }, [showingPrevious, instanceId, panelId]);
   const highlightedValues = highlighted && selection?.shape === 'set' ? selection.values : noHighlightedEquipment;
-  return <Bars {...props} highlightedValues={instanceId ? highlightedValues : undefined} analysisSelectionOutput={instanceId ? output : undefined} />;
+  const preservePublishedSelection = selection?.shape === 'set' && selection.values.length > 0;
+  return <Bars {...props} highlightedValues={instanceId ? highlightedValues : undefined}
+    analysisSelectionOutput={instanceId ? output : undefined} preservePublishedSelection={preservePublishedSelection} />;
 }
 
 type TableSelectionSource = Parameters<typeof resolveAnalysisSelectionFilter>[0]['source'];
@@ -874,7 +877,7 @@ function selectionPublisher(config: PanelConfiguration, catalog: ReturnType<type
   };
 }
 
-function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onOpenTrend' | 'onCompareEquipment' | 'analysisSelectionOutput' | 'highlightedValues'> & {
+function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onOpenTrend' | 'onCompareEquipment' | 'analysisSelectionOutput' | 'highlightedValues' | 'preservePublishedSelection'> & {
   owner: string;
   options: readonly PanelOption[]; onChange: (id: string, value: string | boolean) => void;
   step: Step; trend: string | null; pins: ReturnType<typeof usePinnedPanels>; onDrill: (id: string) => void;

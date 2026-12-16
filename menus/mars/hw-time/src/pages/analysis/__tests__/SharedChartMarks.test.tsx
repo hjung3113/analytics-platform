@@ -191,15 +191,12 @@ it('pushes one entry per exact point even when its published equipment stays the
   const panel = await addMotionPanel();
   const [first, second] = frameSeries(panel, 'hw-module-motions');
   expect(first!.points[0]![0]).toBe(second!.points[0]![0]);
-  await emit(panel, 'click', { seriesId: second!.id, dataIndex: 0 });
-  fireEvent.click(panel.getByRole('button', { name: '이 지점만 선택' }));
-  const equipment = params().getAll('motionEquipment');
-  expect(equipment).toHaveLength(1);
   const push = vi.spyOn(window.history, 'pushState');
   await emit(panel, 'click', { seriesId: first!.id, dataIndex: 0 });
   const mark = params().get('markFrame');
+  const equipment = params().getAll('motionEquipment');
   expect(mark).toBeTruthy();
-  expect(params().getAll('motionEquipment')).toEqual(equipment);
+  expect(equipment).toHaveLength(1);
   expect(push).toHaveBeenCalledTimes(1);
   push.mockClear();
   await emit(panel, 'click', { seriesId: second!.id, dataIndex: 0 });
@@ -220,8 +217,6 @@ it('Reset pushes a mark clear when the output is already empty', async () => {
   const panel = await addMotionPanel();
   const [series] = frameSeries(panel, 'hw-module-motions');
   await emit(panel, 'click', { seriesId: series!.id, dataIndex: 0 });
-  fireEvent.click(panel.getByRole('button', { name: '이 지점만 선택' }));
-  expect(params().getAll('motionEquipment')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Clear output only' }));
   expect(params().has('motionEquipment')).toBe(false);
   expect(pointText(panel).textContent).toContain(series!.name);

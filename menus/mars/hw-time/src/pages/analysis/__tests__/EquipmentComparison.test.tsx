@@ -5,7 +5,7 @@ import { CUSTOM_GROUP_AXIS, type MenuQuery, type PanelInstance } from '@ap/contr
 import { createFakeSavedViewStore, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import type { HwTimeRuns } from '../../../endpoints';
 import { HELD_SOURCE_ID, heldOutput } from '../heldPanels';
-import { answer, fixtureMatrix, renderOverview, requests, settle } from '../test-support';
+import { answer, fixtureMatrix, openPanelPicker, renderOverview, requests, settle } from '../test-support';
 
 const engine = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 
@@ -129,6 +129,22 @@ it('uses the context-menu target and the keyboard cursor while preserving the ea
   expect(await comparison()).toMatchObject({ referenceLines: [{ value: 9 }] });
   expect(location.search).toBe(beforeKeyboard);
   expect(new URLSearchParams(location.search).getAll('markFrame')).toEqual(new URLSearchParams(previous).getAll('markFrame'));
+});
+
+it.each(['hw-current', 'hw-module-motions'])('publishes the first equipment when clicking %s with an empty set', async realChart => {
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1', respond, { realChart, showSelectionChips: true });
+  if (realChart === 'hw-module-motions') {
+    fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: 'PM1 · Motion별' }));
+  }
+  const chart = await screen.findByRole('region', { name: realChart });
+  await waitFor(() => expect([...engine.handlers.keys()].some(element => chart.contains(element))).toBe(true));
+  expect(new URLSearchParams(location.search).getAll('motionEquipment')).toEqual([]);
+  const push = vi.spyOn(window.history, 'pushState');
+  gesture(chart, 'click', first);
+  expect(new URLSearchParams(location.search).getAll('motionEquipment')).toEqual([first]);
+  expect(new URLSearchParams(location.search).get('markFrame')).toBeTruthy();
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(await screen.findByRole('button', { name: `설비 ${first}` })).toBeTruthy();
 });
 
 it.each(['hw-current', 'hw-module-motions'])('preserves the published set and scoped distribution for a mark on %s', async realChart => {
