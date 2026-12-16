@@ -6,13 +6,13 @@
 
 import { type SQL, sql } from 'drizzle-orm';
 
+import type { searchOutbox } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
 import type { AccessTargetKind } from '../domain/access-visibility.js';
 import { chunk } from '../domain/search-normalize.js';
 import { rowsOf, uuidArray, ZERO_UUID } from './search-sql.js';
 
-export const OUTBOX_REASONS = ['published', 'archived', 'access_changed', 'concept_changed', 'alias_changed', 'subject_changed', 'catalog_changed', 'reindex'] as const;
-export type OutboxReason = (typeof OUTBOX_REASONS)[number];
+type OutboxReason = typeof searchOutbox.$inferInsert.reason;
 
 /** Items per INSERT and per keyset page of an affected-set enqueue. */
 export const ENQUEUE_BATCH = 1000;

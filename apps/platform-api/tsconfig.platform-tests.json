@@ -25,6 +25,7 @@
     "src/__tests__/modelImportContract.test.ts",
     "src/modules/log-knowledge/__tests__/catalog-menu-drift.test.ts",
     "src/modules/log-knowledge/__tests__/model-explore-menu-drift.test.ts",
+    "src/modules/log-knowledge/__tests__/search-menu-drift.test.ts",
     "src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts",
     "src/modules/log-knowledge/__tests__/item-comment-references-menu-drift.test.ts",
     "src/modules/eqv/__tests__/studio-menu-drift.test.ts",

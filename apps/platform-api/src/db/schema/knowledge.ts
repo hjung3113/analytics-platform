@@ -1547,6 +1547,10 @@ export const searchDocuments = knowledgeSchema.table(
   }),
 );
 
+const SEARCH_OUTBOX_REASONS = ['published', 'archived', 'access_changed', 'concept_changed', 'alias_changed', 'subject_changed', 'catalog_changed', 'reindex'] as const;
+const SEARCH_OUTBOX_STATES = ['pending', 'running', 'done', 'failed', 'dead'] as const;
+const SEARCH_BACKFILL_STATES = ['running', 'done'] as const;
+
 /** «Item X must be rebuilt»: no payload. One `pending` row per Item (partial unique); the consumer reads the source's current values. */
 export const searchOutbox = knowledgeSchema.table(
   'search_outbox',
@@ -1554,9 +1558,9 @@ export const searchOutbox = knowledgeSchema.table(
     outboxId: bigint('outbox_id', { mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
     workspaceId: uuid('workspace_id').notNull(),
     itemId: uuid('item_id').notNull(),
-    reason: text('reason').notNull(),
+    reason: text('reason', { enum: SEARCH_OUTBOX_REASONS }).notNull(),
     backfillGeneration: integer('backfill_generation'),
-    state: text('state').notNull().default('pending'),
+    state: text('state', { enum: SEARCH_OUTBOX_STATES }).notNull().default('pending'),
     attemptCount: integer('attempt_count').notNull().default(0),
     availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
     // A short code (never a message or content).
@@ -1574,9 +1578,9 @@ export const searchOutbox = knowledgeSchema.table(
     claimIdx: index('search_outbox_claim_idx').on(t.state, t.availableAt, t.outboxId).where(sql`${t.state} in ('pending','failed')`),
     reasonCheck: check(
       'search_outbox_reason_check',
-      sql`${t.reason} in ('published','archived','access_changed','concept_changed','alias_changed','subject_changed','catalog_changed','reindex')`,
+      sql`${t.reason} in ${checkValues(SEARCH_OUTBOX_REASONS)}`,
     ),
-    stateCheck: check('search_outbox_state_check', sql`${t.state} in ('pending','running','done','failed','dead')`),
+    stateCheck: check('search_outbox_state_check', sql`${t.state} in ${checkValues(SEARCH_OUTBOX_STATES)}`),
     attemptCheck: check('search_outbox_attempt_count_check', sql`${t.attemptCount} >= 0`),
   }),
 );
@@ -1613,7 +1617,7 @@ export const searchBackfillProgress = knowledgeSchema.table(
       .primaryKey()
       .references(() => workspaces.id),
     generation: integer('generation').notNull(),
-    state: text('state').notNull().default('running'),
+    state: text('state', { enum: SEARCH_BACKFILL_STATES }).notNull().default('running'),
     lastItemId: uuid('last_item_id'),
     totalCount: integer('total_count').notNull().default(0),
     doneCount: integer('done_count').notNull().default(0),
@@ -1622,7 +1626,7 @@ export const searchBackfillProgress = knowledgeSchema.table(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
-    stateCheck: check('search_backfill_progress_state_check', sql`${t.state} in ('running','done')`),
+    stateCheck: check('search_backfill_progress_state_check', sql`${t.state} in ${checkValues(SEARCH_BACKFILL_STATES)}`),
     countCheck: check('search_backfill_progress_count_check', sql`${t.totalCount} >= 0 and ${t.doneCount} >= 0`),
     generationCheck: check('search_backfill_progress_generation_check', sql`${t.generation} >= 1`),
   }),

@@ -467,6 +467,18 @@ describe.skipIf(!runIntegration)('log knowledge search index (#1506 S-c)', () =>
     await sql(`update knowledge.equipment_model set access_mode = 'internal' where id = $1`, [mainModel]);
   });
 
+  it('drains older failed notifications with reserved reasons through the current worker', async () => {
+    const item = await newItem(ws, actorId, modelId, `${TAG} reserved reasons`);
+    await sql(`insert into knowledge.search_outbox (workspace_id, item_id, reason, state, attempt_count)
+      values ($1,$2,'alias_changed','failed',1), ($1,$2,'subject_changed','failed',1)`, [ws, item]);
+    expect(await drainBatch(dbHandle.db, { workspaceId: ws })).toEqual({ claimed: 2, done: 2, failed: 0, dead: 0 });
+    expect(await outboxOf(item)).toMatchObject([
+      { reason: 'alias_changed', state: 'done', attempt_count: 1 },
+      { reason: 'subject_changed', state: 'done', attempt_count: 1 },
+    ]);
+    expect(await docsOf(item)).toHaveLength(1);
+  });
+
   it('knowledge.analyze_search_tables() is a platform_migrate SECURITY DEFINER function callable only by platform_app (#3441)', async () => {
     const res = await migrate.pool.query<{
       owner: string;

@@ -6,6 +6,8 @@
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
+import { stateLiteral } from '../../../db/schema/check-values.js';
+import type { searchBackfillProgress, searchOutbox } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
 import { MAX_ATTEMPTS, backoffSeconds, buildDocumentText } from '../domain/search-normalize.js';
 import { type AnalyzeLog, analyzeSearchTables } from './search-analyze.js';
@@ -15,6 +17,11 @@ import { rowCountOf, rowsOf, uuidArray, ZERO_UUID } from './search-sql.js';
 export const DRAIN_BATCH = 100;
 export const BACKFILL_BATCH = 500;
 export const GENERATION_RETENTION_DAYS = 7;
+
+type OutboxState = typeof searchOutbox.$inferSelect.state;
+type BackfillState = typeof searchBackfillProgress.$inferSelect.state;
+const outboxState = stateLiteral<OutboxState>;
+const backfillState = stateLiteral<BackfillState>;
 
 // ---- Generation pointer ---------------------------------------------------------------------------------------------
 
@@ -205,7 +212,7 @@ export async function drainBatch(db: Db, options: DrainOptions = {}): Promise<Dr
           SELECT outbox_id FROM knowledge.search_outbox
           WHERE state IN ('pending','failed') AND available_at <= now() ${options.workspaceId ? sql`AND workspace_id = ${options.workspaceId}` : sql``}
           ORDER BY outbox_id LIMIT ${batchSize} FOR UPDATE SKIP LOCKED)
-        UPDATE knowledge.search_outbox o SET state = 'running', updated_at = now()
+        UPDATE knowledge.search_outbox o SET state = ${outboxState('running')}, updated_at = now()
         FROM c WHERE o.outbox_id = c.outbox_id
         RETURNING o.outbox_id, o.workspace_id, o.item_id, o.attempt_count, o.backfill_generation`),
     );
@@ -214,7 +221,7 @@ export async function drainBatch(db: Db, options: DrainOptions = {}): Promise<Dr
     for (const row of claimed) {
       try {
         await tx.transaction((savepoint) => apply(savepoint, row.workspace_id, row.item_id));
-        await tx.execute(sql`UPDATE knowledge.search_outbox SET state = 'done', last_error = NULL, updated_at = now() WHERE outbox_id = ${row.outbox_id}`);
+        await tx.execute(sql`UPDATE knowledge.search_outbox SET state = ${outboxState('done')}, last_error = NULL, updated_at = now() WHERE outbox_id = ${row.outbox_id}`);
         batchResult.done += 1;
         if (row.backfill_generation !== null) {
           drainedGenerations.set(row.workspace_id, Math.max(row.backfill_generation, drainedGenerations.get(row.workspace_id) ?? 0));
@@ -222,8 +229,9 @@ export async function drainBatch(db: Db, options: DrainOptions = {}): Promise<Dr
       } catch (error) {
         const attempts = row.attempt_count + 1;
         const dead = attempts >= MAX_ATTEMPTS;
+        const state: OutboxState = dead ? 'dead' : 'failed';
         await tx.execute(sql`
-          UPDATE knowledge.search_outbox SET state = ${dead ? 'dead' : 'failed'}, attempt_count = ${attempts},
+          UPDATE knowledge.search_outbox SET state = ${state}, attempt_count = ${attempts},
             available_at = now() + make_interval(secs => ${backoffSeconds(attempts)}), last_error = ${errorCode(error)}, updated_at = now()
           WHERE outbox_id = ${row.outbox_id}`);
         if (dead) batchResult.dead += 1;
@@ -261,14 +269,14 @@ export async function requeueDead(tx: Tx, workspaceId: string): Promise<number> 
   }
   await enqueueItems(tx, workspaceId, itemIds, 'reindex', generations);
   // A drain may have committed another dead row since the SELECT. Close only our locked selection.
-  await tx.execute(sql`UPDATE knowledge.search_outbox SET state = 'done', updated_at = now() WHERE workspace_id = ${workspaceId} AND outbox_id = ANY(${sql.param(dead.map((d) => d.outbox_id))}::bigint[])`);
+  await tx.execute(sql`UPDATE knowledge.search_outbox SET state = ${outboxState('done')}, updated_at = now() WHERE workspace_id = ${workspaceId} AND outbox_id = ANY(${sql.param(dead.map((d) => d.outbox_id))}::bigint[])`);
   return itemIds.length;
 }
 
 // ---- Backfill ---------------------------------------------------------------------------------------------------------
 
 export interface BackfillStep {
-  state: 'running' | 'done';
+  state: BackfillState;
   enqueued: number;
 }
 
@@ -290,7 +298,7 @@ export async function ensureBackfill(tx: Tx, workspaceId: string): Promise<void>
 export async function backfillStep(db: Db, workspaceId: string, batchSize = BACKFILL_BATCH, log?: AnalyzeLog): Promise<BackfillStep> {
   const { step, closedGeneration } = await db.transaction(async (tx) => {
     await ensureBackfill(tx, workspaceId);
-    const [progress] = rowsOf<{ state: 'running' | 'done'; last_item_id: string | null; done_count: number; generation: number }>(
+    const [progress] = rowsOf<{ state: BackfillState; last_item_id: string | null; done_count: number; generation: number }>(
       await tx.execute(sql`SELECT state, last_item_id, done_count, generation FROM knowledge.search_backfill_progress WHERE workspace_id = ${workspaceId} FOR UPDATE`),
     );
     if (!progress) throw new Error('search backfill progress missing');
@@ -305,12 +313,13 @@ export async function backfillStep(db: Db, workspaceId: string, batchSize = BACK
       await enqueueItems(tx, workspaceId, itemIds, 'reindex', new Map(itemIds.map((id) => [id, progress.generation])));
     }
     const finished = page.length < batchSize;
+    const state: BackfillState = finished ? 'done' : 'running';
     await tx.execute(sql`
       UPDATE knowledge.search_backfill_progress SET last_item_id = ${page.length > 0 ? page[page.length - 1]?.id ?? null : progress.last_item_id}::uuid,
-        done_count = done_count + ${page.length}, state = ${finished ? 'done' : 'running'}, finished_at = ${finished ? sql`now()` : sql`NULL`}, updated_at = now()
+        done_count = done_count + ${page.length}, state = ${state}, finished_at = ${finished ? sql`now()` : sql`NULL`}, updated_at = now()
       WHERE workspace_id = ${workspaceId}`);
     return {
-      step: { state: finished ? ('done' as const) : ('running' as const), enqueued: page.length },
+      step: { state, enqueued: page.length },
       closedGeneration: finished && page.length === 0 && progress.done_count > 0 ? progress.generation : null,
     };
   });
@@ -370,8 +379,8 @@ export async function startReindex(db: Db, workspaceId: string): Promise<Generat
     const total = await publishedCount(tx, workspaceId);
     await tx.execute(sql`
       INSERT INTO knowledge.search_backfill_progress (workspace_id, generation, state, last_item_id, total_count, done_count, started_at, finished_at)
-      VALUES (${workspaceId}, ${next}, 'running', NULL, ${total}, 0, now(), NULL)
-      ON CONFLICT (workspace_id) DO UPDATE SET generation = EXCLUDED.generation, state = 'running', last_item_id = NULL, total_count = EXCLUDED.total_count,
+      VALUES (${workspaceId}, ${next}, ${backfillState('running')}, NULL, ${total}, 0, now(), NULL)
+      ON CONFLICT (workspace_id) DO UPDATE SET generation = EXCLUDED.generation, state = ${backfillState('running')}, last_item_id = NULL, total_count = EXCLUDED.total_count,
         done_count = 0, started_at = now(), finished_at = NULL, updated_at = now()`);
     return { ok: true as const, pointer: await readPointer(tx, workspaceId) };
   });
@@ -382,7 +391,7 @@ export async function switchGeneration(db: Db, workspaceId: string, log?: Analyz
   const outcome = await db.transaction(async (tx) => {
     const pointer = await readPointer(tx, workspaceId, true);
     if (pointer.buildingGeneration === null) return { ok: false as const, reason: 'not_building' as const };
-    const [progress] = rowsOf<{ state: string; generation: number }>(
+    const [progress] = rowsOf<{ state: BackfillState; generation: number }>(
       await tx.execute(sql`SELECT state, generation FROM knowledge.search_backfill_progress WHERE workspace_id = ${workspaceId}`),
     );
     const [open] = rowsOf<{ n: number }>(
@@ -434,22 +443,16 @@ export async function purgeRetiredGenerations(db: Db, workspaceId: string, reten
 
 // ---- Ops visibility ---------------------------------------------------------------------------------------------------
 
-export interface SearchIndexStatus {
-  outbox: { pending: number; running: number; failed: number; dead: number };
-  lagSeconds: number | null;
-  backfill: { state: 'running' | 'done' | 'none'; generation: number | null; done: number; total: number };
-  generation: { active: number; building: number | null; previous: number | null };
-}
-
-export async function searchIndexStatus(tx: Tx, workspaceId: string): Promise<SearchIndexStatus> {
-  const counts = rowsOf<{ state: string; n: number }>(
+export async function searchIndexStatus(tx: Tx, workspaceId: string) {
+  type CountedState = Exclude<OutboxState, 'done'>;
+  const counts = rowsOf<{ state: CountedState; n: number }>(
     await tx.execute(sql`SELECT state, count(*)::int AS n FROM knowledge.search_outbox WHERE workspace_id = ${workspaceId} AND state IN ('pending','running','failed','dead') GROUP BY state`),
   );
-  const count = (state: string) => counts.find((c) => c.state === state)?.n ?? 0;
+  const count = (state: CountedState) => counts.find((c) => c.state === state)?.n ?? 0;
   const [lag] = rowsOf<{ seconds: number | null }>(
     await tx.execute(sql`SELECT floor(extract(epoch FROM now() - min(created_at)))::int AS seconds FROM knowledge.search_outbox WHERE workspace_id = ${workspaceId} AND state = 'pending'`),
   );
-  const [progress] = rowsOf<{ state: 'running' | 'done'; generation: number; done_count: number; total_count: number }>(
+  const [progress] = rowsOf<{ state: BackfillState; generation: number; done_count: number; total_count: number }>(
     await tx.execute(sql`SELECT state, generation, done_count, total_count FROM knowledge.search_backfill_progress WHERE workspace_id = ${workspaceId}`),
   );
   const [pointer] = rowsOf<PointerRow>(
@@ -460,7 +463,7 @@ export async function searchIndexStatus(tx: Tx, workspaceId: string): Promise<Se
     lagSeconds: lag?.seconds ?? null,
     backfill: progress
       ? { state: progress.state, generation: progress.generation, done: progress.done_count, total: progress.total_count }
-      : { state: 'none', generation: null, done: 0, total: 0 },
+      : { state: 'none' as const, generation: null, done: 0, total: 0 },
     generation: { active: pointer?.active_generation ?? 1, building: pointer?.building_generation ?? null, previous: pointer?.previous_generation ?? null },
   };
 }
