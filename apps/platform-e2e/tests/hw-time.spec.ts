@@ -27,8 +27,8 @@ async function add(page: Page, title: string) {
   // With categories (#2744) «패널 추가» is a popover dialog of named row buttons, not a dropdown menu.
   await page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: title, exact: true }).click();
 }
-async function selectPoint(page: Page, row: string) {
-  await chartMore(page, 'current').click();
+async function selectPoint(page: Page, row: string, panelId = 'current') {
+  await chartMore(page, panelId).click();
   const tools = page.getByRole('dialog', { name: / 더보기 메뉴$/ });
   const picker = tools.getByRole('combobox', { name: '차트 지점 선택' });
   const option = picker.locator('option').filter({ hasText: row }).first();
@@ -688,27 +688,62 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
   });
 
   test('equipment comparison coexists with the scoped distribution and restores an earlier subject', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await signInAs(page, 'admin');
-    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=12-05/12-06&motionEquipment=PHOTO0105`);
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=distribution&pins=table&trendRange=12-05/12-06&motionEquipment=PHOTO0105`);
     const label = '다른 설비와 비교';
     const original = panel(page, 'motion-distribution');
     const population = original.getByRole('group', { name: '선택 구간', exact: true });
     await expect(population).toHaveText(/^선택 구간PM1 · Pump · 설비 [\d,]+대 · [\d,]+건$/);
-    const originalPopulation = await population.textContent();
-    const priorChip = page.locator('[data-context-chip-lane]').getByRole('button', { name: '설비 PHOTO0105', exact: true });
+    const priorChip = page.getByRole('button', { name: '설비 PHOTO0105', exact: true });
     await expect(priorChip).toBeVisible();
     await workspace(page).locator('[data-tab-panel-id="current"]').click();
 
     const comparison = page.getByRole('region', { name: label, exact: true });
     const subject = (equipment: string) => comparison.getByRole('tab', { name: `${equipment} · PM1 · Pump`, exact: true });
-    for (const equipment of ['PHOTO0103', 'PHOTO0105']) {
+    const current = panel(page, 'current');
+    const next = current.getByRole('group', { name: '다음 분석', exact: true });
+    const rows = next.getByRole('button', { name: '원본 행', exact: true });
+    async function checkSourceRows(equipment: string) {
+      await rows.click();
+      const sourceRows = page.getByRole('dialog', { name: '원본 행', exact: true });
+      await expect(sourceRows).toContainText(equipment);
+      await page.keyboard.press('Escape');
+      await expect(sourceRows).toBeHidden();
+    }
+    async function publishEquipment(equipment: string) {
       const tools = await selectPoint(page, equipment);
       await tools.getByRole('button', { name: '이 지점만 선택', exact: true }).click();
       if (await tools.isVisible()) await page.keyboard.press('Escape');
+      await expect.poll(() => query(page).getAll('motionEquipment')).toEqual([equipment]);
+    }
+    await checkSourceRows('PHOTO0105');
+    await publishEquipment('PHOTO0103');
+    await publishEquipment('PHOTO0105');
+    await expect(population).toBeVisible();
+    const originalPopulation = await population.textContent();
+
+    const canvas = current.locator('canvas').first();
+    for (const [index, equipment] of ['PHOTO0103', 'PHOTO0105'].entries()) {
+      // These two seeded rows are adjacent with a 28 px row pitch in the desktop canvas.
+      const position = { x: 132, y: 30 + 28 * index };
+      await expect(async () => {
+        await canvas.hover({ position });
+        await expect(current.getByText(new RegExp(`${equipment} · Pump:.*초`)).last()).toBeVisible({ timeout: 1000 });
+      }).toPass();
+      await canvas.click({ position });
       await expect(priorChip).toBeVisible();
-      await panel(page, 'current').getByRole('group', { name: '다음 분석', exact: true }).getByRole('button', { name: label, exact: true }).click();
+      const action = next.getByRole('button', { name: label, exact: true });
+      await action.click();
       await expect(subject(equipment)).toHaveAttribute('aria-selected', 'true');
       await expect(comparison.getByRole('img', { name: '설비별 실행 시간 분포', exact: true })).toBeVisible();
+      await expect.poll(async () => {
+        const [actionBox, sourceBox, distributionBox, comparisonBox] = await Promise.all([
+          action.boundingBox(), panel(page, 'current').boundingBox(), original.boundingBox(), comparison.boundingBox(),
+        ]);
+        if (!actionBox || !sourceBox || !distributionBox || !comparisonBox) return false;
+        return [actionBox, sourceBox, distributionBox].every(box => box.y + box.height <= comparisonBox.y);
+      }).toBe(true);
       await expect(comparison.getByText('다른 설비 9대 · 표시 240/240회', { exact: true })).toBeVisible();
       await expect(population).toHaveText(originalPopulation!);
       expect(query(page).get('trendRange')).toBe('12-05/12-06');
@@ -721,6 +756,17 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect(population).toHaveText(originalPopulation!);
     await expect(population).toBeInViewport();
     await evidence(page, testInfo, 'equipment-comparison-and-scoped-distribution');
+    await checkSourceRows('PHOTO0105');
+    await publishEquipment('PHOTO0103');
+    await expect(subject('PHOTO0103')).toHaveAttribute('aria-selected', 'true');
+    const close = comparison.getByRole('button', { name: '설비 비교 닫기', exact: true });
+    await close.click();
+    await expect(subject('PHOTO0105')).toHaveAttribute('aria-selected', 'true');
+    await close.click();
+    await expect(comparison).toBeHidden();
+    await checkSourceRows('PHOTO0103');
+    await publishEquipment('PHOTO0105');
+    await expect(population).toHaveText(originalPopulation!);
   });
 
   test('an added panel stays a tab of the main chart group through drill and reload', async ({ page }) => {

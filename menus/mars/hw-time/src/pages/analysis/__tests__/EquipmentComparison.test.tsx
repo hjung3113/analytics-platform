@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CUSTOM_GROUP_AXIS, type MenuQuery } from '@ap/contracts';
-import { createFakeSavedViewStore, testSavedView } from '@ap/kernel/testing';
+import { CUSTOM_GROUP_AXIS, type MenuQuery, type PanelInstance } from '@ap/contracts';
+import { createFakeSavedViewStore, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import type { HwTimeRuns } from '../../../endpoints';
+import { HELD_SOURCE_ID, heldOutput } from '../heldPanels';
 import { answer, fixtureMatrix, renderOverview, requests, settle } from '../test-support';
 
 const engine = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
@@ -65,10 +66,10 @@ async function mount() {
   return chart;
 }
 
-function gesture(chart: HTMLElement, event: 'click' | 'contextmenu', equipmentId: string) {
+function gesture(chart: HTMLElement, event: 'click' | 'contextmenu', category: string) {
   const handlers = [...engine.handlers].find(([element]) => chart.contains(element))?.[1];
   expect(handlers?.has(event)).toBe(true);
-  act(() => handlers!.get(event)!({ name: `${equipmentId} · PM1`, seriesId: 'Pump', event: { event: { preventDefault() {} } } }));
+  act(() => handlers!.get(event)!({ name: category, seriesId: 'Pump', event: { event: { preventDefault() {} } } }));
 }
 
 async function comparison() {
@@ -80,19 +81,17 @@ it('opens from the selected bar in two actions and reuses the fleet query when t
   const original = screen.getByTestId('hw-overview-distribution');
   const originalRequests = requests.filter(request => request.endpoint === 'hwTime.distribution');
   expect(runs()).toHaveLength(0);
-  gesture(chart, 'click', first);
+  gesture(chart, 'click', `${first} · PM1`);
   const next = within(chart).getByRole('group', { name: '다음 분석' });
   expect(runs()).toHaveLength(0);
   fireEvent.click(within(next).getByRole('button', { name: action }));
   expect(await comparison()).toMatchObject({
     points: [{ id: 'source', category: first, y: 5, group: 'source' }, { id: 'peer', category: second, y: 7, group: 'peers' }],
-    referenceLines: [{ axis: 'y', value: 4 }],
+    referenceLines: [{ axis: 'y', value: 4, label: '선택값 4.00 초' }],
   });
-  expect(screen.getByText('선택값 4.00 초', { exact: true })).toBeTruthy();
-  expect(screen.getByText('다른 설비 1대 · 표시 2/4회', { exact: true })).toBeTruthy();
   expect(runs()).toEqual([expect.objectContaining({ params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Pump' }, context: expect.objectContaining(applied) })]);
   const panel = screen.getByTestId('hw-equipment-comparison');
-  gesture(chart, 'click', second);
+  gesture(chart, 'click', `${second} · PM1`);
   fireEvent.click(within(next).getByRole('button', { name: action }));
   expect(await comparison()).toMatchObject({
     points: [{ id: 'source', group: 'peers' }, { id: 'peer', group: 'source' }],
@@ -110,9 +109,9 @@ it('opens from the selected bar in two actions and reuses the fleet query when t
 
 it('uses the context-menu target and the keyboard cursor while preserving the earlier mark', async () => {
   const chart = await mount();
-  gesture(chart, 'click', first);
+  gesture(chart, 'click', `${first} · PM1`);
   const previous = location.search;
-  gesture(chart, 'contextmenu', second);
+  gesture(chart, 'contextmenu', `${second} · PM1`);
   fireEvent.click(await screen.findByRole('menuitem', { name: action }));
   expect(await comparison()).toMatchObject({ referenceLines: [{ value: 9 }] });
   expect(location.search).toBe(previous);
@@ -132,8 +131,26 @@ it('uses the context-menu target and the keyboard cursor while preserving the ea
   expect(new URLSearchParams(location.search).getAll('markFrame')).toEqual(new URLSearchParams(previous).getAll('markFrame'));
 });
 
-it('keeps the published equipment chip and the scoped distribution when the source chart selects a different bar', async () => {
-  await renderOverview(`&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-20/09-20&motionEquipment=${second}`, request => {
+it.each(['hw-current', 'hw-module-motions'])('preserves the published set and scoped distribution for a mark on %s', async realChart => {
+  const added = realChart === 'hw-module-motions';
+  const page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']];
+  const publisher: PanelInstance = { id: 'moduleMotions', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [heldOutput] };
+  const following: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
+    inputs: [{ key: heldOutput.key, from: `${publisher.id}.${heldOutput.key}`, mode: 'follow' }] };
+  const held: PanelInstance = { id: 'table-2', source: { kind: 'declared', panel: 'table' }, outputs: [],
+    inputs: [{ key: heldOutput.key, from: `${HELD_SOURCE_ID}.${heldOutput.key}`, mode: 'hold', value: { shape: 'set', values: [first, second] } }] };
+  const savedViews = createFakeSavedViewStore([testSavedView({
+    id: 'comparison', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
+    context: { roomNames: ['PHOTO'], from: applied.from, to: applied.to },
+    page, chartOptions: {}, layout: null,
+    panels: { version: 1, instances: [publisher, following, held, { ...publisher, id: HELD_SOURCE_ID }] },
+  })]);
+  let views: SavedViews | undefined;
+  function LoadView() {
+    views = useSavedViews();
+    return null;
+  }
+  await renderOverview(`&${new URLSearchParams(page)}&trendRange=09-20/09-20&motionEquipment=${second}`, request => {
     const response = respond(request);
     if (request.endpoint === 'hwTime.runs') {
       const baseline = answer(request).data as HwTimeRuns;
@@ -145,18 +162,38 @@ it('keeps the published equipment chip and the scoped distribution when the sour
       days: [{ date: '2026-09-20', equipment: [{ equipmentId: second, count: 1, sumSeconds: 2 }], binCounts: [1] }],
     } };
     return response;
-  }, { realChart: 'hw-current', showSelectionChips: true });
+  }, { realChart, showSelectionChips: true, ...(added && { savedViews, children: <LoadView /> }) });
+  if (added) {
+    await waitFor(() => expect(views?.status).toBe('ready'));
+    await act(async () => { expect(await views?.select('comparison')).toMatchObject({ ok: true }); });
+  }
   const distribution = await screen.findByTestId('hw-motion-distribution');
   const originalData = distribution.textContent;
   const chipName = `설비 ${second}`;
   expect(await screen.findByRole('button', { name: chipName })).toBeTruthy();
-  const chart = within(screen.getByRole('region', { name: 'hw-current' }));
-  fireEvent.change(chart.getByRole('combobox', { name: '차트 지점 선택' }), { target: { value: JSON.stringify(['Pump', first]) } });
-  fireEvent.click(chart.getByRole('button', { name: '이 지점만 선택' }));
+  const chartElement = screen.getByRole('region', { name: realChart });
+  await waitFor(() => expect([...engine.handlers.keys()].some(element => chartElement.contains(element))).toBe(true));
+  const chart = within(chartElement);
+  const rows = () => requests.filter(request => request.endpoint === 'hwTime.tableRows')
+    .map(request => (request.params as { motionEquipment?: string[] }).motionEquipment);
+  if (added) await waitFor(() => expect(rows()).toEqual(expect.arrayContaining([[second], [first, second]])));
+  const beforeComparison = rows();
+
+  gesture(chartElement, 'click', first);
   expect(new URLSearchParams(location.search).getAll('motionEquipment')).toEqual([second]);
   expect(screen.getByRole('button', { name: chipName })).toBeTruthy();
   fireEvent.click(within(chart.getByRole('group', { name: '다음 분석' })).getByRole('button', { name: action }));
   expect(await comparison()).toMatchObject({ referenceLines: [{ value: 4 }] });
   expect(screen.getByTestId('hw-motion-distribution')).toBe(distribution);
   expect(distribution.textContent).toBe(originalData);
+
+  await settle();
+  if (added) expect(rows()).toEqual(beforeComparison);
+  fireEvent.change(chart.getByRole('combobox', { name: '차트 지점 선택' }), { target: { value: JSON.stringify(['Pump', first]) } });
+  fireEvent.click(chart.getByRole('button', { name: '이 지점만 선택' }));
+  await waitFor(() => expect(new URLSearchParams(location.search).getAll('motionEquipment')).toEqual([first]));
+  if (added) {
+    await waitFor(() => expect(rows()).toContainEqual([first]));
+    expect(rows().slice(beforeComparison.length)).toEqual([[first]]);
+  }
 });

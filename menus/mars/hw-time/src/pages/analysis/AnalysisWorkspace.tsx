@@ -28,7 +28,7 @@ import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, 
 import { DistributionPanel } from './DistributionPanel';
 import { EquipmentComparisonPanel, comparisonSubjectId, type EquipmentComparisonMark, type EquipmentComparisonSource } from './EquipmentComparisonPanel';
 import { FullPeriodTab, MOTION_ANSWERS, MotionAnswer, motionLayout } from './MotionRangePanels';
-import { createMotionRangeSelection, useMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
+import { createMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { useStableCallback } from '../../shared/useStableCallback';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
@@ -306,7 +306,9 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   } : undefined;
   return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"
-      highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput} markSelection={markSelection}
+      highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
+      markSelection={markSelection && canCompareEquipment && analysisSelectionOutput
+        ? { ...markSelection, publishOnPointClick: false } : markSelection}
       nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill || canCompareEquipment} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
       selectionActions={canCompareEquipment ? ({ from, to }) => {
         const source = from === to && selectedComparison(from);
@@ -701,18 +703,13 @@ export function AnalysisWorkspace() {
   </HwTimeFilterContext>;
 }
 /** Keep the hover subscription inside the chart assigned to the selection source. */
-function SelectionSourceBars({ instanceId, motionLink, ...props }: Omit<BarsProps, 'highlightedValues'> & {
+function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highlightedValues'> & {
   instanceId?: string;
-  motionLink?: MotionRangeLink;
 }) {
   const panelId = panelDeclarations.moduleMotions.id;
   const { highlighted, selection } = useAnalysisSelectionOutput(panelId, MOTION_EQUIPMENT_KEY, { instanceId, subscribeHighlight: instanceId !== undefined });
-  const { range, waiting } = useMotionRangeSelection(instanceId ? motionLink : undefined);
-  // Keep the published equipment inputs while a mark is chosen in the scoped workspace.
-  const preservePublished = selection?.shape === 'set' && (range !== null || waiting);
   const showingPrevious = props.typeId ? props.queries[props.typeId]?.showingPrevious : false;
-  const suspendOutput = showingPrevious || preservePublished;
-  const output = useMemo(() => suspendOutput ? null : { panelId, key: MOTION_EQUIPMENT_KEY, instanceId }, [suspendOutput, instanceId, panelId]);
+  const output = useMemo(() => showingPrevious ? null : { panelId, key: MOTION_EQUIPMENT_KEY, instanceId }, [showingPrevious, instanceId, panelId]);
   const highlightedValues = highlighted && selection?.shape === 'set' ? selection.values : noHighlightedEquipment;
   return <Bars {...props} highlightedValues={instanceId ? highlightedValues : undefined} analysisSelectionOutput={instanceId ? output : undefined} />;
 }
@@ -1143,7 +1140,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       render: () => {
         const front = dayPanel
           ? renderEquipmentDays(marksFor(CHART_MARK_KEYS.dayDrill), currentTitle)
-          : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} motionLink={motionLink} />;
+          : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} />;
         return fullPeriod(currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: !linked }) : front);
       } },
     ...motionPanels,
@@ -1417,6 +1414,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   });
   const stepLayout = stepPreset(step, extraIds);
   const presets = [linked ? { ...stepLayout, layout: motionLayout(extraIds, { compact: false }) } : stepLayout];
+  const activeComparison = comparison?.owner === comparisonOwner ? comparison : null;
   return <div ref={workspaceRoot} className="flex min-h-0 flex-1 flex-col gap-2">
     {filter.empty && <p role="status" className="text-sm text-text-secondary">{common('filterNoneSelected')}</p>}
     {savedPanels.config.kind === 'unreadable' && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace('unreadablePanels')} />}
@@ -1448,46 +1446,48 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         return parseAnalysisSelection(output.shape, pageParams(output.key));
       }}
       onChange={editSettings} />}
-    <FilterNoticeScope filter={filter}><PanelWorkspace panels={workspacePanels} presets={presets} initialPreset="step" initialMode={stackRawTable ? 'stack' : 'fit'}
-      awayPanels={Array.from(awayExtras, workspaceSlot)}
-      defaultLayoutRevision={`${linked ? 'motion' : 'classic'}:${stackRawTable ? 'stack' : 'fit'}`}
-      compactLayout={compactMotion ? motionLayout(extraIds, { compact: true }) : undefined} compactBelow={compactMotion ? Infinity : 0}
-      panelSplits={{
-        previous: { before: 'current', share: PREVIOUS_CHART_SHARE },
-        ...(step === 4 && { [DEFAULT_TREND_SLOT]: { below: DEFAULT_TREND_SHARE } }),
-      }}
-      panelMenuItems={id => [
-        ...(heldSlots.some(slot => slot.id === id) ? [{ id: 'follow', label: HW_TIME_WORKSPACE_MESSAGES.followInstead, onSelect: () => savedPanels.follow(id) }] : []),
-      ]}
-      panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
-      revealRequest={reveal && (reveal.population === undefined || reveal.population === revealPopulation)
-        ? { ...reveal, panelId: workspaceSlot(reveal.panelId) } : null}
-      removedPanels={savedPanels.removed}
-      toolbarActions={<>
-        {/* #3999 (owner decision 2A): these options change every panel, so they sit in the workspace row, folded. */}
-        <PanelOptions collapsed options={props.options} values={props.values} onChange={props.onChange} />
-        <PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
-        const next = toolbarRequirements.get(item.id as CatalogId);
-        return next ? { label: hierarchyChoice[next], onSelect: () => chooseInput(next) } : undefined;
-      }} shown={[...panels.map(panel => panel.id === 'current' && dayPanel ? dayPanel.id : panel.id), ...(tables.open.length ? ['table'] : [])]}
-        chartFields={HW_TIME_CHART_FIELDS} existingIds={[...savedInstances.map(panel => panel.id), followingTable.id]}
-        onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />
-      </>}
-      analysisPanelAddition={{ items: additionItems, hold: true, returnsOpened: true, onAdd: draft => {
-        // Follow reads the URL selection so later picks also apply; hold keeps the draft's inputs (#2862).
-        const [, panelId] = draft.source.split('/');
-        if (!panelId || !declarationOf(panelId)) return;
-        return addPanel(panelId, pins.isPinned(panelId), { restoreHidden: true }, draft.mode === 'hold' ? { mode: 'hold', held: draft.inputs, from: selectionHost } : { mode: 'follow' });
-      } }}
-      persistenceScope={JSON.stringify([scopeId, savedPanels.config.viewId])}
-      persistKey={HW_TIME_WORKSPACE_KEY} label={HW_TIME_WORKSPACE_MESSAGES.workspace} /></FilterNoticeScope>
-    {comparison?.owner === comparisonOwner && <EquipmentComparisonPanel subjects={comparison.subjects} active={comparison.active}
-      onSelect={active => setComparison({ ...comparison, active })}
+    <div className={activeComparison ? 'min-h-0 flex-1 overflow-y-auto has-[[data-workspace-mode=stack]]:max-h-[50dvh]' : 'contents'}>
+      <FilterNoticeScope filter={filter}><PanelWorkspace panels={workspacePanels} presets={presets} initialPreset="step" initialMode={stackRawTable ? 'stack' : 'fit'}
+        awayPanels={Array.from(awayExtras, workspaceSlot)}
+        defaultLayoutRevision={`${linked ? 'motion' : 'classic'}:${stackRawTable ? 'stack' : 'fit'}`}
+        compactLayout={compactMotion ? motionLayout(extraIds, { compact: true }) : undefined} compactBelow={compactMotion ? Infinity : 0}
+        panelSplits={{
+          previous: { before: 'current', share: PREVIOUS_CHART_SHARE },
+          ...(step === 4 && { [DEFAULT_TREND_SLOT]: { below: DEFAULT_TREND_SHARE } }),
+        }}
+        panelMenuItems={id => [
+          ...(heldSlots.some(slot => slot.id === id) ? [{ id: 'follow', label: HW_TIME_WORKSPACE_MESSAGES.followInstead, onSelect: () => savedPanels.follow(id) }] : []),
+        ]}
+        panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
+        revealRequest={reveal && (reveal.population === undefined || reveal.population === revealPopulation)
+          ? { ...reveal, panelId: workspaceSlot(reveal.panelId) } : null}
+        removedPanels={savedPanels.removed}
+        toolbarActions={<>
+          {/* #3999 (owner decision 2A): these options change every panel, so they sit in the workspace row, folded. */}
+          <PanelOptions collapsed options={props.options} values={props.values} onChange={props.onChange} />
+          <PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
+          const next = toolbarRequirements.get(item.id as CatalogId);
+          return next ? { label: hierarchyChoice[next], onSelect: () => chooseInput(next) } : undefined;
+        }} shown={[...panels.map(panel => panel.id === 'current' && dayPanel ? dayPanel.id : panel.id), ...(tables.open.length ? ['table'] : [])]}
+          chartFields={HW_TIME_CHART_FIELDS} existingIds={[...savedInstances.map(panel => panel.id), followingTable.id]}
+          onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />
+        </>}
+        analysisPanelAddition={{ items: additionItems, hold: true, returnsOpened: true, onAdd: draft => {
+          // Follow reads the URL selection so later picks also apply; hold keeps the draft's inputs (#2862).
+          const [, panelId] = draft.source.split('/');
+          if (!panelId || !declarationOf(panelId)) return;
+          return addPanel(panelId, pins.isPinned(panelId), { restoreHidden: true }, draft.mode === 'hold' ? { mode: 'hold', held: draft.inputs, from: selectionHost } : { mode: 'follow' });
+        } }}
+        persistenceScope={JSON.stringify([scopeId, savedPanels.config.viewId])}
+        persistKey={HW_TIME_WORKSPACE_KEY} label={HW_TIME_WORKSPACE_MESSAGES.workspace} /></FilterNoticeScope>
+    </div>
+    {activeComparison && <EquipmentComparisonPanel subjects={activeComparison.subjects} active={activeComparison.active}
+      onSelect={active => setComparison({ ...activeComparison, active })}
       onClose={() => {
-        const index = comparison.subjects.findIndex(subject => comparisonSubjectId(subject) === comparison.active);
-        const subjects = comparison.subjects.filter((_, subjectIndex) => subjectIndex !== index);
+        const index = activeComparison.subjects.findIndex(subject => comparisonSubjectId(subject) === activeComparison.active);
+        const subjects = activeComparison.subjects.filter((_, subjectIndex) => subjectIndex !== index);
         const next = subjects[index] ?? subjects.at(-1);
-        setComparison(next ? { ...comparison, subjects, active: comparisonSubjectId(next) } : null);
+        setComparison(next ? { ...activeComparison, subjects, active: comparisonSubjectId(next) } : null);
       }} />}
   </div>;
 }

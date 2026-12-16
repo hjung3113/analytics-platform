@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { X } from 'lucide-react';
 import { formatNumber, formatWallClock } from '@ap/contracts';
-import { AnalysisChart, QueryView, type ScatterSpec } from '@ap/components';
+import { AnalysisChart, DataTrustIndicator, QueryView, type ScatterSpec } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages } from '@ap/kernel';
 import { Button, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { HW_TIME_UNIT, hwTimeOverview, type HwTimeRunParams } from '../../endpoints';
@@ -36,7 +36,7 @@ export function EquipmentComparisonPanel({ subjects, active, onSelect, onClose }
   const source = subjects.find(subject => comparisonSubjectId(subject) === active);
   if (!source) return null;
   const period = `${formatWallClock(source.from, 'second')} ~ ${formatWallClock(source.to, 'second')}`;
-  return <section aria-labelledby={headingId} className="sticky bottom-0 z-10 shrink-0 rounded-md border border-border-card bg-surface-card">
+  return <section aria-labelledby={headingId} className="shrink-0 rounded-md border border-border-card bg-surface-card">
     <Tabs value={active} onValueChange={onSelect}>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-2 py-1">
         <h2 id={headingId} className="t-card-title">{m('action')}</h2>
@@ -63,7 +63,7 @@ function EquipmentComparisonChart({ source }: { source: EquipmentComparisonSourc
   const query = useMenuQuery(hwTimeOverview.runs, params);
   const m = useMessages(HW_TIME_EQUIPMENT_COMPARISON_MESSAGES);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const unit = HW_TIME_UNIT[lang];
   const reference = m('reference', { value: formatSeconds(value, lang), unit });
   return <QueryView query={query} skeletonHeight={160}>{(data, response) => {
@@ -85,13 +85,14 @@ function EquipmentComparisonChart({ source }: { source: EquipmentComparisonSourc
       ],
       referenceLines: [{ axis: 'y', value, label: reference }],
     };
-    return <>
-      <AnalysisChart chartId="hw-equipment-comparison" title={m('chart')} unit={unit} height={150}
-        chrome="standard" legendPlacement="bottom" toolsReveal="always" trust={response.trust} assessments={response.assessments} spec={spec} />
-      <div className="flex flex-wrap gap-x-4 border-t border-border-subtle px-2 py-1 t-caption text-text-secondary">
+    return <AnalysisChart chartId="hw-equipment-comparison" title={m('chart')} unit={unit} height={208}
+      chrome="standard" legendPlacement="side" toolsReveal="always" spec={spec}
+      legendCaption={<div className="flex flex-col gap-1">
         <span>{reference}</span>
         <span>{m('coverage', { peers: number(peers), shown: number(points.length), total: number(data.total) })}</span>
-      </div>
-    </>;
+        {(response.trust || response.assessments?.length) ? <span className="inline-flex items-center gap-1">
+          {t('dataTrust')}<DataTrustIndicator query={query} showWithoutTrust />
+        </span> : null}
+      </div>} />;
   }}</QueryView>;
 }
