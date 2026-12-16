@@ -113,13 +113,13 @@ const activityCursorSchema = z.object({
   expires: z.number(),
 }).strict();
 
-export function itemActivityEndpoint(deps: LogKnowledgeDeps): MenuEndpointDeclaration {
+export function itemActivityEndpoint(deps: LogKnowledgeDeps) {
   // Authentication proves the payload was encoded by this instance for this exact query; the schema checks its shape.
   const cursors = createSealedCursor(activityCursorSchema);
 
   const invalidParams = { ok: false, message: 'invalid Item activity params' } as const;
   const judge: Judge = (params) => activityParams.safeParse(params).success ? { ok: true } : invalidParams;
-  return declareRead(deps, ITEM_ACTIVITY_ID, LOG_KNOWLEDGE_ITEMS_MENU_ID, ACTIVITY_PARAM_KEYS, judge, async (viewer, params) => {
+  return markTypedHandler(declareRead(deps, ITEM_ACTIVITY_ID, LOG_KNOWLEDGE_ITEMS_MENU_ID, ACTIVITY_PARAM_KEYS, judge, async (viewer, params) => {
     const { itemId, categories, cursor, limit } = activityParams.parse(params);
     const binding = Buffer.from(JSON.stringify([viewer.workspaceId, viewer.actorId, itemId, limit, categories ?? null]));
     const prior = cursor ? cursors.decode(binding, cursor) : null;
@@ -132,7 +132,7 @@ export function itemActivityEndpoint(deps: LogKnowledgeDeps): MenuEndpointDeclar
       outcome: 'ok',
       data: olderAfter ? { ...page, olderCursor: cursors.encode(binding, { after: olderAfter, expires }) } : page,
     };
-  });
+  }));
 }
 
 export function itemEndpoints(deps: LogKnowledgeDeps) {

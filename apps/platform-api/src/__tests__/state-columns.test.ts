@@ -18,7 +18,6 @@ const missingNamedEnum = 'missing enumValues for a state name';
 // Grandfathered at #4032 T0. Remove each entry when its column complies or is removed.
 const existingViolations: Readonly<Record<string, string>> = {
   'idempotency_keys.response_status': missingNamedEnum,
-  'item_comment_reference.delimiter': missingCheckEnum,
   'public_update_review_candidates.status': missingCheckEnum,
   // #4185: smallint .$type narrows writes but does not expose runtime enumValues.
   'survey_questions.branch_depth': missingCheckEnum,

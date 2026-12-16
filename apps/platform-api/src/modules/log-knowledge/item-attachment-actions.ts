@@ -14,7 +14,7 @@ import { REQUIRED, uuid } from '../../lib/input/fields.js';
 import { fileDeleteReason } from '../../lib/input/file-delete-reason.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import { ITEM_MENU_PERMISSION, type ItemActionDeps, authorizeItemPublish } from './item-actions.js';
@@ -37,12 +37,12 @@ function parse(input: Record<string, unknown>): { ok: true; value: z.infer<typeo
     : { ok: false, errors: result.error.issues.map(({ path, message }) => ({ path: path.map(String), code: message })) };
 }
 
-export function itemAttachFilesAction(deps: ItemActionDeps): MenuActionDeclaration {
-  return {
+export function itemAttachFilesAction(deps: ItemActionDeps) {
+  return markTypedHandler({
     receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'id')]),
     spec: {
-      id: 'logKnowledge.itemAttachFiles',
+      id: 'logKnowledge.itemAttachFiles' as const,
       menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
       inputKeys: ['id', 'attachmentIds'],
       permission: ITEM_MENU_PERMISSION,
@@ -76,20 +76,20 @@ export function itemAttachFilesAction(deps: ItemActionDeps): MenuActionDeclarati
       });
       return { data: { id: itemId, count: attachmentIds.length } satisfies KnowledgeItemAttachFilesResult, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 }
 
 const deleteFields = z.object({ id: z.string().uuid(), attachmentId: z.string().uuid(), reason: fileDeleteReason }).strict();
 
-export function itemDeleteFileAction(deps: ItemActionDeps): MenuActionDeclaration {
+export function itemDeleteFileAction(deps: ItemActionDeps) {
   const authorize: MenuActionDeclaration['authorize'] = async (actor, tx) =>
     currentAuthContext().kind === 'session' && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx });
 
-  return {
+  return markTypedHandler({
     receiptPaths: { targets: ['itemId'], metadata: { id: 'Append-only deletion event of the checked Item.' } },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'itemId')]),
     spec: {
-      id: 'logKnowledge.itemDeleteFile',
+      id: 'logKnowledge.itemDeleteFile' as const,
       menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
       inputKeys: ['id', 'attachmentId', 'reason'],
       permission: 'console:access',
@@ -120,5 +120,5 @@ export function itemDeleteFileAction(deps: ItemActionDeps): MenuActionDeclaratio
         throw error;
       }
     },
-  };
+  } satisfies MenuActionDeclaration);
 }

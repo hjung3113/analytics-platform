@@ -299,6 +299,19 @@ describe.skipIf(!runIntegration)('지식 Item comment row references (#3808 f)',
     expect(JSON.stringify(entry)).not.toContain('synthetic-wrong-upload.tsv');
   });
 
+  it('keeps the full citation payload on a correction when its file is deleted through the action', async () => {
+    const itemId = await seedItem();
+    const sheet = await attached(itemId, 'synthetic-book.xlsx');
+    const original = commentId(await comment(itemId, undefined));
+    const reference: RowReference = { ...textRef(sheet), sheet: 'Sheet 1', delimiter: null };
+    const correction = commentId(await comment(itemId, [reference], { correctsCommentId: original }));
+    expect((await act(admin, 'itemDeleteFile', { id: itemId, attachmentId: sheet, reason: 'Duplicate upload' })).answer?.outcome).toBe('ok');
+    const [first, second] = await comments(itemId);
+    expect(first).toMatchObject({ id: `comment:${original}`, correctsCommentId: null, references: [] });
+    expect(second).toMatchObject({ id: `comment:${correction}`, correctsCommentId: original });
+    expect(second?.references).toEqual([{ ...reference, fileName: null, deleted: true }]);
+  });
+
   it('keeps the references append-only', async () => {
     const itemId = await seedItem();
     const id = commentId(await comment(itemId, [textRef(await attached(itemId))]));

@@ -38,7 +38,12 @@ import {
   type importResolve,
   type importValidate,
   type itemAssess,
+  itemActivityEndpoint,
+  itemAttachmentPreviewEndpoint,
+  type itemAttachFiles,
+  type itemComment,
   type itemCreate,
+  type itemDeleteFile,
   type itemDerive,
   type itemDetailEndpoint,
   type itemRevise,
@@ -313,6 +318,30 @@ it('registered item writes return the menu receipts and a version', () => {
   type Registered = { [Name in keyof Expected]: ActionReply<Name> };
   expectTypeOf<WireDrift<Expected, Registered>>().toBeNever();
   expectTypeOf<WireDrift<Registered, Expected>>().toBeNever();
+});
+
+it('matches the registered Item activity, preview and file and comment receipts to the menu DTOs', () => {
+  type PreviewReply =
+    | { outcome: 'ok'; data: NonNullable<MenuData<typeof itemAttachmentPreviewEndpoint>> }
+    | { outcome: 'ok'; data: null; message: 'preview.not_found' }
+    | { outcome: 'error'; data: null; message: 'preview.unsupported' }
+    | { outcome: 'error'; data: null; message: 'invalid attachment preview params' }
+    | { outcome: 'too_large'; data: null; message: 'preview.too_large' }
+    | { outcome: 'timeout'; data: null; message: 'preview.timeout' }
+    | { outcome: 'forbidden'; data: null };
+  expectTypeOf<ReplyDrift<QueryReply<MenuData<typeof itemActivityEndpoint>>, Reply<'itemActivity'>>>().toBeNever();
+  expectTypeOf<ReplyDrift<PreviewReply, Reply<'itemAttachmentPreview'>>>().toBeNever();
+  expectTypeOf<ReplyDrift<Receipt<typeof itemComment, null>, ActionReply<'itemComment'>>>().toBeNever();
+  expectTypeOf<ReplyDrift<Receipt<typeof itemAttachFiles, null>, ActionReply<'itemAttachFiles'>>>().toBeNever();
+  expectTypeOf<ReplyDrift<Receipt<typeof itemDeleteFile, null>, ActionReply<'itemDeleteFile'>>>().toBeNever();
+});
+
+const itemRegistry = createMenuDispatchRegistry([server]);
+it.each([itemActivityEndpoint, itemAttachmentPreviewEndpoint])('marks the registered Item endpoint $id', ({ id }) => {
+  expect(hasTypedHandler(defined(itemRegistry.endpoint(id), id)), id).toBe(true);
+});
+it.each(itemActionSpecs)('marks the registered Item action $id', ({ id }) => {
+  expect(hasTypedHandler(defined(itemRegistry.action(id), id)), id).toBe(true);
 });
 
 it('the registered import detail returns the full page and required null data on refusal', () => {
