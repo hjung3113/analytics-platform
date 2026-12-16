@@ -600,6 +600,45 @@ describe('DefectsPage', () => {
     });
   });
 
+  it.each([false, true])('keeps separate generated aliases for the same item when reversed=%s', async reversed => {
+    const requestA = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const requestB = 'bbbbbbbb-0000-4000-8000-000000000002';
+    const requestC = 'cccccccc-0000-4000-8000-000000000003';
+    const requestD = 'dddddddd-0000-4000-8000-000000000004';
+    const fixtures = [
+      { requestId: requestA, itemId: '3', title: 'Seal', label: 'Seal · 3 · 4' },
+      { requestId: requestB, itemId: '3', title: 'Seal · 3', label: 'Seal · 3 · 3' },
+      { requestId: requestA, itemId: 'signal-b', title: 'Seal', label: 'Seal · signal-b' },
+      { requestId: requestB, itemId: 'signal-c', title: 'Seal · 3', label: 'Seal · 3 · signal-c' },
+      { requestId: requestC, itemId: '3', title: 'Seal · 3 · 2', label: 'Seal · 3 · 2 · cccccccc…' },
+      { requestId: requestD, itemId: '3', title: 'Seal · 3 · 2', label: 'Seal · 3 · 2 · dddddddd…' },
+    ];
+    if (reversed) fixtures.reverse();
+    const input = fixtures.map(({ requestId, itemId, title }) => ({ requestId, itemId, title }));
+    mount(() => ok(makeResponse({
+      rows: input.map(makeDefect), total: input.length,
+      reconfirm: { rows: input.map(makeReconfirm), total: input.length, nextCursor: null, closedTotal: 0 },
+    })));
+
+    await waitFor(() => {
+      for (const selector of [
+        '[data-testid="vf-defects-table"] [data-column="item"] a',
+        '[data-testid="vf-defects-reconfirm"] [data-column="item"] a',
+        '[role="group"][aria-label="결함 목록"] > span a',
+      ]) {
+        const links = [...document.querySelectorAll<HTMLAnchorElement>(selector)];
+        expect(links.map(link => ({
+          text: link.textContent,
+          name: link.getAttribute('aria-label'),
+          requestId: new URL(link.href).searchParams.get('request'),
+          itemId: new URL(link.href).searchParams.get('vfItem'),
+        }))).toEqual(fixtures.map(({ requestId, itemId, label }) => ({
+          text: label, name: `로그 검증 항목 ${label} 열기`, requestId, itemId,
+        })));
+      }
+    });
+  });
+
   it('renders reconfirm section with total, closedTotal, read-only closed-Round rows, and independent reconfirmCursor paging', async () => {
     const openRow = makeReconfirm({ itemId: 'VF-004', roundClosed: false });
     const closedRow = makeReconfirm({

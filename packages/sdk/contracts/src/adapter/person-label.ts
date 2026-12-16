@@ -159,15 +159,15 @@ type SuffixPairItem = {
 
 type LabelOwners = Map<string, string | typeof COLLIDED>;
 
-function addLabelOwner(owners: LabelOwners, key: string, id: string): void {
-  const owner = owners.get(key);
-  if (owner === undefined) owners.set(key, id);
-  else if (owner !== id) owners.set(key, COLLIDED);
+function addLabelOwner(owners: LabelOwners, key: string, owner: string): void {
+  const existingOwner = owners.get(key);
+  if (existingOwner === undefined) owners.set(key, owner);
+  else if (existingOwner !== owner) owners.set(key, COLLIDED);
 }
 
-function labelOwnedByAnother(owners: LabelOwners, key: string, id: string): boolean {
-  const owner = owners.get(key);
-  return owner !== undefined && owner !== id;
+function labelOwnedByAnother(owners: LabelOwners, key: string, owner: string): boolean {
+  const existingOwner = owners.get(key);
+  return existingOwner !== undefined && existingOwner !== owner;
 }
 
 function disambiguateWithSuffix(
@@ -212,14 +212,16 @@ function disambiguateWithSuffix(
   }
 
   const suffix = options.suffix ?? ((id: string) => id);
-  const candidates: Array<{ item: SuffixPairItem; text: string; key: string }> = [];
+  const candidates: Array<{ item: SuffixPairItem; text: string; key: string; owner: string }> = [];
   for (const group of groups.values()) {
     const groupIds = [...new Set(group.map(item => item.id))].sort();
     if (groupIds.length < 2) continue;
     for (const item of group) {
       if (!item.shouldSuffix) continue;
       const text = `${item.originalText}${LABEL_SEPARATOR}${suffix(item.id, groupIds)}`;
-      candidates.push({ item, text, key: labelComparisonKey(text) });
+      // The same ID can appear in different rows with distinct authored titles.
+      const owner = JSON.stringify([item.id, item.key]);
+      candidates.push({ item, text, key: labelComparisonKey(text), owner });
     }
   }
 
@@ -233,7 +235,7 @@ function disambiguateWithSuffix(
   // Another row can carry a different authored title for the same ID.
   const authoredKeys = new Set(items.map(item => item.key));
   const candidateOwners: LabelOwners = new Map();
-  for (const candidate of candidates) addLabelOwner(candidateOwners, candidate.key, candidate.item.id);
+  for (const candidate of candidates) addLabelOwner(candidateOwners, candidate.key, candidate.owner);
   const assignedOwners: LabelOwners = new Map();
   for (const candidate of candidates) {
     let text = candidate.text;
@@ -241,15 +243,15 @@ function disambiguateWithSuffix(
     let counter = 1;
     while (
       authoredKeys.has(key) ||
-      labelOwnedByAnother(assignedOwners, key, candidate.item.id) ||
-      (counter > 1 && labelOwnedByAnother(candidateOwners, key, candidate.item.id))
+      labelOwnedByAnother(assignedOwners, key, candidate.owner) ||
+      (counter > 1 && labelOwnedByAnother(candidateOwners, key, candidate.owner))
     ) {
       counter += 1;
       text = `${candidate.text}${LABEL_SEPARATOR}${counter}`;
       key = labelComparisonKey(text);
     }
     candidate.item.text = text;
-    addLabelOwner(assignedOwners, key, candidate.item.id);
+    addLabelOwner(assignedOwners, key, candidate.owner);
   }
 
   return entryItems.map(item => item.text);
