@@ -5,6 +5,7 @@ import { roundLogFiles, validationRounds } from '../../../db/schema/log-lifecycl
 import type { Tx } from '../../../db/tx.js';
 import { listAttachmentsByParent } from '../../attachments/index.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
+import type { ClosedWire } from '../../menu-dispatch/types.js';
 import { roundVisibleSql } from './access-visibility.js';
 
 /** The caller supplies one snapshot for the permission, active attachments and attempt results. */
@@ -38,8 +39,15 @@ export async function listRoundLogFiles(tx: Tx, viewer: Viewer, roundId: string)
     lineCount: f.lineCount, byteCount: f.byteCount, citedByFailure,
   }).from(f).where(and(eq(f.workspaceId, workspaceId), eq(f.roundId, roundId), inArray(f.attachmentId, active.map(a => a.id))))
     .orderBy(f.order);
-  const rows: RoundLogFile[] = entries.map(({ citedByFailure, ...entry }) => ({
-    ...entry, fileRef: roundLogFileRef(entry.attachmentId, entry.entryName), result: roundLogFileResult(attempt, citedByFailure),
+  const checkedEntries = entries satisfies ClosedWire<
+    (Omit<RoundLogFile, 'fileRef' | 'result'> & { citedByFailure: boolean })[],
+    typeof entries
+  >;
+  const rows = checkedEntries.map(({ attachmentId, entryName, order, contentSha256, lineCount, byteCount, citedByFailure }) => ({
+    attachmentId, entryName, order, contentSha256, lineCount, byteCount,
+    fileRef: roundLogFileRef(attachmentId, entryName),
+    result: roundLogFileResult(attempt, citedByFailure),
   }));
-  return { roundId, seq: round.seq, rows };
+  const reply = { roundId, seq: round.seq, rows };
+  return reply satisfies ClosedWire<RoundLogFileList, typeof reply>;
 }

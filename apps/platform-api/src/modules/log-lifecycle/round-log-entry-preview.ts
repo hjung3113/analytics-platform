@@ -10,17 +10,17 @@ import { and, eq } from 'drizzle-orm';
 import { roundLogFiles } from '../../db/schema/log-lifecycle.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
-import type { EndpointResult, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogLifecycleContributionDeps } from './deps.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
 
-const refusal = (code: RoundLogPreviewRefusal): EndpointResult => ({
+const refusal = (code: RoundLogPreviewRefusal) => ({
   outcome: ROUND_LOG_PREVIEW_REFUSALS[code], data: null, message: code,
 });
 
-export function roundLogEntryPreviewEndpoint(deps: LogLifecycleContributionDeps): MenuEndpointDeclaration {
-  return {
+export function roundLogEntryPreviewEndpoint(deps: LogLifecycleContributionDeps) {
+  return markTypedHandler({
     spec: {
       id: ROUND_LOG_ENTRY_PREVIEW_ID, menuId: LOG_MODELS_MENU_ID, permission: 'platform:view',
       paramKeys: Object.keys(ROUND_LOG_ENTRY_PREVIEW_PARAMS), requiresScope: false, context: {}, mergeTimeDomain: false,
@@ -54,5 +54,5 @@ export function roundLogEntryPreviewEndpoint(deps: LogLifecycleContributionDeps)
         throw error;
       }
     },
-  };
+  } satisfies MenuEndpointDeclaration);
 }

@@ -441,6 +441,22 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       .toMatchObject([{ detail: { fileCount: 2, seq: 1 } }]);
   });
 
+  it('lists the exact attached-log metadata in pinned order', async () => {
+    const projectId = await freshProject();
+    const file = await stage('received.zip', zipFixture([{ name: 'z.txt', bytes: log }, { name: 'a.txt', bytes: log }]));
+    const opened = await open(projectId, file);
+    expect(opened.outcome).toBe('ok');
+    const { roundId } = opened.data as { roundId: string };
+    const answer = await read('roundLogFiles', { roundId });
+    expect(answer.outcome).toBe('ok');
+    expect(answer.data).toEqual({
+      roundId, seq: 1, rows: ['a.txt', 'z.txt'].map((entryName, index) => ({
+        attachmentId: file, entryName, fileRef: `${file}#${entryName}`, order: index + 1,
+        contentSha256: hash(log), lineCount: 2, byteCount: log.length, result: 'pending',
+      })),
+    });
+  });
+
   it.each(['foreign', 'hidden', 'other uploader', 'wrong profile'] as const)('rolls back a batch containing a %s upload', async kind => {
     const id = await freshProject();
     const file = await stage('valid.gz', gzipSync(log));

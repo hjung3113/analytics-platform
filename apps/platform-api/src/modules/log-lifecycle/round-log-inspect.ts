@@ -1,5 +1,5 @@
 import { readRoundLogUploads } from '../attachments/index.js';
-import type { MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { LogLifecycleContributionDeps } from './deps.js';
 import { roundLogAttachmentIds } from './domain/lifecycle-input.js';
@@ -8,8 +8,8 @@ import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION } from './r
 
 const invalidIds = 'attachmentIds must contain 1–1000 distinct UUIDs';
 
-export function roundLogInspectEndpoint(deps: LogLifecycleContributionDeps): MenuEndpointDeclaration {
-  return {
+export function roundLogInspectEndpoint(deps: LogLifecycleContributionDeps) {
+  return markTypedHandler({
     spec: {
       id: 'logLifecycle.roundLogInspect', menuId: LOG_MODELS_MENU_ID, permission: LIFECYCLE_ROUND_MENU_PERMISSION,
       paramKeys: ['attachmentIds'], requiresScope: false, context: {}, mergeTimeDomain: false,
@@ -28,5 +28,5 @@ export function roundLogInspectEndpoint(deps: LogLifecycleContributionDeps): Men
       });
       return { outcome: 'ok', data: { rows } };
     },
-  };
+  } satisfies MenuEndpointDeclaration);
 }

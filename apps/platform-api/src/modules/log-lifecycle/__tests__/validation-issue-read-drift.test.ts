@@ -7,8 +7,10 @@ import type {
   IssueActivityPage,
   ValidationIssueDetail,
   ValidationIssueRow,
+  issueAttachmentPreviewEndpoint as menuIssueAttachmentPreview,
 } from '../../../../../../menus/log-dev/log-models/src/endpoints.js';
 import type { validationIssueEndpoints } from '../validation-issue-endpoints.js';
+import type { issueAttachmentPreviewEndpoint } from '../validation-issue-preview.js';
 
 type Declaration = ReturnType<typeof validationIssueEndpoints>[number];
 type Success<Name extends string> = Extract<
@@ -72,4 +74,14 @@ it('returns the Round discussion screen page or null', () => {
   expectTypeOf<Discussion>().not.toBeAny();
   expectTypeOf<NonNullable<Discussion>>().not.toBeNever();
   expectTypeOf<Discussion>().toEqualTypeOf<CursorPage<DiscussionComment> | null>();
+});
+
+it('previews text and worksheet windows from the menu, with null data for a hidden or missing file', () => {
+  type Reply = Awaited<ReturnType<ReturnType<typeof issueAttachmentPreviewEndpoint>['handle']>>;
+  type Success = Extract<Reply, { outcome: 'ok' }>['data'];
+  type MenuWindow = NonNullable<(typeof menuIssueAttachmentPreview)['_types']>['data'];
+  type Text = Omit<Extract<MenuWindow, { format: 'text' }>, never>;
+  type Sheet = Omit<Extract<MenuWindow, { format: 'sheet' }>, never>;
+  expectTypeOf<Success>().toEqualTypeOf<Text | Sheet | null>();
+  expectTypeOf<Extract<Reply, { outcome: 'forbidden' }>['data']>().toEqualTypeOf<null>();
 });
