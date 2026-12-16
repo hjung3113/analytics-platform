@@ -230,8 +230,8 @@ function disambiguateWithSuffix(
     compareText(left.item.originalText, right.item.originalText),
   );
 
-  const authoredOwners: LabelOwners = new Map();
-  for (const item of items) addLabelOwner(authoredOwners, item.key, item.id);
+  // Another row can carry a different authored title for the same ID.
+  const authoredKeys = new Set(items.map(item => item.key));
   const candidateOwners: LabelOwners = new Map();
   for (const candidate of candidates) addLabelOwner(candidateOwners, candidate.key, candidate.item.id);
   const assignedOwners: LabelOwners = new Map();
@@ -240,7 +240,7 @@ function disambiguateWithSuffix(
     let key = candidate.key;
     let counter = 1;
     while (
-      labelOwnedByAnother(authoredOwners, key, candidate.item.id) ||
+      authoredKeys.has(key) ||
       labelOwnedByAnother(assignedOwners, key, candidate.item.id) ||
       (counter > 1 && labelOwnedByAnother(candidateOwners, key, candidate.item.id))
     ) {

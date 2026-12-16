@@ -56,6 +56,18 @@ describe('shared VF item label qualification', () => {
     ])).toEqual(['Shared name · first', 'Shared name · second']);
   });
 
+  it('reserves an authored alias even when it belongs to the same item on another request', () => {
+    const entries = [
+      { id: 'signal-a', text: 'Seal' },
+      { id: 'signal-a', text: 'Seal · signal-a' },
+      { id: 'signal-b', text: 'Seal' },
+    ];
+    const options = { suffix: shortestUniqueIdSuffix };
+    const names = ['Seal · signal-a · 2', 'Seal · signal-a', 'Seal · signal-b'];
+    expect(disambiguateLabels(entries, options)).toEqual(names);
+    expect(disambiguateLabels([...entries].reverse(), options).reverse()).toEqual(names);
+  });
+
   it('reserves legacy names while allocating candidate and counter collisions in stable identity order', () => {
     const firstCandidate = 'Valve timing · 12345678-0…';
     const entries = [
