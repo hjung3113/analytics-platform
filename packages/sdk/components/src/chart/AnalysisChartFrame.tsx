@@ -281,6 +281,8 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   /** Optional display binding. Point keys identify a series and X together. A declared range output still owns its range. */
   markSelection?: {
     pointKeys?: readonly string[];
+    /** False makes a plain plot click mark the point locally. Explicit and additive selection still publish a set. */
+    publishOnPointClick?: boolean;
     range?: { from: string; to: string } | null;
     onChange: (patch: { pointKeys?: readonly string[]; range?: { from: string; to: string } | null }, options?: { replace: boolean }) => void;
   };
@@ -998,21 +1000,24 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     return point;
   }, [displayed, xType, pointKeys, isPointSelectable]);
 
+  const publishOnPointClick = p.markSelection?.publishOnPointClick;
   const pointClick = useCallback((params: PointEvent) => {
     if (brushMode || priorResult) return;
     const point = eventPoint(params);
     if (!point) return;
     if (zoomOnly) return;
-    const modifiers = { add: addsToSelection(params.event?.event) };
+    const add = addsToSelection(params.event?.event);
+    const publish = add || publishOnPointClick !== false;
+    const writesSet = setOutput && publish;
     // Local selection resolves the clicked series before the controlled row echoes it. Set output writes
     // after the row replacement, so that replacement cannot erase the new selection's undo step (#2734).
-    if (!setOutput) choosePoint(point, modifiers);
+    if (!writesSet) choosePoint(point, { add, publish });
     if (horizontal && onActiveCategoryChange) {
       setPointerRequest(point.x);
       onActiveCategoryChange(point.x, 'pointer');
     }
-    if (setOutput) choosePoint(point, modifiers);
-  }, [brushMode, priorResult, eventPoint, zoomOnly, setOutput, choosePoint, horizontal, onActiveCategoryChange]);
+    if (writesSet) choosePoint(point, { add, publish });
+  }, [brushMode, priorResult, eventPoint, zoomOnly, setOutput, publishOnPointClick, choosePoint, horizontal, onActiveCategoryChange]);
 
   const onEvents = useMemo(() => ({
     // A hidden panel's option can change before ECharts draws it. Read the axis after the engine update.
@@ -1307,6 +1312,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }
   const nextSelectionCount = urlSet?.values.length ?? (p.nextAnalysisPointDrill ? chosenPoints.length : 0);
   const singleChosenPoint = chosenPoints.length === 1 ? chosenPoints[0]?.point : undefined;
+  const pointSelectionActions = !selection && !brushMode && xType === 'category' && singleChosenPoint && typeof selectionActions === 'function'
+    ? () => selectionActions({ from: singleChosenPoint.x, to: singleChosenPoint.x })
+    : undefined;
   const equipmentAction: DirectNextAnalysisAction | null = equipmentSet ? {
     id: 'apply-equipment',
     label: m('chartApplySelection'),
@@ -1340,7 +1348,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         <span className="font-semibold">{m('chartNextAnalysis')}</span>
         {items}
         {rowsAction && <NextAnalysisActionButton action={rowsAction} buttonRef={rowsButton} quiet />}
-        {annotateRange}{extraSelectionActions}{applyRange}
+        {annotateRange}{extraSelectionActions}{pointSelectionActions?.()}{applyRange}
         {equipmentAction && <NextAnalysisActionButton action={equipmentAction} announceReason />}
         {nextSelectionCount > 0 && <span aria-live="polite" className="tabular text-text-secondary">{m('chartSetCount', { count: nextSelectionCount })}</span>}
         {urlSet?.values.length === ANALYSIS_SELECTION_MAX_VALUES && <span role="status" className="text-text-secondary">{m('chartSetLimit', { limit: ANALYSIS_SELECTION_MAX_VALUES })}</span>}

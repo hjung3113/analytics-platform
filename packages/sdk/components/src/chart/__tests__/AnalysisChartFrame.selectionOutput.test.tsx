@@ -1489,7 +1489,7 @@ function SourceRowsSlot() {
   return <aside ref={ref} />;
 }
 function sourceRowsChart({ outcome = 'ok', data = { rows: [{ id: 'source-1' }] }, declared = true, url = 'equipment=a',
-  axis = 'category', mounted = true, validateScope, readRows, maxRows, wrapChart, fittedChips = false, closeOnSuperseded }: {
+  axis = 'category', mounted = true, validateScope, readRows, maxRows, wrapChart, fittedChips = false, closeOnSuperseded, publishOnPointClick }: {
   outcome?: ApiResponse<SourcePage>['outcome']; data?: SourcePage | null; declared?: boolean;
   url?: string; axis?: 'category' | 'time'; mounted?: boolean; validateScope?: PlatformAdapter['validateScope'];
   readRows?: ReadSourceRows;
@@ -1497,6 +1497,7 @@ function sourceRowsChart({ outcome = 'ok', data = { rows: [{ id: 'source-1' }] }
   wrapChart?: (chart: ReactNode) => ReactNode;
   fittedChips?: boolean;
   closeOnSuperseded?: boolean;
+  publishOnPointClick?: boolean;
 } = {}) {
   const menuQuery = vi.fn(readRows ?? (async () => ({ ...await none(), data, outcome })));
   const sourceAdapter = testAdapter({ session: () => session, menuQuery, ...(validateScope && { validateScope }) });
@@ -1507,9 +1508,15 @@ function sourceRowsChart({ outcome = 'ok', data = { rows: [{ id: 'source-1' }] }
   const chartRegistry = fittedChips ? fittedChipRegistry : range ? rangeRegistry : chipRegistry;
   const rowDeclaration = maxRows === undefined ? sourceDeclaration : { ...sourceDeclaration, maxRows };
   const declaration = closeOnSuperseded === undefined ? rowDeclaration : { ...rowDeclaration, closeOnSuperseded };
-  const chart = mounted && <AnalysisChartFrame chartId="source" title="Source" unit="s" series={[series]} xType={axis} nextAnalysis
-    analysisSelectionOutput={range ? output : setOutput} selectionActions={() => <Button>Extra</Button>}
-    nextAnalysisRows={declared ? declaration : undefined} />;
+  function SourceChart() {
+    const [pointKeys, setPointKeys] = useState<readonly string[]>([]);
+    return <AnalysisChartFrame chartId="source" title="Source" unit="s" series={[series]} xType={axis} nextAnalysis
+      analysisSelectionOutput={range ? output : setOutput} selectionActions={({ from }) => <Button>{publishOnPointClick === undefined ? 'Extra' : `Extra ${from}`}</Button>}
+      markSelection={publishOnPointClick === undefined ? undefined : {
+        pointKeys, publishOnPointClick, onChange: patch => setPointKeys(patch.pointKeys ?? []),
+      }} nextAnalysisRows={declared ? declaration : undefined} />;
+  }
+  const chart = mounted && <SourceChart />;
   const { container } = render(<I18nProvider><PlatformProvider adapter={sourceAdapter} registry={chartRegistry}
     slots={fittedChips ? { contextBar: <FittedChips /> } : chipSlots}>
     <DetailPanelSlotProvider><PlatformPage>
@@ -1527,6 +1534,21 @@ describe('Next analysis source rows', () => {
   let restoreGeometry: () => void;
   beforeEach(() => { restoreGeometry = stubCompactTableGeometry(800); });
   afterEach(() => { restoreGeometry(); });
+
+  it('keeps the published set and source rows while a plain click marks a different point', async () => {
+    sourceRowsChart({ publishOnPointClick: false });
+    await screen.findByRole('img', { name: /Source/ });
+    pointClick('b');
+    expect(search().getAll(setOutput.key)).toEqual(['a']);
+    expect(within(nextRow()).getByRole('button', { name: 'Extra b' })).toBeVisible();
+    await userEvent.click(sourceRowButton());
+    expect(await within(await sourceDrawer()).findByText('source-1')).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: '이 지점만 선택' }));
+    expect(search().getAll(setOutput.key)).toEqual(['b']);
+    pointClick('a', { shiftKey: true });
+    expect(search().getAll(setOutput.key)).toEqual(['b', 'a']);
+  });
 
   it.each([
     { incoming: 'settings', closeOnSuperseded: true, restoresRows: false },

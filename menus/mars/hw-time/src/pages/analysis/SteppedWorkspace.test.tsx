@@ -1296,9 +1296,9 @@ describe('HW Time approved stepped workspace', () => {
     expect(screen.getByRole('tab', { name: 'trend' }).getAttribute('aria-selected')).toBe('true');
     expect(new URLSearchParams(window.history.state.apHidden.pairs).get('trend')).toBe(target);
   });
-  it('offers the same drill and trend actions to keyboard point selection', async () => {
+  it('keeps drill and trend ahead of equipment comparison in keyboard point actions', async () => {
     await renderOverview('&moduleType=PM');
-    expect(chart().actions).toEqual(['Chuck로 내려가기', 'HTM 추세 열기']);
+    expect(chart().actions).toEqual(['Chuck로 내려가기', 'HTM 추세 열기', '다른 설비와 비교']);
     fireEvent.click(screen.getByRole('button', { name: 'point action hw-current drill' })); await settle();
     expect(new URLSearchParams(window.location.search).get('drillMotion')).toBe('Chuck');
     expect(config().ids).not.toContain('trend');
