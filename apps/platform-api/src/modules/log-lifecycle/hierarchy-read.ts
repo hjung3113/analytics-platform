@@ -2,20 +2,23 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { createSealedCursor, SEALED_CURSOR_TTL_MS } from '../../lib/cursor/sealed-cursor.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
-import type { EndpointResult } from '../menu-dispatch/types.js';
+import type { EndpointResult } from '../menu-dispatch/handler-results.js';
 import type { LogLifecycleDeps } from './deps.js';
 import type { HierarchyQuery } from './domain/hierarchy-params.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import { hierarchyNodes } from './repositories/hierarchy-read.js';
+import { hierarchyNodes, type HierarchyNode } from './repositories/hierarchy-read.js';
 import { escapeLikePattern } from '../../lib/sql-like.js';
 
 const hierarchyCursorSchema = z.object({ after: z.string(), expires: z.number() }).strict();
+type DeletedPath = { failure: 'deleted' };
+type HierarchyData = { nodes: HierarchyNode[]; nextCursor?: string } | HierarchyNode[] | DeletedPath;
+type HierarchyReply = EndpointResult<HierarchyData, 'ok'> | EndpointResult<null, 'error'>;
 
 /** Opaque authenticated keyset cursor, scoped to this server instance, session actor, workspace and operation. */
 export function hierarchyReader(deps: LogLifecycleDeps) {
   const cursors = createSealedCursor(hierarchyCursorSchema);
-  return async (actor: PlatformActor, q: HierarchyQuery): Promise<EndpointResult> => {
-    const deleted = (): EndpointResult => ({ outcome: 'ok', data: { failure: 'deleted' } });
+  return async (actor: PlatformActor, q: HierarchyQuery): Promise<HierarchyReply> => {
+    const deleted = (): EndpointResult<DeletedPath, 'ok'> => ({ outcome: 'ok', data: { failure: 'deleted' } });
     if (q.op === 'ancestors') {
       const parts = q.nodeId.split('/');
       const ids = Array.from({ length: parts.length / 2 }, (_, i) => parts.slice(0, (i + 1) * 2).join('/'));

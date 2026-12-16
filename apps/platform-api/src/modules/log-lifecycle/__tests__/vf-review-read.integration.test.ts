@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { roundWorkspaceSchema } from '@ap/contract-schemas';
 import { eq, sql as querySql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -280,6 +281,20 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
         itemCount: 1, recordedAt: expect.any(String) },
     }] } });
     expect(result.body).not.toContain('private-detail');
+  });
+
+  it('returns the published workspace container with a VF snapshot', async () => {
+    const t = await target();
+    await publish(t, openRev, [{ itemId: 'workspace-check' }]);
+    const result = await app.inject({ method: 'POST', url: '/api/v1/menu-query', headers: reviewer.headers,
+      payload: { endpoint: 'logLifecycle.roundWorkspace', context: {}, params: { projectId: t.projectId } } });
+    expect(result.statusCode, result.body).toBe(200);
+    const reply = result.json<QueryAnswer>();
+    expect(reply.outcome).toBe('ok');
+    expect(roundWorkspaceSchema.parse(reply.data).rounds.map(round => round.vfSnapshot)).toEqual([{
+      requestId: t.requestId, attemptId: t.attemptId, verdictRevision: openRev,
+      itemCount: 1, pendingCount: 1, recordedAt: expect.any(String),
+    }]);
   });
 
   it.each([

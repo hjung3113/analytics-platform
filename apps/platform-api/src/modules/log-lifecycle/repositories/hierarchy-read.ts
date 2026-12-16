@@ -7,7 +7,7 @@ import { projectVisibleSql } from './access-visibility.js';
 export interface HierarchyNode {
   id: string;
   parentId: string | null;
-  kind: string;
+  kind: 'vendor' | 'process' | 'model' | 'software';
   label: string;
   hasChildren: boolean;
   target: { menuId: string; params?: Record<string, string>; page?: Record<string, string> };

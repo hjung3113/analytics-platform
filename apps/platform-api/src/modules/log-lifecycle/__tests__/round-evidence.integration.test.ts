@@ -279,6 +279,15 @@ describe.skipIf(!runIntegration)('log lifecycle manual validation attachment (#1
     expect((await readEvidence(randomUUID(), admin)).data).toBeNull();
   });
 
+  it('distinguishes an empty visible Round, a hidden Round and a malformed Round ID', async () => {
+    const round = await makeRound();
+    expect(await readEvidence(round.roundId, user)).toMatchObject({ outcome: 'ok', data: { rows: [] } });
+    await sql(`update knowledge.equipment_model set access_mode = 'restricted', row_version = row_version + 1
+      where id = (select model_id from log_lifecycle.development_project where id = $1)`, [round.projectId]);
+    expect(await readEvidence(round.roundId, user)).toMatchObject({ outcome: 'ok', data: null });
+    expect(await readEvidence('invalid', user)).toMatchObject({ outcome: 'error', data: null });
+  });
+
   it('answers exactly the documented Evidence fields, never storage fields such as sha256 (LLC-16)', async () => {
     const round = await makeRound();
     const id = await upload(grantee);

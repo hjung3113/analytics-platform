@@ -143,6 +143,19 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('development project mat
     }
   });
 
+  it('lists every material in link order with the ID as a tie-breaker', async () => {
+    const target = await seedProject('internal');
+    const first = await upload();
+    const tied = [await upload(), await upload()].sort().reverse();
+    for (const attachmentIds of [[first], tied]) {
+      expect((await act(manager, 'projectMaterialAttach', { projectId: target.projectId, attachmentIds })).json())
+        .toMatchObject({ outcome: 'ok' });
+    }
+    expect((await list(viewer, target.projectId)).json()).toMatchObject({ outcome: 'ok', data: { rows: [
+      { id: first }, ...tied.toReversed().map(id => ({ id })),
+    ] } });
+  });
+
   it('atomically links the manager’s default uploads, lists the public fields and audits each byte read', async () => {
     const attachmentId = await upload();
     const wrongProfile = await upload('data-file');
