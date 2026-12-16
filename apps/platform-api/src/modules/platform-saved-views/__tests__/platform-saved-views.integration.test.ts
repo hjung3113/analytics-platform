@@ -2368,22 +2368,26 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
           .rows[0].n;
 
       it('200 groups plus one letter-case duplicate share; 201 distinct groups stay rejected', async () => {
-        const groups: string[] = [];
-        for (let i = 0; i < 201; i++) {
-          // Fixture provisioning exceeds the per-minute actor limit; the assertions below use normal limits.
-          if (i > 0 && i % 100 === 0) await q('delete from core.rate_limits');
-          const r = await call(alice, 'createGroup', {
-            name: `${PREFIX} c4g-${n++}`,
-            memberIds: [],
-          });
-          expect(r.ok, JSON.stringify(r)).toBe(true);
-          groups.push(r.value.group.id as string);
-        }
+        // Seed manager-only groups in one statement. The HTTP calls below exercise the share limit.
+        const { rows } = await migrate.pool.query<{ id: string }>(
+          `with fixture_groups as (
+             insert into platform.saved_view_groups (workspace_id, name, created_by)
+             select $1, $2::text || fixture.ordinal, $3
+             from generate_series(1, 201) as fixture(ordinal)
+             returning id
+           )
+           insert into platform.saved_view_group_members (group_id, actor_id, is_member, is_manager)
+           select id, $3, false, true from fixture_groups
+           returning group_id as id`,
+          [WORKSPACE_ID, `${PREFIX} c4g-`, alice.id],
+        );
+        const groups = rows.map(({ id }) => id);
         const exact = groups.slice(0, 200);
+        const caseVariant = defined(exact.find(id => /[a-f]/.test(id)), 'group UUID with a hex letter').toUpperCase();
         const v = await save(alice);
         const visibility = {
           kind: 'groups',
-          groupIds: [...exact, (exact[0] as string).toUpperCase()],
+          groupIds: [...exact, caseVariant],
         };
         const shared = await call(alice, 'setVisibility', {
           id: v.id,
