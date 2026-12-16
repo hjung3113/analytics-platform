@@ -965,6 +965,9 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(stale.outcome).toBe('conflict');
       const ok = await act('requestCancel', { id: request.id, reason: 'no longer needed' }, { expectedVersion: request.version });
       expect(ok.outcome).toBe('ok');
+      expect(ok.data).toEqual({ requestId: request.id, version: '2' });
+      expect(ok.version).toBe('2');
+      expect((await requestRow(request.id)).row_version).toBe(2);
       expect(await requestRow(request.id)).toMatchObject({ state: 'cancelled', cancel_reason: 'no longer needed' });
       const again = await act('requestCancel', { id: request.id, reason: 'again' }, { expectedVersion: ok.version as string });
       expect(fe(again)).toEqual(['id:illegal_transition']);
@@ -1011,7 +1014,9 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(fe(await act('requestCancel', { id }, { expectedVersion: claimedVersion }))).toEqual(['reason:required']);
       const cancelled = await act('requestCancel', { id, reason: 'stop' }, { expectedVersion: claimedVersion });
       expect(cancelled).toMatchObject({ outcome: 'ok', version: '3', data: { requestId: id, version: '3' } });
+      expect(cancelled.data).toEqual({ requestId: id, version: '3' });
       const before = await requestRow(id);
+      expect(before.row_version).toBe(3);
       expect(before).toMatchObject({ state: 'cancelled', cancelled_from: 'claimed', cancel_reason: 'stop' });
       expect(fe(await act('requestRestore', { id }, { expectedVersion: '3' }))).toEqual(['id:illegal_transition']);
       expect(await requestRow(id)).toEqual(before);
@@ -1137,8 +1142,12 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       await cancelQueued(other.id, other.version);
       const opts = { expectedVersion, key: randomUUID() };
       const answer = { outcome: 'ok', version: '3', data: { requestId: id, version: '3' } };
-      expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: false });
-      expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: true });
+      const original = await act('requestRestore', { id }, opts);
+      expect(original).toMatchObject({ ...answer, replayed: false });
+      expect(original.data).toEqual(answer.data);
+      const replay = await act('requestRestore', { id }, opts);
+      expect(replay).toMatchObject({ ...answer, replayed: true });
+      expect(replay).toEqual({ ...original, replayed: true, correlationId: expect.any(String) });
       expect(await act('requestRestore', { id: other.id }, opts)).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse' });
       expect(await requestRow(id)).toMatchObject({ row_version: 3 });
       expect(await requestRow(other.id)).toMatchObject({ state: 'cancelled', row_version: 2 });
@@ -1190,6 +1199,29 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       const events = await sql("select detail from core.audit_log where event_type = 'lifecycle.queue_settings.updated' and workspace_id = $1 order by created_at desc limit 1", [WORKSPACE_ID]);
       expect(events.rows[0]?.detail).toEqual({ changed: ['immediateLimit'] });
       expect(fe(await act('queueSettingsUpdate', { runWindow: { timezone: 'Nope/Zone' } }))).toEqual(['runWindow:malformed']);
+    });
+
+    it('returns an empty change list for the same setting and leaves the existing row and audit unchanged', async () => {
+      expect((await act('queueSettingsUpdate', { immediateLimit: 2 })).outcome).toBe('ok');
+      const input = { immediateLimit: 1 };
+      const set = await act('queueSettingsUpdate', input);
+      expect(set).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+      expect(set.data).toEqual({ changed: ['immediateLimit'] });
+      const settings = async () => (await dbHandle.pool.query(
+        'select immediate_limit, updated_at, updated_by from log_lifecycle.queue_settings where workspace_id = $1',
+        [WORKSPACE_ID],
+      )).rows;
+      const settingsEvents = async () => (await audit(WORKSPACE_ID)).filter(e => e.event_type === 'lifecycle.queue_settings.updated');
+      const before = await settings();
+      const events = await settingsEvents();
+      expect(before).toEqual([{ immediate_limit: 1, updated_at: expect.any(Date), updated_by: admin.id }]);
+      expect(events.at(-1)?.detail).toEqual({ changed: ['immediateLimit'] });
+
+      const unchanged = await act('queueSettingsUpdate', input);
+      expect(unchanged).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+      expect(unchanged.data).toEqual({ changed: [] });
+      expect(await settingsEvents()).toEqual(events);
+      expect(await settings()).toEqual(before);
     });
 
     it('two concurrent first settings updates on a workspace without a row both survive', async () => {
@@ -1407,12 +1439,17 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       const original = await act('requestCreate', input, { key });
       expect(original.outcome).toBe('ok');
       const id = original.data.requestId as string;
+      expect(id).toEqual(expect.any(String));
+      expect(original.data).toEqual({ requestId: id, version: '1' });
+      expect(original).toMatchObject({ version: null, replayed: false });
       const before = await requestRow(id);
       expect(before).toMatchObject({ engine_profile_ref: profile, idempotency_key: key });
       expect(before.request_digest).toMatch(/^[0-9a-f]{64}$/);
 
       expect((await act('queueSettingsUpdate', { engineProfiles: [otherProfile], defaultEngineProfile: otherProfile })).outcome).toBe('ok');
-      expect(await act('requestCreate', input, { key })).toMatchObject({ outcome: 'ok', data: { requestId: id } });
+      const replay = await act('requestCreate', input, { key });
+      expect(replay).toMatchObject({ outcome: 'ok', data: { requestId: id } });
+      expect(replay).toEqual({ ...original, replayed: true, correlationId: expect.any(String) });
       expect(await requestRow(id)).toMatchObject({ engine_profile_ref: profile, request_digest: before.request_digest, idempotency_key: key });
       expect((await read('requests', { roundId })).data.rows).toHaveLength(1);
       expect((await audit(id)).filter(event => event.event_type === 'lifecycle.request.created')).toHaveLength(1);
@@ -1925,11 +1962,23 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(reads[0]).toMatchObject({ actor_id: reader.id, detail: { ruleResultId: ruleId, evidenceIndex: 0 } });
       expect(JSON.stringify(reads)).not.toContain(EXCERPT);
       // Withdraw the right: the very next call is refused. A right for another source owner does not help.
-      expect((await act('excerptAccessSet', { sourceOwner: SOURCE, actorId: reader.id, allowed: false })).outcome).toBe('ok');
+      const withdrawn = await act('excerptAccessSet', { sourceOwner: SOURCE, actorId: reader.id, allowed: false });
+      expect(withdrawn.outcome).toBe('ok');
+      expect(withdrawn.data).toEqual({ allowed: false });
+      expect(withdrawn.version).toBeNull();
       expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader)).outcome).toBe('forbidden');
       expect((await act('excerptAccessSet', { sourceOwner: `${SOURCE}-other`, actorId: reader.id, allowed: true })).outcome).toBe('ok');
       expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader)).outcome).toBe('forbidden');
-      expect((await act('excerptAccessSet', { sourceOwner: SOURCE, actorId: reader.id, allowed: true })).outcome).toBe('ok');
+      const granted = await act('excerptAccessSet', { sourceOwner: SOURCE, actorId: reader.id, allowed: true });
+      expect(granted.outcome).toBe('ok');
+      expect(granted.data).toEqual({ allowed: true });
+      expect(granted.version).toBeNull();
+      const accessEvents = (await audit(reader.id)).filter(e => e.event_type === 'lifecycle.excerpt_access.set');
+      expect(accessEvents.slice(-3).map(e => e.detail)).toEqual([
+        { actorId: reader.id, allowed: false },
+        { actorId: reader.id, allowed: true },
+        { actorId: reader.id, allowed: true },
+      ]);
       expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader)).outcome).toBe('ok');
     });
 
@@ -2016,12 +2065,17 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
         const done = await act('excerptDelete', { scope: 'attempt', id: attemptId, reason: 'ticket-1234 customer request' });
         expect(done.outcome, JSON.stringify(done)).toBe('ok');
         expect(done.data.count).toBe(1);
+        expect(done.data).toEqual({ count: 1 });
+        expect(done.version).toBeNull();
         expect((await stored(ruleId))[0]).toMatchObject({ excerpt: '', deleted_reason: 'ticket-1234 customer request' });
         const ev = (await audit(request.id)).find((e) => e.event_type === 'lifecycle.excerpt.deleted');
         expect(ev?.detail).toEqual({ scope: 'attempt', count: 1, attemptId });
         await noTextInAudit(EXCERPT, 'ticket-1234');
         expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader)).data).toMatchObject({ deleted: true, excerpt: null });
-        expect((await act('excerptDelete', { scope: 'attempt', id: attemptId, reason: 'again' })).data.count).toBe(0); // idempotent
+        const alreadyRemoved = await act('excerptDelete', { scope: 'attempt', id: attemptId, reason: 'again' });
+        expect(alreadyRemoved.data.count).toBe(0); // idempotent
+        expect(alreadyRemoved).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+        expect(alreadyRemoved.data).toEqual({ count: 0 });
       });
 
       it('deletes at Round scope, also on an open Round', async () => {
@@ -2029,6 +2083,8 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
         const done = await act('excerptDelete', { scope: 'round', id: round.roundId, reason: 'privacy' });
         expect(done.outcome, JSON.stringify(done)).toBe('ok');
         expect(done.data.count).toBe(1);
+        expect(done.data).toEqual({ count: 1 });
+        expect(done.version).toBeNull();
         expect((await stored(ruleId))[0]).toMatchObject({ excerpt: '' });
         const ev = await sql("select detail, subject_type, subject_id from core.audit_log where event_type = 'lifecycle.excerpt.deleted' and subject_id = $1", [round.roundId]);
         expect(ev.rows[0]).toMatchObject({ subject_type: 'validation_round', detail: { scope: 'round', count: 1 } });
