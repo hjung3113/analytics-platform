@@ -9,7 +9,7 @@ import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 import { actors } from '../../../db/schema/core.js';
 import { equipmentModels, modelProcesses, processCategories, softwareVersions, vendors } from '../../../db/schema/knowledge.js';
 import { developmentEvents, developmentProjects, roundEvidenceRefs, validationRounds } from '../../../db/schema/log-lifecycle.js';
-import type { Tx } from '../../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import type { ListQuery, Page } from '../../../lib/list-params/types.js';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
@@ -231,7 +231,7 @@ function roundValidationSql(workspaceId: SQL, roundId: SQL): SQL<string> {
 }
 
 /** Every knowledge model as a base row with its open project and that project's latest round. */
-export async function listModels(tx: Tx, q: ListQuery & { includeClosedProjects?: boolean }, viewer: Viewer): Promise<Page<ModelRow>> {
+export async function listModels(tx: DrizzleTx, q: ListQuery & { includeClosedProjects?: boolean }, viewer: Viewer): Promise<Page<ModelRow>> {
   // The latest Round alone supplies validation; the human Gate remains a separate axis.
   const latestRoundId = sql`(select lr.id from log_lifecycle.validation_round lr where lr.workspace_id = ${m.workspaceId} and lr.project_id = ${p.id} and ${roundVisibleSql(viewer, sql`lr.id`)} order by lr.seq desc limit 1)`;
   const validation = roundValidationSql(ref(m.workspaceId), latestRoundId);

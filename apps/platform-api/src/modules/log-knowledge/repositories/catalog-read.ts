@@ -13,7 +13,7 @@ import {
   softwareVersions,
   vendors,
 } from '../../../db/schema/knowledge.js';
-import type { Tx } from '../../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../../db/tx.js';
 import type { FilterCondition, FilterConditions } from '../../../lib/list-params/catalog-filters.js';
 import type { ListQuery, Page, PageSort } from '../../../lib/list-params/types.js';
 import { toCodeKey } from '../domain/code-key.js';
@@ -208,7 +208,7 @@ function processFilter(
 }
 
 export async function listModels(
-  tx: Tx,
+  tx: DrizzleTx,
   q: ListQuery,
   viewer: Viewer,
   options: { withItemCount?: boolean } = {},
@@ -278,7 +278,7 @@ export async function listModels(
   };
 }
 
-export async function listSoftwareVersions(tx: Tx, q: ListQuery, viewer: Viewer): Promise<Page<SoftwareRow>> {
+export async function listSoftwareVersions(tx: DrizzleTx, q: ListQuery, viewer: Viewer): Promise<Page<SoftwareRow>> {
   const t = softwareVersions;
   const where = and(
     eq(t.workspaceId, q.workspaceId),
