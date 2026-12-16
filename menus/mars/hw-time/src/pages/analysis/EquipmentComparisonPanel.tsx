@@ -4,22 +4,13 @@ import { formatNumber, formatWallClock } from '@ap/contracts';
 import { AnalysisChart, DataTrustIndicator, QueryView, type ScatterSpec } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages } from '@ap/kernel';
 import { Button, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
-import { HW_TIME_UNIT, hwTimeOverview, type HwTimeRunParams } from '../../endpoints';
+import { HW_TIME_UNIT, hwTimeOverview } from '../../endpoints';
 import { HW_TIME_EQUIPMENT_COMPARISON_MESSAGES, HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
 import { formatSeconds } from '../../shared/format';
+import { comparisonSubjectId, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
 import { EmptyPanelNotice } from './PanelNotice';
 
-export type EquipmentComparisonMark = {
-  equipmentId: string;
-  params: HwTimeRunParams;
-  value: number;
-};
-
-export type EquipmentComparisonSource = EquipmentComparisonMark & { from: string; to: string };
-
-export function comparisonSubjectId({ equipmentId, params }: EquipmentComparisonSource): string {
-  return JSON.stringify([equipmentId, params.moduleType, params.drillModule, params.drillMotion]);
-}
+export type EquipmentComparisonSource = EquipmentComparisonTarget & { value: number; from: string; to: string };
 
 const subjectLabel = ({ equipmentId, params }: EquipmentComparisonSource) =>
   `${equipmentId} · ${params.drillModule} · ${params.drillMotion}`;

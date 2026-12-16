@@ -752,6 +752,8 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await subject('PHOTO0103').click();
     await expect(comparison.getByText('선택값 3.16 초', { exact: true })).toBeVisible();
     await expect(subject('PHOTO0103')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => query(page).getAll('compareSource')).toEqual(['PHOTO0103/PM/PM1/Pump', 'PHOTO0105/PM/PM1/Pump']);
+    await expect.poll(() => query(page).get('compareActive')).toBe('PHOTO0103/PM/PM1/Pump');
     await expect(subject('PHOTO0105')).toBeVisible();
     await expect(population).toHaveText(originalPopulation!);
     await expect(population).toBeInViewport();
@@ -762,8 +764,11 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     const close = comparison.getByRole('button', { name: '설비 비교 닫기', exact: true });
     await close.click();
     await expect(subject('PHOTO0105')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => query(page).get('compareActive')).toBe('PHOTO0105/PM/PM1/Pump');
     await close.click();
     await expect(comparison).toBeHidden();
+    expect(query(page).has('compareSource')).toBe(false);
+    expect(query(page).has('compareActive')).toBe(false);
     await checkSourceRows('PHOTO0103');
     await publishEquipment('PHOTO0105');
     await expect(population).toHaveText(originalPopulation!);

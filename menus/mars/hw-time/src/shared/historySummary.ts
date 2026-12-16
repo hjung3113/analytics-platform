@@ -5,6 +5,7 @@ import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES } from '../messages';
 import { TREND_RANGE_OUTPUT } from '../panels';
 import { CHART_MARK_PAGE_KEYS } from './chartMarkKeys';
 import { HW_TIME_FILTER_KEYS, HW_TIME_FILTER_NONE } from './useHwTimeFilter';
+import { DISTRIBUTION_LINK_KEY } from './workbenchAddress';
 
 export const MOTION_BASIS_KEY = 'motionBasis';
 export const DAY_BASIS_ID = 'day';
@@ -20,7 +21,7 @@ export const HW_TIME_DRILL = { levels: [
   const modules = page.filter(([key]) => key === HW_TIME_FILTER_KEYS.module);
   // An explicit empty Module selection returns to the previous step (#3347).
   return modules.length !== 1 || modules[0]?.[1] !== HW_TIME_FILTER_NONE;
-}, resetKeys: ['row', 'focus', 'sort', 'page', 'trend', TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS] } satisfies NonNullable<MenuMeta['drill']>;
+}, resetKeys: ['row', 'focus', 'sort', 'page', 'trend', TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, DISTRIBUTION_LINK_KEY] } satisfies NonNullable<MenuMeta['drill']>;
 
 type SummaryItem = { key: string; label: string; value: string };
 

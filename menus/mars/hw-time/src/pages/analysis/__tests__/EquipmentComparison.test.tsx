@@ -76,6 +76,38 @@ async function comparison() {
   return JSON.parse((await screen.findByTestId('hw-equipment-comparison')).textContent!);
 }
 
+const comparisonId = (equipment: string) => `${equipment}/PM/PM1/Pump`;
+
+it('restores ordered sources, ignores unavailable observations and falls back from an unavailable active source', async () => {
+  const unavailable = comparisonId('PHOTO0999');
+  const page = new URLSearchParams([
+    ['compareSource', comparisonId(second)], ['compareSource', unavailable],
+    ['compareSource', comparisonId(first)], ['compareActive', unavailable],
+  ]);
+  await renderOverview(`&moduleType=PM&${page}`, respond);
+  const tabs = within(screen.getByRole('tablist', { name: action }));
+  const secondTab = tabs.getByRole('tab', { name: `${second} · PM1 · Pump` });
+  expect(tabs.getAllByRole('tab')).toEqual([secondTab, tabs.getByRole('tab', { name: `${first} · PM1 · Pump` })]);
+  expect(secondTab.getAttribute('aria-selected')).toBe('true');
+  expect(await comparison()).toMatchObject({ referenceLines: [{ value: 9 }] });
+  fireEvent.click(screen.getByRole('button', { name: '설비 비교 닫기' }));
+  expect(new URLSearchParams(location.search).getAll('compareSource')).toEqual([comparisonId(first)]);
+  fireEvent.click(screen.getByRole('button', { name: '설비 비교 닫기' }));
+  expect(new URLSearchParams(location.search).has('compareSource')).toBe(false);
+  expect(new URLSearchParams(location.search).has('compareActive')).toBe(false);
+});
+
+it('restores only sources admitted by the current Motion filter', async () => {
+  const page = new URLSearchParams([
+    ['compareSource', comparisonId(first)], ['compareSource', 'invalid'], ['compareSource', `${first}/PM/PM1/Chuck`],
+  ]);
+  await renderOverview(`&moduleType=PM&motion=PM/Chuck&${page}`, respond);
+  expect(await comparison()).toMatchObject({ referenceLines: [{ value: 2 }] });
+  const tabs = within(screen.getByRole('tablist', { name: action }));
+  expect(tabs.getAllByRole('tab')).toEqual([tabs.getByRole('tab', { name: `${first} · PM1 · Chuck` })]);
+  expect(runs()).toHaveLength(0);
+});
+
 it('opens from the selected bar in two actions and reuses the fleet query when the source mark changes', async () => {
   const chart = await mount();
   const original = screen.getByTestId('hw-overview-distribution');
@@ -114,7 +146,12 @@ it('uses the context-menu target and the keyboard cursor while preserving the ea
   gesture(chart, 'contextmenu', `${second} · PM1`);
   fireEvent.click(await screen.findByRole('menuitem', { name: action }));
   expect(await comparison()).toMatchObject({ referenceLines: [{ value: 9 }] });
-  expect(location.search).toBe(previous);
+  const withComparison = new URLSearchParams(location.search);
+  expect(withComparison.getAll('compareSource')).toEqual([comparisonId(second)]);
+  expect(withComparison.get('compareActive')).toBe(comparisonId(second));
+  withComparison.delete('compareSource');
+  withComparison.delete('compareActive');
+  expect(withComparison.toString()).toBe(new URLSearchParams(previous).toString());
 
   fireEvent.click(screen.getByRole('button', { name: '설비 비교 닫기' }));
   expect(screen.queryByTestId('hw-equipment-comparison')).toBeNull();
@@ -127,7 +164,12 @@ it('uses the context-menu target and the keyboard cursor while preserving the ea
   const keyboardAction = await screen.findByRole('menuitem', { name: action });
   fireEvent.keyDown(keyboardAction, { key: 'Enter' });
   expect(await comparison()).toMatchObject({ referenceLines: [{ value: 9 }] });
-  expect(location.search).toBe(beforeKeyboard);
+  const keyboardComparison = new URLSearchParams(location.search);
+  expect(keyboardComparison.getAll('compareSource')).toEqual([comparisonId(second)]);
+  expect(keyboardComparison.get('compareActive')).toBe(comparisonId(second));
+  keyboardComparison.delete('compareSource');
+  keyboardComparison.delete('compareActive');
+  expect(keyboardComparison.toString()).toBe(new URLSearchParams(beforeKeyboard).toString());
   expect(new URLSearchParams(location.search).getAll('markFrame')).toEqual(new URLSearchParams(previous).getAll('markFrame'));
 });
 

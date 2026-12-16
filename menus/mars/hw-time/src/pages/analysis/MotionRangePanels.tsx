@@ -9,7 +9,7 @@ import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_ST
 import { formatSeconds } from '../../shared/format';
 import { EmptyPanelNotice } from './PanelNotice';
 import { isHwTimeMotionDays, summarizeMotionRange, type MotionDateRange } from './motionRangeData';
-import { useMotionDistributionLinked, useMotionRangeSelection, useMotionTrendUsesOwnConditions, type MotionRangeLink } from './motionRangeSelection';
+import { useMotionRangeSelection, useMotionTrendUsesOwnConditions, type MotionRangeLink } from './motionRangeSelection';
 import { DEFAULT_TREND_SHARE, DEFAULT_TREND_SLOT } from './stepped';
 
 export const MOTION_ANSWERS = ['motion-breakdown', 'motion-distribution', 'motion-equipment'] as const;
@@ -62,12 +62,12 @@ export function MotionRangeControl({ link }: { link: MotionRangeLink }) {
 export function MotionDistributionLinkControl({ link }: { link: MotionRangeLink }) {
   const m = useMessages(R);
   const { tx } = useI18n();
-  const linked = useMotionDistributionLinked(link);
+  const linked = link.distributionLinked;
   const LinkIcon = linked ? Link2 : Link2Off;
   const panel = tx(MOTION_ANSWER_PANELS[DISTRIBUTION].title);
   return <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
     <span className="t-caption text-text-secondary">{m('nextAnalysis')}</span>
-    <Button type="button" variant="toggle" size="toolbar" aria-pressed={linked} onClick={link.store.toggleDistributionLink}>
+    <Button type="button" variant="toggle" size="toolbar" aria-pressed={linked} onClick={link.toggleDistributionLink}>
       <LinkIcon className="size-3.5" aria-hidden />
       <span className="t-chart-tool">{m(linked ? 'distributionLinked' : 'distributionUnlinked', { panel })}</span>
     </Button>
@@ -117,7 +117,7 @@ function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
 }) {
   const m = useMessages(R);
   const { lang } = useI18n();
-  const linked = useMotionDistributionLinked(id === DISTRIBUTION ? link : undefined);
+  const linked = id !== DISTRIBUTION || link.distributionLinked;
   const { range, dragUpdate, waiting, trendUsesOwnConditions } = useMotionRangeSelection(linked ? link : undefined);
   // A detached distribution still explains the trend basis without observing range updates.
   const detachedTrendUsesOwnConditions = useMotionTrendUsesOwnConditions(linked ? undefined : link);

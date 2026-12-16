@@ -10,6 +10,43 @@ const pane = (page: Page, id: string) => page.locator(`[data-dock-panel="${id}"]
 const tab = (page: Page, id: string) => page.locator(`[data-tab-panel-id="${id}"]`);
 const trend = (page: Page) => pane(page, 'default-trend');
 
+test('legacy and v1 workbench addresses restore the distribution link independently of the trend range', async ({ page, context }, testInfo) => {
+  const address = drillPath + '&trendRange=12-03/12-04';
+  await page.goto(address);
+  const comparison = (tab: Page) => tab.getByRole('region', { name: '다른 설비와 비교', exact: true });
+  await expectPopulation(page, 'motion-distribution', '선택 구간');
+  await expect(comparison(page)).toHaveCount(0);
+  await trend(page).getByRole('button', { name: '구간 분포 연결됨', exact: true }).click();
+  await expectPopulation(page, 'motion-distribution', '전체 기간');
+  await expect.poll(() => query(page).get('distributionLink')).toBe('detached');
+  const detached = page.url();
+  const source = 'PHOTO0103/PM/PM1/Pump';
+  const active = 'PHOTO0105/PM/PM1/Pump';
+  const restored = new URL(detached);
+  restored.searchParams.append('compareSource', source);
+  restored.searchParams.append('compareSource', active);
+  restored.searchParams.set('compareActive', active);
+  const arrival = await context.newPage();
+  try {
+    await arrival.goto(restored.href);
+    await expectPopulation(arrival, 'motion-distribution', '전체 기간');
+    await expectPopulation(arrival, 'motion-breakdown', '선택 구간');
+    const tabs = comparison(arrival).getByRole('tab');
+    await expect(tabs).toHaveCount(2);
+    await expect(tabs.nth(0)).toHaveAccessibleName('PHOTO0103 · PM1 · Pump');
+    await expect(tabs.nth(1)).toHaveAccessibleName('PHOTO0105 · PM1 · Pump');
+    await expect(comparison(arrival).getByRole('tab', { selected: true })).toHaveAccessibleName('PHOTO0105 · PM1 · Pump');
+    await expect(comparison(arrival).getByRole('img', { name: '설비별 실행 시간 분포', exact: true })).toBeVisible();
+    await evidence(arrival, testInfo, '4061-v1-detached-comparison');
+    await trend(arrival).getByRole('button', { name: '구간 분포 연결 해제됨', exact: true }).click();
+    await expectPopulation(arrival, 'motion-distribution', '선택 구간');
+    expect(query(arrival).has('distributionLink')).toBe(false);
+    expect(query(arrival).get('trendRange')).toBe('12-03/12-04');
+  } finally {
+    await arrival.close();
+  }
+});
+
 async function visibleAnswers(page: Page) {
   for (const id of answerIds) await expect(pane(page, id)).toHaveAttribute('data-dock-visible', 'true');
 }

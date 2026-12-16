@@ -133,6 +133,45 @@ const savedReviewState = (page: Page) => page.evaluate(() => Object.keys(localSt
   .map(key => [key, localStorage.getItem(key)]));
 
 test.describe('HW Time saved views and shared conditions', () => {
+  test('reopens comparison tabs and distribution detachment with a menu view and clears them with a view without the keys', async ({ page }, testInfo) => {
+    const legacy = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1';
+    const sources = ['PHOTO0103/PM/PM1/Pump', 'PHOTO0105/PM/PM1/Pump'];
+    const workbench = new URLSearchParams([
+      ...sources.map(source => ['compareSource', source]),
+      ['compareActive', sources[0]!], ['distributionLink', 'detached'],
+    ]);
+    const comparison = page.getByRole('region', { name: '다른 설비와 비교', exact: true });
+    const trend = page.locator('[data-dock-panel="default-trend"]');
+    await signInAs(page, 'engineer');
+    await page.goto(legacy);
+    await expect(trend.getByRole('button', { name: '구간 분포 연결됨', exact: true })).toBeVisible();
+    await savePrivate(page, 'E2E HW Time base');
+    await page.goto(`${legacy}&${workbench}`);
+    await expect(comparison.getByRole('tab', { selected: true })).toHaveText('PHOTO0103 · PM1 · Pump');
+    await savePrivate(page, 'E2E HW Time comparison');
+
+    await pickView(page, 'E2E HW Time base');
+    await expect(trigger(page)).toHaveAccessibleName('저장된 뷰: E2E HW Time base');
+    await closeQueryEditor(page);
+    await expect(comparison).toHaveCount(0);
+    await expect(trend.getByRole('button', { name: '구간 분포 연결됨', exact: true })).toBeVisible();
+    for (const key of workbench.keys()) expect(query(page).has(key)).toBe(false);
+    await evidence(page, testInfo, '4061-saved-view-clears-workbench');
+
+    await pickView(page, 'E2E HW Time comparison');
+    await expect(trigger(page)).toHaveAccessibleName('저장된 뷰: E2E HW Time comparison');
+    await closeQueryEditor(page);
+    const tabs = comparison.getByRole('tab');
+    await expect(tabs).toHaveCount(2);
+    await expect(tabs.nth(0)).toHaveAccessibleName('PHOTO0103 · PM1 · Pump');
+    await expect(tabs.nth(1)).toHaveAccessibleName('PHOTO0105 · PM1 · Pump');
+    await expect(comparison.getByRole('tab', { selected: true })).toHaveAccessibleName('PHOTO0103 · PM1 · Pump');
+    await expect(comparison.getByText('선택값 3.16 초', { exact: true })).toBeVisible();
+    await expect(trend.getByRole('button', { name: '구간 분포 연결 해제됨', exact: true })).toBeVisible();
+    for (const key of new Set(workbench.keys())) expect(query(page).getAll(key)).toEqual(workbench.getAll(key));
+    await evidence(page, testInfo, '4061-saved-view-restores-workbench');
+  });
+
   test('restores source-table column groups and shares the applied conditions', async ({ page }) => {
     const TWO_DAYS = 'from=2026-09-24T09:00:00&to=2026-09-26T09:00:00';
     await signInAs(page, 'engineer');
