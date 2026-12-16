@@ -210,7 +210,8 @@ it.each([
   expect(screen.queryByRole('link', { name: '← 이전 화면으로 돌아가기' })).toBeNull();
 }, 30_000);
 
-it.each(['legacy', 'project'] as const)('keeps Source evidence tied to both exact attempts on the %s address', async surface => {
+// Give each independent direct entry its own timeout budget.
+it.each(['legacy', 'project'] as const)('keeps Source evidence tied to the earlier exact attempt on the %s address', async surface => {
   const user = userEvent.setup();
   const earlierReads = mount(surface, EARLIER);
   const mismatch = await openRule(user, 'SEQ-002');
@@ -226,8 +227,10 @@ it.each(['legacy', 'project'] as const)('keeps Source evidence tied to both exac
   expect(await (await recordDrawer()).findByText(sourceLine, { selector: 'section pre' }, wait)).toBeVisible();
   expect(earlierReads.mock.calls.find(([request]) => request.endpoint === WINDOW)?.[0].params).toEqual(windowParams);
   expect(query().get('attempt')).toBe(EARLIER.attempt);
+}, 30_000);
 
-  cleanup();
+it.each(['legacy', 'project'] as const)('keeps Source evidence tied to the deciding exact attempt on the %s address', async surface => {
+  const user = userEvent.setup();
   const decidingReads = mount(surface, DECIDING);
   const decisive = await openRule(user, 'RULE-001');
   await user.click((await decisive.findAllByRole('button', openSource, wait))[0]!);
