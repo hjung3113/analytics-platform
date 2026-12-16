@@ -8,13 +8,13 @@ import { and, eq, inArray } from 'drizzle-orm';
 
 import { equipmentModels } from '../../db/schema/knowledge.js';
 import { PAGE_SIZE_MAX } from '../../lib/list-params/list-params.js';
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
-import { CONCEPT_KINDS, CONCEPT_REVIEW_STATES } from './domain/concept-input.js';
-import { SUGGESTION_CAP, type ScanTarget, scanSuggestions } from './domain/concept-suggest.js';
+import { SUGGESTION_CAP, type ScanTarget, type Suggestion, scanSuggestions } from './domain/concept-suggest.js';
+import { CONCEPT_KINDS, CONCEPT_REVIEW_STATES } from './domain/concept-vocabulary.js';
 import type { LogKnowledgeDeps } from './deps.js';
-import { decidedMembers, listConceptMappings } from './repositories/concept.js';
+import { type ConceptMappingFilters, decidedMembers, listConceptMappings } from './repositories/concept.js';
 import { scanCurrentTargets } from './repositories/spec-targets.js';
 import type { Viewer } from './repositories/access-visibility.js';
 
@@ -35,19 +35,20 @@ function judgePaging(params: Record<string, unknown>): Judged<{ page: number; pa
   return { ok: true, value: { page, pageSize } };
 }
 
-function judgeEnum(params: Record<string, unknown>, key: string, allowed: readonly string[]): Judged<string | undefined> {
+function judgeEnum<Value extends string>(params: Record<string, unknown>, key: string, allowed: readonly Value[]): Judged<Value | undefined> {
   const v = params[key];
   if (v === undefined) return { ok: true, value: undefined };
-  return typeof v === 'string' && allowed.includes(v) ? { ok: true, value: v } : { ok: false, message: `${key} must be one of ${allowed.join(', ')}` };
+  const value = allowed.find(option => option === v);
+  return value === undefined ? { ok: false, message: `${key} must be one of ${allowed.join(', ')}` } : { ok: true, value };
 }
 
-function declare<Q>(
+function declare<Id extends string, Q, Result extends EndpointResult & { outcome: 'ok' }>(
   deps: LogKnowledgeDeps,
-  id: string,
+  id: Id,
   paramKeys: readonly string[],
   judge: (params: Record<string, unknown>) => Judged<Q>,
-  run: (viewer: Viewer, query: Q) => Promise<EndpointResult>,
-): MenuEndpointDeclaration {
+  run: (viewer: Viewer, query: Q) => Promise<Result>,
+) {
   return {
     spec: { id, menuId: LOG_KNOWLEDGE_MODELS_MENU_ID, paramKeys, permission: 'platform:view', requiresScope: false, context: {}, mergeTimeDomain: false },
     authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
@@ -60,14 +61,10 @@ function declare<Q>(
       if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
       return run({ workspaceId: args.actor.workspace_id, actorId: args.actor.actor_id }, judged.value);
     },
-  };
+  } satisfies MenuEndpointDeclaration;
 }
 
-interface MappingsQuery {
-  modelId?: string;
-  conceptId?: string;
-  reviewState?: string;
-  kind?: string;
+interface MappingsQuery extends ConceptMappingFilters {
   page: number;
   pageSize: number;
 }
@@ -97,7 +94,7 @@ function judgeMappings(params: Record<string, unknown>): Judged<MappingsQuery> {
 
 interface SuggestionsQuery {
   modelId: string;
-  kind?: 'module' | 'event';
+  kind?: ScanTarget['kind'];
   page: number;
   pageSize: number;
 }
@@ -108,21 +105,26 @@ function judgeSuggestions(params: Record<string, unknown>): Judged<SuggestionsQu
   if (!kind.ok) return kind;
   const paging = judgePaging(params);
   if (!paging.ok) return paging;
-  return { ok: true, value: { modelId: params.modelId.toLowerCase(), ...(kind.value === undefined ? {} : { kind: kind.value as 'module' | 'event' }), ...paging.value } };
+  return { ok: true, value: { modelId: params.modelId.toLowerCase(), ...(kind.value === undefined ? {} : { kind: kind.value }), ...paging.value } };
 }
 
-export function conceptEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+type SuggestionRow = Suggestion & { candidate: { modelName: string } };
+
+export function conceptEndpoints(deps: LogKnowledgeDeps) {
   return [
-    declare(deps, 'logKnowledge.conceptMappings', ['modelId', 'conceptId', 'reviewState', 'kind', 'page', 'pageSize'], judgeMappings, async (viewer, q) => {
+    markTypedHandler(declare(deps, 'logKnowledge.conceptMappings', ['modelId', 'conceptId', 'reviewState', 'kind', 'page', 'pageSize'], judgeMappings, async (viewer, q) => {
       const { page, pageSize, ...filters } = q;
       return { outcome: 'ok', data: await listConceptMappings(deps.db, viewer, viewer.workspaceId, filters, { page, pageSize }) };
-    }),
-    declare(deps, 'logKnowledge.conceptSuggestions', ['modelId', 'kind', 'page', 'pageSize'], judgeSuggestions, async (viewer, q) => {
+    })),
+    markTypedHandler(declare(deps, 'logKnowledge.conceptSuggestions', ['modelId', 'kind', 'page', 'pageSize'], judgeSuggestions, async (viewer, q) => {
       const { workspaceId } = viewer;
       // The BOUNDED scan: `truncated` tells the caller when a cap made the list a partial view.
       const { models: all, truncated: scanTruncated } = await scanCurrentTargets(deps.db, workspaceId, viewer);
       const mine = all.get(q.modelId);
-      if (!mine) return { outcome: 'ok', data: { total: 0, rows: [], ...(scanTruncated ? { truncated: true } : {}) } };
+      if (!mine) {
+        const rows: SuggestionRow[] = [];
+        return { outcome: 'ok', data: { total: 0, rows, ...(scanTruncated ? { truncated: true } : {}) } };
+      }
       const scan = (modelId: string, kinds: readonly string[]): ScanTarget[] =>
         [...(all.get(modelId)?.targets ?? [])]
           .filter(([, t]) => kinds.includes(t.kind))
@@ -167,6 +169,6 @@ export function conceptEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaratio
           rows: slice.map((s) => ({ ...s, candidate: { ...s.candidate, modelName: names.get(s.candidate.modelId) ?? '' } })),
         },
       };
-    }),
+    })),
   ];
 }

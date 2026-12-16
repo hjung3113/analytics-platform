@@ -464,6 +464,29 @@ describe.skipIf(!runIntegration)('concept mapping (#1196 e)', () => {
   });
 
   describe('reads', () => {
+    it('reads an older stored similarity basis with omitted score fields as-is', async () => {
+      const modelId = await newModel('stored-basis');
+      const conceptId = (await appSql(
+        `insert into knowledge.common_concept (workspace_id, kind, canonical_label, label_key, created_by)
+         values ($1, 'event', 'Stored basis', 'STORED BASIS', $2) returning id`,
+        [WORKSPACE_ID, admin.id],
+      )).rows[0].id as string;
+      const similarityBasis = { field_overlap: 0.6 };
+      const mappingId = (await appSql(
+        `insert into knowledge.spec_concept_mapping
+           (workspace_id, concept_id, model_id, target_kind, target_key, relation_kind, origin, similarity_score, similarity_basis, proposed_by)
+         values ($1, $2, $3, 'event', $4, 'related', 'similarity', 0.6, $5, $6) returning id`,
+        [WORKSPACE_ID, conceptId, modelId, eventKey('stored-basis'), similarityBasis, admin.id],
+      )).rows[0].id as string;
+
+      const reply = await read('conceptMappings', { modelId, kind: 'event', reviewState: 'proposed' });
+      expect(reply).toMatchObject({
+        outcome: 'ok',
+        data: { total: 1, rows: [{ id: mappingId, relationKind: 'related', origin: 'similarity', targetName: null, targetState: 'target_gone' }] },
+      });
+      expect(reply.data.rows[0].similarityBasis).toEqual(similarityBasis);
+    });
+
     it('conceptMappings filters by model, concept, state and kind, pages 0-based, and answers the concept and model names', async () => {
       const { a, b } = await pair('list');
       const first = await proposeOk(a, 'list');

@@ -12,13 +12,13 @@
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { type ActionHandlerResult, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { type MenuActionDeclaration, MenuActionInvalidError, markTypedHandler } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import { type Viewer, viewerOf } from './repositories/access-visibility.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import { toCodeKey } from './domain/code-key.js';
-import { type ConceptTarget, parseConceptConfirm, parseConceptPropose, parseConceptReject, validateConcept } from './domain/concept-input.js';
+import { type ConceptProposeValue, type ConceptTarget, parseConceptConfirm, parseConceptPropose, parseConceptReject, validateConcept } from './domain/concept-input.js';
 import { type SimilarityBasis, scoreTargets } from './domain/concept-similarity.js';
 import {
   conceptById,
@@ -52,7 +52,7 @@ const refuse = (path: string[], code: string): never => {
   throw new MenuActionInvalidError([{ path, code }]);
 };
 
-export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[] {
+export function conceptActions(deps: ConceptActionDeps) {
   const audit = createAuditService();
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
@@ -73,8 +73,8 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
       detail,
     });
 
-  const base = (op: keyof typeof INPUT_KEYS, concurrency: 'none' | 'version') => ({
-    id: `logKnowledge.${op}`,
+  const base = <Op extends keyof typeof INPUT_KEYS>(op: Op, concurrency: 'none' | 'version') => ({
+    id: `logKnowledge.${op}` as const,
     menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,
     inputKeys: INPUT_KEYS[op],
     permission: SPEC_MENU_PERMISSION,
@@ -100,7 +100,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
     conceptId: string,
     modelId: string,
     t: ConceptTarget,
-    relationKind: string,
+    relationKind: ConceptProposeValue['relationKind'],
     similarity: { score: number; basis: SimilarityBasis } | null,
     prefix: readonly string[],
   ): Promise<string> {
@@ -118,7 +118,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
     });
   }
 
-  const conceptPropose: MenuActionDeclaration = {
+  const conceptPropose = markTypedHandler({
     receiptPaths: { targets: ['conceptId', 'mappingId', 'pairMappingId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
@@ -131,7 +131,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
     spec: base('conceptPropose', 'none'),
     authorize,
     validate: (input) => validateConcept('conceptPropose', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseConceptPropose(input);
       if (!parsed.ok) throw new Error('action conceptPropose: validate passed but parse failed');
@@ -180,7 +180,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
       }
       return { data: { conceptId: concept.id, mappingId, ...(pairMappingId ? { pairMappingId } : {}) }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   /** Model lock first, then the row; the row is re-read locked, and an unknown row is `null` (not_found). */
   const lockedVersion = async (tx: Tx, actor: PlatformActor, input: Record<string, unknown>) => {
@@ -193,7 +193,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
     return row ? String(row.rowVersion) : null;
   };
 
-  const conceptConfirm: MenuActionDeclaration = {
+  const conceptConfirm = markTypedHandler({
     receiptPaths: { targets: ['mappingId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.mapping', input.mappingId],
@@ -203,7 +203,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
     authorize,
     validate: (input) => validateConcept('conceptConfirm', input),
     currentVersion: lockedVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseConceptConfirm(input);
       if (!parsed.ok) throw new Error('action conceptConfirm: validate passed but parse failed');
@@ -218,9 +218,9 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
       await record(tx, actor, 'concept_confirmed', row.id, { modelId: row.modelId, mappingId: row.id, conceptId: row.conceptId, relationKind: row.relationKind });
       return { data: { mappingId: row.id }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const conceptReject: MenuActionDeclaration = {
+  const conceptReject = markTypedHandler({
     receiptPaths: { targets: ['mappingId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.mapping', input.mappingId],
@@ -230,7 +230,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
     authorize,
     validate: (input) => validateConcept('conceptReject', input),
     currentVersion: lockedVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseConceptReject(input);
       if (!parsed.ok) throw new Error('action conceptReject: validate passed but parse failed');
@@ -246,7 +246,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
       });
       return { data: { mappingId: row.id }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [conceptPropose, conceptConfirm, conceptReject];
 }
