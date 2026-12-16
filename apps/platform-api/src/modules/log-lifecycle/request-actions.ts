@@ -11,8 +11,8 @@ import { createHash } from 'node:crypto';
 import type { Tx } from '../../db/tx.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
+  markTypedHandler,
   type MenuActionDeclaration,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
@@ -72,7 +72,7 @@ export function requestDigest(roundId: string, sampleManifestDigest: string, eng
   return createHash('sha256').update(JSON.stringify({ roundId, sampleManifestDigest, engineProfileRef }), 'utf8').digest('hex');
 }
 
-export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[] {
+export function requestActions(deps: RequestActionDeps) {
   const audit = createAuditService();
 
   const authorizeManage = async (actor: PlatformActor, tx: Tx) =>
@@ -84,8 +84,8 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   // Admin-only settings: the same `console:access` judgment (workspace.admin) the console actions use.
   const authorizeAdmin = (actor: PlatformActor, tx: Tx) => holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx });
 
-  const spec = (op: QueueOp, concurrency: 'none' | 'version', admin: boolean) => ({
-    id: `logLifecycle.${op}`,
+  const spec = <Op extends QueueOp>(op: Op, concurrency: 'none' | 'version', admin: boolean) => ({
+    id: `logLifecycle.${op}` as const,
     menuId: LOG_VALIDATION_REQUESTS_MENU_ID,
     inputKeys: QUEUE_INPUT_KEYS[op],
     permission: admin ? 'console:access' : LIFECYCLE_ROUND_MENU_PERMISSION,
@@ -94,7 +94,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     invalidates: op === 'queueSettingsUpdate' ? [...INVALIDATES, 'logLifecycle.queueStatus'] : INVALIDATES,
   });
 
-  const requestCreate: MenuActionDeclaration = {
+  const requestCreate = markTypedHandler({
     receiptPaths: { targets: ['requestId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.round', input.roundId],
@@ -103,7 +103,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     spec: spec('requestCreate', 'none', false),
     authorize: authorizeManage,
     validate: (input) => validateQueueInput('requestCreate', input),
-    async handle(tx, actor, input, ctx): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input, ctx) {
       const ws = actor.workspace_id;
       const parsed = parseQueueInput('requestCreate', input);
       if (!parsed.ok) throw new Error('action requestCreate: validate passed but parse failed');
@@ -143,16 +143,16 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       });
       return { data: { requestId: row.id, version: String(row.rowVersion) }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const requestCancel: MenuActionDeclaration = {
+  const requestCancel = markTypedHandler({
     receiptPaths: { targets: ['requestId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.request', input.id], ['lifecycle.request', replayField(receipt, 'requestId')]),
     spec: spec('requestCancel', 'version', false),
     authorize: authorizeManage,
     validate: (input) => validateQueueInput('requestCancel', input),
     currentVersion: roundRequestVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseQueueInput('requestCancel', input);
       if (!parsed.ok) throw new Error('action requestCancel: validate passed but parse failed');
@@ -173,16 +173,16 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       });
       return { data: { requestId: row.id, version }, version };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const requestRestore: MenuActionDeclaration = {
+  const requestRestore = markTypedHandler({
     receiptPaths: { targets: ['requestId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.request', input.id], ['lifecycle.request', replayField(receipt, 'requestId')]),
     spec: spec('requestRestore', 'version', false),
     authorize: authorizeManage,
     validate: (input) => validateQueueInput('requestRestore', input),
     currentVersion: roundRequestVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const viewer = viewerOf(actor);
       const parsed = parseQueueInput('requestRestore', input);
@@ -206,15 +206,15 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       });
       return { data: { requestId: row.id, version }, version };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const queueSettingsUpdate: MenuActionDeclaration = {
+  const queueSettingsUpdate = markTypedHandler({
     receiptPaths: { fixed: ['changed[]'] },
     replayTargets: noReplayTargets('Queue settings return only the names of changed settings.'),
     spec: spec('queueSettingsUpdate', 'none', true),
     authorize: authorizeAdmin,
     validate: (input) => validateQueueInput('queueSettingsUpdate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseQueueInput('queueSettingsUpdate', input);
       if (!parsed.ok) throw new Error('action queueSettingsUpdate: validate passed but parse failed');
@@ -231,7 +231,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       };
       if (!profileIsKnown(next.engineProfiles, next.defaultEngineProfile)) throw unknownProfile('defaultEngineProfile');
       const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(current[k]));
-      if (changed.length === 0) return { data: { changed: [] }, version: null };
+      if (changed.length === 0) return { data: { changed }, version: null };
       await putQueueSettings(tx, ws, actor.actor_id, next);
       await audit.record(tx, {
         workspace_id: ws,
@@ -244,15 +244,15 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       });
       return { data: { changed }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const excerptAccessSet: MenuActionDeclaration = {
+  const excerptAccessSet = markTypedHandler({
     receiptPaths: {},
     replayTargets: noReplayTargets('The Admin command returns only the access flag for the supplied Actor and source.'),
     spec: spec('excerptAccessSet', 'none', true),
     authorize: authorizeAdmin,
     validate: (input) => validateQueueInput('excerptAccessSet', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseQueueInput('excerptAccessSet', input);
       if (!parsed.ok) throw new Error('action excerptAccessSet: validate passed but parse failed');
@@ -270,11 +270,11 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       });
       return { data: { allowed: v.allowed }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // Administrator's immediate erasure (ADR-0117 decision 7): bodies only, never rule results or evidence; the reason is stored
   // on the erased rows, the audit row carries scope and count. Session-only like the other admin settings (`console:access`).
-  const excerptDelete: MenuActionDeclaration = {
+  const excerptDelete = markTypedHandler({
     receiptPaths: {},
     replayTargets: (input) => replayTargetsOf(
       ['lifecycle.round', input.scope === 'round' ? input.id : undefined],
@@ -283,7 +283,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     spec: spec('excerptDelete', 'none', true),
     authorize: authorizeAdmin,
     validate: (input) => validateQueueInput('excerptDelete', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseQueueInput('excerptDelete', input);
       if (!parsed.ok) throw new Error('action excerptDelete: validate passed but parse failed');
@@ -320,7 +320,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       });
       return { data: { count }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [requestCreate, requestCancel, requestRestore, queueSettingsUpdate, excerptAccessSet, excerptDelete];
 }
