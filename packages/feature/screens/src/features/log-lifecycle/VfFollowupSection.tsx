@@ -12,6 +12,7 @@ import { requestsText, sharedText } from './messages';
 import { useHostIds } from '../../lib/host/host-seam';
 import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { vfText } from './VfReview.messages';
+import { vfItemLabels } from './vf-item-labels';
 import type { VfFollowup, VfReference, VfReview, VfRow, VfTarget } from './VfReview.types';
 import type { VfFollowupWrite, VfWriteController } from './VfWriteController';
 import { useHostText } from '../../lib/host/host-text';
@@ -201,12 +202,13 @@ function VfMissingExcludedItems({ api, visible, target, missingCount, verdictRev
   useLayoutEffect(() => { onStatus(state.status); }, [state.status, onStatus]);
   useLayoutEffect(() => { if (stale) onStale(); }, [stale, onStale]);
   const remaining = Math.max(0, missingCount - state.rows.length);
+  const labels = visible ? vfItemLabels(state.rows, shortUuidsIn) : null;
   return <>
     {state.status === 'loading' && !stale ? <MissingPageRead key={state.step} api={api}
       params={{ ...target, exceptions: ['missing'], limit: MISSING_PAGE_LIMIT, ...(state.cursor ? { cursor: state.cursor } : {}) }}
       onWithdraw={onWithdraw} onPage={onPage} onError={onError} /> : null}
     {visible ? <>
-    {state.rows.map(row => <li key={`missing:${row.itemId}`}><span className="font-mono text-xs" title={row.itemId}>{row.title ?? shortUuidsIn(row.itemId)}</span> · {tx(vfText.kindLabel[row.reviewKind])} · {tx(vfText.filters.missing)}</li>)}
+    {state.rows.map(row => <li key={`missing:${row.itemId}`}><span className="font-mono text-xs" title={row.itemId}>{labels?.get(row.itemId)}</span> · {tx(vfText.kindLabel[row.reviewKind])} · {tx(vfText.filters.missing)}</li>)}
     {remaining > 0 ? <li className="text-text-secondary">{tx(vfText.missingExcludedCount(remaining))}</li> : null}
     {state.status === 'loading' ? <li role="status" className="text-text-secondary">{tx(vfText.missingLoading)}</li> : null}
     {state.status === 'failed' ? <li role="alert" className="flex flex-wrap items-center gap-2 text-text-danger-label">

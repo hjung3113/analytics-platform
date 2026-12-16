@@ -490,6 +490,38 @@ describe('DefectsPage', () => {
     expect(host.queries.at(-1)?.params.reconfirmCursor).toBeUndefined();
   });
 
+  it('distinguishes repeated titles in Defects, Reconfirm, and the summary while preserving link targets', async () => {
+    const otherRequest = '14470000-0000-4000-8000-000000000302';
+    const title = '합성 공정 검수';
+    const defects = [makeDefect({ itemId: 'signal-a', title }), makeDefect({ itemId: 'signal-b', title })];
+    const reconfirm = [
+      makeReconfirm({ itemId: 'signal-a', title }),
+      makeReconfirm({ itemId: 'signal-a', title, requestId: otherRequest }),
+    ];
+    mount(() => ok(makeResponse({
+      rows: defects, total: defects.length,
+      reconfirm: { rows: reconfirm, total: reconfirm.length, nextCursor: null, closedTotal: 0 },
+    })));
+
+    const links = (parent: ParentNode, scope = '') => Array.from(
+      parent.querySelectorAll<HTMLAnchorElement>(`${scope}a[aria-label*="합성 공정 검수"]`),
+    );
+    await waitFor(() => {
+      const confirmed = links(element('[data-testid="vf-defects-table"]'), '[data-column="item"] ');
+      const awaiting = links(element('[data-testid="vf-defects-reconfirm"]'), '[data-column="item"] ');
+      const summary = links(element('[role="group"][aria-label="결함 목록"] > span'));
+      for (const [found, rows] of [[confirmed, defects], [awaiting, reconfirm], [summary, reconfirm]] as const) {
+        expect(found).toHaveLength(2);
+        expect(new Set(found.map(link => link.getAttribute('aria-label'))).size).toBe(2);
+        expect(new Set(found.map(link => link.textContent)).size).toBe(2);
+        expect(found.map(link => {
+          const url = new URL(link.href);
+          return [url.searchParams.get('request'), url.searchParams.get('vfItem')];
+        })).toEqual(rows.map(row => [row.requestId, row.itemId]));
+      }
+    });
+  });
+
   it('renders reconfirm section with total, closedTotal, read-only closed-Round rows, and independent reconfirmCursor paging', async () => {
     const openRow = makeReconfirm({ itemId: 'VF-004', roundClosed: false });
     const closedRow = makeReconfirm({

@@ -70,12 +70,14 @@ const oneLineText = (limit: number, { empty = false, separatorFree = false, desc
 };
 // Accept astral code points in both Unicode-mode regex engines and engines that match UTF-16 code units.
 const WELL_FORMED_TEXT = '(?=(?:[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^\\uD800-\\uDFFF])+(?![\\s\\S]))';
+// The remaining ECMAScript trim characters after the one-line control and line-separator check.
+const TITLE_EDGE_WHITESPACE = '\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff';
 const titleField = oneLineText(TITLE_MAX, {})
   .refine((value) => value === value.trim())
   .meta({
     minLength: 1,
     maxLength: TITLE_MAX,
-    pattern: `${ONE_LINE_PATTERN}${WELL_FORMED_TEXT}\\S(?:[\\s\\S]*\\S)?(?![\\s\\S])`,
+    pattern: `${ONE_LINE_PATTERN}${WELL_FORMED_TEXT}[^${TITLE_EDGE_WHITESPACE}](?:[\\s\\S]*[^${TITLE_EDGE_WHITESPACE}])?(?![\\s\\S])`,
     description: 'Optional curated item label, trimmed and preserved exactly. Raw logs, excerpts, artifact text, unapproved content, and secrets are forbidden. The server checks for secrets.',
   });
 const artifactRef = z.strictObject({

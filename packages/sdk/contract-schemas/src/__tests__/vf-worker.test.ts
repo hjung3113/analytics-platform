@@ -92,7 +92,7 @@ describe('VF worker request artifacts', () => {
               },
             ],
             properties: {
-              title: { type: 'string', minLength: 1, maxLength: 160 },
+              title: { type: 'string', minLength: 1, maxLength: 160, pattern: expect.stringContaining('\\ufeff') },
               checkIds: { minItems: 1, maxItems: 100, uniqueItems: true },
               reviewKind: { enum: ['defect_candidate', 'review_candidate'] },
               recommendation: {
@@ -143,7 +143,7 @@ describe('VF worker request artifacts', () => {
     expect(matches({ reviewKind: 'defect_candidate' })).toBe(true);
     expect(matches({ title: '검수 항목  Δ' })).toBe(true);
     expect(matches({ title: '😀'.repeat(160) })).toBe(true);
-    for (const title of [null, 1, '', ' ', ' leading', 'trailing\u00a0', 'a\nb', 'a\u2028b', 'a\ud800b', '😀'.repeat(161)]) {
+    for (const title of [null, 1, '', ' ', ' leading', 'trailing\u00a0', '\ufeffleading', 'trailing\ufeff', 'a\nb', 'a\u2028b', 'a\ud800b', '😀'.repeat(161)]) {
       expect(matches({ title }), JSON.stringify(title)).toBe(false);
     }
     // Legacy excerpt and log reference rules refuse lone UTF-16 surrogates in the runtime.

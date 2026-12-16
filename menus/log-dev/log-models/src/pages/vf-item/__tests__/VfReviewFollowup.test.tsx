@@ -573,6 +573,20 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
     expect(itemDecide).toHaveBeenCalledTimes(1);
   });
 
+  it('distinguishes repeated titles in missing items after loading the preview', async () => {
+    const rows = ['signal-a', 'signal-b'].map(itemId => makeRow(itemId, {
+      title: '합성 공정 검수', reviewState: 'missing', pending: false, waitingReason: null,
+    }));
+    setup({ read: params => done(makeReview({
+      rows: isMissingRead(params) ? rows : [],
+      apply: missingApply(2),
+    })) });
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    for (const { itemId } of rows) {
+      expect(await dialog().findByText(`합성 공정 검수 · ${itemId}`)).toHaveAttribute('title', itemId);
+    }
+  });
+
   it('R5: opening the apply confirm from the completion banner clears an earlier «결정이 바뀌었습니다» notice', async () => {
     let phase: 'v1' | 'v2' = 'v1';
     let saved = false;

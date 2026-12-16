@@ -64,6 +64,17 @@ it('shows the item title in the Round and drawer with the full ID in their toolt
   expect(drawer.getByText(titled.title)).toHaveAttribute('title', held.itemId);
 });
 
+it('distinguishes repeated titles and opens each exact Round item', () => {
+  const rows = ['signal-a', 'signal-b'].map(itemId => ({ ...held, itemId, title: '합성 공정 검수' }));
+  const read = setup({ view: 'vf-review' }, params => done({ ...base, rows, selected: rows.find(row => row.itemId === params.itemId) ?? null }));
+
+  for (const { itemId, title } of rows) {
+    fireEvent.click(panel().getByRole('button', { name: `${title} · ${itemId}` }));
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ itemId }));
+    expect(within(vfDialog() as HTMLElement).getByText(title)).toHaveAttribute('title', itemId);
+  }
+});
+
 it('opens a linked hold outside the pending list and displays its reason and rule link', () => {
   const read = setup(initialLink, params => done({ ...base, selected: params.itemId ? held : null }));
   expect(tab()).toHaveAttribute('aria-selected', 'true');

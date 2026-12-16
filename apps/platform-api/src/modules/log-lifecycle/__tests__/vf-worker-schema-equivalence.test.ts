@@ -128,6 +128,8 @@ const suites: {
       ['blank title', withItem({ title: '   ' }), false],
       ['title with leading whitespace', withItem({ title: ' label' }), false],
       ['title with trailing Unicode whitespace', withItem({ title: 'label\u00a0' }), false],
+      ['title with a leading BOM', withItem({ title: '\ufefflabel' }), false],
+      ['title with a trailing BOM', withItem({ title: 'label\ufeff' }), false],
       ['title with a control', withItem({ title: 'label\u007fhidden' }), false],
       ['title with a line break', withItem({ title: 'label\nnext' }), false],
       ['title with a line separator', withItem({ title: 'label\u2028next' }), false],

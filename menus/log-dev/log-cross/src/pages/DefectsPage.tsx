@@ -41,7 +41,7 @@ import { useVfItemDrawer } from './useVfItemDrawer';
 const PROJECT_MENU = 'log-model-project';
 const PAGE_LIMIT = 50;
 const STACKS = ['defects', 'reconfirm'] as const;
-const linkClass = 'min-w-0 truncate text-accent-primary hover:underline';
+const linkClass = 'min-w-0 text-accent-primary hover:underline';
 
 type Filters = {
   /** The selected model label comes from the current response's `modelCounts` (#3427 F2). */
@@ -114,6 +114,33 @@ const RECONFIRM_SIZE: Record<Lang, { item: number; status: number; reason: numbe
 
 const rowId = (row: Pick<VfQueueRowBase, 'requestId' | 'itemId'>) => `${row.requestId}:${row.itemId}`;
 
+function duplicateItemLabels(rows: readonly VfQueueRowBase[]) {
+  const byLabel = new Map<string, VfQueueRowBase[]>();
+  for (const row of rows) {
+    const label = row.title ?? shortId(row.itemId);
+    const group = byLabel.get(label) ?? [];
+    group.push(row);
+    byLabel.set(label, group);
+  }
+
+  const labels = new Map<string, string>();
+  for (const [label, group] of byLabel) {
+    if (group.length < 2) continue;
+    const itemIds = new Set(group.map(row => row.itemId));
+    const distinctShortItems = new Set([...itemIds].map(id => shortId(id))).size === itemIds.size;
+    const requestIds = new Set(group.map(row => row.requestId));
+    const distinctShortRequests = new Set([...requestIds].map(id => shortId(id))).size === requestIds.size;
+    for (const row of group) {
+      if (row.title === undefined) continue;
+      const item = distinctShortItems ? shortId(row.itemId) : row.itemId;
+      const repeatedItem = group.some(other => other.itemId === row.itemId && other.requestId !== row.requestId);
+      const request = distinctShortRequests ? shortId(row.requestId) : row.requestId;
+      labels.set(rowId(row), repeatedItem ? `${label} · ${item} · ${request}` : `${label} · ${item}`);
+    }
+  }
+  return labels;
+}
+
 export default function DefectsPage(_props: PageProps) {
   const { resolveLink } = usePlatform();
   const { lang, t } = useI18n();
@@ -137,6 +164,8 @@ export default function DefectsPage(_props: PageProps) {
   const { defects: cursor, reconfirm: reconfirmCursor } = list.cursor;
   const filtered = filters.modelId !== null || filters.period !== 'all';
   const answered = list.status === 'answered' ? list.data : null;
+  const defectItemLabels = useMemo(() => duplicateItemLabels(answered?.rows ?? []), [answered]);
+  const reconfirmItemLabels = useMemo(() => duplicateItemLabels(answered?.reconfirm.rows ?? []), [answered]);
   const listSettled = list.status !== 'loading' && list.status !== 'idle';
   const vfRows = useMemo<InPlaceDetailRows | null>(() => {
     if (!listSettled) return null;
@@ -153,6 +182,7 @@ export default function DefectsPage(_props: PageProps) {
     ariaLabel?: string,
     /** Which list the item link sits in, so a closed drawer returns focus within that list. */
     itemScope = 'defects',
+    wrap = false,
   ) => {
     const link = resolveLink(PROJECT_MENU, {
       params: { projectId: row.projectId },
@@ -170,8 +200,23 @@ export default function DefectsPage(_props: PageProps) {
     const control = target === 'item'
       ? itemControl(itemScope, rowId(row), { projectId: row.projectId, roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId })
       : {};
-    return <PlatformLink className={linkClass} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
+    return <PlatformLink className={wrap ? linkClass : `${linkClass} truncate`} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
   }, [resolveLink, itemControl]);
+
+  const itemLink = useCallback((row: VfQueueRowBase, itemScope: 'defects' | 'reconfirm' | 'reconfirmSummary') => {
+    const labels = itemScope === 'defects' ? defectItemLabels : reconfirmItemLabels;
+    const duplicateLabel = labels.get(rowId(row));
+    const label = duplicateLabel ?? row.title ?? shortId(row.itemId);
+    const className = itemScope === 'reconfirmSummary' ? '' : 'font-mono text-xs';
+    return roundLink(
+      row,
+      <span className={duplicateLabel ? `${className} wrap-anywhere` : className} title={row.itemId}>{label}</span>,
+      'item',
+      m('openItem', { itemId: label }),
+      itemScope,
+      duplicateLabel !== undefined,
+    );
+  }, [defectItemLabels, reconfirmItemLabels, roundLink, m]);
 
   const defectColumns = useMemo<PlatformColumn<VfDefectRow>[]>(() => [
     {
@@ -192,7 +237,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{row.title ?? shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: row.title ?? shortId(row.itemId) }))}
+          {itemLink(row, 'defects')}
         </span>
       ),
     },
@@ -238,7 +283,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => row.validationIssueId ? roundLink(row, m('viewIssue'), 'issue') : m('noneValue'),
     },
-  ], [roundLink, m, lang]);
+  ], [itemLink, roundLink, m, lang]);
 
   const reconfirmColumns = useMemo<PlatformColumn<VfReconfirmRow>[]>(() => [
     {
@@ -259,7 +304,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{row.title ?? shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: row.title ?? shortId(row.itemId) }), 'reconfirm')}
+          {itemLink(row, 'reconfirm')}
         </span>
       ),
     },
@@ -309,7 +354,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => <DefectTime at={row.previousDecision.recordedAt} />,
     },
-  ], [roundLink, m, lang]);
+  ], [itemLink, roundLink, m, lang]);
 
   const periodOptions = useMemo(
     () => VF_DEFECTS_PERIODS.map((id): [string, string] => [id, m(PERIOD_OPTION_KEY[id])]),
@@ -355,7 +400,7 @@ export default function DefectsPage(_props: PageProps) {
             {m('reconfirmHeading', { total: data.reconfirm.total })}
             {data.reconfirm.rows.map(row => (
               <span key={rowId(row)}>
-                {roundLink(row, <span title={row.itemId}>{row.title ?? shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: row.title ?? shortId(row.itemId) }), 'reconfirmSummary')}
+                {itemLink(row, 'reconfirmSummary')}
               </span>
             ))}
           </span>
