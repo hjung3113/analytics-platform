@@ -6,7 +6,7 @@
 
 import { transactionOnPool } from '../../db/client.js';
 import { parseListParams } from '../../lib/list-params/list-params.js';
-import type { MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { currentPlatformActor, holdsMenuPermission, holdsPlatformPermission } from '../platform-port/permissions.js';
 import { ITEM_PERMISSION } from './item-actions.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
@@ -43,7 +43,7 @@ export function draftEndpoints(deps: LogKnowledgeDeps) {
   const authorize: MenuEndpointDeclaration['authorize'] = (actor, tx) =>
     holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {});
   return [
-    {
+    markTypedHandler({
       spec: spec('logKnowledge.drafts', LIST_PARAM_KEYS),
       authorize,
       validate(params): ParamsJudgment {
@@ -62,8 +62,8 @@ export function draftEndpoints(deps: LogKnowledgeDeps) {
         );
         return { outcome: 'ok', data: page };
       },
-    } satisfies MenuEndpointDeclaration<Page<DraftListRow> | null>,
-    {
+    } satisfies MenuEndpointDeclaration<Page<DraftListRow> | null>),
+    markTypedHandler({
       spec: spec('logKnowledge.draftDetail', ['draftId']),
       authorize,
       validate: detailJudge,
@@ -83,6 +83,6 @@ export function draftEndpoints(deps: LogKnowledgeDeps) {
         }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
         return { outcome: 'ok', data: detail };
       },
-    } satisfies MenuEndpointDeclaration<DraftDetail | null>,
+    } satisfies MenuEndpointDeclaration<DraftDetail | null>),
   ] as const;
 }

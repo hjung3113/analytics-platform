@@ -28,6 +28,7 @@ import { HttpError } from '../../lib/errors.js';
 import {
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionForbiddenError,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
@@ -63,7 +64,7 @@ const applyShapeErrors = (input: Record<string, unknown>): FieldError[] => {
 export function importIntakeActions(deps: LogKnowledgeDeps) {
   const authorize = importAuthorizer(deps.checkService);
 
-  const importPaste = {
+  const importPaste = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (_input, receipt) => replayTargetsOf(['knowledge.importJob', replayField(receipt, 'jobId')]),
     spec: {
@@ -118,9 +119,9 @@ export function importIntakeActions(deps: LogKnowledgeDeps) {
       const status = mapping ? 'mapped' as const : 'uploaded' as const;
       return { data: { jobId, rowCount: parsed.rows.length, status }, version: null };
     },
-  } satisfies MenuActionDeclaration;
+  } satisfies MenuActionDeclaration);
 
-  const importApply = {
+  const importApply = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['outcome', 'reason', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
@@ -173,7 +174,7 @@ export function importIntakeActions(deps: LogKnowledgeDeps) {
         release();
       }
     },
-  } satisfies MenuActionDeclaration;
+  } satisfies MenuActionDeclaration);
 
   return [importPaste, importApply];
 }

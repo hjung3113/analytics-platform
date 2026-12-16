@@ -3,7 +3,7 @@
 // (`forbidden` envelope of the query engine otherwise). The outcome set has no `not_found`: an unknown job and
 // another workspace's job answer the same `error` with `data: null` and message `not_found`.
 
-import type { MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { importAuthorizer, UUID_PATTERN } from './import-actions.js';
 import type { LogKnowledgeDeps } from './deps.js';
@@ -50,7 +50,7 @@ function asFilter<State extends string>(filter: FilterCondition | undefined, all
 export function importEndpoints(deps: LogKnowledgeDeps) {
   const authorizeImport = importAuthorizer(deps.checkService);
   return [
-    {
+    markTypedHandler({
       spec: {
         id: 'logKnowledge.importDetail' as const,
         menuId: LOG_KNOWLEDGE_MENU_ID,
@@ -85,6 +85,6 @@ export function importEndpoints(deps: LogKnowledgeDeps) {
         const counts = await applyCounts(deps.db, ws, job.id, job.applyPass);
         return { outcome: 'ok' as const, data: { job: publicJob(job), rows: page.rows, total: page.total, applyCounts: counts } };
       },
-    } satisfies MenuEndpointDeclaration,
+    } satisfies MenuEndpointDeclaration),
   ];
 }
