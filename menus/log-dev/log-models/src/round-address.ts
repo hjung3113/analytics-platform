@@ -24,7 +24,11 @@ type ReturnOrigin = { href: string; accepted: boolean; recorded?: boolean; rever
 export function acceptsRoundReturn(registry: Registry, value: string, scopeId: string | null, origin?: ReturnOrigin): boolean {
   const safe = registry.safeReturnTo(value);
   if (!safe || (origin && (!origin.accepted || origin.revertedContext.includes('scope')))) return false;
-  const search = new URL(safe, 'https://app.invalid').searchParams;
+  const queryAt = safe.indexOf('?');
+  // safeReturnTo rejects fragments and control characters. Preserve URL's removal of trailing ASCII spaces.
+  let queryEnd = safe.length;
+  while (safe[queryEnd - 1] === ' ') queryEnd--;
+  const search = new URLSearchParams(queryAt < 0 ? '' : safe.slice(queryAt, queryEnd));
   if (search.has(ADDRESS_STATE_KEY)) return origin?.recorded === true && origin.href === safe;
   return search.get('scopeId') === scopeId;
 }
