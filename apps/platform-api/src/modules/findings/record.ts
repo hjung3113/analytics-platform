@@ -14,6 +14,7 @@ import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { decodeListCursor, encodeListCursor } from '../../lib/list-cursor.js';
+import { findWorkspaceActor } from '../auth/index.js';
 import { createEntityLink as insertActiveEntityLink } from '../entity-links/index.js';
 import { lockTaskById } from '../tasks/index.js';
 import { decideFindingOwnerPatch } from './domain/owner.js';
@@ -73,21 +74,31 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
   }
 
   async function getFindingOwnerCandidates(args: {
-    actor: FindingsActor;
+    actor: Pick<FindingsActor, 'actor_id' | 'workspace_id'>;
     findingId: string;
   }): Promise<FindingOwnerCandidates> {
-    return deps.db.transaction(async (tx) => {
-      const { actor, findingId } = args;
-      const finding = await requireReadableFinding(actor, findingId, tx);
-      const managedSystemId = finding.primary_managed_system_id;
-      if (!(await canManageFinding(deps, actor, managedSystemId, { tx }))) {
-        throw new HttpError('permission.denied', 'finding.manage capability required');
-      }
-      const actors = await listEligibleFindingOwnerActors(
-        tx, deps.checkService, actor.workspace_id, managedSystemId,
-      );
-      return { actors };
-    });
+    return deps.db.transaction(
+      async (tx) => {
+        const sessionActor = await findWorkspaceActor(tx, {
+          workspaceId: args.actor.workspace_id,
+          actorId: args.actor.actor_id,
+        });
+        if (sessionActor?.actor_type !== 'internal_member') {
+          throw new HttpError('auth.session_invalid', 'session actor not active');
+        }
+        const actor = { ...args.actor, role_level: sessionActor.role_level };
+        const finding = await requireReadableFinding(actor, args.findingId, tx);
+        const managedSystemId = finding.primary_managed_system_id;
+        if (!(await canManageFinding(deps, actor, managedSystemId, { tx }))) {
+          throw new HttpError('permission.denied', 'finding.manage capability required');
+        }
+        const actors = await listEligibleFindingOwnerActors(
+          tx, deps.checkService, actor.workspace_id, managedSystemId,
+        );
+        return { actors };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
   }
 
   // Display id → id for /nav/resolve (#731). Same read authority as getFinding

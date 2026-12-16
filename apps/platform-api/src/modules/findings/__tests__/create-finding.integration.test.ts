@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { FindingStatus } from '@ap/feature-shared';
 
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -27,6 +27,8 @@ import {
 } from '../../../test-support/permissions-fixtures.js';
 import { insertVocClusterRow } from '../../../test-support/voc-cluster-fixtures.js';
 import { cleanupReadTestTables, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
+import * as auth from '../../auth/index.js';
+import * as findingAccess from '../service-shared.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -620,6 +622,88 @@ describe.skipIf(!runIntegration)('POST /vocs/:id/create-finding (#122)', () => {
     expect(unreadable.statusCode).toBe(403);
     expect(candidatesDenied.statusCode).toBe(unreadable.statusCode);
     expect(candidatesDenied.json()).toEqual(unreadable.json());
+  });
+
+  it('denies the candidate read when read and manage grants never overlap', async () => {
+    const { id, msId } = await seedOwnerFinding();
+    const dev = await insertDevActor(dbHandle, WORKSPACE_ID, uid('finding-snapshot'));
+    const cookie = await loginAs(app, dev.externalId);
+    const readGrant = await grantCapability(
+      dbHandle, WORKSPACE_ID, dev.id, 'finding.read', msId, adminActorId,
+    );
+    const canRead = findingAccess.canReadFinding;
+    const afterRead = vi.spyOn(findingAccess, 'canReadFinding').mockImplementationOnce(async (...args) => {
+      const readable = await canRead(...args);
+      expect(readable).toBe(true);
+      await revokeCapabilityGrant(migrateHandle, readGrant, adminActorId);
+      await grantCapability(migrateHandle, WORKSPACE_ID, dev.id, 'finding.manage', msId, adminActorId);
+      return readable;
+    });
+    try {
+      const response = await getOwnerCandidates(id, cookie);
+      expect(afterRead).toHaveBeenCalledTimes(1);
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ code: 'permission.denied', message: 'finding.manage capability required' });
+      expect(response.json()).not.toHaveProperty('actors');
+      const next = await getOwnerCandidates(id, cookie);
+      expect(next.statusCode).toBe(403);
+      expect(next.json()).toMatchObject({ code: 'permission.denied', message: 'finding.read capability required' });
+    } finally {
+      afterRead.mockRestore();
+    }
+  });
+
+  it('uses the Actor role visible inside the snapshot after session authentication', async () => {
+    const { id } = await seedOwnerFinding();
+    const externalId = uid('finding-demoted');
+    const actor = await insertActorRow(dbHandle, {
+      workspaceId: WORKSPACE_ID, externalId, roleLevel: 'admin',
+    });
+    const cookie = await loginAs(app, externalId);
+    const transact = dbHandle.db.transaction.bind(dbHandle.db);
+    const beforeSnapshot = vi.spyOn(dbHandle.db, 'transaction').mockImplementationOnce(async (work, config) => {
+      await migrateHandle.pool.query("update core.actors set role_level='user' where id=$1", [actor.id]);
+      return transact(work, config);
+    });
+    try {
+      const response = await getOwnerCandidates(id, cookie);
+      expect(beforeSnapshot).toHaveBeenCalledTimes(1);
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ code: 'permission.denied', message: 'finding.read capability required' });
+      expect(response.json()).not.toHaveProperty('actors');
+    } finally {
+      beforeSnapshot.mockRestore();
+      await migrateHandle.pool.query('delete from core.sessions where actor_id=$1', [actor.id]);
+      await migrateHandle.pool.query('delete from core.actors where id=$1', [actor.id]);
+    }
+  });
+
+  it('projects a large directory without exceeding the bind limit', async () => {
+    const { id, msId } = await seedOwnerFinding();
+    await grantCapability(dbHandle, WORKSPACE_ID, reporterActorId, 'finding.manage', msId, adminActorId);
+    // Only the directory is synthetic. The permission queries run on the issue database.
+    const members = vi.spyOn(auth, 'listWorkspaceInternalMembers').mockResolvedValueOnce([
+      ...Array.from({ length: 65_531 }, (_, index) => ({
+        id: `ffffffff-ffff-4fff-8fff-${index.toString(16).padStart(12, '0')}`,
+        display_name: 'Ineligible member',
+        role_level: 'user' as const,
+      })),
+      { id: reporterActorId, display_name: 'B Owner', role_level: 'user' },
+      { id: adminActorId, display_name: 'A Owner', role_level: 'admin' },
+    ]);
+    try {
+      const response = await getOwnerCandidates(id);
+      expect(members).toHaveBeenCalledTimes(1);
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        actors: [
+          { id: adminActorId, display_name: 'A Owner' },
+          { id: reporterActorId, display_name: 'B Owner' },
+        ],
+      });
+    } finally {
+      members.mockRestore();
+    }
   });
 
   it('returns the missing-Finding response for a foreign workspace Finding', async () => {

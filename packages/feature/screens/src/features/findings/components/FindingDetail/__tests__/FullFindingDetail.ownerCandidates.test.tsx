@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type * as React from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -42,9 +42,68 @@ const endpoint = `/findings/${finding.id}/owner-candidates`;
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderDetail(readCandidates: () => Response | Promise<Response>) {
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-    const path = new URL(String(input), 'http://localhost').pathname;
+it('blocks another owner save immediately after a 403 and recovers from a fresh manage hint', async () => {
+  const user = userEvent.setup();
+  const write = vi.fn(() => Response.json({ code: 'permission.denied', message: 'denied' }, { status: 403 }));
+  const manageQuery = ['permission-check', 'finding.manage', finding.primary_managed_system_id];
+  const expectedScope = new URLSearchParams({
+    capability: 'finding.manage', managed_system_id: finding.primary_managed_system_id,
+  });
+  const approved = { state: 'approved', decision: { allow: true } };
+  let finishCheck!: (response: Response) => void;
+  const pendingCheck = new Promise<Response>((resolve) => { finishCheck = resolve; });
+  const check = vi.fn()
+    .mockImplementationOnce(() => Response.json(approved))
+    .mockImplementationOnce(() => pendingCheck);
+  const client = renderDetail(() => Response.json({
+    actors: [{ id: eligible.id, display_name: eligible.display_name }],
+  }), (url, init) => {
+    if (url.pathname === '/me/permissions/check' && url.searchParams.toString() === expectedScope.toString()) {
+      return check();
+    }
+    if (url.pathname === `/findings/${finding.id}` && init?.method === 'PATCH') return write();
+  });
+  await waitFor(() => expect(client.getQueryData(manageQuery)).toEqual(approved));
+  check.mockClear();
+
+  const field = within(screen.getByTestId('finding-owner-field'));
+  await user.click(field.getByRole('button', { name: '담당자 변경' }));
+  openOptions();
+  await user.click(await screen.findByRole('option', { name: eligible.display_name }));
+  const save = field.getByRole('button', { name: '저장' });
+  expect(save).toBeEnabled();
+  await user.click(save);
+  expect(await field.findByRole('alert')).toBeVisible();
+  expect(save).toBeDisabled();
+  expect(field.getByRole('combobox')).toBeDisabled();
+  expect(field.queryByText(eligible.display_name)).not.toBeInTheDocument();
+  await user.click(save);
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(check).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    finishCheck(Response.json({ state: 'revoked', decision: { allow: false } }));
+  });
+  await waitFor(() => expect(client.getQueryData(manageQuery)).toMatchObject({ state: 'revoked' }));
+  expect(save).toBeDisabled();
+  check.mockImplementationOnce(() => Response.json(approved));
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: manageQuery, exact: true });
+  });
+  await waitFor(() => expect(save).toBeEnabled());
+  openOptions();
+  expect(await screen.findByRole('option', { name: eligible.display_name })).toBeVisible();
+});
+
+function renderDetail(
+  readCandidates: () => Response | Promise<Response>,
+  override?: (url: URL, init?: RequestInit) => Response | Promise<Response> | undefined,
+) {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost');
+    const response = override?.(url, init);
+    if (response) return response;
+    const path = url.pathname;
     if (path === endpoint) return readCandidates();
     if (path === '/actors') return Response.json({ actors: [eligible, wrongSystem, grantedUser] });
     return Response.json({ items: [] });

@@ -732,7 +732,11 @@ open on failure without retrying a mutation. The creator is displayed separately
 The editor reads selectable people from [Finding owner candidates](../../../../docs/architecture/platform-api/api/findings.md#get-findingsidowner-candidates).
 During loading or a failed refresh, the editor offers no people and preserves the current
 owner label, the existing team choice, and unassignment. A failed read offers retry.
-An empty result explains that no person can be assigned.
+An empty result explains that no person can be assigned. If an owner save returns
+403, the editor withdraws people and disables saving until a fresh
+`finding.manage` check for the Finding's Managed System allows editing again.
+When the workspace directory cannot supply the saved person's name, the detail
+can retain the name from that successful selection for display.
 
 Task responsibility UI (#1091) keeps assigned reviewers distinct from actual decision Actors.
 Task Request properties and Task detail edit the source Actor/team/null pair through their

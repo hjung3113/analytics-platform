@@ -172,7 +172,6 @@ export const findingsRoutes: FastifyPluginAsync<FindingsRoutesOptions> = async (
         actor: {
           actor_id: sess.actor_id,
           workspace_id: sess.workspace_id,
-          role_level: sess.role_level,
         },
         findingId: id,
       });

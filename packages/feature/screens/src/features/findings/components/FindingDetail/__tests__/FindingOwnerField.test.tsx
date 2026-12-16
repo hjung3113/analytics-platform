@@ -1,6 +1,6 @@
 import { personStates } from '../../../../../test/person-states';
 import type { FindingDto } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import userEvent from '@testing-library/user-event';
@@ -251,6 +251,30 @@ it('accepts metadata-only owner mutation success without replacing detail cache'
   await user.click(screen.getByRole('button', { name: '저장' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument());
   expect(client.getQueryData(['finding', finding.id])).toEqual(finding);
+});
+
+it('keeps the saved candidate name when the directory is unavailable', async () => {
+  const candidate = { id: DEVELOPER, display_name: 'Scoped candidate' };
+  const write = vi.fn(async () => Response.json({ ...finding, owner_actor_id: candidate.id }));
+  mockOwnerFetch(write, [candidate]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['finding', finding.id], finding);
+  function Detail() {
+    const { data = finding } = useQuery<FindingDto>({
+      queryKey: ['finding', finding.id],
+      enabled: false,
+    });
+    return <FindingOwnerField finding={data} canManage actorsById={new Map()} actorsError={new Error('Directory unavailable')} />;
+  }
+  render(<QueryClientProvider client={client}><Detail /></QueryClientProvider>);
+  const user = userEvent.setup();
+  await openEditor(user);
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '담당자' }), { key: 'ArrowDown' });
+  await user.click(await screen.findByRole('option', { name: candidate.display_name }));
+  await user.click(screen.getByRole('button', { name: '저장' }));
+  await screen.findByRole('button', { name: '담당자 변경' });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(candidate.display_name)).toBeVisible();
 });
 
 it.each(['name', 'blank', 'uuid', 'failed'] as const)('renders finding detail owner in the %s state', state => {

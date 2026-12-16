@@ -57,7 +57,9 @@ All Finding list/detail/create DTOs include required nullable `owner_actor_id` /
 
 Resolves the UUID in the session workspace and applies the Finding detail read
 decision, followed by the PATCH `finding.manage` decision for the Finding's
-Primary Managed System. Missing or foreign Findings return `404 not_found.record`.
+Primary Managed System. The session Actor's current role, the Finding scope,
+workspace members, and permission rows come from one read-only snapshot.
+Missing or foreign Findings return `404 not_found.record`.
 A caller who fails either capability decision receives `403 permission.denied`.
 An invalid UUID returns `422 validation.failed`.
 

@@ -8,6 +8,7 @@ import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { FINDING_RESPONSIBILITY_COPY as COPY } from '../../../../lib/copy/finding-responsibility';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { readErrorMessage } from '../../../../lib/copy/rate-limit';
+import { permissionCheckQueryOptions } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { shortId } from '../../../../lib/identity';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import {
@@ -59,6 +60,8 @@ export function FindingOwnerField({
   const [editing, setEditing] = React.useState(false);
   const [value, setValue] = React.useState('none');
   const [listOpen, setListOpen] = React.useState(false);
+  const [deniedAtUpdate, setDeniedAtUpdate] = React.useState<number | null>(null);
+  const [savedOwner, setSavedOwner] = React.useState<{ id: string; displayName: string } | null>(null);
   const editButtonRef = React.useRef<HTMLButtonElement>(null);
   const selectTriggerRef = React.useRef<HTMLButtonElement>(null);
   // Focus handoff: the editor's Select takes focus on open; 저장/취소/Escape
@@ -74,9 +77,25 @@ export function FindingOwnerField({
   }, [editing]);
   const { key, markConsumed } = useIdempotencyKey();
   const client = useQueryClient();
+  const manageOptions = permissionCheckQueryOptions({
+    capability: 'finding.manage', managedSystemId: finding.primary_managed_system_id,
+  });
+  const managePermission = useQuery({
+    ...manageOptions,
+    enabled: deniedAtUpdate !== null,
+    refetchOnWindowFocus: 'always',
+  });
+  // Only a successful point check after the PATCH denial can lift it.
+  const manageUpdate = client.getQueryState(manageOptions.queryKey)?.dataUpdateCount ?? 0;
+  const writeDenied = deniedAtUpdate !== null;
+  if (writeDenied && manageUpdate > deniedAtUpdate && managePermission.isSuccess &&
+      managePermission.fetchStatus === 'idle' && managePermission.data.decision.allow) {
+    setDeniedAtUpdate(null);
+  }
+  const candidatesKey = ['finding-owner-candidates', finding.workspace_id, finding.id];
   // The FeatureBridge clears its QueryClient when the session changes.
   const candidates = useQuery({
-    queryKey: ['finding-owner-candidates', finding.workspace_id, finding.id],
+    queryKey: candidatesKey,
     queryFn: async ({ signal }) => {
       const response = await apiRequest(
         'GET',
@@ -86,12 +105,14 @@ export function FindingOwnerField({
       );
       return response.data;
     },
-    enabled: editing && canManage,
+    enabled: editing && canManage && !writeDenied,
     staleTime: 0,
     retry: false,
   });
   const candidatesLoading = candidates.fetchStatus !== 'idle' || candidates.isPending;
-  const eligibleOwners = !candidatesLoading && candidates.isSuccess ? candidates.data.actors : [];
+  const eligibleOwners = !writeDenied && !candidatesLoading && candidates.isSuccess
+    ? candidates.data.actors
+    : [];
   const actorSelectionUnavailable =
     value.startsWith('actor:') && !eligibleOwners.some(({ id }) => value === `actor:${id}`);
   const teamId = finding.owner_team_id;
@@ -107,7 +128,11 @@ export function FindingOwnerField({
         id: finding.owner_actor_id,
         displayName: actorsById.get(finding.owner_actor_id),
         unavailableText: '',
-      })
+      }) || (savedOwner?.id === finding.owner_actor_id
+        ? personFallbackLabel({
+            id: savedOwner.id, displayName: savedOwner.displayName, unavailableText: '',
+          })
+        : '')
     : '';
   const label = finding.owner_actor_id
     ? ownerName || readErrorMessage(actorsError, personFallbackLabel({ pending: actorsPending }))
@@ -115,18 +140,21 @@ export function FindingOwnerField({
       ? teamLabel
       : GLOSSARY.unassigned;
   const mutation = useMutation({
-    mutationFn: async () =>
+    mutationFn: async ({ owner }: {
+      owner: Pick<FindingDto, 'owner_actor_id' | 'owner_team_id'>;
+      displayName: string | undefined;
+    }) =>
       (
         await apiRequest('PATCH', apiPath`/findings/${finding.id}`, patchFindingResponseSchema, {
           idempotencyKey: key,
-          body: {
-            owner_actor_id: value.startsWith('actor:') ? value.slice(6) : null,
-            owner_team_id: value.startsWith('team:') ? value.slice(5) : null,
-          },
+          body: owner,
         })
       ).data,
-    onSuccess: (updated) => {
+    onSuccess: (updated, { owner, displayName }) => {
       markConsumed();
+      setSavedOwner(owner.owner_actor_id && displayName
+        ? { id: owner.owner_actor_id, displayName }
+        : null);
       if ('source_type' in updated) client.setQueryData(['finding', finding.id], updated);
       void client.invalidateQueries({ queryKey: ['finding', finding.id] });
       void client.invalidateQueries({ queryKey: ['findings'] });
@@ -134,6 +162,17 @@ export function FindingOwnerField({
       invalidateNavCounts(client);
       restoreFocusRef.current = true;
       setEditing(false);
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 403) {
+        setDeniedAtUpdate(client.getQueryState(manageOptions.queryKey)?.dataUpdateCount ?? 0);
+        void client.cancelQueries({ queryKey: candidatesKey, exact: true });
+        // Restart any in-flight check so the recovery check starts after the PATCH denial.
+        void client.cancelQueries({ queryKey: manageOptions.queryKey, exact: true })
+          .then(() => managePermission.refetch());
+      } else if (isIneligibleOwnerError(error)) {
+        void candidates.refetch();
+      }
     },
     retry: false,
   });
@@ -149,7 +188,7 @@ export function FindingOwnerField({
         <FieldRow label={GLOSSARY.owner} inset="none">
           <span className="inline-flex items-center gap-2">
             <span>{label}</span>
-            {canManage && !editing && (
+            {canManage && !writeDenied && !editing && (
               <Button
                 ref={editButtonRef}
                 variant="secondary"
@@ -173,7 +212,7 @@ export function FindingOwnerField({
           </span>
         </FieldRow>
       </FieldList>
-      {editing && canManage && (
+      {editing && (canManage || writeDenied) && (
         // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape bubbles from the focusable owner Select and buttons inside; the wrapper has no role because it is not itself interactive
         <div
           className="flex flex-col gap-2"
@@ -191,7 +230,7 @@ export function FindingOwnerField({
             value={actorSelectionUnavailable ? '' : value}
             onValueChange={setValue}
             onOpenChange={setListOpen}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || writeDenied}
           >
             <SelectTrigger ref={selectTriggerRef} aria-label={GLOSSARY.owner}>
               <SelectValue
@@ -208,7 +247,7 @@ export function FindingOwnerField({
               {teamId && <SelectItem value={`team:${teamId}`}>{teamLabel}</SelectItem>}
             </SelectContent>
           </Select>
-          {candidatesLoading ? (
+          {writeDenied ? null : candidatesLoading ? (
             <output className="text-xs text-text-muted">{COPY.candidatesLoading}</output>
           ) : candidates.isError ? (
             <div className="flex items-center gap-2">
@@ -234,12 +273,17 @@ export function FindingOwnerField({
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={mutation.isPending || actorSelectionUnavailable}
-              onClick={() => mutation.mutate(undefined, {
-                onError: (error) => {
-                  if (isIneligibleOwnerError(error)) void candidates.refetch();
-                },
-              })}
+              disabled={mutation.isPending || writeDenied || actorSelectionUnavailable}
+              onClick={() => {
+                const actorId = value.startsWith('actor:') ? value.slice(6) : null;
+                mutation.mutate({
+                  owner: {
+                    owner_actor_id: actorId,
+                    owner_team_id: value.startsWith('team:') ? value.slice(5) : null,
+                  },
+                  displayName: eligibleOwners.find(({ id }) => id === actorId)?.display_name,
+                });
+              }}
             >
               {COPY.save}
             </Button>
