@@ -295,6 +295,7 @@ isDevelopment | function | function isDevelopment(): boolean
 isMacPlatform | function | function isMacPlatform(): boolean
 isProductionEnv | function | function isProductionEnv(meta: { env?: { PROD?: boolean; }; }, g: { process?: { env?: { NODE_ENV?: string; }; }; }): boolean
 isToastTarget | function | function isToastTarget(target: EventTarget | null): boolean
+motionScroll | function | function motionScroll(element: Element, write: () => void): void ; function motionScroll(element: HTMLElement, method: 'scrollBy' | 'scrollTo', position: Omit<ScrollToOptions, 'behavior'>, ownsMotion: () => boolean): () => void ; function motionScroll(element: HTMLElement, method: 'scrollBy' | 'scrollTo', position: Omit<ScrollToOptions, 'behavior'>): void
 navDrillAffordance | const | const navDrillAffordance: "grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-text-primary"
 navRowVariants | function | function navRowVariants({ active, collapsed, inset, feature, inert }?: { active?: boolean; collapsed?: boolean; feature?: boolean; inert?: boolean; inset?: boolean; }): string
 parseMotionPreference | function | function parseMotionPreference(value: unknown): @ap/contracts#MotionPreference | undefined

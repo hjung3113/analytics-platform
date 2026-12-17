@@ -2,6 +2,10 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.12.11 — 2026-12-17
+
+- (#4061) HW Time 주소와 저장된 메뉴 뷰에서 설비 비교 탭과 구간 분포 연결 상태를 다시 엽니다.
+
 ## 0.12.10 — 2026-12-17
 
 - (#4036) Find HW Time using everyday terms such as “가동” or “operation time”.

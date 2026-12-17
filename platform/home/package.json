@@ -2,7 +2,7 @@
   "name": "@ap/menu-home",
   "private": true,
   "version": "0.2.6",
-  "ap": { "sdk": ">=0.63.0 <0.64.0" },
+  "ap": { "sdk": ">=0.64.0 <0.65.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
