@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CUSTOM_GROUP_AXIS, type MenuQuery, type PanelInstance } from '@ap/contracts';
+import { CUSTOM_GROUP_AXIS, type ApiResponse, type MenuQuery, type PanelInstance } from '@ap/contracts';
 import { createFakeSavedViewStore, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import type { HwTimeRuns } from '../../../endpoints';
 import { HELD_SOURCE_ID, heldOutput } from '../heldPanels';
@@ -99,13 +99,45 @@ it('restores ordered sources, ignores unavailable observations and falls back fr
 
 it('restores only sources admitted by the current Motion filter', async () => {
   const page = new URLSearchParams([
-    ['compareSource', comparisonId(first)], ['compareSource', 'invalid'], ['compareSource', `${first}/PM/PM1/Chuck`],
+    ['compareSource', comparisonId(first)], ['compareSource', `${first}/PM/PM1/Chuck`],
   ]);
   await renderOverview(`&moduleType=PM&motion=PM/Chuck&${page}`, respond);
   expect(await comparison()).toMatchObject({ referenceLines: [{ value: 2 }] });
   const tabs = within(screen.getByRole('tablist', { name: action }));
   expect(tabs.getAllByRole('tab')).toEqual([tabs.getByRole('tab', { name: `${first} · PM1 · Chuck` })]);
   expect(runs()).toHaveLength(0);
+});
+
+it('keeps the active comparison usable during a secondary matrix read and preserves its failed sibling on close', async () => {
+  const secondary = `${first}/TR/TR1/Pick`;
+  const pending = Promise.withResolvers<ApiResponse<unknown>>();
+  let secondaryReads = 0;
+  await renderOverview(`&moduleType=PM&compareSource=${comparisonId(first)}&compareSource=${secondary}`, request => {
+    if (request.endpoint === 'hwTime.matrix' && (request.params as { moduleType: string }).moduleType === 'TR' && ++secondaryReads === 1) {
+      return pending.promise;
+    }
+    return respond(request);
+  });
+  await waitFor(() => expect(secondaryReads).toBe(1));
+  expect(await comparison()).toMatchObject({ referenceLines: [{ value: 4 }] });
+  const tabs = within(screen.getByRole('tablist', { name: action }));
+  expect(tabs.getByRole('tab', { name: /TR1 · Pick/ })).toBeTruthy();
+  await act(async () => pending.resolve({ outcome: 'timeout', data: null, trust: null, assessments: [], correlationId: 'matrix-retry', recovery: { retryable: true } }));
+  fireEvent.click(screen.getByRole('button', { name: '설비 비교 닫기' }));
+  expect(new URLSearchParams(location.search).getAll('compareSource')).toEqual([secondary]);
+  fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+  expect(await comparison()).toMatchObject({ referenceLines: [{ value: 2 }] });
+  expect(secondaryReads).toBe(2);
+});
+
+it('offers address recovery for malformed workbench keys before issuing analysis queries', async () => {
+  await renderOverview(`&moduleType=PM&compareSource=${comparisonId(first)}&compareSource=invalid&compareActive=invalid&distributionLink=linked`, respond, { waitForData: false });
+  await screen.findByText('필터 값이 올바르지 않습니다');
+  expect(requests.some(request => request.endpoint === 'hwTime.matrix')).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: '초기화', exact: true }));
+  const cleared = new URLSearchParams(location.search);
+  for (const key of ['compareSource', 'compareActive', 'distributionLink']) expect(cleared.has(key)).toBe(false);
+  expect(cleared.get('moduleType')).toBe('PM');
 });
 
 it('opens from the selected bar in two actions and reuses the fleet query when the source mark changes', async () => {

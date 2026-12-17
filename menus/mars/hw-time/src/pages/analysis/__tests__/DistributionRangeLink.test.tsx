@@ -180,6 +180,15 @@ it('restores a detached receiver independently of an address-carried Brush', asy
   expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-22');
 });
 
+it('clearing an applied date relinks the distribution to the existing Brush', async () => {
+  await renderOverview(address + '&pins=equipmentDays&date=2026-09-20&trendRange=09-20/09-22&distributionLink=detached', respond);
+  expect(linkButton(detached)).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: '날짜 09-20 필터 해제' }));
+  expect(linkButton(linked)).toBeTruthy();
+  await waitFor(() => expectDistribution('선택 구간', 90, [30, 60]));
+  expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-22');
+});
+
 it('captures the menu view and replaces its workbench keys when switching between saved views', async () => {
   const source = 'PHOTO0103/PM/PM1/Chuck';
   const peer = 'PHOTO0105/PM/PM1/Chuck';
@@ -188,6 +197,9 @@ it('captures the menu view and replaces its workbench keys when switching betwee
     id: 'legacy', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
     context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' },
     page: [...new URLSearchParams(drill.slice(1))],
+  }), testSavedView({
+    id: 'other-period', kind: 'condition-set', savedScopeId: 'MEM',
+    context: { roomNames: ['PHOTO'], from: '2026-09-20T09:00:00', to: '2026-09-26T09:00:00' },
   })]);
   let views: SavedViews | undefined;
   function ViewProbe() {
@@ -210,4 +222,9 @@ it('captures the menu view and replaces its workbench keys when switching betwee
   expect(linkButton(detached)).toBeTruthy();
   expect(screen.getByRole('tab', { name: 'PHOTO0105 · PM1 · Chuck', selected: true })).toBeTruthy();
   expect(new URLSearchParams(location.search).getAll('compareSource')).toEqual([source, peer]);
+
+  await act(async () => { expect(await views?.select('other-period')).toMatchObject({ ok: true }); });
+  const applied = new URLSearchParams(location.search);
+  expect(applied.get('from')).toBe('2026-09-20T09:00:00');
+  for (const key of ['compareSource', 'compareActive', 'distributionLink']) expect(applied.has(key)).toBe(false);
 });

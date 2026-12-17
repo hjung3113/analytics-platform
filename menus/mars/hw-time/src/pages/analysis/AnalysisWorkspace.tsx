@@ -27,7 +27,7 @@ import { drillParams, levelOf, levelRowsOf } from '../table/tableData';
 import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
-import { EquipmentComparisonPanel, type EquipmentComparisonSource } from './EquipmentComparisonPanel';
+import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
 import { FullPeriodTab, MOTION_ANSWERS, MOTION_ANSWER_PANELS, MotionAnswer, motionLayout } from './MotionRangePanels';
 import { createMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
@@ -631,6 +631,9 @@ export function AnalysisWorkspace() {
   const selectionInputs = useAnalysisSelectionInputs(panelDeclarations.table.id);
   const selectionRejected = selectionInputs.rejected.includes(MOTION_EQUIPMENT_KEY);
   const keys = useHwTimeDrillRules(undefined, [...state.rules, ...pinRules,
+    { key: COMPARE_SOURCE_KEY, label: HW_TIME_EQUIPMENT_COMPARISON_MESSAGES.source, repeated: true, valid: raw => !!readComparisonTarget(raw) },
+    { key: COMPARE_ACTIVE_KEY, label: HW_TIME_EQUIPMENT_COMPARISON_MESSAGES.action, valid: raw => !!readComparisonTarget(raw) },
+    { key: DISTRIBUTION_LINK_KEY, label: MOTION_ANSWER_PANELS['motion-distribution'].title, valid: raw => raw === DISTRIBUTION_DETACHED },
     { key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: raw => HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'verdict', label: N.verdict, valid: raw => verdictCodec.decode(raw) !== null },
     { key: 'date', label: N.date, valid: raw => validPanelDate(raw, context.from, context.to) },
@@ -956,26 +959,28 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const context = useQueryContext();
   const { scopeId } = context;
   const { from, to } = context;
-  const comparisons = new Map<string, EquipmentComparisonSource>();
-  for (const target of props.comparisonTargets) {
+  const comparisons = new Map<string, EquipmentComparisonTab>();
+  for (const target of from && to ? props.comparisonTargets : []) {
     const { equipmentId, params } = target;
     const query = queries[params.moduleType];
-    const matrix = query && !query.showingPrevious && query.response?.outcome === 'ok' ? query.response.data : null;
-    if (!from || !to || !matrix?.equipment.includes(equipmentId) || !matrix.modules.includes(params.drillModule)) continue;
+    if (!query) continue;
+    const response = query.showingPrevious ? null : query.response;
+    const id = comparisonSubjectId(target);
+    if (!response || !isAnswered(response.outcome)) {
+      comparisons.set(id, { target, query });
+      continue;
+    }
+    const matrix = response.outcome === 'ok' ? response.data : null;
+    if (!matrix?.equipment.includes(equipmentId) || !matrix.modules.includes(params.drillModule)) continue;
     const cell = matrix.cells.find(cell => cell.equipmentId === equipmentId && cell.moduleId === params.drillModule);
     const value = cell?.motions[params.drillMotion]?.value;
     if (typeof value === 'number' && Number.isFinite(value)) {
-      comparisons.set(comparisonSubjectId(target), { ...target, value, from, to });
+      comparisons.set(id, { target, query, value });
     }
   }
   const comparisonIds = [...comparisons.keys()];
   const requestedActive = pageParam(COMPARE_ACTIVE_KEY);
-  const requestedMatrix = props.comparisonTargets.some(target => {
-    const query = queries[target.params.moduleType];
-    return query?.status === 'loading' || query?.showingPrevious;
-  });
-  const activeComparison = requestedMatrix ? undefined
-    : requestedActive && comparisons.has(requestedActive) ? requestedActive : comparisonIds[0];
+  const activeComparison = requestedActive && comparisons.has(requestedActive) ? requestedActive : comparisonIds[0];
   const writeComparison = (sources: readonly string[], active?: string) => {
     setPage({ [COMPARE_SOURCE_KEY]: sources.length ? sources : null, [COMPARE_ACTIVE_KEY]: active ?? null });
   };
@@ -1508,7 +1513,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         persistenceScope={JSON.stringify([scopeId, savedPanels.config.viewId])}
         persistKey={HW_TIME_WORKSPACE_KEY} label={HW_TIME_WORKSPACE_MESSAGES.workspace} /></FilterNoticeScope>
     </div>
-    {activeComparison && <EquipmentComparisonPanel subjects={[...comparisons.values()]} active={activeComparison}
+    {from && to && activeComparison && <EquipmentComparisonPanel subjects={comparisons} active={activeComparison} from={from} to={to}
       onSelect={active => setPage({ [COMPARE_ACTIVE_KEY]: active })}
       onClose={() => {
         const index = comparisonIds.indexOf(activeComparison);
