@@ -110,11 +110,12 @@ it('restores only sources admitted by the current Motion filter', async () => {
 
 it('keeps the active comparison usable during a secondary matrix read and preserves its failed sibling on close', async () => {
   const secondary = `${first}/TR/TR1/Pick`;
-  const pending = Promise.withResolvers<ApiResponse<unknown>>();
+  let finishMatrix!: (response: ApiResponse<unknown>) => void;
+  const pendingMatrix = new Promise<ApiResponse<unknown>>(resolve => { finishMatrix = resolve; });
   let secondaryReads = 0;
   await renderOverview(`&moduleType=PM&compareSource=${comparisonId(first)}&compareSource=${secondary}`, request => {
     if (request.endpoint === 'hwTime.matrix' && (request.params as { moduleType: string }).moduleType === 'TR' && ++secondaryReads === 1) {
-      return pending.promise;
+      return pendingMatrix;
     }
     return respond(request);
   });
@@ -122,7 +123,7 @@ it('keeps the active comparison usable during a secondary matrix read and preser
   expect(await comparison()).toMatchObject({ referenceLines: [{ value: 4 }] });
   const tabs = within(screen.getByRole('tablist', { name: action }));
   expect(tabs.getByRole('tab', { name: /TR1 · Pick/ })).toBeTruthy();
-  await act(async () => pending.resolve({ outcome: 'timeout', data: null, trust: null, assessments: [], correlationId: 'matrix-retry', recovery: { retryable: true } }));
+  await act(async () => finishMatrix({ outcome: 'timeout', data: null, trust: null, assessments: [], correlationId: 'matrix-retry', recovery: { retryable: true } }));
   fireEvent.click(screen.getByRole('button', { name: '설비 비교 닫기' }));
   expect(new URLSearchParams(location.search).getAll('compareSource')).toEqual([secondary]);
   fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
@@ -134,7 +135,7 @@ it('offers address recovery for malformed workbench keys before issuing analysis
   await renderOverview(`&moduleType=PM&compareSource=${comparisonId(first)}&compareSource=invalid&compareActive=invalid&distributionLink=linked`, respond, { waitForData: false });
   await screen.findByText('필터 값이 올바르지 않습니다');
   expect(requests.some(request => request.endpoint === 'hwTime.matrix')).toBe(false);
-  fireEvent.click(screen.getByRole('button', { name: '초기화', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: '초기화' }));
   const cleared = new URLSearchParams(location.search);
   for (const key of ['compareSource', 'compareActive', 'distributionLink']) expect(cleared.has(key)).toBe(false);
   expect(cleared.get('moduleType')).toBe('PM');
