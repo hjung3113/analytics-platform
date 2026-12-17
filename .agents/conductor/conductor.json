@@ -305,5 +305,6 @@
     "reserved_ports": [
       5173
     ]
-  }
+  },
+  "mailbox_repo": "hjung3113/conductor-engine"
 }
