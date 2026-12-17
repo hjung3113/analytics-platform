@@ -14,19 +14,17 @@ type AnnotationIo = {
 };
 type EditorArgs = { contextKey: string; chartId: string; scopeId: string | null; canAnnotate: boolean; axisKind?: AnnotationQuery['axisKind']; from?: string | null; to?: string | null };
 type AnnotationTarget = { chartId: string; scopeId: string };
-type Draft = { note: string | null; savingGeneration: number | null };
 type Deletion = {
-  pending: string | null;
-  deleting: boolean;
+  deletingId: string | null;
   settled: { id: string; nextId: string | null } | null;
   restoreFocus: string | null;
 };
-const EMPTY_DRAFT: Draft = { note: null, savingGeneration: null };
-const EMPTY_DELETION: Deletion = { pending: null, deleting: false, settled: null, restoreFocus: null };
+const EMPTY_DELETION: Deletion = { deletingId: null, settled: null, restoreFocus: null };
 
 /**
  * The annotation editor: the persisted notes (server-owned, keyed by chartId + Scope), the draft text, save, and the
- * inline delete confirm. The editor's local state belongs to the Context while editing is available.
+ * inline delete confirm. The draft and pre-submit confirmation belong to the Context while editing is available.
+ * Submitted writes also belong to the chart and Scope that received them.
  */
 export function useAnnotationEditor({ contextKey, chartId, scopeId, canAnnotate, axisKind, from, to }: EditorArgs) {
   const { adapter, toast } = usePlatform();
@@ -47,50 +45,64 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
   const enabled = target !== null;
   const annotations = useMemo(() => (enabled ? query.response?.data?.items ?? [] : []), [enabled, query.response]);
   const refetch = query.refetch;
-  const [{ note, savingGeneration }, setDraft] = useContextState(owner, EMPTY_DRAFT);
-  const [{ pending: pendingDelete, deleting, settled, restoreFocus }, setDeletion] = useContextState(owner, EMPTY_DELETION);
+  const targetKey = target && JSON.stringify([target.chartId, target.scopeId]);
+  const writeOwner = JSON.stringify([owner, targetKey]);
+  const [note, setDraft] = useContextState<string | null>(owner, null);
+  const [pending, setPending] = useContextState<string | null>(owner, null);
+  const [savingGeneration, setSavingGeneration] = useContextState<number | null>(writeOwner, null);
+  const [{ deletingId, settled, restoreFocus }, setDeletion] = useContextState(writeOwner, EMPTY_DELETION);
   const saving = savingGeneration !== null;
-  // A completion from a cancelled or replaced operation must not change the active editor.
+  const deleting = deletingId !== null;
+  const pendingDelete = pending ?? deletingId;
+  // A completion stays stale even if the editor returns to the same write target.
   const draftGen = useRef(0);
   const deleteGen = useRef(0);
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusOnConfirm = useRef(false);
-  const committedOwner = useRef(owner);
+  const committed = useRef({ writeOwner, targetKey, refetch });
   useLayoutEffect(() => {
     // Suspense can disconnect layout effects while keeping the same editor and its pending operations.
-    if (committedOwner.current === owner) return;
-    committedOwner.current = owner;
-    draftGen.current++;
-    deleteGen.current++;
-    focusOnConfirm.current = false;
-  }, [owner]);
+    if (committed.current.writeOwner !== writeOwner) {
+      draftGen.current++;
+      deleteGen.current++;
+      focusOnConfirm.current = false;
+    }
+    committed.current = { writeOwner, targetKey, refetch };
+  }, [writeOwner, targetKey, refetch]);
+
+  function refreshAfterWrite() {
+    // A visible matching target needs a refresh even if the initiating editor is stale.
+    // An inactive target is re-read when its query is observed again.
+    if (committed.current.targetKey === targetKey) committed.current.refetch();
+  }
 
   const openEditor = useCallback(() => {
     if (!enabled) return;
     draftGen.current++;
-    setDraft({ note: '', savingGeneration: null });
-  }, [enabled, setDraft]);
+    setDraft('');
+    setSavingGeneration(null);
+  }, [enabled, setDraft, setSavingGeneration]);
   const closeEditor = useCallback(() => {
     draftGen.current++;
-    setDraft(EMPTY_DRAFT);
-  }, [setDraft]);
-  const setNote = (note: string) => setDraft(previous => ({ ...previous, note }));
+    setDraft(null);
+    setSavingGeneration(null);
+  }, [setDraft, setSavingGeneration]);
 
   async function saveNote(range: Selection) {
     const text = (note ?? '').trim();
     if (!target || !text || saving || !adapter) return;
     const gen = draftGen.current;
     const failed = () => { if (gen === draftGen.current) toast(m('chartAnnotationSaveError')); };
-    setDraft(previous => ({ ...previous, savingGeneration: gen }));
+    setSavingGeneration(gen);
     try {
       const res = await adapter.saveAnnotation({ ...target, from: range.from, to: range.to, text });
       if (res.outcome !== 'ok') failed();
       else {
-        refetch();
+        refreshAfterWrite();
         if (gen === draftGen.current) { closeEditor(); toast(m('chartAnnotationSaved')); }
       }
     } catch { failed(); } finally {
-      setDraft(previous => previous.savingGeneration === gen ? { ...previous, savingGeneration: null } : previous);
+      setSavingGeneration(previous => previous === gen ? null : previous);
     }
   }
 
@@ -104,28 +116,28 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
       if (stale()) return;
       toast(m('chartAnnotationDeleteError'));
       const restore = focusOnConfirm.current;
-      setDeletion(previous => ({ ...previous, pending: null, deleting: false, restoreFocus: restore ? id : previous.restoreFocus }));
+      setPending(null);
+      setDeletion(previous => ({ ...previous, deletingId: null, restoreFocus: restore ? id : previous.restoreFocus }));
       focusOnConfirm.current = false;
     };
-    setDeletion(previous => ({ ...previous, deleting: true }));
+    setPending(null);
+    setDeletion(previous => ({ ...previous, deletingId: id }));
     try {
       const res = await adapter.deleteAnnotation({ ...target, id });
-      if (stale()) {
-        // The server removed the note; the session list is keyed by chart and Scope only, so it must still reload.
-        if (res.outcome === 'ok') refetch();
-        return;
-      }
       if (res.outcome !== 'ok') { failed(); return; }
-      toast(m('chartAnnotationDeleted'));
-      setDeletion(previous => ({ ...previous, settled: { id, nextId } }));
-      refetch();
+      if (!stale()) {
+        toast(m('chartAnnotationDeleted'));
+        setDeletion(previous => ({ ...previous, settled: { id, nextId } }));
+      }
+      refreshAfterWrite();
     } catch { failed(); }
   }
 
   /** The delete the server accepted is gone from the list: drop the settled marker and the confirm. */
   const endSettled = useCallback(() => {
+    setPending(null);
     setDeletion(previous => ({ ...EMPTY_DELETION, restoreFocus: previous.restoreFocus }));
-  }, [setDeletion]);
+  }, [setPending, setDeletion]);
   const setRestoreFocus = useCallback((restoreFocus: string | null) => {
     setDeletion(previous => ({ ...previous, restoreFocus }));
   }, [setDeletion]);
@@ -133,14 +145,15 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
   /** The confirm row's Cancel: keep the note and hand focus back to the button that opened the confirm. */
   function cancelConfirm(id: string) {
     if (deleting) return;
-    setDeletion(previous => ({ ...previous, pending: null, restoreFocus: id }));
+    setPending(null);
+    setRestoreFocus(id);
   }
 
   return {
     query, annotations, refetch,
-    note, setNote, saving, openEditor, closeEditor, saveNote,
+    note, setNote: (text: string) => setDraft(text), saving, openEditor, closeEditor, saveNote,
     pendingDelete, startDelete: (pending: string) => {
-      if (enabled) setDeletion(previous => ({ ...previous, pending }));
+      if (enabled) setPending(pending);
     }, deleting, deleteNote, cancelConfirm,
     deleteButtons, focusOnConfirm,
     settled, endSettled, restoreFocus, setRestoreFocus,

@@ -964,6 +964,109 @@ describe('author-only annotation delete (#399, ADR-0041)', () => {
     expect(result.current.pendingDelete).toBe('x1');
   });
 
+  function mountSwitchableChart(adapter: PlatformAdapter) {
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const tree = (chartId: string) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <ToastProbe />
+      <AnalysisChartFrame chartId={chartId} title="Chart" series={series} unit="ea" />
+    </PlatformProvider></I18nProvider>;
+    const view = render(tree('chart-1'));
+    return (chartId: string) => view.rerender(tree(chartId));
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
+  }
+
+  it('keeps the next chart’s confirmation and focus when the previous chart’s delete rejects (#3633)', async () => {
+    const f = fixture();
+    f.rows.push(note('x1', 'First chart note', true), note('x2', 'Second chart note', true, { chartId: 'chart-2' }));
+    const deletion = deferred<ApiResponse<{ id: string }>>();
+    const finishSecondDelete = deferred<void>();
+    const deleteRow = f.del.getMockImplementation()!;
+    f.del.mockReturnValueOnce(deletion.promise)
+      .mockImplementationOnce(ref => finishSecondDelete.promise.then(() => deleteRow(ref)));
+    const switchChart = mountSwitchableChart(f.adapter);
+    fireEvent.click(await screen.findByRole('button', { name: '삭제: First chart note' }));
+    fireEvent.click(screen.getByRole('button', { name: '삭제 확정' }));
+    expect(f.del).toHaveBeenCalledExactlyOnceWith({ chartId: 'chart-1', scopeId: 'MEM', id: 'x1' });
+
+    switchChart('chart-2');
+    fireEvent.click(await screen.findByRole('button', { name: '삭제: Second chart note' }));
+    const group = screen.getByRole('group', { name: '삭제 확인: Second chart note' });
+    const confirm = within(group).getByRole('button', { name: '삭제 확정' });
+    expect.soft(confirm).not.toHaveAttribute('aria-disabled', 'true');
+    expect(confirm).toHaveFocus();
+    fireEvent.click(confirm);
+    expect.soft(f.del).toHaveBeenNthCalledWith(2, { chartId: 'chart-2', scopeId: 'MEM', id: 'x2' });
+
+    await act(async () => { deletion.reject(new Error('Synthetic rejection')); });
+    expect.soft(group).toBeInTheDocument();
+    expect.soft(confirm).toHaveFocus();
+    expect.soft(confirm).toHaveAttribute('aria-disabled', 'true');
+    expect.soft(screen.queryByText('주석을 삭제하지 못했습니다.')).toBeNull();
+    await act(async () => { finishSecondDelete.resolve(); });
+    await waitFor(() => expect(screen.queryByText(/Second chart note/)).toBeNull());
+    expect(screen.getByRole('button', { name: '구간 선택' })).toHaveFocus();
+  });
+
+  it.each([['B', 'chart-2'], ['A after returning from B', 'chart-1']])(
+    'keeps the draft, focus and active save on %s when the original save succeeds (#3633)',
+    async (_destination, chartId) => {
+      const f = fixture();
+      f.rows.push(note('x2', 'Second chart note', false, { chartId: 'chart-2' }));
+      const originalSave = deferred<ApiResponse<ChartAnnotation>>();
+      const nextSave = deferred<ApiResponse<ChartAnnotation>>();
+      f.save.mockReturnValueOnce(originalSave.promise).mockReturnValueOnce(nextSave.promise);
+      const switchChart = mountSwitchableChart(f.adapter);
+      await brushAndOpenNote();
+      const input = screen.getByRole('textbox', { name: '주석 내용' });
+      const submit = screen.getByRole('button', { name: '저장' });
+      fireEvent.change(input, { target: { value: 'Original draft' } });
+      fireEvent.click(submit);
+      expect(f.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        chartId: 'chart-1', scopeId: 'MEM', text: 'Original draft',
+      }));
+
+      switchChart('chart-2');
+      await screen.findByText(/Second chart note/);
+      if (chartId === 'chart-1') {
+        await act(async () => { switchChart(chartId); });
+      }
+      expect(input).toHaveValue('Original draft');
+      expect.soft(submit).toBeEnabled();
+      fireEvent.change(input, { target: { value: 'Current draft' } });
+      fireEvent.click(submit);
+      expect.soft(f.save).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        chartId, scopeId: 'MEM', text: 'Current draft',
+      }));
+      expect(submit).toBeDisabled();
+      input.focus();
+
+      const readsBeforeCompletion = f.list.mock.calls.length;
+      const saved = note('x1', 'Original draft', true);
+      f.rows.push(saved);
+      await act(async () => { originalSave.resolve({ ...envelope, outcome: 'ok', data: saved }); });
+      expect.soft(screen.queryByRole('textbox', { name: '주석 내용' })).toBe(input);
+      expect(input).toHaveValue('Current draft');
+      expect.soft(input).toHaveFocus();
+      expect.soft(submit).toBeDisabled();
+      expect.soft(screen.queryByText('주석을 저장했습니다.')).toBeNull();
+      if (chartId === 'chart-1') {
+        expect(await screen.findByText(/: Original draft/)).toBeVisible();
+      } else {
+        expect(f.list).toHaveBeenCalledTimes(readsBeforeCompletion);
+        switchChart('chart-1');
+        expect(await screen.findByText(/: Original draft/)).toBeVisible();
+      }
+      await act(async () => { nextSave.resolve(none_('forbidden')); });
+    },
+  );
+
   it.each(['delete', 'save'] as const)('finishes a pending annotation %s while Suspense hides the Frame (#3609)', async operation => {
     const f = fixture();
     f.rows.push(note('x1', 'Existing note', true));
