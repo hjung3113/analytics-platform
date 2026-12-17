@@ -99,8 +99,9 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
   const [search, setSearch] = useState('');
   const [showHidden, setShowHidden] = useState(false);
   const [chipsOpen, setChipsOpen] = useState(false);
-  // #3928: the chip a keyboard activation asked to remove. Its button unmounts with the accepted change, so focus is recovered after it renders.
-  const [removedChip, setRemovedChip] = useState<string | null>(null);
+  // #3928: the chip a keyboard activation asked to remove, with the list order at activation (the owner may drop it from `groups` in the
+  // same change). Its button unmounts with the accepted change, so focus is recovered after it renders.
+  const [removedChip, setRemovedChip] = useState<{ id: string; order: readonly string[] } | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
   const chipRowRef = useRef<HTMLDivElement | null>(null);
   const compact = props.density === 'compact';
@@ -125,18 +126,19 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
   }
   useEffect(() => {
     if (removedChip === null) return;
-    // A controlled owner that rejects the change keeps the chip: the request ends here, so a later unrelated update never
-    // moves focus. An owner that already moved focus elsewhere in onChange keeps that move.
-    const order = allItems.findIndex(item => item.id === removedChip);
-    if (props.mode !== 'multiple' || props.value.includes(removedChip)
-      || (document.activeElement !== null && document.activeElement !== document.body)) { setRemovedChip(null); return; }
-    // Selection order: the next chip after the removed one, else the previous one, among the chips rendered (enabled, not folded).
-    const position = (button: HTMLButtonElement) => allItems.findIndex(item => item.id === button.dataset.selectionChip);
+    // A rejected change leaves the button focused: the request ends here, so a later unrelated update never moves focus. An
+    // owner that moves focus after the accepted change keeps that move.
+    if (props.mode !== 'multiple' || (document.activeElement !== null && document.activeElement !== document.body)) { setRemovedChip(null); return; }
+    // Selection order: the next chip after the removed one, else the previous one, among the chips rendered (enabled, not folded)
+    // in the order held at activation; a chip added in the same change has no place in it.
+    const index = removedChip.order.indexOf(removedChip.id);
+    const position = (button: HTMLButtonElement) => removedChip.order.indexOf(button.dataset.selectionChip ?? '');
     const rendered = Array.from(chipRowRef.current?.querySelectorAll<HTMLButtonElement>('[data-selection-chip]') ?? []);
-    const next = rendered.find(button => position(button) > order) ?? rendered.reverse().find(button => position(button) < order);
+    const next = rendered.find(button => position(button) > index)
+      ?? rendered.reverse().find(button => position(button) >= 0 && position(button) < index);
     (next ?? searchInput.current)?.focus();
     setRemovedChip(null);
-  }, [removedChip, props.mode, props.value, props.groups, allItems]);
+  }, [removedChip, props.mode, props.value, props.groups]);
   const statusText = props.mode === 'multiple'
     ? copy.selectedCount(props.value.length)
     : props.value ? copy.selectedItem(allItems.find(item => item.id === props.value)?.label ?? copy.none) : copy.none;
@@ -158,7 +160,13 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
       {shown.map(item => enabled.has(item.id)
         ? <button key={item.id} type="button" data-selection-chip={item.id} aria-label={copy.removeSelection(item.label)}
           // `detail` is 0 for Enter, Space and assistive activation; a pointer click keeps its own focus behaviour.
-          onClick={event => { if (event.detail === 0) setRemovedChip(item.id); toggle([item.id], false); }}
+          onClick={event => {
+            const focused = event.detail === 0 && document.activeElement === event.currentTarget;
+            if (focused) setRemovedChip({ id: item.id, order: allItems.map(item => item.id) });
+            toggle([item.id], false);
+            // The owner left the chip's button during onChange (a blur or a focus move): keep that choice.
+            if (focused && document.activeElement !== event.currentTarget) setRemovedChip(null);
+          }}
           className={cn(chipClass, 'pr-1 text-text-primary hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring')}>
           <span className="truncate">{item.label}</span><X className="size-3 shrink-0 text-text-muted" aria-hidden /></button>
         : <span key={item.id} className={cn(chipClass, 'text-text-muted')}><span className="truncate">{item.label}</span></span>)}

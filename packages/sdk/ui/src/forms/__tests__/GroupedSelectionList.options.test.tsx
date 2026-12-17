@@ -197,6 +197,56 @@ describe('GroupedSelectionList chip keyboard removal (#3928)', () => {
     expect(screen.getByRole('checkbox', { name: 'Alpha' })).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
   });
+  const catalog = [{ id: 'g', label: 'Group', items: [
+    { id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta' }, { id: 'c', label: 'Gamma' }, { id: 'd', label: 'Delta' },
+  ] }];
+  it('moves focus by the order at activation when the owner removes the chip from the list in the same change', async () => {
+    const user = userEvent.setup();
+    function Owner() {
+      const [value, onChange] = useState(catalog[0]!.items.map(item => item.id));
+      const [list, setList] = useState(catalog);
+      return <GroupedSelectionList mode="multiple" groups={list} value={value} aria-label="Choices" selectionSummary="chips"
+        onChange={ids => { onChange(ids); setList([{ ...catalog[0]!, items: catalog[0]!.items.filter(item => ids.includes(item.id)) }]); }} />;
+    }
+    render(<Owner />);
+    chip('Gamma').focus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('checkbox', { name: 'Gamma' })).toBeNull();
+    expect(chip('Delta')).toHaveFocus();
+  });
+  it('moves to the next chip when the last chip leaves the collapsed row', async () => {
+    const user = userEvent.setup();
+    function Owner() {
+      const [value, onChange] = useState(many[0]!.items.map(item => item.id));
+      return <GroupedSelectionList mode="multiple" groups={many} value={value} onChange={onChange} aria-label="Choices" selectionSummary="chips" />;
+    }
+    render(<Owner />);
+    expect(screen.queryByRole('button', { name: 'Item 8 선택 해제' })).toBeNull();
+    chip('Item 0').focus();
+    await user.keyboard('{Enter}');
+    expect(chip('Item 1')).toHaveFocus();
+  });
+  it('keeps the blur an owner makes while rejecting, through a later update that drops the chip, and serves a fresh accepted activation', async () => {
+    const user = userEvent.setup();
+    function Owner({ accept, drop }: { accept: boolean; drop?: boolean }) {
+      const [value, onChange] = useState(['a', 'b']);
+      return <GroupedSelectionList mode="multiple" groups={groups} value={drop ? value.filter(id => id !== 'a') : value} aria-label="Choices" selectionSummary="chips"
+        onChange={ids => { if (accept) onChange(ids); else (document.activeElement as HTMLButtonElement | null)?.blur(); }} />;
+    }
+    const { rerender } = render(<Owner accept={false} />);
+    chip('Alpha').focus();
+    await user.keyboard('{Enter}');
+    expect(chip('Alpha')).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+    rerender(<Owner accept={false} />);
+    rerender(<Owner accept={false} drop />);
+    expect(screen.queryByRole('button', { name: 'Alpha 선택 해제' })).toBeNull();
+    expect(document.body).toHaveFocus();
+    rerender(<Owner accept />);
+    chip('Beta').focus();
+    await user.keyboard('{Enter}');
+    expect(chip('Alpha')).toHaveFocus();
+  });
 });
 
 describe('GroupedSelectionList single field header (#2409)', () => {
