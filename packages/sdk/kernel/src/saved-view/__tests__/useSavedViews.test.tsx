@@ -887,6 +887,76 @@ it('in-page changes after picking show 수정됨 and keep the selection; Back to
   expect(window.sessionStorage.getItem(KEY)).toBeNull();
 });
 
+describe('Context reset on saved-view selection', () => {
+  const nextPeriod = { ...period, to: '2026-09-03T00:00:00' };
+
+  function mountWithReset(saved: ReturnType<typeof viewOf>, menuId: string, resetKey: string) {
+    const declared = createRegistry({
+      spaces: [testSpace({ homeMenuId: menuId })], groups: registry.groups, menus: [{
+        ...menu(menuId, '/', true, true), pageKeys: [resetKey, 'sort', 'marker'],
+        contextResetKeys: [resetKey], savedViewResetKeys: ['marker'],
+      }],
+    });
+    function ResetProbe() {
+      useSavedViewSupport({ ...support, menuId, pageKeys: [resetKey, 'sort'] });
+      return <NoSupportProbe />;
+    }
+    window.history.replaceState(null, '', `${at(declared.menus, 0).path}${query(['L1'])}&${resetKey}=outgoing&sort=ascending&marker=old&foreign=kept`);
+    render(<I18nProvider><PlatformProvider registry={declared} adapter={testAdapter({ session: () => session })}
+      savedViews={createFakeStore([saved])}><ResetProbe /></PlatformProvider></I18nProvider>);
+  }
+
+  it.each([
+    ['home', 'resultSelection'],
+    ['inventory-analysis', 'resultPage'],
+  ])('changes Context and drops declared result state in one navigation for %s', async (menuId, resetKey) => {
+    const saved = viewOf({ id: 'changed', context: { ...nextPeriod, lineNames: ['L1'] } });
+    mountWithReset(saved, menuId, resetKey);
+    await waitFor(() => expect(views.status).toBe('ready'));
+    const initial = window.location.pathname + window.location.search;
+    const push = vi.spyOn(window.history, 'pushState');
+    const replace = vi.spyOn(window.history, 'replaceState');
+    await act(async () => { expect(await views.select(saved.id)).toMatchObject({ ok: true }); });
+    expect(push).toHaveBeenCalledTimes(1);
+    const destination = new URL(String(push.mock.calls[0]?.[2]), window.location.origin);
+    expect(destination.searchParams.get('to')).toBe(nextPeriod.to);
+    expect(destination.searchParams.get(resetKey)).toBeNull();
+    expect(destination.searchParams.get('marker')).toBeNull();
+    expect(destination.searchParams.get('sort')).toBe('ascending');
+    expect(destination.searchParams.get('foreign')).toBe('kept');
+    expect(replace.mock.calls.every(([, , href]) => href === initial)).toBe(true);
+    expect(window.location.href).toBe(destination.href);
+    expect(host.page).toEqual([['sort', 'ascending']]);
+  });
+
+  it('preserves page state when the condition set leaves applied Context unchanged', async () => {
+    const saved = viewOf({ id: 'same', context: { ...period, lineNames: ['L1'], roomNames: ['R1'] } });
+    mountWithReset(saved, 'home', 'resultSelection');
+    await waitFor(() => expect(views.status).toBe('ready'));
+    const initial = window.location.href;
+    await act(async () => {
+      expect(await views.select(saved.id)).toMatchObject({ ok: true, unsupported: [{ kind: 'context', key: 'roomNames' }] });
+    });
+    expect(views.selected?.view.id).toBe(saved.id);
+    expect(window.location.href).toBe(initial);
+    expect(host.page).toEqual([['resultSelection', 'outgoing'], ['sort', 'ascending'], ['marker', 'old']]);
+  });
+
+  it('restores an explicit menu view’s saved result state with its changed Context', async () => {
+    const saved = viewOf({ id: 'menu-view', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1,
+      context: { ...nextPeriod, lineNames: ['L1'] }, page: [['resultSelection', 'saved'], ['sort', 'descending']] });
+    mountWithReset(saved, 'home', 'resultSelection');
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await act(async () => { expect(await views.select(saved.id)).toMatchObject({ ok: true }); });
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('to')).toBe(nextPeriod.to);
+    expect(params.get('resultSelection')).toBe('saved');
+    expect(params.get('sort')).toBe('descending');
+    expect(params.get('marker')).toBeNull();
+    expect(params.get('foreign')).toBe('kept');
+  });
+});
+
 const drillPageKeys = ['level', 'detail', 'basis', 'row', 'filter'];
 const drillSupport = { ...support, pageKeys: drillPageKeys };
 const drillLabel = { ko: '단계', en: 'Level' };
