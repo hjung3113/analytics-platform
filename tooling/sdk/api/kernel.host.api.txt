@@ -45,6 +45,7 @@ paneHref | function | function paneHref(registry: @ap/kernel#Registry, screen: @
 prepareSavedViewPreview | function | function prepareSavedViewPreview(view: Extract<@ap/contracts#SavedView, { kind: 'menu-view'; }>, support: @ap/contracts#SavedViewSupport, host: @ap/kernel/host#HostPlatform): { href: string; } | { reason: 'unavailable' | RestoreFailure; }
 queryRecoveryEvidence | function | function queryRecoveryEvidence(response: @ap/contracts#ApiResponse<unknown>, host: Current): Evidence | undefined
 registerLentPanel | function | function registerLentPanel(source: Source~kernel, registration: @ap/kernel#LentPanelRegistration | ComponentType<@ap/kernel#LentPanelProps>): void
+registerMainScrollReset | function | function registerMainScrollReset(element: HTMLElement, reset: () => void): () => void
 retireAddressStateSession | function | function retireAddressStateSession(store: @ap/contracts#AddressStateStore, userId: string): null | string | undefined
 textFor | function | function textFor(key: @ap/kernel#Key, lang: @ap/kernel#Lang): string
 useAdapterRequest | function | function useAdapterRequest<T>(run: (signal: AbortSignal) => Promise<T>, key: unknown, enabled?: boolean, options?: { shared?: boolean; }): @ap/kernel#RequestState<T>

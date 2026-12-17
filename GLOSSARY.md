@@ -739,6 +739,12 @@ _Avoid_: 분석 조건(단독) — 메뉴 화면의 페이지 조건과 섞인�
 **공유 스냅샷** (`ShareSnapshot`):
 짧은 공유 링크가 가리키는 발급 시점의 적용 조건. 메뉴 ID와 v1 경로·쿼리를 보관하며, 열면 받은 사람의 권한으로 다시 조회한다. 이름·레이아웃 등을 저장하는 뷰와 메뉴 요건을 서버에 전달하는 메뉴 선언 스냅샷은 별개다([ADR-0179](docs/adr/0179-share-snapshot-port.md)).
 
+**조건 세트**:
+메뉴 사이에서 재사용할 수 있도록 조회 조건을 담는 저장된 뷰. [Kernel §21.1](docs/contract/kernel/21-01-save-unit.md)
+
+**메뉴 뷰**:
+한 메뉴에서 다시 열 수 있도록 적용 조건과 지원하는 화면 상태를 담는 저장된 뷰. [Kernel §21.1](docs/contract/kernel/21-01-save-unit.md)
+
 **공유 그룹** (저장된 뷰 공유 대상):
 저장된 뷰를 공유받는 사람 묶음. 사용자가 만들고 멤버를 관리하며, 멤버십은 뷰 객체 접근만 주고 메뉴·Scope 권한은 주지 않는다([06 §21.2](docs/contract/kernel/21-02-ownership-sharing.md#212-소유공유-decided), [ADR-0099](docs/adr/0099-server-saved-view-persistence.md)). 조직 팀(인사/SSO 원천)과 같은 계약이다. 코드의 종류 값은 `ViewGroup.kind: 'custom'`이며 커스텀 조회 그룹의 `customGroup`·`custom-group`과 다르다.
 _Avoid_: 커스텀 그룹 — 이 묶음의 옛 이름이다. 커스텀 조회 그룹 — 조회 조건에서 고른 대상 묶음이다(«공정 범위와 설비 그룹»). 공유 그룹은 사람을 묶고, 커스텀 조회 그룹은 조회 대상을 묶는다.
