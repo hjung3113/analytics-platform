@@ -459,7 +459,7 @@ it.each(cases)('$panel table selection restores its checkbox and exact summary f
 });
 
 it.each(cases)('$panel plot selection writes its mark without repurposing link filters', async item => {
-  const panel = await mount(item.chart, item.panel, item.address);
+  const panel = await mount(item.chart, item.panel, item.address + '&distributionLink=detached');
   const count = requests.length;
   const push = vi.spyOn(window.history, 'pushState');
   await emit(panel, 'click', { componentType: 'series', seriesIndex: 0, dataIndex: item.point ?? 0 });
@@ -471,6 +471,7 @@ it.each(cases)('$panel plot selection writes its mark without repurposing link f
   expect(push).toHaveBeenCalledTimes(1);
   const pushed = new URL(String(push.mock.calls[0]?.[2]), window.location.origin);
   expect(pushed.searchParams.get(item.key)).toBe(params().get(item.key));
+  expect(pushed.searchParams.has('distributionLink')).toBe(!item.daily);
   if (item.daily) expect(pushed.searchParams.get('date')).toBe(date);
   else expect(requests).toHaveLength(count);
 });

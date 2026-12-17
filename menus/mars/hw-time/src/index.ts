@@ -9,12 +9,13 @@ import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, MOTION_EQUIPMENT_KEY } from './en
 import { HW_TIME_DRILL, MOTION_BASIS_KEY } from './shared/historySummary';
 import { CHART_MARK_PAGE_KEYS } from './shared/chartMarkKeys';
 import { HW_TIME_FILTER_HIDDEN_KEYS, HW_TIME_FILTER_KEYS, HW_TIME_FILTER_REPEATED_KEYS } from './shared/useHwTimeFilter';
+import { COMPARE_SOURCE_KEY, WORKBENCH_PAGE_KEYS } from './shared/workbenchAddress';
 
 // S0: data only; panel implementations retain their lazy route boundary.
 export { panelDeclarations } from './panels';
 
 const OPTION_KEYS = ['barsSort', 'barsGroup', 'barsMinMax', 'align', 'trend', 'pins'];
-const PAGE_KEYS = ['drillModule', 'drillMotion', MOTION_BASIS_KEY, 'row', 'sort', 'page', 'focus', 'verdict', 'date', ...OPTION_KEYS, ...Object.values(HW_TIME_FILTER_KEYS)];
+const PAGE_KEYS = ['drillModule', 'drillMotion', MOTION_BASIS_KEY, 'row', 'sort', 'page', 'focus', 'verdict', 'date', ...OPTION_KEYS, ...Object.values(HW_TIME_FILTER_KEYS), ...WORKBENCH_PAGE_KEYS];
 const SAVED_VIEW_SUPPORT: SavedViewSupport = {
   menuId: 'hw-time', menuSchemaVersion: 1, contextKeys: ['time', 'roomNames', 'line', 'prcGroup', 'condition', 'selection'],
   pageKeys: PAGE_KEYS.filter(key => key !== 'page' && key !== 'focus'),
@@ -37,9 +38,9 @@ export const manifests: MenuEntry[] = [
     savedViewResetKeys: CHART_MARK_PAGE_KEYS,
     features: { ...NO_FEATURES, board: true, export: true },
     pageKeys: [...PAGE_KEYS, 'returnTo', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS],
-    repeatedPageKeys: [...HW_TIME_FILTER_REPEATED_KEYS, 'pins', MOTION_EQUIPMENT_KEY, ...CHART_MARK_PAGE_KEYS],
+    repeatedPageKeys: [...HW_TIME_FILTER_REPEATED_KEYS, 'pins', MOTION_EQUIPMENT_KEY, ...CHART_MARK_PAGE_KEYS, COMPARE_SOURCE_KEY],
     hiddenPageKeys: [...HW_TIME_FILTER_HIDDEN_KEYS, ...OPTION_KEYS],
-    contextResetKeys: ['date', 'moduleType', 'drillMotion', MOTION_BASIS_KEY, 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS],
+    contextResetKeys: ['date', 'moduleType', 'drillMotion', MOTION_BASIS_KEY, 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', MOTION_EQUIPMENT_KEY, TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, ...WORKBENCH_PAGE_KEYS],
     drill: HW_TIME_DRILL,
     panels: Object.values(panelDeclarations),
     chartFields: HW_TIME_CHART_FIELDS,

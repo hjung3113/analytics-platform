@@ -25,6 +25,53 @@ async function copyAddress(page: Page) {
 test.describe('short state addresses', () => {
   test.beforeEach(async ({ page }) => { await signInAs(page, 'engineer'); });
 
+  test('restores HW Time comparison and a detached distribution from the short address in a fresh browser context', async ({ browser, context, page, baseURL }, testInfo) => {
+    if (!baseURL) throw new Error('Expected the configured mock origin');
+    const legacy = PATH + '?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=12-03/12-04';
+    const source = 'PHOTO0103/PM/PM1/Pump';
+    const peer = 'PHOTO0105/PM/PM1/Pump';
+    const comparisons = new URLSearchParams([['compareSource', source], ['compareSource', peer], ['compareActive', peer]]);
+    const compare = (tab: Page) => tab.getByRole('region', { name: '다른 설비와 비교', exact: true });
+    const trend = (tab: Page) => tab.locator('[data-dock-panel="default-trend"]');
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto(`${legacy}&${comparisons}`);
+    await expect(page).toHaveURL(SHORT);
+    const linked = page.url();
+    await trend(page).getByRole('button', { name: '구간 분포 연결됨', exact: true }).click();
+    await expect(trend(page).getByRole('button', { name: '구간 분포 연결 해제됨', exact: true })).toBeVisible();
+    await expect(page).not.toHaveURL(linked);
+    const copied = await copyAddress(page);
+    expect(copied).toMatch(SHORT);
+    const recipient = await browser.newContext({ baseURL, viewport: page.viewportSize(), locale: 'ko-KR' });
+    const seen: string[] = [];
+    recipient.on('request', request => { seen.push(request.url()); });
+    try {
+      const arrival = await recipient.newPage();
+      await signInAs(arrival, 'engineer');
+      const id = new URL(copied).searchParams.get('s');
+      const open = arrival.waitForResponse(response => {
+        if (new URL(response.url()).pathname !== MOCK_ADDRESS_ENDPOINT) return false;
+        const command = response.request().postDataJSON();
+        return command?.op === 'open' && command.id === id;
+      });
+      await arrival.goto(copied);
+      expect((await open).ok()).toBe(true);
+      await expect(arrival).toHaveURL(copied);
+      const tabs = compare(arrival).getByRole('tab');
+      await expect(tabs).toHaveCount(2);
+      await expect(tabs.nth(0)).toHaveAccessibleName('PHOTO0103 · PM1 · Pump');
+      await expect(tabs.nth(1)).toHaveAccessibleName('PHOTO0105 · PM1 · Pump');
+      await expect(compare(arrival).getByRole('tab', { selected: true })).toHaveAccessibleName('PHOTO0105 · PM1 · Pump');
+      await expect(trend(arrival).getByRole('button', { name: '구간 분포 연결 해제됨', exact: true })).toBeVisible();
+      await expect(arrival.locator('[data-dock-panel="motion-distribution"]').getByRole('group', { name: '전체 기간', exact: true })).toBeVisible();
+      await expect(arrival.locator('[data-dock-panel="motion-breakdown"]').getByRole('group', { name: '선택 구간', exact: true })).toBeVisible();
+      await evidence(arrival, testInfo, '4061-state-address-restores-workbench');
+    } finally {
+      await recipient.close();
+      expect(foreignRequests(seen, baseURL)).toEqual([]);
+    }
+  });
+
   test('menu navigation writes an id that survives refresh and Back/Forward', async ({ page }, testInfo) => {
     await page.goto(LEGACY);
     await expect(page).toHaveURL(SHORT);

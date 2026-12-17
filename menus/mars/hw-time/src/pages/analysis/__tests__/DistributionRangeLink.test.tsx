@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { MenuQuery } from '@ap/contracts';
-import { memoryStorage } from '@ap/kernel/testing';
+import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { HwTimeMotionDays, HwTimeRuns } from '../../../endpoints';
 import { answer, renderOverview, requests, settle } from '../test-support';
@@ -97,7 +97,8 @@ it('reuses the scoped distribution while applying, detaching, clearing and relin
   const range = source.querySelector('[data-motion-range]');
   const tabs = screen.getAllByRole('tab');
   const panels = ['motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', 'table'].map(panel);
-  const originalUrl = window.location.href;
+  const originalQuery = new URLSearchParams(window.location.search);
+  originalQuery.sort();
   const baseline = requests.length;
   expect(requests.filter(request => request.endpoint === 'hwTime.motionDays')).toEqual([
     expect.objectContaining({ params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' },
@@ -144,7 +145,9 @@ it('reuses the scoped distribution while applying, detaching, clearing and relin
   expect(trend().getByRole('grid')).toBeTruthy();
   fireEvent.click(linkButton(detached));
   expectDistribution('선택 구간', 60, [10, 50]);
-  expect(window.location.href).toBe(originalUrl);
+  const relinkedQuery = new URLSearchParams(window.location.search);
+  relinkedQuery.sort();
+  expect(relinkedQuery.toString()).toBe(originalQuery.toString());
   expect(new URLSearchParams(location.search).get('motionEquipment')).toBe('PHOTO0105');
   screen.getAllByRole('tab').forEach((tab, index) => expect(tab).toBe(tabs[index]));
   ['motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', 'table']
@@ -157,10 +160,71 @@ it('isolates the receiver from a shared Brush while detached and relinks to the 
   await renderOverview(address + '&trendRange=09-20/09-22', respond);
   expectDistribution('선택 구간', 90, [30, 60]);
   fireEvent.click(linkButton(linked));
+  expect(new URLSearchParams(location.search).get('distributionLink')).toBe('detached');
   expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-22');
   expectDistribution('전체 기간', 240, [120, 120]);
   fireEvent.click(trend().getByRole('button', { name: '구간 지우기' }));
   expect(new URLSearchParams(location.search).has('trendRange')).toBe(false);
   fireEvent.click(linkButton(detached));
+  expect(new URLSearchParams(location.search).has('distributionLink')).toBe(false);
   expectDistribution('전체 기간', 240, [120, 120]);
+});
+
+it('restores a detached receiver independently of an address-carried Brush', async () => {
+  await renderOverview(address + '&trendRange=09-20/09-22&distributionLink=detached', respond);
+  expect(linkButton(detached).getAttribute('aria-pressed')).toBe('false');
+  expectDistribution('전체 기간', 240, [120, 120]);
+  expect(within(panel('motion-breakdown')).getByRole('group', { name: '선택 구간' }).textContent).toContain('90건');
+  fireEvent.click(linkButton(detached));
+  expectDistribution('선택 구간', 90, [30, 60]);
+  expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-22');
+});
+
+it('clearing an applied date relinks the distribution to the existing Brush', async () => {
+  await renderOverview(address + '&pins=equipmentDays&date=2026-09-20&trendRange=09-20/09-22&distributionLink=detached', respond);
+  expect(linkButton(detached)).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: '날짜 09-20 필터 해제' }));
+  expect(linkButton(linked)).toBeTruthy();
+  await waitFor(() => expectDistribution('선택 구간', 90, [30, 60]));
+  expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-22');
+});
+
+it('captures the menu view and replaces its workbench keys when switching between saved views', async () => {
+  const source = 'PHOTO0103/PM/PM1/Chuck';
+  const peer = 'PHOTO0105/PM/PM1/Chuck';
+  const page = new URLSearchParams([['compareSource', source], ['compareSource', peer], ['compareActive', peer], ['distributionLink', 'detached']]);
+  const savedViews = createFakeSavedViewStore([testSavedView({
+    id: 'legacy', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
+    context: { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' },
+    page: [...new URLSearchParams(drill.slice(1))],
+  }), testSavedView({
+    id: 'other-period', kind: 'condition-set', savedScopeId: 'MEM',
+    context: { roomNames: ['PHOTO'], from: '2026-09-20T09:00:00', to: '2026-09-26T09:00:00' },
+  })]);
+  let views: SavedViews | undefined;
+  function ViewProbe() {
+    views = useSavedViews();
+    return null;
+  }
+  await renderOverview(`${drill}&${page}`, respond, { savedViews, children: <ViewProbe /> });
+  await waitFor(() => expect(views?.status).toBe('ready'));
+  await act(async () => {
+    expect(await views?.saveAs({ name: 'Workbench', kind: 'menu-view' })).toMatchObject({
+      ok: true, value: { view: { page: expect.arrayContaining([...page]) } },
+    });
+  });
+  const savedId = views?.selected?.view.id;
+  expect(savedId).toBeDefined();
+  await act(async () => { expect(await views?.select('legacy')).toMatchObject({ ok: true }); });
+  expect(linkButton(linked)).toBeTruthy();
+  expect(screen.queryByRole('tablist', { name: '다른 설비와 비교' })).toBeNull();
+  await act(async () => { expect(await views?.select(savedId!)).toMatchObject({ ok: true }); });
+  expect(linkButton(detached)).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'PHOTO0105 · PM1 · Chuck', selected: true })).toBeTruthy();
+  expect(new URLSearchParams(location.search).getAll('compareSource')).toEqual([source, peer]);
+
+  await act(async () => { expect(await views?.select('other-period')).toMatchObject({ ok: true }); });
+  const applied = new URLSearchParams(location.search);
+  expect(applied.get('from')).toBe('2026-09-20T09:00:00');
+  for (const key of ['compareSource', 'compareActive', 'distributionLink']) expect(applied.has(key)).toBe(false);
 });

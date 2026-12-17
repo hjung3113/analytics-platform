@@ -1,6 +1,6 @@
 import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChartBar, ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
-import { isAnswered, panelOutputRef, projectContext, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
+import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
 import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
@@ -20,13 +20,14 @@ import { equipmentDaysDisplay, useHwTimeFilterKeys, type HwTimeFilter } from '..
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
+import { COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, readComparisonTarget, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
 import RawTablePanel, { useRawTableColumns } from '../table/RawTablePanel';
 import { TableRowDetailDrawer, type TableRowDetail } from '../table/TableRowDetailDrawer';
 import { drillParams, levelOf, levelRowsOf } from '../table/tableData';
 import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
-import { EquipmentComparisonPanel, comparisonSubjectId, type EquipmentComparisonMark, type EquipmentComparisonSource } from './EquipmentComparisonPanel';
+import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
 import { FullPeriodTab, MOTION_ANSWERS, MOTION_ANSWER_PANELS, MotionAnswer, motionLayout } from './MotionRangePanels';
 import { createMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
@@ -139,7 +140,7 @@ type BarsProps = {
   depth: Step; queries: MatrixQueries; typeId: string | null; motionId: string | null; moduleId: string | null; filter: HwTimeFilter;
   values: PanelOptionValues;
   onOpenTrend: (target: string, row: string) => void;
-  onCompareEquipment?: (mark: EquipmentComparisonMark) => void;
+  onCompareEquipment?: (mark: EquipmentComparisonTarget) => void;
   previous?: boolean; allMotions?: boolean;
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
   preservePublishedSelection?: boolean;
@@ -197,7 +198,7 @@ function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, value
   const row = pageParam('row');
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const revealTrend = useStableCallback(onOpenTrend);
-  const compareEquipment = useStableCallback((mark: EquipmentComparisonMark) => onCompareEquipment?.(mark));
+  const compareEquipment = useStableCallback((mark: EquipmentComparisonTarget) => onCompareEquipment?.(mark));
   const write = useStableCallback(setPage);
   const markSelection = useFrameMarks(markTarget ?? frameTarget(previous ? 'previous' : 'current'), retainMarkedPanel);
   return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} setPage={write}
@@ -263,11 +264,11 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     : rowLabel(cell.equipmentId, cell.moduleId) === selected));
   const activeCategory = hasObservation && shaped.series.some(series => series.points.some(([x]) => x === selected)) ? selected : null;
   const canCompareEquipment = onCompareEquipment !== undefined && depth > 1;
-  const comparisonMark = ({ x, seriesId, value }: ChartPoint): EquipmentComparisonMark | undefined => {
+  const comparisonMark = ({ x, seriesId, value }: ChartPoint): EquipmentComparisonTarget | undefined => {
     if (!canCompareEquipment || !typeId || value === null || !Number.isFinite(value)) return;
     const [equipmentId, module] = depth === 4 ? [x, moduleId] : x.split(' · ');
     if (!equipmentId || !module || !data?.equipment.includes(equipmentId)) return;
-    return { equipmentId, value, params: { moduleType: typeId, drillModule: module, drillMotion: seriesId } };
+    return { equipmentId, params: { moduleType: typeId, drillModule: module, drillMotion: seriesId } };
   };
   const markedPointKey = markSelection?.range == null && markSelection?.pointKeys?.length === 1 ? markSelection.pointKeys[0] : undefined;
   const selectedComparison = (category: string) => {
@@ -630,6 +631,9 @@ export function AnalysisWorkspace() {
   const selectionInputs = useAnalysisSelectionInputs(panelDeclarations.table.id);
   const selectionRejected = selectionInputs.rejected.includes(MOTION_EQUIPMENT_KEY);
   const keys = useHwTimeDrillRules(undefined, [...state.rules, ...pinRules,
+    { key: COMPARE_SOURCE_KEY, label: HW_TIME_EQUIPMENT_COMPARISON_MESSAGES.source, repeated: true, valid: raw => !!readComparisonTarget(raw) },
+    { key: COMPARE_ACTIVE_KEY, label: HW_TIME_EQUIPMENT_COMPARISON_MESSAGES.action, valid: raw => !!readComparisonTarget(raw) },
+    { key: DISTRIBUTION_LINK_KEY, label: MOTION_ANSWER_PANELS['motion-distribution'].title, valid: raw => raw === DISTRIBUTION_DETACHED },
     { key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: raw => HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'verdict', label: N.verdict, valid: raw => verdictCodec.decode(raw) !== null },
     { key: 'date', label: N.date, valid: raw => validPanelDate(raw, context.from, context.to) },
@@ -686,10 +690,18 @@ export function AnalysisWorkspace() {
   const typeIds = types.map(type => type.id);
   const firstType = typeIds[0];
   const required = step <= 2 ? typeIds : typeId === null ? [] : [typeId];
+  // Validate applicability before enabling any additional matrix request for a restored tab.
+  const comparisonTargets = [...new Set(pageParams(COMPARE_SOURCE_KEY))].flatMap(raw => {
+    const target = readComparisonTarget(raw);
+    if (!target) return [];
+    const { moduleType, drillModule, drillMotion } = target.params;
+    return filter.selectionFor(moduleType).motionsByModule.get(drillModule)?.includes(drillMotion) ? [target] : [];
+  });
+  const requiredMatrices = [...new Set([...required, ...comparisonTargets.map(target => target.params.moduleType)])];
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     {markNotice}
     <DrillLayout fill>
-      <DetailOpenContext value={detailOpened}>{firstType !== undefined && <MatrixSource type={firstType} types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks }} values={state.values} onChange={state.setValue}
+      <DetailOpenContext value={detailOpened}>{firstType !== undefined && <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks, comparisonTargets }} values={state.values} onChange={state.setValue}
         onDrill={id => {
           const [type, motion, module] = id.split('/');
           if (type === undefined) return;
@@ -884,6 +896,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   catalog: ReturnType<typeof panelCatalog>; publisher: ReturnType<typeof selectionPublisher>;
   savedPanels: ReturnType<typeof useWorkspacePanels>;
   marks: ReadonlyMap<string, readonly string[]>;
+  comparisonTargets: readonly EquipmentComparisonTarget[];
 }) {
   const { owner, step, queries, filter, typeId, motionId, moduleId, trend, pins, onDrill, savedPanels, catalog, publisher, marks } = props;
   const { pendingRemoval, deliverRemoved } = savedPanels;
@@ -945,19 +958,38 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const { pageParam, pageParams, setPage, toast, can } = usePlatform();
   const context = useQueryContext();
   const { scopeId } = context;
-  const comparisonOwner = JSON.stringify([owner, currentViewId, projectContext(hwTimeOverview.runs, context)]);
-  const [comparison, setComparison] = useState<{ owner: string; subjects: EquipmentComparisonSource[]; active: string } | null>(null);
-  if (comparison && comparison.owner !== comparisonOwner) setComparison(null);
-  const compareEquipment = ({ equipmentId, params, value }: EquipmentComparisonMark) => {
-    const { from, to } = context;
+  const { from, to } = context;
+  const comparisons = new Map<string, EquipmentComparisonTab>();
+  for (const target of from && to ? props.comparisonTargets : []) {
+    const { equipmentId, params } = target;
+    const query = queries[params.moduleType];
+    if (!query) continue;
+    const response = query.showingPrevious ? null : query.response;
+    const id = comparisonSubjectId(target);
+    if (!response || !isAnswered(response.outcome)) {
+      comparisons.set(id, { target, query });
+      continue;
+    }
+    const matrix = response.outcome === 'ok' ? response.data : null;
+    if (!matrix?.equipment.includes(equipmentId) || !matrix.modules.includes(params.drillModule)) continue;
+    const cell = matrix.cells.find(cell => cell.equipmentId === equipmentId && cell.moduleId === params.drillModule);
+    const value = cell?.motions[params.drillMotion]?.value;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      comparisons.set(id, { target, query, value });
+    }
+  }
+  const comparisonIds = [...comparisons.keys()];
+  const requestedActive = pageParam(COMPARE_ACTIVE_KEY);
+  const activeComparison = requestedActive && comparisons.has(requestedActive) ? requestedActive : comparisonIds[0];
+  const writeComparison = (sources: readonly string[], active?: string) => {
+    setPage({ [COMPARE_SOURCE_KEY]: sources.length ? sources : null, [COMPARE_ACTIVE_KEY]: active ?? null });
+  };
+  const compareEquipment = (target: EquipmentComparisonTarget) => {
     if (!from || !to) return;
-    const source = { equipmentId, params, value, from, to };
-    const active = comparisonSubjectId(source);
-    setComparison(current => {
-      const subjects = current?.owner === comparisonOwner ? current.subjects : [];
-      return { owner: comparisonOwner, active, subjects: subjects.some(subject => comparisonSubjectId(subject) === active)
-        ? subjects.map(subject => comparisonSubjectId(subject) === active ? source : subject) : [...subjects, source] };
-    });
+    const active = comparisonSubjectId(target);
+    const sources = props.comparisonTargets.map(comparisonSubjectId);
+    if (active === requestedActive && sources.includes(active)) return;
+    writeComparison([...new Set([...sources, active])], active);
   };
   const { added, extras, automatic, extraPanels: placedPanels, dayPanel, followingTable } = publisher.work;
   // A shared highlight can reopen its known catalog chart. Custom definitions and other panel inputs are untouched.
@@ -993,7 +1025,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     if (brushFrom && brushTo) rangeStore.setLocal(null);
   }, [rangeStore, brushFrom, brushTo]);
   const clearBrush = () => setPage({ [TREND_RANGE_OUTPUT.key]: null });
-  const motionLink: MotionRangeLink | undefined = linked ? { store: rangeStore, brush: brushRange, clearBrush, trendDates,
+  const distributionLinked = pageParam(DISTRIBUTION_LINK_KEY) !== DISTRIBUTION_DETACHED;
+  const motionLink: MotionRangeLink | undefined = linked ? { store: rangeStore, brush: brushRange, clearBrush, trendDates, distributionLinked,
+    toggleDistributionLink: () => setPage({ [DISTRIBUTION_LINK_KEY]: distributionLinked ? DISTRIBUTION_DETACHED : null }),
     target: { module: motionParams.drillModule, motion: motionParams.drillMotion } } : undefined;
   const motionQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: linked });
   const focus = pageParam('focus');
@@ -1091,14 +1125,16 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const currentTitle = barsTitle({ ...props, depth: step, dayBasis: dayPanel !== null });
   const marksFor = (key: string, retainPanel?: () => void): NonNullable<AnalysisChartProps['markSelection']> => {
     const write = (keys: readonly string[], filters: { date?: string | null } = {}) => {
+      const dateWrite = 'date' in filters;
+      const pageFilters = dateWrite ? { ...filters, [DISTRIBUTION_LINK_KEY]: null } : filters;
       if (keys.length > ANALYSIS_SELECTION_MAX_VALUES) {
         toast(formatText(N.markLimit, lang, { limit: ANALYSIS_SELECTION_MAX_VALUES }), { tone: 'warning' });
-        if ('date' in filters) setPage(filters);
+        if (dateWrite) setPage(pageFilters);
         return;
       }
       const emptyMark = key === CHART_MARK_KEYS.donut && verdict ? NO_DONUT_MARK : null;
       const value = keys.length ? analysisSelectionParam({ shape: 'set', values: keys }) : emptyMark;
-      setPage({ ...filters, [key]: value }, { onWritten: value === null ? retainPanel : undefined });
+      setPage({ ...pageFilters, [key]: value }, { onWritten: value === null ? retainPanel : undefined });
     };
     const daily = key === CHART_MARK_KEYS.equipmentDays || key === CHART_MARK_KEYS.dayDrill;
     return {
@@ -1249,7 +1285,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
             const data = matrixData(projectQueryInputs(panelDeclarations.donut, panelContext));
             return matricesView(queries, data.required, <VerdictDonut matrices={data.matrices} filter={filter} verdict={verdict}
               markSelection={markSelection} onVerdictChange={markKey
-                ? next => setPage({ verdict: next, [markKey]: null }, { onWritten: retainPanel }) : undefined} />);
+                ? next => setPage({ verdict: next, [markKey]: null, [DISTRIBUTION_LINK_KEY]: null }, { onWritten: retainPanel }) : undefined} />);
           }
           case 'pareto': {
             const data = matrixData(projectQueryInputs(panelDeclarations.pareto, panelContext));
@@ -1411,7 +1447,6 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   });
   const stepLayout = stepPreset(step, extraIds);
   const presets = [linked ? { ...stepLayout, layout: motionLayout(extraIds, { compact: false }) } : stepLayout];
-  const activeComparison = comparison?.owner === comparisonOwner ? comparison : null;
   return <div ref={workspaceRoot} className="flex min-h-0 flex-1 flex-col gap-2">
     {filter.empty && <p role="status" className="text-sm text-text-secondary">{common('filterNoneSelected')}</p>}
     {savedPanels.config.kind === 'unreadable' && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace('unreadablePanels')} />}
@@ -1478,13 +1513,12 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         persistenceScope={JSON.stringify([scopeId, savedPanels.config.viewId])}
         persistKey={HW_TIME_WORKSPACE_KEY} label={HW_TIME_WORKSPACE_MESSAGES.workspace} /></FilterNoticeScope>
     </div>
-    {activeComparison && <EquipmentComparisonPanel subjects={activeComparison.subjects} active={activeComparison.active}
-      onSelect={active => setComparison({ ...activeComparison, active })}
+    {from && to && activeComparison && <EquipmentComparisonPanel subjects={comparisons} active={activeComparison} from={from} to={to}
+      onSelect={active => setPage({ [COMPARE_ACTIVE_KEY]: active })}
       onClose={() => {
-        const index = activeComparison.subjects.findIndex(subject => comparisonSubjectId(subject) === activeComparison.active);
-        const subjects = activeComparison.subjects.filter((_, subjectIndex) => subjectIndex !== index);
-        const next = subjects[index] ?? subjects.at(-1);
-        setComparison(next ? { ...activeComparison, subjects, active: comparisonSubjectId(next) } : null);
+        const index = comparisonIds.indexOf(activeComparison);
+        const remaining = comparisonIds.filter(id => id !== activeComparison);
+        writeComparison(remaining, remaining[index] ?? remaining.at(-1));
       }} />}
   </div>;
 }
