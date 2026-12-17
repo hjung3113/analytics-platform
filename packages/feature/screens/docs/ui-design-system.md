@@ -967,11 +967,14 @@ adjusts both first-page totals by one; a failure undoes only that invocation's m
 count delta, so a later move of another Task is never overwritten. Settlement invalidates lists
 immediately but defers active list refetches until no status move remains pending or the oldest
 deferred settlement has waited 1,500 ms, whichever comes first. One timer per board is cleared
-on flush and unmount; unmount and scope, grouping or filter changes flush immediately.
+on flush and unmount; same-session unmount and scope, grouping or filter changes flush immediately.
+Transition preparation, completion callbacks, and scheduled reconciliation use the feature
+session captured by the hook; once that session ends, they stop cache reads and writes.
 Board reconciliation re-reads the touched columns or open set, all three summary totals,
-and the active detail for each moved Task. A move settling after a context change includes the
-affected keys in the current board. A stale-write conflict or a move settling after unmount
-re-reads all active Task lists. Reconciliation restarts affected in-flight reads. Deadline
+and the active detail for each moved Task. A move settling after a same-session context change
+includes the affected keys in the current board. A current-session stale-write conflict or a
+move settling after a same-session unmount re-reads all active Task lists. Reconciliation restarts
+affected in-flight reads. Deadline
 reads rebase outstanding per-invocation deltas on fresh pages so later rollback
 still undoes only that move. Per-Task tokens guard rollback. Rejected keyboard recovery stays
 alive while reconciliation is queued and until that flush's reads settle.
