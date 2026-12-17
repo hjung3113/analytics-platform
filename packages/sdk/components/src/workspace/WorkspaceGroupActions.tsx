@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Maximize2, Minimize2, MoreHorizontal, Pin, X } from 'lucide-react';
 import type { Text } from '@ap/contracts';
 import { useAnalysisSelectionChips, useI18n, useMessages } from '@ap/kernel';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@ap/ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, cn } from '@ap/ui';
 import { DockChartLayoutActionsSlot, DockChartMaximizeTarget, type DockChartCloseFocus } from '../dock/DockChartHead';
 import type { DockLayoutMenu } from '../dock/layoutMenu';
 import { DockMenuItem, DockMenuSeparator, FocusOnUnmount, MergedLayoutActions } from '../dock/DockMenuItem';
@@ -42,7 +42,14 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
   hideBlocked?: { reason: string };
   edgeActions?: {
     left?: () => void; top?: () => void; float?: () => void;
-    overlay?: { pin: () => void; close: () => void; position?: (place: 'top-left' | 'center') => void; size?: (size: 'small' | 'large') => void };
+    overlay?: {
+      pin: () => void;
+      close: () => void;
+      closeLabel: 'workspaceCollapse' | 'workspaceHide';
+      closeBlocked?: { reason: string };
+      position?: (place: 'top-left' | 'center') => void;
+      size?: (size: 'small' | 'large') => void;
+    };
   };
   /** The active panel opted into `pin` (#2398): a pressed-state pin button before the workspace actions. */
   pin?: { pinned: boolean; onToggle: () => void };
@@ -56,6 +63,9 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
   const pinLabel = m('panelPin', { title });
   const hideReasonId = useId();
   const hideDescription = hideBlocked?.reason ? hideReasonId : undefined;
+  const overlay = edgeActions?.overlay;
+  const closeLabel = overlay && m(overlay.closeLabel);
+  const closeBlocked = overlay?.closeBlocked;
   const maximizeTarget = useContext(DockChartMaximizeTarget);
   const maximizeButton = !edgeActions?.overlay && <Button type="button" variant="ghost" size={maximizeTarget ? 'icon-xs' : 'icon-sm'} className={maximizeTarget ? undefined : ICON} data-workspace-maximize aria-label={toggle} title={toggle} onClick={() => { onMaximize(!maximized); }}>
     {maximized ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}
@@ -133,9 +143,12 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
     {pin && !maximized && <Button type="button" variant={pin.pinned ? 'secondary' : 'ghost'} size="icon-sm" className={ICON} data-workspace-pin aria-label={pinLabel} title={pin.pinned ? m('panelPinned', { title }) : pinLabel} aria-pressed={pin.pinned} onClick={pin.onToggle}>
       <Pin className={pin.pinned ? 'size-3.5 fill-current' : 'size-3.5'} aria-hidden />
     </Button>}
-    {edgeActions?.overlay && <>
-      <Button type="button" variant="ghost" size="toolbar" onClick={edgeActions.overlay.pin}>{m('workspacePinOpen')}</Button>
-      <Button type="button" variant="ghost" size="icon-sm" className={ICON} aria-label={m('workspaceCollapse')} title={m('workspaceCollapse')} onClick={edgeActions.overlay.close}><X className="size-3.5" aria-hidden /></Button>
+    {overlay && <>
+      <Button type="button" variant="ghost" size="toolbar" onClick={overlay.pin}>{m('workspacePinOpen')}</Button>
+      <Button type="button" variant="ghost" size="icon-sm" className={cn(ICON, 'aria-disabled:opacity-50')}
+        aria-label={closeLabel} aria-disabled={closeBlocked ? true : undefined} aria-describedby={closeBlocked?.reason ? hideReasonId : undefined}
+        title={closeBlocked?.reason || closeLabel} onClick={closeBlocked ? undefined : overlay.close}><X className="size-3.5" aria-hidden /></Button>
+      {closeBlocked?.reason && <span id={hideReasonId} className="sr-only">{closeBlocked.reason}</span>}
     </>}
     {maximizeTarget ? createPortal(maximizeButton, maximizeTarget) : maximizeButton}
     {layoutActionsSlot && <MergedLayoutActions register={layoutActionsSlot} takeCloseFocus={takeCloseFocus} claimFocus={claimFocus}>

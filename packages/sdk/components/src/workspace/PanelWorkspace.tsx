@@ -26,7 +26,7 @@ import { MODE_PREFIX, PRESET_PREFIX, RESET_ID, SHOW_PREFIX, WorkspaceToolbar } f
 import { WorkspaceGroupActions } from './WorkspaceGroupActions';
 import { WorkspaceSelectionDrag } from './WorkspaceSelectionDrag';
 import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
-import { WorkspaceEdges } from './WorkspaceEdges';
+import { WorkspaceEdgeFocus, WorkspaceEdges } from './WorkspaceEdges';
 import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
 import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage, type PreferenceWrite, type WorkspaceStorageTarget } from './state/storage';
@@ -700,13 +700,14 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const edge = rememberedEdge(id);
     return edge !== null && edgeEnabled(edge) && panels.find(panel => panel.id === id)?.collapse !== false && !isFloating(id) ? edge : null;
   };
+  const hiddenListIds = hiddenIds.filter(id => edgesNarrow || (!edgeOf(id) && !isFloating(id)));
   const shape = JSON.stringify({
     narrow,
     temporary: compact && useCompactLayout,
     stack: stored.layout.mode === 'stack',
     presets: presets.map(preset => [preset.id, tx(preset.label)]),
     current: state.preset,
-    hidden: hiddenIds.filter(id => edgesNarrow || (!edgeOf(id) && !isFloating(id))).map(id => [id, titleOf(id), badgeOf(id)?.description ?? null, badgeOf(id)?.tone === 'warning', null]),
+    hidden: hiddenListIds.map(id => [id, titleOf(id), badgeOf(id)?.description ?? null, badgeOf(id)?.tone === 'warning', null]),
   });
   const commands = useMemo<readonly WorkspaceCommand[]>(() => {
     const parsed = JSON.parse(shape) as { narrow: boolean; temporary: boolean; stack: boolean; presets: [string, string][]; current: string; hidden: [string, string, string | null, boolean, string | null][] };
@@ -740,6 +741,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   });
 
   const edgeButtons = useRef(new Map<string, HTMLButtonElement>());
+  const hiddenTrigger = useRef<HTMLButtonElement>(null);
+  const hiddenMenu = useRef<HTMLDivElement>(null);
   const setEdgeButton = useCallback((id: string, node: HTMLButtonElement | null) => {
     if (node) edgeButtons.current.set(id, node);
     else edgeButtons.current.delete(id);
@@ -941,6 +944,12 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const panel = panels.find(panel => panel.id === id);
     const pin = panel?.pin;
     const floating = floatingPanels.find(panel => panel.panelId === id);
+    const isPeek = activePeek?.panelId === id;
+    const remembered = floating ? rememberedEdge(id) : null;
+    const closeEdge = remembered && edgeEnabled(remembered) ? remembered : floating && edgeEnabled('top') ? 'top' : null;
+    // An opted-out panel's stored edge is projected into the hidden list even when that edge is enabled.
+    const hidesOnClose = !isPeek && (closeEdge === null || panel?.collapse === false);
+    const hideBlocked = panel?.keep ? { reason: tx(panel.keep.reason) } : undefined;
     const area = () => {
       const rect = fitSlot.current?.querySelector('[data-dock-layout]')?.getBoundingClientRect();
       return { width: rect?.width || FLOAT_LARGE.width, height: rect?.height || FLOAT_LARGE.height };
@@ -998,19 +1007,18 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
         float: panel?.float !== false && (!floating || activePeek?.panelId === id) ? float : undefined,
         overlay: floating ? {
           pin: pinOpen,
-          // The remembered edge while enabled, else top while enabled, else the hidden list (which clears the edge like «숨기기» does).
-          close: activePeek?.panelId === id ? dismissPeek : () => {
-            const remembered = rememberedEdge(id);
-            const edge = remembered && edgeEnabled(remembered) ? remembered : edgeEnabled('top') ? 'top' : null;
-            if (edge) { collapse(edge, { fromMenu: false }); return; }
+          closeLabel: hidesOnClose ? 'workspaceHide' : 'workspaceCollapse',
+          closeBlocked: hidesOnClose ? hideBlocked : undefined,
+          close: isPeek ? dismissPeek : () => {
+            if (closeEdge && !hidesOnClose) { collapse(closeEdge, { fromMenu: false }); return; }
             setPeek(null); setMaximized(null);
-            closeFocus.current = () => { focusTab(primaryId); };
-            dispatch({ type: 'hide', panelId: id });
+            dispatch(closeEdge ? { type: 'collapse', panelId: id, edge: closeEdge } : { type: 'hide', panelId: id });
+            focusTab(primaryId);
           },
-          position: activePeek?.panelId === id ? undefined : place => {
+          position: isPeek ? undefined : place => {
             const size = area(); changeBox(place === 'top-left' ? { x: FLOAT_INSET, y: FLOAT_INSET } : { x: (size.width - floating.width) / 2, y: (size.height - floating.height) / 2 });
           },
-          size: activePeek?.panelId === id ? undefined : size => { changeBox(size === 'small' ? FLOAT_SMALL : FLOAT_LARGE); },
+          size: isPeek ? undefined : size => { changeBox(size === 'small' ? FLOAT_SMALL : FLOAT_LARGE); },
         } : undefined,
       }}
       onMaximize={(maximize, fromMenu) => { if (!maximize && fromMenu) closeFocus.current = () => { focusTab(id); }; requestMaximized(maximize ? id : null); }}
@@ -1020,7 +1028,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
         const alignment = moveBelow(id);
         closeFocus.current = () => { focusTabSoon(() => root.current, id, alignment); };
       } : undefined}
-      hideBlocked={panel?.keep ? { reason: tx(panel.keep.reason) } : undefined}
+      hideBlocked={hideBlocked}
       onRemove={id !== primaryId && panel?.onRemove ? () => {
         prepareToLeave();
         removePanel(id);
@@ -1082,7 +1090,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
         event.preventDefault();
         event.stopPropagation();
       }}>
-      {!hosted && <WorkspaceToolbar label={tx(label)} commands={commands} onShown={focusReveal} actions={actions} />}
+      {!hosted && <WorkspaceToolbar label={tx(label)} commands={commands} onShown={focusReveal} actions={actions} hiddenFocus={{ trigger: hiddenTrigger, menu: hiddenMenu }} />}
+      <WorkspaceEdgeFocus root={root} primaryId={primaryId} edgeButtons={edgeButtons} hiddenTrigger={hiddenTrigger} hiddenMenu={hiddenMenu}
+        hiddenIds={hiddenListIds} peekId={activePeek?.panelId} edgeOf={edgeOf} />
       {hosted && actions !== undefined && <div data-workspace-actions className="flex items-center justify-end gap-2">{actions}</div>}
       {edgeSlot.host ? createPortal(topEdges, edgeSlot.host) : topEdges}
       <div data-workspace-frame className={cn('flex min-w-0 flex-col', !rows && 'min-h-0 flex-1')}>

@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { isValidElement, useContext, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { isValidElement, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ChevronDown, MoreHorizontal, PanelTopOpen, TriangleAlert } from 'lucide-react';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, cn } from '@ap/ui';
 import { useMessages } from '@ap/kernel';
@@ -29,7 +29,15 @@ function HiddenItemLabel({ command }: { command: WorkspaceCommand }) {
  * The workspace's one toolbar row: the presets, the hidden panels to reopen, `기본 배치` and, at the end, `⋯` with the height mode. It draws the same commands a host would
  * (`WorkspaceCommandsHost`), so the two surfaces cannot differ.
  */
-export function WorkspaceToolbar({ commands, onShown, label, actions }: { label: string; commands: readonly WorkspaceCommand[]; /** A hidden panel was shown from the list: focus goes to its tab once the menu has closed. */ onShown: (panelId: string) => void; /** The menu's actions (#2416), right-aligned before the height-mode `⋯`. */ actions?: ReactNode }) {
+export function WorkspaceToolbar({ commands, onShown, label, actions, hiddenFocus }: {
+  label: string;
+  commands: readonly WorkspaceCommand[];
+  /** A hidden panel was shown from the list: focus goes to its tab once the menu has closed. */
+  onShown: (panelId: string) => void;
+  /** The menu's actions (#2416), right-aligned before the height-mode `⋯`. */
+  actions?: ReactNode;
+  hiddenFocus?: { trigger: RefObject<HTMLButtonElement | null>; menu: RefObject<HTMLDivElement | null> };
+}) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const workspace = useContext(WorkspaceQueryBarContext);
   const inPanel = useInWorkspacePanel();
@@ -41,6 +49,8 @@ export function WorkspaceToolbar({ commands, onShown, label, actions }: { label:
   const presets = commands.filter(command => command.kind === 'radio' && command.group !== 'mode');
   const modes = commands.filter(command => command.kind === 'radio' && command.group === 'mode');
   const hidden = commands.filter(command => command.id.startsWith(SHOW_PREFIX));
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  if (hiddenOpen && hidden.length === 0) setHiddenOpen(false);
   // Minimized panels (#2359): a chip each, named like its `다시 보기` item so the visible text stays in the name.
   const chips = hidden.filter((command): command is WorkspaceCommand & { chip: string } => Boolean(command.chip));
   const reset = commands.find(command => command.id === RESET_ID);
@@ -96,23 +106,27 @@ export function WorkspaceToolbar({ commands, onShown, label, actions }: { label:
       {compactOff && <span id={reasonId} className="sr-only">{reason}</span>}
     </span>}
     {inContextLine && actions !== undefined && <div data-workspace-actions className="flex items-center gap-1" title={addTooltip}>{actions}</div>}
-    {(!inContextLine || hidden.length > 0) && <DropdownMenu modal={!inContextLine}>
+    {(!inContextLine || hidden.length > 0) && <DropdownMenu modal={!inContextLine} open={hiddenOpen} onOpenChange={setHiddenOpen}>
       {warned.length > 0 && <span id={warnedId} className="sr-only">{warned.map(command => command.description ?? command.label).join(' · ')}</span>}
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="secondary" size="toolbar" disabled={hidden.length === 0} title={inContextLine ? hiddenLabel : undefined} aria-label={inContextLine ? hiddenLabel : undefined} aria-describedby={warned.length > 0 ? warnedId : undefined}>
+        <Button ref={hiddenFocus?.trigger} type="button" variant="secondary" size="toolbar" disabled={hidden.length === 0} title={inContextLine ? hiddenLabel : undefined} aria-label={inContextLine ? hiddenLabel : undefined} aria-describedby={warned.length > 0 ? warnedId : undefined}>
           {inContextLine ? text('hidden', { count: hidden.length }) : hiddenLabel}
           {warned.length > 0 && <TriangleAlert className="size-3.5 text-text-warning-label" aria-hidden data-hidden-warning />}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" aria-label={m('workspaceHiddenPanelsList')} onCloseAutoFocus={event => {
+      {hidden.length > 0 && <DropdownMenuContent ref={hiddenFocus?.menu} align="start" aria-label={m('workspaceHiddenPanelsList')} onCloseAutoFocus={event => {
         const next = afterClose.current;
         afterClose.current = null;
-        if (next === null) return;
-        event.preventDefault();
-        next();
+        if (next !== null) {
+          event.preventDefault();
+          next();
+        } else if (hiddenFocus && (!hiddenFocus.trigger.current || hiddenFocus.trigger.current.disabled)) {
+          event.preventDefault();
+        }
       }}>
-        {hidden.map(command => <DropdownMenuItem key={command.id} onSelect={() => { afterClose.current = () => { onShown(command.id.slice(SHOW_PREFIX.length)); }; command.run(); }}><HiddenItemLabel command={command} /></DropdownMenuItem>)}
-      </DropdownMenuContent>
+        {hidden.map(command => <DropdownMenuItem key={command.id} data-workspace-hidden-panel={command.id.slice(SHOW_PREFIX.length)}
+          onSelect={() => { afterClose.current = () => { onShown(command.id.slice(SHOW_PREFIX.length)); }; command.run(); }}><HiddenItemLabel command={command} /></DropdownMenuItem>)}
+      </DropdownMenuContent>}
     </DropdownMenu>}
     {!inContextLine && chips.map(command => <Button key={command.id} type="button" variant="secondary" size="toolbar" className="max-w-80" data-workspace-minimized={command.id.slice(SHOW_PREFIX.length)}
       aria-label={m('workspaceShowPanel', { title: command.chip })} title={command.chip} onClick={() => { command.run(); onShown(command.id.slice(SHOW_PREFIX.length)); }}>

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
@@ -142,7 +143,7 @@ describe('PanelWorkspace: only the enabled edges are collapse destinations (#359
   it('closing a float with no enabled edge hides the panel instead of a disabled edge', async () => {
     const view = await floatRememberingLeft();
     await view.restyle([]);
-    await userEvent.click(screen.getByRole('button', { name: '접기' }));
+    await userEvent.click(screen.getByRole('button', { name: '숨기기' }));
     await waitFor(() => expect(floating('selector')).toBeNull());
     expect(chip('selector')).toBeNull();
     expect(hiddenList()).toHaveTextContent('숨긴 패널 1');
@@ -150,6 +151,117 @@ describe('PanelWorkspace: only the enabled edges are collapse destinations (#359
     // The hidden list clears the edge destination: enabling left again does not bring the chip back.
     await view.restyle(['left', 'top']);
     await act(async () => { await vi.advanceTimersByTimeAsync(30); });
+    expect(chip('selector')).toBeNull();
+    expect(hiddenList()).toHaveTextContent('숨긴 패널 1');
+  });
+
+  it.each(['chip', 'peek'] as const)('moves focus from a removed %s to the hidden-list trigger', async source => {
+    const view = await mountSaved(['left', 'top'], [collapseLeft]);
+    chip('selector')!.focus();
+    if (source === 'peek') {
+      await userEvent.keyboard('{Enter}');
+      const pin = await screen.findByRole('button', { name: '고정해서 펼치기' });
+      pin.focus();
+      expect(pin).toHaveFocus();
+    }
+    await view.restyle(['top']);
+    await waitFor(() => expect(hiddenList()).toHaveFocus());
+  });
+
+  it('closes the empty hidden list and focuses the restored chip', async () => {
+    const view = await mountSaved(['top'], [collapseLeft]);
+    hiddenList()!.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: '선택기 다시 보기' })).toHaveFocus());
+    await view.restyle(['left', 'top']);
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    expect(hiddenList()).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(chip('selector')).toHaveFocus());
+  });
+
+  it('keeps focus in the hidden list when another item remains', async () => {
+    const panels = [...PROPS.panels, { id: 'extra', title: { ko: '추가', en: 'Extra' }, render: () => <div>extra</div> }];
+    const presets = [{ ...PROPS.presets[0]!, layout: group(['trend', 'extra']) }];
+    seedWorkspacePreference({ ...SPEC, presets, panelIds: panels.map(panel => panel.id) }, { commands: [collapseLeft, { type: 'hide', panelId: 'extra' }] }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+    const workspace = (edges: NonNullable<PanelWorkspaceProps['edges']>) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} panels={panels} presets={presets} edges={edges} /></PlatformProvider></I18nProvider>;
+    const view = render(workspace(['top']));
+    await screen.findAllByRole('tab');
+    hiddenList()!.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: '선택기 다시 보기' })).toHaveFocus());
+    view.rerender(workspace(['left', 'top']));
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: '추가 다시 보기' })).toHaveFocus());
+  });
+
+  it('keeps parent-assigned focus when the hidden list empties', async () => {
+    function Host({ restore }: { restore: boolean }) {
+      const outside = useRef<HTMLButtonElement>(null);
+      useLayoutEffect(() => { if (restore) outside.current?.focus(); }, [restore]);
+      return <><PanelWorkspace {...PROPS} edges={restore ? ['left', 'top'] : ['top']} /><button ref={outside}>Outside</button></>;
+    }
+    const host = (restore: boolean) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Host restore={restore} /></PlatformProvider></I18nProvider>;
+    seedWorkspacePreference(SPEC, { commands: [collapseLeft] }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+    const view = render(host(false));
+    await screen.findAllByRole('tab');
+    hiddenList()!.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: '선택기 다시 보기' })).toHaveFocus());
+    view.rerender(host(true));
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    await act(async () => { await vi.advanceTimersByTimeAsync(35); });
+    expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
+  });
+
+  it.each([
+    { edges: ['left'], collapse: undefined },
+    { edges: ['top'], collapse: false },
+  ] as const)('blocks hiding a kept float with edges=$edges and collapse=$collapse', async ({ edges, collapse }) => {
+    const reason = '분석 선택에 필요합니다.';
+    const panels = PROPS.panels.map(panel => panel.id === 'selector' ? { ...panel, collapse, keep: { reason: { ko: reason, en: 'Required for analysis selection.' } } } : panel);
+    seedWorkspacePreference(SPEC, { commands: [{ type: 'show', panelId: 'selector' }] }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} panels={panels} edges={[...edges]} /></PlatformProvider></I18nProvider>);
+    await screen.findAllByRole('tab');
+    await floatSelector();
+    const close = screen.getByRole('button', { name: /^(접기|숨기기)$/ });
+    close.focus();
+    await userEvent.keyboard('{Enter} ');
+    expect(floating('selector')).not.toBeNull();
+    expect(close).toHaveFocus();
+    expect(close).toHaveAccessibleName('숨기기');
+    expect(close).toHaveAttribute('aria-disabled', 'true');
+    expect(close).toHaveAccessibleDescription(reason);
+    expect(close).toHaveAttribute('title', reason);
+    const pin = screen.getByRole('button', { name: '고정해서 펼치기' });
+    pin.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(floating('selector')).toBeNull());
+    expect(hiddenList()).toHaveTextContent('숨긴 패널 0');
+    await waitFor(() => expect(screen.getByRole('tab', { name: '선택기' })).toHaveFocus());
+  });
+
+  it('focuses the primary tab on hide and lets the next group menu restore its own focus', async () => {
+    const view = await floatRememberingLeft();
+    await view.restyle([]);
+    screen.getByRole('button', { name: /^(접기|숨기기)$/ }).focus();
+    await userEvent.keyboard('{Enter}');
+    await act(async () => { await vi.advanceTimersByTimeAsync(35); });
+    expect.soft(screen.getByRole('tab', { name: '추세' })).toHaveFocus();
+    const trigger = screen.getByRole('button', { name: '추세 동작' });
+    trigger.focus();
+    await userEvent.keyboard('{Enter}');
+    await screen.findByRole('menu');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('labels the float X as Hide when left is enabled but there is no remembered edge', async () => {
+    await mountSaved(['left'], [{ type: 'show', panelId: 'selector' }]);
+    await floatSelector();
+    const close = screen.getByRole('button', { name: '숨기기' });
+    expect(close).toHaveAttribute('title', '숨기기');
+    close.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(floating('selector')).toBeNull());
     expect(chip('selector')).toBeNull();
     expect(hiddenList()).toHaveTextContent('숨긴 패널 1');
   });
