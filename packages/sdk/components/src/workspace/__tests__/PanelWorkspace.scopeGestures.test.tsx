@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DockviewApi } from 'dockview-react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -29,10 +29,10 @@ vi.mock(import('@ap/kernel'), async importOriginal => {
   } };
 });
 
-function pointer(type: string, target: EventTarget, clientX: number, clientY: number) {
+function pointer(type: string, target: EventTarget, clientX: number, clientY: number, pointerId = 1) {
   target.dispatchEvent(Object.assign(new MouseEvent(type, {
     bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
-  }), { pointerId: 1 }));
+  }), { pointerId }));
 }
 
 async function mount(mode: 'fit' | 'stack') {
@@ -269,6 +269,56 @@ it.each(['sash capture', 'resize end', 'resize end during another press'] as con
     }
   },
 );
+
+it('keeps another workspace sash moving when native resize end commits a scope change', async () => {
+  const workspace = await mount('fit');
+  const firstSash = document.querySelector<HTMLElement>('.dv-sash')!;
+  const firstDock = firstSash.closest('[data-dock-layout]')!;
+  const firstWidth = () => workspace.api.getPanel('a')!.group.width;
+  const firstStart = firstWidth();
+  try {
+    const other = render(<ScopeProviders>
+      <PanelWorkspace panels={allPanels.slice(0, 2)} presets={[{ id: 'base', label, layout: split }]}
+        initialPreset="base" initialMode="fit" label={label} persistKey="scope-interleaving" persistenceScope="other" />
+    </ScopeProviders>);
+    await within(other.container).findByRole('tab', { name: 'b' });
+    const secondApi = workspace.draws.mock.contexts.at(-1) as DockviewApi;
+    const secondSash = other.container.querySelector<HTMLElement>('.dv-sash')!;
+    const secondWidth = () => secondApi.getPanel('a')!.group.width;
+    const secondStart = secondWidth();
+    let secondWidthBeforeSwitch: number | undefined;
+    const switchScope = vi.fn(() => {
+      pointer('pointerdown', secondSash, secondStart, 0, 2);
+      pointer('pointermove', document, secondStart + 25, 0, 2);
+      secondWidthBeforeSwitch = secondWidth();
+      flushSync(workspace.switchScope);
+    });
+    firstDock.addEventListener('dock-resize-end', switchScope, { once: true });
+
+    act(() => pointer('pointerdown', firstSash, firstStart, 0));
+    act(() => pointer('pointermove', document, firstStart + 60, 0));
+    expect(firstWidth()).toBe(firstStart + 60);
+    const dispatch = vi.spyOn(document, 'dispatchEvent');
+    await act(async () => pointer('pointerup', document, firstStart + 60, 0));
+    await waitFor(() => expect(switchScope).toHaveBeenCalledTimes(1));
+    expect(secondWidthBeforeSwitch).toBe(secondStart + 25);
+    expect(firstWidth()).toBe(firstStart);
+    expect(firstDock).not.toHaveAttribute('data-dock-resizing');
+    workspace.expectMounted();
+    expect(workspace.draws).toHaveBeenCalledTimes(2);
+    pagehide();
+    expect(readScope('A')).toEqual(workspace.initial);
+    expect(readScope('B')).toEqual(workspace.initial);
+
+    act(() => pointer('pointermove', document, secondStart + 60, 0, 2));
+    expect(secondWidth()).toBe(secondStart + 60);
+    await act(async () => pointer('pointerup', document, secondStart + 60, 0, 2));
+    expect(firstWidth()).toBe(firstStart);
+    expect(dispatch.mock.calls.filter(([event]) => event.type === 'pointercancel')).toHaveLength(0);
+  } finally {
+    workspace.restoreSize();
+  }
+});
 
 it.each(['layout', 'query', 'session'] as const)('cancels the active add-panel preview on a %s change and allows a fresh placement', async boundary => {
   const workspace = await mount('fit');

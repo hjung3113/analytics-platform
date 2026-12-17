@@ -257,12 +257,13 @@ const TAB_COMPONENTS = { tab: DockTab };
 const THEME = dockTheme;
 type SerializedLayout = Parameters<DockviewApi['fromJSON']>[0];
 
-// Dockview 8.10's group API sets a leaf size. A split can contain whole branches, so reach its
-// BranchNode sizing methods through the live grid. Keep this version-specific access here.
+// Dockview's group API sets a leaf size. A split can contain whole branches, so reach its
+// BranchNode sizing and sash lifecycle through the live grid. Keep this version-specific access here.
 type LiveBranch = {
   children: readonly LiveBranch[];
   getChildSize(index: number): number;
   resizeChild(index: number, size: number): void;
+  splitview: { onDidSashEnd(listener: () => void): { dispose(): void } };
 };
 type LiveDock = {
   component: {
@@ -319,6 +320,8 @@ function readSashTracks(root: EngineBranch, path: readonly number[]): number[] |
 type SashGesture = {
   press: PointerEvent;
   phase: 'pressed' | 'released' | 'settling';
+  needsNativeShutdown: boolean;
+  nativeEndSubscription: { dispose(): void };
   axis: 'clientX' | 'clientY';
   path: number[];
   start: number;
@@ -475,15 +478,21 @@ export default function DockEngine({
     root.removeAttribute('data-dock-resizing');
     root.dispatchEvent(new Event(RESIZE_END));
   }, [containerRef]);
-  // Clears the gesture without telling the parent: cancel (a caller-owned layout lands), dispose (unmount) and the tail of settling.
+  // Dockview's document cancel is shared by every active sash. Send it only when this sash still needs it.
   const cancelNativeSash = useCallback(() => {
+    const gesture = dragging.current;
+    if (!gesture?.needsNativeShutdown) return;
+    gesture.needsNativeShutdown = false;
     // Scope can commit during capture before Dockview's target listener installs its document listeners.
-    const press = dragging.current?.press;
-    if (press?.eventPhase === Event.CAPTURING_PHASE) press.stopPropagation();
+    if (gesture.press.eventPhase === Event.CAPTURING_PHASE) {
+      gesture.press.stopPropagation();
+      return;
+    }
     containerRef.current?.ownerDocument.dispatchEvent(new Event('pointercancel'));
   }, [containerRef]);
   const endDrag = useCallback(() => {
     clearTimeout(dragTimer.current);
+    dragging.current?.nativeEndSubscription.dispose();
     dragging.current = null;
     thaw();
   }, [thaw]);
@@ -541,11 +550,11 @@ export default function DockEngine({
     return () => { pressPointerMove.current = null; };
   }, [pressPointerMove, pressDockMove, containerRef]);
 
-  const commitResize = useCallback((target: DockviewApi, cancelNative = false) => {
+  const commitResize = useCallback((target: DockviewApi) => {
     const gesture = dragging.current;
     if (gesture?.phase !== 'released') return;
     gesture.phase = 'settling';
-    if (cancelNative) cancelNativeSash();
+    cancelNativeSash();
     if (dragging.current !== gesture) return;
     // Keep the tracks owned until the synchronous resize-end listeners have returned. A scope
     // commit there restores its tracks in place and clears this gesture before it can report.
@@ -621,7 +630,7 @@ export default function DockEngine({
       gesture.phase = 'released';
       clearTimeout(dragTimer.current);
       dragTimer.current = setTimeout(() => {
-        if (dragging.current === gesture) commitResize(api, true);
+        if (dragging.current === gesture) commitResize(api);
       }, 0);
     };
     const move = (event: PointerEvent) => {
@@ -639,7 +648,7 @@ export default function DockEngine({
       // A released drag still waiting for its timer is owed to the parent: settle it before the next one starts.
       if (dragging.current) {
         const scope = appliedScope.current;
-        commitResize(api, true);
+        commitResize(api);
         if (appliedScope.current !== scope) {
           event.stopPropagation();
           return;
@@ -658,7 +667,17 @@ export default function DockEngine({
       }
       const before = readSashTracks((api.toJSON() as unknown as EngineLayout).grid.root, path);
       if (!before) return;
-      dragging.current = { press: event, phase: 'pressed', axis, path, start: event[axis], index, moved: false, before };
+      const { component } = api as unknown as LiveDock;
+      let branch: LiveBranch | undefined = component.gridview.root;
+      for (const child of path) branch = branch?.children[child];
+      const splitview = branch?.splitview;
+      if (!splitview) return;
+      const gesture: SashGesture = {
+        press: event, phase: 'pressed', needsNativeShutdown: true, axis, path, start: event[axis], index, moved: false, before,
+        // Dockview 8.11 emits this on the branch after removing its native document listeners.
+        nativeEndSubscription: splitview.onDidSashEnd(() => { gesture.needsNativeShutdown = false; }),
+      };
+      dragging.current = gesture;
       freeze();
     };
     container?.addEventListener('pointerdown', down, true);
