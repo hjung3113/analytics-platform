@@ -546,13 +546,14 @@ test.describe('raw table placement and reveal', () => {
       await expect(rawTab(page)).toBeFocused();
       await expectRow(page);
       await expect(rawTab(page)).toBeInViewport();
-      expect(await scrollTop(page)).toBeGreaterThan(0);
       // The browser can round scroll offsets while Dockview positions rows at fractional pixels.
       const tolerance = 1;
       await expect.poll(() => reveal.evaluate(({ alignment }) => {
         const current = alignment();
         return current ? Math.abs(current.top - current.target) : Infinity;
       }), { message: 'the raw-table row aligns under the sticky chrome within the available scroll range' }).toBeLessThanOrEqual(tolerance);
+      // A tab can enter the viewport before the animated reveal scroll moves, so read the offset once aligned.
+      expect(await scrollTop(page), 'the reveal scrolls the main container').toBeGreaterThan(0);
       const observed = await reveal.evaluate(({ observe }) => observe());
       await testInfo.attach('raw-table-reveal-scroll', { body: JSON.stringify(observed), contentType: 'application/json' });
       const movements = observed.attempts.filter(({ from, target }) => Math.abs(from - target) > tolerance);
