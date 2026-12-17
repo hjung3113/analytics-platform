@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
-import { useMessages, usePlatform, usePlatformQuery, type QueryState } from '@ap/kernel';
+import { useMessages, usePlatform, type QueryState } from '@ap/kernel';
+import { useChartAnnotationList } from '@ap/kernel/host';
 import type { AnnotationQuery, PlatformAdapter } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { Selection } from './useChartRange';
@@ -9,6 +10,7 @@ type AnnotationList = Awaited<ReturnType<PlatformAdapter['listAnnotations']>>['d
 /** What the editor reads and writes: the platform's annotation port, or nothing outside a platform (#1953 C). */
 type AnnotationIo = {
   query: Pick<QueryState<AnnotationList>, 'response' | 'refetch'>;
+  refreshAfterWrite: () => void;
   adapter: Pick<PlatformAdapter, 'saveAnnotation' | 'deleteAnnotation'> | null;
   toast: (text: string) => void;
 };
@@ -29,24 +31,22 @@ const EMPTY_DELETION: Deletion = { deletingId: null, settled: null, restoreFocus
 export function useAnnotationEditor({ contextKey, chartId, scopeId, canAnnotate, axisKind, from, to }: EditorArgs) {
   const { adapter, toast } = usePlatform();
   const target = canAnnotate && scopeId !== null ? { chartId, scopeId } : null;
-  // A row belongs to one site: the Scope is part of the query identity, so a site switch hides the previous site's notes.
-  const query = usePlatformQuery(signal => adapter.listAnnotations({ chartId, scopeId, axisKind, from, to }, signal), { pageInputs: [chartId, scopeId, axisKind, from, to], enabled: target !== null, identity: 'session' });
-  return useEditorState(JSON.stringify([contextKey, target !== null]), target, { query, adapter, toast });
+  const { query, refreshAfterWrite } = useChartAnnotationList({ chartId, scopeId, axisKind, from, to }, target !== null);
+  return useEditorState(JSON.stringify([contextKey, target !== null]), target, { query, refreshAfterWrite, adapter, toast });
 }
 
-const NO_ANNOTATIONS: AnnotationIo = { query: { response: null, refetch: () => {} }, adapter: null, toast: () => {} };
+const NO_ANNOTATIONS: AnnotationIo = { query: { response: null, refetch: () => {} }, refreshAfterWrite: () => {}, adapter: null, toast: () => {} };
 /** Outside a platform there is no annotation store: the same editor shape with no notes, and save or delete do nothing (Annotate is not drawn). */
 export function useNoAnnotationEditor() {
   return useEditorState('', null, NO_ANNOTATIONS);
 }
 
-function useEditorState(owner: string, target: AnnotationTarget | null, { query, adapter, toast }: AnnotationIo) {
+function useEditorState(owner: string, target: AnnotationTarget | null, { query, refreshAfterWrite, adapter, toast }: AnnotationIo) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const enabled = target !== null;
   const annotations = useMemo(() => (enabled ? query.response?.data?.items ?? [] : []), [enabled, query.response]);
   const refetch = query.refetch;
-  const targetKey = target && JSON.stringify([target.chartId, target.scopeId]);
-  const writeOwner = JSON.stringify([owner, targetKey]);
+  const writeOwner = JSON.stringify([owner, target]);
   const [note, setDraft] = useContextState<string | null>(owner, null);
   const [pending, setPending] = useContextState<string | null>(owner, null);
   const [savingGeneration, setSavingGeneration] = useContextState<number | null>(writeOwner, null);
@@ -59,22 +59,16 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
   const deleteGen = useRef(0);
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusOnConfirm = useRef(false);
-  const committed = useRef({ writeOwner, targetKey, refetch });
+  const committedOwner = useRef(writeOwner);
   useLayoutEffect(() => {
     // Suspense can disconnect layout effects while keeping the same editor and its pending operations.
-    if (committed.current.writeOwner !== writeOwner) {
+    if (committedOwner.current !== writeOwner) {
       draftGen.current++;
       deleteGen.current++;
       focusOnConfirm.current = false;
     }
-    committed.current = { writeOwner, targetKey, refetch };
-  }, [writeOwner, targetKey, refetch]);
-
-  function refreshAfterWrite() {
-    // A visible matching target needs a refresh even if the initiating editor is stale.
-    // An inactive target is re-read when its query is observed again.
-    if (committed.current.targetKey === targetKey) committed.current.refetch();
-  }
+    committedOwner.current = writeOwner;
+  }, [writeOwner]);
 
   const openEditor = useCallback(() => {
     if (!enabled) return;
