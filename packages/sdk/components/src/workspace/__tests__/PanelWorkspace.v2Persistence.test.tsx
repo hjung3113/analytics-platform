@@ -138,6 +138,37 @@ it.each([false, true])('restores a colon menu only when its legacy owner is uniq
   }
 });
 
+it.each([
+  { retiredId: 'retired:alias', user: 'operator:retired:alias', isUnique: false },
+  { retiredId: 'retired:alias:home', user: 'operator:retired:alias', isUnique: false },
+  { retiredId: ':', user: '::', isUnique: false },
+  { retiredId: 'unrelated', user: 'operator:retired:alias', isUnique: true },
+])(
+  'checks the registry roster for retired id $retiredId and user $user when a legacy record exists',
+  ({ retiredId, user, isUnique }) => {
+    const catalog = createRegistry({
+      spaces: registry.spaces,
+      groups: registry.groups,
+      menus: registry.menus,
+      retiredMenus: [{ id: retiredId, successor: 'home' }],
+    });
+    const candidateLookup = vi.spyOn(catalog, 'successorOf');
+    const keys = workspaceStorageKeys(user, 'home', 'main', catalog);
+    const state: WorkspaceState = { version: 2, preset: 'saved', layout: { mode: 'fit', root: group(['a'], 'a') } };
+    const base = `platform:workspace:v2:${user}:home:main`;
+    const bytes = JSON.stringify(state);
+    const index = JSON.stringify([['saved', bytes]]);
+    const storage = memory([[base, bytes], [`${base}:scopes`, index]]);
+    const target = scopedWorkspaceStorage('saved', storage);
+
+    expect(readWorkspacePreference(keys, storage)).toEqual(isUnique ? state : null);
+    expect(readWorkspacePreference(keys, target)).toEqual(isUnique ? state : null);
+    expect(candidateLookup.mock.calls.length).toBe(0);
+    expect(storage.getItem(base)).toBe(bytes);
+    expect(storage.getItem(`${base}:scopes`)).toBe(index);
+  },
+);
+
 it('remounts a live workspace when two identities had the same legacy key', async () => {
   const catalog = createRegistry({ spaces: [testSpace({ homeMenuId: 'module:screen' })], groups: registry.groups, menus: [
     testMenu({ id: 'module:screen', path: '/' }),

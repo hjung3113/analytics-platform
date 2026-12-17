@@ -50,6 +50,46 @@ it('inherits the legacy base and scope index until their tuple records take prec
   expect(storage.getItem(base)).toBe(JSON.stringify(state));
 });
 
+it('preserves a shared standalone record while restoring the uniquely owned platform scope index', () => {
+  const keys = workspaceStorageKeys('operator', 'home', 'v2');
+  const standalone = standaloneWorkspaceKeys('platform:workspace:v2:operator:home');
+  const scoped = { ...state, preset: 'scope' };
+  const legacyIndex = JSON.stringify([['saved', JSON.stringify(scoped)]]);
+  const indexKey = `${standalone.current}:scopes`;
+  const storage = memory([[indexKey, legacyIndex]]);
+  writeWorkspacePreference(standalone, state, storage);
+  storage.setItem.mockClear();
+
+  expect(readWorkspacePreference(standalone, storage)).toEqual(state);
+  expect(readWorkspacePreference(keys, storage)).toBeNull();
+  expect(readWorkspacePreference(keys, scopedWorkspaceStorage('missing', storage))).toBeNull();
+  expect(readWorkspacePreference(keys, scopedWorkspaceStorage('saved', storage))).toEqual(scoped);
+  expect(storage.setItem).not.toHaveBeenCalled();
+
+  writeWorkspacePreference(keys, state, storage);
+  writeWorkspacePreference(keys, state, scopedWorkspaceStorage('edited', storage));
+  expect(storage.getItem(keys.current)).toBe(JSON.stringify(state));
+  expect(readWorkspacePreference(keys, scopedWorkspaceStorage('saved', storage))).toEqual(scoped);
+  expect(storage.getItem(standalone.current)).toBe(JSON.stringify(state));
+  expect(storage.getItem(indexKey)).toBe(legacyIndex);
+});
+
+it.each(['current', 'missing'] as const)('skips legacy ownership when storage is %s', status => {
+  const retiredIds = vi.fn((): readonly string[] => []);
+  const registry = { menus: [], get retiredMenuIds() { return retiredIds(); }, has: vi.fn(() => false), successorOf: vi.fn(() => null) };
+  const keys = workspaceStorageKeys(`operator${':segment'.repeat(64)}`, 'home', 'main', registry);
+  const stored = JSON.stringify(state);
+  const index = JSON.stringify([['saved', stored]]);
+  const storage = status === 'current' ? memory([[keys.current, stored], [`${keys.current}:scopes`, index]]) : memory();
+  const target = scopedWorkspaceStorage('saved', storage);
+  expect(readWorkspacePreference(keys, storage)).toEqual(status === 'current' ? state : null);
+  expect(readWorkspacePreference(keys, target)).toEqual(status === 'current' ? state : null);
+  writeWorkspacePreference(keys, state, target);
+  expect(registry.has.mock.calls.length).toBe(0);
+  expect(registry.successorOf.mock.calls.length).toBe(0);
+  expect(retiredIds.mock.calls.length).toBe(0);
+});
+
 it('keeps an unreadable legacy scope on the declared default when migrating the index', () => {
   const keys = workspaceStorageKeys('u1', 'home', 'main');
   const base = 'platform:workspace:v2:u1:home:main';

@@ -1,4 +1,5 @@
 import { isRecord } from '@ap/contracts';
+import type { Registry } from '@ap/kernel';
 import { legacyMenuPreferenceOwner } from '../../legacyMenuPreference';
 import { WORKSPACE_ID } from '../../dock/workspaceGeometry';
 import { hasDeletedPanelEntries } from './commands';
@@ -10,36 +11,51 @@ export type PanelWorkspaceStorage = { getItem(key: string): string | null; setIt
 export const WORKSPACE_WRITE_DELAY_MS = 300;
 const recentScopeLimit = 8;
 
-type WorkspaceKeys = { current: string; legacy?: string };
+type LegacyRegistry = Pick<Registry, 'has' | 'successorOf'> & Partial<Pick<Registry, 'menus' | 'retiredMenuIds'>>;
+type LegacyWorkspace = { userId: string; menuId: string; persistKey: string; registry?: LegacyRegistry };
+type WorkspaceKeys = { current: string; legacy?: LegacyWorkspace };
 const scopeTarget = Symbol('workspace scope');
 type ScopedWorkspaceTarget = { [scopeTarget]: string; storage?: PanelWorkspaceStorage };
 export type WorkspaceStorageTarget = PanelWorkspaceStorage | ScopedWorkspaceTarget | undefined;
 export type PreferenceWrite = { scope: string | undefined; state: WorkspaceState };
 
-function legacyWorkspaceOwner(
-  userId: string, menuId: string, registry: Parameters<typeof legacyMenuPreferenceOwner>[2],
-): string | null {
-  const owner = legacyMenuPreferenceOwner(userId, menuId, registry);
-  if (owner === null || registry === undefined) return owner;
-  // Older workspaces could write past the static-key diagnostic. A shorter menu and a
-  // colon-bearing persistKey may have produced the same bytes as this static persistKey.
-  const parts = owner.split(':');
-  for (let end = parts.length - 1; end > 1; end--) {
-    for (let start = 1; start < end; start++) {
-      const candidate = parts.slice(start, end).join(':');
-      if (registry.has(candidate) || registry.successorOf(candidate)) return null;
-    }
+function hasUniqueLegacyOwner(owner: string, { userId, menuId, registry }: LegacyWorkspace): boolean {
+  if (!registry) return legacyMenuPreferenceOwner(userId, menuId) !== null;
+  const firstBoundary = owner.indexOf(':');
+  if (firstBoundary === userId.length && owner.indexOf(':', firstBoundary + 1) === -1) return true;
+
+  const { menus, retiredMenuIds } = registry;
+  if (menus && retiredMenuIds) {
+    const isAlternate = (id: string) => {
+      const suffixBoundary = owner.length - id.length - 1;
+      // A suffix can move the user boundary. An inner menu can leave a colon-bearing
+      // persistKey that an older workspace could write past the static-key diagnostic.
+      // The old inner-menu check also considered a delimiter at offset zero.
+      return (suffixBoundary > 0 && suffixBoundary !== userId.length && owner.endsWith(`:${id}`))
+        || owner.includes(`:${id}:`);
+    };
+    return !menus.some(menu => isAlternate(menu.id)) && !retiredMenuIds.some(isAlternate);
   }
-  return owner;
+
+  // Older Registry implementations can only answer membership queries.
+  for (let start = firstBoundary; start >= 0 && start < owner.length - 1; start = owner.indexOf(':', start + 1)) {
+    for (let end = owner.indexOf(':', start + 1); end >= 0; end = owner.indexOf(':', end + 1)) {
+      const candidate = owner.slice(start + 1, end);
+      if (registry.has(candidate) || registry.successorOf(candidate)) return false;
+    }
+    if (start === 0 || start === userId.length) continue;
+    const candidate = owner.slice(start + 1);
+    if (registry.has(candidate) || registry.successorOf(candidate)) return false;
+  }
+  return true;
 }
 
 export function workspaceStorageKeys(
-  userId: string, menuId: string, persistKey: string, registry?: Parameters<typeof legacyMenuPreferenceOwner>[2],
+  userId: string, menuId: string, persistKey: string, registry?: LegacyRegistry,
 ): WorkspaceKeys {
-  const owner = WORKSPACE_ID.test(persistKey) ? legacyWorkspaceOwner(userId, menuId, registry) : null;
   return {
     current: `platform:workspace:preference:v2:${JSON.stringify([userId, menuId, persistKey])}`,
-    ...(owner === null ? {} : { legacy: `platform:workspace:v2:${owner}:${persistKey}` }),
+    legacy: { userId, menuId, persistKey, registry },
   };
 }
 
@@ -117,13 +133,13 @@ export function holdWorkspacePreference(keys: WorkspaceKeys, target?: WorkspaceS
   };
 }
 
-function stored(storage: PanelWorkspaceStorage, key: string, legacy?: string): string | null {
-  try {
-    return storage.getItem(key) ?? (legacy === undefined ? null : storage.getItem(legacy));
-  } catch {
-    // An unavailable persisted value falls back to the held value or the default.
-    return null;
-  }
+function readLegacy(storage: PanelWorkspaceStorage, legacy: LegacyWorkspace | undefined, scoped: boolean): string | null {
+  if (!legacy || !WORKSPACE_ID.test(legacy.persistKey)) return null;
+  // Only the base can also be a standalone workspace's `<key>:v2` record.
+  if (!scoped && legacy.persistKey === 'v2') return null;
+  const owner = `${legacy.userId}:${legacy.menuId}`;
+  const value = storage.getItem(`platform:workspace:v2:${owner}:${legacy.persistKey}${scoped ? ':scopes' : ''}`);
+  return value !== null && hasUniqueLegacyOwner(owner, legacy) ? value : null;
 }
 
 function serializePreference(state: WorkspaceState, persistMaximize = false): string {
@@ -145,8 +161,8 @@ function scopeIndex(storage: PanelWorkspaceStorage, keys: WorkspaceKeys, migrati
   try {
     // The JSON tuple ends in ], so the suffix cannot equal any platform workspace's base key.
     const current = storage.getItem(`${keys.current}:scopes`);
-    return current === null && keys.legacy !== undefined
-      ? parseScopeIndex(storage.getItem(`${keys.legacy}:scopes`), migrating)
+    return current === null
+      ? parseScopeIndex(readLegacy(storage, keys.legacy, true), migrating)
       : parseScopeIndex(current);
   } catch {
     return new Map();
@@ -164,7 +180,12 @@ function currentIndex(storage: PanelWorkspaceStorage, keys: WorkspaceKeys, entry
 }
 
 function currentBase(storage: PanelWorkspaceStorage, keys: WorkspaceKeys, entry: Held | undefined): string | null {
-  return entry?.base ?? stored(storage, keys.current, keys.legacy);
+  try {
+    return entry?.base ?? storage.getItem(keys.current) ?? readLegacy(storage, keys.legacy, false);
+  } catch {
+    // An unavailable persisted value falls back to the declared default.
+    return null;
+  }
 }
 
 export function resolveWorkspaceStorage(target: WorkspaceStorageTarget) {
