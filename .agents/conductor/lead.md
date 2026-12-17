@@ -12,6 +12,8 @@ Lead-only. Root [AGENTS.md](../../AGENTS.md) wins on conflict.
 
 Keep decisions, open owner questions and approved issue numbers in `.planning/releases/<version>.md`. CI checks `## 범위` membership and additions; consult the decisions when they affect the change. Follow [approval and delegation](PROFILE.md#size-and-path) for `owner-ok:scope`.
 
+Version numbers: a release whose scope only fixes defects in behaviour already shipped is a patch (`vX.Y.Z+1`, SDK `sdk-vX.Y.Z+1`). Bump the minor (`vX.Y+1.0`) when the scope adds a screen, route, capability or public SDK export, prop or default, or changes a stored or linkable state format without a read-compatible migration. Pick the number when opening the scope; if a patch release takes a minor-level change before its tag, rename its file and issue first. Reason: the number tells menu teams whether an upgrade needs adaptation.
+
 Release notes use `## 병합 결과` with `| PR | 이슈 | 사용자에게 무엇이 달라졌나 | 왜 |`, one row per merged PR or bundle, and `## 일부러 안 한 것` with reasons and reopen conditions or `없음`. The GitHub Release body points to the same source: `릴리스 기준: .planning/releases/vX.Y.Z.md`.
 
 ## Screen check
