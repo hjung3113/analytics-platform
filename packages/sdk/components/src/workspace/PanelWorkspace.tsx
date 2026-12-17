@@ -694,7 +694,12 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const edge = state.panels?.[id]?.edge;
     return edge === 'left' || edge === 'top' ? edge : null;
   };
-  const edgeOf = (id: string) => !edgesNarrow && panels.find(panel => panel.id === id)?.collapse !== false && !isFloating(id) ? rememberedEdge(id) : null;
+  // A remembered edge that `edges` currently disables is a projection only: the saved edge stays, and the panel joins the hidden list (#3594).
+  const edgeEnabled = (edge: PanelEdge) => !edgesNarrow && edges.includes(edge);
+  const edgeOf = (id: string) => {
+    const edge = rememberedEdge(id);
+    return edge !== null && edgeEnabled(edge) && panels.find(panel => panel.id === id)?.collapse !== false && !isFloating(id) ? edge : null;
+  };
   const shape = JSON.stringify({
     narrow,
     temporary: compact && useCompactLayout,
@@ -742,7 +747,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const focusEdge = useCallback((id: string) => { focusSoon(() => edgeButtons.current.get(id)); }, []);
   const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
   const [selectionDragPresses] = useState(() => new WeakSet<PointerEvent>());
-  const activePeek = !edgesNarrow && peek && state.panels?.[peek.panelId]?.place.at === 'edge' ? peek : null;
+  const activePeek = peek && state.panels?.[peek.panelId]?.place.at === 'edge' && edgeOf(peek.panelId) !== null ? peek : null;
   const dismissPeek = useCallback(() => {
     setPeek(null);
     if (peek) focusEdge(peek.panelId);
@@ -775,7 +780,11 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     // DockLayout commits this with the grid activation. The grid press owns focus.
     setPeek(null);
   };
-  useEffect(() => { if (edgesNarrow) setPeek(null); }, [edgesNarrow]);
+  // Dismissing is durable: a disabled edge that is enabled again does not bring the peek back (#3594).
+  useEffect(() => {
+    const edge = peek && state.panels?.[peek.panelId]?.edge;
+    if (peek && (edgesNarrow || !edges.includes(edge === 'left' || edge === 'top' ? edge : 'top'))) setPeek(null);
+  }, [edges, edgesNarrow, peek, state.panels]);
   useEffect(() => {
     if (!activePeek) return;
     const outside = (event: PointerEvent) => { if (isOutsidePeek(event)) dismissPeek(); };
@@ -989,7 +998,15 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
         float: panel?.float !== false && (!floating || activePeek?.panelId === id) ? float : undefined,
         overlay: floating ? {
           pin: pinOpen,
-          close: activePeek?.panelId === id ? dismissPeek : () => { collapse(rememberedEdge(id) ?? 'top', { fromMenu: false }); },
+          // The remembered edge while enabled, else top while enabled, else the hidden list (which clears the edge like «숨기기» does).
+          close: activePeek?.panelId === id ? dismissPeek : () => {
+            const remembered = rememberedEdge(id);
+            const edge = remembered && edgeEnabled(remembered) ? remembered : edgeEnabled('top') ? 'top' : null;
+            if (edge) { collapse(edge, { fromMenu: false }); return; }
+            setPeek(null); setMaximized(null);
+            closeFocus.current = () => { focusTab(primaryId); };
+            dispatch({ type: 'hide', panelId: id });
+          },
           position: activePeek?.panelId === id ? undefined : place => {
             const size = area(); changeBox(place === 'top-left' ? { x: FLOAT_INSET, y: FLOAT_INSET } : { x: (size.width - floating.width) / 2, y: (size.height - floating.height) / 2 });
           },
